@@ -5,7 +5,7 @@
 // accepted program runs twice against node: its answer returns, a wrong one throws. A use the path does not build
 // ends at the run-time abort or refuses, never at a wrong value.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ownArgumentsObjectUse } from "../src/ir/analysis/ast-scope.js";
+import { materializesStableArguments, ownArgumentsObjectUse } from "../src/ir/analysis/ast-scope.js";
 import { ts } from "../src/ts-api.js";
 import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -171,11 +171,6 @@ describe("#7562 — arguments.length", () => {
       "function p(arguments) { var q = function () { var C = function (c) { this.n = arguments.length; };" +
         " return new C(1, 2, 3).n; }; return '' + q(); } var g = p; g(5);",
     ],
-    [
-      "an inner function writing the outer `arguments.length`",
-      "function p(arguments) { var q = function () { arguments.length = 7; return 1; }; q(); return arguments.length; }" +
-        " var g = p; g('abc');",
-    ],
     ["an assignment to `arguments`", "function f(a) { arguments = 5; return arguments.length; } var g = f; g(1, 2);"],
     [
       "a read inside `with`",
@@ -209,7 +204,8 @@ describe("#7562 — arguments.length", () => {
     ["an arrow reading an outer position", "function f(a) { return (() => arguments[0])(); }", "other"],
     ["a binding default", "function f(o) { var { n = arguments.length } = o; return n; }", "length"],
     ["a bracket length assignment", "function f() { arguments['length'] = 1; }", "other"],
-    ["an evaluated key", "function f(k) { return arguments[k]; }", "other"],
+    // (#7717) A run-time key is a read of a position too.
+    ["an evaluated key", "function f(k) { return arguments[k]; }", "indexed"],
     ["an array literal", "function f() { return [arguments.length]; }", "length"],
     ["an object literal", "function f() { return { n: arguments.length }; }", "length"],
     ["an array literal on an assignment's right", "function f() { var x; x = [arguments.length]; }", "length"],
@@ -230,5 +226,51 @@ describe("#7562 — arguments.length", () => {
     ],
   ])("`arguments.length` in %s", (_label, source, use) => {
     expect(useOfF(source)).toBe(use);
+  });
+});
+
+describe("#7562 — first-class arguments with zero formals", () => {
+  it.each([
+    [
+      "an inner ordinary function writes its own length without changing the enclosing parameter named arguments",
+      "function p(arguments) { var q = function() { arguments.length=7;return arguments.length; };return q() + ':' + arguments.length; }" +
+        "var g=p;var out=g('abc');",
+    ],
+    [
+      "fresh invocations keep their exact arguments across nested calls",
+      "var f=function(){return arguments;}; var outer=function(){var a=arguments;var b=f(5,undefined);" +
+        "return a!==b && a[0]===7 && b.length===2 && Object.prototype.hasOwnProperty.call(b,'1') && !Object.prototype.hasOwnProperty.call(b,'2');};" +
+        "var out=String(outer(7))+'/'+typeof f()+'/'+Object.prototype.toString.call(f());",
+    ],
+    [
+      "indices, length and sloppy callee have ordinary descriptors, including on construction",
+      "var F=function(){return arguments;};var a=new F(3);var d=Object.getOwnPropertyDescriptor(a,'0');" +
+        "var l=Object.getOwnPropertyDescriptor(a,'length');var c=Object.getOwnPropertyDescriptor(a,'callee');" +
+        "var out=String(d.value===3 && d.enumerable && d.writable && d.configurable && l.value===1 && !l.enumerable && l.writable && l.configurable && c.value===F && !c.enumerable && c.writable && c.configurable);",
+    ],
+    [
+      "strict callee shares a throwing accessor and ordinary element mutation preserves identity",
+      "var f=function(){'use strict';var a=arguments;arguments.length=4;delete a[0];return arguments;};var a=f(1);" +
+        "var d=Object.getOwnPropertyDescriptor(a,'callee');var caught=false;try{a.callee;}catch(e){caught=e instanceof TypeError;}" +
+        "var out=String(caught && d.get===d.set && !d.enumerable && !d.configurable && a.length===4 && !Object.prototype.hasOwnProperty.call(a,'0'));",
+    ],
+  ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
+  it.each([
+    "(a){return arguments;}",
+    "(){arguments=1;return arguments;}",
+    "(){var arguments=1;return arguments;}",
+    "(){return ()=>arguments;}",
+    "(){(eval)('arguments=1');return arguments;}",
+    "(){with({}){return arguments;}}",
+  ])("keeps a binding needing a parameter map, dynamic lookup or capture outside this representation (%s)", (body) => {
+    const source = ts.createSourceFile(
+      "excluded.js",
+      "(function" + body + ")",
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.JS,
+    );
+    const expression = (source.statements[0] as ts.ExpressionStatement).expression as ts.ParenthesizedExpression;
+    expect(materializesStableArguments(expression.expression)).toBe(false);
   });
 });

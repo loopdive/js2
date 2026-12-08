@@ -26,13 +26,14 @@ export function buildOrdinaryObjectHashDefinition(d: ObjectHashResources): { loc
   };
 }
 export function buildOrdinaryObjectKeyEqualsDefinition(d: ObjectKeyResources): { locals: LocalDef[]; body: Instr[] } {
-  return { locals: [], body: buildObjectKeyEqualsBody(d) };
+  // Prepared equality accepts AnyString and checks the common header before flattening.
+  return { locals: [], body: buildObjectKeyEqualsBody(d, false) };
 }
 export function buildOrdinaryObjectFindDefinition(d: ObjectFindResources): { locals: LocalDef[]; body: Instr[] } {
   return {
     locals: [
       { name: "arr", type: { kind: "ref", typeIdx: d.propMapTypeIdx } },
-      { name: "cap", type: { kind: "i32" } },
+      { name: d.slotHintStringTypeIdx === undefined ? "cap" : "queryHash", type: { kind: "i32" } },
       { name: "mask", type: { kind: "i32" } },
       { name: "i", type: { kind: "i32" } },
       { name: "entry", type: { kind: "ref_null", typeIdx: d.propEntryTypeIdx } },
@@ -40,6 +41,12 @@ export function buildOrdinaryObjectFindDefinition(d: ObjectFindResources): { loc
       { name: "searchAny", type: { kind: "anyref" } },
       { name: "isSymbol", type: { kind: "i32" } },
       { name: "symbolId", type: { kind: "i32" } },
+      ...(d.slotHintStringTypeIdx === undefined
+        ? []
+        : ([
+            { name: "occupiedKey", type: { kind: "anyref" } },
+            { name: "occupiedHash", type: { kind: "i32" } },
+          ] as const)),
     ],
     body: buildObjectFindBody(d),
   };

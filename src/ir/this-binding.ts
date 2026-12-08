@@ -6,6 +6,7 @@
  * method's is its `__self` parameter, which the integration loop binds. (#7609) At script level, in strict and sloppy
  * code alike, it is the global Environment Record's [[GlobalThisValue]]. Module code binds it to undefined.
  */
+import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -29,25 +30,43 @@ export function bindEntryThis(
   scope.set("this", { kind: "local", value: builder.emitDynCurrentThis(strict), type: irDynamic() });
 }
 
+/**
+ * (#7687) A `this` that `bindEntryThis` binds, the dynamic receiver: a function declaration's or function
+ * expression's own, or one an arrow inherits from it. A class member's is its typed `__self`; an object-literal
+ * method's or accessor's, and the script's, are not claimed here.
+ */
+export function isAmbientThis(node: ts.Expression): boolean {
+  if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  const binder = ts.findAncestor(node, (ancestor) => isReceiverBindingFunction(ancestor) || ts.isClassLike(ancestor));
+  return binder !== undefined && (ts.isFunctionExpression(binder) || ts.isFunctionDeclaration(binder));
+}
+
 export type TopLevelThisPlan = (node: ts.Node) => "script" | "module" | "undetermined" | undefined;
 
+export type SourceGoalPlan = (source: ts.SourceFile) => "script" | "module" | "undetermined";
+
 /** Use the entry's explicit goal, or the source's own module evidence. */
-export function planTopLevelThis(
+export function planSourceGoal(
   entry?: ts.SourceFile,
   entryGoal?: "script" | "module",
   startupSources: readonly ts.SourceFile[] = [],
-): TopLevelThisPlan {
+): SourceGoalPlan {
   const ambiguous = startupSources.length > 1 ? new Set(startupSources) : undefined;
+  return (source) => {
+    if (source === entry && entryGoal !== undefined) return entryGoal;
+    if (isModuleSourceFile(source)) return "module";
+    // A markerless graph member could be a side-effect-only module or a separate script.
+    return source !== entry && ambiguous?.has(source) ? "undetermined" : "script";
+  };
+}
+
+/** The goal of the source whose top-level `this` `node` is; undefined for any other node. */
+export function planTopLevelThis(sourceGoal: SourceGoalPlan = planSourceGoal()): TopLevelThisPlan {
   return (node) => {
     if (node.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
     for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-      if (ts.isSourceFile(parent)) {
-        if (parent === entry && entryGoal !== undefined) return entryGoal;
-        if (isModuleSourceFile(parent)) return "module";
-        // A markerless graph member could be a side-effect-only module or a separate script.
-        return parent !== entry && ambiguous?.has(parent) ? "undetermined" : "script";
-      }
-      if (ts.isFunctionLike(parent) || ts.isClassLike(parent)) return undefined;
+      if (ts.isSourceFile(parent)) return sourceGoal(parent);
+      if ((ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) || ts.isClassLike(parent)) return undefined;
     }
     return undefined;
   };

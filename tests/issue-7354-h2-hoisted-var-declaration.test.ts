@@ -42,16 +42,6 @@ async function run(source: string, fileName = "test.js"): Promise<"returned" | "
   }
 }
 
-/**
- * The name the path refuses `source` by. (#7354 U) Compiled without abort bodies: under them a refusal inside a
- * function becomes that function's abort body, and these cases are about the name of the refusal.
- */
-async function refusal(source: string) {
-  const result = await compile(source, options("test.js"), undefined, "refuse");
-  expect(result.success).toBe(false);
-  return messages(result).join("\n");
-}
-
 /** `f(v, w)` stores `v` into `x` in the first iteration and reads it into `r` (initially `w`) in a later one. */
 const LOOPS: readonly (readonly [string, string])[] = [
   ["a for body", "for (var i = 0; i < 2; i = i + 1) { var x; if (i === 0) x = v; else r = x; }"],
@@ -192,19 +182,15 @@ describe("#7354 H follow-up — a hoisted `var` declaration without initializer"
     expect(await run(`function f(v){ ${body} } if (f(5) !== 6) throw 1;`)).toBe("threw");
   });
 
-  // What the Prepared path does not model refuses by name: a repeated declaration it does not hoist has no single
-  // storage.
-  it.each([
-    // (#7372) A nested and a repeated script `var` are one global: `tests/issue-7372-nested-script-var.test.ts`
-    // runs the two script programs this list refused.
-    // (#7354 L0c) The for-head `i` is hoisted (both loops declare it), so it is the dynamic value; `r` is a number.
-    [
-      "repeated as a for-head variable of two loops",
-      "function f(v){ var r = 0; for (var i = 0; i < 2; i++) r = r + i; for (var i = 0; i < 3; i++) r = r + i; return r; } f(5);",
-      'assignment to "r" (f64) got dynamic in f',
-    ],
-  ])("refuses a var %s by name", async (_, program, message) => {
-    expect(await refusal(program)).toMatch(message);
+  // (#7372) A nested and a repeated script `var` are one global: `tests/issue-7372-nested-script-var.test.ts`.
+  // (#7354 L0c) The for-head `i` is hoisted (both loops declare it), so it is the dynamic value; (#7687) so `r`, which
+  // it is added into, lives on the carrier too.
+  it("runs a var repeated as a for-head variable of two loops", async () => {
+    const program = (expected: number) =>
+      "function f(v){ var r = 0; for (var i = 0; i < 2; i++) r = r + i; for (var i = 0; i < 3; i++) r = r + i; " +
+      `return r; } if (f(5) !== ${expected}) throw 1;`;
+    expect(await run(program(4))).toBe("returned");
+    expect(await run(program(5))).toBe("threw");
   });
 
   // Review round 2. Only a `var` repeat refuses: sibling `let` bindings are separate bindings by definition.

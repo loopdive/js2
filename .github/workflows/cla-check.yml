@@ -9,17 +9,43 @@ name: CLA Check
 # the maintainer, and any *[bot]) are EXEMPT and pass with no signature — this
 # is critical so the team's self-merge / automation PRs are never blocked.
 #
-# SECURITY — pull_request_target:
-#   This trigger runs with a WRITE token in the BASE-repo context even for fork
-#   PRs. We therefore NEVER `actions/checkout` the PR head, and never run any
-#   PR-supplied code. We only read PR/comment METADATA via the API and the
-#   tracked signature store, and (on a valid signing comment) commit an append
-#   to .github/cla/signatures.json. The checkout we DO perform is always the
-#   BASE ref (default checkout of pull_request_target = base), so the gate
-#   logic + signature store we read are the trusted repo's versions, not the
-#   fork's.
+# SECURITY (#7917 — pull_request, not pull_request_target):
+#   GitHub restricts pull_request_target on public repositories by default; since
+#   2026-12-02 every run of it failed at startup, so this gate runs on
+#   pull_request. Every checkout names the default branch explicitly (the
+#   pull_request default is the PR merge ref), so `.github/cla/cla-gate.mjs` and
+#   the signature store are the base versions; PR head code is never executed.
+#   BUT under pull_request this YAML, including the inline script below, comes
+#   from the PR's merge commit, and the merge_group run uses the queued tree's
+#   YAML, so neither re-check catches an edited gate:
+#   - SAME-REPOSITORY PRs: the CLA check rests on TRUST. A write-access outside
+#     collaborator could edit this file to pass. (No escalation: such an author
+#     can already push a `push` workflow that reads the same token.)
+#   - EXTERNAL FORK PRs: a fork can define its own passing `cla-check` job. The
+#     check then rests on the MAINTAINER WHO APPROVES THE FORK'S RUN:
+#     approve-fork-runs.yml auto-approves only ttraenkler/js2, so any other
+#     fork's run waits for a human, and auto-enqueue's author-trust gate keeps
+#     untrusted authors out of the queue. Both are human checks, not a gate.
+#   OPEN OWNER DECISIONS, residual accepted until decided (#7917):
+#   - CODEOWNERS plus a ruleset `pull_request` rule with
+#     require_code_owner_review on .github/workflows/** and .github/cla/**;
+#   - a workflow_run-triggered verdict (default-branch YAML, posted by the
+#     ENQUEUE App) with the ruleset's `cla-check` pinned to that App's
+#     integration_id, so a forked YAML cannot produce the context.
 #
-# The job is named `cla-check` so it maps to that branch-protection context.
+# TWO JOBS, least privilege (#7917):
+#   - `cla-check` VERIFIES on pull_request, same-repository and fork alike:
+#     exempt or already-signed authors pass; anyone else fails with the
+#     instruction. It writes nothing on pull_request: its own check run, named
+#     `cla-check`, is the verdict (a fork's token is read-only anyway). Never
+#     skip a fork PR: a skipped required check counts as passing.
+#   - `cla-record` RECORDS on issue_comment only (base-repo context, write
+#     token): when the PR author comments the agreement phrase it appends the
+#     signature and re-runs the PR's failed verify run, which then passes. Only
+#     this job holds contents/actions write.
+
+# The verify job is named `cla-check` so its check run IS that branch-protection
+# context.
 #
 # THIS IS A REQUIRED CHECK. The promotion contemplated by #1660 has happened:
 # `cla-check` is one of the six contexts in the live `main` ruleset (verified
@@ -32,7 +58,7 @@ name: CLA Check
 #     queue (#1668).
 #   - A failure here BLOCKS the merge. It is not advisory.
 #
-# ADMIN NOTE on the signing path: this workflow pushes the signature commit
+# ADMIN NOTE on the signing path: the cla-record job pushes the signature commit
 # directly to the default branch as github-actions[bot]. `main` is now
 # ruleset-protected and the ruleset declares NO bypass actors, so that push has
 # only the permissions of the workflow token. Direct bot pushes to `main` are
@@ -45,37 +71,36 @@ name: CLA Check
 # tiny auto-merge PR instead of pushing.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
   issue_comment:
     types: [created, edited]
   # #1668 — must report on merge_group so the required `cla-check` context is
   # satisfied in the merge queue. There is no PR author to gate here (the
-  # PR-level pull_request_target run already enforced acceptance); the job
+  # PR-level pull_request run already enforced acceptance); the job
   # below short-circuits to success on merge_group. Without this trigger the
   # required check never posts on the merge-group commit and the queue wedges.
   merge_group:
 
 permissions:
-  contents: write # to commit appended signatures to the base repo
-  pull-requests: write # to post the one-time instruction comment
-  issues: write
-  statuses: write # to set the cla-check commit status
+  contents: read
 
 jobs:
   cla-check:
     runs-on: ubuntu-latest
-    # issue_comment fires on ALL issues; only run for PR comments.
-    if: ${{ github.event_name != 'issue_comment' || github.event.issue.pull_request != null }}
+    if: github.event_name != 'issue_comment'
+    permissions:
+      contents: read
+      statuses: write # merge_group only: the explicit `cla-check` status (#1668)
     steps:
       # Non-PR events (merge_group, and the queue's gh-readonly-queue branch
       # activity) have no PR author to gate — CLA is enforced at PR submission
-      # via pull_request_target. Pass immediately so the required `cla-check`
+      # via pull_request. Pass immediately so the required `cla-check`
       # context reports success and the merge queue can proceed. The real CLA
-      # evaluation below runs ONLY for pull_request_target / issue_comment, so
-      # it never executes in a non-PR context (which previously errored). (#1668)
+      # evaluation below runs ONLY for pull_request, so it never executes in a
+      # non-PR context (which previously errored). (#1668)
       - name: Non-PR event — post passing cla-check status (CLA enforced at PR time)
-        if: github.event_name != 'pull_request_target' && github.event_name != 'issue_comment'
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -93,161 +118,117 @@ jobs:
             -f "description=CLA enforced at PR submission; nothing to gate on non-PR events." \
             -f "target_url=https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
-      # BASE checkout only (default for pull_request_target). Never the PR head.
+      # BASE checkout only: the default branch, named explicitly because the
+      # pull_request default is the PR merge ref. Never the PR head (#7917).
       - uses: actions/checkout@v5
-        if: github.event_name == 'pull_request_target' || github.event_name == 'issue_comment'
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        if: github.event_name == 'pull_request'
+        with:
+          node-version: "24"
+
+      - name: Verify CLA acceptance
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v8
+        env:
+          # The gate module's own fetch()-based org-membership check needs a token.
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          github-token: ${{ github.token }}
+          # Retry transient GitHub API failures (github-script defaults to 0; one
+          # 503 once failed this REQUIRED check on PR #4645).
+          retries: 3
+          script: |
+            const gate = await import(`${process.env.GITHUB_WORKSPACE}/.github/cla/cla-gate.mjs`);
+            const claVersion = gate.currentClaVersion();
+            const author = context.payload.pull_request.user.login;
+            const { exempt, reason } = await gate.resolveExemption({
+              token: process.env.GITHUB_TOKEN, org: context.repo.owner, login: author,
+              allowlist: gate.readAllowlist(),
+            });
+            if (exempt) {
+              core.info(`Author ${author} is exempt (${reason}); CLA not required.`);
+              return;
+            }
+            if (gate.hasSigned(gate.readStore().signatures, author, claVersion)) {
+              core.info(`@${author} has accepted CLA version ${claVersion}.`);
+              return;
+            }
+            core.setFailed(
+              `@${author} has not accepted the CLA (version ${claVersion}). Record it by commenting on this PR: ` +
+              `"- [x] ${gate.AGREEMENT_PHRASE}". The comment is recorded in .github/cla/signatures.json and this ` +
+              `check re-runs green.`,
+            );
+
+  cla-record:
+    runs-on: ubuntu-latest
+    # issue_comment fires on ALL issues; only run for PR comments.
+    if: github.event_name == 'issue_comment' && github.event.issue.pull_request != null
+    permissions:
+      contents: write # to commit the appended signature to the default branch
+      pull-requests: read
+      actions: write # to re-run the PR's failed verify run once the signature is recorded
+    steps:
+      # BASE checkout only: issue_comment always runs the default branch.
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: true
 
       - uses: actions/setup-node@v6
-        if: github.event_name == 'pull_request_target' || github.event_name == 'issue_comment'
         with:
           node-version: "24"
 
-      - name: Evaluate / record CLA acceptance
-        if: github.event_name == 'pull_request_target' || github.event_name == 'issue_comment'
+      - name: Record CLA acceptance
         uses: actions/github-script@v8
         env:
-          # Exposed so the gate module's own fetch()-based org-membership check
-          # has a token. github-script also injects an authenticated `github`
-          # Octokit, but the gate module calls the REST API directly.
           GITHUB_TOKEN: ${{ github.token }}
         with:
           github-token: ${{ github.token }}
-          # Retry transient GitHub API failures. Without this, github-script
-          # defaults to `retries: 0`, so ONE 503 on the commit-status POST fails
-          # this REQUIRED check even though the CLA decision itself succeeded.
-          # Observed twice on PR #4645 (2026-08-17, edge regions `sea` then
-          # `westus3`): the log shows the gate resolving "Author … is exempt
-          # (allowlist); CLA not required." and then dying on
-          # `POST /repos/…/statuses/…` with 503 — the verdict was computed and
-          # only the write failed. 503 is not in `retry-exempt-status-codes`
-          # (400,401,403,404,422), so it is retried by this setting.
           retries: 3
           script: |
             const gate = await import(`${process.env.GITHUB_WORKSPACE}/.github/cla/cla-gate.mjs`);
-            const fs = require("node:fs");
             const { execFileSync } = require("node:child_process");
-
             const org = context.repo.owner;
             const repo = context.repo.repo;
-            const token = process.env.GITHUB_TOKEN || core.getInput("github-token");
+            const prNumber = context.payload.issue.number;
+            const { data: pr } = await github.rest.pulls.get({ owner: org, repo, pull_number: prNumber });
+            const author = pr.user.login;
+            const commenter = context.payload.comment.user.login;
+            if (commenter.toLowerCase() !== author.toLowerCase() || !gate.commentMatchesPhrase(context.payload.comment.body)) {
+              core.info(`Comment by ${commenter} on #${prNumber} is not the author's acceptance; nothing to record.`);
+              return;
+            }
             const claVersion = gate.currentClaVersion();
-            const allowlist = gate.readAllowlist();
-
-            // ---- Resolve PR number + author + head SHA ------------------------
-            let prNumber, author;
-            if (context.eventName === "issue_comment") {
-              prNumber = context.payload.issue.number;
-            } else {
-              prNumber = context.payload.pull_request.number;
-            }
-            const { data: pr } = await github.rest.pulls.get({
-              owner: org, repo, pull_number: prNumber,
-            });
-            author = pr.user.login;
-            const headSha = pr.head.sha;
-            const authorName = pr.user.name || author;
-
-            core.info(`PR #${prNumber} author=${author} cla_version=${claVersion} event=${context.eventName}`);
-
-            // ---- Helper: set the cla-check commit status ----------------------
-            async function setStatus(state, description) {
-              await github.rest.repos.createCommitStatus({
-                owner: org, repo, sha: headSha,
-                state, // success | failure | pending
-                context: "cla-check",
-                description: description.slice(0, 140),
-              });
-            }
-
-            // ---- 1) EXEMPTION (static allowlist + bots + live org membership) -
             const { exempt, reason } = await gate.resolveExemption({
-              token, org, login: author, allowlist,
+              token: process.env.GITHUB_TOKEN, org, login: author, allowlist: gate.readAllowlist(),
             });
             if (exempt) {
-              core.info(`Author ${author} is exempt (${reason}); CLA not required.`);
-              await setStatus("success", `CLA not required (${reason}).`);
+              core.info(`Author ${author} is exempt (${reason}); nothing to record.`);
               return;
             }
-
-            // Helper: record a new signature and commit it.
-            async function recordSignature() {
-              const store = gate.readStore();
-              const sig = gate.makeSignature({
-                login: author, name: authorName, pr: prNumber,
-                commitSha: headSha, claVersion,
-              });
-              const { store: next, added } = gate.appendSignature(store, sig);
-              if (added) {
-                gate.writeStore(next);
-                execFileSync("git", ["config", "user.name", "github-actions[bot]"]);
-                execFileSync("git", ["config", "user.email",
-                  "41898282+github-actions[bot]@users.noreply.github.com"]);
-                execFileSync("git", ["add", ".github/cla/signatures.json"]);
-                execFileSync("git", ["commit", "-m",
-                  `chore(cla): record CLA acceptance for @${author} (PR #${prNumber})`]);
-                execFileSync("git", ["push", "origin",
-                  `HEAD:${context.payload.repository.default_branch}`]);
-                core.info(`Recorded CLA signature for @${author}.`);
-              }
-              await setStatus("success", "CLA accepted and recorded.");
+            const { store, added } = gate.appendSignature(gate.readStore(), gate.makeSignature({
+              login: author, name: pr.user.name || author, pr: prNumber, commitSha: pr.head.sha, claVersion,
+            }));
+            if (added) {
+              gate.writeStore(store);
+              execFileSync("git", ["config", "user.name", "github-actions[bot]"]);
+              execFileSync("git", ["config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"]);
+              execFileSync("git", ["add", ".github/cla/signatures.json"]);
+              execFileSync("git", ["commit", "-m", `chore(cla): record CLA acceptance for @${author} (PR #${prNumber})`]);
+              execFileSync("git", ["push", "origin", `HEAD:${context.payload.repository.default_branch}`]);
+              core.info(`Recorded CLA signature for @${author}.`);
             }
-
-            // ---- 2a) PR body checkbox (PR template) — checked on open or edit -
-            if (context.eventName === "pull_request_target" &&
-                gate.prBodyMatchesCheckbox(pr.body)) {
-              await recordSignature();
-              return;
-            }
-
-            // ---- 2b) issue_comment: record a signature if the phrase matches ---
-            if (context.eventName === "issue_comment") {
-              const commenter = context.payload.comment.user.login;
-              const body = context.payload.comment.body;
-              const commenterIsAuthor =
-                commenter.toLowerCase() === author.toLowerCase();
-              if (commenterIsAuthor && gate.commentMatchesPhrase(body)) {
-                await recordSignature();
-                return;
-              }
-              // A non-matching comment on an unsigned PR: re-evaluate below.
-            }
-
-            // ---- 3) Already signed at the current version? --------------------
-            const store = gate.readStore();
-            if (gate.hasSigned(store.signatures, author, claVersion)) {
-              await setStatus("success", "CLA already accepted.");
-              return;
-            }
-
-            // ---- 4) Not signed → fail + one-time instruction comment ----------
-            const marker = "<!-- cla-gate:request -->";
-            const { data: comments } = await github.rest.issues.listComments({
-              owner: org, repo, issue_number: prNumber, per_page: 100,
+            // The PR's verify run (the `cla-check` check run) stays red until it runs again.
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner: org, repo, workflow_id: "cla-check.yml", event: "pull_request", head_sha: pr.head.sha, per_page: 1,
             });
-            const alreadyAsked = comments.some(
-              (c) => c.body && c.body.includes(marker),
-            );
-            if (!alreadyAsked) {
-              await github.rest.issues.createComment({
-                owner: org, repo, issue_number: prNumber,
-                body:
-                  `${marker}\n` +
-                  `Thanks for your contribution, @${author}! Before this PR can be ` +
-                  `merged we need a recorded acceptance of our ` +
-                  `[Contributor License Agreement](../blob/${context.payload.repository.default_branch}/CLA.md).\n\n` +
-                  `If you have already opened the PR, edit the PR description and check the box:\n\n` +
-                  `- [x] ${gate.AGREEMENT_PHRASE}\n\n` +
-                  `If the box is not in your PR description (old PR), post a new comment:\n\n` +
-                  `\`\`\`\n- [x] ${gate.AGREEMENT_PHRASE}\n\`\`\`\n\n` +
-                  `Your acceptance will be recorded in ` +
-                  `\`.github/cla/signatures.json\` and the \`cla-check\` will turn green.`,
-              });
+            const run = data.workflow_runs[0];
+            if (run?.conclusion === "failure") {
+              await github.rest.actions.reRunWorkflow({ owner: org, repo, run_id: run.id });
+              core.info(`Re-ran verify run ${run.id} for ${pr.head.sha}.`);
             }
-            await setStatus(
-              "failure",
-              `Awaiting CLA acceptance — check [x] box or post the phrase in a new comment.`,
-            );
-            core.setFailed(`@${author} has not accepted the CLA (version ${claVersion}).`);
