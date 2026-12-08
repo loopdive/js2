@@ -12,13 +12,8 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
-import { cancelledAnnexBReadHasNoEnclosingBinding } from "../shared/annexb-block-functions.js";
-import { resolvesToSourceBinding } from "./analysis/ast-scope.js";
-import {
-  resolvesInFunctionVarEnvironment,
-  isFunctionLocalDeclaration,
-  isScriptLocalDeclaration,
-} from "./analysis/function-var-environment.js";
+import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "../shared/annexb-block-functions.js";
+import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import { ts } from "../ts-api.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import {
@@ -138,6 +133,29 @@ function declaredBinding(name: ts.Identifier): NameBinding | undefined {
   return ANY;
 }
 
+/** A declared name can still affect value analysis without introducing a global binding. A declaration inside a
+ * function never does; a function declaration's own name is bound in its parent, so the walk starts there. In a
+ * Script, a block-scoped declaration has a lexical home in its block, loop head or catch, a function or class
+ * expression binds its name only inside itself, and an Annex B block function enters the variable environment only
+ * through an effective var copy. */
+function mayIntroduceGlobal(name: ts.Identifier): boolean {
+  const declaration = name.parent;
+  if (ts.findAncestor(declaration.parent, ts.isFunctionLike)) return false;
+  if (ts.isFunctionExpression(declaration) || ts.isClassExpression(declaration)) return false;
+  if (ts.isFunctionDeclaration(declaration))
+    return !annexBBlockFunctions(name.getSourceFile()).some((fn) => fn.declaration === declaration && !fn.writesVar);
+  let binding: ts.Node = declaration;
+  while (ts.isBindingElement(binding) || ts.isArrayBindingPattern(binding) || ts.isObjectBindingPattern(binding))
+    binding = binding.parent;
+  if (!ts.isVariableDeclaration(binding)) return true;
+  if (ts.isCatchClause(binding.parent)) return false;
+  const list = binding.parent;
+  return (
+    !(list.flags & ts.NodeFlags.BlockScoped) ||
+    (ts.isVariableStatement(list.parent) && ts.isSourceFile(list.parent.parent))
+  );
+}
+
 /** The value an assignment `x op= e` stores in `x`: `e` through a chain of `=`, `e` for a logical assignment. */
 function assignedValue(assignment: ts.BinaryExpression): ts.Expression {
   switch (assignment.operatorToken.kind) {
@@ -183,7 +201,7 @@ function keepsValue(reference: ts.Identifier): boolean {
  * One walk over `sourceFiles`: `bindings`, every binding and assignment of a name, by text ({@link declaredBinding},
  * the implicit `arguments` of every function that is no arrow function, assignments, `++` / `--`, `delete` and for-in /
  * for-of targets); `declarations`, per source, the declared names that can introduce a global binding
- * (not {@link isScriptLocalDeclaration}); `stores`, the writes that can; `escaped`, every name some reference of which lets its
+ * ({@link mayIntroduceGlobal}); `stores`, the writes that can; `escaped`, every name some reference of which lets its
  * value escape ({@link keepsValue});
  * `writes`, the stores and definitions they make (`memberWrites`); `createCallees`, the `Object` of every
  * `Object.create(…)` call.
@@ -229,12 +247,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
     if (ts.isIdentifier(node)) {
       const binding = declaredBinding(node);
-      if (binding)
-        bind(
-          node.text,
-          binding,
-          isFunctionLocalDeclaration(node) || isScriptLocalDeclaration(node) ? undefined : declared,
-        );
+      if (binding) bind(node.text, binding, mayIntroduceGlobal(node) ? declared : undefined);
       if (!isNonReferenceName(node) && !keepsValue(node)) escaped.add(node.text);
     }
     memberWrites(node, (write) => writes.push(write));
@@ -320,7 +333,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
           !!d.name &&
           d.getSourceFile() !== id.getSourceFile() &&
           sourceFiles.includes(d.getSourceFile()) &&
-          isScriptLocalDeclaration(d.name),
+          !mayIntroduceGlobal(d.name),
       )
     );
   };
@@ -339,7 +352,6 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         return (
           writtenKeys?.has("__proto__") === false &&
           !visible.has(name) &&
-          !resolvesInFunctionVarEnvironment(identifier) &&
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
           !isProvidedGlobalName(name) &&

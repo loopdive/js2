@@ -12337,14 +12337,6 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/analysis/function-var-environment.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "7363",
-      "nextBoundary": "Track lexical resolution against ordinary function variable environments and Annex B block-function bindings."
-    },
-    {
       "path": "src/ir/analysis/ast-scope.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

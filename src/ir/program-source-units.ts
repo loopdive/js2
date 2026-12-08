@@ -177,13 +177,13 @@ function lowerUnitOnce(
       if (!evaluation) return undefined;
       const declaration = literalFunctionDeclaration(evaluation.source);
       const { unit, contract } = sourceCallableUnit(identity, lowering.signatures, declaration);
-      return (
-        unit && {
-          callee: irUnitFuncRef({ unitId: unit.id, name: unit.name }),
-          returnType: contract.returnType,
-          inputs: evaluation.inputs,
-        }
-      );
+      if (!unit)
+        throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a caller eval source has no function unit");
+      return {
+        callee: irUnitFuncRef({ unitId: unit.id, name: unit.name }),
+        returnType: contract.returnType,
+        inputs: evaluation.inputs,
+      };
     },
     literalEvalCalledInit: (call) => {
       const called = lowering.literalCode.evalCalls.get(call);
