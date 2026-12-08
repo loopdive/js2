@@ -32,8 +32,9 @@
  * move the shared vocabulary below the IR rather than routing a new edge
  * through the bridge.
  */
+import { isScriptVarFunction } from "../../shared/annexb-block-functions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
-import { occurrenceIsWriteTarget, outermostParenthesized } from "../../shared/binding-writes.js";
+import { occurrenceIsWriteTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
@@ -239,8 +240,7 @@ export function collectReferencedIdentifiers(node: ts.Node, names: Set<string>, 
  * question is lexical and needs no checker: it covers the JavaScript declaration forms, with hoisting. False means
  * the name is read from the global environment, whatever that holds at run time.
  *
- * Where hoisting depends on strictness the answer leans to yes: a function declaration in a block counts for its
- * whole function or file, because Annex B.3.3 makes it a `var` there in sloppy code.
+ * Script bindings follow Annex B.3.2 eligibility. Inside functions the answer conservatively includes block functions.
  */
 export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
@@ -297,7 +297,8 @@ function scopeNames(scope: ts.Node, argumentsObject: boolean): ReadonlySet<strin
   if (ts.isSourceFile(scope) || ts.isClassStaticBlockDeclaration(scope))
     for (const statement of statementsOf(scope)) collectVarAndTopLevelDecls(statement, names, true);
   for (const declaration of lexicalDeclarations(scope)) addLexicalNames(declaration, names);
-  if (isFunctionScopeBoundary(scope) || ts.isSourceFile(scope)) declaredFunctionNames(scope, names);
+  if (isFunctionScopeBoundary(scope) || ts.isSourceFile(scope))
+    declaredFunctionNames(scope, names, ts.isSourceFile(scope) ? scope : undefined);
   return names;
 }
 
@@ -322,7 +323,8 @@ function addLexicalNames(declaration: ts.Node, names: Set<string>): void {
   if (ts.isVariableDeclarationList(list)) {
     if (!isVarList(list)) addDeclaratorNames(list, names);
   } else if (ts.isVariableDeclaration(declaration)) addBindingNames(declaration.name, names);
-  else if (ts.isClassDeclaration(declaration) && declaration.name) names.add(declaration.name.text);
+  else if ((ts.isClassDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) && declaration.name)
+    names.add(declaration.name.text);
   else if (ts.isImportDeclaration(declaration) && declaration.importClause) {
     const { name, namedBindings } = declaration.importClause;
     if (name) names.add(name.text);
@@ -333,14 +335,12 @@ function addLexicalNames(declaration: ts.Node, names: Set<string>): void {
   }
 }
 
-/**
- * Every function declaration under `scope` at any block depth, outside nested functions: Annex B.3.3 makes a sloppy
- * block function a `var` of its function or file, so the walk leans to "bound".
- */
-function declaredFunctionNames(scope: ts.Node, names: Set<string>): void {
+/** Function declarations visible in the var scope, excluding cancelled script block functions. */
+function declaredFunctionNames(scope: ts.Node, names: Set<string>, script?: ts.SourceFile): void {
   forEachChild(scope, (child) => {
-    if (ts.isFunctionDeclaration(child) && child.name) names.add(child.name.text);
-    else if (!isFunctionScopeBoundary(child)) declaredFunctionNames(child, names);
+    if (ts.isFunctionDeclaration(child) && child.name) {
+      if (!script || isScriptVarFunction(script, child)) names.add(child.name.text);
+    } else if (!isFunctionScopeBoundary(child)) declaredFunctionNames(child, names, script);
   });
 }
 
@@ -356,6 +356,43 @@ interface ArgumentsUsePlan {
   computedReads: boolean;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
+const stableArguments = new WeakMap<ts.FunctionExpression, boolean>();
+/** An ordinary function with no formals has an empty parameter map, even in sloppy mode. */
+export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpression {
+  if (
+    !ts.isFunctionExpression(fn) ||
+    fn.parameters.length ||
+    fn.asteriskToken ||
+    fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
+    ownArgumentsObjectUse(fn) !== "other"
+  )
+    return false;
+  const cached = stableArguments.get(fn);
+  if (cached !== undefined) return cached;
+  const unsafe = (node: ts.Node): true | undefined => {
+    if (isFunctionScopeBoundary(node) && !ts.isArrowFunction(node)) return;
+    if (ts.isWithStatement(node)) return true;
+    if (ts.isCallExpression(node)) {
+      const callee = skipOuterExpressions(node.expression);
+      if (ts.isIdentifier(callee) && callee.text === "eval") return true;
+    }
+    if (ts.isIdentifier(node) && node.text === "arguments" && namesBinding(node) && argumentsObjectOwner(node) === fn) {
+      if (
+        occurrenceIsWriteTarget(node) ||
+        (ts.isVariableDeclaration(node.parent) && node.parent.name === node) ||
+        ts.isBindingElement(node.parent)
+      )
+        return true;
+      for (let ancestor = node.parent; ancestor !== fn; ancestor = ancestor.parent)
+        if (ts.isArrowFunction(ancestor)) return true;
+    }
+    return forEachChild(node, unsafe);
+  };
+  const stable = !unsafe(fn.body);
+  stableArguments.set(fn, stable);
+  return stable;
+}
+
 export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObjectUse {
   return argumentsUsePlan(fn).use;
 }

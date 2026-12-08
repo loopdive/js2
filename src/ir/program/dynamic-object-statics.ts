@@ -13,11 +13,17 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { OWN_KEY_LIST_STATICS } from "../runtime/contracts/manifest.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, carried, type ChainBuilders } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
-import { MEMBER_ACCESS_ARM, article, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  article,
+  holdsFamily,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 
 const HELPER_PREFIX = "__ir_object_static:";
 /** The front end's helper symbol for `Object.<name>`. */
@@ -31,14 +37,14 @@ export function objectStaticOfHelper(symbol: string): NativeObjectStatic | undef
 export type ObjectStaticBuilders = ChainBuilders & {
   /** A fresh slot of the function being legalized, named `name`: a loop's index or accumulator. */
   readonly slot: (name: string, type: IrSlotDef["type"]) => number;
-  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
+  /** `held`: the kinds `value` may hold, where fewer than its own (one arm of a kind chain). */
+  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
 };
 type Call = Extract<IrInstr, { kind: "call" }>;
-type Arm = (result: IrValueId) => IrInstr[];
 
 /** The kinds the kernel's own-property roles serve: an ordinary object and a function object. */
 const served = (kind: CarrierKind): boolean =>
@@ -71,17 +77,22 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
       literal?.kind === "const" && literal.value.kind === "f64"
         ? String(literal.value.value)
         : constantArgumentOf(b.definitions, operand);
+    const resolved = known === "valueOf" && holdsFamily(b.program, "object");
     const safeMiss =
       known !== undefined &&
       !isRealmCatalogKey(known) &&
-      !(b.program.objects.wrappers.has("String") && isArrayIndexKey(known));
+      !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
     const [text, key, found] = [b.fresh(), b.fresh(), b.fresh()];
     const query = [
       ...(known === undefined ? toPropertyKey(b, instr, operand, text) : [b.text(known, text)]),
       carried(text, key),
-      realmCall("js.object.has", [receiver, key], safeMiss ? r : found),
+      realmCall(
+        resolved ? "js.object.has-resolved" : "js.object.has",
+        [receiver, key],
+        resolved || safeMiss ? r : found,
+      ),
     ];
-    if (safeMiss) return query;
+    if (resolved || safeMiss) return query;
     return [
       ...query,
       b.branch(

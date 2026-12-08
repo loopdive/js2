@@ -7,6 +7,7 @@ import { ERROR_FIELD, MODE_FIELD, PARAM_FIELD_OFFSET, SENT_FIELD, sanitizeTypeNa
 import type { AsyncHostCapabilityId, PreparedAsyncHostCapabilityId } from "../ir/async-runtime-providers.js";
 import {
   assertPreparedIrAsyncRuntimeCurrent,
+  awaitedOperand,
   preparedIrAsyncFrameCapabilityFailure,
   type CurrentPreparedIrAsyncRuntime,
 } from "../ir/async-plan.js";
@@ -338,7 +339,10 @@ function preparedCfg(
               }),
               awaited: {
                 emit: (_ctx: CodegenContext, fctx: FunctionContext): ValType => {
-                  const type = emitGet(fctx, Number(terminal.awaited));
+                  const awaited = awaitedOperand(terminal, (cause) => {
+                    throw new Error(`IR async function ${fn.name} has a ${cause} suspend`);
+                  });
+                  const type = emitGet(fctx, Number(awaited));
                   if (type.kind === "f64" && numberAdapter("number.box")) {
                     emitToExtern(fctx, type);
                     return { kind: "externref" };

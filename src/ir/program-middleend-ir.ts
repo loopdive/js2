@@ -11,6 +11,7 @@ import { deadCode } from "./passes/dead-code.js";
 import { simplifyCFG } from "./passes/simplify-cfg.js";
 import { inlineSmall } from "./passes/inline-small.js";
 import { monomorphize } from "./passes/monomorphize.js";
+import { narrowCounters } from "./passes/narrow-counters.js";
 import { runTaggedUnions } from "./passes/tagged-unions.js";
 import { batchStringConcat } from "./passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "./runtime/manifest.js";
@@ -66,18 +67,19 @@ export function optimizePreparedIrProgramIr(
     if (controls.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
-  const hygienic = input.ir.functions.map((fn) =>
-    validate(runHygienePassesIr(fn, allocations, controls.gvnMode, counters)),
-  );
+  const hygiene = (fn: IrFunction): IrFunction => runHygienePassesIr(fn, allocations, controls.gvnMode, counters);
+  const hygienic = input.ir.functions.map((fn) => {
+    const clean = hygiene(fn);
+    const narrowed = narrowCounters(clean);
+    return validate(narrowed === clean ? clean : hygiene(narrowed));
+  });
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const inlined = { ...input.ir, ...inlineSmall({ ...input.ir, functions: hygienic }, allocations) };
   assertPreparedIrProgramPopulation({ ...input, ir: inlined });
   const mono = monomorphize(
     {
       ...inlined,
-      functions: inlined.functions.map((fn) =>
-        validate(runHygienePassesIr(fn, allocations, controls.gvnMode, counters)),
-      ),
+      functions: inlined.functions.map((fn) => validate(hygiene(fn))),
     },
     allocations,
   );
@@ -107,16 +109,11 @@ export function optimizePreparedIrProgramIr(
     ...inlined,
     ...tagged.module,
     functions: tagged.module.functions.map((fn) => {
-      const optimized = runHygienePassesIr(fn, allocations, controls.gvnMode, counters);
+      const optimized = hygiene(fn);
       return validate(
         batch === "off"
           ? optimized
-          : runHygienePassesIr(
-              batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)),
-              allocations,
-              controls.gvnMode,
-              counters,
-            ),
+          : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch))),
       );
     }),
   };

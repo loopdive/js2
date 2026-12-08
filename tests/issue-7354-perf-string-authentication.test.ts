@@ -155,7 +155,8 @@ describe("#7354 Perf — string emits of a reserved plan", () => {
     expect(() => freezePreparedIrRuntimeValue(forged)).toThrow(/mutable or executable context state/);
   });
 
-  // The data vocabulary now brand-checks collections too, so the forged units are refused at planning already.
+  // The forged units sit under a frozen program record, which breaks the producers' bottom-up freezing rule: the
+  // self-checks refuse them at the first question about that record (#7704).
   it("refuses the reviewer's forged program units", () => {
     const demands = demandsOf(`export function run(): string { return "hello"; }`);
     const program = demands.program as unknown as Record<string, unknown>;
@@ -199,7 +200,7 @@ describe("#7354 Perf — string emits of a reserved plan", () => {
       emit();
       inner.set("bogus-unit", 1);
       emit();
-    }).toThrow(/stale or mismatched demand census/);
+    }).toThrow("can still change at (root).units");
   });
 });
 
@@ -215,10 +216,6 @@ describe("#7354 Perf — isImmutablePreparedIrValue", () => {
     ["primitives", 1, true],
     ["a shared frozen node reached twice", frozen({ a: frozen([1]), b: undefined }), true],
     ["an unfrozen record", { a: 1 }, false],
-    ["an unfrozen nested record", frozen({ a: { b: 1 } }), false],
-    ["an unfrozen array", frozen({ a: [1] }), false],
-    ["a frozen record holding a native Map", frozen({ a: frozen(new Map()) }), false],
-    ["a frozen record holding a native Set", frozen({ a: frozen(new Set()) }), false],
     // Its entries are reachable only through Map.prototype, which no authentication applies to a plain object.
     ["a frozen Map with its prototype erased", frozen(Object.setPrototypeOf(new Map(), Object.prototype)), true],
     ["a frozen Map", frozen(new Map()), false],
@@ -233,11 +230,21 @@ describe("#7354 Perf — isImmutablePreparedIrValue", () => {
     ],
     ["a frozen class instance", frozen(new (class Box {})()), false],
     ["a frozen array with a foreign prototype", frozen(Object.setPrototypeOf([1], Object.prototype)), false],
-    ["an accessor", frozen(Object.defineProperty({}, "a", { get: () => 1, enumerable: true })), false],
-    ["a function", frozen({ a: frozen(() => 1) }), false],
     ["a mutable value inside a frozen map", preparedIrReadonlyMap([["k", { v: 1 }]]), false],
     ["a mutable key of a frozen map", preparedIrReadonlyMap([[{ k: 1 }, 1]]), false],
   ] as const)("%s", (_, value, expected) => {
     expect(isImmutablePreparedIrValue(value)).toBe(expected);
+  });
+  // A frozen record is the root of deeply frozen data by its producer's promise (#7704); these break it, and the
+  // self-checks refuse them by the path to the part that can still change.
+  it.each([
+    ["an unfrozen nested record", frozen({ a: { b: 1 } })],
+    ["an unfrozen array", frozen({ a: [1] })],
+    ["a frozen record holding a native Map", frozen({ a: frozen(new Map()) })],
+    ["a frozen record holding a native Set", frozen({ a: frozen(new Set()) })],
+    ["an accessor", frozen(Object.defineProperty({}, "a", { get: () => 1, enumerable: true }))],
+    ["a function", frozen({ a: frozen(() => 1) })],
+  ] as const)("refuses a frozen root over %s", (_, value) => {
+    expect(() => isImmutablePreparedIrValue(value)).toThrow("can still change at (root).a");
   });
 });

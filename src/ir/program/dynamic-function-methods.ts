@@ -13,7 +13,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   IR_CLOSURE_APPLY_ARGUMENTS,
   IR_CLOSURE_ARGUMENT,
-  IR_CLOSURE_ARGUMENT_COUNT,
   IR_CLOSURE_ARGUMENT_LIST,
   IR_CLOSURE_ARGUMENTS,
   IR_CLOSURE_BIND,
@@ -28,18 +27,19 @@ import {
 } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
+import { I32, type Arm } from "./dynamic-value-chains.js";
 import { unlessStringObject } from "./own-property-guards.js";
-import { closureCall, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { argumentCount, closureCall, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readArrayLikeLength } from "./dynamic-array-like.js";
 import { nonNegative } from "./dynamic-number-steps.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
+import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 };
-type Arm = (result: IrValueId) => IrInstr[];
 /** The caller's call: a {@link BuiltinCall} that always has its argument vector. */
 export type CallerCall = BuiltinCall & { readonly argumentVector: IrValueId };
 /** A rung only the caller tests (`BuiltinRung`, over a {@link CallerCall}). */
@@ -205,14 +205,15 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
 function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrInstr[] {
   const { argumentVector: vector } = call;
   const create: Arm = (r) => {
-    const [bound, length, name, nameValue, no] = Array.from({ length: 5 }, b.fresh);
+    const [bound, length, name, nameValue, none, no] = Array.from({ length: 6 }, b.fresh);
     return [
       closureCall(IR_CLOSURE_BIND, [call.receiver, vector], bound),
       ...boundLength(b, call, vector, length),
       ...boundName(b, call, name),
       carried(name, nameValue),
+      { kind: "const", value: { kind: "i32", value: FUNCTION_CONSTRUCTOR_KIND.none }, result: none, resultType: I32 },
       { kind: "const", value: { kind: "bool", value: false }, result: no, resultType: BOOLEAN },
-      realmCall("js.object.init-function", [bound, nameValue, length, no, no]),
+      realmCall("js.object.init-function", [bound, nameValue, length, none, no]),
       carried(bound, r),
     ];
   };
@@ -239,7 +240,7 @@ function boundLength(b: ObjectStaticBuilders, call: BuiltinCall, vector: IrValue
   };
   return [
     ...length.instrs,
-    closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
+    argumentCount(vector, count),
     numberConst(1, one),
     { kind: "binary", op: "f64.sub", lhs: count, rhs: one, result: after, resultType: F64 },
     ...nonNegative(b, after, bound),

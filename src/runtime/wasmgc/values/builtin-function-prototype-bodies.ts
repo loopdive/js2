@@ -2,6 +2,7 @@
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
   builtinUndefined,
+  ensureBuiltinRealm,
   builtinFailure,
   sourceClosureOrdinal,
   type BuiltinFunctionDefinition,
@@ -9,14 +10,19 @@ import {
 import {
   abortIfUnmodelled,
   buildBuiltinFunctionEntryGet,
+  createdKeyMiss,
   findInStorage,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD } from "./builtin-function-layouts.js";
+import { checkKernelGetStatus } from "./kernel-get-body.js";
+import { buildHintedDataGet } from "./hinted-data-get.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
+  readonly hashedStringType: number;
+  readonly stringWrapperType?: number;
   readonly isExtensible: FuncHandle;
 }
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -29,22 +35,50 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: d.objectTypeIdx },
 ];
-/** The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown. */
-const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
-  ...abortIfUnmodelled(d, object(d, cursor)),
-  ...object(d, cursor),
-  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-  { op: "extern.convert_any" },
-];
+/**
+ * The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown, unless its
+ * initial shape is known or (#7372 slice 3) the lookup's `key` is one only a write creates on the global object
+ * (`createdKeyMiss`), so the walk continues to the seeded parent.
+ */
+const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: number): Instr[] => {
+  const unmodelled = abortIfUnmodelled(
+    d,
+    object(d, cursor),
+    key === undefined ? [] : createdKeyMiss(d, cursor, key, 0),
+  );
+  return [
+    ...(d.partialObjectShapes.length
+      ? [
+          {
+            op: "block",
+            blockType: empty,
+            body: [
+              ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
+                get(cursor),
+                { op: "global.get", index: singleton },
+                call(d.sameValue),
+                { op: "br_if", depth: 0 },
+              ]),
+              ...unmodelled,
+            ],
+          } satisfies Instr,
+        ]
+      : unmodelled),
+    ...object(d, cursor),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+    { op: "extern.convert_any" },
+  ];
+};
 /** Returns actual parent, or an explicit gap. Null on the incomplete anchor is not public absence. */
 export function ordinaryParent(
   d: BuiltinFunctionPrototypeOperands,
   cursor: number,
   next: number,
   gap: Instr[],
+  key?: number,
 ): Instr[] {
   return [
-    ...parentLink(d, cursor),
+    ...parentLink(d, cursor, key),
     { op: "local.tee", index: next },
     { op: "ref.is_null" },
     {
@@ -83,7 +117,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
       { name: "next", type: { kind: "externref" } },
     ],
     body: [
-      call(d.initializer),
+      ...ensureBuiltinRealm(d),
       get(0),
       set(2),
       {
@@ -105,7 +139,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               // Do not follow a parent or report its incompleteness until the own entry misses.
               get(3),
               { op: "ref.is_null" },
-              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2)) },
+              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2), 1) },
             ],
             else: [
               get(2),
@@ -134,23 +168,40 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
     ],
   };
 }
-export function buildBuiltinFunctionGet(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
+export function buildBuiltinFunctionGet(
+  d: BuiltinFunctionPrototypeOperands,
+  result: "status-value" | "value" = "status-value",
+): BuiltinFunctionDefinition {
+  const [entry, getter, status] = [3, 4, 5];
+  const foundStatus = (): Instr[] => (result === "value" ? [] : [n(1)]);
+  const fast = buildHintedDataGet(d, entry, status + 1, foundStatus);
   return {
     locals: [
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "getter", type: { kind: "externref" } },
       { name: "status", type: { kind: "i32" } },
+      ...fast.locals,
     ],
     body: [
+      ...fast.body,
       get(0),
       get(1),
       call(d.lookup),
-      set(3),
-      { op: "local.tee", index: 5 },
+      set(entry),
+      { op: "local.tee", index: status },
       n(1),
       { op: "i32.ne" },
-      { op: "if", blockType: empty, then: [get(5), ...builtinUndefined(d), { op: "return" }] },
-      ...buildBuiltinFunctionEntryGet(d, 3, 2, 4),
+      {
+        op: "if",
+        blockType: empty,
+        then: [
+          get(status),
+          ...(result === "value" ? checkKernelGetStatus() : []),
+          ...builtinUndefined(d),
+          { op: "return" },
+        ],
+      },
+      ...buildBuiltinFunctionEntryGet(d, entry, 2, getter, foundStatus),
     ],
   };
 }

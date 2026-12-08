@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
+import { isClassDefinition } from "../shared/class-syntax.js";
 
 /** (#3142) The synthetic claim-unit name for the module-level statement list. */
 export const MODULE_INIT_UNIT_NAME = "<module-init>";
@@ -25,6 +26,22 @@ export function collectModuleInitPopulation(sourceFile: ts.SourceFile): ts.State
     population.push(stmt);
   }
   return population;
+}
+
+/**
+ * (#7840) The Prepared whole-program path's module-init population: `population` (`collectModuleInitPopulation`'s) and,
+ * in source order among its statements, each class declaration with code, whose definition and binding initialization
+ * that path evaluates at its statement (`class-values.ts`). The ordinary pipeline keeps the shared population: its
+ * class lowering evaluates no class statement.
+ */
+export function preparedModuleInitPopulation(
+  sourceFile: ts.SourceFile,
+  population: readonly ts.Statement[],
+): readonly ts.Statement[] {
+  const shared = new Set(population);
+  return sourceFile.statements.filter(
+    (statement) => shared.has(statement) || (isClassDefinition(statement) && ts.isClassDeclaration(statement)),
+  );
 }
 
 /**
