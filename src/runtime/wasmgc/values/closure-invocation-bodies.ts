@@ -256,16 +256,26 @@ export function buildClosureMethodArgumentState(
   return [...setupInstrs, ...publishExtras(state, closureArity + 2, Math.max(0, arity - closureArity))];
 }
 
+/** A new argument vector of the `count` (> 0) parameters from `firstLocal`. */
+function packVector(state: ClosureArgumentState, firstLocal: number, count: number): Instr[] {
+  return [
+    { op: "i32.const", value: count },
+    ...Array.from({ length: count }, (_, index): Instr => ({ op: "local.get", index: firstLocal + index })),
+    { op: "array.new_fixed", typeIdx: state.extrasArrTypeIdx, length: count },
+    { op: "struct.new", typeIdx: state.extrasVecTypeIdx },
+  ];
+}
+
 function publishExtras(state: ClosureArgumentState, firstLocal: number, count: number): Instr[] {
   const vector: Instr[] = count
-    ? [
-        { op: "i32.const", value: count },
-        ...Array.from({ length: count }, (_, index): Instr => ({ op: "local.get", index: firstLocal + index })),
-        { op: "array.new_fixed", typeIdx: state.extrasArrTypeIdx, length: count },
-        { op: "struct.new", typeIdx: state.extrasVecTypeIdx },
-      ]
+    ? packVector(state, firstLocal, count)
     : [{ op: "ref.null", typeIdx: state.extrasVecTypeIdx }];
   return [...vector, { op: "global.set", index: state.extrasArgv }];
+}
+
+/** (#7927) `js.closure.vector:N`: its N parameters as a new argument vector. */
+export function buildVectorBody(state: ClosureArgumentState, count: number): Instr[] {
+  return [...packVector(state, 0, count), { op: "extern.convert_any" }];
 }
 
 export function buildPublishExtraArgumentsBody(state: ClosureArgumentState, count: number): Instr[] {

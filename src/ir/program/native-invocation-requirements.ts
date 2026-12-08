@@ -8,6 +8,7 @@ import {
   closureInvocationKind,
   closureMethodArity,
   publishExtrasArity,
+  closureVectorArity,
 } from "../core/closure-invocation-callables.js";
 import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables.js";
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
@@ -74,6 +75,8 @@ export interface NativeInvocationRequirements {
   readonly argumentExtra: boolean;
   readonly extrasVector: boolean;
   readonly publishExtrasArities: readonly number[];
+  /** (#7927) The arities of the argument vectors some site packs (`js.closure.vector:N`). */
+  readonly vectorArities: readonly number[];
   /** (#7844) Some [[Construct]] records its callee (`js.closure.publish-construct`). */
   readonly publishConstruct: boolean;
   /** (#7844) Some entry takes that record (`js.closure.take-new-target`). */
@@ -291,6 +294,7 @@ function calculate(
         kind,
         ...(kind === "apply-arguments" ? { dynamicCallee: true } : {}),
         ...(kind === "publish-extras" ? { arity: publishExtrasArity(binding.symbol)! } : {}),
+        ...(kind === "vector" ? { arity: closureVectorArity(binding.symbol)! } : {}),
       });
       continue;
     }
@@ -397,9 +401,8 @@ function calculate(
     extrasVector: uses.some((use) => use.kind === "extras-vector"),
     publishConstruct: uses.some((use) => use.kind === "publish-construct"),
     takeNewTarget: uses.some((use) => use.kind === "take-new-target"),
-    publishExtrasArities: [...new Set(uses.flatMap((use) => (use.kind === "publish-extras" ? [use.arity!] : [])))].sort(
-      (a, b) => a - b,
-    ),
+    publishExtrasArities: aritiesOf(uses, "publish-extras"),
+    vectorArities: aritiesOf(uses, "vector"),
     builtinCaller,
     callerCallables: BUILTIN_CALLER_CALLABLES.filter((kind) => uses.some((use) => use.kind === kind)).map((kind) => ({
       kind,
@@ -472,3 +475,7 @@ function needsObjectResultProof(source: NativeSourceClosureRequirements): boolea
 
 /** A use checks only that the planner issued the pack (`issued-packs.ts`). */
 export const assertNativeInvocationRequirementsIssued = invocationPacks.assertIssued;
+
+/** The distinct arities of the `kind` uses, ascending. */
+const aritiesOf = (uses: readonly NativeInvocationUse[], kind: NativeInvocationUse["kind"]): readonly number[] =>
+  [...new Set(uses.flatMap((use) => (use.kind === kind ? [use.arity!] : [])))].sort((a, b) => a - b);
