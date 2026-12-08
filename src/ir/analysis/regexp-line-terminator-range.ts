@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../runtime/contracts/regexp-bytecode.js";
+import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../shared/contracts/regexp-line-terminator.js";
 import { stripParens } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 

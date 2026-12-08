@@ -18478,6 +18478,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/regexp-line-terminator.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/regexp-unicode-ranges.ts",
       "path": "src/shared/contracts/math-extrema.ts",
       "state": "clean",
