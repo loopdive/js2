@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
+import { REALM_GLOBAL_NAMES, OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-keys.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   DATE_ID,
@@ -73,7 +75,10 @@ export interface NativeRealmDescription {
    */
   readonly restrictedFunctionAccessors: boolean;
   readonly scriptProperties?: readonly string[];
-  /** (#7372 slice 3) The global object's keys only a sloppy write creates: proven absent until it runs. */
+  /**
+   * (#7372 slice 3, #7363) The global object's keys no realm property answers: a key only a sloppy write creates, or
+   * one only a global direct eval's `var` instantiates. Each is proven absent until that write or eval runs.
+   */
   readonly createdProperties?: readonly string[];
   readonly numberUses: readonly {
     readonly occurrence: number;
@@ -545,9 +550,25 @@ function calculate(
   const numbers = numberUses(access);
   const held = new Set([...heldFamilies(access.uses, program), ...heldPrototypeMethods(access.uses)]);
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
-    bindings.flatMap((binding) => (binding.objectProperty ? binding.names : [])),
+    bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
   );
-  const createdProperties = program.startup.flatMap((plan) => plan.createdProperties ?? []);
+  // (#7363) A global direct eval's `var` name, read through the global binding object by its constant key.
+  const evalPropertyKeys = access.uses.flatMap(({ feature, constantKey }) =>
+    feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
+  );
+  if (
+    evalPropertyKeys.some(
+      (name) =>
+        isProvidedGlobalName(name) ||
+        REALM_GLOBAL_NAMES.has(name) ||
+        OBJECT_PROTOTYPE_KEYS.has(name) ||
+        Object.hasOwn(Object.prototype, name),
+    )
+  )
+    fail("eval property collides with an intrinsic");
+  const createdProperties = [
+    ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
+  ];
   if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
   if (
     !selectedSource &&

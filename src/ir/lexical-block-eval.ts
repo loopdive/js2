@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { evalBodyHasUseStrictDirective, type ParsedEvalScript } from "../frontend/eval/script.js";
+import type { ParsedEvalScript } from "../frontend/eval/script.js";
+import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
 import { annexBBlockFunctions } from "../shared/annexb-block-functions.js";
 import { identifierWritesOf, isNonReferenceName } from "../shared/binding-writes.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
@@ -76,6 +77,7 @@ export function mayObserveUnmodelledEvalRealm(
   sources: readonly ts.SourceFile[],
   evalSources: ReadonlySet<ts.SourceFile>,
   scriptVars: ReadonlySet<string> | undefined,
+  permitsDescriptorRead?: (call: ts.CallExpression) => boolean,
 ): boolean {
   const blockNames = new Set(
     [...evalSources].flatMap((file) => annexBBlockFunctions(file).map(({ declaration }) => declaration.name.text)),
@@ -84,6 +86,7 @@ export function mayObserveUnmodelledEvalRealm(
     const receiver = node.kind === ts.SyntaxKind.ThisKeyword;
     if (receiver || (ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))) {
       const use = node.parent;
+      if (ts.isCallExpression(use) && use.arguments[0] === node && permitsDescriptorRead?.(use)) return;
       const key = ts.isPropertyAccessExpression(use) && use.expression === node ? use.name.text : undefined;
       const localReceiver =
         receiver &&
