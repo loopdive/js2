@@ -167,8 +167,9 @@ export interface NativeBuiltinFunctionReservations {
   /** (#7354 G1) The held families' ordinary objects, by catalog id. */
   readonly objects: readonly { readonly id: string; readonly global: GlobalReservation }[];
   /**
-   * (#7739) Where the realm holds an identity-only or fixed row: the named abort of each, by catalog id, and the
-   * dispatch to them (`buildUnmodelledDispatch`).
+   * (#7739) Where the realm holds an identity-only or fixed row, or a row a complete own-name or own-key query
+   * refuses (the realm root too): the named abort of each, by catalog id, and the dispatch to them
+   * (`buildUnmodelledDispatch`).
    */
   readonly unmodelled?: {
     readonly dispatch: FunctionReservation;
@@ -302,13 +303,14 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   same(declaration.signature, { params: [ext, ext, ext, f64], results: [ext] }, "wrong descriptor return-target ABI");
   return inventory;
 }
-/** Named refusals for incomplete rows reached by kernel operations or a complete own-name query. */
-const unmodelledIds = ({ requirements, partialOwnNames }: NativeBuiltinFunctionRequests): string[] => [
+/** Named refusals for incomplete rows reached by kernel operations or a complete own-name or own-key query. */
+const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: NativeBuiltinFunctionRequests): string[] => [
   ...new Set([
     ...[...requirements.intrinsics, ...(requirements.objects ?? [])]
       .filter((row) => row.identityOnly || row.fixed)
       .map((row) => row.id),
     ...partialOwnNames,
+    ...partialOwnKeys,
   ]),
 ];
 function resourceKeys(requests: NativeBuiltinFunctionRequests): readonly string[] {
@@ -653,6 +655,7 @@ function operands(
     getPrototypeOf: pack.functions.getPrototypeOf.handle,
     lookup: pack.functions.lookup.handle,
     isExtensible: pack.functions.isExtensible.handle,
+    ...(pack.requests.requirements.nonExtensibleObjects && { nonExtensibleObjects: true as const }),
     sameValue: dd.sameValue.sameValue.handle,
     ...(pack.unmodelled && { unmodelled: pack.unmodelled.dispatch.handle }),
     ...(wrappers && {

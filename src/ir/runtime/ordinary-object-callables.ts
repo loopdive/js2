@@ -90,6 +90,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.has-resolved": declaration("js.object.has-resolved", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  "js.object.global-binding-object": declaration("js.object.global-binding-object", [EXTERNAL], [EXTERNAL]),
   "js.object.computed-known": declaration("js.object.computed-known", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
   // RequireObjectCoercible.
@@ -133,6 +134,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7574, #7710) A fresh realm array of an object's own string keys: every one, or the enumerable ones.
   "js.object.own-names": declaration("js.object.own-names", [EXTERNAL], [EXTERNAL]),
   "js.object.own-enumerable-names": declaration("js.object.own-enumerable-names", [EXTERNAL], [EXTERNAL]),
+  // (#7727) IsExtensible and PreventExtensions of an ordinary or function object; SetIntegrityLevel and
+  // TestIntegrityLevel, frozen when the i32 is 1, sealed when 0 (`object-static-bodies.ts`).
+  "js.object.is-extensible": declaration("js.object.is-extensible", [EXTERNAL], [BOOLEAN]),
+  "js.object.prevent-extensions": declaration("js.object.prevent-extensions", [EXTERNAL], [BOOLEAN]),
+  "js.object.set-integrity": declaration("js.object.set-integrity", [EXTERNAL, I32], [BOOLEAN]),
+  "js.object.test-integrity": declaration("js.object.test-integrity", [EXTERNAL, I32], [BOOLEAN]),
   // (#7354 P1, G1) The built-in function object the realm holds for `selector` (its index in
   // `NATIVE_VALUE_INTRINSICS`), and HasOwnProperty of a canonical key on an ordinary or function object, also
   // requiring the enumerable attribute when `selector` is 1.

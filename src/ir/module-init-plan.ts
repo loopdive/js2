@@ -79,6 +79,7 @@ export interface BuildIrModuleInitPlanInput {
   readonly called?: boolean;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
+  readonly evalVarProperty?: boolean;
   readonly scriptVarProperty?: (declaration: ts.VariableDeclaration) => boolean;
   /** (#7372 slice 3) The global object's properties a sloppy write of an undeclared name creates. */
   readonly createdProperties?: readonly string[];
@@ -490,7 +491,15 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   }
 
   bindings.push(
-    ...nestedVarBindings(sourceFile, sourceId, scriptVarModel, declarationOrder, declarationOrdinal, redeclared),
+    ...nestedVarBindings(
+      sourceFile,
+      sourceId,
+      scriptVarModel,
+      declarationOrder,
+      declarationOrdinal,
+      redeclared,
+      input.evalVarProperty === true,
+    ),
   );
   bindings.push(...valueBindings);
   const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
@@ -572,6 +581,7 @@ function nestedVarBindings(
   declarationOrder: readonly ts.Node[],
   firstOrdinal: number,
   redeclared: ReadonlyMap<ts.Node, number>,
+  evalProperty: boolean,
 ): IrModuleInitBindingIntent[] {
   return declarationOrder.slice(firstOrdinal).flatMap((declaration, index) => {
     const binding = declaration as ts.VariableDeclaration | ts.BindingElement;
@@ -585,7 +595,8 @@ function nestedVarBindings(
         declarationKind: "var" as const,
         mutable: true,
         initialization: "undefined-at-instantiation" as const,
-        globalBindingId: irModuleGlobalBindingId(sourceId, declarationOrdinal),
+        ...(evalProperty ? { objectProperty: "eval" as const } : {}),
+        globalBindingId: evalProperty ? null : irModuleGlobalBindingId(sourceId, declarationOrdinal),
         tdzBindingId: null,
         ...sourceRange(declaration, sourceFile),
       }),

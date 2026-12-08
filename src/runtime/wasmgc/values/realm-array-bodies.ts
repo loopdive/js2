@@ -17,7 +17,12 @@ import {
 } from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
-import { eachOwnKey, type OwnKeyWalkOperands } from "./own-key-walk-bodies.js";
+import {
+  abortAtPartialReceivers,
+  eachOwnKey,
+  type OwnKeyWalkOperands,
+  type PartialOwnKeyReceiver,
+} from "./own-key-walk-bodies.js";
 
 /** The realm string literals the array bodies read. */
 export const REALM_ARRAY_LITERALS = Object.freeze(["Invalid array length", "Cannot redefine property: length"]);
@@ -152,7 +157,7 @@ export function buildOwnPropertyNamesDefinition(
     readonly anyStrTypeIdx: number;
     readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
-    readonly partialReceivers: readonly { readonly receiver: readonly Instr[]; readonly abort: FuncHandle }[];
+    readonly partialReceivers: readonly PartialOwnKeyReceiver[];
     readonly enumerableOnly: boolean;
   },
 ): Definition {
@@ -180,16 +185,7 @@ export function buildOwnPropertyNamesDefinition(
       ...(d.enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
     ],
     body: [
-      ...d.partialReceivers.flatMap(({ receiver, abort }): Instr[] => [
-        get(0),
-        ...receiver,
-        call(d.sameValue),
-        {
-          op: "if",
-          blockType: empty,
-          then: [call(abort), { op: "unreachable" }],
-        },
-      ]),
+      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(0)]),
       f64(0),
       call(d.createArray),
       set(array),
@@ -494,8 +490,8 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
  * The array define `(object, key, value, getter, setter, word, throw) -> i32` (§10.4.2.1 ArrayDefineOwnProperty; the
  * descriptor is the pack's word with its value or accessor halves). `throw` 1 throws the TypeError where the definition
  * is rejected (DefinePropertyOrThrow), 0 answers false (OrdinarySet). The ordinary defines it calls throw on their own
- * rejections, which OrdinarySet never reaches: it checked the property it updates, and no Prepared program makes an
- * object non-extensible.
+ * rejections. OrdinarySet checks the receiver’s extensibility before creating a property and its descriptor
+ * before updating an existing one.
  *
  * - `length` (its own entry, found as the key's): {@link arraySetLength}. ToNumber of a number, Boolean, `undefined` or
  *   `null` value is the realm's; a string or an object needs the program's ToNumber / ToPrimitive, the run-time abort.

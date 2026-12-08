@@ -4,9 +4,6 @@
  * program unless every site lowers (`literalDynamicCodeSiteRefusal`), so each arm only emits its site: an eval runs
  * the called script that holds its text, a `Function` site makes a fresh function object of its source's declaration.
  */
-import { irUnitFuncRef } from "./core/callable-bindings.js";
-import { irDynamic } from "./core/types.js";
-import type { IrFuncRef } from "./core/value-references.js";
 import { ts } from "../ts-api.js";
 import {
   emitSourceCallableObject,
@@ -14,7 +11,12 @@ import {
   type SourceCallableUnit,
 } from "./function-declaration-values.js";
 import type { IrFromAstResolver } from "./from-ast.js";
-import type { IrValueId } from "./nodes.js";
+import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
+import { irBool } from "./boolean-brand.js";
+import type { IrFunctionBuilder } from "./builder.js";
+import { irIntrinsicFuncRef, irUnitFuncRef } from "./callable-bindings.js";
+import { irDynamic, irVal, type IrFuncRef, type IrType, type IrValueId } from "./nodes.js";
+import { lowerUnresolvableRead } from "./function-object-lowering.js";
 
 export interface LiteralDynamicCodeResolver {
   /** The authenticated eval entry for the live bindings read from this caller. */
@@ -26,7 +28,9 @@ export interface LiteralDynamicCodeResolver {
    * (`literal-dynamic-code.ts`): `null` when the text runs nothing; undefined when the call has no such script.
    * `completion`: the init answers the eval's completion value.
    */
-  literalEvalCalledInit?(call: ts.CallExpression): { init: IrFuncRef | null; completion: boolean } | undefined;
+  literalEvalCalledInit?(
+    call: ts.CallExpression,
+  ): { init: IrFuncRef | null; completion: boolean; varNames?: ReadonlySet<string> } | undefined;
   /** (#7487) The declaration unit of this literal `Function` site's source (`literal-dynamic-code.ts`); else none. */
   literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): SourceCallableUnit | undefined;
 }
@@ -63,9 +67,61 @@ export function lowerLiteralDynamicCodeSite(
   // (#7363 A4) The eval's text, a called script of the program; `null` when the text runs nothing.
   if (evaluationSite) {
     const { init, completion } = evaluationSite;
+    for (const name of evaluationSite.varNames ?? []) declareEvalGlobalVar(cx.builder, name);
     return init ? cx.builder.emitCall(init, [], completion ? irDynamic() : null) : null;
   }
   // (#7487) CreateDynamicFunction's function object, named "anonymous"; a fresh one each time the site runs.
   const unit = cx.resolver?.literalFunctionUnit?.(site);
   return unit === undefined ? undefined : emitSourceCallableObject(cx, unit, "anonymous");
+}
+
+function callObjectIntrinsic(
+  builder: IrFunctionBuilder,
+  feature: string,
+  args: readonly IrValueId[],
+  result: IrType,
+): IrValueId {
+  const value = builder.emitCall(irIntrinsicFuncRef(feature), args, result);
+  if (value === null) throw Error(feature + " must return a value");
+  return value;
+}
+function globalProperty(builder: IrFunctionBuilder, name: string) {
+  const key = builder.emitCoerceToExternref(builder.emitStringConst(name));
+  const target = callObjectIntrinsic(builder, "js.object.global-binding-object", [key], irVal({ kind: "externref" }));
+  return { key, target };
+}
+function hasOwn(builder: IrFunctionBuilder, target: IrValueId, key: IrValueId) {
+  const mode = builder.emitConst({ kind: "i32", value: 0 }, irVal({ kind: "i32" }));
+  return callObjectIntrinsic(builder, "js.object.has-own", [target, key, mode], irBool());
+}
+/** CreateGlobalVarBinding(name, true) preserves a binding created by an earlier call. */
+function declareEvalGlobalVar(builder: IrFunctionBuilder, name: string): void {
+  const { key, target } = globalProperty(builder, name);
+  const exists = hasOwn(builder, target, key);
+  builder.emitIfStmt({
+    cond: exists,
+    then: [],
+    else: builder.collectBodyInstrs(() => {
+      const flags = builder.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, irVal({ kind: "f64" }));
+      builder.emitCall(
+        irIntrinsicFuncRef("js.object.define-data"),
+        [target, key, builder.emitDynUndefined(), flags],
+        null,
+      );
+    }),
+  });
+}
+export function readEvalGlobalVar(builder: IrFunctionBuilder, name: string, typeofRead: boolean): IrValueId {
+  const { key, target } = globalProperty(builder, name);
+  const exists = hasOwn(builder, target, key);
+  return builder.emitIfElseValue(
+    exists,
+    () => callObjectIntrinsic(builder, "js.object.get", [target, key, target], irDynamic()),
+    () => (typeofRead ? builder.emitDynUndefined() : lowerUnresolvableRead(name, builder)),
+    irDynamic(),
+  );
+}
+export function setEvalGlobalVar(builder: IrFunctionBuilder, name: string, value: IrValueId): void {
+  const { key, target } = globalProperty(builder, name);
+  callObjectIntrinsic(builder, "js.object.set", [target, key, value, target], irBool());
 }

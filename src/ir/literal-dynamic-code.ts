@@ -27,7 +27,6 @@ import { ts } from "../ts-api.js";
 import { foldedEvalDeclarationNames } from "../frontend/eval/declaration-names.js";
 import {
   bindsOrEvaluates,
-  evalBodyHasUseStrictDirective,
   foldedEvalStaticSyntaxError,
   hasHtmlLikeComment,
   hasScriptOnlyEarlyError,
@@ -36,6 +35,8 @@ import {
   type ParsedEvalScript,
 } from "../frontend/eval/script.js";
 import { fitsFunctionSourceText, functionSourceText } from "../shared/contracts/function-source-text.js";
+import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
+import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { isCommaExpression } from "../shared/binding-writes.js";
 import { planModuleInitChunks } from "../shared/module-init-chunk-plan.js";
@@ -51,6 +52,7 @@ export type LiteralDynamicCodeKind =
   | "eval"
   | "completion-eval"
   | "activation-eval"
+  | "global-var-eval"
   | "lexical-eval"
   | "lexical-block-eval"
   | "function";
@@ -73,6 +75,8 @@ export interface LiteralDynamicCodeReceipt {
   readonly sources: ReadonlySet<ts.SourceFile>;
   readonly calledSources: ReadonlySet<ts.SourceFile>;
   readonly completionSources: ReadonlySet<ts.SourceFile>;
+  /** Actual global variable binding names introduced by each verified sloppy eval. */
+  readonly publishingEvalSources: ReadonlyMap<ts.SourceFile, ReadonlySet<string>>;
   /** Called sources whose block functions have only their fresh lexical bindings. */
   readonly lexicalBlockEvalSources: ReadonlySet<ts.SourceFile>;
   /** Callers whose only statement runs a verified text with no receiver observation. */
@@ -86,7 +90,12 @@ export interface LiteralDynamicCodeReceipt {
 
 /** The program's literal sites, by kind. */
 export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites"> &
-  Partial<Pick<LiteralDynamicCodeReceipt, "isolatedEvalOwners" | "completionSources" | "lexicalBlockEvalSources">>;
+  Partial<
+    Pick<
+      LiteralDynamicCodeReceipt,
+      "isolatedEvalOwners" | "completionSources" | "lexicalBlockEvalSources" | "publishingEvalSources"
+    >
+  >;
 
 /** A program without literal sites. */
 export const NO_LITERAL_DYNAMIC_CODE: LiteralDynamicCodeSites = { evalCalls: new Map(), functionSites: new Map() };
@@ -139,7 +148,7 @@ export function pairLiteralDynamicCodeSources(
       entry,
       added.some((row) => isCallerEval(row.kind)),
       added.some((row) => row.kind === "completion-eval"),
-      added.some((row) => row.kind === "lexical-block-eval"),
+      added.some((row) => row.kind === "lexical-block-eval" || row.kind === "global-var-eval"),
     ).map((site) => [site.name, site]),
   );
   const byName = new Map(sourceFiles.map((source) => [source.fileName, source]));
@@ -195,6 +204,7 @@ export function verifyLiteralDynamicCodeSources(
   const sources = new Set<ts.SourceFile>();
   const calledSources = new Set<ts.SourceFile>();
   const completionSources = new Set<ts.SourceFile>();
+  const publishingEvalSources = new Map<ts.SourceFile, ReadonlySet<string>>();
   const lexicalBlockEvalSources = new Set<ts.SourceFile>();
   const isolatedEvalOwners = new Set<ts.Node>();
   const callerEvalFunctions = new Map<ts.CallExpression, { source: ts.SourceFile; inputs: readonly ts.Identifier[] }>();
@@ -216,6 +226,15 @@ export function verifyLiteralDynamicCodeSources(
     if (expected!.text !== source.text) refused("the source text is not the site's text");
     if (kind !== "function") {
       evalCalls.set(site as ts.CallExpression, source);
+      if (kind === "global-var-eval") {
+        const names = publishingEvalNames(source);
+        if (!names)
+          throw new PreparedIrProgramInvariantError(
+            "invalid-prepared-data",
+            "global eval source lost its qualifying declarations",
+          );
+        publishingEvalSources.set(source, names);
+      }
       if (kind === "lexical-block-eval") lexicalBlockEvalSources.add(source);
       if (kind === "completion-eval") completionSources.add(source);
       const owner = isCallerEval(kind) ? isolatedEvalOwner(site as ts.CallExpression) : undefined;
@@ -235,6 +254,7 @@ export function verifyLiteralDynamicCodeSources(
     calledSources,
     completionSources,
     lexicalBlockEvalSources,
+    publishingEvalSources,
     isolatedEvalOwners,
     callerEvalFunctions,
     dependencies: new Map([...sources].map((source) => [source, [entry]])),
@@ -257,6 +277,7 @@ export function literalDynamicCodeSiteRefusal(
   code: LiteralDynamicCodeSites,
   contracts: Pick<ProgramDynamicContracts, "resolver" | "ambientThisMayBeGlobal" | "scriptVarProperties">,
   sources: readonly ts.SourceFile[],
+  checker?: ts.TypeChecker,
 ): IrUnsupportedError | undefined {
   const kinds = [
     ["eval", code.evalCalls.keys()],
@@ -265,6 +286,19 @@ export function literalDynamicCodeSiteRefusal(
   for (const [kind, sites] of kinds)
     for (const site of sites)
       if (!builtinIsPristine(site.expression as ts.Identifier, contracts)) return siteRefusal(NOT_PRISTINE[kind]);
+  if (
+    code.publishingEvalSources?.size &&
+    (!checker ||
+      hasUnmodelledPublishingEval(
+        checker,
+        sources,
+        code.publishingEvalSources,
+        contracts.scriptVarProperties?.names,
+        literalDynamicCodeCallees(code),
+        contracts.resolver.foldsBuiltinMember,
+      ))
+  )
+    return siteRefusal("global eval declarations: unmodelled binding or global object mutation (#7363)");
   if (
     code.lexicalBlockEvalSources?.size &&
     mayObserveUnmodelledEvalRealm(sources, code.lexicalBlockEvalSources, contracts.scriptVarProperties?.names)
@@ -347,6 +381,7 @@ function qualifyingSites(
     eval: 0,
     "completion-eval": 0,
     function: 0,
+    "global-var-eval": 0,
     "lexical-block-eval": 0,
     "activation-eval": 0,
     "lexical-eval": 0,
@@ -358,7 +393,11 @@ function qualifyingSites(
     if (ts.isCallExpression(node)) {
       const evalText = literalEvalText(node, allowCompletion);
       if (evalText !== undefined) add(node, discardsValue(node) ? "eval" : "completion-eval", evalText);
-      if (allowLexicalBlockEval && evalText === undefined) add(node, "lexical-block-eval", lexicalBlockEvalText(node));
+      if (allowLexicalBlockEval && evalText === undefined) {
+        const lexical = globalDeclarationEvalText(node);
+        if (lexical !== undefined) add(node, "lexical-block-eval", lexical);
+        else add(node, "global-var-eval", globalDeclarationEvalText(node, true));
+      }
       const [arg] = node.arguments;
       if (allowActivation && arg && node.arguments.length === 1 && calleeIsUnshadowedGlobal(node, "eval")) {
         const text = constantStringValue(arg);
@@ -381,8 +420,8 @@ function qualifyingSites(
   return sites;
 }
 
-/** A discarded global eval whose declarations need only a fresh lexical environment. */
-function lexicalBlockEvalText(site: ts.CallExpression): string | undefined {
+/** A discarded global eval with a fresh lexical environment and proven declaration effects. */
+function globalDeclarationEvalText(site: ts.CallExpression, publishing = false): string | undefined {
   const [argument] = site.arguments;
   if (
     site.arguments.length !== 1 ||
@@ -399,13 +438,12 @@ function lexicalBlockEvalText(site: ts.CallExpression): string | undefined {
   const script = parseEvalSource(argument.text, inherited, inherited);
   const names = foldedEvalDeclarationNames(script.sourceFile);
   if (
-    !names.blockFunctionNames.size ||
-    names.varNames.size ||
+    (!publishing && (!names.blockFunctionNames.size || names.varNames.size > 0)) ||
     ts.isExternalModule(script.sourceFile) ||
     hasScriptOnlyEarlyError(script.sourceFile) ||
     foldedEvalStaticSyntaxError(site, true, script, names, undefined) !== undefined ||
     reservedPrefixIdentifier(script.sourceFile, undefined) ||
-    !hasOnlyLexicalEvalBindings(script)
+    (publishing ? script.evalIsStrict || !publishingEvalNames(script.sourceFile) : !hasOnlyLexicalEvalBindings(script))
   )
     return;
   return (script.evalIsStrict ? '"use strict";\n' : "") + "{\n" + argument.text + "\n}";
