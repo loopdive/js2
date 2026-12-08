@@ -25,6 +25,23 @@ import {
 import { ts } from "../ts-api.js";
 import { bindingDeclarationList, patternLeaves, type BindingLeaf } from "./binding-pattern-plan.js";
 
+/** An ES module that imports and re-exports nothing: its initializer runs before every module that imports it. */
+export function isLeafModule(
+  source: ts.SourceFile,
+  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+): boolean {
+  return (
+    ts.isExternalModule(source) &&
+    !resolvedDependencies?.get(source)?.length &&
+    !source.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) ||
+        ts.isImportEqualsDeclaration(statement) ||
+        (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined),
+    )
+  );
+}
+
 /** The modelled `var` lists ({@link moduleInitVarLists}) of every module-init statement. */
 export function collectIrSafeModuleVarDeclarationLists(
   statements: readonly ts.Statement[],

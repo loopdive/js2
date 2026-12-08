@@ -43,7 +43,7 @@
  */
 import { forEachChild, ts } from "../ts-api.js";
 import { isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
-import { isBindingSiteName, isStoreTarget, skipOuterExpressions } from "./binding-writes.js";
+import { isBindingSiteName, isStoreTarget, isTypePosition, skipOuterExpressions } from "./binding-writes.js";
 
 export type PatchableIntrinsic = "Array" | "Boolean" | "Function" | "Number" | "Object" | "RegExp" | "String";
 
@@ -294,7 +294,7 @@ export function isValueReference(identifier: ts.Identifier): boolean {
   if (isBindingSiteName(identifier) || (parent as { readonly name?: ts.Node }).name === identifier) return false;
   return !(
     ts.isQualifiedName(parent) ||
-    ts.isTypeNode(parent) ||
+    isTypePosition(identifier) ||
     ts.isLabeledStatement(parent) ||
     ts.isBreakOrContinueStatement(parent)
   );

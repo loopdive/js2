@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { BIGINT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import { closureInvocationKind } from "../../../ir/core/closure-invocation-callables.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
@@ -17,6 +19,8 @@ import {
 import { nativeStringInvocationRequirements } from "./native-invocation-abi.js";
 import { selectNativeBooleans, type NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 import type { PreparedIrProgramFailure } from "../../../ir/program/prepared-contracts.js";
+import { REGEXP_MATCH_CONTRACTS } from "../../../runtime/contracts/native-realm-catalog.js";
+import { nativeRealmNeedsToBoolean } from "../resources/native-source-objects.js";
 import {
   collectNativeStringValueDemands,
   nativeStringsReachCarrier,
@@ -46,6 +50,8 @@ import {
 } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
 import {
   declareNativeStringLiteralTypes,
+  nativeStringLiteralInstrs,
+  nativeStringTypeKeys,
   declareNativeStringLiteralResources,
   reserveNativeStringLiteralResources,
   fillNativeStringLiteralResources,
@@ -122,6 +128,13 @@ import {
   type NativeStringOutputReservations,
 } from "../resources/native-string-output.js";
 
+import { NATIVE_REGEXP_WORD_ARRAY } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
+import type { NativeRegExpLiteralProgram } from "../../../runtime/contracts/regexp-bytecode.js";
+import {
+  declareNativeRegExpLiteralResources,
+  reserveNativeRegExpLiteralResources,
+} from "../resources/native-regexp-literals.js";
+
 export interface NativeStringValueOptions {
   readonly representation: "native-string";
   readonly stringConcatEmptyIdentity?: boolean;
@@ -135,6 +148,7 @@ export interface NativeStringValuePhysicalPlan {
   /** (#7354 Str) An executable `string.eq` joins the lazy equality resource. */
   readonly equality?: true;
   readonly output?: NativeStringOutputPhysicalPlan;
+  readonly regexpPrograms?: readonly NativeRegExpLiteralProgram[];
   readonly literalRequirements: NativeStringLiteralRequirements;
   readonly literalUses: readonly { readonly demandIndex: number; readonly cacheKey: string }[];
   readonly declarations: readonly NativeStringValueDeclaration[];
@@ -145,6 +159,7 @@ export type NativeStringValuePlanningOutcome =
   | {
       readonly kind: "planned";
       readonly plan: NativeStringValuePhysicalPlan;
+      readonly outputRequirements?: NativeStringOutputRequirements;
       readonly invocationRequirements?: NativeInvocationRequirements;
       readonly realmLiterals?: NativeRealmLiteralPlan;
     }
@@ -165,6 +180,10 @@ export interface NativeStringValueReservations {
   readonly flatten?: NativeStringFlattenReservations;
   readonly equality?: NativeStringEqualityReservations;
   readonly output?: NativeStringOutputReservations;
+  readonly regexp?: {
+    readonly words: TypeReservation;
+    readonly literals: ReturnType<typeof reserveNativeRegExpLiteralResources>;
+  };
   readonly number?: {
     readonly flatten: NativeStringFlattenReservations;
     readonly scanner: NativeStringNumberReservations;
@@ -265,6 +284,17 @@ export function selectNativeLiteralDemand(
   }
 }
 
+/**
+ * The realm contracts that read a RegExp object's matcher, so need the VM even where no literal survives, and (#7699)
+ * the construction, whose matcher is the literal table's carrier.
+ */
+const REGEXP_MATCHING: ReadonlySet<string> = new Set([
+  "js.object.is-regexp",
+  "js.object.construct-regexp",
+  "js.object.regexp-global",
+  ...REGEXP_MATCH_CONTRACTS,
+]);
+
 /** Descriptive selection only; coordinator acceptance remains mandatory. */
 export function planNativeStringValuePhysical(
   demands: NativeStringValueDemands,
@@ -286,6 +316,14 @@ export function planNativeStringValuePhysical(
     (realmRequirements.program !== demands.program || realmRequirements.projection !== demands.projection)
   )
     fail("foreign realm program/projection");
+  const regexpTable = demands.program.runtimeSupport?.regexpLiterals;
+  const objectUses = realmRequirements?.description.objectUses ?? [];
+  if (!regexpTable && objectUses.some(({ feature }) => feature === "js.object.create-regexp"))
+    fail("RegExp creation has no verified literal table");
+  // A refused source body can leave live brand tests and matching code without any constructor selector.
+  const regexpPrograms =
+    regexpTable?.rows.map((row) => row.program) ??
+    (objectUses.some(({ feature }) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
   const executable = (occurrence: number) =>
     demands.buffers[demands.occurrences[occurrence]!.bufferIndex]!.view === "projection";
   const invocationRequirements = nativeStringInvocationRequirements(demands, options.utf8Storage, expectedInvocation);
@@ -310,6 +348,13 @@ export function planNativeStringValuePhysical(
   const dynamicValues = selectNativeDynamicValues(
     demands.intrinsics.filter((row) => executable(row.occurrence)).map((row) => row.instruction),
     nativeStringsReachCarrier(demands),
+    {
+      toBoolean: nativeRealmNeedsToBoolean(
+        realmRequirements?.description.intrinsics ?? [],
+        objectUses.map(({ feature }) => feature),
+      ),
+      bigInts: realmRequirements?.description.intrinsics.includes(BIGINT_ID) === true,
+    },
   );
   const numeric =
     invocation ||
@@ -392,14 +437,38 @@ export function planNativeStringValuePhysical(
   if (invocation) literals.push({ value: "TypeError" }, { value: "Value is not callable" });
   if (outputRequirements.batchArities.length) literals.push({ value: "undefined" });
   if (realmLiterals) literals.push(...realmLiterals.literals);
+  if (regexpPrograms) for (const program of regexpPrograms) literals.push({ value: program.source });
   const literalRequirements = { key, utf8Storage: options.utf8Storage, literals };
   const values = numeric || realmLiterals ? declareNativeValueResources(entry.id) : undefined;
   const booleanType = values?.declarations.find((row) => row.role[0] === "values" && row.role[1] === "boolean");
   // Acceptance describes the same recipes the producers later execute. No
   // physical indices, scratch ledger, or post-reservation ABI additions.
+  const regexpKey = key + ":regexp";
+  const regexpWordsKey = regexpKey + ":words";
   const recipes = [
     declareNativeStringLiteralTypes(key, options.utf8Storage),
     declareNativeStringLiteralResources(literalRequirements),
+    ...(regexpPrograms
+      ? [
+          {
+            declarations: [
+              {
+                key: regexpWordsKey,
+                role: ["regexp-literals", "words"],
+                space: "type" as const,
+                shape: NATIVE_REGEXP_WORD_ARRAY,
+              },
+            ],
+            reservationSteps: [{ phase: "resources" as const, kind: "reserve" as const, resourceKey: regexpWordsKey }],
+          },
+          declareNativeRegExpLiteralResources(
+            regexpKey,
+            regexpWordsKey,
+            nativeStringTypeKeys(key).any,
+            regexpPrograms.length,
+          ),
+        ]
+      : []),
     ...(values || output || equality
       ? [declareNativeStringFlattenResources(key + ":flatten", key, options.utf8Storage)]
       : []),
@@ -418,6 +487,7 @@ export function planNativeStringValuePhysical(
     ...(dynamicValues ? { dynamicValues } : {}),
     ...(equality ? { equality } : {}),
     ...(output ? { output } : {}),
+    ...(regexpPrograms ? { regexpPrograms } : {}),
     literalRequirements,
     literalUses: uses,
     declarations: recipes.flatMap((recipe) => recipe.declarations),
@@ -426,6 +496,7 @@ export function planNativeStringValuePhysical(
   issuedPlans.set(plan, { demands, invocationRequirements, realmLiterals, literalIndex });
   return {
     kind: "planned",
+    ...(output ? { outputRequirements } : {}),
     ...(invocationRequirements ? { invocationRequirements } : {}),
     ...(realmLiterals ? { realmLiterals } : {}),
     plan,
@@ -519,6 +590,21 @@ export function reserveNativeStringValueResources(
 ): NativeStringValueReservations {
   assertNativeStringValueReservationInput(input);
   const strings = reserveNativeStringLiteralResources(tx, input.plan.literalRequirements, types);
+  const regexp =
+    input.plan.regexpPrograms &&
+    (() => {
+      const key = input.plan.key + ":regexp";
+      const words = tx.reserveType(key + ":words", {
+        ...NATIVE_REGEXP_WORD_ARRAY,
+        element: { ...NATIVE_REGEXP_WORD_ARRAY.element },
+      });
+      const anyString = types.types.find((token) => token.key === nativeStringTypeKeys(input.plan.key).any);
+      if (!anyString) fail("missing regexp string storage");
+      return Object.freeze({
+        words,
+        literals: reserveNativeRegExpLiteralResources(tx, key, words, anyString, input.plan.regexpPrograms!),
+      });
+    })();
   const flatten =
     input.plan.mode !== "literals" || input.plan.output || input.plan.equality
       ? reserveNativeStringFlattenResources(tx, input.plan.key + ":flatten", strings)
@@ -587,6 +673,7 @@ export function reserveNativeStringValueResources(
     ...(number ? { number } : {}),
     ...(equality ? { equality } : {}),
     ...(output ? { output } : {}),
+    ...(regexp ? { regexp } : {}),
   });
   const census = nativeStringLiteralReservationInventory(tx, strings);
   const rows: NativeStringValueResourceRow[] = [];
@@ -599,11 +686,19 @@ export function reserveNativeStringValueResources(
   census.typePack.types.forEach(type);
   census.globals.forEach((row) => global(row.global));
   census.functions.forEach((row) => fn(row.function));
+  if (regexp) {
+    type(regexp.words);
+    type(regexp.literals.carrier);
+    fn(regexp.literals.matcher);
+    regexp.literals.globals.forEach(global);
+  }
+
   if (flatten) {
     type(flatten.worklist);
     fn(flatten.copyTree);
     if (flatten.utf8Decoder) fn(flatten.utf8Decoder);
     fn(flatten.flatten);
+    fn(flatten.nonFlat);
   }
   if (equality) fn(equality.equals);
   if (number) {
@@ -664,15 +759,21 @@ export function nativeStringValueReservationInventory(
 ): readonly NativeStringValueResourceRow[] {
   return ownerFor(pack).rows;
 }
-/** `closureRoot`: the realm's closure wrapper root (the source closures', if any), which the function test reads. */
+/**
+ * `realm`, where the program has one: its closure wrapper root (the source closures', if any), which the function test
+ * reads, and (#7732) its BigInt carriers, which the dynamic value's BigInt arms read.
+ */
 export function fillNativeStringValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeStringValueReservations,
-  closureRoot: TypeReservation | undefined,
+  realm:
+    | { readonly closures: { readonly root: TypeReservation }; readonly bigints: NativeBigIntReservations }
+    | undefined,
 ): void {
   const owner = ownerFor(pack);
   if (owner.filled) fail("duplicate native string value fill");
   fillNativeStringLiteralResources(tx, pack.strings);
+  pack.regexp?.literals.fill((source) => nativeStringLiteralInstrs(tx, pack.strings, source));
   if (pack.flatten) fillNativeStringFlattenResources(tx, pack.flatten);
   if (pack.number) {
     fillNativeStringNumberResources(tx, pack.number.scanner);
@@ -681,7 +782,8 @@ export function fillNativeStringValueResources(
     });
     if (pack.number.booleanBoxes) fillNativeBooleanBoxResources(tx, pack.number.booleanBoxes);
     if (pack.number.booleans) fillNativeBooleanResources(tx, pack.number.booleans);
-    if (pack.number.dynamicValues) fillNativeDynamicValueResources(tx, pack.number.dynamicValues, closureRoot);
+    if (pack.number.dynamicValues)
+      fillNativeDynamicValueResources(tx, pack.number.dynamicValues, realm?.closures.root, realm?.bigints);
   }
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
   if (pack.output) fillNativeStringOutputResources(tx, pack.output);
@@ -714,6 +816,11 @@ export function requireCompletedNativeStringValues(
   const owner = ownerFor(pack);
   if (!owner.filled) fail("incomplete native string value resources");
   requireCompletedNativeStringLiterals(tx, pack.strings);
+  if (pack.regexp) {
+    tx.assertCompletedReservation(pack.regexp.literals.matcher);
+    pack.regexp.literals.globals.forEach((token) => tx.assertCompletedReservation(token));
+  }
+
   if (pack.flatten) requireCompletedNativeStringFlatten(tx, pack.flatten, pack.strings);
   if (pack.equality) requireCompletedNativeStringEquality(tx, pack.equality, pack.strings);
   if (pack.output) requireCompletedNativeStringOutput(tx, pack.output);

@@ -34,6 +34,7 @@ export interface RealmArrayOperands {
   /** The storage's own-entry find `(object, key) -> entry`, and the kernel's DeleteOwn `(object, key) -> i32`. */
   readonly findOwn: FuncHandle;
   readonly deleteOwn: FuncHandle;
+  readonly indexKey: FuncHandle;
   /** The kernel's index of an array index key `(key) -> i64`, -1 for any other key. */
   readonly arrayIndex: FuncHandle;
   /** The descriptor pack's ValidateAndApplyPropertyDescriptor, data and accessor (each throws on a rejection). */
@@ -117,6 +118,29 @@ export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
 }
 
 /**
+ * CreateDataPropertyOrThrow (§7.3.7) of `value` under `key` on the realm array `array`, through the array define,
+ * whose answer is dropped: a define of a fresh array's own property cannot be rejected.
+ */
+export function createArrayDataProperty(
+  defineArray: FuncHandle,
+  array: readonly Instr[],
+  key: readonly Instr[],
+  value: readonly Instr[],
+): Instr[] {
+  return [
+    ...array,
+    ...key,
+    ...value,
+    { op: "ref.null.extern" },
+    { op: "ref.null.extern" },
+    f64(WHOLE | flags.writable | flags.enumerable | flags.configurable),
+    i32(1),
+    call(defineArray),
+    { op: "drop" },
+  ];
+}
+
+/**
  * GetOwnPropertyKeys with type string, returning a fresh realm array; (#7710) `enumerableOnly`: only the keys whose own
  * property is enumerable (EnumerableOwnProperties with kind key). Both read the keys by the realm's own-key walk.
  */
@@ -127,22 +151,14 @@ export function buildOwnPropertyNamesDefinition(
     readonly indexKey: FuncHandle;
     readonly anyStrTypeIdx: number;
     readonly sameValue: FuncHandle;
-    readonly partialReceivers: readonly (readonly Instr[])[];
+    /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
+    readonly partialReceivers: readonly { readonly receiver: readonly Instr[]; readonly abort: FuncHandle }[];
     readonly enumerableOnly: boolean;
   },
 ): Definition {
   const [keys, array, index, key, outputIndex, word] = [1, 2, 3, 4, 5, 6];
   const append: Instr[] = [
-    get(array),
-    get(outputIndex),
-    call(d.indexKey),
-    get(key),
-    { op: "ref.null.extern" },
-    { op: "ref.null.extern" },
-    f64(WHOLE | flags.writable | flags.enumerable | flags.configurable),
-    i32(1),
-    call(d.defineArray),
-    { op: "drop" },
+    ...createArrayDataProperty(d.defineArray, [get(array)], [get(outputIndex), call(d.indexKey)], [get(key)]),
     get(outputIndex),
     i32(1),
     { op: "i32.add" },
@@ -164,11 +180,15 @@ export function buildOwnPropertyNamesDefinition(
       ...(d.enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
     ],
     body: [
-      ...d.partialReceivers.flatMap((receiver): Instr[] => [
+      ...d.partialReceivers.flatMap(({ receiver, abort }): Instr[] => [
         get(0),
         ...receiver,
         call(d.sameValue),
-        { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+        {
+          op: "if",
+          blockType: empty,
+          then: [call(abort), { op: "unreachable" }],
+        },
       ]),
       f64(0),
       call(d.createArray),
@@ -344,6 +364,66 @@ function lengthToNumber(d: RealmArrayOperands): Instr[] {
   ];
 }
 
+/** Delete the truncated indices and record the highest one that prevents shrinking, if any. */
+function deleteTruncatedIndices(d: RealmArrayOperands): Instr[] {
+  return [
+    { op: "i64.const", value: -1n },
+    set(L.highest),
+    get(L.newLength),
+    f64(1),
+    { op: "f64.add" },
+    get(L.length),
+    { op: "f64.eq" },
+    {
+      op: "if",
+      blockType: empty,
+      // The old length bounds every array index. For a one-element shrink only newLength can be deleted.
+      then: [
+        get(L.object),
+        get(L.newLength),
+        { op: "i32.trunc_f64_u" },
+        call(d.indexKey),
+        call(d.deleteOwn),
+        { op: "i32.eqz" },
+        {
+          op: "if",
+          blockType: empty,
+          then: [get(L.newLength), { op: "i64.trunc_f64_s" }, set(L.highest)],
+        },
+      ],
+      else: [
+        ...eachIndexFromNewLength(d, [
+          ...entryFlagIs(d, L.entry, flags.configurable, false),
+          get(L.candidate),
+          get(L.highest),
+          { op: "i64.gt_s" },
+          { op: "i32.and" },
+          { op: "if", blockType: empty, then: [get(L.candidate), set(L.highest)] },
+        ]),
+        // Every index above the highest rejection is configurable and must be deleted.
+        ...eachIndexFromNewLength(d, [
+          get(L.candidate),
+          get(L.highest),
+          { op: "i64.gt_s" },
+          {
+            op: "if",
+            blockType: empty,
+            then: [
+              get(L.object),
+              get(L.entry),
+              { op: "ref.as_non_null" },
+              { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
+              { op: "extern.convert_any" },
+              call(d.deleteOwn),
+              { op: "drop" },
+            ],
+          },
+        ]),
+      ],
+    },
+  ];
+}
+
 /**
  * §10.4.2.4 ArraySetLength, answering through `return`. Shrinking deletes the index properties at or above the new
  * length; a non-configurable one at index k stops it at k + 1 (the specification deletes from the top, so every index
@@ -359,6 +439,7 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
     ...requireArrayLength(d, L.newLength),
     get(L.newLength),
     ...lengthOf(d, L.lengthEntry),
+    tee(L.length),
     { op: "f64.ge" },
     {
       op: "if",
@@ -377,36 +458,7 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
       [get(L.newLength)],
       [get(L.word), { op: "i32.trunc_f64_s" }, i32(flags.writable), { op: "i32.or" }, { op: "f64.convert_i32_s" }],
     ),
-    // The highest non-configurable index at or above the new length, else -1.
-    { op: "i64.const", value: -1n },
-    set(L.highest),
-    ...eachIndexFromNewLength(d, [
-      ...entryFlagIs(d, L.entry, flags.configurable, false),
-      get(L.candidate),
-      get(L.highest),
-      { op: "i64.gt_s" },
-      { op: "i32.and" },
-      { op: "if", blockType: empty, then: [get(L.candidate), set(L.highest)] },
-    ]),
-    // Every index above it goes; each of them is configurable.
-    ...eachIndexFromNewLength(d, [
-      get(L.candidate),
-      get(L.highest),
-      { op: "i64.gt_s" },
-      {
-        op: "if",
-        blockType: empty,
-        then: [
-          get(L.object),
-          get(L.entry),
-          { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
-          { op: "extern.convert_any" },
-          call(d.deleteOwn),
-          { op: "drop" },
-        ],
-      },
-    ]),
+    ...deleteTruncatedIndices(d),
     get(L.highest),
     { op: "i64.const", value: 0n },
     { op: "i64.ge_s" },

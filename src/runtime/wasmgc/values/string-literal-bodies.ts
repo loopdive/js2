@@ -2,6 +2,8 @@
 
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
+import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
+export { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 
 /** Exact self-hosted inline WTF-16 literal, independent of primary UTF8 policy. */
 export function buildInlineNativeStringLiteral(
@@ -50,7 +52,7 @@ export function planNativeStringLiteral(
     init:
       selection.encoding === "utf8"
         ? utf8StringLiteralInstrs(layout, value)
-        : nativeStringLiteralInitInstrs(layout, value),
+        : buildNativeWtf16LiteralInitializer(layout, value),
   };
 }
 
@@ -79,20 +81,8 @@ export function selectNativeStringLiteral(
   };
 }
 
-/**
- * FNV-1a over UTF-16 code units in the stored `$HashedString` encoding.
- * This must remain byte-identical to `__obj_hash`.
- */
-export function nativeStringLiteralHash(value: string): number {
-  let hash = 0x811c9dc5 | 0;
-  for (let index = 0; index < value.length; index++) {
-    hash = Math.imul(hash ^ value.charCodeAt(index), 0x01000193);
-  }
-  return (hash & 0x7fffffff) | 0x80000000 | 0;
-}
-
 /** Raw immutable-global initializer for an i16-backed native literal. */
-function nativeStringLiteralInitInstrs(layout: NativeStringLayout, value: string): Instr[] {
+export function buildNativeWtf16LiteralInitializer(layout: NativeStringLayout, value: string): Instr[] {
   const instrs: Instr[] = [
     { op: "i32.const", value: value.length },
     { op: "i32.const", value: 0 },

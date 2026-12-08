@@ -913,6 +913,16 @@ const VERDICTS = {
     why: "Records a generator's return completion value.",
     evidence: [{ file: path.join(DIALECT_DIR, "js.ts"), quote: "$__gen_set_return" }],
   },
+  "gen.start": {
+    verdict: "js",
+    why: "GeneratorStart: a generator function's body waits for the first `next` (§27.5.3.1).",
+    evidence: [{ file: path.join(DIALECT_DIR, "js.ts"), quote: "GeneratorStart: the parameter prologue ends here" }],
+  },
+  "gen.yield": {
+    verdict: "js",
+    why: "`yield`: suspends a generator and resumes with the value `next` sends (§27.5.3.7).",
+    evidence: [{ file: path.join(DIALECT_DIR, "js.ts"), quote: "`yield operand` in a natively lowered generator" }],
+  },
   "extern.new": {
     verdict: "js",
     why: "Constructs a JS host class instance through its registered import surface.",

@@ -228,6 +228,8 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "string.repeat":
     case "br.label":
     case "await":
+    case "gen.start":
+    case "gen.yield":
     case "async.return":
     case "async.throw":
       fx.readsHeap = true;
