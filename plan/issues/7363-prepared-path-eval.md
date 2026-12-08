@@ -45,7 +45,12 @@ related: [7354, 7106, 7345, 3630]
 # 2026-12-07 (global eval var bindings, #7859 merged onto #7964): program-source.ts +4 over #7964's head: the
 # `evalVarProperty` field of the module-init plan input and `propertyBackedDeclaration`, which hands the startup
 # binding classifier the called eval source's vars; the instantiation itself lives in global-var-eval.ts.
+# 2026-12-08 (merge-queue park of #7965: import-cycles ir->frontend 14 -> 15 from global-var-eval.ts):
+# `evalBodyHasUseStrictDirective` moves to src/shared/use-strict-directive.ts beside the directive predicate it
+# wraps, which cuts the ir->frontend edges of global-var-eval.ts and lexical-block-eval.ts; eval-inline.ts +1 for
+# the split import line.
 loc-budget-allow:
+  - src/codegen/expressions/eval-inline.ts
   - src/ir/from-ast.ts
   - src/ir/program-physical-plan.ts
   - src/compiler/ir-program-presentation.ts

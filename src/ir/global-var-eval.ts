@@ -3,7 +3,7 @@ import { ts } from "../ts-api.js";
 import { annexBBlockFunctions } from "../shared/annexb-block-functions.js";
 import { isProvidedGlobalName } from "../shared/contracts/provided-global-name.js";
 import { identifierWritesOf, skipOuterExpressions } from "../shared/binding-writes.js";
-import { evalBodyHasUseStrictDirective } from "../frontend/eval/script.js";
+import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 import { mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";

@@ -24,7 +24,6 @@ import { ts } from "../ts-api.js";
 import { foldedEvalDeclarationNames } from "../frontend/eval/declaration-names.js";
 import {
   bindsOrEvaluates,
-  evalBodyHasUseStrictDirective,
   foldedEvalStaticSyntaxError,
   hasHtmlLikeComment,
   hasScriptOnlyEarlyError,
@@ -33,6 +32,7 @@ import {
   type ParsedEvalScript,
 } from "../frontend/eval/script.js";
 import { fitsFunctionSourceText, functionSourceText } from "../shared/contracts/function-source-text.js";
+import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { isCommaExpression } from "../shared/binding-writes.js";

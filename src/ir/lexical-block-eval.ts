@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { evalBodyHasUseStrictDirective, type ParsedEvalScript } from "../frontend/eval/script.js";
+import type { ParsedEvalScript } from "../frontend/eval/script.js";
+import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
 import { annexBBlockFunctions } from "../shared/annexb-block-functions.js";
 import { identifierWritesOf, isNonReferenceName } from "../shared/binding-writes.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
