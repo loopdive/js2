@@ -3,10 +3,12 @@
 import type { IrBindingId } from "../../shared/contracts/ir-identity.js";
 import type { IrInstr } from "../core/nodes.js";
 import { irTypeEquals } from "../core/types.js";
+import { planSuspendOperand } from "../core/async-plan.js";
 import { irCallableBindingKey } from "../core/callable-bindings.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { preparedIrCallableSignature } from "./abi-signatures.js";
+import { ext } from "../../shared/contracts/frame-auxiliaries.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { gap, scalar, abiCallable } from "./prepared-async-frame-layout.js";
 import type {
@@ -14,26 +16,25 @@ import type {
   PreparedHostAsyncFramePlan,
   FrameValue,
   FrameBridge,
+  FrameConversionRow,
   FrameNumericConversion,
+  FrameUndefinedSource,
   NativeFrameBridge,
 } from "./prepared-async-frame-contracts.js";
-const ext: ValType = { kind: "externref" };
 const i32: ValType = { kind: "i32" };
 
 /** Validate every operation before the detached emitter can be called. */
 export class FrameOperations<B extends FrameBridge> {
   readonly calls = new Map<string, PreparedHostAsyncFramePlan["calls"][number]>();
-  readonly conversions: { from: ValType; to: ValType; operation: FrameNumericConversion | B }[] = [];
-  undefinedSource: { readonly kind: "not-required" } | B = {
-    kind: "not-required",
-  };
+  readonly conversions: FrameConversionRow<B>[] = [];
+  undefinedSource: FrameUndefinedSource<B> = { kind: "not-required" };
   private readonly values: Map<number, FrameValue>;
   constructor(
     readonly input: PreparedFrameInput,
     readonly runtime: CurrentPreparedIrAsyncRuntime,
     values: readonly FrameValue[],
     readonly bridge: (capability: NativeFrameBridge["role"]) => B,
-    readonly mode: "host" | "native" = "host",
+    readonly mode: "host" | "native",
   ) {
     this.values = new Map(values.map((value) => [value.id, value]));
   }
@@ -180,9 +181,14 @@ export class FrameOperations<B extends FrameBridge> {
       }
       const term = state.terminator;
       switch (term.kind) {
-        case "suspend":
-          this.convert(this.type(Number(term.awaited), index), ext, index);
+        case "suspend": {
+          const kind = this.runtime.plan.kind;
+          const operand = planSuspendOperand(kind, term, (cause) =>
+            gap(`${cause} suspend in a frame of plan kind ${kind}`, index),
+          );
+          if (operand !== undefined) this.convert(this.type(Number(operand), index), ext, index);
           break;
+        }
         case "resolve":
           if (term.value === undefined) this.undefined();
           else this.convert(this.type(Number(term.value), index), ext, index);

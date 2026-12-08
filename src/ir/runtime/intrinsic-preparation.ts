@@ -1035,20 +1035,22 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
     return { ...fn, asyncPlan: plan, asyncRuntime: runtime };
   };
   return Object.freeze({
-    functions: Object.freeze(
-      input.functions.map((fn) => {
-        try {
-          const attached = attachAsyncRuntime(
-            attachProviders(fn, providers, manifest.hostCapabilityRecords, projectClocks),
-          );
-          if (input.builtinDemands) assertNativeAsyncRuntimeCallables(attached);
-          return attached;
-        } catch (error) {
-          if (!input.sourceLocationsByUnit) throw error;
-          throw new IrRuntimeFunctionPreparationError(fn.unitId, error);
-        }
-      }),
-    ),
+    // (#7704) Not frozen: the attached functions can still change, so a frozen array over them would be trusted as
+    // deeply frozen prepared data. The program that receives them freezes them in place, bottom-up
+    // (`freezePreparedIrRuntimeValue`). This handover record is frozen only at the top and is never asked for deep
+    // trust: it is not prepared data.
+    functions: input.functions.map((fn) => {
+      try {
+        const attached = attachAsyncRuntime(
+          attachProviders(fn, providers, manifest.hostCapabilityRecords, projectClocks),
+        );
+        if (input.builtinDemands) assertNativeAsyncRuntimeCallables(attached);
+        return attached;
+      } catch (error) {
+        if (!input.sourceLocationsByUnit) throw error;
+        throw new IrRuntimeFunctionPreparationError(fn.unitId, error);
+      }
+    }),
     manifest,
     providers,
   });

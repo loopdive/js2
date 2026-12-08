@@ -9,19 +9,29 @@
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
  * know: where the program holds it, an object that is it ends at the run-time abort.
  */
-import { MATH_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { GLOBAL_OBJECT_ID, REALM_BRAND, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
+import {
+  FAMILY_PROTOTYPE_OF_PRIMITIVE,
+  GLOBAL_OBJECT_ID,
+  REALM_BRAND,
+  REALM_OBJECT_ROWS,
+  WRAPPER_DATA,
+  WRAPPER_OF_PRIMITIVE,
+} from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { OBJECT_TAG, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
 /** The builtinTag of each realm brand (§20.1.3.6 steps 5 and 9). */
-const BRAND_TAG = { array: "Array", error: "Error", regexp: "RegExp", date: "Date" } as const satisfies Record<
-  keyof typeof REALM_BRAND,
-  string
->;
+const BRAND_TAG = {
+  array: "Array",
+  error: "Error",
+  regexp: "RegExp",
+  date: "Date",
+  arguments: "Arguments",
+} as const satisfies Record<keyof typeof REALM_BRAND, string>;
 
 /** The tag of `value` (Object.prototype.toString's algorithm, called with `value` as `this`) into `result`. */
 export function objectTagOf(
@@ -45,7 +55,10 @@ export function objectTagOf(
   );
 }
 
-/** Objects with an own @@toStringTag: the realm knows Math's tag, while the global object's is host-specific. */
+/**
+ * Objects with an own @@toStringTag: a realm plain object's is its name, and (#7732) BigInt.prototype's is "BigInt";
+ * the global object's is the host's.
+ */
 function objectTag(
   b: ChainBuilders,
   program: LegalizationProgram,
@@ -53,23 +66,34 @@ function objectTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const tagged: { id: string; answer: (r: IrValueId) => IrInstr[] }[] = [];
+  const tagged: { id: string; inherited?: boolean; answer: (r: IrValueId) => IrInstr[] }[] = [];
   if (program.objects.globalObject)
     tagged.push({
       id: GLOBAL_OBJECT_ID,
       answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
     });
-  if (holdsFamily(program, "math")) tagged.push({ id: MATH_ID, answer: (r) => [b.text("[object Math]", r)] });
+  for (const { id, family, name } of REALM_OBJECT_ROWS)
+    if (holdsFamily(program, family))
+      tagged.push({
+        id,
+        inherited: family === "math" && program.objects.mathOwnProperties,
+        answer: (r) => [b.text(`[object ${name}]`, r)],
+      });
+  // (#7732) §21.2.3.5: %BigInt.prototype%'s own @@toStringTag, which the catalog's keys cannot spell.
+  if (holdsFamily(program, "bigint"))
+    tagged.push({
+      id: FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint,
+      answer: (r) => [b.text(`[object ${OBJECT_TAG.bigint}]`, r)],
+    });
   const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
-    (otherwise, { id, answer }) =>
+    (otherwise, { id, inherited, answer }) =>
       (r) => {
-        const [object, same] = [b.fresh(), b.fresh()];
-        return [
-          ...b.realmIntrinsic(id, object),
-          b.intrinsic(instr, "js.value.strict_eq", [value, object], same),
-          b.branch(same, answer, otherwise, r),
-        ];
+        const object = b.fresh();
+        const matches = [(r: IrValueId) => [b.intrinsic(instr, "js.value.strict_eq", [value, object], r)]];
+        if (inherited) matches.push((r) => [realmCall("js.object.inherits", [value, object], r)]);
+        const { instrs, cond } = b.disjunction(matches);
+        return [...b.realmIntrinsic(id, object), ...instrs, b.branch(cond, answer, otherwise, r)];
       },
     ordinary,
   )(result);
@@ -86,7 +110,10 @@ function ownTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const brands = (["array", "error", "regexp", "date"] as const).filter((family) => holdsFamily(program, family));
+  const brands: (keyof typeof REALM_BRAND)[] = (["array", "error", "regexp", "date"] as const).filter((family) =>
+    holdsFamily(program, family),
+  );
+  if (program.objects.argumentsObjects) brands.push("arguments");
   const plain = brands.reduceRight(
     (otherwise: (r: IrValueId) => IrInstr[], brand) =>
       (r: IrValueId): IrInstr[] => {

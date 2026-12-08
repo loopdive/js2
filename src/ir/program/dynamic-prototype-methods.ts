@@ -20,6 +20,7 @@ import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
+  BIGINT_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
@@ -31,19 +32,20 @@ import {
   objectPrototypeMethodId,
   objectStaticId,
   realmMethodId,
+  REALM_OBJECT_ROWS,
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
-  indexOf,
-  charCodeAt,
+  jsonParse,
   mathPow,
+  mathExtrema,
   ownProperty,
   prototypeOf,
-  trim,
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
+import { stringMethod } from "./string-method-algorithms.js";
 import {
   builtinMethodChain,
   conversionMethods,
@@ -51,18 +53,24 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
-import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { bigintOf } from "./dynamic-bigint.js";
+import { consoleWrite } from "./dynamic-console.js";
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
+import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
+import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -77,6 +85,20 @@ export interface BuiltinRung {
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+/**
+ * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
+ * (#7771) `JSON.parse` and (#7709) the console's output methods. A method without one has no rung: a call of it is the
+ * run-time abort.
+ */
+const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
+  [realmMethodId("Math", "pow"), mathPow],
+  ...MATH_EXTREMA_NAMES.map((name): [string, Algorithm] => [
+    realmMethodId("Math", name),
+    (b, call, r) => mathExtrema(b, call, name, r),
+  ]),
+  [realmMethodId("JSON", "parse"), jsonParse],
+  ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
+]);
 
 /** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
 const identityRung = (
@@ -107,8 +129,15 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const STRING_ALGORITHMS = { trim, indexOf, charCodeAt };
-const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
+const ARRAY_ALGORITHMS = {
+  concat: arrayConcat,
+  pop: arrayPop,
+  push: arrayPush,
+  indexOf: arrayIndexOf,
+  join: arrayJoin,
+  forEach: arrayCallback("forEach"),
+  every: arrayCallback("every"),
+};
 
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
@@ -131,7 +160,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
-          identityRung(wrapperMethodId("String", name), STRING_ALGORITHMS[name], { name }),
+          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),
         )
       : []),
     ...(holdsFamily(program, "date")
@@ -144,8 +173,30 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
         ]
       : []),
-    ...(holdsFamily(program, "math")
-      ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
+    ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
+      object.methods.flatMap((name) => {
+        const id = realmMethodId(object.name, name);
+        const algorithm = REALM_OBJECT_ALGORITHMS.get(id);
+        return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
+      }),
+    ),
+    // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
+    ...(holdsFamily(program, "bigint")
+      ? [
+          identityRung(BIGINT_ID, (b, call, r) => bigintOf(b, call.instr, call.args[0], r), {
+            name: BUILTIN_RUNG_NAMES.bigint,
+            thisless: true,
+          }),
+        ]
+      : []),
+    ...(objects.wrappers.has("Number")
+      ? BUILTIN_RUNG_NAMES.number
+          .filter((name) => objects.prototypeMethodNames.has(name))
+          .map((name) =>
+            identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), {
+              name,
+            }),
+          )
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
@@ -160,9 +211,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "array")
       ? [
           identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
-          ...BUILTIN_RUNG_NAMES.array.map((name) =>
-            identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name }),
-          ),
+          ...BUILTIN_RUNG_NAMES.array
+            .filter((name) => name !== "concat" || !objects.namesSymbol)
+            .map((name) => identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name })),
         ]
       : []),
     ...(holdsFamily(program, "regexp")

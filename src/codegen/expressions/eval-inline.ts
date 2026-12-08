@@ -41,11 +41,8 @@ import { EVAL_SOURCE_FILENAME } from "../../frontend/eval/script.js";
 import { addFoldedEvalBindingNames, foldedEvalDeclarationNames } from "../../frontend/eval/declaration-names.js";
 import { evalBodyHasUseStrictDirective, foldedEvalStaticSyntaxError } from "../../frontend/eval/script.js";
 import { parseEvalScript, providerOwnsEvalDeclarations } from "./eval-script.js";
-import {
-  ensureRuntimeEvalGlobalCall,
-  RUNTIME_EVAL_IMPORT_MODULE,
-  runtimeEvalProviderLinkable,
-} from "./runtime-eval-provider.js";
+import { ensureRuntimeEvalGlobalCall, runtimeEvalProviderLinkable } from "./runtime-eval-provider.js";
+import { RUNTIME_EVAL_IMPORT_MODULE } from "../../shared/contracts/runtime-eval-abi.js";
 import { emitRuntimeEvalInterpretedCallableAdapter } from "../runtime-eval-callable.js";
 import { ensureRuntimeEvalInterpretedCallbackType } from "../runtime-eval-boundary.js";
 import { emitRuntimeEvalFunctionPrototypeSeed } from "../runtime-eval-construct.js"; // (#4438) §20.2.1.1

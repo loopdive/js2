@@ -6,6 +6,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { canMakeWrapper } from "./dynamic-value-kinds.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -14,8 +15,7 @@ import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { unlessStringObject } from "./own-property-guards.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
+import type { Arm } from "./dynamic-value-chains.js";
 
 /**
  * The answer of pop, and of push without arguments, on a String or String object: their first write fails, as a
@@ -36,13 +36,13 @@ export const STRING_ELEMENTS = Symbol("string elements");
 /**
  * ToObject(`this`) of `call` into the object `body` reads, into `result`; a String or a String object answers
  * `onString` instead (e.g. {@link stringMutation}), unless it is {@link STRING_ELEMENTS}. Null and undefined are
- * ToObject's TypeError.
+ * ToObject's TypeError. Omit `onString` for a method that keeps the boxed String as a whole value.
  */
 export function arrayLikeReceiver(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
   method: string,
-  onString: Arm | typeof STRING_ELEMENTS,
+  onString: Arm | typeof STRING_ELEMENTS | undefined,
   body: (object: IrValueId) => Arm,
   result: IrValueId,
 ): IrInstr[] {
@@ -53,19 +53,20 @@ export function arrayLikeReceiver(
     receiver,
     object,
     (kind, r) => {
-      if (kind === "string" && onString !== STRING_ELEMENTS) return onString(r);
+      if (kind === "string" && typeof onString === "function") return onString(r);
       const converted = toObjectOf(b, receiver, kind, r);
       if (!converted) return typeErrorAnswer(b, instr, TO_OBJECT, r);
-      if (converted.wrapper && !b.program.objects.wrappers.has(converted.wrapper))
+      if (!canMakeWrapper(b.program.objects, converted.wrapper))
         return b.abort(instr, `Array.prototype.${method} receiver needs an unheld primitive wrapper`, r);
       return converted.instrs;
     },
     receiverKinds(b, receiver, detached),
     CARRIER,
   );
+  if (onString === undefined) return [...toObject, ...body(object)(result)];
   if (onString === STRING_ELEMENTS)
     return [...toObject, ...unlessStringObject(b, instr, b.program, object, undefined, body(object))(result)];
-  if (!b.program.objects.wrappers.has("String")) return [...toObject, ...body(object)(result)];
+  if (!b.program.objects.mayHoldStringObjects) return [...toObject, ...body(object)(result)];
   const stringObject = isStringObject(b, instr, object);
   return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
 }

@@ -255,10 +255,10 @@ function freezePlan(entry: ProgramAbiPlanEntry): ProgramAbiPlanEntry {
     entry.intent.kind === "callable"
       ? {
           ...entry.intent,
-          signature: {
+          signature: Object.freeze({
             params: Object.freeze([...entry.intent.signature.params]),
             results: Object.freeze([...entry.intent.signature.results]),
-          },
+          }),
         }
       : { ...entry.intent };
   return Object.freeze({

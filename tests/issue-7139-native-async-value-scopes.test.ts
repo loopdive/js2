@@ -17,6 +17,7 @@ import { forEachPreparedIrInstruction } from "../src/ir/runtime/prepared-instruc
 import type { IrInstr } from "../src/ir/core/nodes.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 
 const policy = {
   backend: "wasmgc",
@@ -43,6 +44,7 @@ afterAll(() => vi.unstubAllEnvs());
 const ambiguous = (): never => {
   throw Error("duplicate in one representation");
 };
+/** An isolated copy to edit; freeze it with `frozenFixture` before deriving from it (#7704). */
 function copied() {
   return structuredClone(original);
 }
@@ -140,7 +142,7 @@ describe("native SSA definitions retain async representation boundaries", () => 
         { fn, body } = stateCopy(program, field);
       const instruction = body.find((i) => i.result !== null)!;
       body.push({ ...instruction });
-      const demands = collectNativeStringValueDemands(program, program.runtime[0]!);
+      const demands = collectNativeStringValueDemands(frozenFixture(program), program.runtime[0]!);
       const representation = field === "asyncPlan" ? "semantic" : "execution";
       const index = indexNativeStringValueOwners(demands);
       expect(() =>
@@ -197,7 +199,7 @@ describe("native SSA definitions retain async representation boundaries", () => 
       if (call.kind !== "call") throw Error("missing real call");
       body[at] = { ...call, target: irIntrinsicFuncRef("js.object.create-null"), args: [] };
     }
-    expect(() => deriveNativeObjectAccessRequirements(program, program.runtime[0]!)).toThrow(
+    expect(() => deriveNativeObjectAccessRequirements(frozenFixture(program), program.runtime[0]!)).toThrow(
       "property operation population differs",
     );
   });
@@ -206,7 +208,7 @@ describe("native SSA definitions retain async representation boundaries", () => 
     const program = copied(),
       { fn } = stateCopy(program, "asyncRuntime");
     Reflect.deleteProperty(fn, "asyncPlan");
-    const demands = collectNativeStringValueDemands(program, program.runtime[0]!);
+    const demands = collectNativeStringValueDemands(frozenFixture(program), program.runtime[0]!);
     const index = indexNativeStringValueOwners(demands);
     expect(() => indexNativeValueDefinitions(demands, index, fn.unitId, "projection", ambiguous)).toThrow(
       "runtime states lack their semantic plan",
