@@ -56,6 +56,7 @@ export const sub = bin("i32.sub");
 export const mul = bin("i32.mul");
 export const and = bin("i32.and");
 export const or = bin("i32.or");
+export const xor = bin("i32.xor");
 export const shl = bin("i32.shl");
 export const shrU = bin("i32.shr_u");
 export const eq = bin("i32.eq");
@@ -64,6 +65,7 @@ export const lt = bin("i32.lt_s");
 export const le = bin("i32.le_s");
 export const gt = bin("i32.gt_s");
 export const ge = bin("i32.ge_s");
+export const geU = bin("i32.ge_u");
 export const eqz = (a: X): X => [...a, { op: "i32.eqz" }];
 export const inc = (local: number, by = 1): X => set(local, add(get(local), c(by)));
 /** `lo <= v && v <= hi` for constant bounds (both operands evaluated). */

@@ -27,3 +27,13 @@ export function generatorSelectionRefusal(
   if (isMethod) return "deferred-feature";
   return options?.refusesGeneratorFunctions ? "generator-function" : undefined;
 }
+
+/** (#7850) from-ast lowers a sync generator to `gen.start` / `gen.yield` for the generator producer only when set. */
+export interface IrGeneratorLoweringOptions {
+  readonly lowersGeneratorFunctions?: true;
+}
+
+/** The generator lowering option. No lane sets it yet: the host-free Prepared lanes do once the frame lands (#7874). */
+export function generatorLoweringOption(hostFree: boolean): IrGeneratorLoweringOptions {
+  return hostFree ? { lowersGeneratorFunctions: true } : {};
+}

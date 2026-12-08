@@ -16,6 +16,7 @@
  * path), the home is mutable and untagged, and a call of the name reads it: the call planner plans no direct call of a
  * reassigned declaration (`imported-functions.ts`).
  */
+import { readsAmbientThisGlobal } from "../shared/body-references-own-this.js";
 import { identifierValueSymbol } from "../shared/binding-writes.js";
 import { isValueReference } from "../shared/intrinsic-prototype-writes.js";
 import { isLeafModule } from "./module-init-vars.js";
@@ -116,11 +117,14 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * its `prototype` included. (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
  * an `export` modifier marks (`export default function` included), whose export is its value (`exportedAsValue`:
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
- * (`declarationValues`), not by its export's join.
+ * (`declarationValues`), not by its export's join. (#7737) A Script's declaration that reads its own receiver and is
+ * called by name, in the Script or in a certified dynamic source, needs its value too: the dispatcher binds `this`
+ * for that call (OrdinaryCallBindThis), which a direct call does not.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
+  sourceFiles: readonly ts.SourceFile[],
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   supportsModuleHome: (declaration: ts.FunctionDeclaration) => boolean,
   exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
@@ -134,8 +138,9 @@ export function declarationsReadAsValues(
   if (owners.length === 0) return [];
   const read = new Set<ts.Declaration>();
   const called = new Set<ts.Declaration>();
+  const calledByName = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
-  const visit = (node: ts.Node): void => {
+  const visit = (node: ts.Node, startup: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.body && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
       exported.add(node);
     else if (ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier) {
@@ -145,12 +150,15 @@ export function declarationsReadAsValues(
       if (!modules || (isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
         let symbol = modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node);
         if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-        if (symbol?.valueDeclaration) (isCallee(node) ? called : read).add(symbol.valueDeclaration);
+        const declaration = symbol?.valueDeclaration;
+        if (declaration && isCallee(node)) calledByName.add(declaration);
+        if (declaration && startup) (isCallee(node) ? called : read).add(declaration);
       }
     }
-    ts.forEachChild(node, visit);
+    ts.forEachChild(node, (child) => visit(child, startup));
   };
-  for (const source of startupSources) visit(source);
+  // A Script's certified dynamic sources share its bindings: their calls of a name can need its receiver binding.
+  for (const file of modules ? startupSources : sourceFiles) visit(file, startupSources.includes(file));
   // (#7372 2a-3) An Annex B block function of its name writes the binding: calls of the name then read the home.
   // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
   // one: a class has no direct call, and its value's [[Call]] throws.
@@ -161,7 +169,9 @@ export function declarationsReadAsValues(
         (ts.isFunctionDeclaration(statement) &&
           (!multiple || supportsModuleHome(statement)) &&
           ((statement.name !== undefined &&
-            (read.has(statement) || annexBWritesScriptBinding(source, statement.name.text))) ||
+            (read.has(statement) ||
+              (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)) ||
+              annexBWritesScriptBinding(source, statement.name.text))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
     ),
   );

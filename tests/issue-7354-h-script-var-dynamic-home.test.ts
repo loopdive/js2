@@ -213,7 +213,8 @@ describe("#7354 H — the dynamic home of a script var", () => {
     // (#7579) An array literal is the realm's array now (tests/issue-7579-array-literals.test.ts).
     // (#7354 Fa) A function expression is stored now (tests/issue-7354-fa-function-values.test.ts).
     // (#7354 F1b) A function declaration read as a value is stored now (tests/issue-7354-f1b-declaration-values.test.ts).
-    ["holding a built-in member (slice B)", "var g = Math.max;", 'identifier "Math" is not in scope'],
+    // (#7745) `Math.min` and `Math.max` are stored now (tests/issue-7564-prepared-math.test.ts): `sin` has no function yet.
+    ["holding a built-in member (slice B)", "var g = Math.sin;", 'identifier "Math" is not in scope'],
     // (#7829) An exported var is a global of the dynamic-value carrier now (tests/issue-7829-prepared-carrier-exports.test.ts).
   ] as const)("refuses a script var %s", async (name, program, message) => {
     if (typeof program !== "string") {
