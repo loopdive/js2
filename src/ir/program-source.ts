@@ -236,6 +236,7 @@ function sourceMapStartupOccurrences(
       "exports",
       "invocation",
       "gaps",
+      ...(Object.hasOwn(plan, "createdProperties") ? ["createdProperties"] : []),
     ]);
     const file = identity.sourceFileBySourceId.get(plan.sourceId);
     const unitId = file && identity.moduleInitUnitIdBySourceFile.get(file);
@@ -1420,6 +1421,7 @@ export function prepareIrProgramSources(
           called: code.calledSources.has(sourceFile),
           scriptVarModel: "with-for-in-heads",
           scriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+          createdProperties: dynamicContracts.scriptVarProperties?.createdIn(sourceFile),
           blockFunctions: dynamicContracts.blockFunctions.filter((block) => inSource(block.declaration)),
         }),
       );

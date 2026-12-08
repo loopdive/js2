@@ -81,11 +81,23 @@ export const abortWhereFixed = (
   holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : [];
-/** The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`). */
+/**
+ * The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`), unless `known`
+ * (run only on such an object) branches out of the block around it.
+ */
 const abortIfIdentityOnly = (
   d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "unmodelled">,
   object: readonly Instr[],
-): Instr[] => abortWhereMarked(d.objectTypeIdx, object, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, object));
+  known: readonly Instr[] = [],
+): Instr[] =>
+  abortWhereMarked(
+    d.objectTypeIdx,
+    object,
+    BUILTIN_IDENTITY_ONLY_FLAG,
+    known.length
+      ? [{ op: "block", blockType: empty, body: [...known, ...abortUnmodelledRow(d, object)] }]
+      : abortUnmodelledRow(d, object),
+  );
 /**
  * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
  * properties: its own keys, its extensibility and its [[Prototype]] link. Emitted only where the realm holds an
@@ -94,8 +106,9 @@ const abortIfIdentityOnly = (
 export function abortIfUnmodelled(
   d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "unmodelled">,
   object: readonly Instr[],
+  known: readonly Instr[] = [],
 ): Instr[] {
-  return holdsIdentityOnlyObject(d) ? abortIfIdentityOnly(d, object) : [];
+  return holdsIdentityOnlyObject(d) ? abortIfIdentityOnly(d, object, known) : [];
 }
 /** Read a resolved property bag directly. Marked objects use the realm catalog to authenticate misses. */
 export function findInStorage(
@@ -163,9 +176,41 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
         ]);
   return { locals: [], body: [...dispatch, { op: "unreachable" }] };
 }
-/** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
+/**
+ * (#7372 slice 3) Branch out of the `depth`-th enclosing block where the object in local `storage` is the global
+ * object and the key in local `key` is one only a write of an undeclared name creates: no realm property of that name
+ * exists on the object or its chain.
+ */
+export function createdKeyMiss(
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text">,
+  storage: number,
+  key: number,
+  depth: number,
+): Instr[] {
+  return d.objects.flatMap(({ global: object, createdProperties }): Instr[] =>
+    createdProperties
+      ? [
+          get(storage),
+          { op: "global.get", index: object },
+          call(d.sameValue),
+          {
+            op: "if",
+            blockType: empty,
+            then: createdProperties.flatMap((name): Instr[] => [
+              get(key),
+              ...d.text(name),
+              call(d.sameValue),
+              { op: "br_if", depth: depth + 1 },
+            ]),
+          },
+        ]
+      : [],
+  );
+}
+/** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a created key. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
-  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length)
+  const created = createdKeyMiss(d, 0, 1, 0);
+  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length && !created.length)
     return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
     get(0),
@@ -202,7 +247,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     },
   ]);
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
-    { op: "block", blockType: empty, body: [...proven, ...shapeMiss, ...abortUnmodelledRow(d, storage)] },
+    { op: "block", blockType: empty, body: [...proven, ...created, ...shapeMiss, ...abortUnmodelledRow(d, storage)] },
   ]);
 }
 

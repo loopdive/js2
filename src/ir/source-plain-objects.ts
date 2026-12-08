@@ -100,7 +100,8 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
  * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
- * object the source spells nowhere, so either one admits the object kind too.
+ * object the source spells nowhere, so either one admits the object kind too. `readsScriptProperty`: (#7372 slice 3)
+ * a bare name is a property of the global object (`script-var-properties.ts`), so the program reaches that object.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -108,6 +109,7 @@ export function programObjects(
   globals: RealmGlobals,
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
+  readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -240,7 +242,10 @@ export function programObjects(
       node.text === "Symbol" &&
       !isNonReferenceName(node) &&
       !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
-    globalObject ||= topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal);
+    globalObject ||=
+      topLevelThis(node) === "script" ||
+      readsGlobalThisObject(node, globals.isPristineGlobal) ||
+      (ts.isIdentifier(node) && readsScriptProperty(node));
     if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       memberNames.add(node.argumentExpression.text);

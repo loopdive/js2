@@ -44,6 +44,7 @@ import {
 } from "./numeric-slot-coercion.js";
 import { lowerNativeConsoleLine } from "./console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
+import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./script-property-reference.js";
 import * as functionObjects from "./function-object-lowering.js";
 import { planAsciiPrefix } from "./analysis/ascii-prefix-loop.js";
 import { carrierOperand } from "./function-object-lowering.js";
@@ -507,6 +508,7 @@ import {
   absentGlobalTypeof,
   classifyIdentifierRead,
   isGlobalUndefinedRead,
+  isTypeofOperand,
   unboundIdentifierDetail,
 } from "./identifier-read.js";
 import { numericCaseTestValue } from "./switch-case-tests.js";
@@ -1025,6 +1027,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
   ownsScriptVarProperty?(node: ts.VariableDeclaration): boolean;
   readsScriptVarProperty?(node: ts.Identifier): boolean;
+  /** (#7372 slice 3) The script property `node` reads exists only after a sloppy write: absent, a read throws. */
+  scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
   /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
   annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
   /**
@@ -5049,16 +5053,9 @@ function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   return value;
 }
 
-/** The reference of a property on the current realm's global object. */
-function scriptProperty(name: string, cx: LowerCtx) {
-  const target = cx.builder.emitDynGlobalObject();
-  const key = cx.builder.emitBox(cx.builder.emitStringConst(name), irDynamic(JS_TAG_IDS.String));
-  return { target, key, sloppy: cx.functionCodeStrict === false };
-}
-
 /** (#7106) `<Name>` read as a value: `dyn.member_get(dyn.global_object, "<Name>")`. */
 function lowerAmbientIntrinsicValue(expr: ts.Identifier, cx: LowerCtx): IrValueId {
-  const { target, key } = scriptProperty(expr.text, cx);
+  const { target, key } = isTypeofOperand(expr) ? scriptProperty(expr.text, cx) : scriptPropertyReference(expr, cx);
   return cx.builder.emitDynMemberGet(target, key);
 }
 
@@ -12932,6 +12929,9 @@ function storeIdentifierWrite(
   if (target.kind === "script-property") {
     const { target, key, sloppy } = scriptProperty(id.text, cx);
     const result = value.lower(irDynamic());
+    // (#7372 slice 3) Strict PutValue of an unresolvable name throws (§6.2.5.6 step 3.a); tested after the right side,
+    // as V8 does, where the spec resolves the reference first.
+    if (!sloppy) throwIfUnresolvable(id, { target, key }, cx);
     cx.builder.emitDynMemberSet(target, key, boxDynamicStoreOperand(result, rhs, cx), sloppy);
     return result;
   }
@@ -13055,7 +13055,7 @@ function lowerCompoundAssignment(
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
     if (compoundOp === ts.SyntaxKind.AsteriskAsteriskEqualsToken)
       demoteToLegacy("compound-assign-unsupported", "exponentiation assignment to a dynamic Script property");
-    return lowerCarrierCompound(id, compoundOp, rhs, scriptProperty(id.text, cx), cx).updated;
+    return lowerCarrierCompound(id, compoundOp, rhs, scriptPropertyReference(id, cx), cx).updated;
   }
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) return lowerUnboundUpdate(id, cx, "compound assign to undeclared identifier");
@@ -13216,7 +13216,7 @@ function lowerIncrementDecrement(
   const op = expr.operator;
   refuseImmutableWrite(id, "increment/decrement of", cx);
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id))
-    return lowerCarrierCompound(id, op, null, scriptProperty(id.text, cx), cx);
+    return lowerCarrierCompound(id, op, null, scriptPropertyReference(id, cx), cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
     const writable = cx.resolver?.resolveModuleBinding?.(id, expr);
