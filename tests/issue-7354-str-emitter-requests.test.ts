@@ -8,11 +8,9 @@ import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { reserveNativeStringLiteralTypes } from "../src/backend/wasmgc/resources/native-string-literals.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
-import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-string-output-requirements.js";
 import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
 import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
-import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 import {
   planNativeStringValuePhysical,
   reserveNativeStringValueResources,
@@ -49,8 +47,8 @@ function emitter(len: "native" | "host" = "native") {
   if (outcome.kind !== "planned") throw new Error("expected a planned string setup");
   const tx = new PhysicalModuleReservations(createEmptyModule());
   const types = reserveNativeStringLiteralTypes(tx, outcome.plan.key, false);
-  const outputRequirements = deriveNativeStringOutputRequirements(demands, frozenFixture({ emptyIdentity: true }));
-  if ("kind" in outputRequirements) throw new Error(outputRequirements.detail);
+  const { outputRequirements } = outcome;
+  if (!outputRequirements) throw new Error("expected string output requirements for concatenation");
   const pack = reserveNativeStringValueResources(tx, { demands, plan: outcome.plan, outputRequirements }, types);
   tx.freezeReservations();
   fillNativeStringValueResources(tx, pack);

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { buildIndexedAnchoredLiteralAltSearch } from "../../../runtime/wasmgc/values/regexp-indexed-alternatives.js";
 import {
   declareRegExpFrameArrayType,
   declareRegExpFrameType,
@@ -119,7 +120,7 @@ export function reserveNativeStaticRegExpVm(
   const run = requireNativeDeclaredReservation(records, key + ":run", "function");
   const search = requireNativeDeclaredReservation(records, key + ":search", "function");
 
-  function fill(stepCapThrow: readonly Instr[]): void {
+  function fill(stepCapThrow: readonly Instr[], indexedWords = false): void {
     const i32ArrayTypeIdx = words.typeIndex;
     const strDataTypeIdx = stringData.typeIndex;
     const stackPoolGlobalIdx = tx.physicalIndex(stack);
@@ -156,7 +157,9 @@ export function reserveNativeStaticRegExpVm(
         linearSearchFuncIdx: undefined,
         // Poison and indexed alternatives belong to the dynamic pattern compiler.
         poisonThrow: [{ op: "unreachable" }],
-        indexedLiteralAlt: { locals: [], body: [] },
+        indexedLiteralAlt: indexedWords
+          ? buildIndexedAnchoredLiteralAltSearch(i32ArrayTypeIdx, strDataTypeIdx)
+          : { locals: [], body: [] },
       }),
     );
   }

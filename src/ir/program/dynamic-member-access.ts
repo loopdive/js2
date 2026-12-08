@@ -18,13 +18,18 @@ import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
   functionPrototypeHolds,
+  FUNCTION_INHERITED_ROOT_KEYS,
   identityOnlyKeyRefusal,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
+  OBJECT_PROTOTYPE_ID,
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
   provesConstructorOwnMiss,
-  WRAPPER_OF_PRIMITIVE,
+  primitivePrototypeName,
+  primitivePrototypeMethod,
 } from "./builtin-prototype-keys.js";
+import type { IrFuncRef } from "../core/value-references.js";
+import { callPropertyReadBase, propertyReadError } from "./dynamic-property-read-base.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
@@ -47,7 +52,9 @@ import { heldPrototype, objectRead, primitiveBase, primitiveRead, type Abort } f
 type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 
 /** The legalization builders a member access is written with. */
-export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall"> {
+export interface MemberAccessBuilders
+  extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall" | "framed"> {
+  readonly propertyReadBase?: () => IrFuncRef;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -285,6 +292,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "date" ||
     ctor?.family === "object" ||
     ctor?.family === "function" ||
+    ctor?.family === "bigint" ||
     (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));
   if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
   // (#7354 P1) A method the realm's Object.prototype holds: an object's or a function's read finds it through the
@@ -295,6 +303,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     gap(`member read '${name}' in a program that creates no function value`);
   if (b.errors && V8_ERROR_KEYS.has(name))
     gap(`member read '${name}' (V8's own error property) where a value may be an error`);
+  const inheritsFromRoot = b.root && FUNCTION_INHERITED_ROOT_KEYS.has(name);
   const access: Access = {
     operation: `member read '${name}'`,
     resultType: b.carrier,
@@ -304,16 +313,20 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       if (kind === "object")
         return OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) ? "Object.prototype's accessor" : undefined;
       if (kind === "function")
-        return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
+        return BUILTIN_REACHABLE_KEYS.function.has(name) &&
+          !functionPrototypeHolds(name, b.functionPrototype) &&
+          !inheritsFromRoot
           ? "Function.prototype's properties"
           : undefined;
       if (MEMBER_ACCESS_ARM[kind] !== "primitive" || isStringOwnKey(kind, name)) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
-      return reachable.has(name) && heldPrototype(b, kind) === undefined
-        ? `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype's properties`
+      return reachable.has(name) &&
+        heldPrototype(b, kind) === undefined &&
+        primitivePrototypeMethod(kind, name) === undefined
+        ? `${primitivePrototypeName(kind)}'s properties`
         : undefined;
     },
-    nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
+    nullish: (kind, r, throwTypeError) => throwTypeError(propertyReadError(kind, name), r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
     object: (r, abort) =>
       guardStringObjectIndices(b, memberSite(instr), access, name, r, abort, (s) =>
@@ -325,7 +338,11 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         instr.recv,
         name,
         r,
-        (s) => [realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s)],
+        (s) => [
+          // The named Get needs the root descriptor even when the source reference to Object was folded.
+          ...(inheritsFromRoot ? b.realmIntrinsic(OBJECT_PROTOTYPE_ID, b.fresh()) : []),
+          realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s),
+        ],
         abort,
       ),
     // (#7693) A string's own keys come first.
@@ -334,7 +351,44 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       return kind === "string" ? stringConstantRead(b, instr, instr.recv, name, read, r) : read(r);
     },
   };
-  return memberAccess(b, memberSite(instr), access, result);
+  const site = memberSite(instr);
+  const kinds = b.kindsOf(instr.recv);
+  const index = isArrayIndexKey(name);
+  // Use one Get only when every possible base takes that same operation. The old String object index guard and
+  // the function arguments check remain part of the fallback, as do reads that require a per-kind refusal and
+  // (#7693) a string's own keys. (#7732) A family method the realm answers without its prototype (`primitiveRead`) is
+  // one of Object.prototype's keys, which the first test keeps out.
+  if (
+    !BUILTIN_REACHABLE_KEYS.object.has(name) &&
+    kinds.length >= 3 &&
+    kinds.includes("object") &&
+    name !== "arguments" &&
+    !(index && b.objects.mayHoldStringObjects) &&
+    kinds.every(
+      (kind) =>
+        !access.missing(kind) &&
+        !isStringOwnKey(kind, name) &&
+        (MEMBER_ACCESS_ARM[kind] !== "primitive" || primitiveBase(b, kind) !== undefined),
+    )
+  ) {
+    const [ordinary, base] = [b.fresh(), b.fresh()];
+    const sameReceiver = (r: IrValueId) => [carried(instr.recv, r)];
+    const chooseBase: Access = {
+      ...access,
+      object: sameReceiver,
+      function: sameReceiver,
+      primitive: (kind, r) => b.realmIntrinsic(primitiveBase(b, kind)!, r),
+    };
+    const target = kinds === b.admitted ? b.propertyReadBase?.() : undefined;
+    const cold = (r: IrValueId) =>
+      target ? callPropertyReadBase(b, instr.recv, name, target, r) : memberAccess(b, site, chooseBase, r);
+    return [
+      realmCall("js.object.is-ordinary-carrier", [instr.recv], ordinary),
+      b.branch(ordinary, sameReceiver, cold, base, b.carrier),
+      realmCall("js.object.get", [base, instr.key, instr.recv], result),
+    ];
+  }
+  return memberAccess(b, site, access, result);
 }
 
 /**
@@ -624,14 +678,11 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         if (arm === "object" || arm === "function")
           return b.abort(instr, `${operation} of ${receiver} by ${article(kind)}: its message names the key`, s);
         const [narrowed, key] = keyAs(kind);
-        const [text, open, named, close, message] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+        const [text, message] = [b.fresh(), b.fresh()];
         return [
           narrowed,
           ...b.stringOf(instr, key, text),
-          b.text(`Cannot ${verb} properties of ${receiver} (${naming} '`, open),
-          b.concat(open, text, named),
-          b.text("')", close),
-          b.concat(named, close, message),
+          ...b.framed(`Cannot ${verb} properties of ${receiver} (${naming} '`, text, "')", message),
           ...typeErrorOf(b, message),
           unread(s),
         ];
@@ -673,7 +724,7 @@ function accessIteratorKey(
   const prototypes = b.iteratorPrototypes;
   const guarded = prototypes.reduceRight<(s: IrValueId) => IrInstr[]>(
     (otherwise, id) => (s) => {
-      const [proto, precedes] = [b.fresh(), b.fresh()];
+      const { prototype: proto, precedes, instrs } = keyPathReaches(b, recv, id, key);
       const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[Symbol.iterator]`, out);
       const unheld = (out: IrValueId) => {
         if (instr.kind !== "dyn.member_set") return missing(out);
@@ -691,31 +742,66 @@ function accessIteratorKey(
           ),
         ];
       };
-      return [
-        ...b.realmIntrinsic(id, proto),
-        ...b.selectorCall("js.object.key-path-unresolved", [recv, proto, key], 0, precedes),
-        b.branch(precedes, unheld, otherwise, s, resultType),
-      ];
+      return [...instrs, b.branch(precedes, unheld, otherwise, s, resultType)];
     },
     ordinary,
   );
-  const [absent, unmodelled] = [b.fresh(), b.fresh()];
+  const unresolved = unmodelledKeyPath(b, instr, recv, key, instr.kind === "dyn.member_set");
   return [
-    b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...b.selectorCall(
-      "js.object.key-path-unresolved",
-      [recv, absent, key],
-      Number(instr.kind === "dyn.member_set"),
-      unmodelled,
-    ),
+    ...unresolved.instrs,
     b.branch(
-      unmodelled,
+      unresolved.unmodelled,
       (r) => abort("a Symbol.iterator key reaches an unmodelled builtin object", r),
       guarded,
       result,
       resultType,
     ),
   ];
+}
+
+/** (#7839) The builders the key-path walks ask for. */
+type KeyPathBuilders = Pick<MemberAccessBuilders, "fresh" | "intrinsic" | "selectorCall" | "realmIntrinsic">;
+
+/**
+ * (#7839) Whether the walk from `recv` for `key` meets an identity-only object (whose keys are unknown) before it
+ * resolves `key`, into `unmodelled`; `write` asks for a write receiver's fixed mark too.
+ */
+export function unmodelledKeyPath(
+  b: KeyPathBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  key: IrValueId,
+  write: boolean,
+): { readonly unmodelled: IrValueId; readonly instrs: IrInstr[] } {
+  const [absent, unmodelled] = [b.fresh(), b.fresh()];
+  return {
+    unmodelled,
+    instrs: [
+      b.intrinsic(instr, "js.value.undefined", [], absent),
+      ...b.selectorCall("js.object.key-path-unresolved", [recv, absent, key], Number(write), unmodelled),
+    ],
+  };
+}
+
+/**
+ * (#7839) Whether the walk from `recv` reaches the realm's `id` (into `prototype`) without an own `key` on the way or
+ * on `id` itself, into `precedes`: the key then resolves to `id`'s projected property, which the realm may not hold.
+ */
+export function keyPathReaches(
+  b: KeyPathBuilders,
+  recv: IrValueId,
+  id: string,
+  key: IrValueId,
+): { readonly prototype: IrValueId; readonly precedes: IrValueId; readonly instrs: IrInstr[] } {
+  const [prototype, precedes] = [b.fresh(), b.fresh()];
+  return {
+    prototype,
+    precedes,
+    instrs: [
+      ...b.realmIntrinsic(id, prototype),
+      ...b.selectorCall("js.object.key-path-unresolved", [recv, prototype, key], 0, precedes),
+    ],
+  };
 }
 
 /** The (#7486) reason of {@link canonicalNumeric}'s run-time abort. */

@@ -41,16 +41,16 @@ export function liftFunction(
   name: string,
   parameters: readonly (readonly [name: string, type: IrType])[],
   resultTypes: readonly IrType[],
-  fill: (builder: IrFunctionBuilder, args: readonly IrValueId[]) => readonly IrValueId[],
+  fill: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => readonly IrValueId[],
   closure?: IrClosureSignature,
 ): IrFuncRef {
   const identity = allocateLiftedFunctionArtifact(cx, () => name);
   recordLiftedUnitProvenance(identity, cx);
   const builder = new IrFunctionBuilder(identity, resultTypes, false, cx.allocRegistry);
-  if (closure) builder.addParam("__self", { kind: "closure", signature: closure });
+  const self = closure && builder.addParam("__self", { kind: "closure", signature: closure });
   const args = parameters.map(([parameter, type]) => builder.addParam(parameter, type));
   builder.openBlock();
-  builder.terminate({ kind: "return", values: fill(builder, args) });
+  builder.terminate({ kind: "return", values: fill(builder, args, self) });
   const count = parameters.length;
   cx.lifted.push(
     builder.finish(

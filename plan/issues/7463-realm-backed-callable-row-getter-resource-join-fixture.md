@@ -57,3 +57,13 @@ dispatch" now pins the same limit: it reserves the program's native string value
 (red since #7382 without them), and its fill stops at `js.object.init-function`. Its dispatch proof (a fresh
 closure per evaluation, each returning 7) follows the pin in the same row. Once the fill passes, that row fails at
 the pin; un-pinning it (replace the `toThrow` expectation with a plain fill call) is part of this issue.
+
+## Third pinned fixture (2026-12-05, #7823)
+
+`tests/issue-3518-native-mixed-object-access.test.ts`: both coordinate suites ("normal coordinates and UTF16 keys",
+"displaced coordinates and actual UTF8 keys") stop while building their runtime.
+`tests/helpers/native-mixed-object-access.ts` fills the source bodies through `fillPreparedPrimaryUnit` with a
+resolver that has no string runtime, and since #7354 F1 (function values) those bodies carry `string.const` (function
+names): "WasmGcEmitter: string.const runtime is unavailable". Each suite's row "builds the mixed runtime (pinned until
+#7463)" asserts that error; the suite's other rows skip while it holds. Giving that fixture the program's string
+runtime through the consumer's path is part of this issue; then delete the pin row and the `beforeEach` skip.

@@ -10,13 +10,15 @@ import * as gc from "../../src/codegen/index.js";
 import * as linear from "../../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
 import {
-  compile,
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../../src/test262/test262-prepared-entry.js";
 import { abortSiteOf, wasmErrorSite } from "../../scripts/lib/wasm-exn-render.mjs";
+import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
+
+export { yieldToRpc } from "./prepared-compile-after-rpc.js";
 
 export const preparedOptions = (): Test262CompileOptions =>
   ({
@@ -46,13 +48,6 @@ export const runnerOptions = (): Test262CompileOptions => ({
 const errors = (result: { errors: readonly { message: string; severity?: string }[] }) =>
   result.errors.filter((error) => error.severity !== "warning").map((error) => error.message);
 
-/**
- * A realm compile blocks the vitest worker for tens of seconds. Give vitest's pending RPC reply a moment to arrive and
- * be read first: a reply left unread across a compile past the RPC deadline fails the run ("Timeout calling
- * onTaskUpdate", exit 1). Each program is also kept to well under a minute of compile.
- */
-export const yieldToRpc = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
-
 /** Compile and run `source` through the strict Prepared entry; it must compile and validate. */
 export async function runPrepared(
   source: string,
@@ -67,8 +62,7 @@ export async function runPrepared(
     spy.mockImplementation(() => {
       throw new Error("strict request entered a direct generator");
     });
-  await yieldToRpc();
-  const result = await compile(source, options);
+  const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   expect(WebAssembly.validate(result.binary)).toBe(true);
@@ -97,8 +91,7 @@ export async function abortsAtRunTime(
   node: (source: string) => unknown = (body) => new Function(body)(),
 ): Promise<string | undefined> {
   expect(() => node(source)).not.toThrow();
-  await yieldToRpc();
-  const result = await compile(source, options);
+  const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
   expect(WebAssembly.validate(result.binary)).toBe(true);
   let instance: WebAssembly.Instance | undefined;
@@ -148,8 +141,7 @@ export async function abortBodies(
   source: string,
   options: Test262CompileOptions = preparedOptions(),
 ): Promise<string[]> {
-  await yieldToRpc();
-  const result = await compile(source, options);
+  const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
   return requiredPreparedAbortBodies(result)!.map((row) => `${row.name}: ${row.detail}`);
 }
@@ -160,7 +152,7 @@ export async function abortBodies(
  * ({@link abortBodies}).
  */
 export async function refusal(source: string, options: Test262CompileOptions = preparedOptions()): Promise<string> {
-  const result = await compile(source, options, undefined, "refuse");
+  const result = await compileAfterRpc(source, options, undefined, "refuse");
   expect(result.success).toBe(false);
   return errors(result).join("\n");
 }

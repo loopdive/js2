@@ -65,7 +65,7 @@ function isPlainMemberRead(reference: ts.Identifier): boolean {
 export function prepareOrdinaryObjectAccessResolver(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declarationOrStatements: ts.FunctionDeclaration | readonly ts.Statement[],
+  declarationOrStatements: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   carries: (expression: ts.Expression) => boolean,
   needsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean,
 ): {

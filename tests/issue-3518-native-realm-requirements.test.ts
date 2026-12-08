@@ -112,6 +112,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",
       "%Number%",
+      // (#7007) the decimal formats precede thisNumberValue's two in §21.1.3 order
+      "%Number.prototype.toFixed%",
+      "%Number.prototype.toPrecision%",
       "%Number.prototype.toString%",
       "%Number.prototype.valueOf%",
       "%Boolean%",
@@ -119,6 +122,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.valueOf%",
       "%Array%",
       "%Array.isArray%",
+      "%Array.prototype.concat%",
+      "%Array.prototype.every%",
+      "%Array.prototype.forEach%",
       "%Array.prototype.indexOf%",
       "%Array.prototype.join%",
       "%Array.prototype.pop%",
@@ -129,11 +135,17 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.valueOf%",
       "%Date.prototype.setTime%",
       "%Math.pow%",
+      "%Math.min%",
+      "%Math.max%",
       "%console.log%",
       "%console.warn%",
       "%console.error%",
       "%console.info%",
       "%console.debug%",
+      // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
+      "%BigInt%",
+      "%BigInt.prototype.toString%",
+      "%BigInt.prototype.valueOf%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",

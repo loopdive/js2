@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7685 (a) — an ES module's top-level `var` and function declarations on the Prepared whole-program path get the
-// home a script's get (`irOwnedScriptVarHome`, `functionDeclarationsReadAsValues`): bindings of the module
+// home a script's get (`irOwnedScriptVarHome`, `declarationsReadAsValues`): bindings of the module
 // environment, hoisted and `undefined` before their initializer. node runs each body as strict function code, which
 // shares those semantics (a `var` is no global-object property, top-level `this` is `undefined`).
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import {
   requiredPreparedEmission,
 } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { abortBodies, agreesWithNode, preparedOptions, refusal } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, agreesWithNode, preparedOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -148,10 +148,9 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
     ).toEqual([flow]);
   });
 
-  it("refuses an exported homed var at the export join", async () => {
-    expect(await refusal(`var version = "8.1"; export { version };`, moduleOptions())).toContain(
-      "primitive source binding, global ABI slot and physical export must join exactly",
-    );
+  // (#7829) It was refused at the export join; it is now presented as a global of the dynamic-value carrier.
+  it("presents an exported homed var", async () => {
+    await agreesAsModule(`var version = "8.1"; var out = version + "!"; export { version };`);
   });
 
   // Since #7609 (planTopLevelThis) a module's top-level `this` answers `undefined`; it was refused here before.
