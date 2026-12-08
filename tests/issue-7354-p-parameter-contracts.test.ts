@@ -173,26 +173,17 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
     expect(await run(source.replace("!== 1", "!== 2"))).toBe("threw");
   });
 
-  // The native lane is for functions no host calls (`dynamicLane`): an `export` modifier leaves it, and a function
-  // exported by name keeps the native contract, which the export join refuses.
+  // The native lane is for functions no host calls (`dynamicLane`). (#7829, #7833) On the standalone carrier-export
+  // projection no host calls an exported function with an untyped parameter: by name or by the `export` modifier, its
+  // export is its function value, so its parameter keeps the dynamic contract and the export is a global.
   it.each([
-    [
-      "a function exported by name",
-      "function f(x) { return x; }\nexport { f };",
-      "source unit, export ABI and actual function-space export must join exactly",
-    ],
-    [
-      "a function exported under another name",
-      "function f(x) { return x; }\nexport { f as g };",
-      "source unit, export ABI and actual function-space export must join exactly",
-    ],
-    [
-      "an exported default function",
-      "export default function f(x) { return x; }",
-      "complete synchronous numeric or Boolean function declarations are required",
-    ],
-  ])("refuses %s with an untyped parameter", async (_name, source, message) => {
-    expect(await refusal(source)).toContain(message);
+    ["a function exported by name", "function f(x) { return x; }\nexport { f };", "f"],
+    ["a function exported under another name", "function f(x) { return x; }\nexport { f as g };", "g"],
+    ["an exported default function", "export default function f(x) { return x; }", "default"],
+  ])("exports %s with an untyped parameter as its function value", async (_name, source, name) => {
+    const result = await compile(`${source}\nvar c = 0;\nif (c !== 0) throw 1;\n`, options());
+    expect(messages(result)).toEqual([]);
+    expect(WebAssembly.Module.exports(new WebAssembly.Module(result.binary))).toContainEqual({ name, kind: "global" });
   });
 
   it("keeps the gc target without a dynamic carrier: an untyped parameter used only from top level has no contract", async () => {

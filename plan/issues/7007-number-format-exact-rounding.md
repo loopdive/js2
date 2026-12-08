@@ -56,3 +56,22 @@ Reported by the 2026-10-15 audit (coercion lane, CONFIRMED standalone). Not re-r
 - Scoped checks before pushing: the new test file, the nearest existing equivalence files for the touched area, `npx tsc --noEmit -p .` if it is fast enough, and the chained gates from CLAUDE.md (`check-loc-budget`, `check-func-budget`, `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports`).
 - Keep gc output byte-identical where the change is standalone-only; if a shared path changes, say so in the PR body and name the equivalence files that cover it.
 - Do not widen scope: one root cause per PR. Record anything adjacent you notice as a note in this file, not as code.
+
+## Prepared Number methods
+
+- Materialize the realm's `Number.prototype.toFixed` and `toPrecision`
+  by actual method use. Route numeric member calls through the current
+  property lookup and identity dispatcher, including replacement during
+  argument evaluation.
+- Share the receiver proof and f64 join before argument coercion. Use
+  ordinary Number-to-string conversion for the specified fallback cases
+  and one new exact decimal kernel for finite formatted results. Keep
+  representation-specific lowering in the IR and native limb work in
+  the WasmGC formatter body.
+- The formatter is a native WasmGC resource on the existing string layout.
+  The kernel receives finite numbers and checked precision after the
+  live method dispatcher. It reconstructs the exact binary value in base
+  10,000 and rounds the requested prefix once.
+
+This slice covers the Prepared Standalone implementations of `toFixed` and
+`toPrecision`. The direct formatter and `toExponential` remain open above.

@@ -2,7 +2,8 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
-import { MATH_ID } from "../runtime/contracts/native-realm-catalog.js";
+import { isNativeNumberDecimalFormatMethod, NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
+import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -12,6 +13,11 @@ import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import { irClosureMethodReference } from "./core/closure-invocation-callables.js";
 import { functionInstanceName, propertyKeyFunctionName } from "../shared/named-evaluation.js";
 import { expectedArgumentCountOfParams } from "../shared/function-expected-argument-count.js";
+import {
+  FUNCTION_CONSTRUCTOR_KIND,
+  type FunctionConstructorKind,
+} from "../shared/contracts/function-constructor-kind.js";
+import { findConstructorImplementation } from "../shared/class-syntax.js";
 import type { IrUnitId } from "./identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
@@ -128,11 +134,30 @@ function functionCodeStrict(
 }
 
 /**
- * (#7354 O2) Whether a source function has [[Construct]]: a function declaration or expression (MakeConstructor in
- * §10.2.9's callers); an arrow, a method, an accessor, a generator or an async function has none. `init-function`
- * records the answer, which `new` asks (`dynamicConstruct`).
+ * A source function a function object is made of: a function, a method or an accessor, or (#7840) a class, whose
+ * constructor it is (its `constructor` member's code, or none).
  */
-function isConstructorFunction(fn: ts.FunctionLikeDeclaration): boolean {
+export type FunctionObjectSource =
+  | ts.FunctionDeclaration
+  | ts.FunctionExpression
+  | ts.ArrowFunction
+  | ts.MethodDeclaration
+  | ts.AccessorDeclaration
+  | ts.ClassLikeDeclaration;
+
+/**
+ * (#7354 O2) Whether a source function has [[Construct]], and which: a function declaration or expression
+ * (MakeConstructor in §10.2.9's callers) or (#7840) a class (ClassDefinitionEvaluation, §15.7.14); an arrow, a method,
+ * an accessor, a generator or an async function has none. `init-function` records the answer, which `new` asks
+ * (`dynamicConstruct`).
+ */
+function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {
+  if (ts.isClassLike(fn)) return FUNCTION_CONSTRUCTOR_KIND.class;
+  return isFunctionConstructor(fn) ? FUNCTION_CONSTRUCTOR_KIND.function : FUNCTION_CONSTRUCTOR_KIND.none;
+}
+
+/** A function declaration or expression with [[Construct]]: neither a generator nor async. */
+function isFunctionConstructor(fn: FunctionObjectSource): fn is ts.FunctionDeclaration | ts.FunctionExpression {
   return (
     (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) &&
     fn.asteriskToken === undefined &&
@@ -140,8 +165,13 @@ function isConstructorFunction(fn: ts.FunctionLikeDeclaration): boolean {
   );
 }
 
+/** The parameters OrdinaryFunctionCreate counts: (#7840) a class's are its constructor's. */
+function functionParameters(fn: FunctionObjectSource): readonly ts.ParameterDeclaration[] {
+  return ts.isClassLike(fn) ? (findConstructorImplementation(fn)?.parameters ?? []) : fn.parameters;
+}
+
 /** SetFunctionName's name of a source function; a computed key the compiler cannot evaluate refuses by name. */
-function ownFunctionName(fn: Parameters<typeof emitFunctionObjectInit>[2]): string {
+function ownFunctionName(fn: FunctionObjectSource): string {
   const key =
     ts.isMethodDeclaration(fn) || ts.isAccessor(fn) ? propertyKeyFunctionName(fn.name) : functionInstanceName(fn);
   if (key === undefined)
@@ -156,10 +186,11 @@ function ownFunctionName(fn: Parameters<typeof emitFunctionObjectInit>[2]): stri
 /**
  * (#7354 F1b) A Prepared source function is a function object from its creation on: `js.object.init-function` gives
  * the fresh `closure`'s bag its `length` (OrdinaryFunctionCreate, the §15.1.5 count the legacy metadata uses), `name`
- * (SetFunctionName, codegen's §10.2.9 answer) and, for a constructor ({@link isConstructorFunction}),
- * MakeConstructor's `prototype`. Every site that creates a function value calls this once, right after `closure.new`
- * (a closure literal, a declaration's value), so the bag is filled once however often the closure later becomes a
- * dynamic value, and no function value reaches the kernel without one. (#7354 O2) An object literal's accessor is
+ * (SetFunctionName, codegen's §10.2.9 answer) and, for a constructor ({@link constructorKindOf}),
+ * MakeConstructor's `prototype`, which (#7840) a class's constructor holds non-writable. Every site that creates a
+ * function value calls this once, right after `closure.new` (a closure literal, a declaration's value), so the bag
+ * is filled once however often the closure later becomes a dynamic value, and no function value reaches the kernel
+ * without one. (#7354 O2) An object literal's accessor is
  * one too (`Object.getOwnPropertyDescriptor` reads it): named `get k` / `set k`, not a constructor
  * ({@link isFunctionObject} says which closures). A function whose name is a computed key the compiler cannot evaluate refuses by name.
  *
@@ -175,23 +206,27 @@ function ownFunctionName(fn: Parameters<typeof emitFunctionObjectInit>[2]): stri
 export function emitFunctionObjectInit(
   builder: IrFunctionBuilder,
   closure: IrValueId,
-  fn: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration | ts.AccessorDeclaration,
+  fn: FunctionObjectSource,
   resolver: Pick<IrFromAstResolver, "closureCodeStrictness"> | undefined,
   name: string = ownFunctionName(fn),
 ): void {
   const type = builder.typeOf(closure);
   // invariant (producer-promise): callers pass the value `closure.new` just produced — #4502.
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
-  const isConstructor = isConstructorFunction(fn);
-  const ownsCaller = isConstructor && !functionCodeStrict(fn, resolver);
+  const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
+  const identity = asciiPrefixMethodIdentity(fn);
   builder.emitCall(
-    irIntrinsicFuncRef("js.object.init-function"),
+    irIntrinsicFuncRef(identity ? "js.object.init-ascii-method" : "js.object.init-function"),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
       builder.emitCoerceToExternref(builder.emitStringConst(name)),
-      builder.emitConst({ kind: "f64", value: expectedArgumentCountOfParams(fn.parameters) }, irVal({ kind: "f64" })),
-      builder.emitConst({ kind: "bool", value: isConstructor }, irVal({ kind: "i32", boolean: true })),
+      builder.emitConst(
+        { kind: "f64", value: expectedArgumentCountOfParams(functionParameters(fn)) },
+        irVal({ kind: "f64" }),
+      ),
+      builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
+      ...(identity ? [builder.emitCoerceToExternref(builder.emitStringConst(identity))] : []),
     ],
     null,
   );
@@ -218,12 +253,20 @@ export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
   return createsFunctionObjects(resolver);
 }
 
-/** A primitive method call that reads a mutable String.prototype method through the realm. */
-export function primitiveRealmStringMethodCall(
+/** Reads a held primitive method through its mutable realm prototype. */
+export function primitiveRealmMethodCall(
   access: ts.PropertyAccessExpression,
   checker: ts.TypeChecker | undefined,
+  receiverType?: IrType,
 ): boolean {
-  if (!NATIVE_STRING_METHOD_NAMES.has(access.name.text) || !checker) return false;
+  const method = access.name.text;
+  if (isNativeNumberDecimalFormatMethod(method)) {
+    if (receiverType) return asVal(receiverType)?.kind === "f64";
+    return (
+      checker !== undefined && (checker.getTypeAtLocation(access.expression).flags & ts.TypeFlags.NumberLike) !== 0
+    );
+  }
+  if (!NATIVE_STRING_METHOD_NAMES.has(method) || !checker) return false;
   const flags = checker.getTypeAtLocation(access.expression).flags;
   return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
 }
@@ -232,9 +275,12 @@ export function primitiveRealmStringMethodCall(
 export function usesCarrierMethodCall(
   access: ts.PropertyAccessExpression,
   cx: { readonly checker?: ts.TypeChecker; readonly resolver?: Parameters<typeof createsFunctionObjects>[0] },
-  dynamicReceiver = false,
+  receiverType?: IrType,
 ): boolean {
-  return createsFunctionObjects(cx.resolver) && (dynamicReceiver || primitiveRealmStringMethodCall(access, cx.checker));
+  return (
+    createsFunctionObjects(cx.resolver) &&
+    (receiverType?.kind === "dynamic" || primitiveRealmMethodCall(access, cx.checker, receiverType))
+  );
 }
 
 /**
@@ -333,6 +379,16 @@ export function storedCarrierValue(value: IrValueId, source: ts.Expression, cx: 
   return boxed ?? value;
 }
 
+/** `value` on the carrier ({@link storedCarrierValue}), or `null` where it has none: the caller refuses by name. */
+export function carrierOperand(
+  value: IrValueId,
+  source: ts.Expression,
+  cx: FunctionObjectLoweringHost,
+): IrValueId | null {
+  const carried = storedCarrierValue(value, source, cx);
+  return cx.builder.typeOf(carried).kind === "dynamic" ? carried : null;
+}
+
 /**
  * A dynamic member store's key or value, or (#7354 C2) a dynamic construct's argument (`role`), onto the carrier
  * ({@link storedCarrierValue}). A value with no carrier refuses by name.
@@ -343,8 +399,8 @@ export function dynamicStoreOperand(
   cx: FunctionObjectLoweringHost,
   role: "member-store" | "construct argument" | "Object static argument" | "conversion operand" | "array element",
 ): IrValueId {
-  const boxed = storedCarrierValue(value, source, cx);
-  if (cx.builder.typeOf(boxed).kind === "dynamic") return boxed;
+  const carried = carrierOperand(value, source, cx);
+  if (carried !== null) return carried;
   throw new IrUnsupportedError(
     "operand-coercion-unsupported",
     "build",
@@ -353,15 +409,12 @@ export function dynamicStoreOperand(
 }
 
 /**
- * (#7106 S3a, #7354 C2) `new C(…args)` through a value: the callee, then each argument in source order as a dynamic
- * value, then `dyn.construct`, which the Prepared legalization (`dynamic-function-operations.ts`) or the ordinary
- * pipeline's resolver lowers. An already evaluated member value can be supplied as `callee`. A spread argument refuses.
+ * (#7106 S3a, #7354 C2) `new C(…args)` through a value: the callee, then each argument in source order, each a dynamic
+ * value (a concrete one boxed), then `dyn.construct`, which the Prepared legalization
+ * (`dynamic-function-operations.ts`) or the ordinary pipeline's resolver lowers. A spread argument refuses.
  */
-export function lowerDynamicConstruct(
-  expr: ts.NewExpression,
-  cx: FunctionObjectLoweringHost,
-  callee = cx.lowerExpression(expr.expression),
-): IrValueId {
+export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
+  const callee = concreteIntoDynamic(cx.lowerExpression(expr.expression), expr.expression, cx);
   if (cx.builder.typeOf(callee).kind !== "dynamic") {
     throw new IrUnsupportedError(
       "constructor-resolution-unsupported",
@@ -474,8 +527,12 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
   );
 }
 
-/** The typeof result of a realm intrinsic admitted as an identifier read. */
-export const realmIntrinsicTypeof = (id: string): "object" | "function" => (id === MATH_ID ? "object" : "function");
+const REALM_CALLABLES: ReadonlySet<string> = new Set(
+  NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) => (callable ? [id] : [])),
+);
+/** The typeof result of a realm intrinsic admitted as an identifier read: its catalog row's, callable or not. */
+export const realmIntrinsicTypeof = (id: string): "object" | "function" =>
+  REALM_CALLABLES.has(id) ? "function" : "object";
 
 /**
  * (#7354 G1) A read of the realm's built-in object `id` (`identifier-read.ts`): one front-end helper, which the

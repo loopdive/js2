@@ -41,23 +41,6 @@ import { pushDefaultValue, pushParamSentinel } from "../type-coercion.js";
 import { emitSetExtrasArgv, ensureArgcGlobal, ensureExtrasArgvGlobal } from "../statements/nested-declarations.js";
 import { getFuncParamTypes } from "./helpers.js";
 
-/**
- * Fields of a TUPLE struct (`_0`, `_1`, …) — how an inline array literal with
- * statically-known elements lowers in a value context. It is NOT a `__vec_`,
- * so the vec readers do not apply; each element is a `struct.get fieldIdx`.
- * Returns null for any other carrier.
- */
-export function tupleStructFields(
-  ctx: CodegenContext,
-  typeIdx: number,
-): { readonly name?: string; readonly type: ValType }[] | null {
-  const def = ctx.mod.types[typeIdx];
-  if (!def || def.kind !== "struct") return null;
-  const fields = def.fields as { readonly name?: string; readonly type: ValType }[];
-  if (fields.length === 0) return null;
-  return fields.every((f, idx) => f.name === `_${idx}`) ? fields : null;
-}
-
 /** Emit `instrs` into a detached body so they can be used as a branch arm. */
 function collect(fctx: FunctionContext, emit: () => void): Instr[] {
   const saved = pushBody(fctx);

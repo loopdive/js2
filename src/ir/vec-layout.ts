@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { irTypeBindingKey } from "./abi-bindings.js";
+import { irAsyncPlanCompletionType } from "./core/async-plan.js";
 import {
   forEachInstrDeep,
   type IrClosureSignature,
@@ -297,7 +298,8 @@ export function attachIrVecLayouts(
     });
   };
   if (fn.asyncPlan) {
-    if (fn.asyncPlan.abi.fulfillmentType) collectAsyncType(fn.asyncPlan.abi.fulfillmentType);
+    const completionType = irAsyncPlanCompletionType(fn.asyncPlan);
+    if (completionType) collectAsyncType(completionType);
     for (const value of fn.asyncPlan.params) collectAsyncType(value.type);
     for (const value of fn.asyncPlan.values) collectAsyncType(value.type);
     for (const spill of fn.asyncPlan.spills) collectAsyncType(spill.type);

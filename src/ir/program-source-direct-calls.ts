@@ -14,11 +14,12 @@ import { someReturnedValue } from "./function-returns.js";
 import type { IrType } from "./core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "./ast-lowering-plans.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
+import { isClassMemberDeclaration } from "./class-values.js";
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import { makeIrIdentityImportedFunctionResolver } from "./imported-functions.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
+import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "./planning-identity.js";
 import type { IrModuleInitPlan } from "./program/startup.js";
 import type { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { ProgramDynamicContracts } from "./source-dynamic-contracts.js";
@@ -53,8 +54,8 @@ function unsupported(detail: string): never {
 
 /**
  * Every direct call of the program: the call graph's `uses`, then every call of a top-level function by name in
- * top-level code and in the closures of every unit, under the terminal unit that lowers it (`diagnostic.active` names
- * the unit being planned).
+ * top-level code, in the closures of every unit and (#7840) in a class member's body, under the terminal unit that
+ * lowers it (`diagnostic.active` names the unit being planned).
  */
 export function prepareSourceDirectCalls(
   checker: ts.TypeChecker,
@@ -63,12 +64,12 @@ export function prepareSourceDirectCalls(
   startup: readonly IrModuleInitPlan[],
   signatures: ReadonlyMap<IrUnitId, IrDirectCallSignature>,
   uses: ReturnType<typeof buildIrProgramCallableBindingGraph>["uses"],
-  contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "functionDeclarationValues">,
-  diagnostic: { active: IrUnitId | undefined },
+  contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues">,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan> {
   const directCalls = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
   const { codeStrictness } = contracts;
-  const declarationValues = new Set(contracts.functionDeclarationValues);
+  const declarationValues = new Set(contracts.declarationValues);
   const requiresBindingCall = (unitId: IrUnitId): boolean => {
     const declaration = identity.declarationByUnitId.get(unitId);
     return (
@@ -122,9 +123,11 @@ export function prepareSourceDirectCalls(
   }
   for (const unit of identity.inventory.terminalUnits) {
     const declaration = identity.declarationByUnitId.get(unit.id);
-    if (unit.kind === "module-init" || !declaration || !ts.isFunctionDeclaration(declaration)) continue;
+    // (#7840) The call graph plans no call in a class member's body: every call by name there is planned here.
+    const member = isClassMemberDeclaration(declaration);
+    if (unit.kind === "module-init" || !declaration || !(ts.isFunctionDeclaration(declaration) || member)) continue;
     diagnostic.active = unit.id;
-    ts.forEachChild(declaration, (child) => visit(unit.id, child, false));
+    ts.forEachChild(declaration, (child) => visit(unit.id, child, member));
   }
   for (const { ownerUnitId, target } of directCalls.values()) {
     const declaration =
