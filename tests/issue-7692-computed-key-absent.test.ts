@@ -201,7 +201,7 @@ function realm(ids: readonly string[], restrictedFunctionAccessors: boolean): Na
 /** The string keys the kernel seeds on each object of `description`, as `beginRealm` (native-realm.ts) builds them. */
 function seededKeys(description: NativeRealmDescription): ReadonlyMap<string, ReadonlySet<string>> {
   const held = heldCatalogRows(description);
-  const entryOf = realmEntryOf(description);
+  const entryOf = realmEntryOf(description, heldValueIds(description));
   const seeded = new Map<string, Set<string>>();
   const add = (id: string, keys: readonly string[]) => seeded.set(id, new Set([...(seeded.get(id) ?? []), ...keys]));
   // A function value: the kernel's own `length` and `name`, and its row's held properties.

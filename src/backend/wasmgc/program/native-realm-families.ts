@@ -10,7 +10,7 @@ import {
   OBJECT_PROTOTYPE_ID,
   type NativeRealmIntrinsic,
 } from "../../../runtime/contracts/native-realm-catalog.js";
-import { heldValueIds, type NativeRealmDescription } from "../../../ir/program/native-realm-requirements.js";
+import type { NativeRealmDescription } from "../../../ir/program/native-realm-requirements.js";
 import type {
   NativeBuiltinFunctionRequirements,
   NativeBuiltinObject,
@@ -32,12 +32,13 @@ const SEEDED_BY_THE_KERNEL = new Set(["length", "name"]);
 const kernelId = (id: string): string => (id === OBJECT_PROTOTYPE_ID ? "object-prototype" : id);
 
 /**
- * (#7489) The realm's entry or object for a catalog id, `undefined` where the realm `description` does not hold its value
- * (`heldValueIds`): a bootstrap function's entry is named by its behavior.
+ * (#7489) The realm's entry or object for a catalog id, `undefined` where the realm does not hold its value (`values`, the
+ * realm description's `heldValueIds`): a bootstrap function's entry is named by its behavior.
  */
-export function realmEntryOf(description: NativeRealmDescription): (id: string) => string | undefined {
-  const { catalog } = description;
-  const values = heldValueIds(description);
+export function realmEntryOf(
+  { catalog }: NativeRealmDescription,
+  values: ReadonlySet<string>,
+): (id: string) => string | undefined {
   return (id) =>
     catalog.bootstrap.includes(id)
       ? catalog.intrinsics.find((row) => row.id === id)?.callable?.implementation

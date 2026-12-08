@@ -19,6 +19,7 @@ import type {
 import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
+  heldValueIds,
   raisedErrors,
   unheldKeysOf,
   type NativeRealmRequirements,
@@ -336,7 +337,7 @@ function beginRealm(
   );
   const catalog = requirements.description.catalog,
     held = heldCatalogRows(requirements.description),
-    entryOf = realmEntryOf(requirements.description);
+    entryOf = realmEntryOf(requirements.description, heldValueIds(requirements.description));
   // The bootstrap's two functions, then (#7354 P1, G1) the function values the program can reach: one entry each
   // ((#7561) a held prototype and (#7609) the global object are objects, `familyObjects`). A family member's call
   // through the dispatcher is the run-time abort, whatever its catalog implementation
