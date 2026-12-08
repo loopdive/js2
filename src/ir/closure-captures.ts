@@ -8,11 +8,13 @@ import {
   varDeclaratorWrittenNames,
 } from "../shared/binding-writes.js";
 import { functionLikeReferencesOwnThis } from "../shared/body-references-own-this.js";
+import { referencesOwnNewTarget } from "../shared/new-target-reads.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { ScopeBinding } from "./from-ast.js";
 import type { IrType, IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
+import { NEW_TARGET } from "./this-binding.js";
 
 /** A function whose body may capture outer bindings. */
 type CapturingFunction =
@@ -181,6 +183,8 @@ export function analyseClosureCaptures(
   if (fn.body) roots.push(fn.body);
   const { referenced, written } = collectFreeBindings(roots, fn, host.checker);
   if (ts.isArrowFunction(fn) && functionLikeReferencesOwnThis(fn)) referenced.add("this");
+  // (#7844) An arrow's new.target is its function's binding, captured like `this` where that function binds one.
+  if (ts.isArrowFunction(fn) && referencesOwnNewTarget(fn)) referenced.add(NEW_TARGET);
 
   const outerWrites = collectOuterWrites(fn);
 

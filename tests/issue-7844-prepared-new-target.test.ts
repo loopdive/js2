@@ -198,14 +198,20 @@ out += typeof new Outer().inner;`,
     SLOW,
   );
 
-  // An arrow inherits its function's new.target. Arrows inside functions do not lower on this path yet: they stop at
-  // "closure must have a return type annotation" before any new.target read, which this pins. When arrows lower, this
-  // test fails, and the arrow must capture its function's binding then.
-  it(
-    "pins the arrow wall: an arrow inside a constructor function does not lower yet",
-    async () => {
-      const source = "var F = function () { var a = () => new.target; return a(); };\nvar x = new F();";
-      expect(await refusal(source, options())).toContain("closure must have a return type annotation");
+  // An arrow inherits its function's new.target: it captures its function's binding, like `this`, through any depth of
+  // arrows, for a declaration (whose binding is its unit's leading parameter) and a function expression alike.
+  it.each([
+    ["an expression", "var F = function () { var a = () => new.target; out += (a() === F) + ','; };\nnew F(); F();"],
+    ["a declaration", "function F() { var a = () => () => new.target; out += (a()() === F) + ','; }\nnew F(); F();"],
+    ["a class constructor", "class C { constructor() { out += ((() => new.target)() === C) + ','; } }\nnew C();"],
+    [
+      "a nested function",
+      "function G() { function F() { var a = () => new.target; return a(); } return new F(); }\nout += typeof G();",
+    ],
+  ])(
+    "lets an arrow read its function's new.target, inside %s",
+    async (_label, body) => {
+      await agreesWithNode(`var out = "";\n${body}\n`, true, options());
     },
     SLOW,
   );

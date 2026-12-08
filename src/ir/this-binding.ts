@@ -40,8 +40,8 @@ export function bindEntryThis(
   scope.set("this", { kind: "local", value: builder.emitDynCurrentThis(strict), type: irDynamic() });
 }
 
-/** (#7844) The scope binding of a function's `new.target`. */
-const NEW_TARGET = "new.target";
+/** (#7844) The scope binding of a function's `new.target`, which an arrow inside it captures (`analyseClosureCaptures`). */
+export const NEW_TARGET = "new.target";
 
 type EntryScope = { set(name: string, binding: LocalThis): unknown };
 
@@ -162,8 +162,8 @@ export function planTopLevelThis(sourceGoal: SourceGoalPlan = planSourceGoal()):
  * `new.target`; `undefined` for any other expression (off the lane the generic fallthrough keeps `new.target` the
  * legacy compiler's). `new.target` is the binding its function's entry made, or `undefined` where its activation has
  * no [[Construct]] (a method, an accessor, a generator, an async function, a class field initializer or static block).
- * A constructor's read without its binding is refused: an arrow inherits its function's, and arrows inside functions
- * do not lower on this path yet ("closure must have a return type annotation", pinned by a test).
+ * An arrow reads its function's binding, which it captures (`analyseClosureCaptures`); a constructor's read without
+ * one is a build invariant.
  */
 export function environmentRead(
   expr: ts.Expression,

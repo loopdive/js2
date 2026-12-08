@@ -686,3 +686,12 @@ must then bind `new.target` at select, not here.
 | Acorn M1 | 3,676,230 B, 0 abort bodies, 5,579 abort sites, on base and head |
 | Acorn M2 | 2,974,701 B, 0 abort bodies, 4,621 abort sites, on base and head |
 | The 62 `new.target` files (instrumented run) | the same status per file as step B's head: 19 pass |
+
+**Arrow capture (2026-12-08, merge of main `c19e34da5a`).** Main now lowers untyped arrows on the Prepared path
+(#7945), so the arrow-wall test failed as it was written to: `var F = function () { var a = () => new.target; … }`
+reached `environmentRead`'s build invariant. An arrow that reads `new.target` now captures its function's `new.target`
+scope binding, exactly as it captures `this` (`analyseClosureCaptures`, `NEW_TARGET` exported from `this-binding.ts`).
+Where the function binds none (off the lane, or no [[Construct]]), there is nothing to capture and the read stays
+`undefined` or the legacy fallthrough. The wall test is replaced by node-agreement rows for an arrow inside a function
+expression, a declaration (two arrows deep), a class constructor and a nested function. `check:prepared-bytes`:
+0 of 805 programs differ against the merge commit without this change.
