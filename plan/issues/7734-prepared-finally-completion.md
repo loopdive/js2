@@ -29,6 +29,9 @@ against Node.
 
 ## Verification
 
+Regression tests: `tests/ir-finally-abrupt-exit.test.ts` and
+`tests/issue-5165-tail-control-flow.test.ts`.
+
 The exact main/candidate comparison covered 42 original Test262 ES5 files
 with both legal modes and the original harness. Passing variants rose from
 64/84 to 72/84. All eight gains were in the four original files that reached
