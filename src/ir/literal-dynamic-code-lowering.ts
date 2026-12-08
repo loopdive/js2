@@ -4,8 +4,9 @@
  * program unless every site lowers (`literalDynamicCodeSiteRefusal`), so each arm only emits its site: an eval runs
  * the called script that holds its text, a `Function` site makes a fresh function object of its source's declaration.
  */
+import { irDynamic } from "./core/types.js";
 import { ts } from "../ts-api.js";
-import { emitFunctionDeclarationObject, type FunctionValueHost } from "./function-declaration-values.js";
+import { emitSourceCallableObject, type FunctionValueHost } from "./function-declaration-values.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import type { IrValueId } from "./nodes.js";
 
@@ -27,13 +28,13 @@ export function lowerLiteralDynamicCodeSite(
   site: ts.CallExpression | ts.NewExpression,
   cx: LiteralDynamicCodeHost,
 ): IrValueId | null | undefined {
-  const init = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;
+  const evaluationSite = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;
   // (#7363 A4) The eval's text, a called script of the program; `null` when the text runs nothing.
-  if (init !== undefined) {
-    if (init !== null) cx.builder.emitCall(init, [], null);
-    return null;
+  if (evaluationSite) {
+    const { init, completion } = evaluationSite;
+    return init ? cx.builder.emitCall(init, [], completion ? irDynamic() : null) : null;
   }
   // (#7487) CreateDynamicFunction's function object, named "anonymous"; a fresh one each time the site runs.
   const unit = cx.resolver?.literalFunctionUnit?.(site);
-  return unit === undefined ? undefined : emitFunctionDeclarationObject(cx, unit, "anonymous");
+  return unit === undefined ? undefined : emitSourceCallableObject(cx, unit, "anonymous");
 }

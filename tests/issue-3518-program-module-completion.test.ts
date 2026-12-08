@@ -15,15 +15,7 @@ import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
 import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
 import type { PreparedIrProgram } from "../src/ir/program.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
-import { requireProgram, scalarFiles, sourceInput } from "./helpers/typed-program-fixtures.js";
-
-// Real source fixtures. The lexical-TDZ refusal is covered separately; do not
-// silently substitute this var fixture for that still-required population.
-const liveStartupFiles = {
-  "./base.ts": "export var digit: number = 1; digit = digit * 10 + 3;",
-  "./entry.ts":
-    'import { digit } from "./base"; var answer: number = digit * 10 + 2; export function read(): number { return answer; }',
-};
+import { liveStartupFiles, requireProgram, scalarFiles, sourceInput } from "./helpers/typed-program-fixtures.js";
 
 async function execute(
   program: PreparedIrProgram,
