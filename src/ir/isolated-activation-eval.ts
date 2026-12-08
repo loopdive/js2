@@ -77,74 +77,95 @@ function internalCallees(
   return new Set([...locals].filter((name) => !unknown.has(name)));
 }
 
+/** The bindings an admitted text may read or write, and the callees proven internal to its evaluation. */
+interface IsolatedScope {
+  readonly names: ReadonlySet<string>;
+  readonly incoming: ReadonlySet<string>;
+  readonly callees: ReadonlySet<string>;
+}
+
 /** Only side-effect-free reads and ordinary binding writes can run unless the callee is proven internal.
  * The check walks escaping function bodies too, since they retain this environment after eval returns. */
-function isolatedStatements(
+function isolatedScript(
   script: ts.SourceFile,
   names: ReadonlySet<string>,
   locals: ReadonlySet<string>,
   incoming: ReadonlySet<string>,
 ): boolean {
-  const callees = internalCallees(script, locals, incoming);
-  const value = (node: ts.Expression): boolean => {
-    if (constant(node) || (ts.isIdentifier(node) && names.has(node.text))) return true;
-    if (ts.isParenthesizedExpression(node)) return value(node.expression);
-    if (ts.isDeleteExpression(node)) return ts.isIdentifier(node.expression) && incoming.has(node.expression.text);
-    if (ts.isTypeOfExpression(node) || ts.isVoidExpression(node)) return value(node.expression);
+  const scope: IsolatedScope = { names, incoming, callees: internalCallees(script, locals, incoming) };
+  return isolatedStatements(script.statements, scope);
+}
+
+function isolatedValue(node: ts.Expression, scope: IsolatedScope): boolean {
+  if (constant(node) || (ts.isIdentifier(node) && scope.names.has(node.text))) return true;
+  if (ts.isParenthesizedExpression(node) || ts.isTypeOfExpression(node) || ts.isVoidExpression(node))
+    return isolatedValue(node.expression, scope);
+  // Deleting a parameter binding is an observable `false`, never a deletion.
+  if (ts.isDeleteExpression(node)) return ts.isIdentifier(node.expression) && scope.incoming.has(node.expression.text);
+  return (
+    ts.isCallExpression(node) &&
+    !node.questionDotToken &&
+    ts.isIdentifier(node.expression) &&
+    scope.callees.has(node.expression.text) &&
+    node.arguments.every((arg) => isolatedValue(arg, scope))
+  );
+}
+
+function isolatedStatements(list: readonly ts.Statement[], scope: IsolatedScope): boolean {
+  return list.every((stmt) => isolatedStatement(stmt, scope));
+}
+
+function isolatedStatement(stmt: ts.Statement, scope: IsolatedScope): boolean {
+  if (ts.isBlock(stmt)) return isolatedStatements(stmt.statements, scope);
+  if (ts.isEmptyStatement(stmt)) return true;
+  if (ts.isReturnStatement(stmt)) return !stmt.expression || isolatedValue(stmt.expression, scope);
+  if (ts.isBreakStatement(stmt)) return !stmt.label && !!ts.findAncestor(stmt, ts.isSwitchStatement);
+  if (ts.isSwitchStatement(stmt))
     return (
-      ts.isCallExpression(node) &&
-      !node.questionDotToken &&
-      ts.isIdentifier(node.expression) &&
-      callees.has(node.expression.text) &&
-      node.arguments.every(value)
+      isolatedValue(stmt.expression, scope) &&
+      stmt.caseBlock.clauses.every(
+        (clause) =>
+          (!ts.isCaseClause(clause) || isolatedValue(clause.expression, scope)) &&
+          isolatedStatements(clause.statements, scope),
+      )
     );
-  };
-  const statement = (stmt: ts.Statement): boolean => {
-    if (ts.isBlock(stmt)) return stmt.statements.every(statement);
-    if (ts.isEmptyStatement(stmt)) return true;
-    if (ts.isReturnStatement(stmt)) return !stmt.expression || value(stmt.expression);
-    if (ts.isSwitchStatement(stmt))
-      return (
-        value(stmt.expression) &&
-        stmt.caseBlock.clauses.every(
-          (clause) => (!ts.isCaseClause(clause) || value(clause.expression)) && clause.statements.every(statement),
-        )
-      );
-    if (ts.isBreakStatement(stmt)) return !stmt.label && !!ts.findAncestor(stmt, ts.isSwitchStatement);
-    if (ts.isIfStatement(stmt))
-      return (
-        value(stmt.expression) &&
-        statement(stmt.thenStatement) &&
-        (!stmt.elseStatement || statement(stmt.elseStatement))
-      );
-    if (ts.isFunctionDeclaration(stmt))
-      return (
-        !!stmt.name &&
-        safeName(stmt.name.text) &&
-        !stmt.modifiers?.length &&
-        !stmt.asteriskToken &&
-        !stmt.parameters.length &&
-        !!stmt.body &&
-        stmt.body.statements.every(statement)
-      );
-    if (ts.isVariableStatement(stmt))
-      return (
-        !(stmt.declarationList.flags & ts.NodeFlags.BlockScoped) &&
-        stmt.declarationList.declarations.every(
-          (d) => ts.isIdentifier(d.name) && safeName(d.name.text) && (!d.initializer || value(d.initializer)),
-        )
-      );
-    if (!ts.isExpressionStatement(stmt)) return false;
-    const expr = stmt.expression;
-    if (!ts.isBinaryExpression(expr)) return value(expr);
+  if (ts.isIfStatement(stmt))
     return (
-      expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(expr.left) &&
-      names.has(expr.left.text) &&
-      value(expr.right)
+      isolatedValue(stmt.expression, scope) &&
+      isolatedStatement(stmt.thenStatement, scope) &&
+      (!stmt.elseStatement || isolatedStatement(stmt.elseStatement, scope))
     );
-  };
-  return script.statements.every(statement);
+  if (ts.isFunctionDeclaration(stmt) || ts.isVariableStatement(stmt)) return isolatedDeclaration(stmt, scope);
+  if (!ts.isExpressionStatement(stmt)) return false;
+  const expr = stmt.expression;
+  if (!ts.isBinaryExpression(expr)) return isolatedValue(expr, scope);
+  return (
+    expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isIdentifier(expr.left) &&
+    scope.names.has(expr.left.text) &&
+    isolatedValue(expr.right, scope)
+  );
+}
+
+/** A parameterless plain function whose body is admitted, or `var`s of plain names with admitted initializers. */
+function isolatedDeclaration(stmt: ts.FunctionDeclaration | ts.VariableStatement, scope: IsolatedScope): boolean {
+  if (ts.isFunctionDeclaration(stmt))
+    return (
+      !!stmt.name &&
+      safeName(stmt.name.text) &&
+      !stmt.modifiers?.length &&
+      !stmt.asteriskToken &&
+      !stmt.parameters.length &&
+      !!stmt.body &&
+      isolatedStatements(stmt.body.statements, scope)
+    );
+  return (
+    !(stmt.declarationList.flags & ts.NodeFlags.BlockScoped) &&
+    stmt.declarationList.declarations.every(
+      (d) =>
+        ts.isIdentifier(d.name) && safeName(d.name.text) && (!d.initializer || isolatedValue(d.initializer, scope)),
+    )
+  );
 }
 
 /** Refuse typed or competing homes: a second declaration with an initializer or a function of the same name can
@@ -207,5 +228,5 @@ export function hasIsolatedEvalBindings(
   const names = new Set([...locals, ...incoming]);
   if (![...names].every(safeName)) return false;
   for (const name of uninitializedGlobals(entry, closedSites)) names.add(name);
-  return isolatedStatements(sourceFile, names, locals, incoming);
+  return isolatedScript(sourceFile, names, locals, incoming);
 }

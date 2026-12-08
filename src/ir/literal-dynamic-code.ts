@@ -63,6 +63,7 @@ export interface LiteralDynamicCodeSource {
 
 /** What the receipt proves of a program's relation, by site and by source. */
 export interface LiteralDynamicCodeReceipt {
+  /** Each eval site whose text runs as the called script it names. */
   readonly evalCalls: ReadonlyMap<ts.CallExpression, ts.SourceFile>;
   readonly functionSites: ReadonlyMap<ts.CallExpression | ts.NewExpression, ts.SourceFile>;
   readonly sources: ReadonlySet<ts.SourceFile>;
@@ -74,6 +75,7 @@ export interface LiteralDynamicCodeReceipt {
   readonly lexicalBlockEvalSources: ReadonlySet<ts.SourceFile>;
   /** Callers whose only statement runs a verified text with no receiver observation. */
   readonly isolatedEvalOwners: ReadonlySet<ts.Node>;
+  /** Each eval site, disjoint from `evalCalls`, whose text is a function called with its caller's parameters. */
   readonly callerEvalFunctions: ReadonlyMap<
     ts.CallExpression,
     { readonly source: ts.SourceFile; readonly inputs: readonly ts.Identifier[] }
@@ -86,7 +88,11 @@ export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls
   Partial<
     Pick<
       LiteralDynamicCodeReceipt,
-      "isolatedEvalOwners" | "completionSources" | "lexicalBlockEvalSources" | "publishingEvalSources"
+      | "isolatedEvalOwners"
+      | "callerEvalFunctions"
+      | "completionSources"
+      | "lexicalBlockEvalSources"
+      | "publishingEvalSources"
     >
   >;
 
@@ -218,7 +224,6 @@ export function verifyLiteralDynamicCodeSources(
     if (expected?.kind !== kind) refused(`the site is not a qualifying ${kind} site`);
     if (expected!.text !== source.text) refused("the source text is not the site's text");
     if (kind !== "function") {
-      evalCalls.set(site as ts.CallExpression, source);
       const owner = kind === "activation-eval" ? isolatedEvalOwner(site as ts.CallExpression) : undefined;
       if (owner) isolatedEvalOwners.add(owner);
       if (owner?.parameters.length)
@@ -226,7 +231,10 @@ export function verifyLiteralDynamicCodeSources(
           source,
           inputs: owner.parameters.map((p) => p.name as ts.Identifier),
         });
-      else calledSources.add(source);
+      else {
+        evalCalls.set(site as ts.CallExpression, source);
+        calledSources.add(source);
+      }
       if (kind === "global-var-eval") {
         const names = publishingEvalNames(source);
         if (!names)
@@ -273,7 +281,7 @@ export function literalDynamicCodeSiteRefusal(
   checker?: ts.TypeChecker,
 ): IrUnsupportedError | undefined {
   const kinds = [
-    ["eval", code.evalCalls.keys()],
+    ["eval", literalEvalSites(code)],
     ["function", code.functionSites.keys()],
   ] as const;
   for (const [kind, sites] of kinds)
@@ -305,7 +313,12 @@ export function literalDynamicCodeSiteRefusal(
  * runs no code the program's sources do not show.
  */
 export function literalDynamicCodeCallees(code: LiteralDynamicCodeSites): ReadonlySet<ts.Node> {
-  return new Set([...code.evalCalls.keys(), ...code.functionSites.keys()].map((site) => site.expression));
+  return new Set([...literalEvalSites(code), ...code.functionSites.keys()].map((site) => site.expression));
+}
+
+/** Every literal eval site: one that runs a called script and one that calls its caller's function. */
+export function literalEvalSites(code: LiteralDynamicCodeSites): readonly ts.CallExpression[] {
+  return [...code.evalCalls.keys(), ...(code.callerEvalFunctions?.keys() ?? [])];
 }
 
 /**
@@ -449,7 +462,8 @@ function isolatedActivationEvalText(
   index: number,
 ): string | undefined {
   const owner = isolatedEvalOwner(site);
-  if (!owner || evalBodyHasUseStrictDirective(site.getSourceFile().statements) || hasHtmlLikeComment(text)) return;
+  if (!owner || hasHtmlLikeComment(text)) return;
+  const formalNames = owner.parameters.map((p) => (p.name as ts.Identifier).text);
   const script = parseEvalSource(text, false, false);
   const declared = foldedEvalDeclarationNames(script.sourceFile);
   if (
@@ -460,14 +474,13 @@ function isolatedActivationEvalText(
       site,
       script.sourceFile,
       [...declared.varNames, ...declared.blockFunctionNames],
-      owner.parameters.map((p) => (p.name as ts.Identifier).text),
+      formalNames,
       closedSites,
     )
   )
     return;
-  if (owner.parameters.length) {
+  if (formalNames.length) {
     if (usesReservedDynamicFunctionPrefix(site.getSourceFile())) return;
-    const formalNames = owner.parameters.map((p) => (p.name as ts.Identifier).text);
     const slots = formalNames.map((_, i) => DYNAMIC_FUNCTION_PREFIX + "slot_" + i);
     // EvalDeclarationInstantiation initializes function declarations before the first statement.
     // Other existing caller bindings retain their value until an executed var initializer or Annex B copy.

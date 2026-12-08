@@ -55,9 +55,10 @@ export function lowerLiteralDynamicCodeSite(
   cx: LiteralDynamicCodeHost,
   read?: (id: ts.Identifier) => IrValueId,
 ): IrValueId | null | undefined {
-  const evaluation = read && ts.isCallExpression(site) && cx.resolver?.literalCallerEval?.(site);
-  if (evaluation && read) {
-    cx.builder.emitCall(evaluation.callee, evaluation.inputs.map(read), evaluation.returnType);
+  // (#7363) The eval's text, a function of the program called with its caller's current parameter values.
+  const callerEval = read && ts.isCallExpression(site) ? cx.resolver?.literalCallerEval?.(site) : undefined;
+  if (callerEval) {
+    cx.builder.emitCall(callerEval.callee, callerEval.inputs.map(read!), callerEval.returnType);
     return null;
   }
   const evaluationSite = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;

@@ -49,7 +49,6 @@
  *    is computed to a fixpoint so a live statement's mentions always revive
  *    everything it references.
  */
-import { constantStringValue } from "./shared/literal-string-value.js";
 import { forEachChild, ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
 import { subtreeHasEarlyError } from "./compiler/early-errors/index.js"; // (#4464)
@@ -147,6 +146,11 @@ const identityResult = (source: string): DeadBindingElisionResult => ({
   elided: [],
 });
 
+/** The source text a direct eval's argument holds, when the compile runs it as a literal eval site. */
+export type LiteralEvalText = (argument: ts.Expression) => string | undefined;
+
+const stringLiteralText: LiteralEvalText = (argument) => (ts.isStringLiteralLike(argument) ? argument.text : undefined);
+
 /**
  * Elide provably-dead top-level pure bindings (see module doc). Same-length
  * whitespace blanking ⇒ identity PositionMap. `scriptKind` must match the
@@ -158,7 +162,7 @@ export function elideDeadTopLevelBindings(
   source: string,
   scriptKind: ts.ScriptKind = ts.ScriptKind.TS,
   pinnedOffsets: readonly number[] = [],
-  foldLiteralEvalAdditions = false,
+  literalEvalText: LiteralEvalText = stringLiteralText,
 ): DeadBindingElisionResult {
   // Cheap pre-check before paying for a parse: no var/let/const, nothing to do.
   if (!/\b(?:var|let|const)\b/.test(source)) return identityResult(source);
@@ -326,13 +330,7 @@ export function elideDeadTopLevelBindings(
         const args = node.arguments ?? [];
         if (kind === "eval") {
           const sourceArg = args[0];
-          const value =
-            sourceArg &&
-            (foldLiteralEvalAdditions
-              ? constantStringValue(sourceArg)
-              : ts.isStringLiteralLike(sourceArg)
-                ? sourceArg.text
-                : undefined);
+          const value = sourceArg && literalEvalText(sourceArg);
           if (value !== undefined) {
             recordLiteralDynamicSource(value, node.getStart(sf));
           } else if (sourceArg) {
