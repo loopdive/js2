@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "./ts-api.js";
-import { internalGcCarriers } from "./backend/wasmgc/program/internal-gc-carriers.js";
+import { internalGcCarriers } from "./emit/internal-gc-carriers.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,

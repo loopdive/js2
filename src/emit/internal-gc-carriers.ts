@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { absoluteFuncIndex } from "../../../emit/resolve-layout.js";
-import type { Instr, TypeDef, ValType, WasmModule } from "../../../ir/types.js";
-import { indexPhysicalTypes, planPhysicalTypeSection } from "../../../wasm/physical/type-layout.js";
+import { absoluteFuncIndex } from "./resolve-layout.js";
+import type { Instr, TypeDef, ValType, WasmModule } from "../ir/types.js";
+import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
 
 const ANY: ValType = { kind: "anyref" };
 const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);

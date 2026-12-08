@@ -1,10 +1,11 @@
 ---
 id: 7769
 title: "Keep private Standalone WasmGC values as native GC references"
-status: in-review
+status: done
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-08
+completed: 2026-12-08
 priority: high
 horizon: s
 feasibility: hard
@@ -76,3 +77,7 @@ Ten additional source programs produced different binaries with the same
 verified results. Three pairs also exercised the failing assertion for object
 exception identity, signed zero and closure identity. Direct and JS-host
 Wasm and WAT controls matched their pre-change bytes.
+
+## Landing note (2026-12-08)
+
+The merge queue parked the first attempt on the compiler-boundaries inventory: the pass lived under the active `backend-wasmgc` layer but imports `emit/resolve-layout` and the mixed `ir/types` model. It is an encode-time projection of the finished module, so it now lives in `src/emit/internal-gc-carriers.ts` next to `resolve-layout`, classified as unmigrated `wasm-emit` debt in `scripts/compiler-boundaries.json`. Regression test: `tests/prepared-internal-gc-carriers.test.ts`.
