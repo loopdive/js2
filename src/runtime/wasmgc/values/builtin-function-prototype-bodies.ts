@@ -24,6 +24,8 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly hashedStringType: number;
   readonly stringWrapperType?: number;
   readonly isExtensible: FuncHandle;
+  /** The program can make an object non-extensible: OrdinarySet checks extensibility before it creates a property. */
+  readonly nonExtensibleObjects?: true;
 }
 const get = (index: number): Instr => ({ op: "local.get", index });
 const set = (index: number): Instr => ({ op: "local.set", index });

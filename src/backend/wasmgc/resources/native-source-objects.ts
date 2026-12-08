@@ -264,10 +264,10 @@ interface OwnReservation {
 function objectStaticOperands(
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
+  d = nativeBuiltinFunctionOperands(tx, dependencies.kernel),
 ): ObjectStaticOperands {
   const { values, layouts, errors, kernel } = dependencies;
   const k = kernel.functions;
-  const d = nativeBuiltinFunctionOperands(tx, kernel);
   const key = literalKey(tx, dependencies);
   return {
     objectTypeIdx: layouts.object.typeIndex,
@@ -294,7 +294,7 @@ function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, t
   const { kernel } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
-    ...objectStaticOperands(dependencies, tx),
+    ...objectStaticOperands(dependencies, tx, d),
     sameValue: d.sameValue,
     partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
   };
@@ -805,19 +805,13 @@ const ROWS = {
   "js.object.is-extensible": { binds: ({ kernel }) => kernel.functions.isExtensible },
   "js.object.prevent-extensions": { binds: ({ kernel }) => kernel.functions.preventExtensions },
   "js.object.set-integrity": {
-    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
-    literals: ["Cannot freeze object", "Cannot seal object"],
-    body: (dependencies, tx) => {
-      const operands = objectIntegrityOperands(dependencies, tx);
-      const { functions } = dependencies.kernel;
-      return buildSetIntegrityDefinition({
-        ...operands,
-        preventExtensions: functions.preventExtensions.handle,
-        defineAttributes: functions.defineAttributes.handle,
-        cannotFreeze: operands.typeError("Cannot freeze object"),
-        cannotSeal: operands.typeError("Cannot seal object"),
-      });
-    },
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: (dependencies, tx) =>
+      buildSetIntegrityDefinition({
+        ...objectIntegrityOperands(dependencies, tx),
+        preventExtensions: dependencies.kernel.functions.preventExtensions.handle,
+        defineAttributes: dependencies.kernel.functions.defineAttributes.handle,
+      }),
   },
   "js.object.test-integrity": {
     signature: { params: [EXTERNREF, I32], results: [I32] },

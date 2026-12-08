@@ -102,6 +102,8 @@ export interface NativeBuiltinFunctionRequirements {
   readonly completeOwnNames?: true;
   /** The program walks all own keys, Symbols included, of any object, the realm root too: Object integrity. */
   readonly completeOwnKeys?: true;
+  /** The program can make an object non-extensible (`Object.preventExtensions`, `freeze`, `seal`). */
+  readonly nonExtensibleObjects?: true;
   readonly key: string;
   readonly intrinsics: readonly NativeBuiltinFunctionRequirement[];
   /** (#7354 G1) The held families' ordinary objects, each after the object it links to. */
@@ -192,15 +194,10 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   dataTree(input);
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
-  if (
-    Object.keys(input).some(
-      (key) => !["key", "intrinsics", "objects", "root", "completeOwnNames", "completeOwnKeys"].includes(key),
-    )
-  )
+  const flags = ["completeOwnNames", "completeOwnKeys", "nonExtensibleObjects"] as const;
+  if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", ...flags].includes(key)))
     fail("unknown requirement field");
-  if (input.completeOwnNames !== undefined && input.completeOwnNames !== true)
-    fail("invalid complete own names request");
-  if (input.completeOwnKeys !== undefined && input.completeOwnKeys !== true) fail("invalid complete own keys request");
+  for (const flag of flags) if (input[flag] !== undefined && input[flag] !== true) fail("invalid " + flag + " request");
   const ids = new Set<string>(),
     aliases = new Set<string>(),
     behaviors = new Set<string>();
@@ -351,8 +348,8 @@ export function declareNativeBuiltinFunctionRequests(
   );
   const pack = Object.freeze({
     requirements: snapshot,
-    partialOwnNames: Object.freeze(snapshot.completeOwnNames ? partialOwnKeyRows(snapshot, false) : []),
-    partialOwnKeys: Object.freeze(snapshot.completeOwnKeys ? partialOwnKeyRows(snapshot, true) : []),
+    partialOwnNames: Object.freeze(snapshot.completeOwnNames ? partialOwnKeyRows(snapshot, { allKeys: false }) : []),
+    partialOwnKeys: Object.freeze(snapshot.completeOwnKeys ? partialOwnKeyRows(snapshot, { allKeys: true }) : []),
     requests,
     referenceTypes: Object.freeze([dependencies.arguments.carrier]),
   });
@@ -516,14 +513,17 @@ type HeldOwnKeys = Pick<NativeBuiltinObject, "id" | "identityOnly" | "fixed"> & 
  * Object.prototype methods). That walk also reads or sets the attributes of every key, which an identity-only row's
  * catalog does not list completely and a fixed row's must keep: it refuses those rows whole.
  */
-function partialOwnKeyRows(requests: NativeBuiltinFunctionRequirements, allKeys: boolean): string[] {
+function partialOwnKeyRows(
+  requests: NativeBuiltinFunctionRequirements,
+  { allKeys }: { readonly allKeys: boolean },
+): string[] {
   const root: HeldOwnKeys = {
     id: OBJECT_PROTOTYPE_ID,
     properties: [
       ...(requests.root ?? []),
       ...requests.intrinsics
         .filter(({ behavior }) => behavior === "object-prototype-method")
-        .map(({ id }) => ({ key: id.slice("%Object.prototype.".length, -1) })),
+        .map(({ initialName }) => ({ key: initialName })),
     ],
   };
   const rows: readonly HeldOwnKeys[] = [

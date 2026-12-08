@@ -176,10 +176,10 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "getOwnPropertyDescriptor",
   "getOwnPropertyNames",
   "hasOwn",
-  "keys",
   "isExtensible",
   "isFrozen",
   "isSealed",
+  "keys",
   "preventExtensions",
   "seal",
 ] as const);

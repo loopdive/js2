@@ -178,7 +178,7 @@ const INTEGRITY_LOCALS: SourceObjectDefinition["locals"] = [
   { name: "keys", type: EXTERNREF },
   { name: "index", type: { kind: "i32" } },
   { name: "key", type: EXTERNREF },
-  { name: "attributes", type: { kind: "i32" } },
+  { name: "word", type: { kind: "i32" } },
 ];
 
 /** TestIntegrityLevel needs only extensibility and own descriptor attributes. */
@@ -212,11 +212,12 @@ interface SetIntegrityOperands extends IntegrityOperands {
   readonly preventExtensions: FuncHandle;
   readonly defineAttributes: FuncHandle;
   readonly defineData: FuncHandle;
-  readonly cannotFreeze: readonly Instr[];
-  readonly cannotSeal: readonly Instr[];
 }
 
-/** SetIntegrityLevel. Virtual string indices already have frozen attributes. */
+/**
+ * SetIntegrityLevel, answering true: the kernel's PreventExtensions of an ordinary object always succeeds. Virtual
+ * string indices already have frozen attributes.
+ */
 export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObjectDefinition {
   const object = INTEGRITY_OBJECT;
   const { key, word } = INTEGRITY_KEYS;
@@ -247,17 +248,9 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
       ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(object)]),
       get(object),
       call(d.preventExtensions),
-      { op: "i32.eqz" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          get(INTEGRITY_FROZEN),
-          { op: "if", blockType: { kind: "empty" }, then: [...d.cannotFreeze], else: [...d.cannotSeal] },
-        ],
-      },
+      { op: "drop" },
       ...eachOwnKey(d, [get(object)], INTEGRITY_KEYS, visit),
-      get(object),
+      n(1),
     ],
   };
 }

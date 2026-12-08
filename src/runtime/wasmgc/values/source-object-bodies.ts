@@ -183,6 +183,7 @@ type SourceObjectSetOperands = Pick<
   | "entryTypeIdx"
   | "objectTypeIdx"
   | "isExtensible"
+  | "nonExtensibleObjects"
   | "unmodelled"
 > &
   AccessorCallOperands;
@@ -196,7 +197,8 @@ type SourceObjectSetOperands = Pick<
  * read-only data property (a function's own `length` or `name`, a property `Object.defineProperty` made read only)
  * or a setter-less accessor answers `false`; (#7354 O2) an accessor's setter is called with the receiver and the
  * value (`buildAccessorCall`, the getter's call too), answering `true`. (#7580) A write about to take effect on a
- * fixed bag aborts (`abortWhereFixed`). Creating a property on a non-extensible receiver answers false.
+ * fixed bag aborts (`abortWhereFixed`). Creating a property on a non-extensible receiver answers false; the check is
+ * emitted only where the program can make an object non-extensible (`nonExtensibleObjects`).
  */
 export function buildSourceObjectSetDefinition(
   d: SourceObjectSetOperands,
@@ -332,10 +334,14 @@ export function buildSourceObjectSetDefinition(
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
         ],
       },
-      { op: "local.get", index: 3 },
-      { op: "call", funcIdx: d.isExtensible },
-      { op: "i32.eqz" },
-      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      ...(d.nonExtensibleObjects
+        ? ([
+            { op: "local.get", index: 3 },
+            { op: "call", funcIdx: d.isExtensible },
+            { op: "i32.eqz" },
+            { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+          ] as Instr[])
+        : []),
       ...define(CREATE_DATA_PROPERTY),
     ],
   };

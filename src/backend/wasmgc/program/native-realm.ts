@@ -392,6 +392,9 @@ function beginRealm(
       ...builtinRows,
       ...(uses("js.object.own-names") ? { completeOwnNames: true as const } : {}),
       ...(uses("js.object.set-integrity", "js.object.test-integrity") ? { completeOwnKeys: true as const } : {}),
+      ...(uses("js.object.prevent-extensions", "js.object.set-integrity")
+        ? { nonExtensibleObjects: true as const }
+        : {}),
     },
     {
       arguments: substrate.arguments,

@@ -267,25 +267,18 @@ function objectStatic(
     case "freeze":
     case "seal":
     case "preventExtensions": {
+      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`.
       // ES2015+: a primitive argument is returned as is, never a TypeError.
-      const unchanged: Arm = (r) => [carried(first, r)];
-      const onServed: Arm =
+      const set = (r: IrValueId) =>
         name === "preventExtensions"
-          ? (r) => {
-              const success = b.fresh();
-              return [
-                realmCall("js.object.prevent-extensions", [first], success),
-                b.branch(
-                  success,
-                  unchanged,
-                  (s) => typeErrorAnswer(b, instr, "Cannot prevent extensions", s),
-                  r,
-                  CARRIER,
-                ),
-              ];
-            }
-          : (r) => b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
-      return byKind(first, onServed, (_kind, r) => unchanged(r), result);
+          ? [realmCall("js.object.prevent-extensions", [first], r)]
+          : b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
+      return byKind(
+        first,
+        (r) => [...set(b.fresh()), carried(first, r)],
+        (_kind, r) => [carried(first, r)],
+        result,
+      );
     }
     case "isExtensible":
     case "isFrozen":

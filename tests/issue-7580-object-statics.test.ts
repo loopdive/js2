@@ -234,6 +234,54 @@ if (!Object.isFrozen(array)) throw 2;`;
     () => aborts('Object.freeze(Object); var out = "";'),
     SLOW,
   );
+  it(
+    "freezes function objects and primitive wrappers",
+    () =>
+      agrees(`function f() {}
+f.own = 1;
+var s = new String("ab"), n = new Number(2), b = new Boolean(false);
+Object.freeze(f);
+Object.freeze(s);
+Object.seal(n);
+Object.preventExtensions(b);
+f.own = 2;
+f.extra = 3;
+n.extra = 4;
+b.extra = 5;
+var out = String(Object.isFrozen(f)) + String(f.own) + String(f.extra) + String(Object.isFrozen(s))
+  + String(Object.isSealed(n)) + String(Object.isFrozen(n)) + String(n.extra) + String(Object.isExtensible(b))
+  + String(b.extra) + String(s.length);`),
+    SLOW,
+  );
+  it(
+    "prevents extensions of Object.prototype, then writes to it",
+    () =>
+      agrees(`Object.preventExtensions(Object.prototype);
+Object.prototype.added = 1;
+var o = {};
+o.own = 2;
+var out = String(Object.isExtensible(Object.prototype)) + String(o.added) + String(o.own);`),
+    SLOW,
+  );
+  it(
+    "freezes an arguments object",
+    () =>
+      agrees(`var f = function () {
+  Object.freeze(arguments);
+  arguments[0] = 9;
+  return String(arguments[0]) + String(Object.isFrozen(arguments)) + String(arguments.length);
+};
+var out = f(1, 2);`),
+    SLOW,
+  );
+  it(
+    "ends at the run-time abort for sort of a frozen array",
+    () =>
+      aborts(`var a = Object.freeze([2, 1]);
+var out = "";
+try { a.sort(); } catch (e) { out = String(e instanceof TypeError); }`),
+    SLOW,
+  );
 });
 
 // The root's `constructor` read under a key the source does not spell: `Object`, by no alias and no reflective name.
