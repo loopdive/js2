@@ -336,6 +336,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: (uses) => [
       ...raisedErrors(uses).map((name) => `%${name}%`),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
+      ...uses.flatMap(({ feature, selector }) => {
+        const name =
+          feature === "js.object.create-error" && selector !== undefined
+            ? NATIVE_ERROR_CONSTRUCTORS[selector]
+            : undefined;
+        return name === undefined ? [] : [`%${name}%`];
+      }),
     ],
   },
   // The wrapper families and (#7609) the global object: each constructor and the global object the IR reads, alone;
