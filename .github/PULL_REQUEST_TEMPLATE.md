@@ -13,4 +13,4 @@ Please read the [Contributor License Agreement](../blob/main/CLA.md) and check t
 
 - [ ] I have read and agree to the CLA
 
-<!-- The `cla-check` CI gate reads the checkbox above and turns green automatically when it is checked. -->
+<!-- Org members and bots are exempt. Any other author: also post the line above, checked, as a comment on this PR. The `cla-check` gate records acceptance from that comment and re-runs green (#7917). -->

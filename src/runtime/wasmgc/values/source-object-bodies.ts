@@ -4,16 +4,25 @@
  * of the realm kernel's own algorithm, so no object algorithm is written twice.
  */
 import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  ifArrayBrand,
+  storeOwnDataValue,
+} from "./ordinary-object-descriptor-common.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   abortWhereFixed,
+  abortWhereMarked,
   buildAccessorCall,
   findInStorage,
   type AccessorCallOperands,
 } from "./builtin-function-property-bodies.js";
-import { kernelGetInto } from "./kernel-get-body.js";
-import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
+import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
+import {
+  buildBuiltinFunctionParentStep,
+  type BuiltinFunctionPrototypeOperands,
+} from "./builtin-function-prototype-bodies.js";
 
 export interface SourceObjectDefinition {
   readonly locals: LocalDef[];
@@ -101,19 +110,54 @@ export function buildSourceObjectInheritsDefinition(d: {
   };
 }
 
-/**
- * `js.object.get(object, key, receiver)`: the kernel's [[Get]], whose absent answer already is `undefined`. Its
- * "incomplete parent" state is a miss at the realm's Object.prototype, which does not hold the specification's
- * properties yet: (#7354 O4) every caller refuses the keys Object.prototype defines (`builtin-prototype-keys.ts`), so
- * a miss there is a true miss and answers `undefined` too. (#7354 O2) A getter has run inside the kernel (status 1).
- * Its "unknown carrier" state (3), and any status outside the kernel's four, traps: every caller passes an ordinary
- * or function object of this realm.
- */
-export function buildSourceObjectGetDefinition(d: { readonly get: FuncHandle }): SourceObjectDefinition {
-  const operands: Instr[] = [0, 1, 2].map((index) => ({ op: "local.get", index }));
+/** Whether the projected prototype, an identity-only object, or a fixed write receiver
+ * prevents resolving this key. An absent prototype argument asks only about the object marks.
+ * No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */
+export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
+  const [cursor, prototype, key, write, next] = [0, 1, 2, 3, 4];
+  const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
+  const marked = (flag: number) =>
+    abortWhereMarked(
+      d.objectTypeIdx,
+      [
+        { op: "local.get", index: cursor },
+        { op: "call", funcIdx: d.bag },
+        { op: "any.convert_extern" },
+        { op: "ref.cast", typeIdx: d.objectTypeIdx },
+      ],
+      flag,
+      answer(1),
+    );
   return {
-    locals: [{ name: "value", type: { kind: "externref" } }],
-    body: [...kernelGetInto(d.get, operands, 3), { op: "local.get", index: 3 }],
+    locals: [{ name: "next", type: { kind: "externref" } }],
+    body: [
+      { op: "local.get", index: write },
+      { op: "if", blockType: { kind: "empty" }, then: marked(BUILTIN_FIXED_FLAG) },
+      {
+        op: "loop",
+        blockType: { kind: "empty" },
+        body: [
+          ...marked(BUILTIN_IDENTITY_ONLY_FLAG),
+          { op: "local.get", index: cursor },
+          { op: "local.get", index: key },
+          { op: "call", funcIdx: d.findOwn },
+          { op: "ref.is_null" },
+          { op: "i32.eqz" },
+          { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          { op: "local.get", index: cursor },
+          { op: "local.get", index: prototype },
+          { op: "call", funcIdx: d.sameValue },
+          { op: "if", blockType: { kind: "empty" }, then: answer(1) },
+          ...buildBuiltinFunctionParentStep(d, cursor, next, [{ op: "unreachable" }], []),
+          { op: "local.get", index: next },
+          { op: "local.tee", index: cursor },
+          { op: "ref.is_null" },
+          { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          { op: "br", depth: 0 },
+        ],
+      },
+      { op: "unreachable" },
+    ],
   };
 }
 
@@ -130,7 +174,15 @@ export const CREATE_DATA_PROPERTY =
 /** The kernel operands OrdinarySet reads: its walk, its define, and (#7354 O2) the accessor call. */
 type SourceObjectSetOperands = Pick<
   BuiltinFunctionPrototypeOperands,
-  "lookup" | "findOrdinary" | "findOwn" | "objects" | "defineData" | "bag" | "entryTypeIdx" | "objectTypeIdx"
+  | "lookup"
+  | "findOrdinary"
+  | "findOwn"
+  | "objects"
+  | "defineData"
+  | "bag"
+  | "entryTypeIdx"
+  | "objectTypeIdx"
+  | "unmodelled"
 > &
   AccessorCallOperands;
 /**
@@ -150,6 +202,7 @@ export function buildSourceObjectSetDefinition(
   d: SourceObjectSetOperands,
   /** (#7352) Where the realm holds arrays: its array define, which answers the define on an array receiver. */
   arrayDefine?: FuncHandle,
+  stringWrapperType?: TypeHandle,
 ): SourceObjectDefinition {
   const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
   const entryFlag = (flag: number): Instr[] => [
@@ -194,9 +247,9 @@ export function buildSourceObjectSetDefinition(
     { op: "call", funcIdx: d.defineData },
     { op: "i32.const", value: 1 },
   ];
-  const define = (word: number): Instr[] =>
+  const define = (word: number, ordinary = ordinaryDefine(word)): Instr[] =>
     arrayDefine === undefined
-      ? ordinaryDefine(word)
+      ? ordinary
       : ifArrayBrand(
           d.objectTypeIdx,
           [{ op: "local.get", index: storage }],
@@ -211,8 +264,24 @@ export function buildSourceObjectSetDefinition(
             { op: "i32.const", value: 0 },
             { op: "call", funcIdx: arrayDefine },
           ],
-          ordinaryDefine(word),
+          ordinary,
         );
+  const store = storeOwnDataValue(d.entryTypeIdx, entry, 2);
+  // The String definer may check virtual indices before consulting the ordinary table.
+  const ownDataStore: Instr[] =
+    stringWrapperType === undefined
+      ? store
+      : [
+          { op: "local.get", index: storage },
+          { op: "any.convert_extern" },
+          { op: "ref.test", typeIdx: stringWrapperType },
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "i32" } },
+            then: ordinaryDefine(flags.hasValue),
+            else: store,
+          },
+        ];
   const storageObject: Instr[] = [
     { op: "local.get", index: storage },
     { op: "any.convert_extern" },
@@ -238,7 +307,12 @@ export function buildSourceObjectSetDefinition(
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [...requireWritable, ...abortWhereFixed(d, storageObject), ...define(flags.hasValue), { op: "return" }],
+        then: [
+          ...requireWritable,
+          ...abortWhereFixed(d, storageObject),
+          ...define(flags.hasValue, ownDataStore),
+          { op: "return" },
+        ],
       },
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
@@ -263,11 +337,13 @@ export function buildSourceObjectSetDefinition(
   };
 }
 /**
- * (#7354 O2b) `js.object.has(object, key)`: the kernel's HasProperty, read as found (status 1). A miss at the realm's
- * Object.prototype (2) is absent, as in the get adapter: its one caller, OrdinaryToPrimitive, takes an absent
- * conversion method for the realm Object.prototype's own. Status 3 traps, as in the get adapter.
+ * Read the kernel's HasProperty status. The probe contract allows an incomplete root so its caller can supply a
+ * fallback. A resolved property observation requires a definite answer. Both trap on an unavailable receiver.
  */
-export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }): SourceObjectDefinition {
+export function buildSourceObjectHasDefinition(d: {
+  readonly has: FuncHandle;
+  readonly requireResolved?: true;
+}): SourceObjectDefinition {
   return {
     locals: [{ name: "status", type: { kind: "i32" } }],
     body: [
@@ -275,11 +351,11 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.has },
       { op: "local.tee", index: 2 },
-      { op: "i32.const", value: 2 },
+      { op: "i32.const", value: d.requireResolved ? status.present : status.needsImplicitPrototype },
       { op: "i32.gt_u" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
       { op: "local.get", index: 2 },
-      { op: "i32.const", value: 1 },
+      { op: "i32.const", value: status.present },
       { op: "i32.eq" },
     ],
   };
@@ -294,6 +370,29 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
 export function buildSourceObjectIntrinsicDefinition(d: {
   readonly values: readonly { readonly selector: number; readonly value: readonly Instr[] }[];
 }): SourceObjectDefinition {
+  const values = d.values;
+  // A table costs one label per slot and one nested block per held value.
+  // Keep tiny, sparse and deeply nested selections on the comparison path.
+  if (values.length >= 4 && values.length <= 256) {
+    const selectors = values.map(({ selector }) => selector);
+    const first = Math.min(...selectors);
+    const span = Math.max(...selectors) - first + 1;
+    if (span <= 2 * values.length && selectors.every(Number.isInteger)) {
+      const miss = values.length;
+      const targets = new Array<number>(span).fill(miss);
+      const empty = { kind: "empty" } as const;
+      let body: Instr[] = [{ op: "local.get", index: 0 }];
+      if (first !== 0) body.push({ op: "i32.const", value: first }, { op: "i32.sub" });
+      body.push({ op: "br_table", targets, defaultDepth: miss });
+      for (const [depth, { selector, value }] of values.entries()) {
+        // Slots point at the first matching arm, just as the comparisons do.
+        const slot = selector - first;
+        if (targets[slot] === miss) targets[slot] = depth;
+        body = [{ op: "block", blockType: empty, body }, ...value, { op: "return" }];
+      }
+      return { locals: [], body: [{ op: "block", blockType: empty, body }, { op: "unreachable" }] };
+    }
+  }
   return {
     locals: [],
     body: [

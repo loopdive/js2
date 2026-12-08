@@ -1,0 +1,65 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { it } from "vitest";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+it("keeps the original getter receiver after an own data shadow is removed", async () => {
+  await agreesWithNode(
+    `
+      function read(receiver) { return receiver.slotValue; }
+      var parent = {}, calls = 0;
+      Object.defineProperty(parent, "slotValue", { get: function () { calls++; return this.receiverValue; } });
+      var child = Object.create(parent);
+      child.receiverValue = 9;
+      Object.defineProperty(child, "slotValue", {value: 7, configurable: true});
+      var out = "" + read(child) + read(child);
+      delete child.slotValue;
+      out += ":" + read(child) + ":" + calls;
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);
+
+it("reads the current parent data and preserves the receiver through a new accessor or shadow", async () => {
+  await agreesWithNode(
+    `
+      function read(receiver, key) { return receiver[key]; }
+      var base = { property: 11 }, child = Object.create(base), hits = { value: 0 };
+      child.ownMarker = 17;
+      var out = "" + read(child, "property") + ":" + read(child, "property");
+      base.property = 12;
+      out += ":" + read(child, "prop" + "erty");
+      Object.defineProperty(base, "property", {configurable:true, get:function () { hits.value++; return this.ownMarker; }});
+      out += ":" + read(child, "property");
+      Object.defineProperty(child, "property", {value:undefined, configurable:true});
+      out += ":" + String(read(child, "property"));
+      delete child.property;
+      out += ":" + read(child, "property") + ":" + hits.value;
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);
+
+it("finds a displaced own shadow when the last hint points at the parent's home slot", async () => {
+  // These three FNV hashes share the low eight bits. The initial eight-slot table places added5 after both collisions.
+  await agreesWithNode(
+    `
+      function read(o) { return o.added5; }
+      var parent = {added5: 11}, child = Object.create(parent);
+      child.added32 = 1; child.added87 = 2; child.added5 = 17;
+      var out = "" + read(parent) + ":" + read(child);
+      delete child.added5;
+      out += ":" + read(child);
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);
+
+it("refuses an omitted Date.prototype method even though its parent has the same key", async () => {
+  await abortsAtRunTime(`var out = typeof Date.prototype.toString;`, runnerOptions(), undefined, freshRealmOut);
+}, 180_000);

@@ -51,10 +51,20 @@ const BODIES: Record<string, string> = {
     r = s;`,
 };
 
-/** `return` across or inside a finally is refused at select; legacy must still answer like node. */
+/** A finally can replace a pending return or throw. */
 const RETURN_BODIES: Record<string, string> = {
+  "a finalizer return terminates a normally completing try": `function g() {
+    let n=0; try { n+=1; } finally { return 70+n; }
+  } r=g();`,
   "return overridden by return": `function g() { try { return 1; } finally { return 2; } } r = g();`,
   "throw overridden by return": `function g() { try { throw "x"; } finally { return 2; } } r = g();`,
+  "return from finally supersedes break without repeating cleanup": `function g() {
+    let n=0; for (let i=0;i<1;i++) { try { if (i>1) return 1; break; } finally { n+=1; return 20+n; } }
+    return 3;
+  } r=g();`,
+  "canceled nested return preserves the outer result": `function g() {
+    try { return 1; } finally { try { try { return 2; } finally { throw "x"; } } catch (e) {} }
+  } r=g();`,
   "return overridden by break": `function g() { while (true) { try { return 1; } finally { break; } } return 3; } r = g();`,
 };
 
@@ -108,7 +118,7 @@ describe.each(["standalone", "gc"] as const)("IR finally abrupt exit (%s)", (lan
 
   it.each(Object.entries(RETURN_BODIES))("%s", async (_, body) => {
     const { value, irUnits } = await run(atTopLevel(body.replace("function g()", "function g(): number")), lane);
-    expect(irUnits).not.toContain("g");
+    expect(irUnits).toContain("g");
     expect(value).toBe(nodeAnswer(body));
   });
 });

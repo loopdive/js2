@@ -23,11 +23,12 @@ import {
   type FunctionObjectLoweringHost,
 } from "./function-object-lowering.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import { IR_MATH_METHOD_TABLE } from "./select.js";
+import { IR_MATH_METHOD_TABLE, mathCallee, mathParameters, mathPlanIsVariadic } from "./math-method-table.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../shared/contracts/date-utc.js";
+import { foldMathExtrema, mathExtremaPlan } from "../shared/contracts/math-extrema.js";
 import type { NativeObjectStatic } from "../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "./program/dynamic-object-statics.js";
 import {
@@ -223,41 +224,45 @@ const DESCRIPTOR_DEPTH: Readonly<Record<NativeObjectStatic, readonly number[]>> 
   keys: [0],
 };
 
-/** (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber). */
+/**
+ * (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber).
+ * `mathCallee` also names a computed `Math["<method>"]`, but `foldsBuiltinMember` folds a dot member only, so on this
+ * path the computed form stays refused (#7883's scope note).
+ */
 function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier: ts.Identifier) => boolean) {
-  const callee = call.expression;
+  const callee = mathCallee(call.expression);
   if (
-    !ts.isPropertyAccessExpression(callee) ||
-    !ts.isIdentifier(callee.expression) ||
-    callee.expression.text !== "Math" ||
-    !foldsBuiltinMember(callee.expression) ||
+    callee === undefined ||
+    !foldsBuiltinMember(callee.receiver) ||
     call.questionDotToken ||
-    callee.questionDotToken ||
-    call.arguments.some(ts.isSpreadElement) ||
-    !Object.hasOwn(IR_MATH_METHOD_TABLE, callee.name.text)
+    call.arguments.some(ts.isSpreadElement)
   )
     return undefined;
-  const plan = IR_MATH_METHOD_TABLE[callee.name.text]!;
-  return call.arguments.length === plan.arity || plan.intrinsic === "math.min" || plan.intrinsic === "math.max"
-    ? plan
-    : undefined;
+  return IR_MATH_METHOD_TABLE[callee.method];
 }
 
-/** Evaluate all arguments before ToNumber, including arguments after a NaN. */
+/**
+ * Evaluate all arguments before ToNumber, including arguments after a NaN. `min` and `max` convert every argument;
+ * any other method converts its parameters only, reading a missing one as `undefined` (NaN) and dropping an extra one
+ * once evaluated (§21.3.2).
+ */
 export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObjectLoweringHost): IrValueId | undefined {
   const plan = realmMathPlan(call, host.foldsBuiltinMember);
   if (!plan) return undefined;
-  const args = call.arguments
-    .map((arg) => host.lowerExpression(arg))
-    .map((v, i) => realmToNumber(v, call.arguments[i]!, host));
+  const values = call.arguments.map((arg) => host.lowerExpression(arg));
   const position = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart());
-  const emit = (values: IrValueId[]) =>
-    host.builder.emitIntrinsic(plan.intrinsic, values, { line: position.line + 1, column: position.character });
-  if (args.length === plan.arity) return emit(args);
-  if (args.length) return args.reduce((a, b) => emit([a, b]));
-  return host.builder.emitConst(
-    { kind: "f64", value: plan.intrinsic === "math.min" ? Infinity : -Infinity },
-    irVal({ kind: "f64" }),
+  const emit = (operands: IrValueId[]) =>
+    host.builder.emitIntrinsic(plan.intrinsic, operands, { line: position.line + 1, column: position.character });
+  const f64 = (value: number) => host.builder.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }));
+  const toNumber = (v: IrValueId, i: number) => realmToNumber(v, call.arguments[i]!, host);
+  if (!mathPlanIsVariadic(plan)) {
+    return emit(mathParameters(plan, values.slice(0, plan.arity).map(toNumber), () => f64(NaN)));
+  }
+  const { empty } = mathExtremaPlan(plan.intrinsic === "math.min" ? "min" : "max");
+  return foldMathExtrema(
+    values.map(toNumber),
+    (a, b) => emit([a, b]),
+    () => f64(empty),
   );
 }
 
@@ -267,7 +272,8 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
  * (`PropertyDescriptor`'s `enumerable: boolean` does not bind a test262 `enumerable: 1`); (#7354 G1) so is an argument
  * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
- * argument of a pristine `Math` method call, which converts it, or a direct Date or Array constructor argument.
+ * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp or (#7732)
+ * BigInt constructor argument. RegExp reads ordinary pattern and flags object fields through runtime ToString.
  * Array distinguishes a single numeric length from element values using their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
@@ -282,7 +288,12 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     globals.isPristineGlobal(call.expression)
   ) {
     const family = realmConstructorId(call.expression.text)?.family;
-    if (family === "error" || (depth === 0 && (family === "date" || family === "array"))) return true;
+    if (
+      family === "error" ||
+      (family === "regexp" && depth <= 1) ||
+      (depth === 0 && (family === "date" || family === "array" || family === "bigint"))
+    )
+      return true;
   }
   if (!ts.isCallExpression(call)) return false;
   const name = nativeObjectStaticCall(call, globals.foldsBuiltinMember)?.name;

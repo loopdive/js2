@@ -19,7 +19,10 @@ import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from
 export interface BuiltinFunctionEntryOperands {
   readonly id: string;
   readonly typeIdx: number;
-  /** The closure metadata type this carrier extends; `match` excludes its subtypes from the source arm. */
+  /**
+   * The closure metadata type this carrier extends, or an earlier entry's the engine treats as identical; `match`
+   * excludes its subtypes from the source arm.
+   */
   readonly metadataTypeIdx: number;
   readonly metadataId: number;
   readonly liftedTypeIdx: number;
@@ -34,17 +37,21 @@ export interface BuiltinFunctionEntryOperands {
    * family member's holder is in its family's property lists.
    */
   readonly behavior: "function-prototype" | "throw-type-error" | "object-prototype-method" | "native";
+  /** (#7739) A `native` member's algorithm `(this) -> value` that its family's resource supplies (a getter). */
+  readonly supplied?: FuncHandle;
   /** `object-prototype`, `function-prototype`, or (#7354 G1) an earlier entry's id. */
   readonly prototype: string;
   readonly properties: RealmFamilyOperands["entries"][number]["properties"];
   /** (#7350 B3a) The catalog models only this entry's identity: a miss among its own properties aborts. */
   readonly identityOnly?: true;
+  /** (#7739) With `identityOnly` or `fixed`: the function that aborts, its name naming this entry. */
+  readonly unmodelledAbort?: FuncHandle;
   /** (#7580) The entry's own properties never change: a define, an effective [[Set]] or delete aborts. */
   readonly fixed?: true;
 }
 export interface BuiltinFunctionBodyOperands extends Pick<
   RealmFamilyOperands,
-  "createWithPrototype" | "text" | "objects" | "rootProperties" | "wrapperAllocation"
+  "createWithPrototype" | "text" | "objects" | "rootProperties" | "wrapperAllocation" | "boxFamilySymbol"
 > {
   readonly rootTypeIdx: number;
   readonly realmTypeIdx: number;
@@ -90,15 +97,34 @@ const OBJECT_PROTOTYPE_METHOD_WORD =
 const get = (index: number): Instr => ({ op: "local.get", index });
 const global = (index: number): Instr => ({ op: "global.get", index });
 const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+const BUILTIN_REALM_INITIALIZED = 2;
+
+/** Reentry and a previous initialization failure must still go through the initializer. */
+export function ensureBuiltinRealm(d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">): Instr[] {
+  return [
+    global(d.state),
+    { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
+    { op: "i32.ne" },
+    { op: "if", blockType: { kind: "empty" }, then: [call(d.initializer)] },
+  ];
+}
 export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): Instr[] {
   return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
 }
-/** Throw a TypeError carrying `message` (an externref string) on the kernel's exception tag. */
+/** Throw the error `create` builds from `message` (an externref string) on the kernel's exception tag. */
+export function builtinThrow(
+  d: Pick<BuiltinFunctionBodyOperands, "exceptionTag">,
+  create: FuncHandle,
+  message: readonly Instr[],
+): Instr[] {
+  return [...structuredClone(message), call(create), { op: "throw", tagIdx: d.exceptionTag }];
+}
+/** {@link builtinThrow} of a TypeError. */
 export function builtinTypeError(
   d: Pick<BuiltinFunctionBodyOperands, "typeError" | "exceptionTag">,
   message: readonly Instr[],
 ): Instr[] {
-  return [...structuredClone(message), call(d.typeError), { op: "throw", tagIdx: d.exceptionTag }];
+  return builtinThrow(d, d.typeError, message);
 }
 export function builtinFailure(d: BuiltinFunctionBodyOperands, ordinal = 0): Instr[] {
   return builtinTypeError(d, d.errors[ordinal]!);
@@ -109,6 +135,10 @@ export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): Instr[] 
 /** (#7354 C) `match`'s answer for a source closure: one ordinal after the builtin entries. */
 export function sourceClosureOrdinal(d: Pick<BuiltinFunctionBodyOperands, "entries">): number {
   return d.entries.length + 1;
+}
+/** Whether the matcher's authenticated ordinal for a carrier identifies a source closure layout. */
+export function hasSourceClosureLayout(d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">): Instr[] {
+  return [{ op: "call", funcIdx: d.match }, { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "i32.eq" }];
 }
 /**
  * The function-object ordinal of a value: a builtin entry's (1..n) when it is that entry's own singleton of this
@@ -121,7 +151,7 @@ export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperan
   return {
     locals: [{ name: "candidate", type: { kind: "anyref" } }],
     body: [
-      call(d.initializer),
+      ...ensureBuiltinRealm(d),
       get(0),
       { op: "any.convert_extern" },
       { op: "local.tee", index: 1 },
@@ -298,7 +328,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
           ...allocate,
           ...seed,
           ...realmFamilySeed(d),
-          { op: "i32.const", value: 2 },
+          { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
           { op: "global.set", index: d.state },
         ],
         [
@@ -323,7 +353,7 @@ export function buildBuiltinFunctionSingletonDefinition(
 ): BuiltinFunctionDefinition {
   return {
     locals: [],
-    body: [call(d.initializer), global(entry.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
+    body: [...ensureBuiltinRealm(d), global(entry.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
   };
 }
 /** No source argc/this/extras or active-realm global is touched by this transport. */
@@ -351,18 +381,21 @@ export function buildBuiltinFunctionLiftedDefinition(
  * %Function.prototype% answers `undefined`, %ThrowTypeError% throws its TypeError; (#7354 P1) an Object.prototype
  * method called through a value is the run-time abort: its algorithm needs the program's ToPropertyKey, so the
  * Prepared path writes it where a call reads the method (`dynamic-prototype-methods.ts`); (#7354 G1) so is a family
- * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`).
+ * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`), unless
+ * (#7739) its family supplies the algorithm, which takes the receiver alone.
  */
 export function buildBuiltinFunctionAlgorithmDefinition(
   d: BuiltinFunctionBodyOperands,
-  behavior: BuiltinFunctionEntryOperands["behavior"],
+  { behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "behavior" | "supplied">,
 ): BuiltinFunctionDefinition {
   const body: Instr[] =
-    behavior === "function-prototype"
-      ? builtinUndefined(d)
-      : behavior === "throw-type-error"
-        ? builtinFailure(d, 2)
-        : [{ op: "unreachable" }];
+    supplied !== undefined
+      ? [get(0), call(supplied)]
+      : behavior === "function-prototype"
+        ? builtinUndefined(d)
+        : behavior === "throw-type-error"
+          ? builtinFailure(d, 2)
+          : [{ op: "unreachable" }];
   return { locals: [], body };
 }
 export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {

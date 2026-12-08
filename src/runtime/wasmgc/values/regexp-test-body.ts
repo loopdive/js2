@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The realm's RegExpBuiltinExec match core, which serves both `test` (`__realm_regexp_match`) and (#7715) `exec`
- * (`__realm_regexp_exec`, whose Array `realm-regexp-result.ts` builds), despite the module's name.
+ * The realm's RegExpBuiltinExec match core, which serves `test` (`__realm_regexp_match`), (#7715) `exec`
+ * (`__realm_regexp_exec`, whose Array `realm-regexp-result.ts` builds) and (#7700) `replace`
+ * (`realm-regexp-replace.ts`), despite the module's name.
  */
 import { RE_FLAG_G, RE_FLAG_Y } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
@@ -12,10 +13,11 @@ import {
   RE_FIELD_NSCRATCH,
   RE_FIELD_PROG,
 } from "./regexp-carrier-layouts.js";
+import { i32Const as int, localGet as get, localSet as set } from "./emit-idioms.js";
+import { regExpFlagSet } from "./regexp-shared-instrs.js";
+import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
+import { andThen, eqz, sel } from "./regexp-pattern-compiler/dsl.js";
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const int = (value: number): Instr => ({ op: "i32.const", value });
 const i32 = { kind: "i32" } as const;
 const f64 = { kind: "f64" } as const;
 
@@ -50,6 +52,26 @@ export interface RegExpBuiltinExecOperands {
   readonly search: FuncHandle;
 }
 
+/** Only the built-in Boolean matcher can discard the capture result of an authenticated indexed program. */
+export function indexedBooleanCaptureArray(
+  { regexp, carrier, words }: Pick<RegExpBuiltinExecOperands, "regexp" | "carrier" | "words">,
+  program: number,
+  emptyCaptures: number,
+  ordinary: Instr[],
+): Instr[] {
+  const indexedWithoutFlags = andThen(eqz(field(regexp, carrier, RE_FIELD_FLAGS)), [
+    ...field(regexp, carrier, RE_FIELD_PROG),
+    set(program),
+    ...hasIndexedAlternativeProgram(words, program),
+  ]);
+  return sel(
+    { kind: "ref", typeIdx: words },
+    indexedWithoutFlags,
+    [{ op: "global.get", index: emptyCaptures }],
+    ordinary,
+  );
+}
+
 interface RegExpBuiltinExecOutput {
   emit(...instructions: Instr[]): void;
   local(name: string, type: ValType): number;
@@ -75,16 +97,9 @@ export function emitRegExpBuiltinExec(
   emit(...regExpSlotCount(regexp, carrier), set(slots));
   const captures = acquireCaptures(slots);
   const sticky = local("sticky", i32);
-  const flagSet = (mask: number): Instr[] => [
-    ...field(regexp, carrier, RE_FIELD_FLAGS),
-    int(mask),
-    { op: "i32.and" },
-    int(0),
-    { op: "i32.ne" },
-  ];
-  emit(...flagSet(RE_FLAG_Y), set(sticky));
+  emit(...regExpFlagSet(regexp, carrier, RE_FLAG_Y), set(sticky));
   const stateful = local("gy", i32);
-  emit(...flagSet(RE_FLAG_G | RE_FLAG_Y), set(stateful));
+  emit(...regExpFlagSet(regexp, carrier, RE_FLAG_G | RE_FLAG_Y), set(stateful));
   // The conversion happens even when the regexp is neither global nor sticky.
   const index = local("lastindex", f64);
   emit(...lastIndex.read(), set(index));

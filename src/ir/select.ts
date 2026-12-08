@@ -55,7 +55,7 @@
 //     `localClasses` set drives that exemption.
 
 import type { IrBackendTargetCapability } from "./backend/legality.js";
-import { someReturnedValue } from "./function-returns.js";
+import { someReturnedValue, statementsThroughReturn } from "./function-returns.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { switchCaseTests } from "./switch-case-tests.js";
 import { isStableDirectCallTarget, localIsRewritten } from "./lattice-param-facts.js";
@@ -84,6 +84,8 @@ import {
   type IrAsyncSelectionOptions,
 } from "./async-selection.js";
 export { isAsyncIrReady } from "./async-selection.js";
+import { generatorSelectionRefusal, type IrGeneratorSelectionOptions } from "./generator-selection.js";
+export { generatorSelectionOption } from "./generator-selection.js";
 import { collectIrSafeVarDeclarationLists } from "./function-local-var.js";
 import { isInLoopOfOwnFunction, isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { carrierLeafReads, collectIrSafeModuleVarDeclarationLists } from "./module-init-vars.js";
@@ -119,18 +121,12 @@ import { selectWithEnvironmentClosures } from "./with-environment.js";
 // (#1373b C-1) Pure-syntactic async helpers from the LEAF module (safe for
 // ir/* — async-static.ts imports only ts-api, so no codegen/index cycle).
 import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async-static.js";
-import {
-  closureSignatureEquals,
-  type IrClassShape,
-  type IrClosureSignature,
-  type IrIntrinsicBackendComposite,
-  type IrIntrinsicBackendSequence,
-  type IrType,
-} from "./nodes.js";
+import { closureSignatureEquals, type IrClassShape, type IrClosureSignature, type IrType } from "./nodes.js";
 import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "./imported-functions.js";
 import { programCallablePhase1Verdict, visitProgramCallableUse } from "./program-callable-selection.js";
 import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { lowersAsPreparedComponent } from "./prepared-component-ownership.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, type IrMathMethodPlan } from "./math-method-table.js";
 import { admitAmbientGlobalFunctionCall } from "./ambient-global-function-call.js";
 import { admittedBuiltinProtoMember, type BuiltinProtoMemberLane } from "./builtin-proto-member.js";
 import * as objectStatics from "./object-statics.js";
@@ -204,7 +200,6 @@ import type {
 } from "./module-bindings.js";
 import type { IrFnctorAdmission, IrFnctorSelectionAdmissionResolver, LatticeType, TypeMap } from "./propagate.js";
 import type { RecursiveTypeEvidence } from "./type-evidence.js";
-import type { IntrinsicId } from "./intrinsics.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./ambient-typeof.js";
 import { matchRegExpCarrierCall, staticRegExpPair } from "../shared/regexp-static.js";
 import { regExpMatchReadValueAdmitted, regExpMatchUseAdmitted } from "./regexp-match-uses.js";
@@ -381,86 +376,6 @@ function takeShapeRejectDetail(): string | undefined {
   return d;
 }
 
-export type IrMathMethodPlan =
-  | {
-      readonly arity: 1;
-      readonly intrinsic: IntrinsicId;
-      readonly op: "f64.abs" | "f64.sqrt" | "f64.floor" | "f64.ceil" | "f64.trunc";
-    }
-  | {
-      readonly arity: 1;
-      readonly intrinsic: IntrinsicId;
-      readonly sequence: IrIntrinsicBackendSequence;
-    }
-  | {
-      readonly arity: 1 | 2;
-      readonly intrinsic: IntrinsicId;
-      readonly composite: IrIntrinsicBackendComposite;
-    }
-  | { readonly arity: 1 | 2; readonly intrinsic: IntrinsicId };
-
-/**
- * Exact-arity Math surface shared by selection, call-graph closure, and the
- * AST→IR builder. Every accepted method becomes a versioned semantic
- * intrinsic. `op` remains the selector compatibility signal for the five
- * single-op methods, while `sequence` and `composite` mark closed native
- * multi-op paths; provider selection is performed after middle-end transforms.
- * Keeping arity here prevents selector/builder drift and preserves ambient-
- * Math identity checks.
- */
-export const IR_MATH_METHOD_TABLE: Readonly<Record<string, IrMathMethodPlan>> = {
-  abs: { arity: 1, intrinsic: "math.abs", op: "f64.abs" },
-  sqrt: { arity: 1, intrinsic: "math.sqrt", op: "f64.sqrt" },
-  floor: { arity: 1, intrinsic: "math.floor", op: "f64.floor" },
-  fround: { arity: 1, intrinsic: "math.fround", sequence: "f64.fround" },
-  ceil: { arity: 1, intrinsic: "math.ceil", op: "f64.ceil" },
-  clz32: { arity: 1, intrinsic: "math.clz32", composite: "math.clz32" },
-  imul: { arity: 2, intrinsic: "math.imul", composite: "math.imul" },
-  max: { arity: 2, intrinsic: "math.max", composite: "math.max" },
-  min: { arity: 2, intrinsic: "math.min", composite: "math.min" },
-  trunc: { arity: 1, intrinsic: "math.trunc", op: "f64.trunc" },
-  asin: { arity: 1, intrinsic: "math.asin" },
-  acos: { arity: 1, intrinsic: "math.acos" },
-  asinh: { arity: 1, intrinsic: "math.asinh" },
-  acosh: { arity: 1, intrinsic: "math.acosh" },
-  atan: { arity: 1, intrinsic: "math.atan" },
-  atanh: { arity: 1, intrinsic: "math.atanh" },
-  cbrt: { arity: 1, intrinsic: "math.cbrt" },
-  round: { arity: 1, intrinsic: "math.round" },
-  sign: { arity: 1, intrinsic: "math.sign" },
-  sin: { arity: 1, intrinsic: "math.sin" },
-  cos: { arity: 1, intrinsic: "math.cos" },
-  tan: { arity: 1, intrinsic: "math.tan" },
-  sinh: { arity: 1, intrinsic: "math.sinh" },
-  cosh: { arity: 1, intrinsic: "math.cosh" },
-  tanh: { arity: 1, intrinsic: "math.tanh" },
-  exp: { arity: 1, intrinsic: "math.exp" },
-  expm1: { arity: 1, intrinsic: "math.expm1" },
-  log: { arity: 1, intrinsic: "math.log" },
-  log10: { arity: 1, intrinsic: "math.log10" },
-  log1p: { arity: 1, intrinsic: "math.log1p" },
-  log2: { arity: 1, intrinsic: "math.log2" },
-  pow: { arity: 2, intrinsic: "math.pow" },
-  atan2: { arity: 2, intrinsic: "math.atan2" },
-};
-
-/** Compatibility view for callers/tests that only need the method names. */
-export const IR_MATH_UNARY_WHITELIST: ReadonlySet<string> = new Set(
-  Object.entries(IR_MATH_METHOD_TABLE)
-    .filter(([, plan]) => plan.arity === 1)
-    .map(([name]) => name),
-);
-
-/**
- * Map a whitelisted `Math.<name>` to its corresponding IR `f64.<op>` tag.
- * Lives next to the whitelist so callers (selector + lowerer) share one
- * source of truth.
- */
-export function mathUnaryToIrOp(name: string): "f64.abs" | "f64.sqrt" | "f64.floor" | "f64.ceil" | "f64.trunc" | null {
-  const plan = IR_MATH_METHOD_TABLE[name];
-  return plan && "op" in plan ? plan.op : null;
-}
-
 export interface IrSelection {
   readonly funcs: ReadonlySet<string>;
   /** #1370 Phase A — synthetic-name set keyed by `${className}_${methodName}`
@@ -529,7 +444,7 @@ export interface IrModuleInitAssessment {
   readonly detail?: string;
 }
 
-export interface IrSelectionOptions extends IrAsyncSelectionOptions {
+export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGeneratorSelectionOptions {
   /** Exact stable same-source function bindings, only at property receiver sites. */
   readonly functionObjectValues?: IrImportedFunctionResolver;
   readonly functionMemberClosures?: import("./function-member-closure-plan.js").IrFunctionMemberClosures;
@@ -1638,14 +1553,10 @@ export function assessIrImplicitConstructorSubject(
  * `currentHostGlobalResolver`. The `ReturnStatement` arm of
  * `isPhase1BodyStatement` accepts an early return only when
  *   - `earlyReturnLoopDepth > 0` — we are inside a return-ADMITTING body
- *     buffer: a C-style `while`/`for`/`do` body, a switch clause, or
- *     (#5165 S2) a finally-LESS try/catch region. The Wasm `return` op is
- *     exactly JS's early exit in all three — it unwinds enclosing blocks,
- *     loops and exception handlers natively, AND
- *   - `earlyReturnBarrierDepth === 0` — NO enclosing for-of body (iterator
- *     `return()` cleanup would be skipped), finally-BEARING try region
- *     (the inlined finally would be skipped — #5165 S4), or constructor
- *     body (returns route through the implicit `return this` synthesis), AND
+ *     buffer in a C-style loop, switch or try. A try's cleanup is handled by
+ *     the Wasm emitter before a pending return leaves the region, AND
+ *   - `earlyReturnBarrierDepth === 0` — an enclosing iterator loop still
+ *     needs IteratorClose, and a constructor returns through its own epilogue, AND
  *   - the function is not a generator (`currentFnIsGenerator` — generator
  *     returns route through the buffer epilogue).
  * Mirrored by from-ast's `cx.noEarlyReturn` / `funcKind` guards so accepted
@@ -2180,6 +2091,8 @@ function whyNotIrClaimable(
   //     and `static` for the IR claim check; reject `abstract`, `async`, and
   //     accessor (`get`/`set`) modifiers explicitly so they slot into the
   //     right fallback bucket.
+  // ConstructorDeclaration has no asteriskToken.
+  const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
   let isAsyncFn = false;
   if (!isMethod) {
     if (fn.modifiers) {
@@ -2189,10 +2102,8 @@ function whyNotIrClaimable(
       // route into the existing `"async-generator"` bucket; plain async
       // functions get the new `"async-function"` bucket.
       const hasAsyncModifier = fn.modifiers.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
-      const isGeneratorFn =
-        (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!(fn as ts.FunctionDeclaration).asteriskToken;
       if (hasAsyncModifier) {
-        if (isGeneratorFn) return "async-generator";
+        if (isGenerator) return "async-generator";
         // (#1373b C-1) Gate open? Then the sync-pass-through async fn falls
         // through to the NORMAL body-shape pipeline (with `await` accepted
         // in `isPhase1Expr` and the return type unwrapped from Promise<T>).
@@ -2210,24 +2121,13 @@ function whyNotIrClaimable(
         // (#1373) Same async-function vs async-generator distinction for
         // class methods. Async generator methods land in the existing
         // `async-generator` bucket via the post-modifier check below.
-        if (m.kind === ts.SyntaxKind.AsyncKeyword) {
-          const isGeneratorMethod = ts.isMethodDeclaration(fn) && !!fn.asteriskToken;
-          return isGeneratorMethod ? "async-generator" : "async-function";
-        }
+        if (m.kind === ts.SyntaxKind.AsyncKeyword) return isGenerator ? "async-generator" : "async-function";
       }
     }
   }
 
-  // Generator detection. ConstructorDeclaration has no asteriskToken.
-  const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
-  if (isGenerator && fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
-    return "async-generator";
-  }
-  // #1370 Phase A: defer generator methods (and constructors-as-generators
-  // are syntactically invalid). The top-level FunctionDeclaration generator
-  // path lands via Slice 7a's lowerer; lifting that to method position
-  // requires extra wiring (Phase D).
-  if (isMethod && isGenerator) return "deferred-feature";
+  const generatorRefusal = isGenerator ? generatorSelectionRefusal(isMethod, currentSelectionOptions) : undefined;
+  if (generatorRefusal) return generatorRefusal;
 
   // Method/constructor names don't participate in TypeMap propagation today
   // — that map is keyed by top-level FunctionDeclaration text. Phase A
@@ -2966,7 +2866,7 @@ function resolveReturnType(
  * catch (e) { throw e; }` is not mistaken for a fall-out.
  */
 export function functionBodyAlwaysTerminates(body: ts.Block): boolean {
-  const last = body.statements[body.statements.length - 1];
+  const last = statementsThroughReturn(body.statements).at(-1);
   if (last === undefined) return false;
   if (ts.isSwitchStatement(last)) return switchAllPathsTerminate(last);
   if (ts.isTryStatement(last)) return tryAllPathsTerminate(last);
@@ -4729,7 +4629,7 @@ function isPhase1StatementList(
 ): boolean {
   return withProjectionEvidenceScope(() =>
     withLexicalValueBindingScope(stmts, () =>
-      isPhase1StatementListInScope(stmts, scope, localClasses, isGenerator, isVoidReturn),
+      isPhase1StatementListInScope(statementsThroughReturn(stmts), scope, localClasses, isGenerator, isVoidReturn),
     ),
   );
 }
@@ -5194,14 +5094,12 @@ function argumentPassesUnboxedScalar(argument: ts.Expression, scope: ReadonlySet
  *   try { <body> } catch (id) { <handler> } finally { <cleanup> }
  *
  * Where `<body>`, `<handler>`, and `<cleanup>` are each Phase-1 body
- * statement lists. (#5165 S2) An early `return` out of a finally-LESS
- * try/catch is now admitted — see the barrier comment below.
+ * statement lists. A nested return can leave the try, catch, or finally.
  *
  * Rejected (deferred to slice 9.5):
  *   - destructuring catch param (`catch ({message})`).
  *   - `throw` with no expression (handled in `isPhase1ThrowStatement`).
  *   - `try` with neither catch nor finally (TS already rejects this).
- *   - early return crossing a `finally` (#5165 S4).
  */
 function isPhase1TryStatement(
   stmt: ts.TryStatement,
@@ -5229,21 +5127,7 @@ function isPhase1TryStatementInScope(
 ): boolean {
   if (!stmt.catchClause && !stmt.finallyBlock) return shapeNo("try-missing-handler", stmt);
 
-  // (#2856 C1 / #5165 S2) A try region is an early-return barrier ONLY when it
-  // has a `finally`: a Wasm `return` is not intercepted by an exception
-  // handler, so from a finally-LESS try/catch it leaves the function exactly
-  // as JS does — the sole thing it could skip is an inlined finally. With no
-  // finally the region is instead an ordinary return-ADMITTING body buffer,
-  // the same role switch clauses take (see the `earlyReturnLoopDepth` bump in
-  // `isPhase1SwitchStatement`): the return lowers to `early.return`, not to a
-  // block terminator. Depth semantics do the rest — a finally-less try nested
-  // inside a finally-bearing try, a for-of body, or a constructor/module-init
-  // context still sees `earlyReturnBarrierDepth > 0` and stays barred.
-  // (#2952 s2's break/continue is different — its `br.label` lowering inlines
-  // crossed finallys, so `inLoop` propagates independently of both counters.)
-  const isBarrier = stmt.finallyBlock !== undefined;
-  if (isBarrier) earlyReturnBarrierDepth++;
-  else earlyReturnLoopDepth++;
+  earlyReturnLoopDepth++;
   try {
     // Try body: must be a Phase-1 body statement list.
     const tryAccepted = withProjectionEvidenceScope(() =>
@@ -5299,8 +5183,7 @@ function isPhase1TryStatementInScope(
 
     return true;
   } finally {
-    if (isBarrier) earlyReturnBarrierDepth--;
-    else earlyReturnLoopDepth--;
+    earlyReturnLoopDepth--;
   }
 }
 
@@ -6400,9 +6283,7 @@ function isPhase1BodyStatement(
     }
     return true;
   }
-  // (#2856 C1) Early `return` inside a body buffer. Sound only inside a
-  // C-style loop with no enclosing barrier (for-of / try / ctor) and never
-  // in a generator — see the module-state doc on `earlyReturnLoopDepth`.
+  // See `earlyReturnLoopDepth` for the allowed return buffers and barriers.
   if (ts.isReturnStatement(stmt)) {
     if (currentFnIsGenerator) return shapeNo("body-return-generator", stmt);
     if (earlyReturnLoopDepth === 0 || earlyReturnBarrierDepth > 0) {
@@ -6753,18 +6634,10 @@ function isBreakCapturingStatement(node: ts.Node): boolean {
   );
 }
 
-/**
- * #5165 S3 — does EVERY path through this `try` leave the function?
- *
- * Same obligation as `switchAllPathsTerminate`, and the same reused
- * `thenArmTerminates` model: the try block's last statement terminates, and
- * so does the catch block's when one is present. A `finally` needs no arm of
- * its own — a normally-completing finally passes the try/catch completion
- * through unchanged, and the selector's own barrier means a return can never
- * be the completion that crosses one (that is #5165 S4). A try with neither
- * catch nor finally is already refused by `isPhase1TryStatement`.
- */
+/** A terminal finally can replace the completion from either protected arm. */
 function tryAllPathsTerminate(stmt: ts.TryStatement): boolean {
+  const cleanup = stmt.finallyBlock?.statements;
+  if (cleanup?.length === 1 && (ts.isReturnStatement(cleanup[0]!) || ts.isThrowStatement(cleanup[0]!))) return true;
   if (!blockLastStatementTerminates(stmt.tryBlock)) return false;
   if (stmt.catchClause && !blockLastStatementTerminates(stmt.catchClause.block)) return false;
   return true;
@@ -8694,16 +8567,13 @@ function expressionIsProvenNumber(expr: ts.Expression, seen = new Set<ts.Variabl
   ) {
     return expressionIsProvenNumber(candidate.expression, seen);
   }
-  if (ts.isCallExpression(candidate) && ts.isPropertyAccessExpression(candidate.expression)) {
-    const recv = candidate.expression.expression;
-    const plan = IR_MATH_METHOD_TABLE[candidate.expression.name.text];
+  // A member call proves a number only as an ambient Math call; any other one ends the proof here.
+  if (
+    ts.isCallExpression(candidate) &&
+    (ts.isPropertyAccessExpression(candidate.expression) || mathCallee(candidate.expression) !== undefined)
+  ) {
     return (
-      ts.isIdentifier(recv) &&
-      recv.text === "Math" &&
-      selectorSeesAmbientBinding(recv) &&
-      plan !== undefined &&
-      selectorSupportsMathPlan(plan, candidate) &&
-      candidate.arguments.length === plan.arity &&
+      selectorMathCallPlan(candidate) !== undefined &&
       candidate.arguments.every((arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg, seen))
     );
   }
@@ -9006,20 +8876,9 @@ function exactNumericExponentiationOperand(
     }
   }
   if (ts.isCallExpression(candidate)) {
-    if (ts.isPropertyAccessExpression(candidate.expression)) {
-      const receiver = candidate.expression.expression;
-      const plan = IR_MATH_METHOD_TABLE[candidate.expression.name.text];
-      if (
-        !ts.isIdentifier(receiver) ||
-        receiver.text !== "Math" ||
-        scope.has("Math") ||
-        !selectorSeesAmbientBinding(receiver) ||
-        plan === undefined ||
-        !selectorSupportsMathPlan(plan, candidate) ||
-        candidate.arguments.length !== plan.arity
-      ) {
-        return false;
-      }
+    // A member call is an exact numeric operand only as an ambient Math call.
+    if (ts.isPropertyAccessExpression(candidate.expression) || mathCallee(candidate.expression) !== undefined) {
+      if (selectorMathCallPlan(candidate, scope) === undefined) return false;
       return candidate.arguments.every(
         (argument) =>
           !ts.isSpreadElement(argument) && exactNumericExponentiationOperand(argument, scope, localClasses, seen),
@@ -9754,14 +9613,16 @@ function literalPatternLeaf(expression: ts.Expression): ts.BindingElement | unde
     : undefined;
 }
 
-function selectorSupportsMathPlan(plan: IrMathMethodPlan, call: ts.CallExpression): boolean {
-  if (
-    call.questionDotToken !== undefined ||
-    (ts.isPropertyAccessExpression(call.expression) && call.expression.questionDotToken !== undefined)
-  ) {
-    return false;
-  }
-  return selectorMathPlanEnabled(plan);
+/**
+ * (#7883) The plan of an ambient `Math.<m>(…)` or `Math["<m>"](…)` call whose argument count fits its method; `scope`
+ * holds the names a local binding shadows.
+ */
+function selectorMathCallPlan(call: ts.CallExpression, scope?: ReadonlySet<string>): IrMathMethodPlan | undefined {
+  const callee = mathCallee(call.expression);
+  if (callee === undefined || scope?.has("Math") || !selectorSeesAmbientBinding(callee.receiver)) return undefined;
+  const plan = IR_MATH_METHOD_TABLE[callee.method];
+  if (plan === undefined || call.questionDotToken !== undefined) return undefined;
+  return mathCallArgumentsFit(plan, call.arguments.length) && selectorMathPlanEnabled(plan) ? plan : undefined;
 }
 
 function selectorMathPlanEnabled(plan: IrMathMethodPlan): boolean {
@@ -12882,6 +12743,13 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
     const functionObjectCall = functionObjectCallIsPhase1(expr, scope, localClasses);
     if (functionObjectCall !== undefined) return functionObjectCall;
     if (plannedClosureDynamicMethodCall(expr)) return shapeNo("closure-member-dynamic-method", expr);
+    // (#1371) An ambient Math call lowers to its intrinsic; the ambient receiver is not in scope, so the generic
+    // receiver check below would reject it.
+    if (selectorMathCallPlan(expr, scope) !== undefined) {
+      return expr.arguments.every(
+        (arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg) && isPhase1Expr(arg, scope, localClasses),
+      );
+    }
     // Slice 4 (#1169d): accept method calls — `<recv>.<methodName>(...)`.
     // The receiver must itself be a Phase-1 expression; the lowerer
     // enforces that the receiver is a class instance whose shape carries
@@ -13039,24 +12907,6 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
       if (arrayBorrow !== null) {
         return [arrayBorrow.receiver, ...arrayBorrow.args].every((operand) =>
           isPhase1Expr(operand, scope, localClasses),
-        );
-      }
-      // (#1371) Whitelist f64 Math ops; the ambient receiver is not in scope, so the
-      // generic receiver check below would reject these. Recognise the shape
-      // here and accept it; the lowerer in from-ast.ts emits a plain unary
-      // f64 op for the call.
-      const mathPlan = IR_MATH_METHOD_TABLE[expr.expression.name.text];
-      if (
-        ts.isIdentifier(expr.expression.expression) &&
-        expr.expression.expression.text === "Math" &&
-        selectorSeesAmbientBinding(expr.expression.expression) &&
-        !scope.has(expr.expression.expression.text) &&
-        mathPlan !== undefined &&
-        selectorSupportsMathPlan(mathPlan, expr) &&
-        expr.arguments.length === mathPlan.arity
-      ) {
-        return expr.arguments.every(
-          (arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg) && isPhase1Expr(arg, scope, localClasses),
         );
       }
       if (
@@ -14426,6 +14276,11 @@ export function buildLocalCallGraph(
             // function from the IR path.
             markExternal(callerName, node);
           }
+        } else if (selectorMathCallPlan(node) !== undefined) {
+          // (#1371) An ambient Math call lowers to its intrinsic, so `Math`, a host global the receiver walk would
+          // mark external, is not walked; its arguments are, to catch nested external calls.
+          for (const a of node.arguments) visit(a);
+          return;
         } else if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.name)) {
           // Slice 4 (#1169d): `<recv>.<methodName>(...)`. The lowerer
           // will validate that the receiver is a known class instance
@@ -14452,23 +14307,6 @@ export function buildLocalCallGraph(
           const arrayBorrow = ambientArrayPrototypeBorrowCall(node, NO_LOCALS);
           if (arrayBorrow !== null) {
             for (const operand of [arrayBorrow.receiver, ...arrayBorrow.args]) visit(operand);
-            return;
-          }
-          // (#1371) Special case: `Math.<whitelisted>(arg)` lowers to a
-          // pure Wasm op (no host import), so we DO NOT walk into the
-          // receiver — `Math` is a host global that the receiver-walk
-          // would otherwise mark as external. We still walk args to
-          // catch nested external calls.
-          const mathPlan = IR_MATH_METHOD_TABLE[node.expression.name.text];
-          if (
-            ts.isIdentifier(node.expression.expression) &&
-            node.expression.expression.text === "Math" &&
-            selectorSeesAmbientBinding(node.expression.expression) &&
-            mathPlan !== undefined &&
-            selectorSupportsMathPlan(mathPlan, node) &&
-            node.arguments.length === mathPlan.arity
-          ) {
-            for (const a of node.arguments) visit(a);
             return;
           }
           if (objectStatics.admittedValues(objectStaticSelector.plan(node))) {
