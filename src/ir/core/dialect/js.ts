@@ -700,6 +700,27 @@ export interface IrInstrGenSetReturn extends IrInstrBase {
 }
 
 /**
+ * (#7850) GeneratorStart: the parameter prologue ends here (spec state
+ * *suspendedStart*), so a prologue throw happens at the call and the body runs
+ * on the first `next`. The result is the ignored first `next` argument.
+ * Exists only between from-ast and the generator producer, which turns it
+ * into the plan's start suspend.
+ */
+export interface IrInstrGenStart extends IrInstrBase {
+  readonly kind: "gen.start";
+}
+
+/**
+ * (#7850) `yield operand` in a natively lowered generator. The result is the
+ * value the next `next(v)` sends. Exists only between from-ast and the
+ * generator producer, which turns it into a yield suspend.
+ */
+export interface IrInstrGenYield extends IrInstrBase {
+  readonly kind: "gen.yield";
+  readonly operand: IrValueId;
+}
+
+/**
  * Slice 10 (#1169i) — `new ExternClass(arg1, arg2, ...)` where
  * `ExternClass` is a host-provided builtin (RegExp, Uint8Array, …). The
  * Wasm-level result is opaque externref; downstream code accesses it

@@ -34,7 +34,7 @@
  */
 import { isScriptVarFunction } from "../../shared/annexb-block-functions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
-import { occurrenceIsWriteTarget, outermostParenthesized } from "../../shared/binding-writes.js";
+import { occurrenceIsWriteTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
@@ -348,6 +348,43 @@ interface ArgumentsUsePlan {
   computedReads: boolean;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
+const stableArguments = new WeakMap<ts.FunctionExpression, boolean>();
+/** An ordinary function with no formals has an empty parameter map, even in sloppy mode. */
+export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpression {
+  if (
+    !ts.isFunctionExpression(fn) ||
+    fn.parameters.length ||
+    fn.asteriskToken ||
+    fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
+    ownArgumentsObjectUse(fn) !== "other"
+  )
+    return false;
+  const cached = stableArguments.get(fn);
+  if (cached !== undefined) return cached;
+  const unsafe = (node: ts.Node): true | undefined => {
+    if (isFunctionScopeBoundary(node) && !ts.isArrowFunction(node)) return;
+    if (ts.isWithStatement(node)) return true;
+    if (ts.isCallExpression(node)) {
+      const callee = skipOuterExpressions(node.expression);
+      if (ts.isIdentifier(callee) && callee.text === "eval") return true;
+    }
+    if (ts.isIdentifier(node) && node.text === "arguments" && namesBinding(node) && argumentsObjectOwner(node) === fn) {
+      if (
+        occurrenceIsWriteTarget(node) ||
+        (ts.isVariableDeclaration(node.parent) && node.parent.name === node) ||
+        ts.isBindingElement(node.parent)
+      )
+        return true;
+      for (let ancestor = node.parent; ancestor !== fn; ancestor = ancestor.parent)
+        if (ts.isArrowFunction(ancestor)) return true;
+    }
+    return forEachChild(node, unsafe);
+  };
+  const stable = !unsafe(fn.body);
+  stableArguments.set(fn, stable);
+  return stable;
+}
+
 export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObjectUse {
   return argumentsUsePlan(fn).use;
 }

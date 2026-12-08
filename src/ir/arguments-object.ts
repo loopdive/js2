@@ -11,8 +11,10 @@ import {
   argumentsObjectOwner,
   argumentsUsePlan,
   ownArgumentsObjectUse,
+  materializesStableArguments,
 } from "./analysis/ast-scope.js";
-import { irDynamic, irVal, type IrValueId } from "./nodes.js";
+import { irBool } from "./boolean-brand.js";
+import { irDynamic, irVal, type IrClosureSignature, type IrValueId } from "./nodes.js";
 import type { AstToIrOptions } from "./from-ast.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { IR_CLOSURE_ARGUMENT_EXTRA, IR_CLOSURE_EXTRAS_VECTOR } from "./core/closure-invocation-callables.js";
@@ -30,6 +32,7 @@ interface ComputedReads {
 }
 export interface ArgumentsFrame {
   count?: IrValueId;
+  readonly object?: { owner: ts.FunctionExpression; value: IrValueId };
   readonly indexed?: {
     owner: ts.SignatureDeclaration;
     incoming: readonly IrValueId[];
@@ -41,6 +44,25 @@ export interface ArgumentsFrame {
   };
 }
 
+/** Install the invocation's own ordinary arguments object before evaluating the function body. */
+export function closureArgumentsObject(
+  owner: ts.FunctionLikeDeclaration,
+  strict: boolean | undefined,
+  self: IrValueId,
+  signature: IrClosureSignature,
+  builder: IrFunctionBuilder,
+): ArgumentsFrame | undefined {
+  if (strict === undefined || !materializesStableArguments(owner)) return;
+  const callee = builder.emitCoerceToExternref(builder.emitCallablePack(self, signature));
+  const argv = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
+  const strictValue = builder.emitConst({ kind: "bool", value: strict }, irBool());
+  const value = builder.emitCall(
+    irIntrinsicFuncRef("js.object.create-arguments"),
+    [argv, callee, strictValue],
+    irDynamic(),
+  )!;
+  return { object: { owner, value } };
+}
 export const ENTRY_REQUIRED = "indexed argument requires a dynamic parameter and its entry count";
 
 /**
@@ -106,12 +128,13 @@ export function entryCount(frame: ArgumentsFrame): IrValueId {
  */
 export function argumentsLengthRead(
   expr: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-  entry: IrValueId | undefined,
+  frame: ArgumentsFrame | undefined,
   funcName: string,
 ): IrValueId | undefined {
   const receiver = argumentsLengthReceiver(expr);
   const owner = receiver && argumentsObjectOwner(receiver);
-  if (owner === undefined) return undefined;
+  if (owner === undefined || frame?.object?.owner === owner) return undefined;
+  const entry = frame?.count;
   const use = ownArgumentsObjectUse(owner);
   if (entry === undefined || (use !== "length" && use !== "indexed"))
     demoteToLegacy(

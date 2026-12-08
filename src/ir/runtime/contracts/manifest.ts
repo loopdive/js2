@@ -438,6 +438,7 @@ export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PR
 /** Semantic declarations only; no physical provider is granted by this catalogue. */
 export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-default",
+  "js.object.create-arguments",
   "js.object.create-null",
   "js.object.create-with-prototype",
   "js.object.define-data",
@@ -475,6 +476,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.has-source-closure-layout",
   "js.object.is-constructor",
   "js.object.string-index-of",
+  "js.object.advance-ascii-prefix",
+  "js.object.init-ascii-method",
   "js.object.string-split",
   "js.object.regexp-split",
   "js.object.string-char-code-at",
@@ -497,6 +500,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.regexp-exec",
   "js.object.regexp-replace",
   "js.object.parse-int",
+  "js.object.json-parse",
   "js.object.parse-float",
   "js.object.bigint-from-string",
   "js.object.bigint-from-number",
@@ -522,6 +526,7 @@ export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OrdinaryObjectRuntimeFeature> =
 );
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
+  "native.js.object.create-arguments",
   "native.js.object.create-null",
   "native.js.object.create-with-prototype",
   "native.js.object.define-data",
@@ -559,6 +564,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.has-source-closure-layout",
   "native.js.object.is-constructor",
   "native.js.object.string-index-of",
+  "native.js.object.advance-ascii-prefix",
+  "native.js.object.init-ascii-method",
   "native.js.object.string-split",
   "native.js.object.regexp-split",
   "native.js.object.string-char-code-at",
@@ -581,6 +588,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.regexp-exec",
   "native.js.object.regexp-replace",
   "native.js.object.parse-int",
+  "native.js.object.json-parse",
   "native.js.object.parse-float",
   "native.js.object.bigint-from-string",
   "native.js.object.bigint-from-number",

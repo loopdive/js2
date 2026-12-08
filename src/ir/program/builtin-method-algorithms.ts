@@ -2,16 +2,18 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray` and `Math.pow` (String.prototype's are
- * `string-method-algorithms.ts`). Their steps (ToPropertyKey, ToString) can call the program's code, which only the
- * program can run (`stringOf`).
+ * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray`, `Math.pow`, `Math.min`, `Math.max`
+ * and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps (ToPropertyKey, ToString) can
+ * call the program's code, which only the program can run (`stringOf`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
-import { TO_OBJECT, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried } from "./dynamic-value-chains.js";
+import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -53,6 +55,65 @@ export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, r
       power,
     ),
     b.intrinsic(instr, "js.number.box", [power], result),
+  ];
+}
+
+/** All arguments have been evaluated. Convert each in order, even after the result becomes NaN. */
+export function mathExtrema(
+  b: ObjectStaticBuilders,
+  { instr, args, argumentVector }: BuiltinCall,
+  name: MathExtrema,
+  result: IrValueId,
+): IrInstr[] {
+  const { empty, intrinsic } = mathExtremaPlan(name);
+  const box = (value: IrValueId) => b.intrinsic(instr, "js.number.box", [value], result);
+  if (argumentVector === undefined) {
+    const body: IrInstr[] = [];
+    const emitted = (instrs: (id: IrValueId) => IrInstr[]) => {
+      const id = b.fresh();
+      body.push(...instrs(id));
+      return id;
+    };
+    const answer = foldMathExtrema(
+      args.map((value) => emitted((numeric) => b.toNumber(instr, value, numeric))),
+      (left, right) => emitted((next) => [b.intrinsic(instr, intrinsic, [left, right], next)]),
+      () => emitted((initial) => [numberConst(empty, initial)]),
+    );
+    return [...body, box(answer)];
+  }
+  const [initial, count, zero, answer] = Array.from({ length: 4 }, b.fresh);
+  const accumulator = b.slot("mathExtremaResult", { kind: "f64" });
+  return [
+    argumentCount(argumentVector, count),
+    numberConst(empty, initial),
+    numberConst(0, zero),
+    writeSlot(accumulator, initial),
+    ...forEachArgument(b, "mathExtremaIndex", argumentVector, zero, count, (argument) => {
+      const [value, previous, next] = Array.from({ length: 3 }, b.fresh);
+      return [
+        ...b.toNumber(instr, argument, value),
+        readSlot(accumulator, previous),
+        b.intrinsic(instr, intrinsic, [previous, value], next),
+        writeSlot(accumulator, next),
+      ];
+    }),
+    readSlot(accumulator, answer),
+    box(answer),
+  ];
+}
+
+/** (#7771) JSON.parse: ToString of the text, then the realm's parser and reviver; an operand not passed is `undefined`. */
+export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const operands = [args[0], args[1]].map((value) => {
+    const id = value ?? b.fresh();
+    return { id, body: value === undefined ? [b.intrinsic(instr, "js.value.undefined", [], id)] : [] };
+  });
+  const [text, boxedText] = [b.fresh(), b.fresh()];
+  return [
+    ...operands.flatMap(({ body }) => body),
+    ...b.stringOf(instr, operands[0]!.id, text),
+    carried(text, boxedText),
+    realmCall("js.object.json-parse", [boxedText, operands[1]!.id], result),
   ];
 }
 
@@ -122,12 +183,17 @@ export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
 }
 
+/** Whether a carrier of the given kind has the realm's Array brand. */
+export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
+  isOrdinaryObject(kind)
+    ? (r) => b.selectorCall("js.object.has-brand", [value], REALM_BRAND.array, r)
+    : constant(false);
+
 /** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
 export function isArray(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const argument = call.args[0];
   if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
-  const brand = (s: IrValueId) => b.selectorCall("js.object.has-brand", [argument], REALM_BRAND.array, s);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    boxedBoolean(b, call.instr, isOrdinaryObject(kind) ? brand : constant(false), r);
+    boxedBoolean(b, call.instr, arrayBrandOfKind(b, argument, kind), r);
   return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
 }

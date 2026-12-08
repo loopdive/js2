@@ -55,7 +55,7 @@
 //     `localClasses` set drives that exemption.
 
 import type { IrBackendTargetCapability } from "./backend/legality.js";
-import { someReturnedValue } from "./function-returns.js";
+import { someReturnedValue, statementsThroughReturn } from "./function-returns.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { switchCaseTests } from "./switch-case-tests.js";
 import { isStableDirectCallTarget, localIsRewritten } from "./lattice-param-facts.js";
@@ -2870,7 +2870,7 @@ function resolveReturnType(
  * catch (e) { throw e; }` is not mistaken for a fall-out.
  */
 export function functionBodyAlwaysTerminates(body: ts.Block): boolean {
-  const last = body.statements[body.statements.length - 1];
+  const last = statementsThroughReturn(body.statements).at(-1);
   if (last === undefined) return false;
   if (ts.isSwitchStatement(last)) return switchAllPathsTerminate(last);
   if (ts.isTryStatement(last)) return tryAllPathsTerminate(last);
@@ -4633,7 +4633,7 @@ function isPhase1StatementList(
 ): boolean {
   return withProjectionEvidenceScope(() =>
     withLexicalValueBindingScope(stmts, () =>
-      isPhase1StatementListInScope(stmts, scope, localClasses, isGenerator, isVoidReturn),
+      isPhase1StatementListInScope(statementsThroughReturn(stmts), scope, localClasses, isGenerator, isVoidReturn),
     ),
   );
 }

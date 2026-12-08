@@ -87,7 +87,7 @@ import {
 import { promiseFulfillment } from "../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
-import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
+import { materializesStableArguments, readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
 import {
   literalDynamicCodeCallees,
@@ -252,7 +252,7 @@ function sourceBooleanResult(
 }
 
 /**
- * (#7354 Fa) A function expression whose parameters and result carry no TypeScript annotation is a function value
+ * (#7354 Fa) A function expression or arrow whose parameters and result carry no TypeScript annotation is a function value
  * with P's all-dynamic signature on the native lane: every parameter and the result are the dynamic value. Its
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. A parameter list with a default, a rest element or
@@ -270,7 +270,12 @@ function sourceDynamicClosureSignature(
   const objectClosure = objectMember || ownedByDescriptorLiteral(expression);
   if (
     !nativeDynamicLane(policy) ||
-    !(ts.isFunctionExpression(expression) || ts.isFunctionDeclaration(expression) || objectMember) ||
+    !(
+      ts.isFunctionExpression(expression) ||
+      ts.isFunctionDeclaration(expression) ||
+      ts.isArrowFunction(expression) ||
+      objectMember
+    ) ||
     (objectClosure && dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native") ||
     expression.type !== undefined ||
     expression.asteriskToken !== undefined ||
@@ -291,7 +296,7 @@ function sourceDynamicClosureSignature(
 }
 
 /**
- * (#7354 Fa) A script `var` that holds its function-expression initializer from its declaration on: a top-level
+ * (#7354 Fa) A script `var` that holds its closure initializer from its declaration on: a top-level
  * statement's declarator of the program's only startup source (`programDynamicContracts`), whose binding nothing
  * else writes (`preparedBindingRewritten`, which sees every write on this path). from-ast keeps the closure on the
  * binding's module-init scope entry when it lowers the store, so only module-init code after the declaration, outside
@@ -309,7 +314,7 @@ function staticFunctionValue(
   if (
     startupSources.length !== 1 ||
     !initializer ||
-    !ts.isFunctionExpression(initializer) ||
+    !(ts.isFunctionExpression(initializer) || ts.isArrowFunction(initializer)) ||
     !sourceDynamicClosureSignature(policy, initializer) ||
     !isTopLevelStatementDeclaration(declaration) ||
     !ts.isIdentifier(name)
@@ -584,7 +589,7 @@ export function programDynamicContracts(
     return functionObjects &&
       functions &&
       functionCodeStrict !== undefined &&
-      !ts.isSourceFile(code) &&
+      isReceiverBindingFunction(code) &&
       !receiverFree?.has(code) &&
       readsAmbientThisGlobal(code)
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
@@ -770,7 +775,7 @@ function receiverBindings(
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
+      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node) || materializesStableArguments(node);
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
