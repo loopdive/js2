@@ -25,6 +25,7 @@ export function buildHintedDataGet(
   const [base, key, map, hash] = [firstLocal, firstLocal + 1, firstLocal + 2, firstLocal + 3];
   const occupiedKey = firstLocal + 4;
   const occupiedHash = firstLocal + 5;
+  const probe = firstLocal + 6;
   const miss: Instr = { op: "br_if", depth: 0 };
   const mask = (): Instr[] => [get(map), { op: "array.len" }, n(1), { op: "i32.sub" }];
   const objectField = (fieldIdx: number): Instr[] => [
@@ -72,6 +73,7 @@ export function buildHintedDataGet(
       { name: "cachedHash", type: { kind: "i32" } },
       { name: "occupiedKey", type: { kind: "anyref" } },
       { name: "occupiedHash", type: { kind: "i32" } },
+      { name: "probe", type: { kind: "i32" } },
     ],
     body: [
       {
@@ -104,45 +106,54 @@ export function buildHintedDataGet(
           { op: "local.tee", index: hash },
           { op: "i32.eqz" },
           miss,
-          // A null slot ends linear probing. With an occupied home slot, distinct
-          // cached content hashes rule out that key; then check the next slot.
-          get(map),
+          // A null slot ends the receiver's linear probe chain. Only skip an
+          // occupied slot if its cached string hash proves the key differs.
           get(hash),
-          ...mask(),
-          { op: "i32.and" },
-          { op: "array.get", typeIdx: d.mapTypeIdx },
-          { op: "local.tee", index: entry },
-          { op: "ref.is_null" },
-          { op: "i32.eqz" },
+          set(probe),
           {
-            op: "if",
+            op: "block",
             blockType: empty,
-            then: [
-              ...entryField(d, entry, PROP_ENTRY_FIELD.key),
-              { op: "local.tee", index: occupiedKey },
-              { op: "ref.test", typeIdx: hashedStringType },
-              { op: "i32.eqz" },
-              { op: "br_if", depth: 1 },
-              get(occupiedKey),
-              { op: "ref.cast", typeIdx: hashedStringType },
-              { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
-              { op: "local.tee", index: occupiedHash },
-              { op: "i32.eqz" },
-              { op: "br_if", depth: 1 },
-              get(hash),
-              get(occupiedHash),
-              { op: "i32.eq" },
-              { op: "br_if", depth: 1 },
-              get(map),
-              get(hash),
-              n(1),
-              { op: "i32.add" },
-              ...mask(),
-              { op: "i32.and" },
-              { op: "array.get", typeIdx: d.mapTypeIdx },
-              { op: "ref.is_null" },
-              { op: "i32.eqz" },
-              { op: "br_if", depth: 1 },
+            body: [
+              {
+                op: "loop",
+                blockType: empty,
+                body: [
+                  get(map),
+                  get(probe),
+                  ...mask(),
+                  { op: "i32.and" },
+                  { op: "array.get", typeIdx: d.mapTypeIdx },
+                  { op: "local.tee", index: entry },
+                  { op: "ref.is_null" },
+                  { op: "br_if", depth: 1 },
+                  get(probe),
+                  get(hash),
+                  n(8),
+                  { op: "i32.add" },
+                  { op: "i32.eq" },
+                  { op: "br_if", depth: 2 },
+                  ...entryField(d, entry, PROP_ENTRY_FIELD.key),
+                  { op: "local.tee", index: occupiedKey },
+                  { op: "ref.test", typeIdx: hashedStringType },
+                  { op: "i32.eqz" },
+                  { op: "br_if", depth: 2 },
+                  get(occupiedKey),
+                  { op: "ref.cast", typeIdx: hashedStringType },
+                  { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
+                  { op: "local.tee", index: occupiedHash },
+                  { op: "i32.eqz" },
+                  { op: "br_if", depth: 2 },
+                  get(hash),
+                  get(occupiedHash),
+                  { op: "i32.eq" },
+                  { op: "br_if", depth: 2 },
+                  get(probe),
+                  n(1),
+                  { op: "i32.add" },
+                  set(probe),
+                  { op: "br", depth: 0 },
+                ],
+              },
             ],
           },
           ...objectField(OBJECT_FIELD.proto),
