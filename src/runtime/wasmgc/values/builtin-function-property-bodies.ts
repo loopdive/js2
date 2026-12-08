@@ -82,33 +82,45 @@ export const abortWhereFixed = (
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : [];
 /**
- * The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`), unless `known`
- * (run only on such an object) branches out of the block around it.
+ * The named abort of the held identity-only object that `object` leaves, if it is one. (#7923) Its identity, not its
+ * mark: an identity-only constructor's bag carries the mark too, but its extensibility and link are modelled, and the
+ * own keys its catalog row omits are non-enumerable (a complete own-name query refuses it by `partialOwnNames`).
  */
-const abortIfIdentityOnly = (
-  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "unmodelled">,
+const abortIfIdentityOnlyObject = (
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx">,
   object: readonly Instr[],
-  known: readonly Instr[] = [],
 ): Instr[] =>
-  abortWhereMarked(
-    d.objectTypeIdx,
-    object,
-    BUILTIN_IDENTITY_ONLY_FLAG,
-    known.length
-      ? [{ op: "block", blockType: empty, body: [...known, ...abortUnmodelledRow(d, object)] }]
-      : abortUnmodelledRow(d, object),
+  d.objects.flatMap(({ identityOnly, global, unmodelledAbort }): Instr[] =>
+    identityOnly
+      ? [
+          ...object,
+          { op: "global.get", index: global },
+          { op: "any.convert_extern" },
+          { op: "ref.cast", typeIdx: d.objectTypeIdx },
+          { op: "ref.eq" },
+          { op: "if", blockType: empty, then: [call(unmodelledAbort!), { op: "unreachable" }] },
+        ]
+      : [],
   );
 /**
  * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
  * properties: its own keys, its extensibility and its [[Prototype]] link. Emitted only where the realm holds an
- * identity-only object.
+ * identity-only object; the run-time abort unless `known` (run only on a marked object) branches out of the block
+ * around it.
  */
 export function abortIfUnmodelled(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "unmodelled">,
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx">,
   object: readonly Instr[],
   known: readonly Instr[] = [],
 ): Instr[] {
-  return holdsIdentityOnlyObject(d) ? abortIfIdentityOnly(d, object, known) : [];
+  if (!holdsIdentityOnlyObject(d)) return [];
+  const abort = abortIfIdentityOnlyObject(d, object);
+  return abortWhereMarked(
+    d.objectTypeIdx,
+    object,
+    BUILTIN_IDENTITY_ONLY_FLAG,
+    known.length ? [{ op: "block", blockType: empty, body: [...known, ...abort] }] : abort,
+  );
 }
 /** Read a resolved property bag directly. Marked objects use the realm catalog to authenticate misses. */
 export function findInStorage(
