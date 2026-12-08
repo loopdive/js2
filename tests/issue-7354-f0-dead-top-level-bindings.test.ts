@@ -79,26 +79,26 @@ async function refusal(source: string, target: "standalone" | "gc" = "standalone
   return messages(result).join("\n");
 }
 
-// A dead binding whose initializer refuses when it is kept: the closure reads `new.target` ((#7354 C2) it read `this`,
-// which binds now). (#7354 F1) A function expression is a value now, so the closure's body, not its shape, is what
-// refuses.
-const DEAD = "var o = { m: function () { return new.target; } };";
-const CLOSURE = "unsupported expression kind MetaProperty";
+// A dead binding whose initializer refuses when it is kept: the closure's body is a `debugger` statement ((#7354 C2) it
+// read `this`, which binds now; then `new.target`, which lowers now). (#7354 F1) A function expression is a value now,
+// so the closure's body, not its shape, is what refuses.
+const DEAD = "var o = { m: function () { debugger; } };";
+const CLOSURE = "unsupported tail statement LastStatement";
 const SHIM = readFileSync(new URL("../scripts/test262-fyi-runtime.js", import.meta.url), "utf8");
 
 // Programs beside a dropped binding; `@` is the asserted value (1 right, 2 wrong). (#7354 F1) Each dropped closure
-// reads `new.target`, so the unelided program (the verdict test below) still refuses fast instead of lowering a realm.
+// holds a `debugger` statement, so the unelided program (the verdict test below) still refuses fast instead of lowering a realm.
 const RUNS = [
   ["an unused object with a function-valued property", `${DEAD} var r = 1; if (r !== @) throw 1;`],
-  ["an unused function expression", "var g = function (v) { return new.target; }; var r = 1; if (r !== @) throw 1;"],
+  ["an unused function expression", "var g = function (v) { debugger; }; var r = 1; if (r !== @) throw 1;"],
   ["the test262 runtime shim", `${SHIM}var r = 1; if (r !== @) throw 1;`],
   [
     "two unused bindings that name each other",
-    "var a = { f: function () { return (b, new.target); } }; var b = { g: function () { return (a, new.target); } }; var r = 1; if (r !== @) throw 1;",
+    "var a = { f: function () { b; debugger; } }; var b = { g: function () { a; debugger; } }; var r = 1; if (r !== @) throw 1;",
   ],
   [
     "a statement whose declarators are all unused",
-    `var o = { m: function () { return new.target; } }, k = 2; var r = 1; if (r !== @) throw 1;`,
+    `var o = { m: function () { debugger; } }, k = 2; var r = 1; if (r !== @) throw 1;`,
   ],
   ["a hoisted function used before its declaration", `if (f() !== @) throw 1; function f() { return 1; } ${DEAD}`],
   ["a unary operator on a primitive literal", `var x = +"3"; ${DEAD} var r = 1; if (r !== @) throw 1;`],
@@ -122,20 +122,15 @@ const KEPT = [
   [
     "only an unused function names it",
     `${DEAD} function unused() { return o.m(); } var r = 1;`,
-    CLOSURE, // (#7354 F2) the method call lowers; the kept closure reads `new.target`
+    CLOSURE, // (#7354 F2) the method call lowers; the kept closure refuses at `debugger`
   ],
   [
     "a sibling declarator has an effect (`var a = …, b = f();`)",
-    "function boom(v) { if (v) throw 7; return 0; } var a = { m: function () { return new.target; } }, b = boom(1);",
+    "function boom(v) { if (v) throw 7; return 0; } var a = { m: function () { debugger; } }, b = boom(1);",
     CLOSURE,
   ],
   // (#7579) An array literal is the realm's array; one with a spread element still refuses.
   ["its `+` converts an array", `var x = +[...[]]; var r = 1;`, "array literal with a spread element"],
-  [
-    "its `+` converts an arrow function",
-    "var x = +(() => 1); var r = 1;",
-    "closure must have a return type annotation",
-  ],
   // (#7689) `+/a/` builds now and traps, unnamed, in the realm's `unavailable` RegExp.prototype rows (its ToPrimitive
   // has no provider yet); a literal the in-module engine does not compile still reaches the named refusal.
   ["its `+` converts a RegExp", `var x = +${ENGINE_REFUSED_REGEXP}; var r = 1;`, "RegExp literal has no provider"],
@@ -143,7 +138,7 @@ const KEPT = [
   ['a string literal spells it (`globalThis["o"]`)', `${DEAD} var s = "o"; if (s !== "o") throw 1;`, CLOSURE],
   [
     "a property name spells it",
-    "var m = { f: function () { return new.target; } }; var p = { m: 1 }; if (p.m !== 1) throw 1;",
+    "var m = { f: function () { debugger; } }; var p = { m: 1 }; if (p.m !== 1) throw 1;",
     CLOSURE,
   ],
 ] as const;
@@ -156,6 +151,7 @@ const KEPT_RUNS = [
     "var n = 0; var x = -({ valueOf: function () { n = 1; return 2; } }); if (n !== @) throw 1;",
   ],
   ["its `-` converts a function", "var x = -function () { return 1; }; var r = 1; if (r !== @) throw 1;"],
+  ["its `+` converts an arrow function", "var x = +(() => 1); var r = 1; if (r !== @) throw 1;"],
 ] as const;
 const KEPT_THROW = "var x = -({ valueOf: function () { throw 1; } });";
 
@@ -274,7 +270,10 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     expect(retained.elided).not.toContain("hidden");
     expect(node(retained.source)).toBe("returned");
     expect(node(custom.replace("seen !== 17", "seen !== 18"))).toBe("threw");
-    expect(await refusal(custom)).toContain("a direct call of C installs no receiver for its 'this'");
+    // (#7737) A sloppy direct call's receiver is the global object now, so the hook reaches the instanceof refusal.
+    expect(await refusal(custom)).toContain(
+      "dynamic operation instanceof in a program that names 'Symbol' has no Prepared intrinsic",
+    );
     const explicitReceiver = custom.replace("!C()", "!(globalThis instanceof C)");
     expect(node(explicitReceiver)).toBe("returned");
     expect(await refusal(explicitReceiver)).toContain(
@@ -390,10 +389,10 @@ it("#7354 F0 keeps a goal-dependent early error when the goal is unstated", asyn
 // compiles; an illegal one is kept (and refused where it lowers) in every option set whose goal could be the one
 // that rejects it. `await 0` in a plain function is rejected under both goals.
 const SCRIPT_ONLY = "var g = function () { return import.meta; };";
-// (#7763) A trailing `var` lowers now, so the kept body also reads `new.target`, which refuses as LEGAL's would.
-const MODULE_ONLY = "var g = function () { var await; return new.target; };";
+// (#7763) A trailing `var` lowers now, so the kept body also holds `debugger`, which refuses as LEGAL's would.
+const MODULE_ONLY = "var g = function () { var await; debugger; };";
 const BOTH = "var g = function () { await 0; };";
-const LEGAL = "var g = function () { return new.target; };";
+const LEGAL = "var g = function () { debugger; };";
 /** The runner's options with the goal flags replaced (`undefined` leaves one unstated). */
 const goalOptions = (scriptGoal: boolean | undefined, inferModule: boolean | undefined) => {
   const { scriptGoal: _s, inferModuleStrictArguments: _m, ...rest } = options() as Record<string, unknown>;

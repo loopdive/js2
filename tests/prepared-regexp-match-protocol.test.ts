@@ -58,7 +58,9 @@ it("uses the inherited RegExp matcher on an unbranded pattern before coercing th
   await agreesWithNode(
     `
       var trace = { value: "" }, parent = Object.create(RegExp.prototype), pattern = Object.create(parent);
+      // \`global\` too: an older RegExp.prototype[@@match] reads it instead of \`flags\` (node 22 does).
       Object.defineProperty(parent, "flags", { value: "" });
+      Object.defineProperty(parent, "global", { value: false });
       Object.defineProperty(parent, "exec", { value: function (subject) {
         trace.value += "e";
         return { result: this === pattern && subject === "z" };

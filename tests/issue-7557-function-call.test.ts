@@ -299,8 +299,7 @@ describe("#7557 — what ends at the run-time abort", () => {
       "a run-time radix outside 2 to 36",
       "var n = new Number(255); n.foo = Number.prototype.toString; try { n.foo(37); } catch (e) {}",
     ],
-    ["a sloppy callee given undefined as this", "var f = function () { return this; }; f.call(undefined);"],
-    ["a sloppy callee given a primitive as this", "var f = function () { return typeof this; }; f.call(5);"],
+    // (#7737) A sloppy callee's undefined or primitive receiver is the global object or ToObject's wrapper now.
     ["a read of Function.prototype.toString", "var t = Function.prototype.toString;"],
     [
       "an Array.prototype method's missing body, reached by call",

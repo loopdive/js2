@@ -50,8 +50,9 @@ it("preserves reads of the realm's Array constructor", async () => {
   await agreesWithNode("var out = typeof Array;", true, runnerOptions(), freshRealmOut);
 });
 
+// (#7919) A sloppy assignment to an undeclared name creates the global property, which a later read finds.
 it("keeps a sloppy assignment that could introduce the global out of the absent-name path", async () => {
-  expect(await refusal("missingHome = 1; var out = missingHome;")).toContain("missingHome");
+  await agreesWithNode("missingHome = 1; var out = String(missingHome);", true, runnerOptions(), freshRealmOut);
 });
 
 it("preserves the value and storage of a bound self-assignment", async () => {
