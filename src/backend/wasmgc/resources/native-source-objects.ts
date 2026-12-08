@@ -85,6 +85,8 @@ import {
   buildDescriptorDefineDefinition,
   buildDescriptorsDefineDefinition,
   buildOwnDescriptorDefinition,
+  buildSetIntegrityDefinition,
+  buildTestIntegrityDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
 import { buildAdvanceAsciiPrefixDefinition } from "../../../runtime/wasmgc/values/advance-ascii-prefix-body.js";
@@ -127,7 +129,11 @@ import {
   buildErrorToStringDefinition,
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
-import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from "./native-realm-arrays.js";
+import {
+  nativePartialOwnKeyReceivers,
+  nativeRealmOwnPropertyNamesDefinition,
+  type NativeRealmArrays,
+} from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import { buildNumberExactDecimalBody } from "../../../runtime/wasmgc/values/number-exact-decimal-body.js";
@@ -258,10 +264,10 @@ interface OwnReservation {
 function objectStaticOperands(
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
+  d = nativeBuiltinFunctionOperands(tx, dependencies.kernel),
 ): ObjectStaticOperands {
   const { values, layouts, errors, kernel } = dependencies;
   const k = kernel.functions;
-  const d = nativeBuiltinFunctionOperands(tx, kernel);
   const key = literalKey(tx, dependencies);
   return {
     objectTypeIdx: layouts.object.typeIndex,
@@ -282,6 +288,15 @@ function objectStaticOperands(
     undefinedValue: [{ op: "global.get", index: d.undefinedGlobal }, { op: "extern.convert_any" }],
     key,
     typeError: (message) => builtinTypeError(d, key(message)),
+  };
+}
+function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
+  const { kernel } = dependencies;
+  const d = nativeBuiltinFunctionOperands(tx, kernel);
+  return {
+    ...objectStaticOperands(dependencies, tx, d),
+    sameValue: d.sameValue,
+    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
   };
 }
 function sourceFunctionInit(
@@ -786,6 +801,25 @@ const ROWS = {
     literals: DESCRIPTOR_RECORD_LITERALS,
     body: (dependencies, tx, helpers) =>
       buildDescriptorsDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
+  },
+  "js.object.is-extensible": { binds: ({ kernel }) => kernel.functions.isExtensible },
+  "js.object.prevent-extensions": { binds: ({ kernel }) => kernel.functions.preventExtensions },
+  "js.object.set-integrity": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: (dependencies, tx) =>
+      buildSetIntegrityDefinition({
+        ...objectIntegrityOperands(dependencies, tx),
+        preventExtensions: dependencies.kernel.functions.preventExtensions.handle,
+        defineAttributes: dependencies.kernel.functions.defineAttributes.handle,
+      }),
+  },
+  "js.object.test-integrity": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: (dependencies, tx) =>
+      buildTestIntegrityDefinition({
+        ...objectIntegrityOperands(dependencies, tx),
+        isExtensible: dependencies.kernel.functions.isExtensible.handle,
+      }),
   },
   "js.object.own-descriptor": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },

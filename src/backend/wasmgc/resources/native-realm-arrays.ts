@@ -11,8 +11,8 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { Instr, TypeHandle } from "../../../wasm/model/instructions.js";
-import { NATIVE_ERROR_CONSTRUCTORS } from "../../../runtime/contracts/native-realm-catalog.js";
+import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import { NATIVE_ERROR_CONSTRUCTORS, OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -21,6 +21,7 @@ import {
   buildOwnPropertyNamesDefinition,
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
+import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeValueReservations } from "./native-values.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
@@ -162,6 +163,32 @@ export function fillNativeRealmArrays(
 }
 
 /**
+ * (#7739) The receivers among the held rows `ids` (`partialOwnNames` or `partialOwnKeys`), the realm root included,
+ * each with its row's named abort.
+ */
+export function nativePartialOwnKeyReceivers(
+  d: ReturnType<typeof nativeBuiltinFunctionOperands>,
+  kernel: NativeBuiltinFunctionReservations,
+  ids: readonly string[],
+): PartialOwnKeyReceiver[] {
+  const abort = (id: string): FuncHandle => {
+    const row = kernel.unmodelled?.rows.find((candidate) => candidate.id === id);
+    if (!row) throw new Error("native realm arrays: partial own-key receiver lacks its named abort " + id);
+    return row.abort.handle;
+  };
+  return [
+    { id: OBJECT_PROTOTYPE_ID, receiver: [{ op: "global.get", index: d.objectPrototype }] as Instr[] },
+    ...d.objects.map(({ id, global }) => ({ id, receiver: [{ op: "global.get", index: global }] as Instr[] })),
+    ...d.entries.map(({ id, singleton }) => ({
+      id,
+      receiver: [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }] as Instr[],
+    })),
+  ]
+    .filter(({ id }) => ids.includes(id))
+    .map(({ id, receiver }) => ({ receiver, abort: abort(id) }));
+}
+
+/**
  * The body of an own-key list `contract` (`OWN_KEY_LIST_STATICS`): every own string key, or (#7710) the enumerable
  * ones alone. Materialize names only for receivers with a complete own string-key table.
  */
@@ -175,27 +202,9 @@ export function nativeRealmOwnPropertyNamesDefinition(
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   // Omitted catalog keys are non-enumerable. Only a complete own-name query needs these refusals.
   const enumerableOnly = contract === "js.object.own-enumerable-names";
-  const partial = new Set(enumerableOnly ? [] : kernel.requests.partialOwnNames);
-  const partialReceivers = [
-    ...d.objects
-      .filter(({ id }) => partial.has(id))
-      .map(({ global, unmodelledAbort }) => ({
-        receiver: [{ op: "global.get", index: global }] as Instr[],
-        abort: unmodelledAbort,
-      })),
-    ...d.entries
-      .filter(({ id }) => partial.has(id))
-      .map(({ singleton, unmodelledAbort }) => ({
-        receiver: [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }] as Instr[],
-        abort: unmodelledAbort,
-      })),
-  ].map(({ receiver, abort }) => {
-    if (abort === undefined) throw new Error("native realm arrays: partial own names receiver lacks its named abort");
-    return { receiver, abort };
-  });
   return buildOwnPropertyNamesDefinition({
     ...d,
-    partialReceivers,
+    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, enumerableOnly ? [] : kernel.requests.partialOwnNames),
     ownKeys: kernel.functions.ownKeys.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
     enumerableOnly,
