@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
@@ -784,6 +785,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   DATE_PROTOTYPE_ID,
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   ...plainObjectIds(MATH),
+  DATE_NOW_ID,
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
   ...plainObjectIds(JSON_OBJECT),
@@ -973,7 +975,7 @@ function dateRows(): NativeRealmIntrinsic[] {
     ["toJSON", 1, ["ToObject", "ToPrimitive", "Invoke"]],
   ];
   const statics: readonly Method[] = [
-    ["now", 0, ["CurrentTime"]],
+    [DATE_NOW_METHOD, 0, ["CurrentTime"]],
     ["parse", 1, ["ToString", "ParseDateTime"]],
     [DATE_UTC_METHOD, DATE_UTC_DEFAULTS.length, ["ToNumber", "MakeDay", "MakeTime", "TimeClip"]],
   ];
@@ -996,7 +998,7 @@ function dateRows(): NativeRealmIntrinsic[] {
       ),
       aliases: [DATE_ID, "Date"],
       knownStringShape: true as const,
-      identityOnly: ["length", "name", "prototype", DATE_UTC_METHOD],
+      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, DATE_UTC_METHOD],
     },
     {
       ...familyPrototype("Date", {}, [
