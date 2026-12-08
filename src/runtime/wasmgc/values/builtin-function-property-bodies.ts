@@ -15,6 +15,7 @@ import {
 } from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly entryTypeIdx: number;
@@ -42,7 +43,11 @@ const nonnull = (index: number): Instr[] => [get(index), { op: "ref.as_non_null"
 function bag(d: BuiltinFunctionPropertyOperands): Instr[] {
   return [get(0), call(d.bag), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.objectTypeIdx }];
 }
-export function entryField(d: BuiltinFunctionPropertyOperands, local: number, fieldIdx: number): Instr[] {
+export function entryField(
+  d: Pick<BuiltinFunctionPropertyOperands, "entryTypeIdx">,
+  local: number,
+  fieldIdx: number,
+): Instr[] {
   return [...nonnull(local), { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx }];
 }
 /** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */
@@ -82,33 +87,45 @@ export const abortWhereFixed = (
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : [];
 /**
- * The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`), unless `known`
- * (run only on such an object) branches out of the block around it.
+ * The named abort of the held identity-only object that `object` leaves, if it is one. (#7923) Its identity, not its
+ * mark: an identity-only constructor's bag carries the mark too, but its extensibility and link are modelled, and the
+ * own keys its catalog row omits are non-enumerable (a complete own-name query refuses it by `partialOwnNames`).
  */
-const abortIfIdentityOnly = (
-  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "unmodelled">,
+const abortIfIdentityOnlyObject = (
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx">,
   object: readonly Instr[],
-  known: readonly Instr[] = [],
 ): Instr[] =>
-  abortWhereMarked(
-    d.objectTypeIdx,
-    object,
-    BUILTIN_IDENTITY_ONLY_FLAG,
-    known.length
-      ? [{ op: "block", blockType: empty, body: [...known, ...abortUnmodelledRow(d, object)] }]
-      : abortUnmodelledRow(d, object),
+  d.objects.flatMap(({ identityOnly, global, unmodelledAbort }): Instr[] =>
+    identityOnly
+      ? [
+          ...object,
+          { op: "global.get", index: global },
+          { op: "any.convert_extern" },
+          { op: "ref.cast", typeIdx: d.objectTypeIdx },
+          { op: "ref.eq" },
+          { op: "if", blockType: empty, then: [call(unmodelledAbort!), { op: "unreachable" }] },
+        ]
+      : [],
   );
 /**
  * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
  * properties: its own keys, its extensibility and its [[Prototype]] link. Emitted only where the realm holds an
- * identity-only object.
+ * identity-only object; the run-time abort unless `known` (run only on a marked object) branches out of the block
+ * around it.
  */
 export function abortIfUnmodelled(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "unmodelled">,
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx">,
   object: readonly Instr[],
   known: readonly Instr[] = [],
 ): Instr[] {
-  return holdsIdentityOnlyObject(d) ? abortIfIdentityOnly(d, object, known) : [];
+  if (!holdsIdentityOnlyObject(d)) return [];
+  const abort = abortIfIdentityOnlyObject(d, object);
+  return abortWhereMarked(
+    d.objectTypeIdx,
+    object,
+    BUILTIN_IDENTITY_ONLY_FLAG,
+    known.length ? [{ op: "block", blockType: empty, body: [...known, ...abort] }] : abort,
+  );
 }
 /** Read a resolved property bag directly. Marked objects use the realm catalog to authenticate misses. */
 export function findInStorage(
@@ -421,6 +438,38 @@ export function buildBuiltinFunctionOwnDescriptor(d: BuiltinFunctionPropertyOper
     ],
   };
 }
+/** Remove an already verified configurable own entry from its live table. */
+export function tombstoneOwnEntry(
+  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "entryTypeIdx">,
+  object: number,
+  entry: number,
+): Instr[] {
+  return [
+    ...nonnull(entry),
+    ...entryField(d, entry, PROP_ENTRY_FIELD.flags),
+    n(flags.tombstone),
+    { op: "i32.or" },
+    { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.flags },
+    ...[PROP_ENTRY_FIELD.value, PROP_ENTRY_FIELD.get, PROP_ENTRY_FIELD.set].flatMap((fieldIdx): Instr[] => [
+      ...nonnull(entry),
+      { op: "ref.null", typeIdx: flags.noneHeap },
+      { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx },
+    ]),
+    ...nonnull(object),
+    ...nonnull(object),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.count },
+    n(1),
+    { op: "i32.sub" },
+    { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.count },
+    ...nonnull(object),
+    ...nonnull(object),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.tombstones },
+    n(1),
+    { op: "i32.add" },
+    { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.tombstones },
+  ];
+}
+
 /** On a miss, use the same presence check as {@link buildBuiltinFunctionFindOwn}. */
 export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
   const unknownMiss = holdsIdentityOnly(d) ? abortUnknownOwnMiss(d, nonnull(2)) : [];
@@ -449,28 +498,7 @@ export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
       ...abortWhereFixed(d, bag(d)),
-      ...nonnull(3),
-      ...entryField(d, 3, 2),
-      n(flags.tombstone),
-      { op: "i32.or" },
-      { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: 2 },
-      ...[1, 4, 5].flatMap((fieldIdx): Instr[] => [
-        ...nonnull(3),
-        { op: "ref.null", typeIdx: flags.noneHeap },
-        { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx },
-      ]),
-      ...nonnull(2),
-      ...nonnull(2),
-      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 2 },
-      n(1),
-      { op: "i32.sub" },
-      { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: 2 },
-      ...nonnull(2),
-      ...nonnull(2),
-      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 3 },
-      n(1),
-      { op: "i32.add" },
-      { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: 3 },
+      ...tombstoneOwnEntry(d, 2, 3),
       n(1),
     ],
   };

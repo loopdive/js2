@@ -12,6 +12,7 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
+import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import { ts } from "../ts-api.js";
 import { enclosingVarScope, isScriptVarFunction } from "../shared/annexb-block-functions.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
@@ -133,9 +134,11 @@ function declaredBinding(name: ts.Identifier): NameBinding | undefined {
   return ANY;
 }
 
-/** A declared name can still affect value analysis without introducing a global binding. */
+/** A declared name can still affect value analysis without introducing a global binding. A declaration inside a
+ * function never does; a function declaration's own name is bound in its parent, so the walk starts there. */
 function mayIntroduceGlobal(name: ts.Identifier): boolean {
   const declaration = name.parent;
+  if (ts.findAncestor(declaration.parent, ts.isFunctionLike)) return false;
   if (ts.isFunctionDeclaration(declaration)) {
     const scope = enclosingVarScope(declaration);
     return scope === null || !ts.isSourceFile(scope) || isScriptVarFunction(scope, declaration);
@@ -227,7 +230,12 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   };
   const assigns = (target: ts.Expression, value: ts.Expression, introduces: boolean): void => {
     const name = skipOuterExpressions(target);
-    if (ts.isIdentifier(name)) bind(name.text, { kind: "assigned", value }, introduces ? stores : undefined);
+    if (ts.isIdentifier(name))
+      bind(
+        name.text,
+        { kind: "assigned", value },
+        introduces && !resolvesInFunctionVarEnvironment(name) ? stores : undefined,
+      );
     else targetsAny(target, introduces);
   };
   const visit = (node: ts.Node): void => {
@@ -323,6 +331,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         return (
           writtenKeys?.has("__proto__") === false &&
           !visible.has(name) &&
+          !resolvesToSourceBinding(identifier) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
           !isProvidedGlobalName(name) &&
           !REALM_GLOBAL_NAMES.has(name) &&

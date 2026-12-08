@@ -50,8 +50,9 @@ it("preserves reads of the realm's Array constructor", async () => {
   await agreesWithNode("var out = typeof Array;", true, runnerOptions(), freshRealmOut);
 });
 
-it("keeps a sloppy assignment that could introduce the global out of the absent-name path", async () => {
-  expect(await refusal("missingHome = 1; var out = missingHome;")).toContain("missingHome");
+// (#7919) A sloppy assignment that introduces the global now runs; it stays out of the absent-name path.
+it("runs a sloppy assignment that introduces the global", async () => {
+  await agreesWithNode("missingHome = 1; var out = String(missingHome);", true, runnerOptions(), freshRealmOut);
 });
 
 it("preserves the value and storage of a bound self-assignment", async () => {
@@ -62,6 +63,13 @@ it.each([
   ["", true],
   ["var missingOperand;", false],
   ["if (true) { function missingOperand() {} }", false],
+  ["function writer(missingOperand) { missingOperand=1; }", true],
+  ["function owner() { var missingOperand; function writer() { missingOperand=1; } }", true],
+  ["function owner() { { function missingOperand() {} } missingOperand=2; }", true],
+  ["function writer(x=(missingOperand=1)) { var missingOperand; }", false],
+  ["function writer() { class Local { static { var missingOperand; } } missingOperand=2; }", false],
+  ["function owner() { function nested() { var missingOperand; } missingOperand=2; }", false],
+  ["function writer() { globalThis.missingOperand=1; }", false],
   ["missingOperand = 1;", false],
   ["missingOperand = missingOperand;", true],
   ["missingOperand = (missingOperand);", true],

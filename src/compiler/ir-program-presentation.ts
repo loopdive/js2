@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
+import { createsFunctionObjects, exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
 import { exportsAsValue, isClassValueDeclaration, valueBindingName } from "../ir/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../ir/class-values.js";
+import { newTargetParameter } from "../ir/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
@@ -16,11 +17,13 @@ import {
   type EmittedPreparedIrProgram,
 } from "../ir/program.js";
 import {
+  emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
   emittedStartupAdapterIndex,
   emittedSupportFunctionReceipts,
 } from "../ir/program-consumer.js";
+import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/program-physical-plan.js";
@@ -41,6 +44,7 @@ import {
   verifyDataObservation,
   type DataObservation,
 } from "./prepared-finalization-observations.js";
+import { copyPropertyReadSlots, registerPropertyReadSlots } from "../backend/wasmgc/program/fused-property-read.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
 
 export interface IrProgramPresentationRequest {
@@ -381,7 +385,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         );
       if (ts.isFunctionDeclaration(node) && node.body) {
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
-        const presented = primitiveSignature(input.checker, node);
+        // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
+        const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
+        const presented = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
         const ordinary =
           !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) && !node.asteriskToken;
@@ -392,7 +398,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
           gap(
             "declaration",
             "non-numeric-boundary",
-            "complete synchronous numeric or Boolean function declarations are required",
+            leadsWithNewTarget
+              ? "an exported function that reads new.target has no slot for it in its export's signature (#7844)"
+              : "complete synchronous numeric or Boolean function declarations are required",
             { sourceFile: source.fileName },
           );
         else
@@ -913,6 +921,15 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   if (Object.keys(signatures).length) mod.exportSignatures = Object.freeze(signatures);
   if (mixed) for (const name of asyncNames) mod.asyncFunctions.add(name);
   emittedSupportFunctionReceipts(emission);
+  if (capture.backend.target === "standalone") {
+    const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
+    const normalize = normalizer && emittedProgramBindingIndex(emission, irUnitCallableBindingId(normalizer.id));
+    const slots = emittedNativeRealmSlots(emission)?.sourceObjects;
+    const get = slots?.find((row) => row.feature === "js.object.get");
+    const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
+    if (get && guard && normalize?.space === "function")
+      registerPropertyReadSlots(mod.types, { get: get.index, guard: guard.index, normalize: normalize.index });
+  }
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,
     program,
@@ -1274,7 +1291,9 @@ function copyModuleData(module: WasmModule): WasmModule {
     if (!Object.isExtensible(value)) Object.preventExtensions(result);
     return result;
   };
-  return copy(module) as WasmModule;
+  const output = copy(module) as WasmModule;
+  copyPropertyReadSlots(module.types, output.types);
+  return output;
 }
 function wideningSlots(mod: WasmModule): ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>> {
   const result = new Map<object, Map<PropertyKey, ValType>>();

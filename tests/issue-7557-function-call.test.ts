@@ -46,6 +46,20 @@ var out = String(f instanceof Function) + String(mk() instanceof Function) + Str
       `var f = function () {}; Function.prototype.x = 1; Object.prototype.y = 2;
 var out = String(f.x) + String(f.y) + String(f.hasOwnProperty("x"));`,
     ],
+    [
+      "source-function reads keep the receiver and distinguish a shadow from a live ancestor",
+      `var f = function () {}; var P = Function.prototype; var log = "";
+Object.defineProperty(P, "marker", { configurable: true, get: function () { log += this === f ? "p" : "?"; return 1; } });
+var first = f.marker;
+Object.defineProperty(f, "marker", { configurable: true, value: undefined });
+var own = f.marker;
+delete f.marker;
+var inherited = f.marker;
+Object.defineProperty(Object.prototype, "marker", { configurable: true, get: function () { log += this === f ? "o" : "?"; return 2; } });
+delete P.marker;
+var ancestor = f.marker;
+var out = String(first) + "|" + String(own) + "|" + String(inherited) + "|" + String(ancestor) + "|" + log;`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
@@ -285,8 +299,7 @@ describe("#7557 — what ends at the run-time abort", () => {
       "a run-time radix outside 2 to 36",
       "var n = new Number(255); n.foo = Number.prototype.toString; try { n.foo(37); } catch (e) {}",
     ],
-    ["a sloppy callee given undefined as this", "var f = function () { return this; }; f.call(undefined);"],
-    ["a sloppy callee given a primitive as this", "var f = function () { return typeof this; }; f.call(5);"],
+    // (#7737) A sloppy callee's undefined or primitive receiver is the global object or ToObject's wrapper now.
     ["a read of Function.prototype.toString", "var t = Function.prototype.toString;"],
     [
       "an Array.prototype method's missing body, reached by call",

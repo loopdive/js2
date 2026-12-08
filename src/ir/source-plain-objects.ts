@@ -65,22 +65,9 @@ import { isClassDefinition } from "../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
-/**
- * (#7715) A literal's pattern that may hold a named group `(?<name>…)`: every one does, and a lookbehind `(?<=` /
- * `(?<!` does not. An escaped `\(?<` or one inside a class also matches, which only withholds `exec`.
- */
-const MAY_NAME_GROUP = /\(\?<[^=!]/;
-/**
- * (#7715) The parts a match of the literal `text` may have that the realm does not build: a named group's `groups`
- * object, the `d` flag's `indices`.
- */
-const unbuiltMatchParts = (text: string): RegExpMatchPart[] => {
-  const { pattern, flags } = parseRegExpLiteralText(text);
-  return [
-    ...(MAY_NAME_GROUP.test(pattern) ? (["groups"] as const) : []),
-    ...(flags.includes("d") ? (["indices"] as const) : []),
-  ];
-};
+/** The realm's exec result still lacks the match indices requested by a literal's d flag. */
+const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
+  parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
 /**
  * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
@@ -124,6 +111,7 @@ export function programObjects(
   let deletes = false;
   let createsFromPrototype = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
+  let namesMatch = false;
   let namesMatchResult = false;
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
@@ -254,7 +242,8 @@ export function programObjects(
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
-      namesMatchResult ||= node.text === REGEXP_EXEC_METHOD || node.text === STRING_MATCH_METHOD;
+      namesMatch ||= node.text === STRING_MATCH_METHOD;
+      namesMatchResult ||= namesMatch || node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
         const owners = realmObjectsOfMethod(node.text);
         if (owners.length === 0) methodValues.add(node.text);
@@ -288,6 +277,8 @@ export function programObjects(
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
+  // A string `match` argument makes a RegExp, so a program that can call String.prototype.match holds that family.
+  if (namesMatch && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // (#7715) The realm's `exec`, and (#7920) String.prototype.match through it, answer an Array, so a program that can
   // call either holds the Array family.
   if (namesMatchResult && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");

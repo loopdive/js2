@@ -33,6 +33,7 @@
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/prepared-validation.ts",
+        "src/shared/contracts/provided-global-name.ts",
         "src/shared/contracts/descriptor-word.ts",
         "src/shared/contracts/function-constructor-kind.ts"
       ],
@@ -334,6 +335,12 @@
         "src/backend/wasmgc/resources/native-argument-vectors.ts",
         "src/backend/wasmgc/resources/native-closures.ts",
         "src/backend/wasmgc/resources/native-resource-declarations.ts",
+        "src/backend/wasmgc/program/canonical-gc-types.ts",
+        "src/backend/wasmgc/program/fused-property-read.ts",
+        "src/backend/wasmgc/program/internal-gc-carriers.ts",
+        "src/backend/wasmgc/program/invocation-context-plan.ts",
+        "src/backend/wasmgc/program/invocation-context.ts",
+        "src/backend/wasmgc/program/invocation-scope.ts",
         "src/backend/wasmgc/program/native-string-values.ts",
         "src/backend/wasmgc/program/native-number-format.ts",
         "src/backend/wasmgc/resources/native-number-ryu.ts",
@@ -521,6 +528,8 @@
         "src/runtime/wasmgc/values/builtin-function-property-bodies.ts",
         "src/runtime/wasmgc/values/builtin-function-prototype-bodies.ts",
         "src/runtime/wasmgc/values/hinted-data-get.ts",
+        "src/runtime/wasmgc/values/hashed-own-absence.ts",
+        "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
         "src/runtime/wasmgc/values/create-list-from-array-like-body.ts",
         "src/runtime/wasmgc/values/function-prototype-invoker-bodies.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
@@ -534,6 +543,7 @@
         "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
         "src/runtime/wasmgc/values/regexp-word-buckets.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/regexp-line-terminator-range.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/realm-regexp-replace.ts",
         "src/runtime/wasmgc/values/regexp-shared-instrs.ts",
@@ -1979,6 +1989,7 @@
         "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
         "src/runtime/wasmgc/values/regexp-word-buckets.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/regexp-line-terminator-range.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/realm-regexp-replace.ts",
         "src/runtime/wasmgc/values/regexp-shared-instrs.ts"
@@ -2425,6 +2436,41 @@
       "path": "src/runtime/wasmgc/values/stdout-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/program/canonical-gc-types.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/guarded-prototype-methods.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/fused-property-read.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/internal-gc-carriers.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/invocation-context-plan.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/invocation-context.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/invocation-scope.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     },
     {
       "path": "src/backend/wasmgc/program/native-string-values.ts",
@@ -2960,6 +3006,11 @@
       "path": "src/ir/program/input.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/shared/contracts/ascii-token-region.ts",
+      "state": "clean",
+      "layer": "foundation"
     },
     {
       "path": "src/runtime/contracts/async-provider-schema.ts",
@@ -7346,6 +7397,22 @@
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/shared/numeric-loop-index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7363",
+      "nextBoundary": "Prove stable numeric counter keys for script binding visibility and activation observation."
+    },
+    {
+      "path": "src/shared/literal-string-value.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7363",
+      "nextBoundary": "Recognize exact string-only syntax shared by eval parsing and dynamic-source liveness."
     },
     {
       "path": "src/shared/is-strict-function.ts",
@@ -12137,14 +12204,6 @@
       "layer": "wasm-emit"
     },
     {
-      "path": "src/emit/internal-gc-carriers.ts",
-      "state": "unmigrated",
-      "layer": "wasm-emit",
-      "destination": "wasm-emit",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Encode-time projection of private standalone carriers to native GC references (#7769); moves to src/wasm/emit with resolve-layout once WasmModule leaves the mixed ir/types model."
-    },
-    {
       "path": "src/emit/resolve-layout.ts",
       "state": "unmigrated",
       "layer": "wasm-emit",
@@ -12543,6 +12602,19 @@
       "destination": "ir-core",
       "owner": "7106-ir-test262-harness-units",
       "nextBoundary": "Builds the test for legacy's f64 `undefined` / hole marker bits from IR ops; it joins the value-representation contract once the marker is a named representation fact rather than raw bit patterns."
+    },
+    {
+      "path": "src/ir/array-tail-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Keep source shape analysis outside the symbolic read and the native array representation."
+    },
+    {
+      "path": "src/runtime/wasmgc/values/array-tail-read-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
     },
     {
       "path": "src/ir/array-element-lowering.ts",
@@ -13161,6 +13233,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/global-var-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7363",
+      "nextBoundary": "Move TypeScript eval declaration and conflict proofs to the frontend with prepared Script admission."
+    },
+    {
       "path": "src/ir/lexical-block-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13585,6 +13665,14 @@
       "nextBoundary": "Generic implementation no longer selects a concrete emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain; this cycle removal is not pure-IR or whole-compiler closure."
     },
     {
+      "path": "src/ir/lowering/resolved-call.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Call lowering uses the injected emitter and resolver. Move the physical realm arm behind a typed backend operation when the call lowering contract is migrated."
+    },
+    {
       "path": "src/ir/lowering/string-operations.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13927,6 +14015,14 @@
       "destination": "ir-core",
       "owner": "7354-prepared-path",
       "nextBoundary": "Pure-AST question whether a function reads its own `this`, shared by codegen's receiver plumbing and the Prepared path's `this` binding (#7354 C2); becomes a frontend fact when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/shared/new-target-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7844",
+      "nextBoundary": "Pure-AST `new.target` reads (whether a function reads its own `new.target`, whether it has [[Construct]]) shared by codegen's new.target value, the eval early errors and the Prepared path's new.target binding (#7844); becomes a frontend fact when the frontend inventory is split from ir-core."
     },
     {
       "path": "src/shared/named-evaluation.ts",
@@ -15344,6 +15440,14 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/stdlib/math/inverse-trig.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
       "path": "src/stdlib/math/pow.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15472,6 +15576,11 @@
     },
     {
       "path": "src/wasm/physical/type-layout.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
+      "path": "src/wasm/physical/type-tokens.ts",
       "state": "clean",
       "layer": "wasm-physical"
     },
@@ -16193,6 +16302,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/ordinary-object-descriptor-common.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/ordinary-data-groups.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -17474,6 +17588,38 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/ir/analysis/prototype-method-targets.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7791",
+      "nextBoundary": "Move the source-only method selector to the frontend once the configured TypeScript facade is available inside that boundary."
+    },
+    {
+      "path": "src/ir/analysis/regexp-line-terminator-range.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "acorn-performance",
+      "nextBoundary": "Keep the syntax-only range recognition with the source planner when migrating the TypeScript facade."
+    },
+    {
+      "path": "src/ir/regexp-range-test-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "acorn-performance",
+      "nextBoundary": "Keep symbolic IR lowering separate from the native string and RegExp proof while migrating the source planner."
+    },
+    {
+      "path": "src/ir/ascii-prefix-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7754",
+      "nextBoundary": "Keep the guarded prefix planner and symbolic IR emission separate from native cursor construction as the frontend proof boundary migrates."
+    },
+    {
       "path": "src/ir/analysis/ascii-prefix-loop.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17655,6 +17801,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/hinted-data-get.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/hashed-own-absence.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -18154,6 +18310,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-own-data-groups.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-function-operations.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18254,12 +18415,22 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-global-match.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-join.ts",
       "state": "clean",
       "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-array-concat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-species.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -18297,12 +18468,33 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/shared/contracts/date-now.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/date-utc.ts",
       "state": "clean",
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/regexp-unicode-ranges.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/regexp-line-terminator.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/regexp-unicode-ranges.ts",
       "path": "src/shared/contracts/math-extrema.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/provided-global-name.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -18392,12 +18584,12 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/dynamic-member-reads.ts",
+      "path": "src/ir/program/dynamic-property-read-base.ts",
       "state": "clean",
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/dynamic-property-read-base.ts",
+      "path": "src/ir/program/dynamic-member-reads.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -18873,12 +19065,27 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/regexp-line-terminator-range.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/realm-regexp-replace.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
     {
       "path": "src/runtime/wasmgc/values/realm-regexp-result.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-named-captures.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-named-substitution.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

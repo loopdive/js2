@@ -3,7 +3,7 @@
 // #7715 — on the Prepared path `RegExp.prototype.exec` is the realm's RegExpBuiltinExec: the brand check, ToString of
 // the subject, ToLength(lastIndex), the shared VM search and, on a match, an Array of the captures (`undefined` for a
 // group that did not participate) with `index`, `input` and `groups`. A miss is `null` and resets a global or sticky
-// `lastIndex`. Each compile takes about 20 s, so the sub-checks are batched. The named-group refusal is in
+// `lastIndex`. Each compile takes about 20 s, so the sub-checks are batched. Named capture support and the d-flag refusal are covered in
 // tests/issue-7364-prepared-named-refusals.test.ts.
 import { afterEach, expect, it, vi } from "vitest";
 import { abortBodies, agreesWithNode, runPrepared } from "./helpers/prepared-node-agreement.js";

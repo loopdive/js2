@@ -521,6 +521,9 @@ Deviations from the plan, and things found:
 - The IR runtime manifest (`src/ir/runtime/manifest.ts`) keeps its own dependency lists per `math.*` provider
   (`["math.exp"]`, `["math.reduce-trig"]`). They duplicate the registry's `callees` and do not know the word
   helpers. Nothing reads them for emission on the ordinary pipeline; slice 8 should derive them from the registry.
+  (#7895 correction: they are read. A dependency the body no longer calls makes the IR path refuse with "did not
+  materialize", and any dependency makes a Prepared leaf hit #7674's invariant. #7895 drops them for its four
+  members; #7674 records the path for the rest.)
 - `tests/issue-3520-compiler-support-abi.test.ts` imported the removed `SELF_HOSTED_MATH`, so it had to change, and
   one of its rows was already red on main (`expected 1543 to be 0`). Cause: since 612cea9864 (#6708, native-first
   by default) every module carries the native string runtime, whose helpers sit on the positional

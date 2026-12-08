@@ -21,6 +21,7 @@ import {
 import {
   GLOBAL_OBJECT_ID,
   NATIVE_REALM_CATALOG,
+  OBJECT_PROTOTYPE_ID,
   type NativeRealmIntrinsic,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 
@@ -99,6 +100,10 @@ export interface NativeBuiltinFunctionRequirement {
 export interface NativeBuiltinFunctionRequirements {
   /** The program requests all own string names, including non-enumerable keys. */
   readonly completeOwnNames?: true;
+  /** The program walks all own keys, Symbols included, of any object, the realm root too: Object integrity. */
+  readonly completeOwnKeys?: true;
+  /** The program can make an object non-extensible (`Object.preventExtensions`, `freeze`, `seal`). */
+  readonly nonExtensibleObjects?: true;
   readonly key: string;
   readonly intrinsics: readonly NativeBuiltinFunctionRequirement[];
   /** (#7354 G1) The held families' ordinary objects, each after the object it links to. */
@@ -119,6 +124,7 @@ export interface NativeBuiltinFunctionRequestIssuer {
 export interface NativeBuiltinFunctionRequests extends NativeBuiltinFunctionRequestIssuer {
   readonly requirements: NativeBuiltinFunctionRequirements;
   readonly partialOwnNames: readonly string[];
+  readonly partialOwnKeys: readonly string[];
 }
 export interface NativePublicBuiltinFunctionRequest {
   readonly intrinsic: NativeRealmIntrinsic & { readonly callable: NonNullable<NativeRealmIntrinsic["callable"]> };
@@ -188,10 +194,10 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   dataTree(input);
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
-  if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", "completeOwnNames"].includes(key)))
+  const flags = ["completeOwnNames", "completeOwnKeys", "nonExtensibleObjects"] as const;
+  if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", ...flags].includes(key)))
     fail("unknown requirement field");
-  if (input.completeOwnNames !== undefined && input.completeOwnNames !== true)
-    fail("invalid complete own names request");
+  for (const flag of flags) if (input[flag] !== undefined && input[flag] !== true) fail("invalid " + flag + " request");
   const ids = new Set<string>(),
     aliases = new Set<string>(),
     behaviors = new Set<string>();
@@ -342,7 +348,8 @@ export function declareNativeBuiltinFunctionRequests(
   );
   const pack = Object.freeze({
     requirements: snapshot,
-    partialOwnNames: Object.freeze(snapshot.completeOwnNames ? partialOwnNameRows(snapshot) : []),
+    partialOwnNames: Object.freeze(snapshot.completeOwnNames ? partialOwnKeyRows(snapshot, { allKeys: false }) : []),
+    partialOwnKeys: Object.freeze(snapshot.completeOwnKeys ? partialOwnKeyRows(snapshot, { allKeys: true }) : []),
     requests,
     referenceTypes: Object.freeze([dependencies.arguments.carrier]),
   });
@@ -496,9 +503,36 @@ export function nativePublicBuiltinFunctionRequestDependencies(
   return publicOwners.get(pack)!.identities;
 }
 
-/** A full own-name query must refuse a catalog row if the realm did not seed all of its string keys. */
-function partialOwnNameRows(requests: NativeBuiltinFunctionRequirements): string[] {
-  return [...requests.intrinsics, ...(requests.objects ?? [])].flatMap((held) => {
+type HeldOwnKeys = Pick<NativeBuiltinObject, "id" | "identityOnly" | "fixed"> & {
+  readonly properties?: readonly { readonly key: string | number }[];
+};
+/**
+ * The held catalog rows a complete own-key query must refuse because the realm did not seed all of their keys: the
+ * string keys for a full own-name query, or with `allKeys` (the Object integrity walk) every key, Symbols
+ * included, of every row and of the realm root (Object.prototype, its held keys the root's properties and the
+ * Object.prototype methods). That walk also reads or sets the attributes of every key, which an identity-only row's
+ * catalog does not list completely and a fixed row's must keep: it refuses those rows whole.
+ */
+function partialOwnKeyRows(
+  requests: NativeBuiltinFunctionRequirements,
+  { allKeys }: { readonly allKeys: boolean },
+): string[] {
+  const root: HeldOwnKeys = {
+    id: OBJECT_PROTOTYPE_ID,
+    properties: [
+      ...(requests.root ?? []),
+      ...requests.intrinsics
+        .filter(({ behavior }) => behavior === "object-prototype-method")
+        .map(({ initialName }) => ({ key: initialName })),
+    ],
+  };
+  const rows: readonly HeldOwnKeys[] = [
+    ...requests.intrinsics,
+    ...(requests.objects ?? []),
+    ...(allKeys ? [root] : []),
+  ];
+  return rows.flatMap((held) => {
+    if (allKeys && (held.identityOnly || held.fixed)) return [held.id];
     const row = NATIVE_REALM_CATALOG.intrinsics.find(
       ({ id, callable }) =>
         id === held.id || (NATIVE_REALM_CATALOG.bootstrap.includes(id) && callable?.implementation === held.id),
@@ -507,11 +541,11 @@ function partialOwnNameRows(requests: NativeBuiltinFunctionRequirements): string
     // (#7816) A partially materialized ordinary singleton already rejects enumeration in the bag's ownKeys.
     // Its stored entries only suffice for individual keys; comparing the complete catalog again adds no protection.
     if (!row.callable && row.identityOnly && row.initialStringKeys) return [];
-    const partial = row.properties.some(
-      ({ key }) =>
-        key.kind === "string" &&
-        !(row.callable && (key.value === "length" || key.value === "name")) &&
-        !held.properties?.some((property) => property.key === key.value),
+    const partial = row.properties.some(({ key }) =>
+      key.kind === "string"
+        ? !(row.callable && (key.value === "length" || key.value === "name")) &&
+          !held.properties?.some((property) => property.key === key.value)
+        : allKeys,
     );
     return partial ? [held.id] : [];
   });

@@ -324,3 +324,18 @@ and old direct Standalone emitted identical bytes.
 The older Sputnik `S11.4.1_A3.1` delete control also passes through verified
 IR. Three additional later-edition controls retain their upstream refusal
 signatures.
+
+## Script properties observed by coercion (2026-12-03)
+
+On the Script property foundation above, pristine `String` and `Number`
+calls and constructions with the known Script global as their first
+argument observe the Script's own `toString` and `valueOf`. The current
+property supplies the method and the conversion keeps its normal call
+order and receiver. A source declaration in a nearer scope still binds its
+own name.
+
+The original Test262 file `built-ins/String/S15.5.1.1_A1_T9.js` moves from
+a runtime miss in native own-property lookup to a verified Required
+Prepared Standalone WasmGC pass in both required variants. Five positive
+source probes and one wrong-value twin agree with V8. Ten JS-host and
+old direct Standalone binary pairs match.

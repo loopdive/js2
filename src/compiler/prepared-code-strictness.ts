@@ -15,6 +15,15 @@ export function preparedCodeStrictness(inferModuleStrictArguments: boolean | und
   return (node) => isStrictContext(node, inferModuleStrictArguments);
 }
 
+/** The entry's explicit source goal; undefined when the options leave it to the source. */
+export function preparedEntrySourceGoal({
+  scriptGoal,
+  inferModuleStrictArguments,
+}: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments">): "script" | "module" | undefined {
+  if (scriptGoal === true || inferModuleStrictArguments === false) return "script";
+  return inferModuleStrictArguments === true ? "module" : undefined;
+}
+
 /**
  * An explicit entry goal and code strictness are separate: a strict Script still has a global `this`. (#7829) The
  * carrier-export projection of the options on `lane` (`exportCarrierProjection`), which the presentation checks.
@@ -27,12 +36,7 @@ export function preparedSourceOptions(
   }: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments" | "wit">,
   lane: Parameters<typeof exportCarrierProjection>[0],
 ) {
-  const entrySourceGoal: "script" | "module" | undefined =
-    scriptGoal === true || inferModuleStrictArguments === false
-      ? "script"
-      : inferModuleStrictArguments === true
-        ? "module"
-        : undefined;
+  const entrySourceGoal = preparedEntrySourceGoal({ scriptGoal, inferModuleStrictArguments });
   const exportCarriers = exportCarrierProjection(lane, wit);
   return {
     entrySourceGoal,

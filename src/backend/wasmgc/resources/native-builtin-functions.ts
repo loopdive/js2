@@ -167,8 +167,9 @@ export interface NativeBuiltinFunctionReservations {
   /** (#7354 G1) The held families' ordinary objects, by catalog id. */
   readonly objects: readonly { readonly id: string; readonly global: GlobalReservation }[];
   /**
-   * (#7739) Where the realm holds an identity-only or fixed row: the named abort of each, by catalog id, and the
-   * dispatch to them (`buildUnmodelledDispatch`).
+   * (#7739) Where the realm holds an identity-only or fixed row, or a row a complete own-name or own-key query
+   * refuses (the realm root too): the named abort of each, by catalog id, and the dispatch to them
+   * (`buildUnmodelledDispatch`).
    */
   readonly unmodelled?: {
     readonly dispatch: FunctionReservation;
@@ -302,13 +303,14 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   same(declaration.signature, { params: [ext, ext, ext, f64], results: [ext] }, "wrong descriptor return-target ABI");
   return inventory;
 }
-/** Named refusals for incomplete rows reached by kernel operations or a complete own-name query. */
-const unmodelledIds = ({ requirements, partialOwnNames }: NativeBuiltinFunctionRequests): string[] => [
+/** Named refusals for incomplete rows reached by kernel operations or a complete own-name or own-key query. */
+const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: NativeBuiltinFunctionRequests): string[] => [
   ...new Set([
     ...[...requirements.intrinsics, ...(requirements.objects ?? [])]
       .filter((row) => row.identityOnly || row.fixed)
       .map((row) => row.id),
     ...partialOwnNames,
+    ...partialOwnKeys,
   ]),
 ];
 function resourceKeys(requests: NativeBuiltinFunctionRequests): readonly string[] {
@@ -554,6 +556,14 @@ function operands(
   };
   const lookup = dd.storageDependencies.lookupDependencies,
     values = dd.sameValueDependencies.values;
+  // Builtins declare their metadata types separately, but most are one type at run time: name each by the first
+  // entry's metadata type it equals, so `match` tests each run-time type once.
+  const metadataTypes = new Map<string, number>();
+  const metadataTypeOf = ({ metadata: { type } }: (typeof pack.entries)[number]): number => {
+    const key = tx.runtimeTypeKey(type);
+    if (!metadataTypes.has(key)) metadataTypes.set(key, type.typeIndex);
+    return metadataTypes.get(key)!;
+  };
   const literal = (text: string, external = true): Instr[] => [
     ...nativeStringLiteralInstrs(tx, input.strings, text),
     ...(external ? [{ op: "extern.convert_any" } as Instr] : []),
@@ -597,7 +607,7 @@ function operands(
       ...pack.requests.requirements.intrinsics[index]!,
       properties: pack.requests.requirements.intrinsics[index]!.properties ?? [],
       typeIdx: entry.type.typeIndex,
-      metadataTypeIdx: entry.metadata.type.typeIndex,
+      metadataTypeIdx: metadataTypeOf(entry),
       metadataId: entry.metadata.metadata.id,
       liftedTypeIdx: entry.metadata.signature.liftedFuncTypeIndex,
       singleton: tx.physicalIndex(entry.singleton),
@@ -645,6 +655,7 @@ function operands(
     getPrototypeOf: pack.functions.getPrototypeOf.handle,
     lookup: pack.functions.lookup.handle,
     isExtensible: pack.functions.isExtensible.handle,
+    ...(pack.requests.requirements.nonExtensibleObjects && { nonExtensibleObjects: true as const }),
     sameValue: dd.sameValue.sameValue.handle,
     ...(pack.unmodelled && { unmodelled: pack.unmodelled.dispatch.handle }),
     ...(wrappers && {

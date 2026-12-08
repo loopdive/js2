@@ -3,6 +3,9 @@
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
 import { isNativeNumberDecimalFormatMethod, NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
+import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
+import { planRegExpLineTerminatorRange } from "./analysis/regexp-line-terminator-range.js";
+import { lowerRegExpLineTerminatorRange } from "./regexp-range-test-lowering.js";
 import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
@@ -18,6 +21,7 @@ import {
   type FunctionConstructorKind,
 } from "../shared/contracts/function-constructor-kind.js";
 import { findConstructorImplementation } from "../shared/class-syntax.js";
+import { isFunctionConstructor } from "../shared/new-target-reads.js";
 import type { IrUnitId } from "./identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
@@ -154,15 +158,6 @@ export type FunctionObjectSource =
 function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {
   if (ts.isClassLike(fn)) return FUNCTION_CONSTRUCTOR_KIND.class;
   return isFunctionConstructor(fn) ? FUNCTION_CONSTRUCTOR_KIND.function : FUNCTION_CONSTRUCTOR_KIND.none;
-}
-
-/** A function declaration or expression with [[Construct]]: neither a generator nor async. */
-function isFunctionConstructor(fn: FunctionObjectSource): fn is ts.FunctionDeclaration | ts.FunctionExpression {
-  return (
-    (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) &&
-    fn.asteriskToken === undefined &&
-    !fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
-  );
 }
 
 /** The parameters OrdinaryFunctionCreate counts: (#7840) a class's are its constructor's. */
@@ -480,17 +475,19 @@ export function lowerDynamicMemberCall(
   );
   const value = lowerReceiver();
   const receiver = createsFunctionObjects(cx) ? functionObjectDynamicValue(value, access.expression, cx) : value;
-  const keySource = ts.isPropertyAccessExpression(access) ? undefined : access.argumentExpression;
-  const key = keySource
-    ? functionObjectDynamicValue(cx.lowerExpression(keySource), keySource, cx)
-    : cx.builder.emitBox(
-        cx.builder.emitStringConst((access as ts.PropertyAccessExpression).name.text),
-        irDynamic(JS_TAG_IDS.String),
+  const callee = ts.isPropertyAccessExpression(access)
+    ? namedMemberRead(cx.builder, receiver, access.name.text)
+    : cx.builder.emitDynMemberGet(
+        receiver,
+        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
       );
-  const callee = cx.builder.emitDynMemberGet(receiver, key);
-  return createsFunctionObjects(cx)
-    ? nativeClosureCall(callee, receiver, expr.arguments, cx)
-    : applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
+  if (!createsFunctionObjects(cx))
+    return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
+  const plan = planRegExpLineTerminatorRange(expr);
+  const ordinary = () => nativeClosureCall(callee, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
+  return plan
+    ? lowerRegExpLineTerminatorRange(cx.builder, plan, receiver, callee, cx.lowerExpression(plan.receiver), ordinary)
+    : ordinary();
 }
 
 /**
@@ -706,15 +703,49 @@ function nativeClosureCall(
   receiver: IrValueId,
   argumentSources: readonly ts.Expression[],
   cx: FunctionObjectLoweringHost,
+  prototypeMethod?: string,
 ): IrValueId {
   const { builder } = cx;
   const args = argumentSources.map((argument) =>
     builder.emitCoerceToExternref(functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx)),
   );
+  return nativeClosureWithValues(builder, callee, receiver, args, prototypeMethod);
+}
+
+function namedMemberRead(builder: IrFunctionBuilder, receiver: IrValueId, name: string): IrValueId {
+  const key = builder.emitBox(builder.emitStringConst(name), irDynamic(JS_TAG_IDS.String));
+  return builder.emitDynMemberGet(receiver, key);
+}
+
+/** The residual method is looked up after the caller has committed its guarded state. */
+export function callNativeMemberWithValues(
+  builder: IrFunctionBuilder,
+  receiver: IrValueId,
+  access: ts.PropertyAccessExpression,
+  args: readonly IrValueId[] | (() => readonly IrValueId[]),
+): IrValueId {
+  const callee = namedMemberRead(builder, receiver, access.name.text);
+  return nativeClosureWithValues(
+    builder,
+    callee,
+    receiver,
+    typeof args === "function" ? args() : args,
+    prototypeMethodCandidate(access),
+  );
+}
+
+function nativeClosureWithValues(
+  builder: IrFunctionBuilder,
+  callee: IrValueId,
+  receiver: IrValueId,
+  args: readonly IrValueId[],
+  prototypeMethod?: string,
+): IrValueId {
   const result = builder.emitCall(
     irClosureMethodReference(args.length),
     [builder.emitCoerceToExternref(receiver), builder.emitCoerceToExternref(callee), ...args],
     irDynamic(),
+    prototypeMethod,
   );
   // invariant (producer-promise): the dispatcher's contract has a result — #4502.
   if (result === null) throw new Error("native closure call returned void");

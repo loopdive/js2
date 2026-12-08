@@ -48,6 +48,7 @@ import { legalizeDynamicAllocations } from "./program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
+import { isNewTargetObserver } from "../shared/new-target-reads.js";
 import { realmObjectOf } from "./program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
 import {
@@ -92,6 +93,7 @@ import { materializesStableArguments, readsOwnArgumentsEntry } from "./analysis/
 import type { CodeStrictness } from "./from-ast.js";
 import {
   literalDynamicCodeCallees,
+  literalEvalSites,
   NO_LITERAL_DYNAMIC_CODE,
   type LiteralDynamicCodeSites,
 } from "./literal-dynamic-code.js";
@@ -348,6 +350,7 @@ export function exportCarrierProjection(
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** An implementation is needed only if a retained lowered function actually called it. */
   readonly propertyReadBase?: (functions: readonly IrFunction[]) => IrFunction | undefined;
@@ -564,7 +567,16 @@ export function programDynamicContracts(
     sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
   const propertyVars =
     nativeDynamicLane(policy) && startupSources.length === 1 && onlyEntryAndGlobalEval
-      ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
+      ? scriptVarProperties(
+          checker,
+          startupSources[0]!,
+          sourceFiles,
+          (node) => topLevelThis(node) === "script",
+          (callee) =>
+            ts.isIdentifier(callee) &&
+            (callee.text === "String" || callee.text === "Number") &&
+            globals.isPristineGlobal(callee),
+        )
       : undefined;
   const source = programObjects(
     sourceFiles,
@@ -583,7 +595,6 @@ export function programDynamicContracts(
     propertyReadBase && nativeDynamicLane(policy)
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
-
   const receiverFree = literalCode.isolatedEvalOwners;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
@@ -597,6 +608,9 @@ export function programDynamicContracts(
       : { functionCodeStrict };
   };
   const receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
+  const evalGlobalNames = new Set(
+    [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
+  );
   // A sloppy receiver binding can produce the realm global object or a primitive wrapper (OrdinaryCallBindThis).
   const objects = receivers.coercesReceiver
     ? {
@@ -615,7 +629,7 @@ export function programDynamicContracts(
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,
-    propertyVars?.resolves,
+    (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
@@ -632,6 +646,7 @@ export function programDynamicContracts(
     });
   return {
     ...provenance,
+    evalGlobalNames,
     scriptVarProperties: propertyVars,
     declarationValues,
     blockFunctions,
@@ -707,7 +722,11 @@ export function programDynamicContracts(
         allocations,
         // The selector's demand is read off the source units' lowering, before a derived helper is legalized
         // (`legalizeDerived`): only this legalization may call it.
-        { ...legalizationProgram(), ...(readBase ? { propertyReadBase: readBase } : {}) },
+        {
+          ...legalizationProgram(),
+          ownDataGroups: nativeDynamicLane(policy),
+          ...(readBase ? { propertyReadBase: readBase } : {}),
+        },
         owners,
         converts,
       ),
@@ -765,8 +784,8 @@ function programIsolatesSymbol(
  * (`ambientThisStrict`, defined only where functions are values). (#7363 A4) `ambientThisMayBeGlobal`: some
  * function that is not known strict reads its ambient `this` and lets it escape. That one is judged from the code's
  * own strictness, whether or not functions are values: a sloppy plain call gives the global object too (#7737).
- * (#7844) `observesNewTarget`: some callable takes
- * [[Construct]]'s record as its new.target: a class, whose [[Call]] throws without it (`dynamicConstruct`).
+ * (#7844) `observesNewTarget`: some callable takes [[Construct]]'s record as its new.target: a class, whose [[Call]]
+ * throws without it, or a function that reads it (`isNewTargetObserver`).
  * (#7737) `coercesReceiver`: some sloppy function binds its receiver, so `dyn.current_this` can produce the global
  * object or a primitive wrapper.
  */
@@ -784,14 +803,15 @@ function receiverBindings(
 } {
   const checksEval =
     (code.completionSources?.size ?? 0) > 0 ||
-    (code.evalCalls.size > 0 && mayWriteGlobalKey(checker, sourceFiles, "eval", literalDynamicCodeCallees(code)));
+    (literalEvalSites(code).length > 0 &&
+      mayWriteGlobalKey(checker, sourceFiles, "eval", literalDynamicCodeCallees(code)));
   let closuresBindReceivers = false;
   let closuresReadArgumentsEntry = false;
   let observesNewTarget = false;
   let ambientThisMayBeGlobal = false;
   let coercesReceiver = false;
   const visit = (node: ts.Node): void => {
-    observesNewTarget ||= isClassDefinition(node);
+    observesNewTarget ||= isClassDefinition(node) || isNewTargetObserver(node);
     if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {

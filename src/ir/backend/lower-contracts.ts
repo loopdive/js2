@@ -9,6 +9,7 @@ import type {
   IrDomCallbackAuthority,
   IrFuncRef,
   IrGlobalRef,
+  IrInstrCall,
   IrObjectShape,
   IrStringLengthProvider,
   IrType,
@@ -45,6 +46,8 @@ export interface IrLowerResolver {
   resolveFunc(ref: IrFuncRef): number;
   /** Exact post-call carrier adaptation for a provider with a legacy ABI. */
   callResultAdapter?(ref: IrFuncRef): "native-string-from-externref" | undefined;
+  /** A selected call whose physical provider can supply its constant realm value directly. */
+  constantRealmIntrinsic?(call: IrInstrCall): readonly Instr[] | undefined;
   resolveGlobal(ref: IrGlobalRef): number;
   /** (#7106 lever S2) The ValType of a module-defined global `resolveGlobal` names; absent for an import. */
   resolveGlobalType?(ref: IrGlobalRef): ValType | undefined;

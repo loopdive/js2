@@ -2,68 +2,25 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, indexKey, setLength } from "./dynamic-array-like.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { arrayLikeReceiver, defineIndex, indexKey, setLength } from "./dynamic-array-like.js";
+import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { closureCall, getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { closureCall, realmCall, typeError } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const METHOD = "concat";
 
-/** ArraySpeciesCreate must Get an array receiver's constructor before copying any elements. */
-function createResult(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  receiver: IrValueId,
-  isArray: IrValueId,
-  zero: IrValueId,
-  result: IrValueId,
-): IrInstr {
-  const ordinary = (r: IrValueId) => [realmCall("js.object.create-array", [zero], r)];
-  const fromConstructor = (r: IrValueId): IrInstr[] => {
-    const [ctor, valid] = [b.fresh(), b.fresh()];
-    const read = getNamed(b, receiver, "constructor", ctor);
-    // In the symbol-free Prepared realm only %Array% has an intrinsic @@species, returning itself.
-    // Other functions have fixed intrinsic prototype chains, and ordinary object creation cannot link a function
-    // as [[Prototype]] (dynamic-object-statics.ts and dynamic-function-operations.ts). Their species is undefined.
-    return [
-      ...read.instrs,
-      read.get,
-      ...b.anyKind(instr, ["undefined", "object", "function"], ctor, valid),
-      b.branch(
-        valid,
-        ordinary,
-        (s) => typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", s),
-        r,
-        CARRIER,
-      ),
-    ];
-  };
-  return b.branch(isArray, fromConstructor, ordinary, result, CARRIER);
-}
-
 /** §23.1.3.2: create the result first, snapshot each spread length, and copy present elements with Has/Get/Define. */
 export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, args, argumentVector } = call;
-  const arrayBrand = (value: IrValueId, answer: IrValueId) =>
-    b.kindChain(
-      instr,
-      value,
-      answer,
-      (kind, r) => arrayBrandOfKind(b, value, kind)(r),
-      b.kinds.kindsOf(value),
-      BOOLEAN,
-    );
   const build =
     (receiver: IrValueId) =>
     (out: IrValueId): IrInstr[] => {
       const [zero, limit, descriptor, receiverIsArray, lengthText, lengthKey, end] = Array.from({ length: 7 }, b.fresh);
       const position = b.slot("concat next index", { kind: "f64" });
-      const define = (index: IrValueId, value: IrValueId): IrInstr[] => {
-        const key = b.fresh();
-        return [...indexKey(b, index, key), realmCall("js.object.define-data", [out, key, value, descriptor])];
-      };
+      const define = (index: IrValueId, value: IrValueId) => defineIndex(b, out, index, value, descriptor);
       const append = (item: IrValueId, spread: IrValueId): IrInstr[] => {
         const [start, boxedLength, count, next, overflow] = Array.from({ length: 5 }, b.fresh);
         return [
@@ -105,7 +62,7 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
       };
       const appendArgument = (item: IrValueId): IrInstr[] => {
         const spread = b.fresh();
-        return [...arrayBrand(item, spread), ...append(item, spread)];
+        return [...isArrayValue(b, instr, item, spread), ...append(item, spread)];
       };
       const appendArguments = (): IrInstr[] => {
         if (argumentVector === undefined) return args.flatMap(appendArgument);
@@ -124,8 +81,8 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
         numberConst(FULL_DATA_DESCRIPTOR, descriptor),
         b.text("length", lengthText),
         carried(lengthText, lengthKey),
-        ...arrayBrand(receiver, receiverIsArray),
-        createResult(b, instr, receiver, receiverIsArray, zero, out),
+        ...isArrayValue(b, instr, receiver, receiverIsArray),
+        arraySpeciesCreate(b, instr, receiver, receiverIsArray, zero, out),
         writeSlot(position, zero),
         ...append(receiver, receiverIsArray),
         ...appendArguments(),

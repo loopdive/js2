@@ -5,7 +5,7 @@
  */
 import { toUint16Body } from "../../runtime/wasmgc/values/string-char-code-bodies.js";
 import { hoistParameterEvalVars } from "./eval-param-scope-hoist.js"; // (#6774 S7)
-import { referencesOwnNewTarget } from "./new-target-value.js"; // (#6774 S4)
+import { referencesOwnNewTarget } from "../../shared/new-target-reads.js"; // (#6774 S4)
 import { tryCompileStandaloneEvalSpread } from "./eval-spread-args.js"; // (#6774 S18)
 import { emitThrowReferenceError } from "../js-errors.js"; // (#6774 S8)
 import { tryCompileWithRoutedCall } from "./with-call-binding.js"; // (#6774 S15)
