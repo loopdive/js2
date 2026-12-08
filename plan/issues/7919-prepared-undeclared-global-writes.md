@@ -56,9 +56,10 @@ Structure (no new module; each piece extends the mechanism #7949 built for obser
   helper after its right-hand side. `typeof` reads without the test.
 - Startup plan (`IrModuleInitPlan.createdProperties`), its two validators, the realm description
   (`createdProperties`) and the kernel's object row carry the names to the realm.
-- Runtime: the global object stays identity-only. Its created keys join `provenOwnMisses` (generalised from a
-  constructor singleton to any storage reference), and the lookup's parent link continues past the global object
-  for exactly those keys. Every other key still traps as before.
+- Runtime: the global object stays identity-only. One helper, `createdKeyMiss`
+  (`builtin-function-property-bodies.ts`), proves a created key missing: `findOwn` answers a miss instead of the
+  unmodelled abort, and the lookup's parent link continues past the global object, for exactly those keys. Every
+  other key still traps as before, and a realm without created keys emits nothing new.
 - `src/ir/source-plain-objects.ts`: a bare read of a Script property reaches the global object, so the program
   admits the object kind (`'in'` on it no longer folds to a TypeError).
 
@@ -67,8 +68,8 @@ Acceptance:
 - `tests/issue-7372-undeclared-globals.test.ts`: each program agrees with node in a fresh realm, and fails with its
   last check inverted; a script with `with` keeps its refusal.
 - No ES5 pass → not-pass on the Prepared path against a base run of the same main.
-- Quality: no duplicated presence test (one helper for reads, updates and strict writes); the miss proof reuses
-  `provenOwnMisses` instead of a parallel list.
+- Quality: no duplicated presence test (one helper for reads, updates and strict writes); one runtime helper serves
+  both places a created key's miss is proven.
 
 ## Result
 

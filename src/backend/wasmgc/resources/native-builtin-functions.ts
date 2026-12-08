@@ -616,38 +616,21 @@ function operands(
       ];
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,
-    provenOwnMisses: [
-      ...pack.requests.requirements.intrinsics.flatMap((row, index) => {
-        if (!row.identityOnly) return [];
-        const keys = pack.requests.requirements.intrinsics.filter(
-          (member) =>
-            member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName),
-        );
-        return keys.length
-          ? [
-              {
-                reference: [
-                  { op: "global.get", index: tx.physicalIndex(pack.entries[index]!.singleton) },
-                  { op: "extern.convert_any" },
-                ] satisfies Instr[],
-                keys: keys.map(({ initialName }) => literal(initialName)),
-              },
-            ]
-          : [];
-      }),
-      ...(pack.requests.requirements.objects ?? []).flatMap((row, index) =>
-        row.createdProperties
-          ? [
-              {
-                reference: [
-                  { op: "global.get", index: tx.physicalIndex(pack.objects[index]!.global) },
-                ] satisfies Instr[],
-                keys: row.createdProperties.map((name) => literal(name)),
-              },
-            ]
-          : [],
-      ),
-    ],
+    provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
+      if (!row.identityOnly) return [];
+      const keys = pack.requests.requirements.intrinsics.filter(
+        (member) =>
+          member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName),
+      );
+      return keys.length
+        ? [
+            {
+              singleton: tx.physicalIndex(pack.entries[index]!.singleton),
+              keys: keys.map(({ initialName }) => literal(initialName)),
+            },
+          ]
+        : [];
+    }),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
     hashedStringType: lookup.strings.layout.hashedStrTypeIdx,

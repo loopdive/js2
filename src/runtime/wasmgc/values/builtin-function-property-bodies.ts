@@ -25,14 +25,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   /** The prototype and initial string shape of these ordinary, partially materialized realm objects are known. */
   readonly partialObjectShapes: readonly { readonly singleton: number; readonly hiddenKeys: readonly Instr[][] }[];
   readonly propertyStringType: number;
-  /**
-   * Proven (storage, own-missing key) pairs: a constructor singleton's (its `reference` loads it as an externref) and
-   * (#7372 slice 3) the global object's keys only a sloppy write creates.
-   */
-  readonly provenOwnMisses: readonly {
-    readonly reference: readonly Instr[];
-    readonly keys: readonly (readonly Instr[])[];
-  }[];
+  readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
   readonly keyBefore: FuncHandle;
@@ -170,13 +163,46 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
         ]);
   return { locals: [], body: [...dispatch, { op: "unreachable" }] };
 }
-/** Skip the trap only for a proven (storage, own-missing key) pair. */
+/**
+ * (#7372 slice 3) Branch out of the `depth`-th enclosing block where the object in local `storage` is the global
+ * object and the key in local `key` is one only a write of an undeclared name creates: no realm property of that name
+ * exists on the object or its chain.
+ */
+export function createdKeyMiss(
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text">,
+  storage: number,
+  key: number,
+  depth: number,
+): Instr[] {
+  return d.objects.flatMap(({ global: object, createdProperties }): Instr[] =>
+    createdProperties
+      ? [
+          get(storage),
+          { op: "global.get", index: object },
+          call(d.sameValue),
+          {
+            op: "if",
+            blockType: empty,
+            then: createdProperties.flatMap((name): Instr[] => [
+              get(key),
+              ...d.text(name),
+              call(d.sameValue),
+              { op: "br_if", depth: depth + 1 },
+            ]),
+          },
+        ]
+      : [],
+  );
+}
+/** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a created key. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
-  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length)
+  const created = createdKeyMiss(d, 0, 1, 0);
+  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length && !created.length)
     return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
-  const proven = d.provenOwnMisses.flatMap(({ reference, keys }): Instr[] => [
+  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
     get(0),
-    ...structuredClone(reference),
+    { op: "global.get", index: singleton },
+    { op: "extern.convert_any" },
     call(d.sameValue),
     {
       op: "if",
@@ -208,7 +234,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     },
   ]);
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
-    { op: "block", blockType: empty, body: [...proven, ...shapeMiss, ...abortUnmodelledRow(d, storage)] },
+    { op: "block", blockType: empty, body: [...proven, ...created, ...shapeMiss, ...abortUnmodelledRow(d, storage)] },
   ]);
 }
 

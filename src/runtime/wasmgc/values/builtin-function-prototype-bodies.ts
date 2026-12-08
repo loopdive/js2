@@ -10,6 +10,7 @@ import {
 import {
   abortIfUnmodelled,
   buildBuiltinFunctionEntryGet,
+  createdKeyMiss,
   findInStorage,
   entryField,
   holdsIdentityOnlyObject,
@@ -39,8 +40,8 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
 ];
 /**
  * The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown, unless its
- * initial shape is known or (#7372 slice 3) the lookup's `key` is one of its proven own misses: no realm property of
- * that name exists anywhere on its chain, so the walk continues to the seeded parent.
+ * initial shape is known or (#7372 slice 3) the lookup's `key` is one only a write creates on the global object
+ * (`createdKeyMiss`), so the walk continues to the seeded parent.
  */
 const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: number): Instr[] => {
   const known: Instr[] = [
@@ -50,23 +51,7 @@ const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: n
       call(d.sameValue),
       { op: "br_if", depth: 0 },
     ]),
-    ...(key === undefined
-      ? []
-      : d.provenOwnMisses.flatMap(({ reference, keys }): Instr[] => [
-          get(cursor),
-          ...structuredClone(reference),
-          call(d.sameValue),
-          {
-            op: "if",
-            blockType: empty,
-            then: keys.flatMap((name): Instr[] => [
-              get(key),
-              ...structuredClone(name),
-              call(d.sameValue),
-              { op: "br_if", depth: 1 },
-            ]),
-          },
-        ])),
+    ...(key === undefined ? [] : createdKeyMiss(d, cursor, key, 0)),
   ];
   return [
     ...(known.length
