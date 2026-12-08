@@ -6,6 +6,7 @@
  * answering a matcher of the literal table's carrier, or `null` outside the compiler) and the construction's checks
  * (`construction.ts`): the flag parse, and, where the realm's `exec` builds no `groups`, the named-group scan; the fill
  * builds each body once. No General_Category table is linked (`propertySpans: null`), so `\p{…}` answers `null`.
+ * (#7739) A new matcher's source is EscapeRegExpPattern's text (`escape.ts`), as a literal's is, so `source` reads it.
  */
 import {
   buildRegExpPatternCompilerDriverBody,
@@ -15,6 +16,7 @@ import {
   buildRegExpFlagParseBody,
   buildRegExpMayNameGroupBody,
 } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/construction.js";
+import { buildRegExpEscapeSourceBody } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/escape.js";
 import {
   buildRxStateType,
   type RxEnv,
@@ -36,7 +38,10 @@ export function reserveNativeRegExpPatternCompiler(
     readonly words: TypeReservation;
     readonly carrier: TypeReservation;
     readonly flatten: NativeStringFlattenReservations;
-    /** The realm's `exec` builds no `groups` or `indices`: a pattern that may name a group is refused. */
+    /**
+     * The realm's `exec` builds no `groups` or `indices`, and (#7700) `replace` leaves `$<` literal: a pattern that may
+     * name a group, or a `d` flag, is refused.
+     */
     readonly refusesUnbuiltMatchParts: boolean;
   },
 ) {
@@ -73,6 +78,11 @@ export function reserveNativeRegExpPatternCompiler(
   });
   const flagBits = check("flag-bits", "__regexp_flag_bits");
   const mayNameGroup = refusesUnbuiltMatchParts ? check("may-name-group", "__regexp_may_name_group") : undefined;
+  const matcher = { kind: "ref", typeIdx: carrier.typeIndex } as const;
+  const escapeSource = tx.reserveFunction(key + ":escape-source", "__regexp_escape_source", {
+    params: [matcher],
+    results: [matcher],
+  });
 
   function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: () => Instr[] }): void {
     tag = dependencies.exceptionTag;
@@ -80,14 +90,23 @@ export function reserveNativeRegExpPatternCompiler(
     tx.fillFunction(
       driver,
       buildRegExpPatternCompilerDriverBody(E, {
+        indexedWordAlternatives: true,
         flatStringTypeIdx: layout.nativeStrTypeIdx,
         regexpTypeIdx: carrier.typeIndex,
         flattenFuncIdx: flatten.flatten.handle,
         throwSyntax: dependencies.throwSyntax(),
-        afterCreate: [],
+        afterCreate: [{ op: "call", funcIdx: escapeSource.handle }],
       }),
     );
     const types = { flatStringTypeIdx: layout.nativeStrTypeIdx, stringDataTypeIdx: layout.nativeStrDataTypeIdx };
+    tx.fillFunction(
+      escapeSource,
+      buildRegExpEscapeSourceBody({
+        ...types,
+        regexpTypeIdx: carrier.typeIndex,
+        flattenFuncIdx: flatten.flatten.handle,
+      }),
+    );
     tx.fillFunction(flagBits, buildRegExpFlagParseBody(types));
     if (mayNameGroup) tx.fillFunction(mayNameGroup, buildRegExpMayNameGroupBody(types));
   }
@@ -96,6 +115,7 @@ export function reserveNativeRegExpPatternCompiler(
     driver,
     flagBits,
     ...(mayNameGroup ? [mayNameGroup] : []),
+    escapeSource,
   ];
   return Object.freeze({
     carrier,

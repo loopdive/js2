@@ -436,6 +436,23 @@ describe("one issued closure owner across genuine Promise reservations", () => {
       expect(probe(tx)).toEqual(probe(twin.tx));
     },
   );
+  it("still checks live requests when the issued immutable plan was authenticated at reservation", () => {
+    const { tx, input, pack } = prefix(requests(), 3);
+    expect(requireNativeClosureReservations(tx, pack)).toBe(pack);
+    Object.assign(input.requests[1]!, { name: "changed" });
+    expect(() => requireNativeClosureReservations(tx, pack)).toThrow("stale closure request sequence");
+  });
+
+  it("detects a nested change in a shallowly frozen caller plan", () => {
+    const input = requests();
+    const plan = Object.freeze(structuredClone(declaration(input)));
+    const tx = new PhysicalModuleReservations(createEmptyModule());
+    const pack = reserveNativeClosureResourcesPrefix(tx, input, plan, 2);
+    expect(requireNativeClosureReservationPrefix(tx, pack, "settle-meta")).toBe(pack);
+    Object.assign(plan.declarations[0]!, { key: "changed" });
+    expect(() => resumeNativeClosureResources(tx, pack, 3)).toThrow("stale closure declaration plan");
+  });
+
   it("preflights an invalid late signature before publishing or reserving a valid prefix", () => {
     const control = prefix();
     expect(requireNativeClosureReservationPrefix(control.tx, control.pack, "settle-meta")).toBe(control.pack);

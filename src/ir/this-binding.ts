@@ -43,23 +43,30 @@ export function isAmbientThis(node: ts.Expression): boolean {
 
 export type TopLevelThisPlan = (node: ts.Node) => "script" | "module" | "undetermined" | undefined;
 
+export type SourceGoalPlan = (source: ts.SourceFile) => "script" | "module" | "undetermined";
+
 /** Use the entry's explicit goal, or the source's own module evidence. */
-export function planTopLevelThis(
+export function planSourceGoal(
   entry?: ts.SourceFile,
   entryGoal?: "script" | "module",
   startupSources: readonly ts.SourceFile[] = [],
-): TopLevelThisPlan {
+): SourceGoalPlan {
   const ambiguous = startupSources.length > 1 ? new Set(startupSources) : undefined;
+  return (source) => {
+    if (source === entry && entryGoal !== undefined) return entryGoal;
+    if (isModuleSourceFile(source)) return "module";
+    // A markerless graph member could be a side-effect-only module or a separate script.
+    return source !== entry && ambiguous?.has(source) ? "undetermined" : "script";
+  };
+}
+
+/** The goal of the source whose top-level `this` `node` is; undefined for any other node. */
+export function planTopLevelThis(sourceGoal: SourceGoalPlan = planSourceGoal()): TopLevelThisPlan {
   return (node) => {
     if (node.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
     for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-      if (ts.isSourceFile(parent)) {
-        if (parent === entry && entryGoal !== undefined) return entryGoal;
-        if (isModuleSourceFile(parent)) return "module";
-        // A markerless graph member could be a side-effect-only module or a separate script.
-        return parent !== entry && ambiguous?.has(parent) ? "undetermined" : "script";
-      }
-      if (ts.isFunctionLike(parent) || ts.isClassLike(parent)) return undefined;
+      if (ts.isSourceFile(parent)) return sourceGoal(parent);
+      if ((ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) || ts.isClassLike(parent)) return undefined;
     }
     return undefined;
   };

@@ -29,17 +29,18 @@ import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapC
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
-import { makeModuleInitSynthetic } from "./module-init.js";
+import { makeModuleInitSynthetic, preparedModuleInitPopulation } from "./module-init.js";
 import { bigIntOperandOption, bindingDeclarationCandidates, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "./runtime/contracts/prepared.js";
-import type { IrType } from "./core/types.js";
+import { irDynamic, type IrType } from "./core/types.js";
 import { demoteToLegacy } from "./outcomes.js";
 import { irUnitFuncRef } from "./core/callable-bindings.js";
 import type { AbortBodies } from "./abort-bodies.js";
 import { PreparedIrProgramInvariantError } from "./program/errors.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
-import { functionDeclarationUnit, type FunctionValueGlobal } from "./function-declaration-values.js";
+import { sourceCallableUnit, type FunctionValueGlobal } from "./function-declaration-values.js";
+import { isClassMemberDeclaration } from "./class-values.js";
 import { literalFunctionDeclaration, type LiteralDynamicCodeReceipt } from "./literal-dynamic-code.js";
 import type { SourceClosureInvocationPlan } from "./source-closure-invocation.js";
 import { prepareOrdinaryObjectAccessResolver } from "../frontend/builtins/prepare-ordinary-object-access.js";
@@ -91,7 +92,7 @@ export interface SourceUnitLowering {
   /** (#7354 U) The `unlowerableBodies` policy, when switched on. */
   readonly abortBodies: AbortBodies | undefined;
   /** (#7363, #7487) Each literal eval site's called source and each `Function` site's source. */
-  readonly literalCode: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites">;
+  readonly literalCode: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites" | "completionSources">;
 }
 
 type LoweredSourceUnit = {
@@ -130,7 +131,9 @@ function lowerUnitOnce(
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
     // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
-    const declarations = imported ? [symbol?.valueDeclaration] : bindingDeclarationCandidates(node, input.checker);
+    const declarations = imported
+      ? [symbol?.valueDeclaration]
+      : bindingDeclarationCandidates(node, input.checker, "with-for-in-heads");
     const global =
       lowering.blockFunctionHomes?.resolve(node, symbol) ??
       (shorthand && symbol?.valueDeclaration ? lowering.globalByDeclaration.get(symbol.valueDeclaration) : undefined) ??
@@ -148,6 +151,8 @@ function lowerUnitOnce(
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
     sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
     resolveModuleBinding: resolveBinding,
+    ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+    readsScriptVarProperty: dynamicContracts.scriptVarProperties?.resolves,
     scriptVarModel: () => "with-for-in-heads",
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
@@ -156,12 +161,22 @@ function lowerUnitOnce(
       const called = lowering.literalCode.evalCalls.get(call);
       if (!called) return undefined;
       const unitId = identity.moduleInitUnitIdBySourceFile.get(called);
-      return unitId ? irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName }) : null;
+      const completion = lowering.literalCode.completionSources.has(called);
+      if (completion && !unitId)
+        throw new PreparedIrProgramInvariantError(
+          "invalid-prepared-data",
+          "nonempty eval completion has no called unit",
+        );
+      return {
+        init: unitId ? irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName }) : null,
+        completion,
+      };
     },
     literalFunctionUnit: (site) => {
       const source = lowering.literalCode.functionSites.get(site);
-      return source && functionDeclarationUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
+      return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
     },
+    sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
     preparedAsyncAwaitSite: (awaitExpression) => {
       const host = input.policy.backend === "wasmgc" && input.policy.target === "host";
@@ -180,12 +195,14 @@ function lowerUnitOnce(
     ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),
   };
   const moduleInit = unit.kind === "module-init";
-  const declaration = moduleInit
-    ? makeModuleInitSynthetic(identity.moduleInitPopulationBySourceFile.get(source) ?? [])
+  // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
+  const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
+  const declaration = population
+    ? makeModuleInitSynthetic(preparedModuleInitPopulation(source, population))
     : identity.declarationByUnitId.get(unit.id)!;
-  if (!ts.isFunctionDeclaration(declaration))
+  if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
-  const sourceRoots = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : declaration;
+  const sourceRoots = population ?? declaration;
   Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
   const signature = lowering.signatures.get(unit.id);
   const lowered = lowerFunctionAstToIr(declaration, {
@@ -212,7 +229,8 @@ function lowerUnitOnce(
     ...(moduleInit
       ? {
           moduleInitUnit: true,
-          returnTypeOverride: null,
+          evalCompletion: lowering.literalCode.completionSources.has(source),
+          returnTypeOverride: lowering.literalCode.completionSources.has(source) ? irDynamic() : null,
           moduleBindings: new Map(
             lowering.globals
               .filter((global) => global.identity.sourceId === unit.sourceId)
@@ -244,10 +262,7 @@ function lowerUnitOnce(
         (plan) => plan?.(call) === true,
       ) ||
       resolver.preparedParseCall?.(call) !== undefined ||
-      (ts.isIdentifier(call.expression) &&
-        (resolver.isAmbientStringBinding?.(call.expression) === true ||
-          // (#7697) A call of an absent name throws a ReferenceError, whatever the lib types its parameters (`BigInt(v)`).
-          resolver.unresolvedNameIsAbsent?.(call.expression) === true)),
+      (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true),
   );
   return { lowered, functions };
 }
@@ -255,7 +270,7 @@ function lowerUnitOnce(
 const refusalOwners = ({ identity }: SourceUnitLowering, abortBodies: AbortBodies | undefined): RefusalOwners => ({
   declarationOf: (id) => identity.declarationByUnitId.get(id),
   aborted: (fn) => abortBodies?.has(fn) === true,
-  abortSite: (fn, reason) => abortBodies?.site(fn, reason),
+  abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared),
 });
 
 /** Preserve exact original lifted provenance before admitting derived records. */
@@ -320,7 +335,7 @@ const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new S
 /** Combine source-owned call/read plans; no physical provider is selected here. */
 function prepareSourceBuiltinResolvers(
   input: SourceUnitLowering["input"],
-  roots: ts.FunctionDeclaration | readonly ts.Statement[],
+  roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   provenance: Pick<ProgramDynamicContracts, "carries" | "localNeedsDynamicCarrier">,
 ) {
   return {

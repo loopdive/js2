@@ -16,13 +16,33 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import {
+  FRESH_RECORD_OPERANDS,
+  SHARED_RECORD_INITIALIZER,
+  DISTINCT_RECORD_INITIALIZER,
+  type FreshRecordInitializer,
+} from "../../../shared/contracts/ordinary-record-layout.js";
+import { buildFreshOrdinaryRecordDefinition } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
+import {
+  buildI64ToStringRadixDefinition,
+  buildWideBigIntToStringRadixDefinition,
+} from "../../../runtime/wasmgc/values/bigint-to-string-bodies.js";
+import {
+  buildBigIntFromNumberDefinition,
+  buildBigIntFromStringDefinition,
+  buildBigIntToStringDefinition,
+} from "../../../runtime/wasmgc/values/bigint-realm-bodies.js";
+import type { NativeBigIntReservations } from "./native-bigint.js";
+import type { BigIntCarrierTypes } from "../../../runtime/wasmgc/values/bigint-carrier-body.js";
 import { buildDateDaysFromCivil, buildDateUTC } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { buildComputedPropertyKnown } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
@@ -42,6 +62,7 @@ import {
   buildSourceObjectHasDefinition,
   buildSourceObjectIntrinsicDefinition,
   buildSourceObjectHasOwnDefinition,
+  buildSourceKeyPathUnresolved,
   sourceObjectCreate,
   type SourceObjectCreateOperands,
   type SourceObjectDefinition,
@@ -51,8 +72,8 @@ import {
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
-import { buildToBooleanBody, buildToBooleanLocals } from "../../../runtime/wasmgc/values/primitive-layouts.js";
 import {
   buildToPropertyDescriptorDefinition,
   DESCRIPTOR_RECORD_LITERALS,
@@ -63,7 +84,9 @@ import {
   buildOwnDescriptorDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
+import { buildAdvanceAsciiPrefixDefinition } from "../../../runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
+import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
@@ -77,13 +100,15 @@ import {
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   nativeBuiltinFunctionOperands,
-  nativeBuiltinFunctionSingletonBinding,
+  nativeBuiltinFunctionSingletonBindings,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import {
   DATE_PROTOTYPE_ID,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
+  MATH_ID,
+  MATH_OWN_PROPERTIES_SELECTOR,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_ID,
@@ -102,6 +127,7 @@ import {
 import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
+import { buildNumberExactDecimalBody } from "../../../runtime/wasmgc/values/number-exact-decimal-body.js";
 import type { NativeErrorReservations } from "./native-errors.js";
 import {
   nativeDescriptorStringWrapperType,
@@ -111,13 +137,18 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
+import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import type { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
+import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
+  readonly symbolBox?: FunctionReservation;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
+  /** Standard three-argument Call for reviver(key, value, context), including the holder receiver. */
+  readonly reviverCall?: FunctionReservation;
   readonly values: NativeValueReservations;
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
@@ -129,12 +160,25 @@ export interface NativeSourceObjectDependencies {
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
   readonly arrays?: NativeRealmArrays;
   readonly date?: TypeReservation;
+  readonly asciiMethodBag?: TypeReservation;
+  /** (#7732) The realm's BigInt carriers, which its BigInt rows build and read. */
+  readonly bigints: NativeBigIntReservations;
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
+  /** The dynamic value owner supplies ToBoolean to descriptor conversion. */
+  readonly toBoolean?: FunctionReservation;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
+const I64 = { kind: "i64" } as const;
+const ANYREF = { kind: "anyref" } as const;
+/** (#7732) The realm's BigInt carrier types. */
+const bigIntCarriers = ({ type, wide, limbs }: NativeBigIntReservations): BigIntCarrierTypes => ({
+  narrow: type.typeIndex,
+  wide: wide.typeIndex,
+  limbs: limbs.typeIndex,
+});
 const ROOT_KEYS = NATIVE_REALM_CATALOG.intrinsics
   .find((row) => row.id === OBJECT_PROTOTYPE_ID)!
   .properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
@@ -176,18 +220,37 @@ function parseNumberBindings(
   };
 }
 type Signature = { readonly params: readonly ValType[]; readonly results: readonly ValType[] };
-/** (#7354 O1) ToBoolean and ToPropertyDescriptor: one function each, reserved once for every adapter that reads descriptors. */
+/** (#7354 O1) Descriptor-reading adapters share one ToPropertyDescriptor function. */
 interface RecordHelpers {
-  readonly toBoolean: FuncHandle;
   readonly toPropertyDescriptor: FuncHandle;
 }
 type Helpers = RecordHelpers | undefined;
+/** `own`: the row's own helpers (`OwnHelper`), in its order. */
 type Body = (
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
   helpers: Helpers,
-  daysFromCivil?: FuncHandle,
+  own: readonly FuncHandle[],
 ) => SourceObjectDefinition;
+/**
+ * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
+ * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
+ * no helper is reserved.
+ */
+interface OwnHelper {
+  readonly name: string;
+  readonly signature: Signature;
+  readonly body: (
+    dependencies: NativeSourceObjectDependencies,
+    tx: PhysicalModuleReservations,
+  ) => SourceObjectDefinition;
+  readonly servedAs?: string;
+}
+/** An adapter's own helper as reserved: its function, and whether this pack fills it (not a served row's or a pack's). */
+interface OwnReservation {
+  readonly token: FunctionReservation;
+  readonly filled: boolean;
+}
 /** (#7354 O1) The operands of the `Object` statics' bodies: the kernel's roles and the realm's layouts. */
 function objectStaticOperands(
   dependencies: NativeSourceObjectDependencies,
@@ -218,27 +281,24 @@ function objectStaticOperands(
     typeError: (message) => builtinTypeError(d, key(message)),
   };
 }
+function sourceFunctionInit(
+  dependencies: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  methodBagType?: number,
+) {
+  const key = literalKey(tx, dependencies);
+  return buildSourceFunctionInitDefinition({
+    kernel: nativeBuiltinFunctionOperands(tx, dependencies.kernel),
+    create: createOperands(dependencies),
+    prototypeKey: key("prototype"),
+    constructorKey: key("constructor"),
+    callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
+    ...(methodBagType !== undefined && { methodBagType }),
+  });
+}
 const RECORD_SIGNATURES = {
-  toBoolean: { params: [EXTERNREF], results: [I32] },
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-/** ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's types. */
-function toBooleanDefinition(
-  { values, kernel }: NativeSourceObjectDependencies,
-  tx: PhysicalModuleReservations,
-): SourceObjectDefinition {
-  return {
-    locals: buildToBooleanLocals(),
-    body: buildToBooleanBody({
-      anyValueTypeIdx: values.types.anyValue.typeIndex,
-      internalizeOnce: true,
-      boxNumberTypeIdx: values.types.boxedNumber.typeIndex,
-      boxBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-      bigIntTypeIdx: undefined,
-      anyStringTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
-    }),
-  };
-}
 /**
  * An adapter (the contract signature it reserves, its body over the realm's packs and the helpers it calls) or a
  * bound realm function.
@@ -249,15 +309,12 @@ type Row =
       readonly body: Body;
       /** The body calls ToPropertyDescriptor (`RecordHelpers`). */
       readonly readsDescriptors?: true;
-      /** (#7574, #7710) The body formats array index keys (the realm arrays' `indexKey`). */
-      readonly formatsIndexKeys?: true;
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
+      readonly own?: readonly OwnHelper[];
     }
   | {
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
-      /** (#7715) The bound function formats array index keys (RegExp exec's match Array). */
-      readonly formatsIndexKeys?: true;
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
@@ -272,9 +329,36 @@ const REGEXP_MATCH_LITERALS = [
 const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, contract),
-  formatsIndexKeys: true,
 });
+/** String.prototype.indexOf's adapter, which String split calls too. */
+const STRING_INDEX_OF = {
+  signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
+  body: ({ kernel, flatten }, tx) => {
+    const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+    return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
+  },
+} as const satisfies Pick<OwnHelper, "signature" | "body">;
 /** The contracts the realm serves. A new realm-served contract is one row. */
+function freshRecordRow(initializer: FreshRecordInitializer): Extract<Row, { body: Body }> {
+  return {
+    signature: {
+      params: [EXTERNREF, ...Array.from({ length: FRESH_RECORD_OPERANDS }, () => EXTERNREF), I32],
+      results: [I32],
+    },
+    body: ({ kernel, layouts, descriptors }, tx) =>
+      buildFreshOrdinaryRecordDefinition(
+        {
+          objectType: layouts.object.typeIndex,
+          mapType: layouts.propMap.typeIndex,
+          entryType: layouts.propEntry.typeIndex,
+          findOwn: nativeBuiltinFunctionOperands(tx, kernel).findOrdinary,
+          stringWrapperType: nativeDescriptorStringWrapperType(tx, descriptors),
+        },
+        initializer,
+      ),
+  };
+}
+
 const ROWS = {
   "js.object.create-regexp": {
     binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
@@ -296,14 +380,65 @@ const ROWS = {
   "js.object.regexp-exec": {
     binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
     literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
-    formatsIndexKeys: true,
+  },
+  "js.object.regexp-split": {
+    binds: ({ regexpMatch }) => regexpMatch?.split ?? fail("missing RegExp split VM"),
+    literals: REGEXP_MATCH_LITERALS,
+  },
+  "js.object.regexp-global": {
+    binds: ({ regexpMatch }) => regexpMatch?.global ?? fail("missing RegExp VM"),
+  },
+  "js.object.regexp-replace": {
+    binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
+    literals: REGEXP_MATCH_LITERALS,
   },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
-    body: (_dependencies, _tx, _helpers, daysFromCivil): SourceObjectDefinition => {
-      if (daysFromCivil === undefined) fail("missing days-from-civil helper");
-      return buildDateUTC(daysFromCivil);
-    },
+    own: [
+      {
+        name: "days-from-civil",
+        signature: { params: [I64, I64, I64], results: [I64] },
+        body: (): SourceObjectDefinition => buildDateDaysFromCivil(),
+      },
+    ],
+    body: (_dependencies, _tx, _helpers, [daysFromCivil]): SourceObjectDefinition => buildDateUTC(daysFromCivil!),
+  },
+  // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
+  "js.object.bigint-from-string": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, flatten, bigints }, tx) =>
+      buildBigIntFromStringDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+        bigIntCarriers(bigints),
+      ),
+  },
+  "js.object.is-bigint": { binds: ({ bigints }) => bigints.isBigInt },
+  "js.object.bigint-from-number": {
+    signature: { params: [F64], results: [EXTERNREF] },
+    body: ({ bigints }) => buildBigIntFromNumberDefinition(bigIntCarriers(bigints)),
+  },
+  "js.object.bigint-to-string": {
+    signature: { params: [EXTERNREF, F64], results: [EXTERNREF] },
+    own: [
+      {
+        name: "bigint-format-narrow",
+        signature: { params: [I64, I32], results: [EXTERNREF] },
+        body: ({ kernel }, tx) =>
+          buildI64ToStringRadixDefinition(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+      },
+      {
+        name: "bigint-format-wide",
+        signature: { params: [ANYREF, I32], results: [EXTERNREF] },
+        body: ({ kernel, bigints }, tx) =>
+          buildWideBigIntToStringRadixDefinition(
+            nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+            bigIntCarriers(bigints),
+          ),
+      },
+    ],
+    body: ({ bigints }, _tx, _helpers, [narrow, wide]) =>
+      buildBigIntToStringDefinition(bigIntCarriers(bigints), { narrow: narrow!, wide: wide! }),
   },
   "js.object.create-date": {
     signature: { params: [F64], results: [EXTERNREF] },
@@ -337,6 +472,30 @@ const ROWS = {
       return writeRealmDateTime(tx.physicalIndex(date));
     },
   },
+  "js.object.advance-ascii-prefix": {
+    signature: {
+      params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32],
+      results: [I32],
+    },
+    literals: ["charCodeAt"],
+    body: (dependencies, tx) => {
+      const { kernel, flatten, asciiMethodBag } = dependencies;
+      const source = nativeBuiltinFunctionOperands(tx, kernel);
+      const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
+      const id = realmMethodId("String.prototype", "charCodeAt");
+      if (!asciiMethodBag || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
+        return { locals: [], body: [{ op: "i32.const", value: 0 }] };
+      return buildAdvanceAsciiPrefixDefinition({
+        kernel: source,
+        strings: flatten.stringPack.layout,
+        methodBag: tx.physicalIndex(asciiMethodBag),
+        stringPrototype: stringPrototype.global,
+        charCodeAt: nativeBuiltinFunctionSingletonBindings(tx, kernel)(id).getter.handle,
+        charCodeAtKey: literalKey(tx, dependencies)("charCodeAt"),
+        flatten: flatten.flatten.handle,
+      });
+    },
+  },
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },
     body: ({ kernel, flatten }, tx) =>
@@ -346,11 +505,22 @@ const ROWS = {
         true,
       ),
   },
-  "js.object.string-index-of": {
-    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
-    body: ({ kernel, flatten }, tx) => {
-      const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
-      return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
+  "js.object.string-index-of": STRING_INDEX_OF,
+  "js.object.string-split": {
+    signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
+    own: [{ name: "split-index-of", ...STRING_INDEX_OF, servedAs: "js.object.string-index-of" }],
+    body: ({ kernel, flatten, arrays, descriptors }, tx, _records, [indexOf]) => {
+      if (!arrays?.indexKey || indexOf === undefined) fail("missing String split operands");
+      return buildStringSplitDefinition(
+        {
+          strings: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+          flatten: flatten.flatten.handle,
+          createArray: arrays.create.handle,
+          indexKey: arrays.indexKey.handle,
+          defineData: descriptors.defineData.handle,
+        },
+        { indexOf },
+      );
     },
   },
   "js.object.string-last-index-of": {
@@ -375,6 +545,19 @@ const ROWS = {
         flatten.flatten.handle,
       ),
   },
+  "js.object.json-parse": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    literals: [...Object.values(JSON_PARSE_ERRORS), "", "source"],
+    // Its one helper is the parser pack's entry (`reserveJsonParser`), bound at reservation.
+    body: (_dependencies, _tx, _helpers, [parser]): SourceObjectDefinition => ({
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "local.get", index: 1 },
+        { op: "call", funcIdx: parser! },
+      ],
+    }),
+  },
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
     body: (dependencies, tx) => buildParseIntDefinition(parseNumberBindings(dependencies, tx)),
@@ -386,6 +569,28 @@ const ROWS = {
       return buildParseFloatDefinition({
         ...parseNumberBindings(dependencies, tx),
         powerResources: { arrayTypeIndex: powerArray.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) },
+      });
+    },
+  },
+  "js.object.create-arguments": {
+    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
+    literals: ["callee"],
+    body: (dependencies, tx) => {
+      const { kernel, symbolBox } = dependencies;
+      const indexKey = dependencies.arrays?.indexKey;
+      if (!indexKey || !symbolBox) fail("arguments object requires native index keys and symbols");
+      const d = nativeBuiltinFunctionOperands(tx, kernel);
+      const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
+      return buildArgumentsObjectDefinition({
+        ...d,
+        ...createOperands(dependencies),
+        defineData: d.defineDataBody,
+        defineAccessor: d.defineAccessorBody,
+        indexKey: indexKey.handle,
+        symbol: symbolBox.handle,
+        throwTypeError: binding("%ThrowTypeError%").getter.handle,
+        arrayValues: binding(realmMethodId("Array.prototype", "values")).getter.handle,
+        calleeKey: literalKey(tx, dependencies)("callee"),
       });
     },
   },
@@ -403,6 +608,19 @@ const ROWS = {
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
   "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },
+  "js.object.symbol-iterator": {
+    signature: { params: [], results: [EXTERNREF] },
+    body: ({ symbolBox }) => {
+      if (!symbolBox) fail("Symbol.iterator requires the native Symbol carrier");
+      return {
+        locals: [],
+        body: [
+          { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS.iterator },
+          { op: "call", funcIdx: symbolBox.handle },
+        ],
+      };
+    },
+  },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }) => buildSourceObjectGetDefinition({ get: kernel.functions.get.handle }),
@@ -416,9 +634,15 @@ const ROWS = {
         nativeDescriptorStringWrapperType(tx, descriptors),
       ),
   },
+  [SHARED_RECORD_INITIALIZER]: freshRecordRow(SHARED_RECORD_INITIALIZER),
+  [DISTINCT_RECORD_INITIALIZER]: freshRecordRow(DISTINCT_RECORD_INITIALIZER),
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
+  },
+  "js.object.has-resolved": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle, requireResolved: true }),
   },
   "js.object.computed-known": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
@@ -433,6 +657,17 @@ const ROWS = {
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
+  },
+  "js.object.is-ordinary-carrier": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ layouts }) => ({
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: layouts.object.typeIndex },
+      ],
+    }),
   },
   // (#7352) Only a realm that holds the Array family creates arrays, and only it serves the contract.
   "js.object.create-array": { binds: ({ arrays }) => arrays!.create },
@@ -456,15 +691,13 @@ const ROWS = {
   },
   "js.object.init-function": {
     signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32], results: [] },
+    body: (dependencies, tx) => sourceFunctionInit(dependencies, tx),
+  },
+  "js.object.init-ascii-method": {
+    signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32, EXTERNREF], results: [] },
     body: (dependencies, tx) => {
-      const key = literalKey(tx, dependencies);
-      return buildSourceFunctionInitDefinition({
-        kernel: nativeBuiltinFunctionOperands(tx, dependencies.kernel),
-        create: createOperands(dependencies),
-        prototypeKey: key("prototype"),
-        constructorKey: key("constructor"),
-        callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
-      });
+      if (!dependencies.asciiMethodBag) fail("missing ASCII method authorization bag");
+      return sourceFunctionInit(dependencies, tx, tx.physicalIndex(dependencies.asciiMethodBag));
     },
   },
   "js.object.has-source-closure-layout": {
@@ -485,6 +718,10 @@ const ROWS = {
         objectTypeIdx: layouts.object.typeIndex,
         sameValue: nativeBuiltinFunctionOperands(tx, kernel).sameValue,
       }),
+  },
+  "js.object.key-path-unresolved": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32], results: [I32] },
+    body: ({ kernel }, tx) => buildSourceKeyPathUnresolved(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.descriptor-define": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [] },
@@ -517,6 +754,7 @@ const ROWS = {
       // (#7561, #7609) A held object (a prototype, the global object), (#7574) and the realm's root, is read after the
       // realm's initialization.
       const { root, intrinsics } = kernel.requests.requirements;
+      const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
       const value = (id: string): readonly Instr[] | undefined => {
         if (id === OBJECT_PROTOTYPE_ID && root)
           return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
@@ -530,7 +768,7 @@ const ROWS = {
                   row.properties?.some(({ value }) => value.kind === "intrinsic"),
               )
             : kernel.entries.some((entry) => entry.id === id);
-        if (held) return [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
+        if (held) return [{ op: "call", funcIdx: binding(id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
         return (
           object && [
@@ -542,7 +780,12 @@ const ROWS = {
       return buildSourceObjectIntrinsicDefinition({
         values: NATIVE_VALUE_INTRINSICS.flatMap((id, selector) => {
           const instrs = value(id);
-          return instrs ? [{ selector, value: instrs }] : [];
+          if (!instrs) return [];
+          const identity = { selector, value: instrs };
+          return id === MATH_ID &&
+            kernel.requests.requirements.objects?.some((row) => row.id === id && row.ordinaryProperties)
+            ? [identity, { selector: MATH_OWN_PROPERTIES_SELECTOR, value: instrs }]
+            : [identity];
         }),
       });
     },
@@ -565,6 +808,11 @@ const ROWS = {
       });
     },
   },
+  "js.object.number-format-exact": {
+    signature: { params: [F64, I32, I32], results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      buildNumberExactDecimalBody(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+  },
   "js.object.wrapper-data": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
     literals: NATIVE_WRAPPER_CONSTRUCTORS.flatMap((kind) =>
@@ -575,12 +823,12 @@ const ROWS = {
       const d = nativeBuiltinFunctionOperands(tx, kernel);
       const key = literalKey(tx, dependencies);
       const held = wrapperKinds(dependencies, tx);
+      const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
       const method = (kind: string, name: (typeof WRAPPER_METHODS)[number]) => ({
         value: [
           {
             op: "call",
-            funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, realmMethodId(kind + ".prototype", name)).getter
-              .handle,
+            funcIdx: binding(realmMethodId(kind + ".prototype", name)).getter.handle,
           } as Instr,
         ],
         throwTypeError: builtinTypeError(d, key(wrapperMethodMessage(kind, name))),
@@ -665,9 +913,17 @@ const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Bod
   const row = rowOf(feature);
   return "body" in row ? row : undefined;
 };
-/** (#7574, #7710, #7715) Whether a served contract formats array index keys, which the realm arrays then reserve. */
-export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryObjectRuntimeFeature[]): boolean =>
-  features.some((feature) => isServed(feature) && rowOf(feature).formatsIndexKeys === true);
+/** Whether the adapter converts descriptor attributes with ToBoolean. */
+export const nativeSourceObjectReadsDescriptor = (feature: OrdinaryObjectRuntimeFeature): boolean =>
+  isServed(feature) && adapterOf(feature)?.readsDescriptors === true;
+/**
+ * (#7739) Whether a realm needs the dynamic value owner's ToBoolean: a served contract that reads a descriptor
+ * (ToPropertyDescriptor) or a held `flags` getter (§22.2.6.4). The planner reserves ToBoolean from this answer.
+ */
+export const nativeRealmNeedsToBoolean = (
+  intrinsics: readonly string[],
+  features: readonly OrdinaryObjectRuntimeFeature[],
+): boolean => heldRegExpAccessors(intrinsics).includes("flags") || features.some(nativeSourceObjectReadsDescriptor);
 /** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
   return [
@@ -691,9 +947,12 @@ export interface NativeSourceObjectReservations {
 }
 interface Owner {
   readonly tx: PhysicalModuleReservations;
-  readonly daysFromCivil?: FunctionReservation;
-  /** The record helpers, when a served adapter reads descriptors. */
-  readonly helpers?: { readonly toBoolean: FunctionReservation; readonly toPropertyDescriptor: FunctionReservation };
+  /** Each served adapter's own helpers (`OwnHelper`), in its order. */
+  readonly own: ReadonlyMap<NativeSourceObjectFeature, readonly OwnReservation[]>;
+  /** ToPropertyDescriptor, when a served adapter reads descriptors. */
+  readonly toPropertyDescriptor?: FunctionReservation;
+  /** (#7771) The JSON parser pack (`native-json-parse.ts`), when the program calls `js.object.json-parse`. */
+  readonly json?: ReturnType<typeof reserveJsonParser>;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -734,19 +993,33 @@ export function reserveNativeSourceObjectResources(
     const { params, results } = RECORD_SIGNATURES[name];
     return tx.reserveFunction(key, key, { params: [...params], results: [...results] });
   };
-  const helpers = served.some(({ feature }) => adapterOf(feature)?.readsDescriptors)
-    ? { toBoolean: reserveHelper("toBoolean"), toPropertyDescriptor: reserveHelper("toPropertyDescriptor") }
-    : undefined;
-  const calendarKey = realmKey + ":source-objects:helper:days-from-civil";
-  const i64 = { kind: "i64" } as const;
-  const daysFromCivil = served.some(({ feature }) => feature === "js.object.date-utc")
-    ? tx.reserveFunction(calendarKey, calendarKey, { params: [i64, i64, i64], results: [i64] })
-    : undefined;
+  const readsDescriptors = features.some(nativeSourceObjectReadsDescriptor);
+  if (readsDescriptors && !dependencies.toBoolean) fail("descriptor conversion requires the planned ToBoolean");
+  const toPropertyDescriptor = readsDescriptors ? reserveHelper("toPropertyDescriptor") : undefined;
+  const own = new Map(
+    served.flatMap(({ feature }) => {
+      const rows = adapterOf(feature)?.own;
+      if (rows === undefined) return [];
+      const reserved = rows.map(({ name, signature, servedAs }): OwnReservation => {
+        const row = served.find((candidate) => candidate.feature === servedAs);
+        if (row !== undefined) return { token: row.token, filled: false };
+        const key = realmKey + ":source-objects:helper:" + name;
+        const params = { params: [...signature.params], results: [...signature.results] };
+        return { token: tx.reserveFunction(key, key, params), filled: true };
+      });
+      return [[feature, reserved] as const];
+    }),
+  );
+  // (#7771) The parser is one pack with its own types, so no `OwnHelper` row: its entry is the adapter's helper,
+  // filled with the pack.
+  const json = features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined;
+  if (json) own.set("js.object.json-parse", [{ token: json.reviver.f.parse, filled: false }]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
-    helpers,
-    daysFromCivil,
+    toPropertyDescriptor,
+    own,
+    json,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -754,41 +1027,56 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
+/** The own helpers this pack reserved and fills (a served row's function is the row's). */
+const filledOwn = ({ own }: Owner): readonly FunctionReservation[] =>
+  [...own.values()].flat().flatMap(({ token, filled }) => (filled ? [token] : []));
+/** (#7771) The JSON parser pack's functions, which this pack inventories whole (`fillJsonParser` fills them). */
+const jsonFunctions = ({ json }: Owner): readonly FunctionReservation[] =>
+  json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : [];
+/** (#7771) The types this pack owns: the JSON parser's cursor, decimal limbs and parse record. */
+export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
+  const { json } = requireOwner(tx, pack);
+  return json ? [json.cursor, json.limbs, json.reviver.record] : [];
+}
+
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
 export function nativeSourceObjectReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): readonly FunctionReservation[] {
-  const { helpers, daysFromCivil } = requireOwner(tx, pack);
+  const owner = requireOwner(tx, pack);
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
-    ...(daysFromCivil ? [daysFromCivil] : []),
-    ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
+    ...filledOwn(owner),
+    ...jsonFunctions(owner),
+    ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
   ];
 }
-
 export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): void {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
-  const { helpers } = owner;
-  const handles: Helpers = helpers && {
-    toBoolean: helpers.toBoolean.handle,
-    toPropertyDescriptor: helpers.toPropertyDescriptor.handle,
-  };
-  if (helpers) {
-    tx.fillFunction(helpers.toBoolean, toBooleanDefinition(owner.dependencies, tx));
+  const { toPropertyDescriptor } = owner;
+  const handles: Helpers = toPropertyDescriptor && { toPropertyDescriptor: toPropertyDescriptor.handle };
+  if (toPropertyDescriptor)
     tx.fillFunction(
-      helpers.toPropertyDescriptor,
-      buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), handles!.toBoolean),
+      toPropertyDescriptor,
+      buildToPropertyDescriptorDefinition(
+        objectStaticOperands(owner.dependencies, tx),
+        owner.dependencies.toBoolean!.handle,
+      ),
     );
-  }
-  if (owner.daysFromCivil) tx.fillFunction(owner.daysFromCivil, buildDateDaysFromCivil());
+  if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
+  for (const [feature, reserved] of owner.own)
+    reserved.forEach(({ token, filled }, index) => {
+      if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx));
+    });
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
-    if (adapter) tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, owner.daysFromCivil?.handle));
+    const own = (owner.own.get(feature) ?? []).map(({ token }) => token.handle);
+    if (adapter) tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, own));
   }
   owner.filled = true;
 }
@@ -800,11 +1088,12 @@ export function requireCompletedNativeSourceObjects(
 ): NativeSourceObjectReservations {
   const owner = requireOwner(tx, pack);
   if (!owner.filled) fail("missing canonical fill");
-  const { helpers } = owner;
+  for (const type of nativeSourceObjectTypes(tx, pack)) tx.physicalIndex(type);
   for (const token of [
     ...pack.served.map((row) => row.token),
-    ...(owner.daysFromCivil ? [owner.daysFromCivil] : []),
-    ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
+    ...filledOwn(owner),
+    ...jsonFunctions(owner),
+    ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
   ])
     tx.assertCompletedReservation(token);
   return pack;

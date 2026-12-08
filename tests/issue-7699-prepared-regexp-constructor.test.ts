@@ -79,7 +79,7 @@ out += "," + d.value + d.writable + d.enumerable + d.configurable;`);
 );
 
 const OUTSIDE = "RegExp pattern outside the run-time compiler";
-const UNBUILT = "RegExp whose exec result may need groups or indices (a d flag or a `(?<` in the pattern)";
+const UNBUILT = "RegExp whose exec or replace result may need groups or indices (a d flag or a `(?<` in the pattern)";
 it.each([
   ["a RegExp pattern", `var r = new RegExp(/a/);`, "RegExp construction from a RegExp"],
   ["a v-flag pattern", `var r = new RegExp("a", "v");`, OUTSIDE],
@@ -92,5 +92,24 @@ it.each([
     expect(await abortBodies(source)).toEqual([]);
     await abortsAtRunTime(source, runnerOptions(), reason);
   },
+  SLOW,
+);
+
+it(
+  "matches runtime anchored word alternatives and preserves ordinary RegExp syntax and capture results",
+  async () =>
+    agreesWithNode(`function pattern(body, flags) { return new RegExp("^(?:" + body + ")$", flags); }
+var words = pattern("a|aa|abc_12||ajwvwfdo|a", "");
+// These distinct eight-unit strings have the same 32-bit FNV-1a hash.
+var out = "" + words.test("ajwvwfdo") + words.test("toxfurnt") + words.test("abc_12")
+  + words.test("ab") + words.test("aa") + words.test("a") + words.test("") + words.test("a\\n");
+var m = words.exec("aa"); out += ":" + m[0] + ":" + m.index + ":" + m.length;
+out += ":" + words.lastIndex;
+out += ":" + pattern("a|b", "i").test("B") + pattern("a.|b", "").test("ax")
+  + pattern("a\\\\|b|c", "").test("a|b") + pattern("a|[a-z]", "").test("z")
+  + pattern("a|é", "").test("é") + pattern("(a)|b", "").exec("a")[1];
+var g = pattern("a|b", "g"); g.lastIndex = 1; out += ":" + g.test("a") + ":" + g.lastIndex;
+var syntax = false; try { pattern("a|(", ""); } catch (e) { syntax = e instanceof SyntaxError; }
+out += ":" + syntax;`),
   SLOW,
 );

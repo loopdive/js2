@@ -2,6 +2,7 @@
 
 import type { IrType } from "../core/types.js";
 import { irTypeEquals } from "../core/types.js";
+import { PLAN_FUNC_KIND, type IrAsyncPlan } from "../core/async-plan.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { assertIrAsyncPlan } from "../analysis/async-plan.js";
 import {
@@ -11,11 +12,17 @@ import {
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import { irCallableBindingKey, irUnitCallableBindingId, irUnitFuncRef } from "../core/callable-bindings.js";
 import { preparedIrCallableSignature } from "./abi-signatures.js";
+import { ext } from "../../shared/contracts/frame-auxiliaries.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { preparedHostAsyncDynamicCarrier } from "./host-async-dynamic.js";
 import type { PreparedIrAbiEntry } from "./prepared-contracts.js";
-import type { PreparedFrameInput, FrameValue, PreparedAsyncFrameCallable } from "./prepared-async-frame-contracts.js";
-const ext: ValType = { kind: "externref" };
+import type {
+  PreparedFrameInput,
+  FrameField,
+  FrameValue,
+  PreparedAsyncFrameCallable,
+  PreparedFrameOutcome,
+} from "./prepared-async-frame-contracts.js";
 const i32: ValType = { kind: "i32" };
 
 export class FrameGap extends Error {
@@ -32,8 +39,29 @@ export function gap(detail: string, stateId?: number, valueId?: number): never {
   throw new FrameGap(detail, stateId, valueId);
 }
 
+/** Runs a frame planner; a frame gap becomes the planner's `unsupported` outcome, any other error propagates. */
+export function frameOutcome<P, F extends string>(
+  input: PreparedFrameInput,
+  feature: F,
+  plan: () => P,
+): PreparedFrameOutcome<P, F> {
+  try {
+    return { kind: "planned", plan: plan() };
+  } catch (error) {
+    if (!(error instanceof FrameGap)) throw error;
+    return {
+      kind: "unsupported",
+      unitId: input.fn.unitId,
+      feature,
+      detail: error.message,
+      ...(error.stateId === undefined ? {} : { stateId: error.stateId }),
+      ...(error.valueId === undefined ? {} : { valueId: error.valueId }),
+    };
+  }
+}
+
 /** The adapter's kind-only conversions cannot preserve branded/unsigned domains. */
-export function scalar(type: IrType, where: string, mode: "host" | "native" = "host"): ValType {
+export function scalar(type: IrType, where: string, mode: "host" | "native"): ValType {
   const dynamic = mode === "host" ? preparedHostAsyncDynamicCarrier(type) : undefined;
   if (dynamic) return dynamic;
   if (
@@ -61,7 +89,8 @@ export function abiCallable(entry: PreparedIrAbiEntry): Extract<PreparedIrAbiEnt
 
 export function authenticatedRuntime(
   input: PreparedFrameInput,
-  mode: "host" | "native" = "host",
+  mode: "host" | "native",
+  kind: IrAsyncPlan["kind"],
 ): CurrentPreparedIrAsyncRuntime {
   const { fn } = input;
   if (input.backend !== "wasmgc" || input.target !== (mode === "host" ? "host" : "standalone"))
@@ -70,7 +99,8 @@ export function authenticatedRuntime(
   assertIrAsyncPlan(runtime.plan);
   if (
     runtime.kind !== (mode === "host" ? "host-wasmgc" : "standalone-native-wasmgc") ||
-    fn.funcKind !== "async" ||
+    runtime.plan.kind !== kind ||
+    fn.funcKind !== PLAN_FUNC_KIND[kind] ||
     runtime.plan.entry !== 0 ||
     runtime.plan.handlers.length ||
     !runtime.plan.states.length ||
@@ -90,7 +120,8 @@ export function authenticatedRuntime(
   return runtime;
 }
 
-export function frameLayout(runtime: CurrentPreparedIrAsyncRuntime, mode: "host" | "native" = "host") {
+/** The fixed prefix, the parameters and the spills; an async planner appends its result with `withResultField`. */
+export function frameLayout(runtime: CurrentPreparedIrAsyncRuntime, mode: "host" | "native") {
   const semantic = runtime.plan;
   const fields = ["state", "sent", "mode", "abrupt", "error"].map((name, index) => ({
     name,
@@ -124,31 +155,41 @@ export function frameLayout(runtime: CurrentPreparedIrAsyncRuntime, mode: "host"
     ...(params.has(Number(value.value)) ? { param: params.get(Number(value.value))! } : {}),
     ...(spills.has(Number(value.value)) ? { spill: spills.get(Number(value.value))! } : {}),
   }));
-  const resultField = fields.length;
-  fields.push({ name: "result", type: ext, mutable: true });
-  return { fields, values, resultField };
+  return { fields, values };
+}
+
+/** An async frame's last field holds its Promise; `type` is the planner's carrier for it. */
+export function withResultField<T extends FrameField["type"]>(layout: ReturnType<typeof frameLayout>, type: T) {
+  return {
+    fields: [...layout.fields, { name: "result", type, mutable: true }],
+    values: layout.values,
+    resultField: layout.fields.length,
+  };
 }
 
 export function primary(
   input: PreparedFrameInput,
   runtime: CurrentPreparedIrAsyncRuntime,
-  mode: "host" | "native" = "host",
+  mode: "host" | "native",
 ): PreparedAsyncFrameCallable {
   const bindingId = irUnitCallableBindingId(input.fn.unitId);
   const own = input.abiEntries.find((row) => row.plan.id === bindingId);
   if (!own || own.plan.slotPolicy !== "required" || own.plan.slotSpace !== "function")
     return gap("missing primary callable ABI");
   const contract = abiCallable(own);
+  // #7874 authenticates the generator ABI; until then a generator entry must only carry no Promise.
+  const generator = runtime.plan.kind === "generator";
+  const result = generator ? "generator" : "Promise";
   if (
     contract.ref.binding.kind !== "unit" ||
     contract.ref.binding.unitId !== input.fn.unitId ||
     contract.params.length !== input.fn.params.length ||
     contract.params.some((p, i) => !irTypeEquals(p, input.fn.params[i]!.type)) ||
-    preparedIrDataMismatch(contract.promise, runtime.plan.abi) ||
+    (generator ? contract.promise !== undefined : preparedIrDataMismatch(contract.promise, runtime.plan.abi)) ||
     contract.results.length !== 1 ||
-    scalar(contract.results[0]!, "primary Promise result", mode).kind !== "externref"
+    scalar(contract.results[0]!, `primary ${result} result`, mode).kind !== "externref"
   )
-    return gap("primary callable ABI is not the exact Promise signature");
+    return gap(`primary callable ABI is not the exact ${result} signature`);
   return {
     reference: irUnitFuncRef(input.fn),
     bindingId,

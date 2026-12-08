@@ -3,7 +3,7 @@
 //
 // A stacked child targets its parent's head branch. Once the parent merges,
 // leaving the child on that branch strands it. This helper runs from the
-// trusted default branch on the parent's pull_request_target `closed` event,
+// trusted default branch on the parent's pull_request `closed` event,
 // moves each exact immediate child to the parent's former base, and asks
 // GitHub to integrate that new base into the child branch. The integration is
 // App-authored, so it emits `pull_request:synchronize`; existing PR CI and
@@ -417,7 +417,7 @@ export async function retargetImmediateChildren({ api, holdApi, expected, log = 
 
       // A human/App update can race after PATCH. If the changed head already
       // contains the exact default-branch base, skip our PUT. Only the separate
-      // pull_request_target:synchronize path may clear the pending label: a
+      // pull_request:synchronize path may clear the pending label: a
       // GITHUB_TOKEN-authored ref change can suppress that event and fresh CI,
       // in which case retaining the label is the required failure-closed state.
       if (sha(confirmed.head) !== expectedChildHead) {
@@ -443,7 +443,7 @@ export async function retargetImmediateChildren({ api, holdApi, expected, log = 
       // atomic guard: a concurrent push fails instead of absorbing/overwriting
       // it. A 202 means GitHub accepted the integration. If the asynchronous
       // merge later cannot complete, the automation-owned pending label stays
-      // in place. A separate pull_request_target:synchronize job removes it
+      // in place. A separate pull_request:synchronize job removes it
       // only after observing the changed, base-integrated head.
       await api.updatePullBranch(candidate.number, expectedChildHead);
 
@@ -919,6 +919,24 @@ async function selfCheck() {
     /child-head ancestry failed/,
   );
   assert.deepEqual(divergedApi.patchCalls, []);
+
+  // (#7917) A fork-head child is refused BEFORE it takes the pending label: the
+  // release-pending job is skipped for fork heads (a fork's pull_request run has
+  // a read-only token), so a label taken here could never be released.
+  const forkChild = makePull({
+    number: 11,
+    headRef: "stack/child-fork",
+    headSha: "1".repeat(40),
+    baseRef: expected.headRef,
+    baseSha: parentSha,
+    headRepo: "ttraenkler/js2",
+  });
+  const forkChildApi = new FakeApi([parent, forkChild], fakeOptions(parentSha, [forkChild]));
+  await assert.rejects(
+    retargetImmediateChildren({ api: forkChildApi, holdApi: forkChildApi, expected, log: () => {} }),
+    /head repository ttraenkler\/js2 is not/,
+  );
+  assert.deepEqual(forkChildApi.events, [`label-ensure:${PENDING_LABEL}`]);
 
   // #3878 — a FORK-HEAD pull request must not fail this job. The head repository
   // is fixed at PR creation and is the fork for every PR this team opens, so it

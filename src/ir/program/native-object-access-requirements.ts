@@ -2,6 +2,13 @@
 import type { AllocSiteId, IrClosureSignature, IrInstr, IrInstrCall, IrType, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import {
+  FRESH_RECORD_VALUES,
+  SHARED_RECORD_INITIALIZER,
+  DISTINCT_RECORD_INITIALIZER,
+  type FreshRecordInitializer,
+} from "../../shared/contracts/ordinary-record-layout.js";
+import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
@@ -81,7 +88,8 @@ function original(value: IrValueId, definitions: ReadonlyMap<IrValueId, Definiti
 function createFeature(row: Definition | undefined): OrdinaryObjectRuntimeFeature | undefined {
   if (row?.instruction.kind !== "call") return undefined;
   const feature = irOrdinaryObjectCallableDeclaration(row.instruction.target)?.feature;
-  return feature === "js.object.create-default" ||
+  return feature === "js.object.create-arguments" ||
+    feature === "js.object.create-default" ||
     feature === "js.object.create-null" ||
     feature === "js.object.create-with-prototype"
     ? feature
@@ -98,6 +106,23 @@ function selectorOf(call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Defin
   const operand = call.args.at(-1);
   const last = operand === undefined ? undefined : original(operand, definitions)?.instruction;
   return last?.kind === "const" && last.value.kind === "i32" ? last.value.value : undefined;
+}
+
+/** Read the assignment order and verify that the packed slots agree with its literal keys. */
+function requireFreshRecordKeys(
+  call: IrInstrCall,
+  definitions: ReadonlyMap<IrValueId, Definition>,
+  initializer: FreshRecordInitializer,
+): string[] {
+  const keys = call.args.slice(1, FRESH_RECORD_VALUES[initializer].length + 1).map((value) => {
+    const key = original(value, definitions)?.instruction;
+    if (key?.kind !== "string.const") fail("fresh record initializer needs literal keys");
+    return key.value;
+  });
+  const packed = freshOrdinaryRecordSlots(keys, initializer);
+  if (packed === undefined || selectorOf(call, definitions) !== packed)
+    fail("fresh record initializer has no matching ordinary slot plan");
+  return keys;
 }
 
 function definitionsFor(
@@ -175,6 +200,23 @@ function pairOperations(
     same(row.region, original.region, "property operation region changed across projection");
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
     same(row.call.site, original.call.site, "property source site changed across projection");
+    if (row.feature === "js.object.has-resolved") {
+      const hasValueOfKey = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): boolean => {
+        const key = nativeValueOriginal(call.args[1]!, definitions, () =>
+          fail("cyclic resolved presence key"),
+        )?.instruction;
+        return key?.kind === "string.const" && key.value === "valueOf";
+      };
+      if (!hasValueOfKey(original.call, semanticDefs) || !hasValueOfKey(row.call, projectedDefs))
+        fail("resolved HasProperty needs its exact valueOf key");
+    }
+    if (row.feature === SHARED_RECORD_INITIALIZER || row.feature === DISTINCT_RECORD_INITIALIZER) {
+      same(
+        requireFreshRecordKeys(original.call, semanticDefs, row.feature),
+        requireFreshRecordKeys(row.call, projectedDefs, row.feature),
+        "fresh record initializer keys changed across projection",
+      );
+    }
     if (row.feature.startsWith("js.object.define-")) {
       const originalMask = mask(original.call, semanticDefs),
         projectedMask = mask(row.call, projectedDefs);
@@ -429,10 +471,6 @@ function checkCurrent(pack: NativeObjectAccessRequirements, owner: Issued): void
     fresh.occurrences.some((row, i) => row.instruction !== pack.demands.occurrences[i]?.instruction)
   )
     fail("borrowed source identities changed");
-  same(
-    { uses: pack.uses, getters: pack.getters, gaps: pack.gaps },
-    owner.dataSnapshot,
-    "issued object requirements changed",
-  );
+  // The pack's own rows are the snapshot's own objects, so only a re-derivation can differ from it (#7828).
   same(calculate(fresh), owner.dataSnapshot, "current object requirements differ");
 }

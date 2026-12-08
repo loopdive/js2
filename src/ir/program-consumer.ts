@@ -58,6 +58,7 @@ import {
   fillPreparedAsyncFrame,
   type PreparedAsyncFrameReservations,
 } from "../backend/wasmgc/resources/prepared-async-frame.js";
+import { FRAME_AUXILIARIES } from "../shared/contracts/frame-auxiliaries.js";
 import { sameValTypes } from "../wasm/physical/function-types.js";
 import { fillF64Leaves } from "./program-f64-leaves.js";
 import {
@@ -1352,7 +1353,7 @@ function materializePhysicalProgram(
     asyncReservations.set(frame.owner, pack);
     resourcesByBinding.set(frame.frame.entry.id, pack.frame);
     typesByKey.set(irTypeBindingKey(frame.frame.reference.binding), pack.frame);
-    for (const role of ["resume", "fulfillStep", "rejectStep"] as const) {
+    for (const { key: role } of FRAME_AUXILIARIES["async-function"]) {
       const row = frame.auxiliaries[role];
       const token = pack[role];
       resourcesByBinding.set(row.bindingId, token);
@@ -1391,7 +1392,7 @@ function materializePhysicalProgram(
     abi.sealPlan();
   }
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelper });
-  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory?.closures.root);
+  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
   if (realm) fillNativeRealmResources(reservations, realm);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
