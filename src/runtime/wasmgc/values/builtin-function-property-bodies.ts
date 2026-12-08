@@ -194,6 +194,29 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
   return { locals: [], body: [...dispatch, { op: "unreachable" }] };
 }
 /**
+ * `then` where SameValue holds of the local `subject` and the value `value` pushes. (#7692) With {@link testEachKey},
+ * the test of a listed (object, key) pair the proven own misses and the realm's unheld keys share.
+ */
+export const ifSameValue = (
+  sameValue: FuncHandle,
+  subject: number,
+  value: readonly Instr[],
+  then: Instr[],
+): Instr[] => [get(subject), ...structuredClone(value), call(sameValue), { op: "if", blockType: empty, then }];
+/** `matched` (which takes an i32) after each SameValue of the local `key` and one of `keys`. */
+export const testEachKey = (
+  sameValue: FuncHandle,
+  key: number,
+  keys: readonly (readonly Instr[])[],
+  matched: readonly Instr[],
+): Instr[] =>
+  keys.flatMap((listed): Instr[] => [
+    get(key),
+    ...structuredClone(listed),
+    call(sameValue),
+    ...structuredClone(matched),
+  ]);
+/**
  * (#7372 slice 3) Branch out of the `depth`-th enclosing block where the object in local `storage` is the global
  * object and the key in local `key` is one only a write of an undeclared name creates: no realm property of that name
  * exists on the object or its chain.
