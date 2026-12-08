@@ -25,7 +25,14 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   /** The prototype and initial string shape of these ordinary, partially materialized realm objects are known. */
   readonly partialObjectShapes: readonly { readonly singleton: number; readonly hiddenKeys: readonly Instr[][] }[];
   readonly propertyStringType: number;
-  readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
+  /**
+   * Proven (storage, own-missing key) pairs: a constructor singleton's (its `reference` loads it as an externref) and
+   * (#7372 slice 3) the global object's keys only a sloppy write creates.
+   */
+  readonly provenOwnMisses: readonly {
+    readonly reference: readonly Instr[];
+    readonly keys: readonly (readonly Instr[])[];
+  }[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
   readonly keyBefore: FuncHandle;
@@ -163,14 +170,13 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
         ]);
   return { locals: [], body: [...dispatch, { op: "unreachable" }] };
 }
-/** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
+/** Skip the trap only for a proven (storage, own-missing key) pair. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
   if (!d.provenOwnMisses.length && !d.partialObjectShapes.length)
     return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
-  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
+  const proven = d.provenOwnMisses.flatMap(({ reference, keys }): Instr[] => [
     get(0),
-    { op: "global.get", index: singleton },
-    { op: "extern.convert_any" },
+    ...structuredClone(reference),
     call(d.sameValue),
     {
       op: "if",

@@ -14388,6 +14388,14 @@
       "nextBoundary": "Source-and-checker plan of the Script vars a program observes as global object properties (#7609); moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
+      "path": "src/ir/script-property-reference.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7919",
+      "nextBoundary": "The from-ast lowering of a bare name that is a global object property (#7949, #7919): the reference and its presence test; moves with from-ast.ts."
+    },
+    {
       "path": "src/ir/program-startup-proof.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

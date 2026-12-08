@@ -438,6 +438,18 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
         if (id !== null && entries.get(id)?.contract.kind !== "global")
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
     }
+    const created = plan.createdProperties;
+    if (
+      created !== undefined &&
+      (!Array.isArray(created) ||
+        created.length === 0 ||
+        new Set(created).size !== created.length ||
+        created.some((name) => typeof name !== "string" || name.length === 0 || scriptProperties.has(name)) ||
+        plan.invocation.target !== "standalone" ||
+        plan.invocation.kind === "called" ||
+        program.startup.length !== 1)
+    )
+      invalid(`startup source ${source.id} has an invalid created Script property`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
@@ -729,6 +741,7 @@ function sourceMapStartupOccurrences(
       "exports",
       "invocation",
       "gaps",
+      ...(Object.hasOwn(plan, "createdProperties") ? ["createdProperties"] : []),
     ]);
     if (plan.sourceId === point.sourceId || plan.unitId === point.donorUnitId) candidates.push(plan);
   }

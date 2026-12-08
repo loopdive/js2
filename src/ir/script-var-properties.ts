@@ -5,7 +5,7 @@ import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import { isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 import { moduleInitBindings } from "./module-init-vars.js";
-import { REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
+import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
 import { moduleDeclares } from "./select-planned-closure-operands.js";
 
 /** Connect var declarations to their property on the one fresh Script realm. */
@@ -17,6 +17,7 @@ export function scriptVarProperties(
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
+  let implicit: ReadonlySet<string> = new Set();
   if (!script.isDeclarationFile) {
     const observed = new Set<string>();
     let dynamicScope = false;
@@ -90,12 +91,16 @@ export function scriptVarProperties(
     for (const name of unavailable) names.delete(name);
     for (const declaration of declarations)
       if (!names.has((declaration.name as ts.Identifier).text)) declarations.delete(declaration);
+    implicit = implicitScriptGlobals(checker, script);
   }
+  const resolvesImplicit = (node: ts.Identifier) =>
+    implicit.has(node.text) && !isNonReferenceName(node) && checker.getSymbolAtLocation(node) === undefined;
   return {
     source: script,
     names,
     owns: (declaration: ts.Node) => ts.isVariableDeclaration(declaration) && declarations.has(declaration),
     resolves: (node: ts.Identifier) => {
+      if (resolvesImplicit(node)) return true;
       if (!names.has(node.text) || isNonReferenceName(node)) return false;
       const symbol = checker.getSymbolAtLocation(node);
       return (
@@ -104,5 +109,50 @@ export function scriptVarProperties(
         ) === true
       );
     },
+    /** The property exists only once a sloppy write created it: a read before that is a ReferenceError. */
+    mayBeAbsent: resolvesImplicit,
+    /** The names of `implicit` the startup of `file` hands the realm as keys only a write creates. */
+    createdIn: (file: ts.SourceFile) => (file === script && implicit.size ? [...implicit].sort() : undefined),
   };
+}
+
+/**
+ * (#7372 slice 3) The names an assignment writes as properties of the global object (§6.2.5.6 PutValue on an
+ * unresolvable reference: sloppy code creates the property, strict code throws while it is absent): no declaration
+ * anywhere in the script binds them, the realm serves no global of that name, and the global object's prototype chain
+ * cannot answer them. None when the script spells `eval` (code the graph does not hold may declare one) or has a
+ * `with` (an object may bind one).
+ */
+function implicitScriptGlobals(checker: ts.TypeChecker, script: ts.SourceFile): ReadonlySet<string> {
+  const created = new Set<string>();
+  const excluded = new Set<string>();
+  let dynamicCode = false;
+  const visit = (node: ts.Node): void => {
+    if (ts.isWithStatement(node) || (ts.isIdentifier(node) && node.text === "eval")) dynamicCode = true;
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    ) {
+      const target = skipOuterExpressions(node.left);
+      if (ts.isIdentifier(target) && checker.getSymbolAtLocation(target) === undefined) {
+        const name = target.text;
+        if (
+          isProvidedGlobalName(name) ||
+          REALM_GLOBAL_NAMES.has(name) ||
+          OBJECT_PROTOTYPE_KEYS.has(name) ||
+          Object.hasOwn(Object.prototype, name) ||
+          name === "globalThis" ||
+          name === "arguments"
+        )
+          excluded.add(name);
+        else if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken) created.add(name);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(script);
+  if (dynamicCode) return new Set();
+  for (const name of excluded) created.delete(name);
+  return created;
 }

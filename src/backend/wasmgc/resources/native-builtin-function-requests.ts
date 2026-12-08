@@ -73,6 +73,8 @@ export interface NativeBuiltinObject {
   /** (#7826) An object holding a property no program may change (`NativeRealmIntrinsic.fixed`). */
   readonly fixed?: true;
   readonly scriptProperties?: readonly string[];
+  /** (#7372 slice 3) Keys of the global object no realm property answers: a miss of one is an ordinary miss. */
+  readonly createdProperties?: readonly string[];
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
@@ -248,6 +250,23 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     }
   }
   for (const object of input.objects ?? []) {
+    const created = object.createdProperties;
+    if (
+      created !== undefined &&
+      (object.id !== GLOBAL_OBJECT_ID ||
+        object.identityOnly !== true ||
+        !Array.isArray(created) ||
+        created.length === 0 ||
+        new Set(created).size !== created.length ||
+        created.some(
+          (name) =>
+            typeof name !== "string" ||
+            name.length === 0 ||
+            object.scriptProperties?.includes(name) ||
+            object.properties.some(({ key }) => name === key),
+        ))
+    )
+      fail("invalid created Script global property");
     const names = object.scriptProperties;
     if (
       names !== undefined &&
