@@ -20,8 +20,17 @@ import type { IrFunctionBuilder } from "./builder.js";
 import { IR_CLOSURE_ARGUMENT_EXTRA, IR_CLOSURE_EXTRAS_VECTOR } from "./core/closure-invocation-callables.js";
 import { irIntrinsicFuncRef } from "./core/callable-bindings.js";
 import { demoteToLegacy } from "./outcomes.js";
+import { isSimpleParameterList } from "../shared/is-strict-function.js";
 
-/** Per-invocation storage for a written index independent of its parameter (strict or originally omitted). */
+/**
+ * (#7926) §10.2.11 steps 18-22: only sloppy code with a simple parameter list maps its arguments object onto its
+ * formals; strict code's and a list with a default, a rest element or a pattern's is unmapped.
+ */
+function argumentsUnmapped(fn: ts.SignatureDeclaration, strict: boolean): boolean {
+  return strict || !isSimpleParameterList(fn.parameters);
+}
+
+/** Per-invocation storage for a written index independent of its parameter (unmapped or originally omitted). */
 interface MutablePosition {
   readonly value: number;
   readonly state: number;
@@ -39,7 +48,8 @@ export interface ArgumentsFrame {
     extras: ReadonlyMap<number, IrValueId>;
     /** Present exactly when some read's key is computed; every formal is then the dynamic carrier. */
     computed?: ComputedReads;
-    strict: boolean;
+    /** No index aliases its formal (`argumentsUnmapped`). */
+    unmapped: boolean;
     slots: ReadonlyMap<number, MutablePosition>;
   };
 }
@@ -55,7 +65,7 @@ export function closureArgumentsObject(
   if (strict === undefined || !materializesStableArguments(owner)) return;
   const callee = builder.emitCoerceToExternref(builder.emitCallablePack(self, signature));
   const argv = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
-  const strictValue = builder.emitConst({ kind: "bool", value: strict }, irBool());
+  const strictValue = builder.emitConst({ kind: "bool", value: argumentsUnmapped(owner, strict) }, irBool());
   const value = builder.emitCall(
     irIntrinsicFuncRef("js.object.create-arguments"),
     [argv, callee, strictValue],
@@ -107,7 +117,7 @@ export function functionArgumentsFrame(
         incoming,
         extras: extraValues,
         ...(computed ? { computed } : {}),
-        strict: options.functionCodeStrict,
+        unmapped: argumentsUnmapped(fn, options.functionCodeStrict),
         slots,
       },
     };
