@@ -18,11 +18,10 @@
  */
 import {
   ASCII_TOKEN_REGION_BITMAP,
-  ASCII_TOKEN_REGION_BITMAP_WORDS,
+  ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
 import { GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
-import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   FRESH_RECORD_OPERANDS,
   SHARED_RECORD_INITIALIZER,
@@ -111,7 +110,7 @@ import {
   buildParseIntDefinition,
   type ParseNumberBindings,
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
-import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { builtinTypeError, hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   nativeBuiltinFunctionOperands,
   nativeBuiltinFunctionSingletonBinding,
@@ -611,7 +610,7 @@ const ROWS = {
     signature: {
       params: [
         ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNREF),
-        ...Array.from({ length: 2 * ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
+        ...Array.from({ length: ASCII_TOKEN_REGION_PARAMETERS - ASCII_TOKEN_REGION_BITMAP }, () => I32),
       ],
       results: [I32],
     },

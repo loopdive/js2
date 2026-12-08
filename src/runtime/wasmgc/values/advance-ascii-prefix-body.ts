@@ -2,6 +2,7 @@
 
 import {
   ASCII_TOKEN_REGION_BITMAP,
+  ASCII_TOKEN_REGION_PARAMETERS,
   ASCII_TOKEN_REGION_PUNCTUATION,
   ASCII_TOKEN_REGION_PUNCTUATION_BITMAP,
   ASCII_TOKEN_REGION_WORD,
@@ -140,11 +141,15 @@ function checkWordInputs(stringType: number, raw: number, start: number): Instr[
  * Operands: the receiver and its keys (the word and token-region scans also take their source values), then the
  * accepted ASCII bitmap and, except for a terminator scan, the exiting one, four i32 words each. Locals follow.
  */
+const ACCEPTED_BITMAP = { switch: 3, terminator: 4, methods: 7, word: 9 } as const;
+type ScanKind = keyof typeof ACCEPTED_BITMAP;
+
+const exitBitmap = (kind: ScanKind): number => ACCEPTED_BITMAP[kind] + 4;
+
 function cursorOperands(kind: CursorMode["kind"]) {
-  const accepted =
-    kind === "dispatch" ? ASCII_TOKEN_REGION_BITMAP : { switch: 3, terminator: 4, methods: 7, word: 9 }[kind];
-  const exits = accepted + 4;
-  return { accepted, exits, firstLocal: kind === "terminator" ? exits : exits + 4 };
+  if (kind === "dispatch") return { accepted: ASCII_TOKEN_REGION_BITMAP, firstLocal: ASCII_TOKEN_REGION_PARAMETERS };
+  const exits = exitBitmap(kind);
+  return { accepted: ACCEPTED_BITMAP[kind], firstLocal: kind === "terminator" ? exits : exits + 4 };
 }
 
 interface CursorFinish {
@@ -175,7 +180,7 @@ function finishCursor(
       ...publish,
       n(1),
     ];
-  const { exits } = cursorOperands(kind);
+  const exits = exitBitmap(kind);
   const count: Instr[] = [get(cursor), get(start), { op: "i32.sub" }];
   if (kind === "word")
     return [
