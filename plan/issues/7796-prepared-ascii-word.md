@@ -1,9 +1,10 @@
 ---
 id: 7796
 title: "Complete ASCII identifier scans in Prepared standalone"
-status: in-progress
+status: done
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
+completed: 2026-12-08
 priority: high
 horizon: s
 feasibility: medium

@@ -1,10 +1,11 @@
 ---
 id: 7794
 title: "Group Prepared IR own data reads and writes"
-status: in-review
+status: done
 sprint: current
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
+completed: 2026-12-08
 priority: medium
 horizon: s
 feasibility: medium

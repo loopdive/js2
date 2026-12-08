@@ -1,9 +1,10 @@
 ---
 id: 7799
 title: "Complete a proved native Array.pop in Prepared standalone"
-status: in-progress
+status: done
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
+completed: 2026-12-08
 priority: medium
 horizon: s
 feasibility: medium

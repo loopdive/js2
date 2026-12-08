@@ -1,10 +1,11 @@
 ---
 id: 7772
 title: "Pass private invocation context through demand-selected Wasm call edges"
-status: in-review
+status: done
 sprint: current
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-08
+completed: 2026-12-08
 priority: high
 horizon: s
 feasibility: hard

@@ -1,9 +1,10 @@
 ---
 id: 7818
 title: "Guard single-unit token completions in Prepared WasmGC"
-status: in-review
+status: done
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
+completed: 2026-12-08
 priority: medium
 horizon: s
 feasibility: medium

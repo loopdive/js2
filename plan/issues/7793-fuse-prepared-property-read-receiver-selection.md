@@ -1,10 +1,11 @@
 ---
 id: 7793
 title: "Fuse receiver selection with Prepared WasmGC property reads"
-status: in-review
+status: done
 sprint: current
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
+completed: 2026-12-08
 priority: medium
 horizon: s
 feasibility: medium

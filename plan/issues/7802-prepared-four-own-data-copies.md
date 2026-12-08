@@ -1,9 +1,10 @@
 ---
 id: 7802
 title: "Group four ordinary own-data copies in Prepared standalone"
-status: in-review
+status: done
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
+completed: 2026-12-08
 priority: medium
 horizon: s
 feasibility: medium

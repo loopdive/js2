@@ -1,9 +1,10 @@
 ---
 id: 7782
 title: "Bring the verified standalone Acorn compiler onto main"
-status: in-progress
+status: done
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-08
+completed: 2026-12-08
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -198,3 +199,48 @@ in 330.85 s (SHA-256 `74fad4bb99f767e566b0befa3a82fe7860f19b5aac22b427425389ac58
 and produced 5,293,206 bytes (SHA-256 `ae79c91e7c5ae7ce0fc24f48db28b83361d3017f9de1b732c0a43c8c07d13392`). Raw and O4 matched
 all 23 ASTs, including Acorn's own source. Both have zero imports, and the
 compiler reported zero abort bodies.
+
+## Landing on main (2026-12-08)
+
+The integration stack (#7821 and its chain #7840 → #7877, tip `16bc3b123`)
+was merged with upstream main `439496ce4` and then `e9c0e083e` on branch
+`claude/acorn-stack-on-main`, and lands as one PR. It covers the child issues
+#7772, #7788, #7791, #7793, #7794, #7796, #7797, #7799, #7800, #7801, #7802,
+#7805, #7811 and #7818, each set to `done` here.
+
+Conflict resolutions that change behaviour:
+
+- The ASCII prefix scanner keeps the stack's combined exit bitmap
+  (`js.object.advance-ascii-prefix`: 7 externref + 8 i32).
+- The internal GC carrier projection stays in the clean backend layer
+  (`src/backend/wasmgc/program/internal-gc-carriers.ts`).
+- Fresh-record initial writes are lowered run by run, so own-data groups
+  (#7794) take the runs between record initializers (#7837).
+- Main's fixed `%RegExp.prototype%` (#7826) wins: a write of its `exec`
+  aborts at the write instead of reaching the stack's live-exec check.
+- Main's global var eval (#7965) joins the stack's caller eval kinds. A
+  qualifying global eval site now also stops the caller-eval candidates, as a
+  lexical block eval already did.
+- `mayIntroduceGlobal` (#7372) uses the stack's predicate: function-local
+  declarations no longer count as global declarations.
+
+Tests that main already failed in files the stack changes were updated to
+main's behaviour: `new.target` lowers, so the #7354 F0 rows refuse at a
+`debugger` statement; a sloppy callee's receiver is the global object (#7737);
+an undeclared global write is read back (#7919).
+
+### Measurement
+
+Same 4-core cloud box, `acorn-ir-bench2` (compileMulti of acorn.mjs plus a
+`parseSelf` driver, `__module_init`, then 20 warm calls), saved binaries
+replayed alternately three times each:
+
+| Build | Bytes (raw) | Fastest warm parse | Median |
+| --- | --- | --- | --- |
+| main `439496ce4` | 4,378,171 | 276–304 ms | 322–386 ms |
+| this branch | 4,320,345 | 136–143 ms | 162–170 ms |
+
+Native V8 took 8–11 ms on the same runs. SHA-256 of the branch module:
+`df0e97f1815436652eb70176139497d934346f849d943e19194fc64296102121`.
+The pinned corpus (`tests/dogfood/acorn-prepared-standalone-corpus.mjs`)
+matched 23/23 ASTs on the merged tree.

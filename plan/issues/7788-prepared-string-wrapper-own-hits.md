@@ -1,10 +1,11 @@
 ---
 id: 7788
 title: "Read a verified own data descriptor on a String wrapper"
-status: in-review
+status: done
 sprint: current
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-08
+completed: 2026-12-08
 priority: medium
 horizon: s
 feasibility: medium

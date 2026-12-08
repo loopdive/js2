@@ -1,10 +1,11 @@
 ---
 id: 7800
 title: "Complete a proved native single-element Array.push in Prepared standalone"
-status: in-review
+status: done
 pr: 7850
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
+completed: 2026-12-08
 priority: medium
 horizon: s
 feasibility: medium
