@@ -5,9 +5,48 @@ import { resolve } from "node:path";
 
 import { normalizeScriptHtmlLikeComments } from "../src/compiler/html-like-comments.js";
 import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import {
+  compile as compilePrepared,
+  requiredPreparedEmission,
+  requiredPreparedFrontendFailure,
+} from "../src/test262/test262-prepared-entry.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { preparedScriptOptions } from "./helpers/prepared-script-run.js";
 import { runTest262File } from "./test262-runner.js";
 
 type CompileTarget = undefined | "standalone";
+
+describe("Prepared standalone Script HTML comments", () => {
+  const options = preparedScriptOptions("test.js", {
+    deferTopLevelInit: true,
+    skipSemanticDiagnostics: true,
+    scriptGoal: true,
+  });
+
+  it("accepts a Script comment containing a non-BMP character and preserves string literals", async () => {
+    const source =
+      'function f() {\u2028  <!-- 😀 trailing "quote\u2028  return "😀<!-->";\u2028}\nif (f() !== "😀<!-->") throw 1;';
+    const result = await compilePrepared(source, options, undefined, "refuse");
+    expect(result.errors).toEqual([]);
+    expect(requiredPreparedEmission(result)).toBeDefined();
+    const { instance } = instantiatePreparedArtifact(result);
+    expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
+  });
+
+  it("retains the original source and location for a syntax error after a comment", async () => {
+    const source = "<!-- 😀 ignored text\r\nvar = 1;";
+    const refusal = requiredPreparedFrontendFailure(await compilePrepared(source, options));
+    expect(refusal?.phase).toBe("syntax");
+    expect(refusal?.sources).toEqual([{ file: "test.js", text: source }]);
+    expect(refusal?.diagnostics).toContainEqual(expect.objectContaining({ line: 2, column: 5 }));
+  });
+
+  it("keeps the Module-goal syntax error", async () => {
+    const source = "<!-- module syntax error\nexport {};";
+    const result = await compilePrepared(source, { ...options, scriptGoal: false, inferModuleStrictArguments: true });
+    expect(requiredPreparedFrontendFailure(result)?.phase).toBe("syntax");
+  });
+});
 
 const TEST262_HTML_COMMENT_CASES = [
   "multi-line-html-close.js",

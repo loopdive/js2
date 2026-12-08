@@ -49,7 +49,7 @@ import {
 import { freezePreparedIrValue, PreparedIrProgramInvariantError, type PreparedIrBackendOptions } from "./ir/program.js";
 import type { IrWholeProgramPreparationInput } from "./ir/program-preparation.js";
 import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
-import { preparedCodeStrictness } from "./compiler/prepared-code-strictness.js";
+import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import { createJavaScriptAdapterManifest } from "./adapter-manifest.js";
@@ -1210,7 +1210,7 @@ export function runPreparedIrPipelinePresentation(
       checker: entryAst.checker,
       policy: preparedPresentationPolicy(backendOptions.backend, target),
       deferTopLevelInit: options.deferTopLevelInit === true,
-      codeStrictness: preparedCodeStrictness(options.inferModuleStrictArguments),
+      ...preparedSourceOptions(options, backendOptions),
       unlowerableBodies,
       literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
     },
@@ -1599,7 +1599,6 @@ const TOLERATED_SYNTAX_CODES = new Set([
   8038, // "Decorators may not appear after 'export' or 'export default'" (#376)
   1184, // "Modifiers cannot appear here" — valid JS patterns in test262 (#537)
   1109, // "Expression expected" — valid JS patterns in test262 (#537)
-  1135, // "Argument expression expected" — valid JS patterns in test262 (#537)
   1262, // "Identifier expected. 'X' is a reserved word at the top-level of a module" — await as identifier (#537)
   1435, // "Unknown keyword or identifier. Did you mean 'X'?" — yield in nested generator contexts (#521)
   1503, // "This regular expression flag is only available when targeting 'es2024'" (#654)

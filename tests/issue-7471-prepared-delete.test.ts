@@ -11,6 +11,7 @@ import {
   abortBodies,
   abortsAtRunTime,
   agreesWithNode,
+  freshRealmOut,
   gapText,
   preparedOptions,
   refusal,
@@ -150,8 +151,8 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
       "member delete 'arguments' of a function needs a sloppy function's own arguments object",
     ],
     [
-      "an unpinned computed string key",
-      'var o = {}; var k = "a"; var x = delete o[k];',
+      "a computed name of an unheld Object.prototype member",
+      'var o = {}; var k = "__defineGetter__"; var x = delete o[k];',
       "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold",
     ],
   ])(
@@ -171,9 +172,17 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
   });
 
   // (#7609) Script-level `this` is the realm's global object, sealed: the delete of its member never answers.
+  // The name is one no `var` declares: a declared `var` the script observes is now a real global-object property.
   it(
     "ends a delete of `this`'s member at the run-time abort",
-    () => abortsAtRunTime("var x = delete this.x;", runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+    () => abortsAtRunTime("var out = delete this.y;", runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+    180_000,
+  );
+
+  // (#7609) A script `var` is a non-configurable property of the global object: its delete answers `false`.
+  it(
+    "answers a delete of `this`'s member that a script var declares as node does",
+    () => agreesWithNode('var x = delete this.x; var out = "" + x;', true, runnerOptions(), freshRealmOut),
     180_000,
   );
 });
@@ -188,6 +197,8 @@ describe("#7471 slice 2 — delete of a name", () => {
     ["a named function expression's own name", 'var h = function k() { return delete k; }; var out = "" + h();'],
     ["a comma expression, evaluated", 'var x = 1; var out = "" + (delete (0, x)) + "," + x;'],
     ["the statement form", 'var v = 1; delete v; var out = "" + v;'],
+    // (#7840) A class is a value on the Prepared path, so its name is a binding the lowering resolves: no refusal.
+    ["a class name", 'class C {} var out = "" + (delete C);'],
   ])("answers %s as node does", (_label, body) => script(body), 180_000);
 
   // (PRV-7471 point 8) An early SyntaxError, before any lowering; the checker reports it too (code 1102).
@@ -220,7 +231,6 @@ describe("#7471 slice 2 — delete of a name", () => {
       "var x = delete arguments;",
       'delete of "arguments", which names no binding this lowering resolves',
     ],
-    ["a class name", "class C {} var x = delete C;", 'delete of "C", which names no binding this lowering resolves'],
   ])("refuses %s by name", async (_label, source, reason) => {
     expect(await refusal(source, runnerOptions())).toContain(reason);
   });

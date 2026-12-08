@@ -2,7 +2,7 @@
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
-import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
+import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import {
@@ -23,6 +23,7 @@ import {
   usesReservedDynamicFunctionPrefix,
 } from "../ir/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
+import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
 import { resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/abort-bodies.js";
 
@@ -419,7 +420,7 @@ function withLiteralDynamicCodeSources(
   options: Test262CompileOptions,
   compileGraph: GraphCompile,
 ): CompileResult {
-  const evalTexts = texts.filter(({ kind }) => kind === "eval");
+  const evalTexts = texts.filter(({ kind }) => kind !== "function");
   const tries = evalTexts.length > 0 && evalTexts.length < texts.length ? [texts, evalTexts] : [texts];
   const failures: CompileResult[] = [];
   for (const added of tries.filter((tried) => tried.length > 0)) {
@@ -504,10 +505,22 @@ function present(
       jsDocIsComment: profile.target === "standalone",
       ...(options.platform ? { platform: options.platform } : {}),
     });
+  // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
+  const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
+  const maskComments =
+    singleSource &&
+    profile.backend === "wasmgc" &&
+    profile.target === "standalone" &&
+    scriptGoal &&
+    !options.sourceMap &&
+    multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
+  const source = exactFiles[entryFile]!;
+  const lexed = maskComments ? normalizeScriptHtmlLikeComments(source, true) : source;
+  const parserFiles = lexed === source ? exactFiles : { [entryFile]: lexed };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
-  const suppliedAst = analyze(exactFiles);
-  const analyzedFiles = elide(exactFiles, suppliedAst, profile, options);
-  const analyzedAst = analyzedFiles === exactFiles ? suppliedAst : analyze(analyzedFiles);
+  const suppliedAst = analyze(parserFiles);
+  const analyzedFiles = elide(parserFiles, suppliedAst, profile, options);
+  const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
   const entryKey = Object.keys(analyzedFiles).find(
@@ -515,10 +528,12 @@ function present(
   )!;
   // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
   // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
+  const isolatedEval = singleSource && scriptGoal && profile.backend === "wasmgc" &&
+    profile.target === "standalone" && !options.standaloneScriptVarBindings;
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
-      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!);
+      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
     codeTexts.some(({ kind }) => kind === "function") &&

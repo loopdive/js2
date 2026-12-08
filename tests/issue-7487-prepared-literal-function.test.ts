@@ -21,6 +21,7 @@ import {
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const options = {
   wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
@@ -32,8 +33,10 @@ const options = {
   fileName: "test.js",
   allowJs: true,
 } as Test262CompileOptions;
-const NO_SITE_PLAN = 'ir/from-ast: direct call to "Function" has no exact AST-site plan in <module-init>';
 const NO_EVAL_PROVIDER = "ir/from-ast: eval statement has no eval provider in <module-init>";
+// (#7624) A pristine `Function` call that is no site reaches the realm's built-in `Function`, which has no Prepared
+// intrinsic for dynamic code.
+const NO_DYNAMIC_FUNCTION = "dynamic operation Function(…) (dynamic code) has no Prepared intrinsic";
 const SETTINGS = [
   ["semantic diagnostics", options],
   ["skipSemanticDiagnostics", { ...options, skipSemanticDiagnostics: true } as Test262CompileOptions],
@@ -106,7 +109,7 @@ describe("#7487 — the function site predicate", () => {
   });
 
   // The parse and the shared check do not report these; the compile's own gates do on the joined source, as for an
-  // eval text, so no source joins and the site keeps today's refusal.
+  // eval text, so no source joins and the call keeps the built-in `Function`'s refusal.
   it.each([
     ['`"use strict"` with non-simple parameters', `Function("a = 1", "'use strict'")`],
     ["a duplicate label", 'Function("l: l: ;")'],
@@ -115,15 +118,15 @@ describe("#7487 — the function site predicate", () => {
     ["`super` through an arrow", 'Function("return () => super.x")'],
   ])("an early error only the compile's gates report: %s", async (_label, source) => {
     for (const [, settings] of SETTINGS)
-      expect(errorsOf(await compile(source, settings, undefined, "refuse"))).toEqual([NO_SITE_PLAN]);
+      expect(errorsOf(await compile(source, settings, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
   });
 
   // Annex B.1.1: TypeScript parses `a <!--b` as `a < !(--b)`, so a text that may hold one makes no source, for both
-  // kinds (`hasHtmlLikeComment`), and the site keeps today's refusal.
+  // kinds (`hasHtmlLikeComment`), and the call keeps its refusal: the built-in `Function`'s, or the eval provider's.
   it.each([
-    ["`<!--` in a Function body", 'Function("", "x <!-- y")', NO_SITE_PLAN],
-    ["`<!--` in a Function parameter piece", 'Function("<!-- x", "")', NO_SITE_PLAN],
-    ["a line-leading `-->` in a Function body", 'Function("", "\\n--> x")', NO_SITE_PLAN],
+    ["`<!--` in a Function body", 'Function("", "x <!-- y")', NO_DYNAMIC_FUNCTION],
+    ["`<!--` in a Function parameter piece", 'Function("<!-- x", "")', NO_DYNAMIC_FUNCTION],
+    ["a line-leading `-->` in a Function body", 'Function("", "\\n--> x")', NO_DYNAMIC_FUNCTION],
     ["`<!--` in an eval text", 'eval("1 <!-- x");', NO_EVAL_PROVIDER],
     ["a line-leading `-->` in an eval text", 'eval("\\n--> x");', NO_EVAL_PROVIDER],
   ])("no source for an HTML-like comment: %s", async (_label, source, label) => {
@@ -282,17 +285,18 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     ]);
   });
 
+  // Since #7688 (a script var named like a lib global) the shadowing binding's call compiles as an ordinary call.
   it("leaves a shadowing `var Function` an ordinary call", async () => {
-    expect(
-      errorsOf(await compile('var Function = function () {};\nFunction("return 1");', options, undefined, "refuse")),
-    ).toEqual(['ir/from-ast: direct call to "Function" has no exact AST-site plan in <module-init>']);
+    await agreesWithNode(
+      'var Function = function () { return 7; };\nvar out = String(Function("return 1"));',
+      true,
+      options,
+    );
   });
 
   it("keeps today's refusal for a site that is none", async () => {
     for (const source of ["var p = 1;\nFunction(p);", `Function("'use strict'; 010");`, 'Function("l: l: ;");'])
-      expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([
-        'ir/from-ast: direct call to "Function" has no exact AST-site plan in <module-init>',
-      ]);
+      expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
   });
 });
 
@@ -301,7 +305,8 @@ describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admi
 
   // RV-PR7556 finding 5: a failing Function text must not take the eval texts with it.
   it.each(SETTINGS)("keeps the eval texts when a Function text fails (%s)", async (_setting, settings) => {
-    const source = 'eval("1;");\ndo { break; Function("return arguments[1]"); } while (false);';
+    // (#7662) `arguments[1]` lowers now; a default parameter still does not.
+    const source = 'eval("1;");\ndo { break; Function("b = 1", "return b"); } while (false);';
     expect(await sourcesOf(source, settings)).toEqual(["test.js", "<eval:0>.js"]);
   });
 
@@ -321,10 +326,9 @@ describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admi
 });
 
 describe("#7487 — gaps left by name", () => {
-  it("constructs a parenthesized site only through a binding (today's constructor-name refusal)", async () => {
-    expect(errorsOf(await compile('new (Function("this.a = 1"))();', options, undefined, "refuse"))).toEqual([
-      "ir/from-ast: only direct constructor names supported in slice 4 (<module-init>)",
-    ]);
+  // Since #7688 (`new` on any callee value) a parenthesized site is constructed directly.
+  it("constructs a parenthesized site directly", async () => {
+    await agreesWithNode('var o = new (Function("this.a = 1"))();\nvar out = String(o.a) + typeof o;', true, options);
   });
 
   // Not a named refusal yet: `Function.prototype.toString` does not exist on this path, and a function object made
