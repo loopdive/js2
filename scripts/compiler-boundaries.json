@@ -12134,6 +12134,14 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/internal-gc-carriers.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit",
+      "destination": "wasm-emit",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Encode-time projection of private standalone carriers to native GC references (#7769); moves to src/wasm/emit with resolve-layout once WasmModule leaves the mixed ir/types model."
+    },
+    {
       "path": "src/emit/resolve-layout.ts",
       "state": "unmigrated",
       "layer": "wasm-emit",
