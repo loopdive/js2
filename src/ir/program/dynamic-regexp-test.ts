@@ -87,7 +87,7 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
   if (search === undefined || !holdsFamily(b.program, "regexp")) return notRegExp(result);
   if (b.program.objects.regexpUnbuiltMatchParts.has("groups"))
     return unsupported("in a program whose RegExp literals may name a group")(result);
-  const [subject, template, isGlobal] = [b.fresh(), b.fresh(), b.fresh()];
+  const [subject, template] = [b.fresh(), b.fresh()];
   const contract = "js.object.regexp-replace";
   const fromZero: Arm = (r) => {
     const start = b.fresh();
@@ -96,13 +96,10 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
       realmCall(contract, [search, subject, start, template], r),
     ];
   };
-  const builtin = (flags: IrValueId, r: IrValueId): IrInstr[] => [
-    ...flagsAnswer(b, flags, REGEXP_GLOBAL_ANSWER.global, isGlobal),
-    b.branch(isGlobal, fromZero, (s) => builtinExec(b, instr, search, subject, contract, [template], s), r, CARRIER),
-  ];
+  const fromLastIndex: Arm = (r) => builtinExec(b, instr, search, subject, contract, [template], r);
   const replaced: Arm = (r) => [
     ...stringArgument(b, instr, replacement, template),
-    ...ownProtocol(b, search, unsupported, builtin, r),
+    ...ownProtocol(b, search, unsupported, byGlobal(b, fromZero, fromLastIndex), r),
   ];
   const strings: Arm = (r) => {
     const conversion = stringArgument(b, instr, receiver, subject);
@@ -136,20 +133,11 @@ export function regexpMatch(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   if (regexp === undefined || !holdsFamily(b.program, "regexp")) return notRegExp(result);
   if (!holdsRegExpExec(b.program.objects))
     return unsupported("in a program whose RegExp literals may need groups or indices")(result);
-  const [subject, isGlobal] = [b.fresh(), b.fresh()];
-  const builtin = (flags: IrValueId, r: IrValueId): IrInstr[] => [
-    ...flagsAnswer(b, flags, REGEXP_GLOBAL_ANSWER.global, isGlobal),
-    b.branch(
-      isGlobal,
-      unsupported("with a global RegExp"),
-      (s) => builtinExec(b, instr, regexp, subject, "js.object.regexp-exec", [], s),
-      r,
-      CARRIER,
-    ),
-  ];
+  const subject = b.fresh();
+  const exec: Arm = (r) => builtinExec(b, instr, regexp, subject, "js.object.regexp-exec", [], r);
   const matched: Arm = (r) => [
     ...stringArgument(b, instr, receiver, subject),
-    ...ownProtocol(b, regexp, unsupported, builtin, r),
+    ...ownProtocol(b, regexp, unsupported, byGlobal(b, unsupported("with a global RegExp"), exec), r),
   ];
   return requireRegExp(b, instr, regexp, matched, notRegExp, result);
 }
@@ -189,6 +177,17 @@ export function ownProtocol(
       CARRIER,
     ),
   ];
+}
+
+/** The continuation of {@link ownProtocol} that takes `global` or `nonGlobal` by the realm's answer for the flag. */
+function byGlobal(b: ObjectStaticBuilders, global: Arm, nonGlobal: Arm) {
+  return (flags: IrValueId, result: IrValueId): IrInstr[] => {
+    const isGlobal = b.fresh();
+    return [
+      ...flagsAnswer(b, flags, REGEXP_GLOBAL_ANSWER.global, isGlobal),
+      b.branch(isGlobal, global, nonGlobal, result, CARRIER),
+    ];
+  };
 }
 
 /** Whether the realm's i32 answer `flags` is `expected`, into `same`. */
