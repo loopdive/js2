@@ -7349,6 +7349,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/shared/literal-string-value.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7363",
+      "nextBoundary": "Recognize exact string-only syntax shared by eval parsing and dynamic-source liveness."
+    },
+    {
       "path": "src/shared/is-strict-function.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

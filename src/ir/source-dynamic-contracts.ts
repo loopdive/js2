@@ -93,6 +93,7 @@ import { materializesStableArguments, readsOwnArgumentsEntry } from "./analysis/
 import type { CodeStrictness } from "./from-ast.js";
 import {
   literalDynamicCodeCallees,
+  literalEvalSites,
   NO_LITERAL_DYNAMIC_CODE,
   type LiteralDynamicCodeSites,
 } from "./literal-dynamic-code.js";
@@ -790,7 +791,8 @@ function receiverBindings(
 } {
   const checksEval =
     (code.completionSources?.size ?? 0) > 0 ||
-    (code.evalCalls.size > 0 && mayWriteGlobalKey(checker, sourceFiles, "eval", literalDynamicCodeCallees(code)));
+    (literalEvalSites(code).length > 0 &&
+      mayWriteGlobalKey(checker, sourceFiles, "eval", literalDynamicCodeCallees(code)));
   let closuresBindReceivers = false;
   let closuresReadArgumentsEntry = false;
   let observesNewTarget = false;
