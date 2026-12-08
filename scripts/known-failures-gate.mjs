@@ -72,7 +72,7 @@
 //   KNOWN_FAILURES_FETCH_BASE=1  fetch `measuredAt` from origin when the clone lacks it (CI)
 //   KNOWN_FAILURES_FORK_HEAP_MB  per-fork heap for the parallel pass (default 2048)
 //   KNOWN_FAILURES_RERUN_HEAP_MB per-fork heap for serial re-runs (default 4096)
-//   KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC a serial re-run longer than this is scored red "timeout" (default 180)
+//   KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC a serial re-run longer than this is scored red "timeout" (default 1200)
 //   KNOWN_FAILURES_STEP_TIMEOUT_MIN the CI step timeout; no vitest run starts in its last 15 minutes (default: none)
 //   KNOWN_FAILURES_BATCH         files per vitest invocation (default 150)
 //   KNOWN_FAILURES_BISECT_BUDGET_S seconds of bisection runs per runFiles call (default 900)
@@ -413,9 +413,29 @@ function vitestOnce(root, toRel, files, { serial, heapMb, timeoutMs }) {
 
 const STARTED_AT = Date.now();
 
-/** (#7860) A file that runs longer than this alone is hung: it is scored red ("timeout") instead of holding the shard. */
+/**
+ * (#7860) A file that runs longer than this alone is hung: it is scored red ("timeout") instead of holding the shard.
+ * (#7907) It must exceed the slowest healthy file: issue-7350-b3e-number-radix runs 788 s alone on Node 25.
+ */
 function serialFileTimeoutMs() {
-  return envInt("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", 180) * 1000;
+  return envInt("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", 1200) * 1000;
+}
+
+/**
+ * (#7907) Name each file that took over half the serial timeout, so a file drifting towards it is split before its
+ * re-run is scored red.
+ */
+export function warnSlowFiles(results, label) {
+  const limitMs = serialFileTimeoutMs();
+  for (const [file, { entry }] of results) {
+    const ms = entry?.endTime - entry?.startTime;
+    if (ms > limitMs / 2) {
+      console.log(
+        `::warning title=Slow test file::${label}: ${file} took ${Math.round(ms / 1000)} s, over half the ` +
+          `${limitMs / 1000} s serial re-run timeout.`,
+      );
+    }
+  }
 }
 
 /** Minutes the gate keeps after its deadline to score, write the partial and exit before the step is killed. */
@@ -528,7 +548,8 @@ async function locateErrorFiles(search, files, keys) {
   let exhausted = false;
   for (const part of [files.slice(0, half), files.slice(half)]) {
     // The budget counts only time spent bisecting: the batches' own vitest runs between bisections do not use it.
-    const remaining = bisection.budgetMs - bisection.spentMs;
+    // (#7901) Nor may a bisection run past the shard's deadline: naming a file never costs the shard its partial.
+    const remaining = Math.min(bisection.budgetMs - bisection.spentMs, untilDeadlineMs());
     if (remaining <= 0) return true;
     const t0 = Date.now();
     const r = await runOnce(root, toRel, part, { ...options, timeoutMs: Math.min(options.timeoutMs, remaining) });
@@ -638,6 +659,7 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
     // (#7894) The deadline cut this invocation: name it here, since for the last file no next turn reports it.
     if (r.timedOut && pastDeadline(label, queue.length - index)) break;
   }
+  warnSlowFiles(results, label);
   return results;
 }
 

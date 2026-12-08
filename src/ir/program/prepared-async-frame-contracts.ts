@@ -58,19 +58,8 @@ export interface PreparedHostAsyncFramePlan {
     readonly params: readonly ValType[];
     readonly results: readonly ValType[];
   }[];
-  readonly conversions: readonly {
-    readonly from: ValType;
-    readonly to: ValType;
-    readonly operation:
-      | {
-          readonly kind: "numeric";
-          readonly op: "f64.convert_i32_s" | "i32.trunc_sat_f64_s" | "f64.promote_f32";
-        }
-      | { readonly kind: "helper"; readonly bindingId: IrBindingId };
-  }[];
-  readonly undefinedSource:
-    | { readonly kind: "not-required" }
-    | { readonly kind: "helper"; readonly bindingId: IrBindingId };
+  readonly conversions: readonly FrameConversionRow<HostFrameBridge>[];
+  readonly undefinedSource: FrameUndefinedSource<HostFrameBridge>;
   readonly callbacks: readonly {
     readonly id: number;
     readonly externalName: string;
@@ -96,30 +85,49 @@ export interface PreparedHostAsyncFrameInput {
   };
 }
 
-export type PreparedHostAsyncFrameOutcome =
-  | { readonly kind: "planned"; readonly plan: PreparedHostAsyncFramePlan }
+/** A frame planner's result: its plan, or the gap that refused it, labelled with the planner's feature. */
+export type PreparedFrameOutcome<P, F extends string> =
+  | { readonly kind: "planned"; readonly plan: P }
   | {
       readonly kind: "unsupported";
       readonly unitId: IrUnitId;
-      readonly feature: "prepared-host-async-frame";
+      readonly feature: F;
       readonly detail: string;
       readonly stateId?: number;
       readonly valueId?: number;
     };
 
+export type PreparedHostAsyncFrameOutcome = PreparedFrameOutcome<
+  PreparedHostAsyncFramePlan,
+  "prepared-host-async-frame"
+>;
+
 export type PreparedFrameInput = Omit<PreparedHostAsyncFrameInput, "callbacks"> & {
   readonly callbacks?: PreparedHostAsyncFrameInput["callbacks"];
 };
+/** A native frame planner's input: native frames publish no host callbacks. */
+export type PreparedNativeFrameInput = Omit<PreparedFrameInput, "callbacks">;
 export type FrameValue = PreparedHostAsyncFramePlan["values"][number];
-export type FrameNumericConversion = Extract<
-  PreparedHostAsyncFramePlan["conversions"][number]["operation"],
-  { kind: "numeric" }
->;
+export interface FrameNumericConversion {
+  readonly kind: "numeric";
+  readonly op: "f64.convert_i32_s" | "i32.trunc_sat_f64_s" | "f64.promote_f32";
+}
 export interface NativeFrameBridge {
   readonly kind: "native-helper";
   readonly role: "number.box" | "number.unbox" | "async.value.undefined";
 }
-export type FrameBridge = NativeFrameBridge | { readonly kind: "helper"; readonly bindingId: IrBindingId };
+export interface HostFrameBridge {
+  readonly kind: "helper";
+  readonly bindingId: IrBindingId;
+}
+export type FrameBridge = NativeFrameBridge | HostFrameBridge;
+/** A planned conversion: numeric in place, or a call of bridge `B`. */
+export interface FrameConversionRow<B extends FrameBridge> {
+  readonly from: ValType;
+  readonly to: ValType;
+  readonly operation: FrameNumericConversion | B;
+}
+export type FrameUndefinedSource<B extends FrameBridge> = { readonly kind: "not-required" } | B;
 export type FrameField = {
   readonly name: string;
   readonly type: ValType | { readonly kind: "native-promise" };
@@ -131,11 +139,22 @@ export interface PreparedNativeAsyncFramePlan extends Omit<
 > {
   readonly kind: "native";
   readonly frame: Omit<PreparedHostAsyncFramePlan["frame"], "fields"> & { readonly fields: readonly FrameField[] };
-  readonly conversions: readonly {
-    readonly from: ValType;
-    readonly to: ValType;
-    readonly operation: FrameNumericConversion | NativeFrameBridge;
-  }[];
-  readonly undefinedSource: { readonly kind: "not-required" } | NativeFrameBridge;
+  readonly conversions: readonly FrameConversionRow<NativeFrameBridge>[];
+  readonly undefinedSource: FrameUndefinedSource<NativeFrameBridge>;
   readonly bridges: readonly NativeFrameBridge[];
 }
+
+/** A native generator frame: the async plan's shape without the Promise result field and the Promise steps. */
+export interface PreparedNativeGeneratorFramePlan extends Omit<
+  PreparedNativeAsyncFramePlan,
+  "kind" | "frame" | "resultField" | "auxiliaries"
+> {
+  readonly kind: "native-generator";
+  readonly frame: PreparedHostAsyncFramePlan["frame"];
+  readonly auxiliaries: { readonly resume: PreparedAsyncFrameCallable };
+}
+
+export type PreparedNativeGeneratorFrameOutcome = PreparedFrameOutcome<
+  PreparedNativeGeneratorFramePlan,
+  "prepared-native-generator-frame"
+>;

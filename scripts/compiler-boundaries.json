@@ -141,6 +141,7 @@
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/async-plan-graph.ts",
         "src/ir/analysis/promise-plan-abi.ts",
+        "src/ir/analysis/generator-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
@@ -451,6 +452,9 @@
         "src/runtime/wasmgc/async/frame-defaults.ts",
         "src/runtime/wasmgc/async/prepared-async-frame-engine.ts",
         "src/runtime/wasmgc/async/prepared-async-frame-types.ts",
+        "src/runtime/wasmgc/frame/frame-defaults.ts",
+        "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts",
+        "src/runtime/wasmgc/frame/prepared-generator-frame-engine.ts",
         "src/runtime/wasmgc/values/object-layouts.ts",
         "src/runtime/wasmgc/values/any-to-string-body.ts",
         "src/runtime/wasmgc/values/any-to-string-object-bodies.ts",
@@ -2068,6 +2072,11 @@
       "to": "src/backend/wasmgc/async/prepared-async-frame-adapter.ts"
     },
     {
+      "from": "src/runtime/wasmgc/async/prepared-async-frame-engine.ts",
+      "to": "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts",
+      "symbols": ["get", "set", "constant", "physicalIndex", "sameType"]
+    },
+    {
       "from": "src/codegen/prepared-async-frame-types.ts",
       "to": "src/runtime/wasmgc/async/prepared-async-frame-types.ts"
     },
@@ -2809,6 +2818,11 @@
     },
     {
       "path": "src/ir/analysis/promise-plan-abi.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/generator-plan-abi.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
@@ -15235,6 +15249,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/frame-auxiliaries.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/source-origin.ts",
       "state": "clean",
       "layer": "foundation"
@@ -15612,6 +15631,21 @@
     },
     {
       "path": "src/runtime/wasmgc/async/prepared-async-frame-types.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/frame/frame-defaults.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/frame/prepared-generator-frame-engine.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -18628,12 +18662,27 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-frame-resources.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/prepared-frame-layout.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/prepared-frame-operations.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/prepared-native-async-frame.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/prepared-native-generator-frame.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -18659,6 +18708,16 @@
     },
     {
       "path": "src/ir/program/prepared-native-async-frame-plan.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/prepared-frame-planning.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/prepared-native-generator-frame-plan.ts",
       "state": "clean",
       "layer": "ir-program"
     },

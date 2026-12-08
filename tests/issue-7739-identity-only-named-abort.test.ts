@@ -7,14 +7,28 @@
 // names it.
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, preparedOptions } from "./helpers/prepared-node-agreement.js";
+import { initialObjectStringKeys, REGEXP_PROTOTYPE_ID } from "../src/runtime/contracts/native-realm-catalog.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  preparedOptions,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 180_000;
 
 it.each([
+  ["the unmodelled RegExp.prototype toString", "var f = RegExp.prototype.toString;", "%RegExp.prototype%"],
   ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
+  // (#7807) Its initial string keys prove a read miss, never a write: the row stays fixed (#7826).
+  [
+    "a new key defined on RegExp.prototype",
+    'Object.defineProperty(RegExp.prototype, "probe", { configurable: true, value: 1 });',
+    "%RegExp.prototype%",
+  ],
   [
     "a partial String prototype's own names",
     "var n = Object.getOwnPropertyNames(String.prototype);",
@@ -44,5 +58,29 @@ it.each([
     expect(await abortsAtRunTime(source, preparedOptions(), undefined, (body) => runInNewContext(body, {}))).toMatch(
       new RegExp(`:builtins:unmodelled:${row}$`),
     ),
+  SLOW,
+);
+
+it("lists every initial string own name of RegExp.prototype, including the legacy compile", () => {
+  expect([...initialObjectStringKeys(REGEXP_PROTOTYPE_ID)!].sort()).toEqual(
+    Object.getOwnPropertyNames(RegExp.prototype).sort(),
+  );
+});
+
+it(
+  "inherits Object methods across RegExp.prototype and observes an inherited replacement",
+  async () => {
+    await agreesWithNode(
+      `var p = RegExp.prototype;
+var out = String(p.hasOwnProperty === Object.prototype.hasOwnProperty);
+out += ":" + p.hasOwnProperty("multiline") + ":" + p.propertyIsEnumerable("multiline") + ":" + p.isPrototypeOf(/a/);
+var key = "hasOwn" + "Property";
+Object.prototype.hasOwnProperty = function () { return 7; };
+out += ":" + p[key]() + ":" + /a/[key]();`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  },
   SLOW,
 );
