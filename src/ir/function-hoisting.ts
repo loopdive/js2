@@ -301,7 +301,13 @@ export function functionMutations(
 ) {
   const mutatedLets = collectMutatedLetNames(fn.body, options.unselected);
   const mapped = new Set<string>();
-  if (options.unselected && options.functionCodeStrict === false && ts.isFunctionDeclaration(fn)) {
+  // (#7926) Only a simple parameter list's arguments object is mapped (`argumentsUnmapped`).
+  if (
+    options.unselected &&
+    options.functionCodeStrict === false &&
+    isSimpleParameterList(fn.parameters) &&
+    ts.isFunctionDeclaration(fn)
+  ) {
     const { use, writes } = argumentsUsePlan(fn);
     if (use === "indexed") {
       for (const index of writes)

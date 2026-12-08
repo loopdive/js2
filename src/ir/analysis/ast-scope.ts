@@ -506,7 +506,8 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
 /**
  * (#7717) The key of an element access on `fn`'s own `arguments` that its entry frame serves: a literal array index,
  * or `"computed"` for a key evaluated at run time. The frame belongs to a function declaration or expression with
- * simple, unique formals; a callee position (it observes the receiver) and a nested function's access are not served.
+ * unique identifier formals and no rest element ((#7926) a default's list reads its frame unmapped: the incoming
+ * arguments); a callee position (it observes the receiver) and a nested function's access are not served.
  */
 export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration): number | "computed" | undefined {
   if (
@@ -526,7 +527,7 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
     return undefined;
   for (let parent = access.parent; parent !== fn; parent = parent.parent)
     if (isFunctionScopeBoundary(parent) || ts.isSourceFile(parent)) return undefined;
-  if (!fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.dotDotDotToken)) return undefined;
+  if (!fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken)) return undefined;
   const names = fn.parameters.map((p) => (p.name as ts.Identifier).text);
   if (new Set(names).size !== names.length) return undefined;
   const key = access.argumentExpression;

@@ -16,7 +16,8 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 
 /**
  * How a direct call supplies its argument count, or `null` when this lowering cannot build it. The exact callee
- * declaration must be known (plain formals, no default or rest), so the argc decision is the callee's, not a guess.
+ * declaration must be known (no rest; (#7926) a default is taken from the padded `undefined` in the callee's entry), so
+ * the argc decision is the callee's, not a guess.
  *
  * - Under arity (no spread argument): legacy pads each missing formal with the canonical `undefined` and publishes
  *   `__argc = actual` when the callee reads its own `arguments`. Admitted only when every missing formal is the dynamic
@@ -52,7 +53,7 @@ export function directCallArityPlan(
     declaration === undefined ||
     !ts.isFunctionDeclaration(declaration) ||
     declaration.parameters.length !== params.length ||
-    declaration.parameters.some((parameter) => parameter.initializer || parameter.dotDotDotToken)
+    declaration.parameters.some((parameter) => parameter.dotDotDotToken)
   ) {
     return null;
   }
