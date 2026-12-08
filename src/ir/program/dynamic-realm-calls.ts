@@ -264,15 +264,28 @@ export interface StringObjectTest {
   readonly data: IrValueId;
 }
 
-/** Whether the object `object` is a String object (its wrapped data is a string). */
-export function isStringObject(b: StringObjectBuilders, instr: IrInstr, object: IrValueId): StringObjectTest {
+/**
+ * Whether the object `object` is a String object (its wrapped data is a string). With `inheritedKey`, whether the
+ * prototype chain reaches a String wrapper that supplies that virtual index (`WRAPPER_DATA.stringIndexChain`).
+ */
+export function isStringObject(
+  b: StringObjectBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  inheritedKey?: IrValueId,
+): StringObjectTest {
   const [absent, data, string] = [b.fresh(), b.fresh(), b.fresh()];
   return {
     data,
     string,
     instrs: [
       { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-      ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
+      ...b.selectorCall(
+        "js.object.wrapper-data",
+        [object, inheritedKey ?? absent],
+        inheritedKey === undefined ? WRAPPER_DATA.slot : WRAPPER_DATA.stringIndexChain,
+        data,
+      ),
       b.intrinsic(instr, "js.value.is_string", [data], string),
     ],
   };
@@ -284,8 +297,9 @@ export function stringObjectHasIndices(
   instr: IrInstr,
   object: IrValueId,
   indexed: IrValueId,
+  inheritedKey?: IrValueId,
 ): IrInstr[] {
-  const { data, string, instrs } = isStringObject(b, instr, object);
+  const { data, string, instrs } = isStringObject(b, instr, object, inheritedKey);
   const characters = b.fresh();
   return [
     ...instrs,
