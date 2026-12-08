@@ -6,12 +6,13 @@
  * `stringOf` / `toNumber`), then one native realm callable on the string. The positions are integers
  * (`string-positions.ts`), so a row states only how they combine into the callable's operands. (#7700) An algorithm
  * row names its own lowering, which converts its receiver and arguments itself: `match`'s and `replace`'s RegExp
- * protocol, and `split`'s.
+ * protocol, `split`'s, and `concat`'s variadic arguments.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
+import { stringConcat } from "./dynamic-string-concat.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -90,6 +91,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   replace: { algorithm: regexpReplace },
   // §22.1.3.23 (`dynamic-string-split.ts`).
   split: { algorithm: split },
+  // §22.1.3.5 (`dynamic-string-concat.ts`).
+  concat: { algorithm: stringConcat },
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */
