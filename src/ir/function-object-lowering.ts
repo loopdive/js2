@@ -2,7 +2,8 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
-import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
+import { isNativeNumberDecimalFormatMethod, NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
+import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -205,8 +206,9 @@ export function emitFunctionObjectInit(
   // invariant (producer-promise): callers pass the value `closure.new` just produced — #4502.
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
   const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
+  const identity = asciiPrefixMethodIdentity(fn);
   builder.emitCall(
-    irIntrinsicFuncRef("js.object.init-function"),
+    irIntrinsicFuncRef(identity ? "js.object.init-ascii-method" : "js.object.init-function"),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
       builder.emitCoerceToExternref(builder.emitStringConst(name)),
@@ -216,6 +218,7 @@ export function emitFunctionObjectInit(
       ),
       builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
+      ...(identity ? [builder.emitCoerceToExternref(builder.emitStringConst(identity))] : []),
     ],
     null,
   );
@@ -242,12 +245,20 @@ export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
   return createsFunctionObjects(resolver);
 }
 
-/** A primitive method call that reads a mutable String.prototype method through the realm. */
-export function primitiveRealmStringMethodCall(
+/** Reads a held primitive method through its mutable realm prototype. */
+export function primitiveRealmMethodCall(
   access: ts.PropertyAccessExpression,
   checker: ts.TypeChecker | undefined,
+  receiverType?: IrType,
 ): boolean {
-  if (!NATIVE_STRING_METHOD_NAMES.has(access.name.text) || !checker) return false;
+  const method = access.name.text;
+  if (isNativeNumberDecimalFormatMethod(method)) {
+    if (receiverType) return asVal(receiverType)?.kind === "f64";
+    return (
+      checker !== undefined && (checker.getTypeAtLocation(access.expression).flags & ts.TypeFlags.NumberLike) !== 0
+    );
+  }
+  if (!NATIVE_STRING_METHOD_NAMES.has(method) || !checker) return false;
   const flags = checker.getTypeAtLocation(access.expression).flags;
   return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
 }
@@ -256,9 +267,12 @@ export function primitiveRealmStringMethodCall(
 export function usesCarrierMethodCall(
   access: ts.PropertyAccessExpression,
   cx: { readonly checker?: ts.TypeChecker; readonly resolver?: Parameters<typeof createsFunctionObjects>[0] },
-  dynamicReceiver = false,
+  receiverType?: IrType,
 ): boolean {
-  return createsFunctionObjects(cx.resolver) && (dynamicReceiver || primitiveRealmStringMethodCall(access, cx.checker));
+  return (
+    createsFunctionObjects(cx.resolver) &&
+    (receiverType?.kind === "dynamic" || primitiveRealmMethodCall(access, cx.checker, receiverType))
+  );
 }
 
 /**

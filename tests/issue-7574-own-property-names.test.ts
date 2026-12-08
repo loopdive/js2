@@ -50,3 +50,21 @@ var out = read();`,
     freshRealmOut,
   );
 }, 180_000);
+
+it("preserves own-name result arrays across the small index cache boundary", async () => {
+  await agreesWithNode(
+    `var first = {}, second = {};
+for (var index = 0; index < 19; index++) {
+  first["key" + index] = index;
+  second["other" + index] = index;
+}
+var a = Object.getOwnPropertyNames(first);
+var b = Object.getOwnPropertyNames(second);
+Object.defineProperty(b, "15", { get: function() { return "getter"; } });
+var out = a.length + ":" + a[14] + ":" + a[15] + ":" + a[16] + ":" + a[18] +
+  ":" + b[14] + ":" + b[15] + ":" + b[16] + ":" + a[15];`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);

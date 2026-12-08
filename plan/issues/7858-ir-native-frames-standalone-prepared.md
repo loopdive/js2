@@ -62,6 +62,11 @@ All local runs on main `e4855be1`, 2026-12-06, through the CI chunk runner (`tes
 
 When they land: re-measure with the same method, then wire async through the native frame #7850 provides.
 
+Binding obligation (from #7886's plan, finding 8, 2026-12-06): native async frames share `bindNativeFrame` with
+generators. So the consumer that admits them must bind the `number.box`, `number.unbox` and `async.value.undefined`
+bridges to the lane's own `__box_number`, `__unbox_number` and `__js_undefined`, and add the lane demands for them, as
+#7874 does for generators.
+
 ## Side finding
 
 A called async function with an array local makes the Prepared compile **throw** (`call f resultType externref

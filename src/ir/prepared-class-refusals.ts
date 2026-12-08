@@ -17,7 +17,7 @@
  *   `arguments.length`, or calls `eval` directly.
  */
 import { ts } from "../ts-api.js";
-import { isNonReferenceName, outermostParenthesized } from "../shared/binding-writes.js";
+import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../shared/binding-writes.js";
 import { ownArgumentsObjectUse } from "./analysis/ast-scope.js";
 import { isSimpleParameterList } from "../shared/is-strict-function.js";
 import { isDirectEvalCall } from "../shared/body-references-own-this.js";
@@ -278,6 +278,7 @@ function symbolReads(
     if (
       ts.isIdentifier(child) &&
       child !== exclude &&
+      !isTypePosition(child) &&
       !isNonReferenceName(child) &&
       !isMetaPropertyName(child) &&
       checker.getSymbolAtLocation(child) === symbol

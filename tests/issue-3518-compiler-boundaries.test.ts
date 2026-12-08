@@ -792,30 +792,153 @@ describe("#3518 real compiler boundary detector", () => {
       "src/codegen/prepared-async-frame-adapter.ts": "src/backend/wasmgc/async/prepared-async-frame-adapter.ts",
     };
     expect([...heldOriginalPaths].sort()).toEqual(Object.keys(expectedHeldTargets).sort());
+    const engine = "src/codegen/prepared-async-frame-engine.ts";
     const heldMoves = heldOriginalPaths.map((originalPath) => {
       const matches = manifest.moves.filter((move: any) => move.from === originalPath);
       expect(matches).toHaveLength(1);
       expect(matches[0].to).toBe(expectedHeldTargets[originalPath]);
       return matches[0];
     });
+    // #7873 carried five engine symbols on to the frame dispatch with a `symbols` move; the rest stay at the targets.
+    const dispatch = "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts";
+    const carried = ["get", "set", "constant", "physicalIndex", "sameType"];
+    const homes = new Map<string, string[]>([[dispatch, carried]]);
     for (const move of heldMoves) {
-      const symbols = manifest.evidence[0].symbols.filter((item: any) => item.originalPath === move.from);
-      f.put(
+      const held = manifest.evidence[0].symbols.filter((item: any) => item.originalPath === move.from);
+      const stays = held.filter((item: any) => move.from !== engine || !carried.includes(item.symbol));
+      homes.set(
         move.to,
-        symbols.map((item: any) => `function ${item.symbol}() { return 1; }`).join("\n") + "\nsameType();",
+        stays.map((item: any) => item.symbol),
       );
-      f.policy.files.push({ path: move.to, layer: "frontend-ts", state: "unmigrated" });
+    }
+    for (const [home, symbols] of homes) {
+      f.put(home, symbols.map((symbol) => `function ${symbol}() { return 1; }`).join("\n") + "\nsameType();");
+      f.policy.files.push({ path: home, layer: "frontend-ts", state: "unmigrated" });
     }
     const moved = f.run("inventory");
     expect(moved.exit).toBe(0);
     expect(moved.report.evidence[0]).toMatchObject({ accounted: 10, resolved: 0 });
     expect(moved.report.evidence[0].symbols.every((symbol: any) => symbol.status === "bound-unresolved")).toBe(true);
+    const carriedRows = moved.report.evidence[0].symbols.filter(
+      (item: any) => item.originalPath === engine && carried.includes(item.symbol),
+    );
+    expect(carriedRows.map((item: any) => item.presentPaths)).toEqual(carried.map(() => [dispatch]));
     expect(f.run().exit).not.toBe(0);
-    const engineMove = heldMoves.find((move: any) => move.from === "src/codegen/prepared-async-frame-engine.ts");
+    f.put(dispatch, "export {};");
+    expect(codes(f.run("inventory"))).toContain("evidence-symbol-missing");
+    f.put(dispatch, carried.map((symbol) => `function ${symbol}() { return 1; }`).join("\n") + "\nsameType();");
+    expect(f.run("inventory").exit).toBe(0);
+    const engineMove = heldMoves.find((move: any) => move.from === engine);
     expect(engineMove).toBeDefined();
     f.put(engineMove.to, "export {};");
     expect(codes(f.run("inventory"))).toContain("evidence-symbol-missing");
     f.policy.evidence[0].status = "resolved";
     expect(codes(f.run("inventory"))).toContain("evidence-policy");
+  });
+
+  describe("held evidence across a move chain (#7873)", () => {
+    type Move = [string, string, string[]?];
+    const chained = (moves: Move[]) => {
+      const f = fixture();
+      f.policy.evidence = [
+        {
+          id: "chain",
+          scope: "external-held-checkpoint",
+          status: "unresolved",
+          sourceRevision: "0000000",
+          expectedCount: 1,
+          symbols: [{ originalPath: "src/frontend/a.ts", symbol: "helper" }],
+        },
+      ];
+      f.policy.moves = moves.map(([from, to, symbols]) => ({ from, to, ...(symbols ? { symbols } : {}) }));
+      f.put("src/frontend/b.ts", "export {};");
+      f.put("src/frontend/c.ts", "export function helper() { return 1; }");
+      for (const path of ["src/frontend/b.ts", "src/frontend/c.ts"])
+        f.policy.files.push({ path, layer: "frontend-ts", state: "clean" });
+      return f;
+    };
+    const chain: Move[] = [
+      ["src/frontend/a.ts", "src/frontend/b.ts"],
+      ["src/frontend/b.ts", "src/frontend/c.ts"],
+    ];
+
+    it("binds a symbol at the end of A -> B -> C", () => {
+      const result = chained(chain).run("inventory");
+      expect(result.exit).toBe(0);
+      expect(result.report.evidence[0].symbols[0]).toMatchObject({
+        mappedPaths: ["src/frontend/a.ts", "src/frontend/b.ts", "src/frontend/c.ts"],
+        presentPaths: ["src/frontend/c.ts"],
+        status: "bound-unresolved",
+      });
+    });
+
+    it("reports a symbol deleted at the end of the chain", () => {
+      const f = chained(chain);
+      f.put("src/frontend/c.ts", "export {};");
+      expect(codes(f.run("inventory"))).toContain("evidence-symbol-missing");
+    });
+
+    it("fails on a move cycle instead of stopping", () => {
+      const result = chained([...chain, ["src/frontend/c.ts", "src/frontend/a.ts"]]).run("inventory");
+      expect(result.exit).not.toBe(0);
+      expect(codes(result)).toContain("move-cycle");
+    });
+
+    /** a.ts -> m1.ts -> ... -> c.ts in exactly `count` moves. */
+    const hops = (count: number): Move[] => {
+      const paths = [
+        "src/frontend/a.ts",
+        ...Array.from({ length: count - 1 }, (_, i) => `src/frontend/m${i + 1}.ts`),
+        "src/frontend/c.ts",
+      ];
+      return paths.slice(1).map((to, i) => [paths[i]!, to]);
+    };
+
+    it("follows exactly eight moves", () => {
+      const result = chained(hops(8)).run("inventory");
+      expect(result.exit).toBe(0);
+      expect(result.report.evidence[0].symbols[0]).toMatchObject({
+        presentPaths: ["src/frontend/c.ts"],
+        status: "bound-unresolved",
+      });
+    });
+
+    it("fails on nine moves", () => {
+      const result = chained(hops(9)).run("inventory");
+      expect(result.exit).not.toBe(0);
+      expect(codes(result)).toContain("move-chain-too-long");
+    });
+
+    it("carries only a move's listed symbols", () => {
+      const f = chained([["src/frontend/a.ts", "src/frontend/c.ts", ["helper"]]]);
+      f.put("src/frontend/a.ts", "export {};");
+      f.policy.files.push({ path: "src/frontend/a.ts", layer: "frontend-ts", state: "clean" });
+      const listed = f.run("inventory");
+      expect(listed.exit).toBe(0);
+      expect(listed.report.evidence[0].symbols[0]).toMatchObject({ presentPaths: ["src/frontend/c.ts"] });
+      // Deleted at the origin, not carried by the move: the same-named declaration at its target does not count.
+      f.policy.moves[0].symbols = ["other"];
+      expect(codes(f.run("inventory"))).toContain("evidence-symbol-missing");
+    });
+
+    it.each([
+      ["an empty list", []],
+      ["an object", {}],
+      ["a string", "helper"],
+    ])("rejects %s as a move's symbols", (_, symbols) => {
+      const f = chained([]);
+      f.policy.moves = [{ from: "src/frontend/a.ts", to: "src/frontend/c.ts", symbols }];
+      const result = f.run("inventory");
+      expect(result.exit).toBe(1);
+      expect(codes(result)).toContain("invalid-move");
+    });
+
+    it("counts a carried symbol only at the end of its chain", () => {
+      const f = chained([chain[0]!, ["src/frontend/b.ts", "src/frontend/c.ts", ["helper"]]]);
+      f.put("src/frontend/c.ts", "export {};");
+      // A same-named binding earlier in the chain must not stand in for the moved declaration.
+      f.put("src/frontend/b.ts", "export function zz() { const helper = 1; return helper; }");
+      expect(codes(f.run("inventory"))).toContain("evidence-symbol-missing");
+    });
   });
 });
