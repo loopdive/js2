@@ -23,16 +23,16 @@ it("matches a fresh RegExp literal after unrelated computed property writes", as
   );
 }, 300_000);
 
-it("checks the live RegExp exec method before matching a fresh literal", async () => {
-  await agreesWithNode(
-    `
-    RegExp.prototype.exec = function () { return null; };
-    var out = String("aaa".match(/a/) === null);
-  `,
-    true,
-    runnerOptions(),
-    freshRealmOut,
-  );
+// (#7826) %RegExp.prototype% is fixed, so replacing its exec aborts at the write, before any match could skip it.
+it("aborts at a write of the RegExp exec method before matching a fresh literal", async () => {
+  expect(
+    await abortsAtRunTime(
+      `RegExp.prototype.exec = function () { return null; }; var out = String("aaa".match(/a/) === null);`,
+      runnerOptions(),
+      undefined,
+      freshRealmOut,
+    ),
+  ).toMatch(/:builtins:unmodelled:%RegExp\.prototype%$/);
 }, 300_000);
 
 it("uses Annex B substring bounds for a dynamic string receiver", async () => {
