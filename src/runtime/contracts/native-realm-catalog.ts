@@ -260,6 +260,7 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "join",
   "forEach",
   "every",
+  "filter",
   "concat",
 ] as const;
 export const REGEXP_ID = "%RegExp%";
