@@ -229,47 +229,6 @@ export function Math_cos(x: number): number {
 `;
 
 /**
- * Math.atan — argument reduction to `|t| ≤ tan(22.5°)` via two SEQUENTIAL
- * mid-body statement-ifs (the from-ast subset takes mid-body ifs without an
- * else), then the odd minimax polynomial. Equivalent to the hand version's
- * `if ax > 2.414… {…} else if ax > 0.414… {…}`: the first branch sets
- * `ax = -1/ax ∈ (-0.414…, 0)`, so the second guard is then always false —
- * exactly the else semantics. Natural statement-if form (a `let`/reassign
- * following a non-returning mid-body if); the from-ast overlay mis-scoping
- * that once forced a ternary rewrite was fixed in #2856 (structurizer
- * materialized-leak) + #2981. The final `copysign(r, x)` is `x < 0 ? -r : r`
- * (r > 0 for every remaining x since the +∞/−∞/0 cases returned early, so
- * this equals copysign bit-for-bit). ±∞ → ±π/2, NaN → NaN, 0 → x (keeps
- * -0). Leaf (no callees). (#3204 follow-up)
- */
-const ATAN_SOURCE = `
-export function Math_atan(x: number): number {
-  if (x !== x) return x;
-  if (x > 1.7976931348623157e308) return 1.5707963267948966;
-  if (x < -1.7976931348623157e308) return -1.5707963267948966;
-  if (x === 0) return x;
-  let ax: number = Math.abs(x);
-  let offset: number = 0;
-  // Two SEQUENTIAL bare ifs (the from-ast subset takes mid-body ifs without
-  // an else). Equivalent to the hand version's if/else-if: when the first
-  // branch fires it sets ax = -1/ax ∈ (-0.414…, 0), so the second guard
-  // (ax > 0.414…) is then always false — exactly the else semantics.
-  if (ax > 2.414213562373095) {
-    offset = 1.5707963267948966;
-    ax = -(1 / ax);
-  }
-  if (ax > 0.414213562373095) {
-    offset = 0.7853981633974483;
-    ax = (ax - 1) / (ax + 1);
-  }
-  let t2: number = ax * ax;
-  let p: number = (((((((t2 * (-1 / 15) + 1 / 13) * t2 - 1 / 11) * t2 + 1 / 9) * t2 - 1 / 7) * t2 + 1 / 5) * t2 - 1 / 3) * t2 + 1) * ax;
-  let r: number = p + offset;
-  return x < 0 ? -r : r;
-}
-`;
-
-/**
  * Math.tan = sin/cos. NaN → NaN, `|x| == ∞` → NaN; otherwise
  * `Math_sin(x) / Math_cos(x)`. (#3204 follow-up)
  */
@@ -278,85 +237,6 @@ export function Math_tan(x: number): number {
   if (x !== x) return x;
   if (Math.abs(x) > 1.7976931348623157e308) return 0 / 0;
   return Math_sin(x) / Math_cos(x);
-}
-`;
-
-/**
- * Math.asin = atan(x / sqrt(1 - x²)). Domain guard `|x| > 1` → NaN; the
- * endpoints x = ±1 return ±π/2 directly (the general expression would
- * divide by sqrt(0) = 0). NaN → NaN. (#3204 follow-up)
- */
-const ASIN_SOURCE = `
-export function Math_asin(x: number): number {
-  if (x !== x) return x;
-  if (Math.abs(x) > 1) return 0 / 0;
-  if (x === 1) return 1.5707963267948966;
-  if (x === -1) return -1.5707963267948966;
-  return Math_atan(x / Math.sqrt(1 - x * x));
-}
-`;
-
-/**
- * Math.acos = π/2 - asin(x) = π/2 - atan(x / sqrt(1 - x²)). Domain guard
- * `|x| > 1` → NaN; x = 1 → 0, x = -1 → π. NaN → NaN. (#3204 follow-up)
- */
-const ACOS_SOURCE = `
-export function Math_acos(x: number): number {
-  if (x !== x) return x;
-  if (Math.abs(x) > 1) return 0 / 0;
-  if (x === 1) return 0;
-  if (x === -1) return 3.141592653589793;
-  return 1.5707963267948966 - Math_atan(x / Math.sqrt(1 - x * x));
-}
-`;
-
-/**
- * Math.atan2(y, x) — binary, pure f64 (#3226 pointer: NOT a dialect gap,
- * just 2-arg, so it flows through the generalized #3161 typed path with
- * `paramTypes: [F64, F64]`; the sole callee `Math_atan` stays unary f64).
- * Mirrors the deleted hand `Instr[]` body op-for-op — and, crucially,
- * calls the SAME self-hosted `Math_atan`, so results are bit-identical to
- * the hand version (they share that polynomial), not merely to JS Math.atan2.
- *
- * Dialect encodings of the hand ops:
- *   - NaN in either arg → return that NaN;
- *   - `copysign(mag, y)` with `mag >= 0` is `y < 0 ? -mag : mag` in the
- *     finite-nonzero-y branches (the sign of y is exactly its sign bit),
- *     and `1 / y < 0 ? -mag : mag` in the `y === 0` branch (probing the
- *     sign of ±0 via 1/±0 = ±Infinity);
- *   - `copysign(0, y)` for finite nonzero y is `y * 0` (IEEE multiply
- *     carries y's sign into the zero: (-5)*0 = -0, 5*0 = +0);
- *   - `x === ±Infinity` is `x > MAX_VALUE` / `x < -MAX_VALUE` (only ±Inf
- *     exceeds the finite max), `|y| === Infinity` is
- *     `Math.abs(y) > MAX_VALUE` (NaN already returned).
- * Constants are the exact f64s the hand body used: π = 3.141592653589793,
- * 3π/4 = 2.356194490192345, π/4 = 0.7853981633974483, π/2 = 1.5707963267948966.
- */
-const ATAN2_SOURCE = `
-export function Math_atan2(y: number, x: number): number {
-  if (y !== y) return y;
-  if (x !== x) return x;
-  if (y === 0) {
-    if (x > 0) return y;
-    if (x < 0) return 1 / y < 0 ? -3.141592653589793 : 3.141592653589793;
-    if (1 / x > 0) return y;
-    return 1 / y < 0 ? -3.141592653589793 : 3.141592653589793;
-  }
-  if (x > 1.7976931348623157e308) {
-    if (Math.abs(y) > 1.7976931348623157e308) return y < 0 ? -0.7853981633974483 : 0.7853981633974483;
-    return y * 0;
-  }
-  if (x < -1.7976931348623157e308) {
-    if (Math.abs(y) > 1.7976931348623157e308) return y < 0 ? -2.356194490192345 : 2.356194490192345;
-    return y < 0 ? -3.141592653589793 : 3.141592653589793;
-  }
-  if (Math.abs(y) > 1.7976931348623157e308) return y < 0 ? -1.5707963267948966 : 1.5707963267948966;
-  if (x > 0) return Math_atan(y / x);
-  if (x < 0) {
-    let a: number = Math_atan(y / x);
-    return y >= 0 ? a + 3.141592653589793 : a - 3.141592653589793;
-  }
-  return y < 0 ? -1.5707963267948966 : 1.5707963267948966;
 }
 `;
 
@@ -394,18 +274,13 @@ const REDUCE_TRIG: MathLibraryFunction = {
 };
 const SIN: MathLibraryFunction = { name: "Math_sin", arity: 1, callees: [REDUCE_TRIG], source: SIN_SOURCE };
 const COS: MathLibraryFunction = { name: "Math_cos", arity: 1, callees: [REDUCE_TRIG], source: COS_SOURCE };
-const ATAN: MathLibraryFunction = { name: "Math_atan", arity: 1, callees: [], source: ATAN_SOURCE };
 
 /** In library order (see `MATH_LIBRARY`): these precede `round` and `sign`. */
 export const LEGACY_CORE_FUNCTIONS: readonly MathLibraryFunction[] = [
   REDUCE_TRIG,
   SIN,
   COS,
-  ATAN,
   { name: "Math_tan", arity: 1, callees: [SIN, COS], source: TAN_SOURCE },
-  { name: "Math_asin", arity: 1, callees: [ATAN], source: ASIN_SOURCE },
-  { name: "Math_acos", arity: 1, callees: [ATAN], source: ACOS_SOURCE },
-  { name: "Math_atan2", arity: 2, callees: [ATAN], source: ATAN2_SOURCE },
   { name: "Math_log2", arity: 1, callees: [], source: LOG2_SOURCE },
   { name: "Math_log10", arity: 1, callees: [MATH_LOG], source: LOG10_SOURCE },
   { name: "Math_cbrt", arity: 1, callees: [], source: CBRT_SOURCE },

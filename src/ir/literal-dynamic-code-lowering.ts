@@ -4,6 +4,7 @@
  * program unless every site lowers (`literalDynamicCodeSiteRefusal`), so each arm only emits its site: an eval runs
  * the called script that holds its text, a `Function` site makes a fresh function object of its source's declaration.
  */
+import type { IrFuncRef } from "./core/value-references.js";
 import { ts } from "../ts-api.js";
 import {
   emitSourceCallableObject,
@@ -14,19 +15,18 @@ import type { IrFromAstResolver } from "./from-ast.js";
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
-import { irIntrinsicFuncRef, irUnitFuncRef } from "./callable-bindings.js";
-import { irDynamic, irVal, type IrFuncRef, type IrType, type IrValueId } from "./nodes.js";
+import { irIntrinsicFuncRef } from "./callable-bindings.js";
+import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import { lowerUnresolvableRead } from "./function-object-lowering.js";
 
 export interface LiteralDynamicCodeResolver {
   /** The authenticated eval entry for the live bindings read from this caller. */
   literalCallerEval?(
     call: ts.CallExpression,
-  ): { unit: SourceCallableUnit; inputs: readonly ts.Identifier[] } | undefined;
+  ): { callee: IrFuncRef; returnType: IrType | null; inputs: readonly ts.Identifier[] } | undefined;
   /**
    * (#7363 A2) The module-init of the called script that holds this direct eval's literal text
    * (`literal-dynamic-code.ts`): `null` when the text runs nothing; undefined when the call has no such script.
-   * `completion`: the init answers the eval's completion value.
    */
   literalEvalCalledInit?(
     call: ts.CallExpression,
@@ -55,12 +55,10 @@ export function lowerLiteralDynamicCodeSite(
   cx: LiteralDynamicCodeHost,
   read?: (id: ts.Identifier) => IrValueId,
 ): IrValueId | null | undefined {
-  const evaluation = read && ts.isCallExpression(site) && cx.resolver?.literalCallerEval?.(site);
-  if (evaluation && read) {
-    // A caller eval's source is a function declaration of the program, so it has its own unit.
-    const { unit, contract } = evaluation.unit;
-    const callee = irUnitFuncRef({ unitId: unit!.id, name: unit!.name });
-    cx.builder.emitCall(callee, evaluation.inputs.map(read), contract.returnType);
+  // (#7363) The eval's text, a function of the program called with its caller's current parameter values.
+  const callerEval = read && ts.isCallExpression(site) ? cx.resolver?.literalCallerEval?.(site) : undefined;
+  if (callerEval) {
+    cx.builder.emitCall(callerEval.callee, callerEval.inputs.map(read!), callerEval.returnType);
     return null;
   }
   const evaluationSite = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;

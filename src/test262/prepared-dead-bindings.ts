@@ -3,6 +3,7 @@ import type { CompileOptions } from "../index.js";
 import type { analyzeMultiSource } from "../checker/index.js";
 import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { preparedEntrySourceGoal } from "../compiler/prepared-code-strictness.js";
+import { constantStringValue } from "../shared/literal-string-value.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { deadBindingElisionApplies, elideDeadTopLevelBindings } from "../deadcode-elide.js";
 import type { CompileTargetProfile } from "../target-profile.js";
@@ -73,9 +74,19 @@ export function elideDeadBindings(
   const pinned = frontendErrorOffsets(source, scriptKind, analysis, options);
   if (!pinned) return files;
   const goal = preparedEntrySourceGoal(options);
-  const observeScriptVars = profile.target === "standalone" && (goal === "script" || (goal !== "module" && !ts.isExternalModule(source)));
-  const foldLiteralEvalAdditions =
-    options.allowJs === true && profile.backend === "wasmgc" && profile.target === "standalone" && goal === "script";
-  const elided = elideDeadTopLevelBindings(files[file]!, scriptKind, pinned, observeScriptVars, foldLiteralEvalAdditions);
+  const observeScriptVars =
+    profile.target === "standalone" && (goal === "script" || (goal !== "module" && !ts.isExternalModule(source)));
+  const evalText = foldsLiteralEvalAdditions(profile, options) ? constantStringValue : undefined;
+  const elided = elideDeadTopLevelBindings(files[file]!, scriptKind, pinned, observeScriptVars, evalText);
   return elided.elided.length === 0 ? files : { [file]: elided.source };
+}
+
+/** The lane whose literal eval sites fold string additions (`programLiteralDynamicCode`): a standalone JS Script. */
+function foldsLiteralEvalAdditions(profile: CompileTargetProfile, options: CompileOptions): boolean {
+  return (
+    options.allowJs === true &&
+    profile.backend === "wasmgc" &&
+    profile.target === "standalone" &&
+    preparedEntrySourceGoal(options) === "script"
+  );
 }

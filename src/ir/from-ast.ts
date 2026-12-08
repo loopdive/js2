@@ -674,7 +674,7 @@ export type CodeStrictness = (code: ts.FunctionLikeDeclaration | ts.SourceFile) 
 };
 
 export interface IrFromAstResolver
-  extends PreparedAsyncFromAstResolver, ModuleInitResolver, LiteralDynamicCodeResolver, ClassValueResolver {
+  extends PreparedAsyncFromAstResolver, ModuleInitResolver, ClassValueResolver, LiteralDynamicCodeResolver {
   /** Exact complete-source proof of a local closure's primordial call/apply member. */
   sourceClosureInvocation?(expression: ts.CallExpression): SourceClosureInvocationPlan | undefined;
   /** Exact higher-order parameter certified by the complete source invocation proof. */

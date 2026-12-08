@@ -15,16 +15,13 @@ export function preparedCodeStrictness(inferModuleStrictArguments: boolean | und
   return (node) => isStrictContext(node, inferModuleStrictArguments);
 }
 
-/** The entry's explicit source goal, when the options name one. */
+/** The entry's explicit source goal; undefined when the options leave it to the source. */
 export function preparedEntrySourceGoal({
   scriptGoal,
   inferModuleStrictArguments,
 }: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments">): "script" | "module" | undefined {
-  return scriptGoal === true || inferModuleStrictArguments === false
-    ? "script"
-    : inferModuleStrictArguments === true
-      ? "module"
-      : undefined;
+  if (scriptGoal === true || inferModuleStrictArguments === false) return "script";
+  return inferModuleStrictArguments === true ? "module" : undefined;
 }
 
 /**
@@ -39,9 +36,10 @@ export function preparedSourceOptions(
   }: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments" | "wit">,
   lane: Parameters<typeof exportCarrierProjection>[0],
 ) {
+  const entrySourceGoal = preparedEntrySourceGoal({ scriptGoal, inferModuleStrictArguments });
   const exportCarriers = exportCarrierProjection(lane, wit);
   return {
-    entrySourceGoal: preparedEntrySourceGoal({ scriptGoal, inferModuleStrictArguments }),
+    entrySourceGoal,
     codeStrictness: preparedCodeStrictness(inferModuleStrictArguments),
     ...(exportCarriers ? { exportCarrierProjection: exportCarriers } : {}),
   };

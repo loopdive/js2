@@ -1,19 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { annexBBlockFunctions, blockScopeStatements } from "../shared/annexb-block-functions.js";
 import { ts } from "../ts-api.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
-import { identifierWritesOf, isNonReferenceName, isBindingSiteName } from "../shared/binding-writes.js";
+import { isBindingSiteName } from "../shared/binding-writes.js";
 import {
-  sourceRunsDynamicCode,
-  sourceNamesReflectiveRoute,
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
   sourceMayWriteUnspelledMember,
 } from "../shared/intrinsic-prototype-writes.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
-import { isNumericLoopIndex } from "../shared/numeric-loop-index.js";
-import { constantStringValue } from "../shared/literal-string-value.js";
-import { namesBeforeScript } from "./analysis/ast-scope.js";
 import { REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
 
 /** The eval statement discards its result. The ordinary caller returns undefined after it. */
@@ -83,74 +77,95 @@ function internalCallees(
   return new Set([...locals].filter((name) => !unknown.has(name)));
 }
 
+/** The bindings an admitted text may read or write, and the callees proven internal to its evaluation. */
+interface IsolatedScope {
+  readonly names: ReadonlySet<string>;
+  readonly incoming: ReadonlySet<string>;
+  readonly callees: ReadonlySet<string>;
+}
+
 /** Only side-effect-free reads and ordinary binding writes can run unless the callee is proven internal.
  * The check walks escaping function bodies too, since they retain this environment after eval returns. */
-function isolatedStatements(
+function isolatedScript(
   script: ts.SourceFile,
   names: ReadonlySet<string>,
   locals: ReadonlySet<string>,
   incoming: ReadonlySet<string>,
 ): boolean {
-  const callees = internalCallees(script, locals, incoming);
-  const value = (node: ts.Expression): boolean => {
-    if (constant(node) || (ts.isIdentifier(node) && names.has(node.text))) return true;
-    if (ts.isParenthesizedExpression(node)) return value(node.expression);
-    if (ts.isDeleteExpression(node)) return ts.isIdentifier(node.expression) && incoming.has(node.expression.text);
-    if (ts.isTypeOfExpression(node) || ts.isVoidExpression(node)) return value(node.expression);
+  const scope: IsolatedScope = { names, incoming, callees: internalCallees(script, locals, incoming) };
+  return isolatedStatements(script.statements, scope);
+}
+
+function isolatedValue(node: ts.Expression, scope: IsolatedScope): boolean {
+  if (constant(node) || (ts.isIdentifier(node) && scope.names.has(node.text))) return true;
+  if (ts.isParenthesizedExpression(node) || ts.isTypeOfExpression(node) || ts.isVoidExpression(node))
+    return isolatedValue(node.expression, scope);
+  // Deleting a parameter binding is an observable `false`, never a deletion.
+  if (ts.isDeleteExpression(node)) return ts.isIdentifier(node.expression) && scope.incoming.has(node.expression.text);
+  return (
+    ts.isCallExpression(node) &&
+    !node.questionDotToken &&
+    ts.isIdentifier(node.expression) &&
+    scope.callees.has(node.expression.text) &&
+    node.arguments.every((arg) => isolatedValue(arg, scope))
+  );
+}
+
+function isolatedStatements(list: readonly ts.Statement[], scope: IsolatedScope): boolean {
+  return list.every((stmt) => isolatedStatement(stmt, scope));
+}
+
+function isolatedStatement(stmt: ts.Statement, scope: IsolatedScope): boolean {
+  if (ts.isBlock(stmt)) return isolatedStatements(stmt.statements, scope);
+  if (ts.isEmptyStatement(stmt)) return true;
+  if (ts.isReturnStatement(stmt)) return !stmt.expression || isolatedValue(stmt.expression, scope);
+  if (ts.isBreakStatement(stmt)) return !stmt.label && !!ts.findAncestor(stmt, ts.isSwitchStatement);
+  if (ts.isSwitchStatement(stmt))
     return (
-      ts.isCallExpression(node) &&
-      !node.questionDotToken &&
-      ts.isIdentifier(node.expression) &&
-      callees.has(node.expression.text) &&
-      node.arguments.every(value)
+      isolatedValue(stmt.expression, scope) &&
+      stmt.caseBlock.clauses.every(
+        (clause) =>
+          (!ts.isCaseClause(clause) || isolatedValue(clause.expression, scope)) &&
+          isolatedStatements(clause.statements, scope),
+      )
     );
-  };
-  const statement = (stmt: ts.Statement): boolean => {
-    if (ts.isBlock(stmt)) return stmt.statements.every(statement);
-    if (ts.isEmptyStatement(stmt)) return true;
-    if (ts.isReturnStatement(stmt)) return !stmt.expression || value(stmt.expression);
-    if (ts.isSwitchStatement(stmt))
-      return (
-        value(stmt.expression) &&
-        stmt.caseBlock.clauses.every(
-          (clause) => (!ts.isCaseClause(clause) || value(clause.expression)) && clause.statements.every(statement),
-        )
-      );
-    if (ts.isBreakStatement(stmt)) return !stmt.label && !!ts.findAncestor(stmt, ts.isSwitchStatement);
-    if (ts.isIfStatement(stmt))
-      return (
-        value(stmt.expression) &&
-        statement(stmt.thenStatement) &&
-        (!stmt.elseStatement || statement(stmt.elseStatement))
-      );
-    if (ts.isFunctionDeclaration(stmt))
-      return (
-        !!stmt.name &&
-        safeName(stmt.name.text) &&
-        !stmt.modifiers?.length &&
-        !stmt.asteriskToken &&
-        !stmt.parameters.length &&
-        !!stmt.body &&
-        stmt.body.statements.every(statement)
-      );
-    if (ts.isVariableStatement(stmt))
-      return (
-        !(stmt.declarationList.flags & ts.NodeFlags.BlockScoped) &&
-        stmt.declarationList.declarations.every(
-          (d) => ts.isIdentifier(d.name) && safeName(d.name.text) && (!d.initializer || value(d.initializer)),
-        )
-      );
-    if (!ts.isExpressionStatement(stmt)) return false;
-    const expr = stmt.expression;
-    if (!ts.isBinaryExpression(expr)) return value(expr);
+  if (ts.isIfStatement(stmt))
     return (
-      expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(expr.left) &&
-      names.has(expr.left.text) &&
-      value(expr.right)
+      isolatedValue(stmt.expression, scope) &&
+      isolatedStatement(stmt.thenStatement, scope) &&
+      (!stmt.elseStatement || isolatedStatement(stmt.elseStatement, scope))
     );
-  };
-  return script.statements.every(statement);
+  if (ts.isFunctionDeclaration(stmt) || ts.isVariableStatement(stmt)) return isolatedDeclaration(stmt, scope);
+  if (!ts.isExpressionStatement(stmt)) return false;
+  const expr = stmt.expression;
+  if (!ts.isBinaryExpression(expr)) return isolatedValue(expr, scope);
+  return (
+    expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isIdentifier(expr.left) &&
+    scope.names.has(expr.left.text) &&
+    isolatedValue(expr.right, scope)
+  );
+}
+
+/** A parameterless plain function whose body is admitted, or `var`s of plain names with admitted initializers. */
+function isolatedDeclaration(stmt: ts.FunctionDeclaration | ts.VariableStatement, scope: IsolatedScope): boolean {
+  if (ts.isFunctionDeclaration(stmt))
+    return (
+      !!stmt.name &&
+      safeName(stmt.name.text) &&
+      !stmt.modifiers?.length &&
+      !stmt.asteriskToken &&
+      !stmt.parameters.length &&
+      !!stmt.body &&
+      isolatedStatements(stmt.body.statements, scope)
+    );
+  return (
+    !(stmt.declarationList.flags & ts.NodeFlags.BlockScoped) &&
+    stmt.declarationList.declarations.every(
+      (d) =>
+        ts.isIdentifier(d.name) && safeName(d.name.text) && (!d.initializer || isolatedValue(d.initializer, scope)),
+    )
+  );
 }
 
 /** Refuse typed or competing homes: a second declaration with an initializer or a function of the same name can
@@ -213,140 +228,5 @@ export function hasIsolatedEvalBindings(
   const names = new Set([...locals, ...incoming]);
   if (![...names].every(safeName)) return false;
   for (const name of uninitializedGlobals(entry, closedSites)) names.add(name);
-  return isolatedStatements(sourceFile, names, locals, incoming);
-}
-
-/** The lexical environments opened by admitted blocks, scripts and switch clauses.
- * In particular, a cancelled Annex B declaration remains bound inside its own block. */
-function lexicalBinding(id: ts.Identifier): boolean {
-  for (let scope: ts.Node | undefined = id.parent; scope; scope = scope.parent) {
-    const statements = ts.isSourceFile(scope) ? scope.statements : blockScopeStatements(scope);
-    if (
-      statements?.some((stmt) =>
-        ts.isFunctionDeclaration(stmt)
-          ? stmt.name?.text === id.text
-          : ts.isVariableStatement(stmt) &&
-            !!(stmt.declarationList.flags & ts.NodeFlags.BlockScoped) &&
-            stmt.declarationList.declarations.some((decl) => ts.isIdentifier(decl.name) && decl.name.text === id.text),
-      )
-    )
-      return true;
-  }
-  return false;
-}
-
-/** Reads reached through a computed member or a reflective primitive can recover an active
- * function or its arguments. The Wasm script initializer carries no reflective function frame. */
-const frameProperties = new Set([
-  "caller",
-  "callee",
-  "arguments",
-  "stack",
-  "captureStackTrace",
-  "prepareStackTrace",
-  "getOwnPropertyDescriptor",
-  "getOwnPropertyDescriptors",
-  "__lookupGetter__",
-  "__lookupSetter__",
-]);
-function mayInspectActivation(file: ts.SourceFile): boolean {
-  const observes = (node: ts.Node): boolean => {
-    if (
-      ts.isIdentifier(node) &&
-      frameProperties.has(node.text) &&
-      (node.text !== "arguments" ||
-        isNonReferenceName(node) ||
-        ts.isBindingElement(node.parent) ||
-        ts.isShorthandPropertyAssignment(node.parent))
-    )
-      return true;
-    if (ts.isStringLiteralLike(node) && frameProperties.has(node.text)) return true;
-    const key = ts.isElementAccessExpression(node)
-      ? node.argumentExpression
-      : ts.isComputedPropertyName(node)
-        ? node.expression
-        : undefined;
-    if (key) {
-      const known = constantStringValue(key);
-      if (known === undefined ? !isNumericLoopIndex(key) : frameProperties.has(known)) return true;
-    }
-    return ts.forEachChild(node, observes) === true;
-  };
-  return observes(file);
-}
-
-/** A called script block supplies exactly the fresh lexical environment of this eval. It has no
- * function activation of its own. No var binding is installed in the caller, and every external
- * reference must resolve through to the same script environment from the original call site. */
-export function lexicalEvalBlockText(
-  site: ts.CallExpression,
-  script: ts.SourceFile,
-  varNames: ReadonlySet<string>,
-  closedSites: ReadonlySet<ts.Node>,
-): string | undefined {
-  const entry = site.getSourceFile();
-  if (
-    varNames.size ||
-    mayInspectActivation(entry) ||
-    mayInspectActivation(script) ||
-    sourceMayWriteBindingUnseen(entry, "eval", { closedSites }) ||
-    sourceMayWriteGlobalObject(entry) ||
-    sourceMayWriteUnspelledMember(entry) ||
-    sourceRunsDynamicCode(script) ||
-    sourceNamesReflectiveRoute(script) ||
-    sourceMayWriteGlobalObject(script) ||
-    sourceMayWriteUnspelledMember(script)
-  )
-    return;
-  const globals = uninitializedGlobals(entry, closedSites);
-  const callerNames = namesBeforeScript(site);
-  const caller = isolatedEvalOwner(site)!;
-  const lostCapability = (n: ts.Node): boolean => {
-    if (
-      n.kind === ts.SyntaxKind.ImportKeyword ||
-      n.kind === ts.SyntaxKind.ThisKeyword ||
-      n.kind === ts.SyntaxKind.SuperKeyword ||
-      ts.isMetaProperty(n) ||
-      ts.isWithStatement(n)
-    )
-      return true;
-    if (
-      ts.isIdentifier(n) &&
-      !isNonReferenceName(n) &&
-      !isBindingSiteName(n) &&
-      (!safeName(n.text) || callerNames.has(n.text))
-    )
-      return true;
-    if (
-      !ts.isVariableDeclaration(n) &&
-      identifierWritesOf(n).some(
-        (write) => !isBindingSiteName(write.target) && !lexicalBinding(write.target) && !globals.has(write.target.text),
-      )
-    )
-      return true;
-    return ts.forEachChild(n, lostCapability) === true;
-  };
-  if (lostCapability(script)) return;
-  let text = script.text;
-  for (const fn of [...annexBBlockFunctions(script)].reverse()) {
-    if (
-      fn.writesVar &&
-      caller.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === fn.declaration.name.text)
-    )
-      return;
-    const declaration = fn.declaration;
-    const name = declaration.name.text;
-    const observes = (node: ts.Node): boolean => {
-      if (node === declaration) return false;
-      if (ts.isIdentifier(node) && node.text === name) return true;
-      return ts.forEachChild(node, observes) === true;
-    };
-    if (observes(fn.writesVar ? script : fn.scope)) return;
-    // A discarded named expression keeps the function text and leaves its name private.
-    // An eval-local var also needs a whole-text non-use proof and a fresh caller binding.
-    const start = declaration.getStart(script),
-      end = declaration.end;
-    text = text.slice(0, start) + "(" + text.slice(start, end) + ");" + text.slice(end);
-  }
-  return `{\n${text}\n}`;
+  return isolatedScript(sourceFile, names, locals, incoming);
 }

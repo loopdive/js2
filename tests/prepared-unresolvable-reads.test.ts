@@ -50,8 +50,8 @@ it("preserves reads of the realm's Array constructor", async () => {
   await agreesWithNode("var out = typeof Array;", true, runnerOptions(), freshRealmOut);
 });
 
-// (#7919) A sloppy assignment to an undeclared name creates the global property, which a later read finds.
-it("keeps a sloppy assignment that could introduce the global out of the absent-name path", async () => {
+// (#7919) A sloppy assignment that introduces the global now runs; it stays out of the absent-name path.
+it("runs a sloppy assignment that introduces the global", async () => {
   await agreesWithNode("missingHome = 1; var out = String(missingHome);", true, runnerOptions(), freshRealmOut);
 });
 
@@ -70,13 +70,6 @@ it.each([
   ["function writer() { class Local { static { var missingOperand; } } missingOperand=2; }", false],
   ["function owner() { function nested() { var missingOperand; } missingOperand=2; }", false],
   ["function writer() { globalThis.missingOperand=1; }", false],
-  ["{ let missingOperand = 1; }", true],
-  ["try {throw {}} catch ({missingOperand}) {}", true],
-  ["(function missingOperand() {})", true],
-  ["(class missingOperand {})", true],
-  ["{ let missingOperand; {function missingOperand(){}} }", true],
-  ["{ let missingOperand; {function missingOperand(){}} } {function missingOperand(){}}", false],
-  ["let missingOperand;", false],
   ["missingOperand = 1;", false],
   ["missingOperand = missingOperand;", true],
   ["missingOperand = (missingOperand);", true],

@@ -97,6 +97,14 @@ describe("private activation for one direct sloppy eval", () => {
       'var first,second;function probe(x,y){eval("first=x;second=y");}var a={},b={};probe(a,b);if(first!==a || second!==b)throw 1;',
     ],
     [
+      "a parameterless declared caller instantiates fresh vars on every call",
+      'var seen;function probe(){eval("seen=v;var v=1;");}probe();probe();if(seen!==undefined)throw 1;',
+    ],
+    [
+      "a parameterless declared caller instantiates a fresh function on every call",
+      'var seen,out;function probe(){eval("seen=get;function get(){return 1} out=get;");}probe();var first=out;probe();if(seen!==out || first===out)throw 1;',
+    ],
+    [
       "closures capture fresh bindings",
       'var out;function probe(x){eval("function get(){return x} out=get;");}probe(3);var first=out;probe(8);if(first()!==3 || out()!==8 || first===out)throw 1;',
     ],

@@ -12,8 +12,6 @@
  * - `activation-eval` (#7363): an ordinary function runs a verified text with its current parameter values. The
  *   evaluation instantiates its own functions before statements and preserves caller values until an assignment
  *   or Annex B copy executes. Callees originating outside this evaluation can observe its frame and are refused.
- * - `lexical-eval` (#7363): a called Script block supplies a fresh lexical environment when external references
- *   resolve to the original script and the caller's variable environment cannot be observed.
  * - `function` (#7487): a call or `new` of the global `Function` whose arguments are all string literals. Its source
  *   is the one function declaration CreateDynamicFunction parses (§20.2.1.1.1), named
  *   `__js2wasm_dynamic_function_<N>` so that it binds no name user code can see; it is declaration-only, so startup
@@ -41,7 +39,7 @@ import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lex
 import { isCommaExpression } from "../shared/binding-writes.js";
 import { planModuleInitChunks } from "../shared/module-init-chunk-plan.js";
 import { resolvesToSourceBinding } from "./analysis/ast-scope.js";
-import { isolatedEvalOwner, hasIsolatedEvalBindings, lexicalEvalBlockText } from "./isolated-activation-eval.js";
+import { isolatedEvalOwner, hasIsolatedEvalBindings } from "./isolated-activation-eval.js";
 import { MODULE_INIT_UNIT_NAME } from "./module-init.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { PreparedIrProgramInvariantError } from "./program/errors.js";
@@ -53,13 +51,8 @@ export type LiteralDynamicCodeKind =
   | "completion-eval"
   | "activation-eval"
   | "global-var-eval"
-  | "lexical-eval"
   | "lexical-block-eval"
   | "function";
-
-function isCallerEval(kind: LiteralDynamicCodeKind): boolean {
-  return kind === "activation-eval" || kind === "lexical-eval";
-}
 
 /** A qualifying site, its kind, and the program script that holds its text. */
 export interface LiteralDynamicCodeSource {
@@ -70,6 +63,7 @@ export interface LiteralDynamicCodeSource {
 
 /** What the receipt proves of a program's relation, by site and by source. */
 export interface LiteralDynamicCodeReceipt {
+  /** Each eval site whose text runs as the called script it names. */
   readonly evalCalls: ReadonlyMap<ts.CallExpression, ts.SourceFile>;
   readonly functionSites: ReadonlyMap<ts.CallExpression | ts.NewExpression, ts.SourceFile>;
   readonly sources: ReadonlySet<ts.SourceFile>;
@@ -81,6 +75,7 @@ export interface LiteralDynamicCodeReceipt {
   readonly lexicalBlockEvalSources: ReadonlySet<ts.SourceFile>;
   /** Callers whose only statement runs a verified text with no receiver observation. */
   readonly isolatedEvalOwners: ReadonlySet<ts.Node>;
+  /** Each eval site, disjoint from `evalCalls`, whose text is a function called with its caller's parameters. */
   readonly callerEvalFunctions: ReadonlyMap<
     ts.CallExpression,
     { readonly source: ts.SourceFile; readonly inputs: readonly ts.Identifier[] }
@@ -93,7 +88,11 @@ export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls
   Partial<
     Pick<
       LiteralDynamicCodeReceipt,
-      "isolatedEvalOwners" | "completionSources" | "lexicalBlockEvalSources" | "publishingEvalSources"
+      | "isolatedEvalOwners"
+      | "callerEvalFunctions"
+      | "completionSources"
+      | "lexicalBlockEvalSources"
+      | "publishingEvalSources"
     >
   >;
 
@@ -146,7 +145,7 @@ export function pairLiteralDynamicCodeSources(
   const sites = new Map(
     qualifyingSites(
       entry,
-      added.some((row) => isCallerEval(row.kind)),
+      added.some((row) => row.kind === "activation-eval"),
       added.some((row) => row.kind === "completion-eval"),
       added.some((row) => row.kind === "lexical-block-eval" || row.kind === "global-var-eval"),
     ).map((site) => [site.name, site]),
@@ -186,7 +185,7 @@ export function verifyLiteralDynamicCodeSources(
   const isolated =
     allowActivation &&
     !!rows?.length &&
-    rows.every((row) => isCallerEval(row.kind)) &&
+    rows.every((row) => row.kind === "activation-eval") &&
     sourceFiles.length === rows.length + 1 &&
     sourceFiles.includes(entry);
   const completion = allowActivation && !!rows?.some((row) => row.kind === "completion-eval");
@@ -225,7 +224,17 @@ export function verifyLiteralDynamicCodeSources(
     if (expected?.kind !== kind) refused(`the site is not a qualifying ${kind} site`);
     if (expected!.text !== source.text) refused("the source text is not the site's text");
     if (kind !== "function") {
-      evalCalls.set(site as ts.CallExpression, source);
+      const owner = kind === "activation-eval" ? isolatedEvalOwner(site as ts.CallExpression) : undefined;
+      if (owner) isolatedEvalOwners.add(owner);
+      if (owner?.parameters.length)
+        callerEvalFunctions.set(site as ts.CallExpression, {
+          source,
+          inputs: owner.parameters.map((p) => p.name as ts.Identifier),
+        });
+      else {
+        evalCalls.set(site as ts.CallExpression, source);
+        calledSources.add(source);
+      }
       if (kind === "global-var-eval") {
         const names = publishingEvalNames(source);
         if (!names)
@@ -237,14 +246,6 @@ export function verifyLiteralDynamicCodeSources(
       }
       if (kind === "lexical-block-eval") lexicalBlockEvalSources.add(source);
       if (kind === "completion-eval") completionSources.add(source);
-      const owner = isCallerEval(kind) ? isolatedEvalOwner(site as ts.CallExpression) : undefined;
-      if (owner) isolatedEvalOwners.add(owner);
-      if (kind === "activation-eval" && owner?.parameters.length)
-        callerEvalFunctions.set(site as ts.CallExpression, {
-          source,
-          inputs: owner.parameters.map((p) => p.name as ts.Identifier),
-        });
-      else calledSources.add(source);
     } else functionSites.set(site, source);
   }
   return {
@@ -280,7 +281,7 @@ export function literalDynamicCodeSiteRefusal(
   checker?: ts.TypeChecker,
 ): IrUnsupportedError | undefined {
   const kinds = [
-    ["eval", code.evalCalls.keys()],
+    ["eval", literalEvalSites(code)],
     ["function", code.functionSites.keys()],
   ] as const;
   for (const [kind, sites] of kinds)
@@ -312,7 +313,12 @@ export function literalDynamicCodeSiteRefusal(
  * runs no code the program's sources do not show.
  */
 export function literalDynamicCodeCallees(code: LiteralDynamicCodeSites): ReadonlySet<ts.Node> {
-  return new Set([...code.evalCalls.keys(), ...code.functionSites.keys()].map((site) => site.expression));
+  return new Set([...literalEvalSites(code), ...code.functionSites.keys()].map((site) => site.expression));
+}
+
+/** Every literal eval site: one that runs a called script and one that calls its caller's function. */
+export function literalEvalSites(code: LiteralDynamicCodeSites): readonly ts.CallExpression[] {
+  return [...code.evalCalls.keys(), ...(code.callerEvalFunctions?.keys() ?? [])];
 }
 
 /**
@@ -384,7 +390,6 @@ function qualifyingSites(
     "global-var-eval": 0,
     "lexical-block-eval": 0,
     "activation-eval": 0,
-    "lexical-eval": 0,
   };
   const add = (site: QualifyingSite["site"], kind: LiteralDynamicCodeKind, text: string | undefined) => {
     if (text !== undefined) sites.push({ site, kind, name: literalDynamicCodeFileName(kind, counts[kind]++), text });
@@ -415,7 +420,7 @@ function qualifyingSites(
   for (const [index, { site, text }] of candidates.entries()) {
     const body = isolatedActivationEvalText(site, text, closed, index);
     if (body === undefined) return [];
-    add(site, body.kind, body.text);
+    add(site, "activation-eval", body);
   }
   return sites;
 }
@@ -455,37 +460,27 @@ function isolatedActivationEvalText(
   text: string,
   closedSites: ReadonlySet<ts.Node>,
   index: number,
-): Pick<LiteralDynamicCodeText, "kind" | "text"> | undefined {
+): string | undefined {
   const owner = isolatedEvalOwner(site);
-  if (!owner || evalBodyHasUseStrictDirective(site.getSourceFile().statements) || hasHtmlLikeComment(text)) return;
-  // A HashbangComment is valid only at offset zero. The nested Script or function
-  // block keeps its comment and line endings when the original text moves.
-  if (text.startsWith("#!")) text = "//" + text.slice(2);
+  if (!owner || hasHtmlLikeComment(text)) return;
+  const formalNames = owner.parameters.map((p) => (p.name as ts.Identifier).text);
   const script = parseEvalSource(text, false, false);
   const declared = foldedEvalDeclarationNames(script.sourceFile);
   if (
     script.evalIsStrict ||
-    ts.isExternalModule(script.sourceFile) ||
     hasScriptOnlyEarlyError(script.sourceFile) ||
-    foldedEvalStaticSyntaxError(site, true, script, declared, undefined) !== undefined
-  )
-    return;
-  if (
+    foldedEvalStaticSyntaxError(site, true, script, declared, undefined) !== undefined ||
     !hasIsolatedEvalBindings(
       site,
       script.sourceFile,
       [...declared.varNames, ...declared.blockFunctionNames],
-      owner.parameters.map((p) => (p.name as ts.Identifier).text),
+      formalNames,
       closedSites,
     )
-  ) {
-    const block = lexicalEvalBlockText(site, script.sourceFile, declared.varNames, closedSites);
-    if (block !== undefined) return { kind: "lexical-eval", text: block };
+  )
     return;
-  }
-  if (owner.parameters.length) {
+  if (formalNames.length) {
     if (usesReservedDynamicFunctionPrefix(site.getSourceFile())) return;
-    const formalNames = owner.parameters.map((p) => (p.name as ts.Identifier).text);
     const slots = formalNames.map((_, i) => DYNAMIC_FUNCTION_PREFIX + "slot_" + i);
     // EvalDeclarationInstantiation initializes function declarations before the first statement.
     // Other existing caller bindings retain their value until an executed var initializer or Annex B copy.
@@ -493,12 +488,9 @@ function isolatedActivationEvalText(
       script.sourceFile.statements.filter(ts.isFunctionDeclaration).map((fn) => fn.name?.text),
     );
     const init = formalNames.flatMap((name, i) => (instantiated.has(name) ? [] : [`var ${name} = ${slots[i]};`]));
-    return {
-      kind: "activation-eval",
-      text: `function ${DYNAMIC_FUNCTION_PREFIX}eval_${index}(${slots.join(",")}) {\n${init.join("\n")}\n${text}\n}`,
-    };
+    return `function ${DYNAMIC_FUNCTION_PREFIX}eval_${index}(${slots.join(",")}) {\n${init.join("\n")}\n${text}\n}`;
   }
-  return { kind: "activation-eval", text: `(function(){\n${text}\n})();` };
+  return `(function(){\n${text}\n})();`;
 }
 
 /** The text a qualifying eval site runs; undefined when the site does not qualify. */

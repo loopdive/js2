@@ -98,8 +98,8 @@ export interface SourceUnitLowering {
     | "functionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
-    | "callerEvalFunctions"
     | "publishingEvalSources"
+    | "callerEvalFunctions"
   >;
 }
 
@@ -175,8 +175,13 @@ function lowerUnitOnce(
     literalCallerEval: (call) => {
       const evaluation = lowering.literalCode.callerEvalFunctions.get(call);
       if (!evaluation) return undefined;
+      const declaration = literalFunctionDeclaration(evaluation.source);
+      const { unit, contract } = sourceCallableUnit(identity, lowering.signatures, declaration);
+      if (!unit)
+        throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a caller eval source has no function unit");
       return {
-        unit: sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(evaluation.source)),
+        callee: irUnitFuncRef({ unitId: unit.id, name: unit.name }),
+        returnType: contract.returnType,
         inputs: evaluation.inputs,
       };
     },
