@@ -64,7 +64,12 @@ export function emitThrowTypeErrorUnlessObject(builder: IrFunctionBuilder, value
 }
 
 /** §7.1.18 ToObject's TypeError, for a `dynamic` value: `undefined` or `null`. */
-export function emitThrowTypeErrorIfNullish(builder: IrFunctionBuilder, value: IrValueId, message: string): void {
-  emitThrowTypeErrorIf(builder, builder.emitTagTest(value, JS_TAG_IDS.Undefined), message);
-  emitThrowTypeErrorIf(builder, builder.emitTagTest(value, JS_TAG_IDS.Null), message);
+export function emitThrowTypeErrorIfNullish(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  message: string,
+  maker: TypeErrorMaker = "__new_TypeError",
+): void {
+  emitThrowTypeErrorIf(builder, builder.emitTagTest(value, JS_TAG_IDS.Undefined), message, maker);
+  emitThrowTypeErrorIf(builder, builder.emitTagTest(value, JS_TAG_IDS.Null), message, maker);
 }

@@ -3,8 +3,7 @@
 // #7926 — on the Prepared path a dynamic parameter's default (§10.2.11 step 26) runs in the body's entry exactly when
 // its argument is undefined, for declarations, function expressions, arrows and object methods. The first default is
 // the function's `length`; a non-simple list's arguments object is unmapped. A default that reads its own or a later
-// parameter (its TDZ), or a binding pattern's default, is refused by name. Each compile takes seconds, so the
-// sub-checks are batched.
+// parameter (its TDZ) is refused by name. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
 
@@ -39,13 +38,10 @@ var out = f.length + "," + g.length + "," + h.length + "," + r() + "," + r(undef
 );
 
 it(
-  "a default that reads its own or a later parameter, or a binding pattern's default, is refused by name",
+  "a default that reads its own or a later parameter is refused by name",
   async () => {
     expect(await refusal(`function f(a = b, b) { return a; } var out = f();`)).toContain(
-      "ir/from-ast: a default reads a parameter in its TDZ (f)",
-    );
-    expect(await refusal(`function g({ a } = { a: 1 }) { return a; } var out = g();`)).toContain(
-      "ir/from-ast: a binding pattern parameter has a default (g)",
+      "ir/from-ast: a parameter reads a binding in its TDZ (f)",
     );
   },
   SLOW,

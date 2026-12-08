@@ -2274,12 +2274,20 @@
       "nextBoundary": "Frontend `delete` lowering (a dynamic member, an operand that is no property reference, the dropped statement form) moved out of from-ast (#7609); moves with from-ast's frontend half."
     },
     {
-      "path": "src/ir/parameter-defaults.ts",
+      "path": "src/ir/dynamic-binding-pattern.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7928",
+      "nextBoundary": "Frontend binding pattern over a dynamic value (nested object and array patterns, element defaults, computed keys, by [[Get]]), called from from-ast's lowerBindingPattern; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/parameter-entry-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "7926",
-      "nextBoundary": "Frontend parameter defaults of a dynamic function (the TDZ refusal, the entry conditional, the all-dynamic signature test), called from from-ast's two entry paths; moves with from-ast's frontend half."
+      "nextBoundary": "Frontend entry bindings of a dynamic function (#7926 defaults, #7928 dynamic patterns, in order; the TDZ refusal, the default conditional, the all-dynamic signature test), called from from-ast's two entry paths; moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/arguments-object.ts",
