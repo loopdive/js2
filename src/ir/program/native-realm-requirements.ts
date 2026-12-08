@@ -1,4 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
+import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
+import { REALM_GLOBAL_NAMES, OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-keys.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   DATE_ID,
@@ -73,6 +76,11 @@ export interface NativeRealmDescription {
    */
   readonly restrictedFunctionAccessors: boolean;
   readonly scriptProperties?: readonly string[];
+  /**
+   * (#7372 slice 3, #7363) The global object's keys no realm property answers: a key only a sloppy write creates, or
+   * one only a global direct eval's `var` instantiates. Each is proven absent until that write or eval runs.
+   */
+  readonly createdProperties?: readonly string[];
   readonly numberUses: readonly {
     readonly occurrence: number;
     readonly semanticOccurrence: number;
@@ -334,6 +342,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: (uses) => [
       ...raisedErrors(uses).map((name) => `%${name}%`),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
+      ...uses.flatMap(({ feature, selector }) => {
+        const name =
+          feature === "js.object.create-error" && selector !== undefined
+            ? NATIVE_ERROR_CONSTRUCTORS[selector]
+            : undefined;
+        return name === undefined ? [] : [`%${name}%`];
+      }),
     ],
   },
   // The wrapper families and (#7609) the global object: each constructor and the global object the IR reads, alone;
@@ -367,7 +382,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.set-date-time",
       "js.object.date-utc",
     ]),
-    base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_UTC_ID],
+    base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
   // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
@@ -536,10 +551,34 @@ function calculate(
   const numbers = numberUses(access);
   const held = new Set([...heldFamilies(access.uses, program), ...heldPrototypeMethods(access.uses)]);
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
-    bindings.flatMap((binding) => (binding.objectProperty ? binding.names : [])),
+    bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
   );
-  if (scriptProperties.length) held.add(GLOBAL_OBJECT_ID);
-  if (!selectedSource && !access.uses.length && !numbers.length && !scriptProperties.length) return undefined;
+  // (#7363) A global direct eval's `var` name, read through the global binding object by its constant key.
+  const evalPropertyKeys = access.uses.flatMap(({ feature, constantKey }) =>
+    feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
+  );
+  if (
+    evalPropertyKeys.some(
+      (name) =>
+        isProvidedGlobalName(name) ||
+        REALM_GLOBAL_NAMES.has(name) ||
+        OBJECT_PROTOTYPE_KEYS.has(name) ||
+        Object.hasOwn(Object.prototype, name),
+    )
+  )
+    fail("eval property collides with an intrinsic");
+  const createdProperties = [
+    ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
+  ];
+  if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
+  if (
+    !selectedSource &&
+    !access.uses.length &&
+    !numbers.length &&
+    !scriptProperties.length &&
+    !createdProperties.length
+  )
+    return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
   if (!anchor) fail("missing prepared entry anchor");
   return {
@@ -552,6 +591,7 @@ function calculate(
     intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
     ...(scriptProperties.length ? { scriptProperties } : {}),
+    ...(createdProperties.length ? { createdProperties } : {}),
     numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

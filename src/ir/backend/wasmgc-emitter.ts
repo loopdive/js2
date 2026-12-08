@@ -406,13 +406,23 @@ export class WasmGcEmitter implements BackendEmitter<Instr[]> {
   // struct.new/get pushes in lower.ts. The caller has already emitted the
   // lifted function reference through emitFuncRef, captures, and any required
   // ref.cast.
-  emitClosureNew(layout: IrClosureLowering, _captureCount: number, out: Instr[]): void {
+  emitClosureNew(
+    layout: IrClosureLowering,
+    _captureCount: number,
+    out: Instr[],
+    method?: string,
+    target?: number,
+  ): void {
     const authorityGlobalIdx = layout.domCallbackAuthorityGlobalIdx?.();
     if (authorityGlobalIdx !== undefined && layout.realmStateInitializer !== undefined)
       throw new Error("closure allocation cannot combine unrelated DOM and realm state tails");
     if (authorityGlobalIdx !== undefined) out.push({ op: "global.get", index: authorityGlobalIdx });
     if (layout.realmStateInitializer !== undefined) out.push({ op: "call", funcIdx: layout.realmStateInitializer });
-    out.push({ op: "struct.new", typeIdx: layout.structTypeIdx });
+    out.push({
+      op: "struct.new",
+      typeIdx: layout.structTypeIdx,
+      ...(method && target !== undefined && { prototypeMethod: { id: method, target } }),
+    });
   }
 
   // (#3673) $arity operand — sits between the lifted funcref and the captures
@@ -437,8 +447,8 @@ export class WasmGcEmitter implements BackendEmitter<Instr[]> {
   // `out.push({op:"call"...})` / `{op:"call_ref"...}` in lower.ts. The WasmGC
   // stream is unchanged; this only moves the push behind the trait so the
   // bytecode backend can realize the same intent as OP.CALL / OP.CALL_REF.
-  emitCall(funcIdx: number, out: Instr[]): void {
-    out.push({ op: "call", funcIdx });
+  emitCall(funcIdx: number, out: Instr[], prototypeMethod?: string): void {
+    out.push({ op: "call", funcIdx, ...(prototypeMethod && { prototypeMethod }) });
   }
 
   emitCallRef(funcTypeIdx: number, out: Instr[]): void {

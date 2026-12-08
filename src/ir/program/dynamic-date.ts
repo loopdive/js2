@@ -16,6 +16,9 @@ import {
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
 
+/** A native program has no clock: what reads the current time (`Date()`, `new Date()`, `Date.now()`) aborts. */
+const CLOCK_UNAVAILABLE = "Date clock and call forms are unavailable";
+
 /** Arguments have already been evaluated. Coerce only the supplied calendar parts, in order. */
 function dateCalendarTime(
   b: ObjectStaticBuilders,
@@ -49,6 +52,11 @@ function dateCalendarTime(
   return [...body, realmCall("js.object.date-utc", parts, result)];
 }
 
+/** (#7909) A call of the realm's `Date.now`: the current time, which a native program cannot read. */
+export function dateNow(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  return b.abort(call.instr, CLOCK_UNAVAILABLE, result);
+}
+
 export function dateUTC(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const time = b.fresh();
   return [...dateCalendarTime(b, call, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
@@ -62,8 +70,7 @@ export function dynamicDateConstruction(
 ): IrInstr[] {
   const result = instr.result!;
   const input = args[0];
-  if (instr.kind !== "dyn.construct" || input === undefined)
-    return b.abort(instr, "Date clock and call forms are unavailable", result);
+  if (instr.kind !== "dyn.construct" || input === undefined) return b.abort(instr, CLOCK_UNAVAILABLE, result);
   if (args.length > 1) {
     const time = b.fresh();
     return [...dateCalendarTime(b, { instr, args }, time), realmCall("js.object.create-date", [time], result)];

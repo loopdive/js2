@@ -118,3 +118,39 @@ it("aborts push with arguments on a String object: it would define an index prop
     runnerOptions(),
     "Array.prototype.push on a String: it would define an index on its String object, then fail to set its length",
   ));
+
+it("keeps live lengths across table growth and observes inherited index descriptors", () =>
+  agrees(`
+    var array = [];
+    var result = 0;
+    for (var i = 0; i < 40; i++) result = array.push(i);
+    array.push(null);
+    var out = String(result) + ":" + String(array.length) + ":" + String(array[39]) + ":" + String(array[40]);
+
+    var seen = "";
+    var inherited = [];
+    Object.defineProperty(Array.prototype, "0", {
+      set: function (value) { seen += String(value) + ":" + String(this.length); }, configurable: true
+    });
+    var length = inherited.push(17);
+    delete Array.prototype["0"];
+    out += ":" + seen + ":" + String(length) + ":" + String(inherited.hasOwnProperty("0"));
+
+    var blocked = [];
+    Object.defineProperty(Object.prototype, "0", {
+      value: 19, writable: false, configurable: true
+    });
+    try { blocked.push(23); } catch (error) { out += ":" + String(error instanceof TypeError); }
+    delete Object.prototype["0"];
+    out += ":" + String(blocked.length) + ":" + String(blocked.hasOwnProperty("0"));
+
+    var readOnly = [];
+    Object.defineProperty(readOnly, "length", { writable: false });
+    try { readOnly.push(29); } catch (error) { out += ":" + String(error instanceof TypeError); }
+    out += ":" + String(readOnly.length) + ":" + String(readOnly.hasOwnProperty("0"));
+
+    var sparse = [];
+    sparse.length = 1073741822;
+    out += ":" + String(sparse.push("a")) + ":" + String(sparse.push("b"));
+    out += ":" + sparse[1073741822] + sparse[1073741823];
+  `));

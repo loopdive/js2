@@ -92,7 +92,15 @@ export interface SourceUnitLowering {
   /** (#7354 U) The `unlowerableBodies` policy, when switched on. */
   readonly abortBodies: AbortBodies | undefined;
   /** (#7363, #7487) Each literal eval site's called source and each `Function` site's source. */
-  readonly literalCode: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites" | "completionSources">;
+  readonly literalCode: Pick<
+    LiteralDynamicCodeReceipt,
+    | "evalCalls"
+    | "functionSites"
+    | "completionSources"
+    | "lexicalBlockEvalSources"
+    | "publishingEvalSources"
+    | "callerEvalFunctions"
+  >;
 }
 
 type LoweredSourceUnit = {
@@ -152,11 +160,31 @@ function lowerUnitOnce(
     sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
     resolveModuleBinding: resolveBinding,
     ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
-    readsScriptVarProperty: dynamicContracts.scriptVarProperties?.resolves,
+    readsScriptVarProperty: (node) =>
+      dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
+    readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
+    ownsEvalVar: (node) => lowering.literalCode.publishingEvalSources.has(node.getSourceFile()),
+    scriptPropertyMayBeAbsent: dynamicContracts.scriptVarProperties?.mayBeAbsent,
     scriptVarModel: () => "with-for-in-heads",
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
       lowering.functionValues.filter((value) => value.declaration.getSourceFile() === source),
+    isLexicalEvalBlockFunction: (fn) =>
+      lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
+      lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),
+    literalCallerEval: (call) => {
+      const evaluation = lowering.literalCode.callerEvalFunctions.get(call);
+      if (!evaluation) return undefined;
+      const declaration = literalFunctionDeclaration(evaluation.source);
+      const { unit, contract } = sourceCallableUnit(identity, lowering.signatures, declaration);
+      if (!unit)
+        throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a caller eval source has no function unit");
+      return {
+        callee: irUnitFuncRef({ unitId: unit.id, name: unit.name }),
+        returnType: contract.returnType,
+        inputs: evaluation.inputs,
+      };
+    },
     literalEvalCalledInit: (call) => {
       const called = lowering.literalCode.evalCalls.get(call);
       if (!called) return undefined;
@@ -170,6 +198,7 @@ function lowerUnitOnce(
       return {
         init: unitId ? irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName }) : null,
         completion,
+        varNames: lowering.literalCode.publishingEvalSources.get(called),
       };
     },
     literalFunctionUnit: (site) => {

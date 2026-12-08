@@ -262,22 +262,18 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     // body/cond/update effects merge in recursively.
     case "forof.vec":
       fx.readsHeap = true;
-      for (const s of [instr.counterSlot, instr.lengthSlot, instr.vecSlot, instr.dataSlot, instr.elementSlot]) {
-        fx.writeSlots.add(s);
-      }
+      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
       mergeBuffer(instr.body);
       break;
     case "forof.iter":
       fx.readsHeap = true;
       fx.writesHeap = true; // iterator protocol host calls
-      for (const s of [instr.iterSlot, instr.resultSlot, instr.elementSlot]) fx.writeSlots.add(s);
+      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
       mergeBuffer(instr.body);
       break;
     case "forof.string":
       fx.readsHeap = true;
-      for (const s of [instr.counterSlot, instr.lengthSlot, instr.strSlot, instr.elementSlot]) {
-        fx.writeSlots.add(s);
-      }
+      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
       mergeBuffer(instr.body);
       break;
     case "while.loop":
@@ -290,6 +286,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
       mergeBuffer(instr.update);
       break;
     case "try":
+      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
       mergeBuffer(instr.body);
       if (instr.catchClause) mergeBuffer(instr.catchClause.body);
       if (instr.finallyBody) mergeBuffer(instr.finallyBody);
@@ -310,6 +307,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
       mergeBuffer(instr.body);
       break;
     case "switch":
+      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
       for (const body of instr.bodies) mergeBuffer(body);
       break;
     // (#2856) Early return is a control effect (like throw): never
@@ -674,4 +672,25 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
     aborts ||= isRunTimeAbort(nested);
   });
   return aborts;
+}
+
+/**
+ * The slots an instruction keeps its own state in and writes without a
+ * `slot.write`: loop cursors, the caught value, a switch discriminant.
+ */
+export function stateSlotsOf(instr: IrInstr): readonly number[] {
+  switch (instr.kind) {
+    case "forof.vec":
+      return [instr.counterSlot, instr.lengthSlot, instr.vecSlot, instr.dataSlot, instr.elementSlot];
+    case "forof.iter":
+      return [instr.iterSlot, instr.resultSlot, instr.elementSlot];
+    case "forof.string":
+      return [instr.counterSlot, instr.lengthSlot, instr.strSlot, instr.elementSlot];
+    case "try":
+      return instr.catchClause && instr.catchClause.payloadSlot >= 0 ? [instr.catchClause.payloadSlot] : [];
+    case "switch":
+      return [instr.discSlot];
+    default:
+      return [];
+  }
 }

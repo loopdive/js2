@@ -225,14 +225,17 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
-  /**
-   * (#7715) The parts a match of a RegExp literal of the source may have that the realm does not build: a named
-   * group's `groups`, the `d` flag's `indices`. A program with either holds no `exec` ({@link holdsRegExpExec}); (#7700)
-   * one with `groups` answers no `replace`, whose `$<name>` reads them.
-   */
+  /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }
-export type RegExpMatchPart = "groups" | "indices";
+export type RegExpMatchPart = "indices";
+
+/**
+ * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
+ * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
+ */
+export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
+  objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("indices");
 
 /**
  * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which
@@ -241,21 +244,6 @@ export type RegExpMatchPart = "groups" | "indices";
  */
 export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperConstructor | undefined): boolean =>
   wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
-
-/**
- * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
- * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
- */
-export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
-  objects.realmFamilies.has("regexp") && objects.regexpUnbuiltMatchParts.size === 0;
-
-/**
- * (#7700) Whether the realm's `replace` may answer in a program with these objects: it holds RegExp and its literals
- * name no group, whose `$<name>` the realm does not build. It includes {@link holdsRegExpExec}.
- */
-export const holdsRegExpReplace = (
-  objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">,
-): boolean => objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("groups");
 
 /**
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
@@ -273,6 +261,8 @@ export interface LegalizationProgram {
   /** Program-private call target and the retained lowering products that use it. */
   readonly propertyReadBase?: { readonly ref: IrFuncRef; readonly usedBy: WeakSet<IrFunction> };
   readonly sharedBuiltinCaller?: boolean;
+  /** The native source realm can try a guarded read and write group. */
+  readonly ownDataGroups?: boolean;
   /** What the program's source allows its objects (`source-plain-objects.ts`). */
   readonly objects: ProgramObjects;
   /** Whether the program reads a catch binding (not only rethrows it): a value thrown here is read back as dynamic. */
@@ -290,7 +280,8 @@ export interface LegalizationProgram {
   readonly sharedToPrimitive?: boolean;
   /**
    * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
-   * whose [[Call]] throws without the record (`source-dynamic-contracts.ts`, `receiverBindings`).
+   * whose [[Call]] throws without the record, or a function that reads it (`source-dynamic-contracts.ts`,
+   * `receiverBindings`).
    */
   readonly observesNewTarget?: boolean;
 }
@@ -380,9 +371,14 @@ export function carrierKindOf(
   if ((type?.kind === "val" && type.val.kind === "f64") || produced("js.number.box")) return "number";
   const feature =
     definition?.kind === "call" ? irOrdinaryObjectCallableDeclaration(definition.target)?.feature : undefined;
-  if (feature === "js.object.create-default") return "object";
+  if (feature === "js.object.create-default" || feature === "js.object.create-error") return "object";
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
-  if (feature === "js.object.get") return "dynamic";
+  if (
+    feature === "js.object.get" ||
+    feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.try-array-tail-read"
+  )
+    return "dynamic";
   const projected = functionValueOperand(definition);
   if (projected !== undefined) return carrierKindOf(projected, types, definitions);
   return definition?.kind === "coerce.to_externref" ? carrierKindOf(definition.value, types, definitions) : undefined;

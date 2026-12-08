@@ -345,7 +345,9 @@ function calculate(demands: NativeStringValueDemands) {
     }
     let constantKey: string | undefined;
     if (!feature.startsWith("js.object.create-")) {
-      const key = original(call.args[1]!, definitions)?.instruction;
+      const binding = feature === "js.object.global-binding-object";
+      const key = original(call.args[binding ? 0 : 1]!, definitions)?.instruction;
+      if (binding && key?.kind !== "string.const") fail("global binding key requires a literal name");
       if (key?.kind === "string.const") constantKey = key.value;
       const keyType = key?.resultType;
       if (

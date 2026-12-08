@@ -1,0 +1,171 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { Instr } from "../../../wasm/model/instructions.js";
+import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
+import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { canonicalTypes } from "./canonical-gc-types.js";
+import { consumesArguments, incomingContext, invocationExpression, usesAfterCall } from "./invocation-scope.js";
+
+export function planInvocationContext(mod: PhysicalModuleStorage, slots: InvocationContextSlots) {
+  // A different native exception can leave a dispatcher without its restoration.
+  if (mod.tags.length !== 1) return;
+  const entries = indexPhysicalTypes(mod.types).entries;
+  if (
+    entries.some(
+      ({ definition: t }) => t.kind === "sub" && t.type.kind === "func" && (!t.final || t.superType !== null),
+    )
+  )
+    return;
+  const identities = canonicalTypes(mod.types, new Map(), { id: 0 });
+  const n = mod.functions.length,
+    family = (t: number) => n + identities[t]!;
+  const target = (i: Instr) => {
+    if (i.op === "call" || i.op === "return_call") return physicalFunctionIndex(mod, i.funcIdx);
+    if (i.op === "call_ref" || i.op === "return_call_ref" || i.op === "call_indirect") return family(i.typeIdx);
+    return -1;
+  };
+  const callers = Array.from({ length: n + entries.length }, () => new Map<number, number>());
+  const edge = (from: number, to: number, mask: number) => callers[from]!.set(to, (callers[from]!.get(to) ?? 0) | mask);
+  const used = callers.map(() => 0),
+    local = used.slice(),
+    directUsers = new Set<number>(),
+    address = new Set<number>();
+  const addr = (t: number) => address.add(physicalFunctionIndex(mod, t));
+  mod.declaredFuncRefs.forEach(addr);
+  for (const elem of mod.elements) elem.funcIndices.forEach(addr);
+  const scoped = new Set(slots.adapters.map((h) => physicalFunctionIndex(mod, h)));
+  const consumers = new Set(
+    (slots.argumentHelpers ?? [])
+      .map((h) => physicalFunctionIndex(mod, h))
+      .filter((f) => consumesArguments(mod.functions[f]!.body, slots.globals)),
+  );
+  const ownedBodies = new Map<number, Instr[]>();
+  let privateMask = 7;
+  let hasPrototypeMethod = false;
+  const immutableSignatures = new Set(mod.tags.map((t) => t.typeIdx));
+  for (const g of mod.globals)
+    walkInstructionDag(g.init, (i) => {
+      if (i.op === "ref.func") addr(i.funcIdx);
+      if (i.op === "global.get") {
+        const field = slots.globals.indexOf(i.index);
+        if (field >= 0) privateMask &= ~(1 << field);
+      }
+    });
+  const external = new Set<number>();
+  for (const e of mod.exports) {
+    if (e.desc.kind === "func") external.add(physicalFunctionIndex(mod, e.desc.index));
+    if (e.desc.kind === "global") {
+      const field = slots.globals.indexOf(e.desc.index);
+      if (field >= 0) privateMask &= ~(1 << field);
+    }
+  }
+  if (mod.startFuncIdx !== undefined) external.add(physicalFunctionIndex(mod, mod.startFuncIdx));
+  for (const [f, fn] of mod.functions.entries()) {
+    const expr = scoped.has(f) ? invocationExpression(fn.body, slots.globals) : undefined;
+    if (scoped.has(f) && !expr) return;
+    if (expr) {
+      ownedBodies.set(f, expr);
+      local[f] = 7;
+    }
+    const inspect = (i: Instr, mask: number) => {
+      if (i.op === "struct.new" && i.prototypeMethod) hasPrototypeMethod = true;
+      if (i.op === "ref.func") addr(i.funcIdx);
+      if ("blockType" in i && i.blockType.kind === "type") immutableSignatures.add(i.blockType.typeIdx);
+      const callee = target(i);
+      if (callee >= 0) {
+        edge(callee, f, mask);
+        if (consumers.has(callee)) directUsers.add(f);
+      }
+      if (i.op !== "global.get" && i.op !== "global.set") return;
+      const field = slots.globals.indexOf(i.index);
+      if (field < 0) return;
+      if (i.op === "global.get") used[f] |= mask & (1 << field);
+      else if (!scoped.has(f) && !(consumers.has(f) && field !== 0)) privateMask &= ~(1 << field);
+    };
+    if (expr) incomingContext(expr, slots.globals, inspect);
+    else walkInstructionDag(fn.body, (i) => inspect(i, 7));
+  }
+  if (!privateMask) return;
+  for (const f of address) {
+    const group = family(mod.functions[f]!.typeIdx);
+    edge(f, group, 7);
+  }
+  const need = used.slice();
+  const queue = need.flatMap((m, i) => (m ? [i] : []));
+  for (let i = 0; i < queue.length; i++) {
+    const callee = queue[i]!;
+    for (const [caller, mask] of callers[callee]!) {
+      const delta = need[callee]! & mask & ~need[caller]!;
+      if (delta) {
+        need[caller] |= delta;
+        queue.push(caller);
+      }
+    }
+  }
+  // Wasm traps bypass exception handlers. After a trapped call an embedding
+  // can call another export on the same instance and observe its incoming
+  // context. Keep that field ambient for every such entry.
+  for (const f of external) privateMask &= ~need[f]!;
+  // The argument-count reader resets the caller's marker and vector after a
+  // successful read. Reproduce that at its direct call sites. Its callers may
+  // have consumed the state when they return or throw. Only absorb this effect
+  // when every use goes through an owning adapter and nothing following the
+  // call can read the prior values. Other publications remain ambient.
+  if (consumers.size > 0 && privateMask & 6) {
+    if (
+      [...consumers].some((f) => address.has(f) || external.has(f)) ||
+      [...directUsers].some((f) => external.has(f) || scoped.has(f))
+    )
+      privateMask &= 1;
+    const affected = new Set(directUsers);
+    for (const f of directUsers) if (address.has(f)) affected.add(family(mod.functions[f]!.typeIdx));
+    for (const [f, fn] of mod.functions.entries()) {
+      if (!(privateMask & 6)) break;
+      let callsAffected = false;
+      walkInstructionDag(fn.body, (i) => {
+        if (affected.has(target(i))) callsAffected = true;
+      });
+      if (!callsAffected) continue;
+      const expr = ownedBodies.get(f);
+      if (!expr) {
+        privateMask &= 1;
+        break;
+      }
+      const read = (i: Instr) => {
+        if (i.op === "global.get") {
+          const field = slots.globals.indexOf(i.index);
+          if (field >= 0) return 1 << field;
+        }
+        return need[target(i)] ?? 0;
+      };
+      privateMask &= ~(6 & usesAfterCall(expr, (i) => affected.has(target(i)), read));
+    }
+  }
+  const typeMasks = identities.map((_, t) => need[family(t)]! & privateMask);
+  if ([...immutableSignatures].some((t) => typeMasks[t])) return;
+  const functionMasks = mod.functions.map(
+    (fn, f) => (need[f]! & privateMask) | (address.has(f) ? typeMasks[fn.typeIdx]! : 0),
+  );
+  // Direct calls know their member even when its indirect family requires
+  // extra formals. Supplying defaults there avoids inventing upstream demand.
+  const adaptCalls = new Set<number>();
+  for (const [f, mask] of functionMasks.entries()) {
+    if (mask !== (need[f]! & privateMask))
+      for (const caller of callers[f]!.keys()) if (caller < n) adaptCalls.add(caller);
+  }
+  return {
+    entries,
+    hasPrototypeMethod,
+    semanticMasks: need.slice(0, n).map((m) => m & privateMask),
+    adaptCalls,
+    privateMask,
+    local: local.map((m) => m & privateMask),
+    functionMasks,
+    typeMasks,
+    identities,
+    ownedBodies,
+    consumers,
+  };
+}

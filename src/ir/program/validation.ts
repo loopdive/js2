@@ -418,7 +418,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
       if (binding.objectProperty !== undefined) {
         const name = binding.names[0];
         if (
-          binding.objectProperty !== true ||
+          binding.objectProperty !== (plan.invocation.kind === "called" ? "eval" : true) ||
           binding.declarationKind !== "var" ||
           !binding.mutable ||
           binding.initialization !== "undefined-at-instantiation" ||
@@ -429,7 +429,6 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
           name.length === 0 ||
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
-          plan.invocation.kind === "called" ||
           startupScripts.length !== 1
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
@@ -439,6 +438,18 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
         if (id !== null && entries.get(id)?.contract.kind !== "global")
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
     }
+    const created = plan.createdProperties;
+    if (
+      created !== undefined &&
+      (!Array.isArray(created) ||
+        created.length === 0 ||
+        new Set(created).size !== created.length ||
+        created.some((name) => typeof name !== "string" || name.length === 0 || scriptProperties.has(name)) ||
+        plan.invocation.target !== "standalone" ||
+        plan.invocation.kind === "called" ||
+        program.startup.length !== 1)
+    )
+      invalid(`startup source ${source.id} has an invalid created Script property`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
@@ -616,7 +627,7 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
       binding.names.length !== 1 ||
       typeof binding.names[0] !== "string" ||
       !binding.names[0] ||
-      (binding.objectProperty === true
+      (binding.objectProperty === (plan.invocation.kind === "called" ? "eval" : true)
         ? binding.globalBindingId !== null || binding.declarationKind !== "var"
         : typeof binding.globalBindingId !== "string" ||
           !binding.globalBindingId ||
@@ -730,6 +741,7 @@ function sourceMapStartupOccurrences(
       "exports",
       "invocation",
       "gaps",
+      ...(Object.hasOwn(plan, "createdProperties") ? ["createdProperties"] : []),
     ]);
     if (plan.sourceId === point.sourceId || plan.unitId === point.donorUnitId) candidates.push(plan);
   }

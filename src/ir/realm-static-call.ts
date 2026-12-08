@@ -214,14 +214,10 @@ export type RealmGlobals = Pick<FunctionObjectLoweringHost, "isPristineGlobal" |
  * How deep an argument's object literals hold descriptor fields: a descriptor (`defineProperty`'s third argument) one
  * level, a map of descriptors (`defineProperties`' and `create`'s second) two; any other argument none.
  */
-const DESCRIPTOR_DEPTH: Readonly<Record<NativeObjectStatic, readonly number[]>> = {
+const DESCRIPTOR_DEPTH: Readonly<Partial<Record<NativeObjectStatic, readonly number[]>>> = {
   defineProperty: [0, 0, 1],
   defineProperties: [0, 2],
   create: [0, 2],
-  getOwnPropertyDescriptor: [0, 0],
-  getOwnPropertyNames: [0],
-  hasOwn: [0, 0],
-  keys: [0],
 };
 
 /**
@@ -273,7 +269,7 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
  * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
  * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp or (#7732)
- * BigInt constructor argument.
+ * BigInt constructor argument. RegExp reads ordinary pattern and flags object fields through runtime ToString.
  * Array distinguishes a single numeric length from element values using their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
@@ -290,7 +286,8 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     const family = realmConstructorId(call.expression.text)?.family;
     if (
       family === "error" ||
-      (depth === 0 && (family === "date" || family === "array" || family === "regexp" || family === "bigint"))
+      (family === "regexp" && depth <= 1) ||
+      (depth === 0 && (family === "date" || family === "array" || family === "bigint"))
     )
       return true;
   }
@@ -308,7 +305,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     globals.isPristineGlobal(call.expression.expression)
   )
     return true;
-  return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name][index] ?? 0);
+  return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name]?.[index] ?? 0);
 }
 
 /**
@@ -318,6 +315,12 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
 function constantOwnKeys(name: NativeObjectStatic, keys: ts.Expression): readonly string[] {
   switch (name) {
     case "create":
+    case "freeze":
+    case "isExtensible":
+    case "isFrozen":
+    case "isSealed":
+    case "preventExtensions":
+    case "seal":
       return [];
     case "defineProperties":
       return ts.isObjectLiteralExpression(keys)

@@ -107,8 +107,7 @@ async function expectAdopted(source: string, target: string, oracle: () => unkno
 /**
  * Assert `target` stays on the LEGACY path: its IR body must not be emitted,
  * and the observable result must still match legacy AND Node. Used for the
- * shapes this issue deliberately does not adopt (#5165 S4 — returns crossing a
- * `finally`) and for the break-falls-through negative.
+ * shapes that still require separate cleanup or completion handling.
  */
 async function expectStillLegacy(source: string, target: string, oracle: () => unknown): Promise<void> {
   const legacy = await compileRun(source, false);
@@ -738,12 +737,12 @@ describe("#5165 S3 — a function ENDING in a try", () => {
 });
 
 // ---------------------------------------------------------------------------
-// S4 boundary — returns crossing a `finally` stay on legacy (separate issue)
+// S4 — returns crossing a finally
 // ---------------------------------------------------------------------------
 
-describe("#5165 — finally-crossing returns stay on the legacy path (S4)", () => {
+describe("#5165 — finally-crossing returns from structured IR (S4)", () => {
   it("return directly inside a try/finally", async () => {
-    await expectStillLegacy(
+    await expectAdopted(
       `function crossFinally(a: number, log: number[]): number {
          try {
            return a * 2;
@@ -771,7 +770,7 @@ describe("#5165 — finally-crossing returns stay on the legacy path (S4)", () =
   });
 
   it("catch returns while a finally is present", async () => {
-    await expectStillLegacy(
+    await expectAdopted(
       `function catchReturnWithFinally(a: number, log: number[]): number {
          try {
            if (a < 0) throw "neg";
@@ -804,8 +803,8 @@ describe("#5165 — finally-crossing returns stay on the legacy path (S4)", () =
     );
   });
 
-  it("DEPTH: a finally-LESS try nested inside a finally-BEARING try stays barred", async () => {
-    await expectStillLegacy(
+  it("DEPTH: a finally-LESS try nested inside a finally-BEARING try can return", async () => {
+    await expectAdopted(
       `function nestedBarrier(a: number, log: number[]): number {
          try {
            try {
@@ -879,7 +878,7 @@ describe("#5165 — finally-crossing returns stay on the legacy path (S4)", () =
  * A generator / async export cannot go through the scalar `main()` harness, so
  * these get their own instantiate-and-drive helper.
  */
-async function instantiate(source: string, experimentalIR: boolean) {
+async function instantiate(source: string, experimentalIR: boolean, target: string) {
   const r = await compile(source, { experimentalIR, trackIrOutcomes: true });
   if (!r.success) {
     throw new Error(`compile failed (${experimentalIR ? "IR" : "legacy"}): ${r.errors[0]?.message ?? "unknown"}`);
@@ -893,14 +892,14 @@ async function instantiate(source: string, experimentalIR: boolean) {
   built.setExports?.(instance.exports as Record<string, Function>);
   return {
     exports: instance.exports as Record<string, unknown>,
-    outcome: (r.irOutcomes ?? []).find((o) => o.displayName !== "<module-init>"),
+    outcome: (r.irOutcomes ?? []).find((o) => o.displayName === target),
   };
 }
 
 /** Drive `fn` on both paths and report each outcome as a value or a throw. */
-async function bothPaths(source: string, drive: (f: never) => unknown | Promise<unknown>) {
+async function bothPaths(source: string, drive: (f: never) => unknown | Promise<unknown>, target = "main") {
   const settle = async (experimentalIR: boolean) => {
-    const { exports, outcome } = await instantiate(source, experimentalIR);
+    const { exports, outcome } = await instantiate(source, experimentalIR, target);
     try {
       return { result: await drive(exports.main as never), outcome };
     } catch (e) {
@@ -916,47 +915,42 @@ async function bothPaths(source: string, drive: (f: never) => unknown | Promise<
 
 describe("#5165 — generators stay on the legacy path for both new tail arms", () => {
   it("NEGATIVE: a generator ENDING in an infinite yield loop", async () => {
-    // The IR generator lowering is EAGER: the body runs to completion into a
-    // yield buffer. A tail loop with no normal completion — exactly what the
-    // S1 proof establishes — therefore never terminates and blows that buffer,
-    // where the legacy lazy generator suspends per `next()`. Claiming this
-    // shape turns a working program into a RangeError.
-    const source = `export function* main(n: number): Generator<number> {
+    const source = `function* sequence(n: number): Generator<number> {
         let i = n;
         while (true) {
           yield i;
           i = i + 1;
         }
+      }
+      export function main(): number {
+        const it = sequence(5);
+        const first = it.next(), second = it.next(), third = it.next();
+        return !first.done && first.value === 5 && !second.done && second.value === 6 &&
+          !third.done && third.value === 7 ? 1 : 0;
       }`;
-    const drive = (f: never) => {
-      const it = (f as unknown as (n: number) => Iterator<number>)(5);
-      return [it.next(), it.next(), it.next()];
-    };
-    const { legacy, ir } = await bothPaths(source, drive);
-    expect(ir.outcome?.irBodyEmitted, "generator tail loop must NOT be emitted through IR").not.toBe(true);
-    expect(legacy.result, "legacy matches Node").toStrictEqual([
-      { value: 5, done: false },
-      { value: 6, done: false },
-      { value: 7, done: false },
-    ]);
-    expect(ir.result, "IR matches legacy").toStrictEqual(legacy.result);
+    const { legacy, ir } = await bothPaths(source, (f: () => number) => f(), "sequence");
+    expect(ir.outcome?.code).toBe("body-shape-rejected");
+    expect(legacy.result, "legacy matches Node").toBe(1);
+    expect(ir.result, "IR matches legacy").toBe(legacy.result);
   });
 
   it("NEGATIVE: a generator ENDING in a try whose arms all throw", async () => {
-    const source = `export function* main(n: number): Generator<number> {
+    const source = `function* failing(): Generator<number> {
         try {
           throw "a";
         } catch (e) {
           throw "b";
         }
+      }
+      export function main(): number {
+        try { failing().next(); }
+        catch (e) { return e === "b" ? 1 : -1; }
+        return 0;
       }`;
-    const drive = (f: never) => (f as unknown as (n: number) => Iterator<number>)(0).next();
-    const { legacy, ir } = await bothPaths(source, drive);
-    expect(ir.outcome?.irBodyEmitted, "generator tail try must NOT be emitted through IR").not.toBe(true);
-    // Node throws the string "b"; so does legacy. Claiming this shape surfaced
-    // a raw WebAssembly.Exception instead.
-    expect(legacy.result, "legacy matches Node").toBe("THREW: b");
-    expect(ir.result, "IR matches legacy").toStrictEqual(legacy.result);
+    const { legacy, ir } = await bothPaths(source, (f: () => number) => f(), "failing");
+    expect(ir.outcome?.code).toBe("body-shape-rejected");
+    expect(legacy.result, "legacy matches Node").toBe(1);
+    expect(ir.result, "IR matches legacy").toBe(legacy.result);
   });
 });
 
