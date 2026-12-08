@@ -286,10 +286,7 @@ function sourceDynamicClosureSignature(
     hasModifier(expression, ts.SyntaxKind.AsyncKeyword) ||
     expression.parameters.some(
       (parameter) =>
-        parameter.type !== undefined ||
-        parameter.dotDotDotToken !== undefined ||
-        parameter.questionToken !== undefined ||
-        !ts.isIdentifier(parameter.name),
+        parameter.type !== undefined || parameter.dotDotDotToken !== undefined || parameter.questionToken !== undefined,
     )
   )
     return undefined;
@@ -957,6 +954,28 @@ function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carri
  * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
  * For a return, use its lowered source signature to check where the value lands.
  */
+/**
+ * (#7928) A value a binding pattern reads by [[Get]]s (`lowerDynamicBindingPattern`) as a dynamic value: a pattern's
+ * initializer, a pattern element's default, or a property or element of a literal in one, whose contextual type is
+ * the pattern's implied type.
+ */
+function destructuredValue(value: ts.Expression): boolean {
+  let node: ts.Node = value;
+  while (
+    ts.isPropertyAssignment(node.parent) ||
+    ts.isObjectLiteralExpression(node.parent) ||
+    ts.isArrayLiteralExpression(node.parent)
+  )
+    node = node.parent;
+  const { parent } = node;
+  if (ts.isBindingElement(parent)) return parent.initializer === node;
+  return (
+    (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
+    parent.initializer === node &&
+    !ts.isIdentifier(parent.name)
+  );
+}
+
 function landsInCarrier(
   value: ts.Expression,
   checker: ts.TypeChecker,
@@ -967,6 +986,7 @@ function landsInCarrier(
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
+  if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
     return owner !== undefined && carrierReturns.has(owner);

@@ -1,0 +1,77 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#7926, #7928) The parameters a dynamic function binds in its entry on the Prepared path (§10.2.11 step 26): a
+// default, and a binding pattern over a dynamic argument, left to right; which lists the entry lowering takes; the
+// conditional that takes a default. from-ast owns the initializer's lowering, the pattern's and the scope.
+import { ts } from "../ts-api.js";
+import { isNonReferenceName } from "../shared/binding-writes.js";
+import { collectPatternBindingNames } from "./analysis/ast-scope.js";
+import type { IrFunctionBuilder } from "./builder.js";
+import { JS_TAG_IDS } from "./js-tag-domain.js";
+import type { IrClosureSignature, IrType, IrValueId } from "./nodes.js";
+import { demoteToLegacy } from "./outcomes.js";
+
+/** A parameter its function binds in the entry: its raw argument, and the type the entry binds it at. */
+export interface PendingParameterBinding {
+  readonly parameter: ts.ParameterDeclaration;
+  readonly rawValue: IrValueId;
+  readonly type: IrType;
+}
+
+/**
+ * A parameter whose binding evaluates code: a default, or a pattern over a dynamic argument (its reads are [[Get]]s,
+ * its elements have defaults). These bind in the entry, in order; a pattern over a typed argument reads fields only.
+ */
+export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): boolean {
+  return parameter.initializer !== undefined || (!ts.isIdentifier(parameter.name) && type.kind === "dynamic");
+}
+
+/**
+ * §10.2.11 step 26 binds the formals left to right, so an expression in a parameter (a default, or a pattern
+ * element's key or default) that names a binding not yet initialized, its own included, reads it in its TDZ: a
+ * ReferenceError the entry does not raise. Such a list is refused.
+ */
+export function refuseParameterTdzReads(parameters: readonly ts.ParameterDeclaration[], funcName: string): void {
+  const uninitialized = new Set(parameters.flatMap((parameter) => [...collectPatternBindingNames(parameter.name)]));
+  const readsUninitialized = (node: ts.Node): boolean =>
+    ts.isIdentifier(node)
+      ? uninitialized.has(node.text) && !isNonReferenceName(node)
+      : (ts.forEachChild(node, (child) => readsUninitialized(child) || undefined) ?? false);
+  const evaluate = (expression: ts.Node | undefined): void => {
+    if (expression && readsUninitialized(expression))
+      demoteToLegacy("param-shape-rejected", `ir/from-ast: a parameter reads a binding in its TDZ (${funcName})`);
+  };
+  const bind = (name: ts.BindingName, initializer: ts.Expression | undefined): void => {
+    evaluate(initializer);
+    if (ts.isIdentifier(name)) uninitialized.delete(name.text);
+    else
+      for (const element of name.elements) {
+        if (ts.isOmittedExpression(element)) continue;
+        if (element.propertyName && ts.isComputedPropertyName(element.propertyName))
+          evaluate(element.propertyName.expression);
+        bind(element.name, element.initializer);
+      }
+  };
+  for (const parameter of parameters) bind(parameter.name, parameter.initializer);
+}
+
+/**
+ * A dynamic binding's value where its initializer is the default (a parameter, §10.2.11 step 26; a pattern element,
+ * §14.3.3.3): `lowerInitializer` runs, in place, exactly when `raw` is undefined.
+ */
+export function lowerDynamicDefault(
+  builder: IrFunctionBuilder,
+  raw: IrValueId,
+  lowerInitializer: () => IrValueId,
+): IrValueId {
+  const missing = builder.emitTagTest(raw, JS_TAG_IDS.Undefined);
+  return builder.emitIfElseValue(missing, lowerInitializer, () => raw, builder.typeOf(raw));
+}
+
+/**
+ * The all-dynamic contract: its defaults are any expression, evaluated in the body's entry, so only a typed
+ * signature's numeric default suffix is re-derived from the source.
+ */
+export function isDynamicClosureSignature(signature: IrClosureSignature): boolean {
+  return signature.returnType?.kind === "dynamic" && signature.params.every((param) => param.kind === "dynamic");
+}
