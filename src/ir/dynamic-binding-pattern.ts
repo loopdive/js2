@@ -3,18 +3,22 @@
 // (#7928) A binding pattern over a dynamic value on the Prepared path (§8.6.2 BindingInitialization, §14.3.3):
 // nested object and array patterns, element defaults and computed keys, read by ordinary [[Get]]s. An array pattern
 // runs as the realm array's default iterator runs it (the precondition the dynamic for-of uses, `IR_DYN_FOR_OF_ARRAY`):
-// each element is the array's own index, read in pattern order. from-ast owns the leaf bindings and the lowering of
+// each step reads the length, then the index, in pattern order. from-ast owns the leaf bindings and the lowering of
 // an initializer or a computed key.
-import { IR_DYN_FOR_OF_ARRAY } from "../shared/contracts/dynamic-for-of-helper.js";
+import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
 import { ts } from "../ts-api.js";
 import { type BindingLeaf, isBindingLeaf } from "./binding-pattern-plan.js";
+import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
+import { dynamicIndexRead } from "./dynamic-member-keys.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
 import { irDynamic, irVal, type IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
 import { lowerDynamicDefault } from "./parameter-entry-bindings.js";
 import { emitThrowTypeErrorIfNullish } from "./throw-type-error.js";
+
+const F64 = irVal({ kind: "f64" });
 
 /** (#7844) The realm's TypeError, which a source `catch` reads as a dynamic value. */
 const REALM_TYPE_ERROR = "js.object.create-type-error";
@@ -45,15 +49,40 @@ export function lowerDynamicBindingPattern(
     return;
   }
   const array = builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [source], irDynamic())!;
+  const done = builder.declareSlot("__pattern_done", { kind: "i32" });
+  builder.emitSlotWrite(done, builder.emitConst({ kind: "bool", value: false }, irBool()));
   pattern.elements.forEach((element, index) => {
+    const position = builder.emitConst({ kind: "f64", value: index }, F64);
+    const live = arrayIteratorStep(array, done, position, builder);
     if (ts.isOmittedExpression(element)) return;
     refuseRest(element, host);
-    const key = builder.emitBox(
-      builder.emitConst({ kind: "f64", value: index }, irVal({ kind: "f64" })),
-      irDynamic(JS_TAG_IDS.NumberF64),
+    const raw = builder.emitIfElseValue(
+      live,
+      () => dynamicIndexRead(builder, array, position),
+      () => builder.emitDynUndefined(),
+      irDynamic(),
     );
-    lowerElement(element, builder.emitDynMemberGet(array, key), host);
+    lowerElement(element, raw, host);
   });
+}
+
+/**
+ * One %ArrayIteratorPrototype%.next step (§22.1.5.2.1), elisions included: whether `index` yields a value. Each step
+ * reads the length afresh (a default may grow the array); once past it the iterator is done for good, so a later
+ * step yields nothing even where the array has grown.
+ */
+function arrayIteratorStep(array: IrValueId, done: number, index: IrValueId, builder: IrFunctionBuilder): IrValueId {
+  const live = builder.emitIfElseValue(
+    builder.emitSlotRead(done),
+    () => builder.emitConst({ kind: "bool", value: false }, irBool()),
+    () => {
+      const length = builder.emitCall(irRuntimeFuncRef(IR_DYN_LENGTH_OF_ARRAY_LIKE), [array], F64)!;
+      return builder.emitBinary("f64.lt", index, length, irBool());
+    },
+    irBool(),
+  );
+  builder.emitSlotWrite(done, builder.emitUnary("i32.eqz", live, irBool()));
+  return live;
 }
 
 function lowerElement(element: ts.BindingElement, raw: IrValueId, host: DynamicPatternHost): void {

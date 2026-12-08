@@ -16,7 +16,7 @@ goal: ir-full-coverage
 sprint: current
 depends_on: [7926]
 related: [7839, 7844]
-# 2026-12-08: src/ir/from-ast.ts +7 over #7926 (which grants its own +51): the dynamic arm of lowerBindingPattern
+# 2026-12-08: src/ir/from-ast.ts +12 over #7926 (which grants its own +51): the dynamic arm of lowerBindingPattern
 # and lowerDeclarationPattern's dynamic source, the wiring of the new module into from-ast's own pattern lowering.
 # The walker itself is src/ir/dynamic-binding-pattern.ts; the entry loop replaced #7926's.
 loc-budget-allow:
@@ -79,14 +79,28 @@ Acceptance:
 - Code quality: one pattern walker for dynamic sources; one entry loop and one default conditional for both function
   forms; no flag parameters.
 
+## Adversarial review (fresh context, 2026-12-08)
+
+Probes ran in the Prepared standalone node-agreement harness. Findings and their resolution:
+
+1. **Bug.** An array pattern read every index without stepping the iterator. As a result, `Array.prototype[1]="p"; var [a,b]=[1]` gave `"p"` for `b`, and a default that grows the array leaked later elements. **Fixed:** `arrayIteratorStep` reads the length each step and keeps a done flag. Covered by the test "an array pattern steps the array iterator". The `dyn.member_get` of a boxed f64 index is now one helper, `dynamicIndexRead` (`dynamic-member-keys.ts`), shared with the dynamic for-of.
+2. **Soundness risk.** The implicit-flow check had been widened to every `any`-flagged contextual type. **Fixed:** it is back to `getAnyType()`. `landsInCarrier` instead admits exactly what a pattern reads (`destructuredValue`): a pattern initializer, an element default, or a property or element of a literal inside one.
+3. **Quality.** The plan is computed twice (`lowerDeclarationPattern` and `lowerBindingPattern`). **Kept:** these are two decisions about different things, which value to lower and how to read it. Each asks the same pure, cheap AST query, and the plan is not threaded between them.
+4. **Quality.** `storeMutable` had partly dead parameters. **Fixed:** it now takes one `{ parameter, name, type, value }`. The declaration passes the rest straight to `lowerMutableParameterStorage`; the closure reads only `parameter`.
+5. **Nit.** The host was built in two steps. **Fixed:** it is now one literal.
+
+Checked and agreeing with Node: key, get, then default order; RequireObjectCoercible; `{length}` of a string; function `length` with pattern parameters; function-name inference in element defaults.
+
+Refused or aborted at run time, never silent: an array pattern over a string; `arguments[1]` with pattern parameters; a `var` leaf redeclared.
+
 ## Result
 
 Local IR standalone runs, branch #7993 vs this branch (same main 743f0d270):
 
 | Set | #7993 | #7928 | Lost |
 | --- | --- | --- | --- |
-| 400 random ES2015 `dstr` files | 39 | 76 | 0 |
-| 1,000 random ES2015 files | 128 | 157 | 0 |
+| 400 random ES2015 `dstr` files | 39 | 93 | 0 |
+| 1,000 random ES2015 files | 128 | 166 | 0 |
 | 700 random ES5 files (vs main 743f0d270) | 557 | 557 | 0 |
 
 Remaining `dstr` gaps, all out of scope here:

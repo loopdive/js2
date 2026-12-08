@@ -49,6 +49,11 @@ export function carrierReceiver(recv: IrValueId, cx: MemberKeyContext): IrValueI
   return isRawExternrefReceiver(cx.builder.typeOf(recv), cx) ? cx.builder.emitBox(recv, irDynamic()) : recv;
 }
 
+/** (#7839, #7928) `recv[index]` through the dynamic reader, the f64 index boxed as a Number key. */
+export function dynamicIndexRead(builder: IrFunctionBuilder, recv: IrValueId, index: IrValueId): IrValueId {
+  return builder.emitDynMemberGet(recv, builder.emitBox(index, irDynamic(JS_TAG_IDS.NumberF64)));
+}
+
 /** `recv.<propName>` through the dynamic reader, the name boxed as a string key. */
 export function dynamicNamedPropertyRead(recv: IrValueId, propName: string, cx: MemberKeyContext): IrValueId {
   const key = cx.builder.emitBox(cx.builder.emitStringConst(propName), irDynamic(JS_TAG_IDS.String));

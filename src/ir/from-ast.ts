@@ -262,6 +262,7 @@ import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from 
 import {
   boxVecToDynamic,
   carrierReceiver,
+  dynamicIndexRead,
   dynamicNamedPropertyRead,
   emitIteratorKey,
   isRawExternrefReceiver,
@@ -1776,7 +1777,7 @@ function lowerEntryParameterBindings(
   pendingBindings: readonly PendingParameterBinding[],
   cx: LowerCtx,
   sourceScope: FrontendSourceScope | undefined,
-  storeMutable: (parameter: ts.ParameterDeclaration, name: string, type: IrType, value: IrValueId) => void,
+  storeMutable: (bound: { parameter: ts.ParameterDeclaration; name: string; type: IrType; value: IrValueId }) => void,
 ): void {
   for (const { parameter, rawValue, type } of pendingBindings) {
     const emit = () => {
@@ -1784,7 +1785,7 @@ function lowerEntryParameterBindings(
       const value = initializer ? lowerParameterDefault(initializer, rawValue, type, cx) : rawValue;
       if (!ts.isIdentifier(name)) return lowerBindingPattern(name, value, false, cx);
       cx.scope.set(name.text, { kind: "local", value, type });
-      storeMutable(parameter, name.text, type, value);
+      storeMutable({ parameter, name: name.text, type, value });
     };
     if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", parameter, emit);
     else emit();
@@ -2206,9 +2207,8 @@ export function lowerFunctionAstToIr(
   if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   if (options.ambientThisStrict !== undefined) bindEntryThis(scope, builder, options.ambientThisStrict);
-  lowerEntryParameterBindings(pendingBindings, cx, sourceScope, (parameter, paramName, type, value) => {
-    if (mutableParameter(parameter, paramName))
-      lowerMutableParameterStorage({ name: paramName, type, value }, options, name, scope, builder);
+  lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
+    if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
   if (isGenerator) builder.emitGenStart(); // (#7850) GeneratorStart: the body runs on the first `next`
   if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
@@ -4172,8 +4172,12 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
   }
   // (#7928) A dynamic source reads each element by an ordinary [[Get]], at any depth.
   if (cx.builder.typeOf(source).kind === "dynamic") {
-    const host = { builder: cx.builder, funcName: cx.funcName, bind: localLeafBinder(isConst, cx) };
-    lowerDynamicBindingPattern(pattern, source, { ...host, lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx) });
+    lowerDynamicBindingPattern(pattern, source, {
+      builder: cx.builder,
+      funcName: cx.funcName,
+      bind: localLeafBinder(isConst, cx),
+      lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx),
+    });
     return;
   }
   if (ts.isObjectBindingPattern(pattern)) {
@@ -12026,9 +12030,8 @@ function lowerForOfDynamic(
     cond,
     condValue,
     step: (bodyCx) => {
-      const key = cx.builder.emitBox(cx.builder.emitSlotRead(indexSlot), irDynamic(JS_TAG_IDS.NumberF64));
       // Each step binds a fresh element, as a body-level `let` is bound: a closure captures this iteration's value.
-      const element = cx.builder.emitDynMemberGet(array, key);
+      const element = dynamicIndexRead(cx.builder, array, cx.builder.emitSlotRead(indexSlot));
       bindLocalName(decl, name.text, element, (flags & ts.NodeFlags.Const) !== 0, bodyCx);
       lowerStmt(stmt.statement, bodyCx);
     },
@@ -16556,7 +16559,9 @@ function liftClosureBody(
     allocRegistry: cx.allocRegistry,
   };
 
-  lowerEntryParameterBindings(pendingBindings, innerCx, sourceScope, storeMutableParameter);
+  lowerEntryParameterBindings(pendingBindings, innerCx, sourceScope, ({ parameter }) =>
+    storeMutableParameter(parameter),
+  );
 
   for (const pending of pendingDestructures) {
     lowerBindingPattern(pending.pattern, pending.value, false, innerCx);

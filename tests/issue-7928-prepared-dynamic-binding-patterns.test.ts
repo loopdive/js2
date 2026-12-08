@@ -38,6 +38,16 @@ var out = f() + "|" + f(1, { b: 2 }, [3], 4) + "|" + g({ p: 2 }) + "|" + h([3]) 
 );
 
 it(
+  "an array pattern steps the array iterator: it reads the length each step and stays done past it",
+  async () =>
+    agreesWithNode(`function proto() { Array.prototype[1] = "p"; var [a, b] = [1]; delete Array.prototype[1]; return a + "," + b; }
+function grow() { var arr = []; var [a = (arr.push(1, 2), 0), b] = arr; return a + "," + b; }
+function holes() { var [a, , b, c] = [1, 2, 3]; return a + "," + b + "," + c; }
+var out = proto() + "|" + grow() + "|" + holes();`),
+  SLOW,
+);
+
+it(
   "null and undefined sources throw a TypeError",
   async () =>
     agreesWithNode(`var out = "";

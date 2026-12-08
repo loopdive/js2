@@ -867,6 +867,7 @@ function refuseImplicitDynamicFlows(
   converts: (call: ts.CallExpression) => boolean,
   carrierReturns: ReadonlySet<ts.SignatureDeclaration>,
 ): void {
+  const any = checker.getAnyType();
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
     const converted = ts.isCallExpression(node.parent) && node.parent.expression !== node && converts(node.parent);
@@ -876,8 +877,7 @@ function refuseImplicitDynamicFlows(
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
         contextual !== undefined &&
-        // (#7928) A binding pattern's implied type is an `any` of its own (its elements' type), not `getAnyType()`.
-        (contextual.flags & ts.TypeFlags.Any) === 0 &&
+        contextual !== any &&
         !landsInCarrier(node, checker, policy, carries, carrierReturns)
       )
         throw ownRefusal(
@@ -954,6 +954,28 @@ function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carri
  * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
  * For a return, use its lowered source signature to check where the value lands.
  */
+/**
+ * (#7928) A value a binding pattern reads by [[Get]]s (`lowerDynamicBindingPattern`) as a dynamic value: a pattern's
+ * initializer, a pattern element's default, or a property or element of a literal in one, whose contextual type is
+ * the pattern's implied type.
+ */
+function destructuredValue(value: ts.Expression): boolean {
+  let node: ts.Node = value;
+  while (
+    ts.isPropertyAssignment(node.parent) ||
+    ts.isObjectLiteralExpression(node.parent) ||
+    ts.isArrayLiteralExpression(node.parent)
+  )
+    node = node.parent;
+  const { parent } = node;
+  if (ts.isBindingElement(parent)) return parent.initializer === node;
+  return (
+    (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
+    parent.initializer === node &&
+    !ts.isIdentifier(parent.name)
+  );
+}
+
 function landsInCarrier(
   value: ts.Expression,
   checker: ts.TypeChecker,
@@ -964,9 +986,7 @@ function landsInCarrier(
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
-  // (#7928) A binding pattern reads its dynamic initializer by [[Get]]s (`lowerDynamicBindingPattern`).
-  if (ts.isVariableDeclaration(parent) || ts.isBindingElement(parent) || ts.isParameter(parent))
-    return parent.initializer === value && !ts.isIdentifier(parent.name);
+  if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
     return owner !== undefined && carrierReturns.has(owner);
