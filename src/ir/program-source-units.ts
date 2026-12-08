@@ -92,7 +92,10 @@ export interface SourceUnitLowering {
   /** (#7354 U) The `unlowerableBodies` policy, when switched on. */
   readonly abortBodies: AbortBodies | undefined;
   /** (#7363, #7487) Each literal eval site's called source and each `Function` site's source. */
-  readonly literalCode: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites" | "completionSources">;
+  readonly literalCode: Pick<
+    LiteralDynamicCodeReceipt,
+    "evalCalls" | "functionSites" | "completionSources" | "lexicalBlockEvalSources"
+  >;
 }
 
 type LoweredSourceUnit = {
@@ -157,6 +160,7 @@ function lowerUnitOnce(
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
       lowering.functionValues.filter((value) => value.declaration.getSourceFile() === source),
+    isLexicalEvalBlockFunction: (fn) => lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()),
     literalEvalCalledInit: (call) => {
       const called = lowering.literalCode.evalCalls.get(call);
       if (!called) return undefined;
