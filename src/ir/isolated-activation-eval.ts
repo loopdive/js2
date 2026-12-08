@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { annexBBlockFunctions, blockScopeStatements } from "../shared/annexb-block-functions.js";
+import { annexBBlockFunctions, boundInScript } from "../shared/annexb-block-functions.js";
 import { ts } from "../ts-api.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import { identifierWritesOf, isNonReferenceName, isBindingSiteName } from "../shared/binding-writes.js";
@@ -174,6 +174,17 @@ function isolatedDeclaration(stmt: ts.FunctionDeclaration | ts.VariableStatement
   );
 }
 
+/** A global may be written under a name no proof reads: the global object escapes or a member is installed
+ * under a computed key. */
+function mayWriteGlobalUnseen(file: ts.SourceFile): boolean {
+  return sourceMayWriteGlobalObject(file) || sourceMayWriteUnspelledMember(file);
+}
+
+/** The caller's file may replace `eval` or write a global unseen, so the site may not run the verified text. */
+function callerMayRedirectEval(entry: ts.SourceFile, closedSites: ReadonlySet<ts.Node>): boolean {
+  return mayWriteGlobalUnseen(entry) || sourceMayWriteBindingUnseen(entry, "eval", { closedSites });
+}
+
 /** Refuse typed or competing homes: a second declaration with an initializer or a function of the same name can
  * participate in file-local value proofs that cannot see the called source's writes. */
 function uninitializedGlobals(entry: ts.SourceFile, closedSites: ReadonlySet<ts.Node>): ReadonlySet<string> {
@@ -223,37 +234,13 @@ export function hasIsolatedEvalBindings(
   closedSites: ReadonlySet<ts.Node>,
 ): boolean {
   const entry = site.getSourceFile();
-  if (
-    sourceMayWriteGlobalObject(entry) ||
-    sourceMayWriteUnspelledMember(entry) ||
-    sourceMayWriteBindingUnseen(entry, "eval", { closedSites })
-  )
-    return false;
+  if (callerMayRedirectEval(entry, closedSites)) return false;
   const locals = new Set(declaredNames);
   const incoming = new Set(inputNames);
   const names = new Set([...locals, ...incoming]);
   if (![...names].every(safeName)) return false;
   for (const name of uninitializedGlobals(entry, closedSites)) names.add(name);
   return isolatedScript(sourceFile, names, locals, incoming);
-}
-
-/** The lexical environments opened by admitted blocks, scripts and switch clauses.
- * In particular, a cancelled Annex B declaration remains bound inside its own block. */
-function lexicalBinding(id: ts.Identifier): boolean {
-  for (let scope: ts.Node | undefined = id.parent; scope; scope = scope.parent) {
-    const statements = ts.isSourceFile(scope) ? scope.statements : blockScopeStatements(scope);
-    if (
-      statements?.some((stmt) =>
-        ts.isFunctionDeclaration(stmt)
-          ? stmt.name?.text === id.text
-          : ts.isVariableStatement(stmt) &&
-            !!(stmt.declarationList.flags & ts.NodeFlags.BlockScoped) &&
-            stmt.declarationList.declarations.some((decl) => ts.isIdentifier(decl.name) && decl.name.text === id.text),
-      )
-    )
-      return true;
-  }
-  return false;
 }
 
 /** Reads reached through a computed member or a reflective primitive can recover an active
@@ -270,6 +257,7 @@ const frameProperties = new Set([
   "__lookupGetter__",
   "__lookupSetter__",
 ]);
+
 function mayInspectActivation(file: ts.SourceFile): boolean {
   const observes = (node: ts.Node): boolean => {
     if (
@@ -296,78 +284,80 @@ function mayInspectActivation(file: ts.SourceFile): boolean {
   return observes(file);
 }
 
+/** A reference or write of the text that the called Script block cannot reproduce: a lost `this`, `super`,
+ * `import` or `with`, a name the caller's scopes could bind, or a store that does not stay in the text's own
+ * lexical bindings or reach an uninitialized script var. */
+function reachesCallerEnvironment(
+  node: ts.Node,
+  callerNames: ReadonlySet<string>,
+  globals: ReadonlySet<string>,
+): boolean {
+  if (
+    node.kind === ts.SyntaxKind.ImportKeyword ||
+    node.kind === ts.SyntaxKind.ThisKeyword ||
+    node.kind === ts.SyntaxKind.SuperKeyword ||
+    ts.isMetaProperty(node) ||
+    ts.isWithStatement(node)
+  )
+    return true;
+  if (
+    ts.isIdentifier(node) &&
+    !isNonReferenceName(node) &&
+    !isBindingSiteName(node) &&
+    (!safeName(node.text) || callerNames.has(node.text))
+  )
+    return true;
+  if (
+    !ts.isVariableDeclaration(node) &&
+    identifierWritesOf(node).some(
+      ({ target }) => !isBindingSiteName(target) && !boundInScript(target) && !globals.has(target.text),
+    )
+  )
+    return true;
+  return ts.forEachChild(node, (child) => reachesCallerEnvironment(child, callerNames, globals)) === true;
+}
+
+/** The text with every Annex B block function rewritten to a discarded named function expression, which keeps
+ * its text and leaves its name private; undefined when a read could observe the dropped binding. An effective var
+ * copy also needs a whole-text non-use proof and must not alias a caller parameter. */
+function withoutBlockFunctionBindings(
+  script: ts.SourceFile,
+  parameters: readonly ts.ParameterDeclaration[],
+): string | undefined {
+  let text = script.text;
+  for (const { declaration, scope, writesVar } of [...annexBBlockFunctions(script)].reverse()) {
+    const name = declaration.name.text;
+    if (writesVar && parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === name)) return;
+    const observes = (node: ts.Node): boolean =>
+      node !== declaration &&
+      ((ts.isIdentifier(node) && node.text === name) || ts.forEachChild(node, observes) === true);
+    if (observes(writesVar ? script : scope)) return;
+    const start = declaration.getStart(script);
+    text = text.slice(0, start) + "(" + text.slice(start, declaration.end) + ");" + text.slice(declaration.end);
+  }
+  return text;
+}
+
 /** A called script block supplies exactly the fresh lexical environment of this eval. It has no
- * function activation of its own. No var binding is installed in the caller, and every external
- * reference must resolve through to the same script environment from the original call site. */
+ * function activation of its own, so the text must declare no var (the caller checks this on the names it has already
+ * folded), and every external reference must resolve through to the same script environment from the call site. */
 export function lexicalEvalBlockText(
   site: ts.CallExpression,
+  owner: ts.FunctionLikeDeclaration,
   script: ts.SourceFile,
-  varNames: ReadonlySet<string>,
   closedSites: ReadonlySet<ts.Node>,
 ): string | undefined {
   const entry = site.getSourceFile();
   if (
-    varNames.size ||
+    callerMayRedirectEval(entry, closedSites) ||
     mayInspectActivation(entry) ||
     mayInspectActivation(script) ||
-    sourceMayWriteBindingUnseen(entry, "eval", { closedSites }) ||
-    sourceMayWriteGlobalObject(entry) ||
-    sourceMayWriteUnspelledMember(entry) ||
     sourceRunsDynamicCode(script) ||
     sourceNamesReflectiveRoute(script) ||
-    sourceMayWriteGlobalObject(script) ||
-    sourceMayWriteUnspelledMember(script)
+    mayWriteGlobalUnseen(script) ||
+    reachesCallerEnvironment(script, namesBeforeScript(site), uninitializedGlobals(entry, closedSites))
   )
     return;
-  const globals = uninitializedGlobals(entry, closedSites);
-  const callerNames = namesBeforeScript(site);
-  const caller = isolatedEvalOwner(site)!;
-  const lostCapability = (n: ts.Node): boolean => {
-    if (
-      n.kind === ts.SyntaxKind.ImportKeyword ||
-      n.kind === ts.SyntaxKind.ThisKeyword ||
-      n.kind === ts.SyntaxKind.SuperKeyword ||
-      ts.isMetaProperty(n) ||
-      ts.isWithStatement(n)
-    )
-      return true;
-    if (
-      ts.isIdentifier(n) &&
-      !isNonReferenceName(n) &&
-      !isBindingSiteName(n) &&
-      (!safeName(n.text) || callerNames.has(n.text))
-    )
-      return true;
-    if (
-      !ts.isVariableDeclaration(n) &&
-      identifierWritesOf(n).some(
-        (write) => !isBindingSiteName(write.target) && !lexicalBinding(write.target) && !globals.has(write.target.text),
-      )
-    )
-      return true;
-    return ts.forEachChild(n, lostCapability) === true;
-  };
-  if (lostCapability(script)) return;
-  let text = script.text;
-  for (const fn of [...annexBBlockFunctions(script)].reverse()) {
-    if (
-      fn.writesVar &&
-      caller.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === fn.declaration.name.text)
-    )
-      return;
-    const declaration = fn.declaration;
-    const name = declaration.name.text;
-    const observes = (node: ts.Node): boolean => {
-      if (node === declaration) return false;
-      if (ts.isIdentifier(node) && node.text === name) return true;
-      return ts.forEachChild(node, observes) === true;
-    };
-    if (observes(fn.writesVar ? script : fn.scope)) return;
-    // A discarded named expression keeps the function text and leaves its name private.
-    // An eval-local var also needs a whole-text non-use proof and a fresh caller binding.
-    const start = declaration.getStart(script),
-      end = declaration.end;
-    text = text.slice(0, start) + "(" + text.slice(start, end) + ");" + text.slice(end);
-  }
-  return `{\n${text}\n}`;
+  const text = withoutBlockFunctionBindings(script, owner.parameters);
+  return text === undefined ? undefined : `{\n${text}\n}`;
 }

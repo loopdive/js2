@@ -6,7 +6,7 @@ import { isReceiverBindingFunction } from "./body-references-own-this.js";
 // across reads of that same counter, e.g. when many element accesses index the same large function.
 const otherWrite = new WeakMap<ts.Identifier, boolean>();
 // A second declaration or assignment, even in a nested scope, invalidates a syntactic binding proof.
-export function hasOtherBindingOrWrite(scope: ts.Node, id: ts.Identifier, increment?: ts.Expression): boolean {
+function hasOtherBindingOrWrite(scope: ts.Node, id: ts.Identifier, increment?: ts.Expression): boolean {
   const known = otherWrite.get(id);
   if (known !== undefined) return known;
   const visit = (n: ts.Node): boolean | undefined =>

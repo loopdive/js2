@@ -55,6 +55,18 @@ it.each([
   ],
 
   [
+    "keeps a store to a loop-head binding inside the text",
+    "var out;" + run("let n=0; for(let i=0;i<3;i++){n=n+i;} out=n;") + "run();if(out!==3)throw 1;",
+  ],
+  [
+    "keeps a store to a catch parameter inside the text",
+    "var out;" + run("let n=1; try{throw 2}catch(e){e=n+e} out=n;") + "run();if(out!==1)throw 1;",
+  ],
+  [
+    "keeps a store to a nested function's parameter inside the text",
+    "var out;" + run("let n=(function(a){a=5;return a})(0); out=n;") + "run();if(out!==5)throw 1;",
+  ],
+  [
     "preserves normal exceptions across the called block",
     "var ok;var callbacks={observe:function(){throw 17;}};" +
       run("let v=21; callbacks.observe();") +
