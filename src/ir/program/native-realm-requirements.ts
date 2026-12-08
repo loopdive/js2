@@ -75,7 +75,11 @@ export interface NativeRealmDescription {
    */
   readonly restrictedFunctionAccessors: boolean;
   readonly scriptProperties?: readonly string[];
-  readonly evalPropertyKeys?: readonly string[];
+  /**
+   * (#7372 slice 3, #7363) The global object's keys no realm property answers: a key only a sloppy write creates, or
+   * one only a global direct eval's `var` instantiates. Each is proven absent until that write or eval runs.
+   */
+  readonly createdProperties?: readonly string[];
   readonly numberUses: readonly {
     readonly occurrence: number;
     readonly semanticOccurrence: number;
@@ -337,6 +341,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: (uses) => [
       ...raisedErrors(uses).map((name) => `%${name}%`),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
+      ...uses.flatMap(({ feature, selector }) => {
+        const name =
+          feature === "js.object.create-error" && selector !== undefined
+            ? NATIVE_ERROR_CONSTRUCTORS[selector]
+            : undefined;
+        return name === undefined ? [] : [`%${name}%`];
+      }),
     ],
   },
   // The wrapper families and (#7609) the global object: each constructor and the global object the IR reads, alone;
@@ -541,13 +552,10 @@ function calculate(
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
     bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
   );
-  const evalPropertyKeys = [
-    ...new Set(
-      access.uses.flatMap(({ feature, constantKey }) =>
-        feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
-      ),
-    ),
-  ];
+  // (#7363) A global direct eval's `var` name, read through the global binding object by its constant key.
+  const evalPropertyKeys = access.uses.flatMap(({ feature, constantKey }) =>
+    feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
+  );
   if (
     evalPropertyKeys.some(
       (name) =>
@@ -558,8 +566,18 @@ function calculate(
     )
   )
     fail("eval property collides with an intrinsic");
-  if (scriptProperties.length || evalPropertyKeys.length) held.add(GLOBAL_OBJECT_ID);
-  if (!selectedSource && !access.uses.length && !numbers.length && !scriptProperties.length) return undefined;
+  const createdProperties = [
+    ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
+  ];
+  if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
+  if (
+    !selectedSource &&
+    !access.uses.length &&
+    !numbers.length &&
+    !scriptProperties.length &&
+    !createdProperties.length
+  )
+    return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
   if (!anchor) fail("missing prepared entry anchor");
   return {
@@ -572,7 +590,7 @@ function calculate(
     intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
     ...(scriptProperties.length ? { scriptProperties } : {}),
-    ...(evalPropertyKeys.length ? { evalPropertyKeys } : {}),
+    ...(createdProperties.length ? { createdProperties } : {}),
     numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

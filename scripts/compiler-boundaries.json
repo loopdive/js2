@@ -13618,6 +13618,14 @@
       "nextBoundary": "Keep the Script producer's Object Environment Record resolution on the shared property-presence and write operations as more statement shapes gain support."
     },
     {
+      "path": "src/ir/lowering/abrupt-exits.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7734",
+      "nextBoundary": "Abrupt-exit and finally-completion lowering uses an injected emitter and only type-imports the IR nodes, value types and the backend emitter contract; establish a complete generic lowering contract closure before activation."
+    },
+    {
       "path": "src/ir/lower.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13960,6 +13968,14 @@
       "destination": "ir-core",
       "owner": "7128",
       "nextBoundary": "JavaScript producer for the open-object carrier (#7128 S1): emits the canonical runtime callable bindings; separate runtime-provider preparation from pure IR contracts."
+    },
+    {
+      "path": "src/ir/throw-reference-error.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7776",
+      "nextBoundary": "Builds a lexical-binding ReferenceError through the Prepared native realm or the direct runtime. Separate the constructor binding from the shared IR throw when the direct path retires."
     },
     {
       "path": "src/ir/throw-type-error.ts",
@@ -14424,6 +14440,14 @@
       "destination": "frontend-ts",
       "owner": "7609",
       "nextBoundary": "Source-and-checker plan of the Script vars a program observes as global object properties (#7609); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/script-property-reference.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7919",
+      "nextBoundary": "The from-ast lowering of a bare name that is a global object property (#7949, #7919): the reference and its presence test; moves with from-ast.ts."
     },
     {
       "path": "src/ir/program-startup-proof.ts",

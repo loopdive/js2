@@ -607,16 +607,6 @@ function operands(
       ...unmodelledAbort(entry.id),
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
-    evalPropertyMisses: (pack.requests.requirements.objects ?? []).flatMap((row, index) =>
-      row.evalPropertyKeys?.length
-        ? [
-            {
-              singleton: tx.physicalIndex(pack.objects[index]!.global),
-              keys: row.evalPropertyKeys.map((key) => literal(key)),
-            },
-          ]
-        : [],
-    ),
     partialObjectShapes: (pack.requests.requirements.objects ?? []).flatMap((row, index) => {
       const initialKeys = row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
       if (!initialKeys) return [];

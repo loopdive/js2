@@ -159,6 +159,7 @@ function lowerUnitOnce(
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
     readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
     ownsEvalVar: (node) => lowering.literalCode.publishingEvalSources.has(node.getSourceFile()),
+    scriptPropertyMayBeAbsent: dynamicContracts.scriptVarProperties?.mayBeAbsent,
     scriptVarModel: () => "with-for-in-heads",
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
