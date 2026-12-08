@@ -5,6 +5,7 @@
  * the module's ordinary `array (mut i32)`, so it arrives as an index; the
  * constant arrays a carrier holds are built by {@link regExpI32ArrayInstrs}.
  */
+import { REGEXP_I32_ARRAY_CHUNK } from "../../contracts/regexp-bytecode.js";
 import type { Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { ArrayTypeDef, StructTypeDef } from "../../../wasm/model/module-records.js";
 
@@ -53,10 +54,9 @@ export const RE_FIELD_LASTINDEX_NONWRITABLE = 9;
  * @param i32ArrayTypeIdx `array (mut i32)`: the program and the class table.
  * @param anyStringTypeIdx the string carrier `source` is stored as.
  */
-export function buildNativeRegExpType(i32ArrayTypeIdx: TypeHandle, anyStringTypeIdx: TypeHandle): StructTypeDef {
-  const i32ArrRef: ValType = { kind: "ref", typeIdx: i32ArrayTypeIdx };
+function nativeRegExpShape<Ref>(i32Array: Ref, source: Ref) {
   return {
-    kind: "struct",
+    kind: "struct" as const,
     name: NATIVE_REGEXP_STRUCT_NAME,
     // (#5142) The pattern fields are MUTABLE: Annex B §B.2.4.1
     // `RegExp.prototype.compile` recompiles a regexp IN PLACE, so the receiver's
@@ -64,57 +64,112 @@ export function buildNativeRegExpType(i32ArrayTypeIdx: TypeHandle, anyStringType
     // There is exactly one `$NativeRegExp` heap type and nothing reads it through
     // a subtype, so widening mutability is additive.
     fields: [
-      { name: "flags", type: { kind: "i32" }, mutable: true },
-      { name: "nGroups", type: { kind: "i32" }, mutable: true },
-      { name: "prog", type: i32ArrRef, mutable: true },
-      { name: "classTable", type: i32ArrRef, mutable: true },
-      { name: "source", type: { kind: "ref", typeIdx: anyStringTypeIdx }, mutable: true },
+      { name: "flags", type: { kind: "i32" as const }, mutable: true },
+      { name: "nGroups", type: { kind: "i32" as const }, mutable: true },
+      { name: "prog", type: i32Array, mutable: true },
+      { name: "classTable", type: i32Array, mutable: true },
+      { name: "source", type: source, mutable: true },
       // Scratch capture-slot count for PROGRESS empty-loop guards (#1959). The VM
       // caps array is sized `2*nGroups + nScratch`; scratch slots are never
       // reported as captures. Field added after source to keep lastIndex last.
-      { name: "nScratch", type: { kind: "i32" }, mutable: true },
+      { name: "nScratch", type: { kind: "i32" as const }, mutable: true },
       // [[LastIndex]] (§22.2.7.1) — keep the numeric slot for the hot path, and
       // pair it with an opaque raw value/presence bit for deferred ToLength of
       // object assignments (`re.lastIndex = {valueOf(){...}}`).
-      { name: "lastIndex", type: { kind: "f64" }, mutable: true },
-      { name: "lastIndexRaw", type: { kind: "externref" }, mutable: true },
-      { name: "lastIndexRawPresent", type: { kind: "i32" }, mutable: true },
-      { name: "$lastIndexNonWritable", type: { kind: "i32" }, mutable: true },
+      { name: "lastIndex", type: { kind: "f64" as const }, mutable: true },
+      { name: "lastIndexRaw", type: { kind: "externref" as const }, mutable: true },
+      { name: "lastIndexRawPresent", type: { kind: "i32" as const }, mutable: true },
+      { name: "$lastIndexNonWritable", type: { kind: "i32" as const }, mutable: true },
     ],
   };
+}
+
+export function buildNativeRegExpType(i32ArrayTypeIdx: TypeHandle, anyStringTypeIdx: TypeHandle): StructTypeDef {
+  return nativeRegExpShape(
+    { kind: "ref" as const, typeIdx: i32ArrayTypeIdx },
+    { kind: "ref" as const, typeIdx: anyStringTypeIdx },
+  );
+}
+
+export function declareNativeRegExpType(i32ArrayTypeKey: string, anyStringTypeKey: string) {
+  return nativeRegExpShape(
+    { kind: "ref" as const, typeKey: i32ArrayTypeKey },
+    { kind: "ref" as const, typeKey: anyStringTypeKey },
+  );
+}
+
+/** Leave a new matcher on the stack. The caller owns the source string and program arrays. */
+export function emitNativeRegExpCreation(
+  typeIdx: TypeHandle,
+  compiled: { readonly flags: number; readonly nGroups: number; readonly nScratch: number },
+  output: {
+    emit(...instructions: Instr[]): void;
+    words(field: "prog" | "class_table"): void;
+    source(): boolean;
+  },
+): boolean {
+  output.emit({ op: "i32.const", value: compiled.flags }, { op: "i32.const", value: compiled.nGroups });
+  output.words("prog");
+  output.words("class_table");
+  if (!output.source()) return false;
+  output.emit(
+    { op: "i32.const", value: compiled.nScratch },
+    { op: "f64.const", value: 0 },
+    { op: "ref.null.extern" },
+    { op: "i32.const", value: 0 },
+    { op: "i32.const", value: 0 },
+    { op: "struct.new", typeIdx },
+  );
+  return true;
 }
 
 /** One backtrack alternative `{ pc, sp, caps }`, exactly like the reference VM's frame. */
-export function buildRegExpFrameType(i32ArrayTypeIdx: TypeHandle): StructTypeDef {
+function regExpFrameShape<Ref>(caps: Ref) {
   return {
-    kind: "struct",
+    kind: "struct" as const,
     name: REGEXP_FRAME_STRUCT_NAME,
     fields: [
-      { name: "pc", type: { kind: "i32" }, mutable: true },
-      { name: "sp", type: { kind: "i32" }, mutable: true },
-      { name: "caps", type: { kind: "ref", typeIdx: i32ArrayTypeIdx }, mutable: true },
+      { name: "pc", type: { kind: "i32" as const }, mutable: true },
+      { name: "sp", type: { kind: "i32" as const }, mutable: true },
+      { name: "caps", type: caps, mutable: true },
     ],
   };
 }
 
-/** The backtrack stack: nullable so a grown stack's tail can stay unallocated. */
+export function buildRegExpFrameType(i32ArrayTypeIdx: TypeHandle): StructTypeDef {
+  return regExpFrameShape({ kind: "ref" as const, typeIdx: i32ArrayTypeIdx });
+}
+
+export function declareRegExpFrameType(i32ArrayTypeKey: string) {
+  return regExpFrameShape({ kind: "ref" as const, typeKey: i32ArrayTypeKey });
+}
+
+/** The backtrack stack is nullable so a grown stack's tail can stay unallocated. */
+function regExpFrameArrayShape<Ref>(element: Ref) {
+  return { kind: "array" as const, name: REGEXP_FRAME_ARRAY_NAME, element, mutable: true };
+}
+
 export function buildRegExpFrameArrayType(frameTypeIdx: TypeHandle): ArrayTypeDef {
-  return {
-    kind: "array",
-    name: REGEXP_FRAME_ARRAY_NAME,
-    element: { kind: "ref_null", typeIdx: frameTypeIdx },
-    mutable: true,
-  };
+  return regExpFrameArrayShape({ kind: "ref_null" as const, typeIdx: frameTypeIdx });
+}
+
+export function declareRegExpFrameArrayType(frameTypeKey: string) {
+  return regExpFrameArrayShape({ kind: "ref_null" as const, typeKey: frameTypeKey });
 }
 
 /** Values per `array.new_fixed`: V8 refuses one with more than 10,000 operands. */
-const FIXED_CHUNK = 8192;
+export const NATIVE_REGEXP_WORD_ARRAY = Object.freeze({
+  kind: "array",
+  name: "__re_words",
+  element: Object.freeze({ kind: "i32" }),
+  mutable: true,
+} as const);
 
 /**
  * Leave one non-null i32 array holding `values` on the stack: a program, a
  * class table or a names table. Large Unicode string properties produce
  * programs past the `array.new_fixed` limit, so with a `scratchLocal` an array
- * over {@link FIXED_CHUNK} values is assembled in that local from bounded fixed
+ * over {@link REGEXP_I32_ARRAY_CHUNK} values is assembled in that local from bounded fixed
  * chunks; the local is requested only then. Without one, the array is always
  * a single `array.new_fixed`.
  *
@@ -136,15 +191,16 @@ export function regExpI32ArrayInstrs(
       { op: "i32.const", value: 0 },
       { op: "array.new_default", typeIdx: i32ArrayTypeIdx },
     ];
-  if (values.length <= FIXED_CHUNK || scratchLocal === undefined) return fixedI32Array(i32ArrayTypeIdx, values);
+  if (values.length <= REGEXP_I32_ARRAY_CHUNK || scratchLocal === undefined)
+    return fixedI32Array(i32ArrayTypeIdx, values);
   const local = scratchLocal();
   const instrs: Instr[] = [
     { op: "i32.const", value: values.length },
     { op: "array.new_default", typeIdx: i32ArrayTypeIdx },
     { op: "local.set", index: local },
   ];
-  for (let offset = 0; offset < values.length; offset += FIXED_CHUNK) {
-    const chunk = values.slice(offset, offset + FIXED_CHUNK);
+  for (let offset = 0; offset < values.length; offset += REGEXP_I32_ARRAY_CHUNK) {
+    const chunk = values.slice(offset, offset + REGEXP_I32_ARRAY_CHUNK);
     instrs.push(
       { op: "local.get", index: local },
       { op: "i32.const", value: offset },

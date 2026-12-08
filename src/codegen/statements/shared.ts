@@ -35,19 +35,8 @@ export function shiftLoopDepths(fctx: FunctionContext, delta: number): void {
   adjustRethrowDepth(fctx, delta);
 }
 
-/**
- * Assemble the canonical `block { loop { <body> } }` wrapper that every loop
- * driver emits. Returns the outer `block` Instr so callers can push it directly
- * or wrap it in a `try`/`catch_all` first. Extracted from 11 inline copies in
- * loops.ts (#3269 DRY).
- */
-export function blockLoop(body: Instr[]): Instr {
-  return {
-    op: "block",
-    blockType: { kind: "empty" },
-    body: [{ op: "loop", blockType: { kind: "empty" }, body }],
-  };
-}
+/** (#3269, #7700) The loop drivers' `block { loop { <body> } }`, shared with the native runtime bodies. */
+export { blockLoop } from "../../runtime/wasmgc/values/emit-idioms.js";
 
 /**
  * Collect instructions emitted by `emitFn` into a separate array without

@@ -42,6 +42,7 @@
 
 // #1713: BackendEmitter trait seam. The layout-handle types this file
 // historically declared now live in `backend/handles.js`.
+import { denseI32SwitchRange } from "./core/switch-table.js";
 import type { BackendEmitter, BackendI32BitwiseOp } from "./backend/emitter.js";
 import type { IrLowerResolver, IrLoweredBody, IrLoweredSignature } from "./backend/lower-contracts.js";
 import { emitStringOperation, type StringOperationContext } from "./lowering/string-operations.js";
@@ -3094,12 +3095,9 @@ export function lowerIrFunctionBody<S, Slot>(
 
         const dispatch: Instr[] = [];
         // br_table fast path: i32 disc, every test an int32, dense span.
-        const nonNullTests = instr.tests.filter((t): t is number => t !== null);
-        const allInt32 = nonNullTests.every((t) => Number.isInteger(t) && t >= -0x80000000 && t <= 0x7fffffff);
-        const span = nonNullTests.length > 0 ? Math.max(...nonNullTests) - Math.min(...nonNullTests) + 1 : 0;
-        const useBrTable = discK === "i32" && allInt32 && nonNullTests.length >= 2 && span <= 128;
-        if (useBrTable) {
-          const min = Math.min(...nonNullTests);
+        const range = discK === "i32" ? denseI32SwitchRange(instr.tests) : null;
+        if (range) {
+          const { min, span } = range;
           const targets: number[] = new Array(span).fill(noMatchDepth);
           for (let k = 0; k < instr.tests.length; k++) {
             const t = instr.tests[k];
@@ -3790,6 +3788,10 @@ export function lowerIrFunctionBody<S, Slot>(
         });
         return;
       }
+      case "gen.start":
+      case "gen.yield":
+        // invariant (producer-promise): the generator producer turns these into plan suspends (#7850).
+        throw new Error(`ir/lower: ${instr.kind} in ${func.name} was not split into a generator plan`);
       // (#4070) Exhaustiveness gate — the highest-severity one in the IR.
       // This switch returns `void`, so nothing in the type system forced it to
       // be total: a new IR instruction kind without a case here used to fall
@@ -3966,6 +3968,7 @@ export function lowerIrFunctionBody<S, Slot>(
 function collectIrUses(instr: IrInstr): readonly IrValueId[] {
   switch (instr.kind) {
     case "const":
+    case "gen.start":
       return [];
     case "call":
       return instr.args;
@@ -4175,6 +4178,7 @@ function collectIrUses(instr: IrInstr): readonly IrValueId[] {
     // microtask-queue calls; until then they're never emitted by
     // from-ast and never reach the lowerer.
     case "await":
+    case "gen.yield":
       return [instr.operand];
     case "async.return":
       return [instr.value];

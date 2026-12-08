@@ -168,10 +168,10 @@ var out = typeof get(Error, "captureStackTrace") + typeof get(Error, "stackTrace
     ],
   ])("%s", async (_label, body) => aborts(body, UNPINNED_KEY), SLOW);
 
-  // Outside #7692: `in` with a run-time key still ends at its own run-time abort, before any `js.object.unheld`.
+  // Outside #7692: `in` with a run-time key is answered at its own site (main answers it since), without `js.object.unheld`.
   it(
-    "`k in o` with a run-time key (its own abort, unchanged)",
-    () => aborts(`function has(o, k) { return k in o; } ${runTimeKey("k", "a")} var out = String(has({ a: 1 }, k));`),
+    "`k in o` with a run-time key (answered at its own site)",
+    () => agrees(`function has(o, k) { return k in o; } ${runTimeKey("k", "a")} var out = String(has({ a: 1 }, k));`),
     SLOW,
   );
 

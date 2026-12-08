@@ -43,7 +43,7 @@
  */
 import { forEachChild, ts } from "../ts-api.js";
 import { isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
-import { isBindingSiteName, isStoreTarget, skipOuterExpressions } from "./binding-writes.js";
+import { isBindingSiteName, isStoreTarget, isTypePosition, skipOuterExpressions } from "./binding-writes.js";
 
 export type PatchableIntrinsic = "Array" | "Boolean" | "Function" | "Number" | "Object" | "RegExp" | "String";
 
@@ -54,12 +54,16 @@ interface PrototypeUse {
   readonly escapes: Set<PatchableIntrinsic>;
   /** Names the source stores into, deletes or defines on anything: `x.call = f`, `String = v`. */
   readonly writtenNames: Set<string>;
+  readonly writtenMemberNames: Set<string>;
   /** The source names a {@link REFLECTIVE_NAMES} route or has a `with` statement. */
   reflective: boolean;
   /** The global object (`this`, `globalThis`, `self`, `window`, `global`) has a use other than an inert one. */
   globalObjectEscapes: boolean;
-  /** `eval` or `Function` is read other than as an operand or for its `prototype`: code the walk cannot see may run. */
-  dynamicCode: boolean;
+  /**
+   * Each read of `eval` or `Function` other than as an operand or for its `prototype`: code the walk cannot see may
+   * run.
+   */
+  readonly dynamicCodeReferences: ts.Expression[];
   /** A member may be installed under a name the source does not spell ({@link installsUnspelledMember}). */
   unspelledWrite: boolean;
   /** Names spelled other than as a member read's name: string literals, bindings, keys, references. */
@@ -128,7 +132,7 @@ export function sourceMayWriteGlobalObject(sourceFile: ts.SourceFile): boolean {
 
 /** Whether the source may run code it does not spell: `eval` (direct or indirect) or `Function`, by any name route. */
 export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
-  return prototypeUse(sourceFile).dynamicCode;
+  return prototypeUse(sourceFile).dynamicCodeReferences.length > 0;
 }
 
 /**
@@ -136,11 +140,22 @@ export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
  * not spell, a reflective route, or a member of that name stored, deleted or defined on any object. A script binding
  * is a property of the global object, so `this.f = v`, `globalThis["f"] = v` and
  * `Object.defineProperty(globalThis, "f", …)` all write it; a write under a computed name is
- * {@link sourceMayWriteGlobalObject}'s question.
+ * {@link sourceMayWriteGlobalObject}'s question. A dynamic-code reference in `closedSites` runs no unseen code: it
+ * is the callee of a literal site whose text is itself a source of the program (#7487), so that source's own writes
+ * answer for it.
  */
-export function sourceMayWriteBindingUnseen(sourceFile: ts.SourceFile, name: string): boolean {
+export function sourceMayWriteBindingUnseen(
+  sourceFile: ts.SourceFile,
+  name: string,
+  options?: { readonly memberWritesOnly?: true; readonly closedSites?: ReadonlySet<ts.Node> },
+): boolean {
   const use = prototypeUse(sourceFile);
-  return use.dynamicCode || use.reflective || use.writtenNames.has(name);
+  const writes = options?.memberWritesOnly ? use.writtenMemberNames : use.writtenNames;
+  return (
+    use.dynamicCodeReferences.some((reference) => !options?.closedSites?.has(reference)) ||
+    use.reflective ||
+    writes.has(name)
+  );
 }
 
 /**
@@ -180,9 +195,10 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       mayPatch: new Set(),
       escapes: new Set(),
       writtenNames: new Set(),
+      writtenMemberNames: new Set(),
       reflective: false,
       globalObjectEscapes: false,
-      dynamicCode: false,
+      dynamicCodeReferences: [],
       unspelledWrite: false,
       spelledNames: new Set(),
       createPrototypes: [],
@@ -205,12 +221,16 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
           else callbacks.push({ intrinsic: "String", method });
         }
         if (GLOBAL_OBJECT_NAMES.has(name) && !isInertUse(reference)) found.globalObjectEscapes = true;
-        if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference)) found.dynamicCode = true;
+        if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference))
+          found.dynamicCodeReferences.push(reference);
       }
       if (node.kind === ts.SyntaxKind.ThisKeyword && !isInertUse(node as ts.Expression))
         found.globalObjectEscapes = true;
       const written = writtenName(node);
-      if (written !== undefined) found.writtenNames.add(written);
+      if (written !== undefined) {
+        found.writtenNames.add(written);
+        if (!ts.isIdentifier(node)) found.writtenMemberNames.add(written);
+      }
       found.unspelledWrite ||= installsUnspelledMember(node);
       if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node))) {
         found.spelledNames.add(node.text);
@@ -274,7 +294,7 @@ export function isValueReference(identifier: ts.Identifier): boolean {
   if (isBindingSiteName(identifier) || (parent as { readonly name?: ts.Node }).name === identifier) return false;
   return !(
     ts.isQualifiedName(parent) ||
-    ts.isTypeNode(parent) ||
+    isTypePosition(identifier) ||
     ts.isLabeledStatement(parent) ||
     ts.isBreakOrContinueStatement(parent)
   );

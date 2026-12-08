@@ -6,11 +6,27 @@
  * here.
  */
 import { ts, forEachChild } from "../ts-api.js";
-import { isStrictContext } from "../shared/is-strict-function.js";
+import { identifierValueSymbol, skipOuterExpressions } from "../shared/binding-writes.js";
+import { isSimpleParameterList, isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
-import type { AstToIrOptions, IrFromAstResolver } from "./from-ast.js";
+import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
+import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "./from-ast.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
+
+export function matchingVarBinding(
+  declaration: ts.VariableDeclaration,
+  scope: ReadonlyMap<string, ScopeBinding>,
+): Extract<ScopeBinding, { kind: "local" | "slot" }> | undefined {
+  const { name, parent } = declaration;
+  if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
+    return undefined;
+  const binding = scope.get(name.text);
+  return (binding?.kind === "local" || binding?.kind === "slot") &&
+    binding.bodyVar === enclosingFunctionBody(declaration)
+    ? binding
+    : undefined;
+}
 
 /**
  * Where a hoisted name lives: a cell when a function inside the body names it (a capture needs the cell), else a slot
@@ -22,15 +38,22 @@ export type HoistedStorage = "cell" | "slot";
 export function functionEntry(
   body: ts.Block,
   resolver: Pick<IrFromAstResolver, "dynamicClosureSignature"> | undefined,
+  checker: ts.TypeChecker,
 ) {
   const declarations = body.statements.filter(
     (statement): statement is ts.FunctionDeclaration =>
       isFunctionLocalDeclaration(statement) && resolver?.dynamicClosureSignature?.(statement) !== undefined,
   );
+  const formals = (body.parent as ts.FunctionLikeDeclaration).parameters;
   const parameters = new Set<string>();
-  for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
-    for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
-  return { declarations, parameters };
+  for (const parameter of formals) for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
+  const overlapsNonSimpleParameters =
+    declarations.some((declaration) => parameters.has(declaration.name!.text)) && !isSimpleParameterList(formals);
+  const names = new Map(hoistedBodyNames(body, checker));
+  // A var retains the incoming binding. A hoisted function initializes that name before the body runs.
+  for (const name of parameters) names.delete(name);
+  for (const declaration of declarations) names.set(declaration.name!.text, "cell");
+  return { declarations, parameters, names, overlapsNonSimpleParameters };
 }
 
 /** Statements whose bindings and values have already been established at entry. */
@@ -100,7 +123,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     else list.push(value);
   };
   const visit = (node: ts.Node, inFunction: boolean): void => {
-    const symbol = ts.isIdentifier(node) ? bindingSymbol(node, checker) : undefined;
+    const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
     if (symbol !== undefined) {
       add(references, symbol, node as ts.Identifier);
       if (inFunction) readByFunction.add(symbol);
@@ -132,14 +155,6 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   const bindings = { names, captured };
   analysed.set(body, bindings);
   return bindings;
-}
-
-/** The binding an identifier names; a shorthand property (`{ x }`) names its value's. */
-function bindingSymbol(identifier: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
-  const { parent } = identifier;
-  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
-    ? checker.getShorthandAssignmentValueSymbol(parent)
-    : checker.getSymbolAtLocation(identifier);
 }
 
 /** A parameter of `body`'s function, or a `let` statement's binding in it. */
@@ -294,19 +309,40 @@ export function functionMutations(
   };
 }
 
+/**
+ * An effect-free nullish receiver exits before evaluating an identifier target.
+ * Declaration instantiation has already established the body's hoisted bindings.
+ */
+export function hasEmptyForInIteration(
+  stmt: ts.ForInStatement,
+  isGlobalUndefined: (id: ts.Identifier) => boolean,
+): boolean {
+  return (
+    ts.isIdentifier(stmt.initializer) &&
+    (skipOuterExpressions(stmt.expression).kind === ts.SyntaxKind.NullKeyword ||
+      isUndefinedCompareOperand(stmt.expression, (_, id) => !isGlobalUndefined(id)))
+  );
+}
+
+/** Whether a Prepared for-in can write a key to this hoisted binding. */
+export function isDynamicForInBinding(binding: ScopeBinding): boolean {
+  return binding.kind === "slot"
+    ? !binding.i32Storage && (binding.asType ?? binding.type).kind === "dynamic"
+    : binding.kind === "local" && binding.type.kind === "boxed" && binding.type.inner.kind === "dynamic";
+}
+
 /** Locals and parameters explicitly assigned within this body, excluding nested functions. */
-export function collectMutatedLetNames(body: ts.Block | undefined, preparedForIn = false): Set<string> {
+export function collectMutatedLetNames(body: ts.ConciseBody | undefined, preparedForIn = false): Set<string> {
   const writes = new Set<string>();
   if (!body) return writes;
   const visit = (node: ts.Node): void => {
     // Skip nested function bodies — their writes belong to their own
     // scope. The outer `mutatedLets` only governs outer-scope `let`s.
     if (
-      node !== body &&
-      (ts.isFunctionDeclaration(node) ||
-        ts.isFunctionExpression(node) ||
-        ts.isArrowFunction(node) ||
-        ts.isMethodDeclaration(node))
+      ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node) ||
+      ts.isMethodDeclaration(node)
     ) {
       return;
     }
@@ -335,6 +371,6 @@ export function collectMutatedLetNames(body: ts.Block | undefined, preparedForIn
     }
     forEachChild(node, visit);
   };
-  forEachChild(body, visit);
+  visit(body);
   return writes;
 }

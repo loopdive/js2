@@ -1,0 +1,202 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * #6677 — body of `__regex_compile_dynamic_full(pattern, flagBits) -> (ref null
+ * $NativeRegExp)`, the entry of the run-time RegExp pattern compiler: it builds
+ * the `$__RxState`, runs the parser and emitter helpers under one catch, and
+ * wraps the bytecode in an ordinary `$NativeRegExp`.
+ *
+ * Outcomes: a runnable regexp; `throwSyntax` for a definitely invalid pattern;
+ * `null` for a pattern outside what the run-time compiler models (`v` mode and
+ * every `ERR_UNSUPPORTED` bail), which the caller turns into its own refusal.
+ */
+import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
+import type { FuncHandle, Instr, TypeHandle } from "../../../../wasm/model/instructions.js";
+import type { RegExpVmBody } from "../regexp-vm-bodies.js";
+import { indexPlainWordAlternatives } from "./indexed-alternatives.js";
+import { defineCoreHelpers } from "./core.js";
+import { defineEmitter } from "./emit.js";
+import { defineParser } from "./parse.js";
+import { defineUnicodeProperties } from "./unicode.js";
+import {
+  Locals,
+  add,
+  and,
+  block,
+  br,
+  c,
+  call,
+  drop,
+  eq,
+  get,
+  if_,
+  lt,
+  mul,
+  ne,
+  resolveLabels,
+  ret,
+  set,
+  type X,
+} from "./dsl.js";
+import {
+  ERR_SYNTAX,
+  F_CI,
+  F_CLEN,
+  F_CTAB,
+  F_DOTALL,
+  F_ERR,
+  F_FLAGS,
+  F_MULTI,
+  F_NAMES,
+  F_NCAP,
+  F_NODES,
+  F_NSCR,
+  F_PC,
+  F_PCI,
+  F_PDOTALL,
+  F_PEND,
+  F_POS,
+  F_PROG,
+  F_PROPS,
+  F_RP,
+  F_SBASE,
+  F_SLEN,
+  F_SOFF,
+  F_SRC,
+  F_UMODE,
+  STATE_FIELD_COUNT,
+  type RxEnv,
+  type RxFnName,
+} from "./env.js";
+
+export interface RegExpPatternCompilerDriverOperands {
+  /** Flat native string struct `{ len, off, data }`, the result of `flattenFuncIdx`. */
+  flatStringTypeIdx: TypeHandle;
+  indexedWordAlternatives?: boolean;
+  /** `$NativeRegExp` carrier struct. */
+  regexpTypeIdx: TypeHandle;
+  /** Flattens the pattern string (param 0) into `flatStringTypeIdx`. */
+  flattenFuncIdx: FuncHandle;
+  /** Constructs and throws `SyntaxError("Invalid regular expression")`. */
+  throwSyntax: Instr[];
+  /** Applied to the new carrier on the stack, leaving it there (the JS host's #6978 registration, or nothing). */
+  afterCreate: Instr[];
+}
+
+/** Hand every helper the driver calls to `E.define`, in the order both linking modules register them. */
+export function defineRegExpPatternCompilerHelpers(E: RxEnv): void {
+  defineCoreHelpers(E);
+  defineParser(E);
+  defineUnicodeProperties(E);
+  defineEmitter(E);
+}
+
+export function buildRegExpPatternCompilerDriverBody(
+  E: RxEnv,
+  operands: Readonly<RegExpPatternCompilerDriverOperands>,
+): RegExpVmBody {
+  const PATTERN = 0;
+  const FBITS = 1;
+  const L = new Locals(2);
+  const FLAT = L.add("flat", { kind: "ref", typeIdx: operands.flatStringTypeIdx });
+  const STATE = L.add("state", { kind: "ref", typeIdx: E.st });
+  const ROOT = L.add("root");
+  const PROG = L.add("prog", { kind: "ref", typeIdx: E.arr });
+  const CTAB = L.add("ctab", { kind: "ref", typeIdx: E.arr });
+  const field = (index: number): X => [...get(STATE), { op: "struct.get", typeIdx: E.st, fieldIdx: index }];
+  const setField = (index: number, value: X): X => [
+    ...get(STATE),
+    ...value,
+    { op: "struct.set", typeIdx: E.st, fieldIdx: index },
+  ];
+  const helper = (name: RxFnName, ...args: X[]): X => call(E.fn[name], get(STATE), ...args);
+  const newArr = (len: number): X => [...c(len), { op: "array.new_default", typeIdx: E.arr }];
+  const flag = (bit: number): X => ne(and(get(FBITS), c(bit)), c(0));
+  const flat = (index: number): X => [
+    ...get(FLAT),
+    { op: "struct.get", typeIdx: operands.flatStringTypeIdx, fieldIdx: index },
+  ];
+  const init: X[] = Array.from({ length: STATE_FIELD_COUNT }, () => c(0));
+  init[F_SRC] = flat(2);
+  init[F_SOFF] = flat(1);
+  init[F_SLEN] = flat(0);
+  init[F_FLAGS] = get(FBITS);
+  init[F_UMODE] = flag(RE_FLAG_U);
+  init[F_NODES] = newArr(96);
+  init[F_RP] = newArr(32);
+  init[F_NAMES] = newArr(2);
+  init[F_PROG] = newArr(96);
+  init[F_CTAB] = newArr(16);
+  init[F_CI] = flag(RE_FLAG_I);
+  init[F_DOTALL] = flag(RE_FLAG_S);
+  init[F_MULTI] = flag(RE_FLAG_M);
+  init[F_PEND] = newArr(6);
+  init[F_PCI] = flag(RE_FLAG_I);
+  init[F_PDOTALL] = flag(RE_FLAG_S);
+  init[F_PROPS] = c(E.propertySpans !== null ? 1 : 0);
+  const trimmed = (target: number, source: number, len: X): X => [
+    ...set(target, [...len, { op: "array.new_default", typeIdx: E.arr }]),
+    ...get(target),
+    ...c(0),
+    ...field(source),
+    ...c(0),
+    ...len,
+    { op: "array.copy", dstTypeIdx: E.arr, srcTypeIdx: E.arr },
+  ];
+  const nullResult: X = [{ op: "ref.null", typeIdx: operands.regexpTypeIdx }];
+  const compile: X = [
+    ...helper("scanGroups"),
+    ...set(ROOT, helper("parseAlt")),
+    // Input left over after a complete Disjunction can only be a stray `)`.
+    ...if_(lt(field(F_POS), field(F_SLEN)), [
+      ...setField(F_ERR, c(ERR_SYNTAX)),
+      { op: "ref.null.extern" },
+      { op: "throw", tagIdx: E.tag },
+    ]),
+    // Scratch (PROGRESS) slots live after the 2 * nGroups capture slots.
+    ...setField(F_SBASE, mul(c(2), add(field(F_NCAP), c(1)))),
+    ...drop(helper("emit", c(ReOp.SAVE), c(0), c(0))),
+    ...helper("emitNode", get(ROOT)),
+    ...drop(helper("emit", c(ReOp.SAVE), c(1), c(0))),
+    ...drop(helper("emit", c(ReOp.MATCH), c(0), c(0))),
+    ...helper("drain"),
+  ];
+  const body: X = [
+    // `v` mode (set notation, strings) is out of scope.
+    ...if_(flag(RE_FLAG_V), ret(nullResult)),
+    ...set(FLAT, call(operands.flattenFuncIdx, get(PATTERN))),
+    ...init.flat(),
+    { op: "struct.new", typeIdx: E.st },
+    { op: "local.set", index: STATE },
+    // Every bail throws out of the helper stack; nothing else can throw here
+    // (no user code runs), so a catch-all is exactly "compile failed". Standard
+    // `try_table` (not legacy `try`): the rest of the module uses exnref EH and
+    // V8 must not see the two mixed (Node 25 aborts compiling such a module).
+    ...block("compiled", [
+      ...block("failed", [
+        // catch_all depth 0 = the enclosing `failed` block.
+        { op: "try_table", blockType: { kind: "empty" }, body: compile, catches: [{ kind: "catch_all", depth: 0 }] },
+        ...br("compiled"),
+      ]),
+      ...if_(eq(field(F_ERR), c(ERR_SYNTAX)), operands.throwSyntax),
+      ...ret(nullResult),
+    ]),
+    ...trimmed(PROG, F_PROG, mul(field(F_PC), c(3))),
+    ...trimmed(CTAB, F_CTAB, field(F_CLEN)),
+    ...(operands.indexedWordAlternatives ? indexPlainWordAlternatives(E, L, PROG, FBITS, flat) : []),
+    // $NativeRegExp { flags, nGroups, prog, classTable, source, nScratch,
+    //                 lastIndex, lastIndexRaw, lastIndexRawPresent, nonWritable }
+    ...get(FBITS),
+    ...add(field(F_NCAP), c(1)),
+    ...get(PROG),
+    ...get(CTAB),
+    ...get(PATTERN),
+    ...field(F_NSCR),
+    { op: "f64.const", value: 0 },
+    { op: "ref.null.extern" },
+    ...c(0),
+    ...c(0),
+    { op: "struct.new", typeIdx: operands.regexpTypeIdx },
+    ...operands.afterCreate,
+  ];
+  return { locals: L.defs, body: resolveLabels(body) };
+}

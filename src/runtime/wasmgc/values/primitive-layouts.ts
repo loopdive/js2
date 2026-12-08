@@ -132,6 +132,11 @@ export interface ToBooleanLayout {
   readonly boxNumberTypeIdx: number;
   readonly boxBooleanTypeIdx: number;
   readonly bigIntTypeIdx: number | undefined;
+  /**
+   * (#7732) `$BigIntWide`, the narrow carrier's subtype: always truthy (a canonical wide value is never zero), tested
+   * before the narrow arm, which reads only the low 64 bits.
+   */
+  readonly wideBigIntTypeIdx?: number;
   /** `$AnyString` (the length is field 0): `""` is falsy (#2080). */
   readonly anyStringTypeIdx: number | undefined;
 }
@@ -195,6 +200,9 @@ export function buildToBooleanBody(layout: ToBooleanLayout): Instr[] {
     ]),
     any(),
     ...arm(boxBooleanTypeIdx, [{ op: "struct.get", typeIdx: boxBooleanTypeIdx, fieldIdx: 0 }]),
+    ...(layout.wideBigIntTypeIdx !== undefined
+      ? [any(), ...arm(layout.wideBigIntTypeIdx, [{ op: "drop" }, { op: "i32.const", value: 1 }])]
+      : []),
     ...(bigIntTypeIdx !== undefined
       ? [
           any(),

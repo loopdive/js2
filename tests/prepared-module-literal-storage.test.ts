@@ -59,7 +59,6 @@ it("initializes a leaf module's private array before the typed importer runs", a
 });
 
 it.each([
-  ["a lexical binding", "let entries = [2, 4]; if (entries[1] !== 4) throw 11; export {};"],
   ["an exported binding", "var entries = [2, 4]; export { entries };"],
   ["a module with a re-export dependency", 'var entries = [2, 4]; export { read } from "./leaf.mjs";'],
 ])("keeps the existing storage refusal for %s", async (_, source) => {

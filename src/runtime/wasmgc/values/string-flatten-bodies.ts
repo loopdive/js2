@@ -413,73 +413,96 @@ export function buildStringCopyTreeDefinition(
     body,
   };
 }
+/** The flat string of param 0, a primitive string carried as `externref`: what a realm string adapter reads. */
+export function flattenStringParam(anyStrTypeIdx: number, flatten: FuncHandle): Instr[] {
+  return [
+    { op: "local.get", index: 0 },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: anyStrTypeIdx },
+    { op: "call", funcIdx: flatten },
+  ];
+}
 export interface StringFlattenResources {
   readonly copyTree: FuncHandle;
   readonly emptyLiteralGlobalIndex: number;
   readonly utf8Decoder: { readonly kind: "absent" } | { readonly kind: "present"; readonly handle: FuncHandle };
 }
-export function buildStringFlattenDefinition(
-  layout: NativeStringLayout,
-  resources: StringFlattenResources,
-): { locals: LocalDef[]; body: Instr[] } {
-  const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx, anyStrTypeIdx } = layout;
-  const strDataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
-  const flatStrRef: ValType = { kind: "ref", typeIdx: strTypeIdx };
-  const copyTreeIdx = resources.copyTree;
-  const utf8ToFlatIdx = resources.utf8Decoder.kind === "present" ? resources.utf8Decoder.handle : undefined;
-  const body: Instr[] = [
-    // if s is already a FlatString, return it
+type FlattenDefinition = { locals: LocalDef[]; body: Instr[] };
+
+/** Preserve flat identity, including hashed strings and slices with a nonzero offset. */
+function flattenEntryBody(layout: NativeStringLayout, nonFlat: Instr[]): Instr[] {
+  const typeIdx = layout.nativeStrTypeIdx;
+  return [
     { op: "local.get", index: 0 },
-    { op: "ref.test", typeIdx: strTypeIdx },
+    { op: "ref.test", typeIdx },
     {
       op: "if",
-      blockType: { kind: "val", type: flatStrRef },
+      blockType: { kind: "val", type: { kind: "ref", typeIdx } },
       then: [
         { op: "local.get", index: 0 },
-        { op: "ref.cast", typeIdx: strTypeIdx },
+        { op: "ref.cast", typeIdx },
       ],
-      else:
-        layout.utf8StrTypeIdx >= 0 && utf8ToFlatIdx !== undefined
-          ? [
-              // #1588 PR-B part 2: if s is a Utf8String, decode it to a NativeString.
-              { op: "local.get", index: 0 },
-              { op: "ref.test", typeIdx: layout.utf8StrTypeIdx },
-              {
-                op: "if",
-                blockType: { kind: "val", type: flatStrRef },
-                then: [
-                  { op: "local.get", index: 0 },
-                  { op: "ref.cast", typeIdx: layout.utf8StrTypeIdx },
-                  { op: "call", funcIdx: utf8ToFlatIdx },
-                ],
-                else: flattenConsBody(
-                  layout,
-                  strDataTypeIdx,
-                  strTypeIdx,
-                  anyStrTypeIdx,
-                  copyTreeIdx,
-                  resources.emptyLiteralGlobalIndex,
-                ),
-              },
-            ]
-          : flattenConsBody(
-              layout,
-              strDataTypeIdx,
-              strTypeIdx,
-              anyStrTypeIdx,
-              copyTreeIdx,
-              resources.emptyLiteralGlobalIndex,
-            ),
+      else: nonFlat,
     },
   ];
+}
+
+export function buildStringFlattenEntryDefinition(layout: NativeStringLayout, nonFlat: FuncHandle): FlattenDefinition {
+  return {
+    locals: [],
+    body: flattenEntryBody(layout, [
+      { op: "local.get", index: 0 },
+      { op: "call", funcIdx: nonFlat },
+    ]),
+  };
+}
+
+export function buildStringFlattenNonFlatDefinition(
+  layout: NativeStringLayout,
+  resources: StringFlattenResources,
+): FlattenDefinition {
+  const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx, anyStrTypeIdx } = layout;
+  const cons = flattenConsBody(
+    layout,
+    strDataTypeIdx,
+    strTypeIdx,
+    anyStrTypeIdx,
+    resources.copyTree,
+    resources.emptyLiteralGlobalIndex,
+  );
+  const decoder = resources.utf8Decoder;
+  const body: Instr[] =
+    layout.utf8StrTypeIdx >= 0 && decoder.kind === "present"
+      ? [
+          { op: "local.get", index: 0 },
+          { op: "ref.test", typeIdx: layout.utf8StrTypeIdx },
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "ref", typeIdx: strTypeIdx } },
+            then: [
+              { op: "local.get", index: 0 },
+              { op: "ref.cast", typeIdx: layout.utf8StrTypeIdx },
+              { op: "call", funcIdx: decoder.handle },
+            ],
+            else: cons,
+          },
+        ]
+      : cons;
   return {
     locals: [
       { name: "len", type: { kind: "i32" } },
-      { name: "buf", type: strDataRef },
-      // (#3673) holds the freshly-built flat result across the memoization
-      // writeback (flattenConsBody local index 3).
+      { name: "buf", type: { kind: "ref", typeIdx: strDataTypeIdx } },
       { name: "flat", type: { kind: "ref_null", typeIdx: strTypeIdx } },
     ],
     body,
   };
+}
+
+/** The direct backend uses the original single-function definition. */
+export function buildStringFlattenDefinition(
+  layout: NativeStringLayout,
+  resources: StringFlattenResources,
+): FlattenDefinition {
+  const nonFlat = buildStringFlattenNonFlatDefinition(layout, resources);
+  return { locals: nonFlat.locals, body: flattenEntryBody(layout, nonFlat.body) };
 }
