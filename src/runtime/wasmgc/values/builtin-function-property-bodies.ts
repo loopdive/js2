@@ -81,21 +81,46 @@ export const abortWhereFixed = (
   holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : [];
-/** The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`). */
-const abortIfIdentityOnly = (
-  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "unmodelled">,
+/**
+ * The named abort of the held identity-only object that `object` leaves, if it is one. (#7923) Its identity, not its
+ * mark: an identity-only constructor's bag carries the mark too, but its extensibility and link are modelled, and the
+ * own keys its catalog row omits are non-enumerable (a complete own-name query refuses it by `partialOwnNames`).
+ */
+const abortIfIdentityOnlyObject = (
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx">,
   object: readonly Instr[],
-): Instr[] => abortWhereMarked(d.objectTypeIdx, object, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, object));
+): Instr[] =>
+  d.objects.flatMap(({ identityOnly, global, unmodelledAbort }): Instr[] =>
+    identityOnly
+      ? [
+          ...object,
+          { op: "global.get", index: global },
+          { op: "any.convert_extern" },
+          { op: "ref.cast", typeIdx: d.objectTypeIdx },
+          { op: "ref.eq" },
+          { op: "if", blockType: empty, then: [call(unmodelledAbort!), { op: "unreachable" }] },
+        ]
+      : [],
+  );
 /**
  * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
  * properties: its own keys, its extensibility and its [[Prototype]] link. Emitted only where the realm holds an
- * identity-only object.
+ * identity-only object; the run-time abort unless `known` (run only on a marked object) branches out of the block
+ * around it.
  */
 export function abortIfUnmodelled(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "unmodelled">,
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx">,
   object: readonly Instr[],
+  known: readonly Instr[] = [],
 ): Instr[] {
-  return holdsIdentityOnlyObject(d) ? abortIfIdentityOnly(d, object) : [];
+  if (!holdsIdentityOnlyObject(d)) return [];
+  const abort = abortIfIdentityOnlyObject(d, object);
+  return abortWhereMarked(
+    d.objectTypeIdx,
+    object,
+    BUILTIN_IDENTITY_ONLY_FLAG,
+    known.length ? [{ op: "block", blockType: empty, body: [...known, ...abort] }] : abort,
+  );
 }
 /** Read a resolved property bag directly. Marked objects use the realm catalog to authenticate misses. */
 export function findInStorage(
@@ -163,9 +188,41 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
         ]);
   return { locals: [], body: [...dispatch, { op: "unreachable" }] };
 }
-/** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
+/**
+ * (#7372 slice 3) Branch out of the `depth`-th enclosing block where the object in local `storage` is the global
+ * object and the key in local `key` is one only a write of an undeclared name creates: no realm property of that name
+ * exists on the object or its chain.
+ */
+export function createdKeyMiss(
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text">,
+  storage: number,
+  key: number,
+  depth: number,
+): Instr[] {
+  return d.objects.flatMap(({ global: object, createdProperties }): Instr[] =>
+    createdProperties
+      ? [
+          get(storage),
+          { op: "global.get", index: object },
+          call(d.sameValue),
+          {
+            op: "if",
+            blockType: empty,
+            then: createdProperties.flatMap((name): Instr[] => [
+              get(key),
+              ...d.text(name),
+              call(d.sameValue),
+              { op: "br_if", depth: depth + 1 },
+            ]),
+          },
+        ]
+      : [],
+  );
+}
+/** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a created key. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
-  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length)
+  const created = createdKeyMiss(d, 0, 1, 0);
+  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length && !created.length)
     return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
     get(0),
@@ -202,7 +259,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     },
   ]);
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
-    { op: "block", blockType: empty, body: [...proven, ...shapeMiss, ...abortUnmodelledRow(d, storage)] },
+    { op: "block", blockType: empty, body: [...proven, ...created, ...shapeMiss, ...abortUnmodelledRow(d, storage)] },
   ]);
 }
 
@@ -307,6 +364,7 @@ export function buildBuiltinFunctionEntryGet(
   entry: number,
   receiver: number,
   getter: number,
+  foundStatus: () => readonly Instr[] = () => [n(1)],
 ): Instr[] {
   return [
     ...entryField(d, entry, 2),
@@ -320,13 +378,13 @@ export function buildBuiltinFunctionEntryGet(
         { op: "extern.convert_any" },
         { op: "local.tee", index: getter },
         { op: "ref.is_null" },
-        { op: "if", blockType: empty, then: [n(1), ...builtinUndefined(d), { op: "return" }] },
-        n(1),
+        { op: "if", blockType: empty, then: [...foundStatus(), ...builtinUndefined(d), { op: "return" }] },
+        ...foundStatus(),
         ...buildAccessorCall(d, getter, receiver),
         { op: "return" },
       ],
     },
-    n(1),
+    ...foundStatus(),
     ...entryField(d, entry, 1),
     { op: "extern.convert_any" },
   ];

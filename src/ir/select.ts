@@ -1553,14 +1553,10 @@ export function assessIrImplicitConstructorSubject(
  * `currentHostGlobalResolver`. The `ReturnStatement` arm of
  * `isPhase1BodyStatement` accepts an early return only when
  *   - `earlyReturnLoopDepth > 0` — we are inside a return-ADMITTING body
- *     buffer: a C-style `while`/`for`/`do` body, a switch clause, or
- *     (#5165 S2) a finally-LESS try/catch region. The Wasm `return` op is
- *     exactly JS's early exit in all three — it unwinds enclosing blocks,
- *     loops and exception handlers natively, AND
- *   - `earlyReturnBarrierDepth === 0` — NO enclosing for-of body (iterator
- *     `return()` cleanup would be skipped), finally-BEARING try region
- *     (the inlined finally would be skipped — #5165 S4), or constructor
- *     body (returns route through the implicit `return this` synthesis), AND
+ *     buffer in a C-style loop, switch or try. A try's cleanup is handled by
+ *     the Wasm emitter before a pending return leaves the region, AND
+ *   - `earlyReturnBarrierDepth === 0` — an enclosing iterator loop still
+ *     needs IteratorClose, and a constructor returns through its own epilogue, AND
  *   - the function is not a generator (`currentFnIsGenerator` — generator
  *     returns route through the buffer epilogue).
  * Mirrored by from-ast's `cx.noEarlyReturn` / `funcKind` guards so accepted
@@ -5098,14 +5094,12 @@ function argumentPassesUnboxedScalar(argument: ts.Expression, scope: ReadonlySet
  *   try { <body> } catch (id) { <handler> } finally { <cleanup> }
  *
  * Where `<body>`, `<handler>`, and `<cleanup>` are each Phase-1 body
- * statement lists. (#5165 S2) An early `return` out of a finally-LESS
- * try/catch is now admitted — see the barrier comment below.
+ * statement lists. A nested return can leave the try, catch, or finally.
  *
  * Rejected (deferred to slice 9.5):
  *   - destructuring catch param (`catch ({message})`).
  *   - `throw` with no expression (handled in `isPhase1ThrowStatement`).
  *   - `try` with neither catch nor finally (TS already rejects this).
- *   - early return crossing a `finally` (#5165 S4).
  */
 function isPhase1TryStatement(
   stmt: ts.TryStatement,
@@ -5133,21 +5127,7 @@ function isPhase1TryStatementInScope(
 ): boolean {
   if (!stmt.catchClause && !stmt.finallyBlock) return shapeNo("try-missing-handler", stmt);
 
-  // (#2856 C1 / #5165 S2) A try region is an early-return barrier ONLY when it
-  // has a `finally`: a Wasm `return` is not intercepted by an exception
-  // handler, so from a finally-LESS try/catch it leaves the function exactly
-  // as JS does — the sole thing it could skip is an inlined finally. With no
-  // finally the region is instead an ordinary return-ADMITTING body buffer,
-  // the same role switch clauses take (see the `earlyReturnLoopDepth` bump in
-  // `isPhase1SwitchStatement`): the return lowers to `early.return`, not to a
-  // block terminator. Depth semantics do the rest — a finally-less try nested
-  // inside a finally-bearing try, a for-of body, or a constructor/module-init
-  // context still sees `earlyReturnBarrierDepth > 0` and stays barred.
-  // (#2952 s2's break/continue is different — its `br.label` lowering inlines
-  // crossed finallys, so `inLoop` propagates independently of both counters.)
-  const isBarrier = stmt.finallyBlock !== undefined;
-  if (isBarrier) earlyReturnBarrierDepth++;
-  else earlyReturnLoopDepth++;
+  earlyReturnLoopDepth++;
   try {
     // Try body: must be a Phase-1 body statement list.
     const tryAccepted = withProjectionEvidenceScope(() =>
@@ -5203,8 +5183,7 @@ function isPhase1TryStatementInScope(
 
     return true;
   } finally {
-    if (isBarrier) earlyReturnBarrierDepth--;
-    else earlyReturnLoopDepth--;
+    earlyReturnLoopDepth--;
   }
 }
 
@@ -6304,9 +6283,7 @@ function isPhase1BodyStatement(
     }
     return true;
   }
-  // (#2856 C1) Early `return` inside a body buffer. Sound only inside a
-  // C-style loop with no enclosing barrier (for-of / try / ctor) and never
-  // in a generator — see the module-state doc on `earlyReturnLoopDepth`.
+  // See `earlyReturnLoopDepth` for the allowed return buffers and barriers.
   if (ts.isReturnStatement(stmt)) {
     if (currentFnIsGenerator) return shapeNo("body-return-generator", stmt);
     if (earlyReturnLoopDepth === 0 || earlyReturnBarrierDepth > 0) {
@@ -6657,18 +6634,10 @@ function isBreakCapturingStatement(node: ts.Node): boolean {
   );
 }
 
-/**
- * #5165 S3 — does EVERY path through this `try` leave the function?
- *
- * Same obligation as `switchAllPathsTerminate`, and the same reused
- * `thenArmTerminates` model: the try block's last statement terminates, and
- * so does the catch block's when one is present. A `finally` needs no arm of
- * its own — a normally-completing finally passes the try/catch completion
- * through unchanged, and the selector's own barrier means a return can never
- * be the completion that crosses one (that is #5165 S4). A try with neither
- * catch nor finally is already refused by `isPhase1TryStatement`.
- */
+/** A terminal finally can replace the completion from either protected arm. */
 function tryAllPathsTerminate(stmt: ts.TryStatement): boolean {
+  const cleanup = stmt.finallyBlock?.statements;
+  if (cleanup?.length === 1 && (ts.isReturnStatement(cleanup[0]!) || ts.isThrowStatement(cleanup[0]!))) return true;
   if (!blockLastStatementTerminates(stmt.tryBlock)) return false;
   if (stmt.catchClause && !blockLastStatementTerminates(stmt.catchClause.block)) return false;
   return true;

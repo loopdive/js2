@@ -73,6 +73,8 @@ export interface NativeRealmDescription {
    */
   readonly restrictedFunctionAccessors: boolean;
   readonly scriptProperties?: readonly string[];
+  /** (#7372 slice 3) The global object's keys only a sloppy write creates: proven absent until it runs. */
+  readonly createdProperties?: readonly string[];
   readonly numberUses: readonly {
     readonly occurrence: number;
     readonly semanticOccurrence: number;
@@ -334,6 +336,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: (uses) => [
       ...raisedErrors(uses).map((name) => `%${name}%`),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
+      ...uses.flatMap(({ feature, selector }) => {
+        const name =
+          feature === "js.object.create-error" && selector !== undefined
+            ? NATIVE_ERROR_CONSTRUCTORS[selector]
+            : undefined;
+        return name === undefined ? [] : [`%${name}%`];
+      }),
     ],
   },
   // The wrapper families and (#7609) the global object: each constructor and the global object the IR reads, alone;
@@ -538,8 +547,16 @@ function calculate(
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
     bindings.flatMap((binding) => (binding.objectProperty ? binding.names : [])),
   );
-  if (scriptProperties.length) held.add(GLOBAL_OBJECT_ID);
-  if (!selectedSource && !access.uses.length && !numbers.length && !scriptProperties.length) return undefined;
+  const createdProperties = program.startup.flatMap((plan) => plan.createdProperties ?? []);
+  if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
+  if (
+    !selectedSource &&
+    !access.uses.length &&
+    !numbers.length &&
+    !scriptProperties.length &&
+    !createdProperties.length
+  )
+    return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
   if (!anchor) fail("missing prepared entry anchor");
   return {
@@ -552,6 +569,7 @@ function calculate(
     intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
     ...(scriptProperties.length ? { scriptProperties } : {}),
+    ...(createdProperties.length ? { createdProperties } : {}),
     numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

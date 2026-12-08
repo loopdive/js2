@@ -55,6 +55,7 @@ import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.
 import {
   isNativeNumberDecimalFormatMethod,
   REGEXP_EXEC_METHOD,
+  STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
   unmodelledMathMethod,
 } from "../runtime/contracts/native-realm-catalog.js";
@@ -100,7 +101,8 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
  * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
- * object the source spells nowhere, so either one admits the object kind too.
+ * object the source spells nowhere, so either one admits the object kind too. `readsScriptProperty`: (#7372 slice 3)
+ * a bare name is a property of the global object (`script-var-properties.ts`), so the program reaches that object.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -108,6 +110,7 @@ export function programObjects(
   globals: RealmGlobals,
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
+  readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -121,7 +124,7 @@ export function programObjects(
   let deletes = false;
   let createsFromPrototype = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
-  let namesExec = false;
+  let namesMatchResult = false;
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
   let mathOwnProperties = false;
@@ -240,7 +243,10 @@ export function programObjects(
       node.text === "Symbol" &&
       !isNonReferenceName(node) &&
       !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
-    globalObject ||= topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal);
+    globalObject ||=
+      topLevelThis(node) === "script" ||
+      readsGlobalThisObject(node, globals.isPristineGlobal) ||
+      (ts.isIdentifier(node) && readsScriptProperty(node));
     if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       memberNames.add(node.argumentExpression.text);
@@ -248,7 +254,7 @@ export function programObjects(
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
-      namesExec ||= node.text === REGEXP_EXEC_METHOD;
+      namesMatchResult ||= node.text === REGEXP_EXEC_METHOD || node.text === STRING_MATCH_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
         const owners = realmObjectsOfMethod(node.text);
         if (owners.length === 0) methodValues.add(node.text);
@@ -282,8 +288,9 @@ export function programObjects(
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
-  // (#7715) The realm's `exec` answers an Array, so a program that can call it holds the Array family.
-  if (namesExec && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+  // (#7715) The realm's `exec`, and (#7920) String.prototype.match through it, answer an Array, so a program that can
+  // call either holds the Array family.
+  if (namesMatchResult && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
   // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
   // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
   // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The

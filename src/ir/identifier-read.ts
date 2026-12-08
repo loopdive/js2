@@ -155,7 +155,7 @@ export function absentGlobalTypeof<Binding>(
   return classifyIdentifierRead(expr, cx).kind === "absent-global" ? "undefined" : undefined;
 }
 
-function isTypeofOperand(expr: ts.Identifier): boolean {
+export function isTypeofOperand(expr: ts.Identifier): boolean {
   let node: ts.Expression = expr;
   while (ts.isExpression(node.parent) && skipOuterExpressions(node.parent) === expr) node = node.parent;
   return ts.isTypeOfExpression(node.parent);

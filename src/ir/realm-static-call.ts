@@ -269,7 +269,7 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
  * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
  * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp or (#7732)
- * BigInt constructor argument.
+ * BigInt constructor argument. RegExp reads ordinary pattern and flags object fields through runtime ToString.
  * Array distinguishes a single numeric length from element values using their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
@@ -286,7 +286,8 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     const family = realmConstructorId(call.expression.text)?.family;
     if (
       family === "error" ||
-      (depth === 0 && (family === "date" || family === "array" || family === "regexp" || family === "bigint"))
+      (family === "regexp" && depth <= 1) ||
+      (depth === 0 && (family === "date" || family === "array" || family === "bigint"))
     )
       return true;
   }

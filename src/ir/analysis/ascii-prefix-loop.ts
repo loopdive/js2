@@ -11,6 +11,7 @@ interface PrefixPlan {
   readonly reader: string;
   readonly readerSource: string;
   readonly bitmap: readonly number[];
+  readonly exit: readonly number[];
   readonly predicate: string;
   readonly passiveArguments: readonly string[];
   readonly lastFlag?: string;
@@ -235,20 +236,45 @@ function hasOtherUse(loop: ts.WhileStatement, name: string): boolean {
   return visit(loop.parent.parent) || captures(loop);
 }
 
-export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined {
+/** Recognize a branch whose only observable action is leaving this loop. */
+function isPlainLoopExit(statement: ts.Statement | undefined, character: string, value: number): boolean {
+  const stmt = statement && singleStatement(statement);
+  if (!stmt) return false;
+  if (ts.isBreakStatement(stmt)) return stmt.label === undefined;
+  if (!ts.isIfStatement(stmt)) return false;
+  const test = evaluate(stmt.expression, character, value);
+  return typeof test === "boolean" && isPlainLoopExit(test ? stmt.thenStatement : stmt.elseStatement, character, value);
+}
+
+function cursorFields(loop: ts.WhileStatement) {
   const condition = stripParens(loop.expression);
   if (
     !ts.isBinaryExpression(condition) ||
     condition.operatorToken.kind !== ts.SyntaxKind.LessThanToken ||
     !ts.isPropertyAccessExpression(condition.right) ||
+    !ts.isIdentifier(condition.right.name) ||
     condition.right.questionDotToken ||
-    condition.right.name.text !== "length" ||
-    !ts.isBlock(loop.statement)
+    condition.right.name.text !== "length"
   )
     return;
-  const position = thisMember(condition.left);
-  const input = thisMember(condition.right.expression);
-  if (!position || !input || position === input) return;
+  const position = thisMember(condition.left),
+    input = thisMember(condition.right.expression);
+  return position && input && position !== input ? { position, input } : undefined;
+}
+
+function isClosedJsModule(source: ts.SourceFile) {
+  return (
+    /\.[cm]?js$/i.test(source.fileName) &&
+    ts.isExternalModule(source) &&
+    !hasDynamicScope(source) &&
+    !facts(source).mentionsEval
+  );
+}
+
+export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined {
+  const fields = cursorFields(loop);
+  if (!fields || !ts.isBlock(loop.statement)) return;
+  const { position, input } = fields;
   const [read, test, after] = loop.statement.statements;
   if (!read || !test || !ts.isIfStatement(test) || loop.statement.statements.length > 3) return;
   const localNames = loopLocals(loop);
@@ -297,9 +323,8 @@ export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined
   const lastFlag = flag && ts.isBinaryExpression(flag) && ts.isIdentifier(flag.left) ? flag.left.text : undefined;
   if (lastFlag && !localNames.has(lastFlag)) return;
   const source = loop.getSourceFile();
-  if (!/\.[cm]?js$/i.test(source.fileName) || !ts.isExternalModule(source) || hasDynamicScope(source)) return;
-  const { predicates, methods, writes, mentionsEval } = facts(source);
-  if (mentionsEval) return;
+  if (!isClosedJsModule(source)) return;
+  const { predicates, methods, writes } = facts(source);
   const name = predicate.expression.text;
   const classify = predicates.get(name);
   const forwarder = methods.get(forward);
@@ -328,11 +353,13 @@ export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined
   const leaf = reader && methods.get(reader);
   if (!reader || !leaf || !asciiReader(leaf, input)) return;
   const bitmap = [0, 0, 0, 0];
+  const exit = [0, 0, 0, 0];
   const parameter = (classify.parameters[0]!.name as ts.Identifier).text;
   for (let char = 0; char < 128; char++) {
     const accepted = predicateResult(classify.body, parameter, char);
     if (accepted === undefined || (accepted && evaluate(increment.right, character.name, char) !== 1)) return;
     if (accepted) bitmap[char >>> 5]! |= 1 << (char & 31);
+    else if (isPlainLoopExit(test.elseStatement, character.name, char)) exit[char >>> 5]! |= 1 << (char & 31);
   }
   if (!bitmap.some((word) => word !== 0)) return;
   const forwardSource = sourceMethodIdentity(forwarder);
@@ -346,6 +373,7 @@ export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined
     reader,
     readerSource,
     bitmap,
+    exit,
     predicate: name,
     passiveArguments: passiveArguments.map(({ text }) => text),
     ...(lastFlag && { lastFlag }),
@@ -394,4 +422,114 @@ export function asciiPrefixMethodIdentity(node: ts.Node): string | undefined {
   }
   const id = sourceMethodIdentity(node);
   return id && methods.has(id) ? id : undefined;
+}
+
+/** What one switch iteration observably does for a known code unit. */
+function switchStep(
+  statement: ts.SwitchStatement,
+  character: string,
+  value: number,
+  position: string,
+  label: string,
+): "consume" | "exit" | undefined {
+  const clauses = statement.caseBlock.clauses;
+  let index = clauses.findIndex(
+    (c) => ts.isCaseClause(c) && Number((c.expression as ts.NumericLiteral).text) === value,
+  );
+  if (index < 0) index = clauses.findIndex(ts.isDefaultClause);
+  if (index < 0) return;
+  let incremented = false;
+  function walk(stmt: ts.Statement): "next" | "consume" | "exit" | undefined {
+    if (ts.isBlock(stmt)) {
+      for (const child of stmt.statements) {
+        const step = walk(child);
+        if (step !== "next") return step;
+      }
+      return "next";
+    }
+    if (ts.isBreakStatement(stmt)) {
+      if (stmt.label) return stmt.label.text === label && !incremented ? "exit" : undefined;
+      return incremented ? "consume" : undefined;
+    }
+    if (ts.isIfStatement(stmt)) {
+      const result = evaluate(stmt.expression, character, value);
+      if (typeof result !== "boolean") return;
+      return result ? walk(stmt.thenStatement) : stmt.elseStatement ? walk(stmt.elseStatement) : "next";
+    }
+    const expr = expressionOf(stmt);
+    if (
+      !incremented &&
+      expr &&
+      (ts.isPrefixUnaryExpression(expr) || ts.isPostfixUnaryExpression(expr)) &&
+      expr.operator === ts.SyntaxKind.PlusPlusToken &&
+      thisMember(expr.operand) === position
+    ) {
+      incremented = true;
+      return "next";
+    }
+  }
+  for (; index < clauses.length; index++) {
+    for (const stmt of clauses[index]!.statements) {
+      const step = walk(stmt);
+      if (step !== "next") return step;
+    }
+  }
+  return incremented ? "consume" : undefined;
+}
+
+/** Derive consume and exit masks independently. Unproved effects resume the exact source loop. */
+export function planAsciiSwitch(loop: ts.WhileStatement) {
+  const label = loop.parent;
+  if (
+    !ts.isLabeledStatement(label) ||
+    !ts.isBlock(label.parent) ||
+    !ts.isFunctionLike(label.parent.parent) ||
+    !ts.isBlock(loop.statement) ||
+    loop.statement.statements.length !== 2
+  )
+    return;
+  const [first, dispatch] = loop.statement.statements;
+  if (
+    !first ||
+    !dispatch ||
+    !ts.isSwitchStatement(dispatch) ||
+    !ts.isVariableStatement(first) ||
+    first.declarationList.flags & ts.NodeFlags.BlockScoped
+  )
+    return;
+  const fields = cursorFields(loop);
+  const local = localInitializer(first);
+  if (!fields || !local || !identifier(dispatch.expression, local.name)) return;
+  const { position, input } = fields;
+  const read = local.value;
+  if (
+    !ts.isCallExpression(read) ||
+    read.questionDotToken ||
+    !ts.isPropertyAccessExpression(read.expression) ||
+    !ts.isIdentifier(read.expression.name) ||
+    read.expression.name.text !== "charCodeAt" ||
+    read.expression.questionDotToken ||
+    thisMember(read.expression.expression) !== input ||
+    read.arguments.length !== 1 ||
+    thisMember(read.arguments[0]!) !== position
+  )
+    return;
+  const source = loop.getSourceFile();
+  if (!isClosedJsModule(source) || hasOtherUse(loop, local.name)) return;
+  const redeclares = (n: ts.Node): boolean =>
+    (ts.isIdentifier(n) && n.text === local.name && isBindingSiteName(n)) || ts.forEachChild(n, redeclares) === true;
+  if (
+    redeclares(dispatch) ||
+    dispatch.caseBlock.clauses.some((c) => ts.isCaseClause(c) && !ts.isNumericLiteral(c.expression))
+  )
+    return;
+  const consume = [0, 0, 0, 0],
+    exit = [0, 0, 0, 0];
+  for (let char = 0; char < 128; char++) {
+    const effect = switchStep(dispatch, local.name, char, position, label.label.text);
+    if (!effect) continue;
+    const mask = effect === "consume" ? consume : exit;
+    mask[char >>> 5]! |= 1 << (char & 31);
+  }
+  if (consume.some(Boolean) && exit.some(Boolean)) return { position, input, consume, exit };
 }

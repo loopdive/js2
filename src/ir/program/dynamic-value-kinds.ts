@@ -290,7 +290,8 @@ export interface LegalizationProgram {
   readonly sharedToPrimitive?: boolean;
   /**
    * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
-   * whose [[Call]] throws without the record (`source-dynamic-contracts.ts`, `receiverBindings`).
+   * whose [[Call]] throws without the record, or a function that reads it (`source-dynamic-contracts.ts`,
+   * `receiverBindings`).
    */
   readonly observesNewTarget?: boolean;
 }
@@ -380,7 +381,7 @@ export function carrierKindOf(
   if ((type?.kind === "val" && type.val.kind === "f64") || produced("js.number.box")) return "number";
   const feature =
     definition?.kind === "call" ? irOrdinaryObjectCallableDeclaration(definition.target)?.feature : undefined;
-  if (feature === "js.object.create-default") return "object";
+  if (feature === "js.object.create-default" || feature === "js.object.create-error") return "object";
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (feature === "js.object.get") return "dynamic";
   const projected = functionValueOperand(definition);

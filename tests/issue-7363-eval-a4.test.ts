@@ -232,6 +232,23 @@ describe("#7363 A4 — the proof's boundary (#7503)", () => {
     expect(await gaps('eval("1");\nglobalThis.x;')).toEqual([]);
   });
 
+  it("keeps a harmless global receiver identity comparison beside a discarded eval", async () => {
+    const source = 'var g = this; eval("1"); if (g !== this) throw 1;';
+    expect(node(source)).toBe("returned");
+    expect(run(await compiled(source))).toBe("returned");
+  });
+
+  it.each([
+    ["this", "g.eval = replacement"],
+    ["globalThis", 'g["ev" + "al"] = replacement'],
+    ["globalThis", 'Object.defineProperty(g, "eval", { value: replacement })'],
+    ["this", "Object.assign(g, { eval: replacement })"],
+  ])("refuses a discarded literal after %s escapes and %s replaces eval", async (receiver, write) => {
+    const source = `var g = ${receiver}; var hit = 0; function replacement() { hit = 9; } ${write}; eval("1"); if (hit !== 9) throw 1;`;
+    expect(node(source)).toBe("returned");
+    expect(await gaps(source)).toEqual([NOT_PRISTINE]);
+  });
+
   // An escaped global object lets user code replace eval before the site runs.
   const VALUE_SITE = 'if (eval("1") !== 9) throw 1;';
   const STATEMENT_SITE = 'var r = 0; eval("r = 1"); if (r !== 0) throw 1;';

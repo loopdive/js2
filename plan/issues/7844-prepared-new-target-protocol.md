@@ -1,9 +1,10 @@
 ---
 id: 7844
 title: "Prepared whole-program path: the new.target protocol (class [[Call]] throws, new.target as a value)"
-status: in-progress
+status: done
 created: 2026-12-06
 updated: 2026-12-06
+completed: 2026-12-06
 priority: high
 feasibility: medium
 reasoning_effort: max
@@ -568,3 +569,129 @@ these changes at `7e496f6461`:
 | 3. `fillNewTarget` recomputed the callee's physical index | Fixed: it takes the invocation state `fillNativeInvocationResources` already built |
 | 4. The extern → `eq` cast pair in `asEq` and `identity` | Moved to #7888 (project-lead decision) |
 | 5. `hasDynamicScope` widened to `(eval)(s)` in shared code, which gc reaches | Taken back: `binding-writes.ts` is unchanged from main, so this PR cannot change JS-environment output. The widening is right per §13.3.6.1. It moves to #7889, blocked on the owner's OK. Before reverting, it was measured on gc (default and wasi) with all 59 test262 files that contain `(eval)` plus 4 synthetic parenthesised direct-eval programs, base `94cd14a25c` vs head: 126 compiles, byte-identical |
+
+## Step B delivered (2026-12-06)
+
+Commit `5b7079ceae`, then two merges, recorded as `29e0997297`: step A's final head (`af5c98e291`), and upstream main
+`df158185fa`, which holds step A (#7918).
+
+### As built
+
+| Concern | Where |
+|---|---|
+| Who observes `new.target` | `src/shared/new-target-reads.ts` (new). `referencesOwnNewTarget` moved from the legacy `new-target-value.ts`, which now imports it, and it replaces `early-errors.ts`'s copy of the meta-property test. `isFunctionConstructor` moved from `function-object-lowering.ts`. `isNewTargetObserver`: has [[Construct]] and reads `new.target` |
+| The ABI rule, defined once | `newTargetParameter` (`this-binding.ts:55`): true for an observer without a `__self`, i.e. a top-level declaration or a class constructor. `newTargetContract` (`:60`) is its one projection onto `IrDirectCallSignature.leadingNewTarget`. It is read by `sourceCallSignature` (`program-source-direct-calls.ts:50-51`) and by `classMemberContract` (`class-values.ts`) |
+| The unit's leading parameter | `leadingNewTarget` (`this-binding.ts:68`) builds the scope a unit's lowering starts with (`from-ast.ts:1998`), so the parameter comes first |
+| A closure's take | `enterClosure` (`this-binding.ts:81`) binds `this` at entry and, for an observer closure, takes [[Construct]]'s record through `takeNewTarget` (`:107`) of its own `__self` (`from-ast.ts:16546`) |
+| The trampoline | `liftTrampoline` (`function-declaration-values.ts:409`): a class or an observer declaration takes the record first. A class throws if there is none; a unit that leads with `new.target` receives the take |
+| Direct calls | `callArgs` (`this-binding.ts`; `leadDirect` before the review) puts `undefined` before the arguments (`from-ast.ts:7894`). It covers every plan, the call graph's and `plan()`'s, since both carry the signature |
+| The read | `environmentRead` (`this-binding.ts`; called in `lowerExprUnchecked`) handles both `this` and `new.target`, and answers `undefined` for any other expression. `new.target` reads its binding, or is `undefined` where its activation has no [[Construct]]; a constructor's read without its binding is refused (RV finding 4). Off the Prepared lane it is not claimed (review finding 6) |
+| Gate | `observesNewTarget` also holds for an observer function (`source-dynamic-contracts.ts:723`) |
+| Presentation | A unit that leads with `new.target` presents no primitive slot (`ir-program-presentation.ts:386`) |
+| Deleted | `newTargetRead` and its select refusal (`prepared-class-refusals.ts`) |
+
+`from-ast.ts` does not grow: every hook replaces a line, through named imports from `this-binding.ts`. No budget grant is
+used.
+
+**Deviations from the plan**
+- **`lowerNestedFuncCall` needs no change.** On this lane a nested declaration is a closure value, so it takes through
+  its own `__self`. The test "a nested declaration called by name and under `new`" covers it.
+- **Arrows do not capture `new.target` yet.**
+  - On this path an arrow inside a function first stops at "closure must have a return type annotation", so a capture
+    would have no caller and no test.
+  - After review finding 3 there is no arrow branch: a test pins the arrow wall and fails once arrows lower.
+  - Fields and static blocks stay an `it.todo`.
+
+### Measurements
+
+Base: upstream main `df158185fa` (a `git archive` tree, which holds step A). Head: `29e0997297`.
+
+| Check | Base | Head |
+|---|---|---|
+| The `new.target` files (62 of 74 run) | 13 pass | **19 pass**: `new.target/value-via-{call,new,fpcall,fpapply,member}.js` and `asi.js`. 0 pass → not-pass |
+| The 4,538 class rows | 102 pass | 102 pass, no status change |
+| The 5,185 other `class` files | 1,559 pass | 1,559 pass, no status change |
+| gc byte-diff, sample corpus | — | IDENTICAL, 2,226 binaries |
+| `check:prepared-bytes` | — | 0 of 805 programs differ |
+| Acorn M1 | 3,676,230 B, 0 abort bodies, 5,579 abort sites | identical |
+| Acorn M2 | 2,974,701 B, 0 abort bodies, 4,621 abort sites | identical |
+| `tests/issue-7840-prepared-class-values.test.ts`, `tests/issue-7844-prepared-new-target.test.ts` | — | 54 passed, 2 todo |
+| Gates (`LOC_GATE_BASE=df158185fa`): the chained ratchets, `check:ir-fallbacks`, import-cycles, ir-layering, typecheck, lint, prettier | — | pass, no grant |
+
+### Step B review (2026-12-06)
+
+Adversarial review of `29e0997297`: REQUEST_CHANGES, 9 findings. Fixed in `b17a826985`, on a merge of upstream main
+`3208f6d927` (`3b47ce1d65`).
+
+| # | Finding | Verdict |
+|---|---|---|
+| 1 | The leading `new.target` parameter changed the gc/wasi Prepared contract too | **Fixed.** `newTargetParameter(fn, lane)` is true only on the Prepared dynamic lane. The unit contract (`sourceCallSignature`, `classMemberContract`), the lowering (`leadingNewTarget`) and the presentation (`createsFunctionObjects`) read the same predicate, so gc and wasi keep their old shape. Test: a typed caller compiles on both |
+| 2 | An exported observer with a primitive signature lost its export slot silently | **Fixed.** Refused by name: "an exported function that reads new.target has no slot for it in its export's signature (#7844)". Test added |
+| 3 | The arrow demote branch in `lowerEnvironmentRead` had no caller and no test | **Fixed.** Branch removed. The arrow wall ("closure must have a return type annotation") is pinned by a test that fails once arrows lower |
+| 4 | Two lane predicates of different shape | **Fixed.** Every hook uses `onPreparedDynamicLane(resolver)`; the presentation uses its policy twin `createsFunctionObjects` |
+| 5 | `new.target`'s `target` identifier counted as a value read of the declaration, so a typed observer lost its direct call | **Fixed.** Shared `isMetaPropertyName`, used by `readsValue` and the class refusals. Test: a typed observer called by name stays a direct call |
+| 6 | `isEnvironmentRead` claimed `new.target` off the lane, copying the generic fallthrough's message | **Fixed.** Claimed on the lane only; the generic fallthrough keeps the rest |
+| 7 | Stale docs (`bindNewTargetParameter`, the `__self`-first comment) | **Fixed** |
+| 8 | Naming and shape: rename `this-binding.ts`; `environment` namespace; `leadDirect` copies; `SourceCallableUnit` loose fields | Namespace import replaced by named imports (RV finding 2), `callArgs` takes the builder and does not copy, `SourceCallableUnit` carries its `contract`. **Rename rebutted**: `this-binding.ts` is named in generated bundles and `compiler-boundaries.json`; the rename is churn with no behaviour, left for a cleanup that regenerates them |
+| 9 | `referencesOwnNewTarget` re-walks the body on each query | **Rebutted (after RV finding 3).** The `WeakMap` cache is gone: it was unmeasured, module-level state shared with the legacy codegen. The walk is short and stops at nested functions; Acorn M1/M2 compile time does not move (below). Passing the answer down would thread it through three pipelines (contract, lowering, presentation) for no measured gain |
+
+**Re-measured after the fixes.** Base: upstream main `3208f6d927` (a `git archive` tree). Head: `b17a826985`.
+Outputs are in the session scratchpad, not in `benchmarks/results`.
+
+| Check | Base | Head |
+|---|---|---|
+| The `new.target` files (62 run) | 13 pass | **19 pass**, the same 6 rows as before the review. 0 pass → not-pass |
+| The 4,538 class rows | 102 pass | 102 pass, no status change |
+| The 5,185 other `class` files | 1,559 pass | 1,559 pass, no status change |
+| gc byte-diff, sample corpus | — | IDENTICAL, 2,226 binaries |
+| Prepared front door on gc and wasi: 4 `new.target` probes, the `new.target` list and a class sample (321 sources per target) | — | 642 of 642 rows identical (binary hash and errors) |
+| `check:prepared-bytes` | — | 0 of 805 programs differ |
+| Acorn M1 | 3,676,230 B, 0 abort bodies, 5,579 abort sites | identical |
+| Acorn M2 | 2,974,701 B, 0 abort bodies, 4,621 abort sites | identical |
+| `tests/issue-7840-prepared-class-values.test.ts`, `tests/issue-7844-prepared-new-target.test.ts` | — | 37 passed; 22 passed, 1 todo |
+| Gates (`LOC_GATE_BASE=3208f6d927`, current upstream main): loc, func, coercion-sites, oracle-ratchet, dead-exports | — | pass, no grant |
+
+### RV review (#7929, 2026-12-06)
+
+Fresh-context review of `5b67bd7dba`: REQUEST_CHANGES, no correctness blocker. Fixed in `c469e329b6`, then upstream
+main `c25effc634` merged (`3f3971e51a`).
+
+| # | Finding | Verdict |
+|---|---|---|
+| 1 | `from-ast.ts` doc: "global fnEnv", a rename artifact | **Fixed.** "global environment" restored |
+| 2 | The lone `import * as fnEnv` in `from-ast.ts` | **Fixed.** Named imports, like the module's other importers (the type in its own `import type` line, as for `function-declaration-values.ts`). The read is one `environmentRead`, which answers `undefined` for any other expression, so the import fits one line and `from-ast.ts` does not grow. No rename, so no bundle or boundaries churn |
+| 3 | The module-level `WeakMap` in `new-target-reads.ts`, unmeasured and shared with legacy | **Fixed.** Dropped. Step B review row 9 now records it as rebutted: Acorn M1/M2 compile time does not move without it |
+| 4 | `new.target` answered `undefined` silently without a binding; a cast after the kind check | **Fixed.** `undefined` only where the activation (the nearest function, field or static block, not an arrow: `newTargetOwner`) has no [[Construct]]; otherwise `demoteToLegacy`. The scope is typed `ScopeBinding`, so the narrowing replaces both casts (`new.target` and `this`) |
+| Nit | `liftClosureBody` opened a source-map scope even when the closure binds nothing | **Fixed.** `enterClosure` takes the site (`at`) and calls it only when it binds `this` or takes `new.target` |
+
+**Is the refusal (finding 4) reachable?** No, today. The branch is instrumented and run on every test262 file
+that names `new.target` (118 files, 99 run), plus 13 probes. The probes cover an arrow in a constructor function or a
+class constructor, `eval("new.target")`, a method, a field, a static block, a getter, a generator, a nested
+declaration and an Annex B function. Neither the files nor the probes reach it. An arrow inside a constructor stops at
+"closure must have a return type annotation" or lowers to an abort body before its read. It is an invariant guard for
+when arrows lower, not a claim-then-withdraw. The arrow-wall test pins the moment it becomes reachable: arrow capture
+must then bind `new.target` at select, not here.
+
+**RV approval (2026-12-07).** RV approved `64622cda16` with one swap: the unreachable `demoteToLegacy` in `environmentRead` is now `throw new IrInvariantError("selection-preparation-mismatch", "build", …)`, like from-ast's other build invariants.
+
+**Measured.** Base: upstream main `c25effc634` (a `git archive` tree in the scratchpad). Head: `3f3971e51a`.
+
+| Check | Result |
+|---|---|
+| Gates (`LOC_GATE_BASE=c25effc634`): loc, func, coercion-sites, oracle-ratchet, dead-exports | pass, no grant |
+| typecheck, lint, `check-compiler-boundaries --mode inventory --base c25effc634` | pass (`inventoryValid: true`) |
+| `tests/issue-7840-prepared-class-values.test.ts`, `tests/issue-7844-prepared-new-target.test.ts` | 59 passed, 1 todo |
+| gc byte-diff, sample corpus | IDENTICAL, 2,226 binaries |
+| `check:prepared-bytes` | 0 of 805 programs differ |
+| Acorn M1 | 3,676,230 B, 0 abort bodies, 5,579 abort sites, on base and head |
+| Acorn M2 | 2,974,701 B, 0 abort bodies, 4,621 abort sites, on base and head |
+| The 62 `new.target` files (instrumented run) | the same status per file as step B's head: 19 pass |
+
+**Arrow capture (2026-12-08, merge of main `c19e34da5a`).** Main now lowers untyped arrows on the Prepared path
+(#7945), so the arrow-wall test failed as it was written to: `var F = function () { var a = () => new.target; … }`
+reached `environmentRead`'s build invariant. An arrow that reads `new.target` now captures its function's `new.target`
+scope binding, exactly as it captures `this` (`analyseClosureCaptures`, `NEW_TARGET` exported from `this-binding.ts`).
+Where the function binds none (off the lane, or no [[Construct]]), there is nothing to capture and the read stays
+`undefined` or the legacy fallthrough. The wall test is replaced by node-agreement rows for an arrow inside a function
+expression, a declaration (two arrows deep), a class constructor and a nested function. `check:prepared-bytes`:
+0 of 805 programs differ against the merge commit without this change.

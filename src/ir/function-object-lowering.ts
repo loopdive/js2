@@ -18,6 +18,7 @@ import {
   type FunctionConstructorKind,
 } from "../shared/contracts/function-constructor-kind.js";
 import { findConstructorImplementation } from "../shared/class-syntax.js";
+import { isFunctionConstructor } from "../shared/new-target-reads.js";
 import type { IrUnitId } from "./identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
@@ -154,15 +155,6 @@ export type FunctionObjectSource =
 function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {
   if (ts.isClassLike(fn)) return FUNCTION_CONSTRUCTOR_KIND.class;
   return isFunctionConstructor(fn) ? FUNCTION_CONSTRUCTOR_KIND.function : FUNCTION_CONSTRUCTOR_KIND.none;
-}
-
-/** A function declaration or expression with [[Construct]]: neither a generator nor async. */
-function isFunctionConstructor(fn: FunctionObjectSource): fn is ts.FunctionDeclaration | ts.FunctionExpression {
-  return (
-    (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) &&
-    fn.asteriskToken === undefined &&
-    !fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
-  );
 }
 
 /** The parameters OrdinaryFunctionCreate counts: (#7840) a class's are its constructor's. */
