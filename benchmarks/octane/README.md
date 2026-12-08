@@ -8,7 +8,7 @@ AOT ~16.4k vs native JIT ~28k; Porffor passes only richards at 1470).
 
 ```bash
 pnpm run benchmark:octane:fetch        # pinned sources → .octane-cache/<commit>/, SHA256-verified
-pnpm run benchmark:octane              # all 9 benches × node, gc, standalone, linear, porffor
+pnpm run benchmark:octane              # all benches × node, gc, standalone, ir, linear, porffor
 pnpm run benchmark:octane -- --only richards,deltablue --lanes node,gc --timeout 300
 pnpm run benchmark:octane -- --only richards --tamper   # self-test: must report wrong-result
 ```
@@ -49,6 +49,7 @@ worker becomes a `skipped` row whose `reason` names the phase:
 | `node` | `worker-node.mjs` | driver as a plain script in a fresh node process; calibrates `reps` so one call ≥ 50 ms |
 | `gc` | `worker-js2.mjs` | `compile(src, { allowJs, skipSemanticDiagnostics, validate: false })` + `buildImports` |
 | `standalone` | `worker-js2.mjs` | `+ target: "standalone"`; a leaked host import is an `instantiate-error` |
+| `ir` | `worker-js2.mjs` | `target: "standalone"` through the Prepared whole-program front door (`src/test262/test262-prepared-entry.ts`, `wholeProgram: { kind: "prepared-program-required" }`) — the IR-only path test262's `TEST262_COMPILER_PATH=ir` measures. The row records `irEmitted` (proof the binary is the Prepared emission) and `irAbortBodies` / `irAbortSample` (functions compiled to the run-time abort, with the refusal reason). Plain `compile()` from `src/index.ts` ignores `wholeProgram`, so this lane must not use it. |
 | `linear` | `worker-js2.mjs` | `+ target: "linear"` |
 | `porffor` | `worker-porffor.mjs` | `$PORFFOR_DIR/porf` (default `/home/user/porffor`); `skipped` when absent |
 

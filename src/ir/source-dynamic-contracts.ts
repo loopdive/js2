@@ -31,6 +31,7 @@ import type { TypeOracle } from "../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import { primitiveRealmMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
+import { NATIVE_WRAPPER_CONSTRUCTORS } from "../runtime/contracts/native-realm-catalog.js";
 import type { IrType } from "./core/types.js";
 import type { IrFunction } from "./core/nodes.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "./core/callable-bindings.js";
@@ -87,7 +88,7 @@ import {
 import { promiseFulfillment } from "../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
-import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
+import { materializesStableArguments, readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
 import {
   literalDynamicCodeCallees,
@@ -252,7 +253,7 @@ function sourceBooleanResult(
 }
 
 /**
- * (#7354 Fa) A function expression whose parameters and result carry no TypeScript annotation is a function value
+ * (#7354 Fa) A function expression or arrow whose parameters and result carry no TypeScript annotation is a function value
  * with P's all-dynamic signature on the native lane: every parameter and the result are the dynamic value. Its
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. A parameter list with a default, a rest element or
@@ -270,7 +271,12 @@ function sourceDynamicClosureSignature(
   const objectClosure = objectMember || ownedByDescriptorLiteral(expression);
   if (
     !nativeDynamicLane(policy) ||
-    !(ts.isFunctionExpression(expression) || ts.isFunctionDeclaration(expression) || objectMember) ||
+    !(
+      ts.isFunctionExpression(expression) ||
+      ts.isFunctionDeclaration(expression) ||
+      ts.isArrowFunction(expression) ||
+      objectMember
+    ) ||
     (objectClosure && dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native") ||
     expression.type !== undefined ||
     expression.asteriskToken !== undefined ||
@@ -291,7 +297,7 @@ function sourceDynamicClosureSignature(
 }
 
 /**
- * (#7354 Fa) A script `var` that holds its function-expression initializer from its declaration on: a top-level
+ * (#7354 Fa) A script `var` that holds its closure initializer from its declaration on: a top-level
  * statement's declarator of the program's only startup source (`programDynamicContracts`), whose binding nothing
  * else writes (`preparedBindingRewritten`, which sees every write on this path). from-ast keeps the closure on the
  * binding's module-init scope entry when it lowers the store, so only module-init code after the declaration, outside
@@ -309,7 +315,7 @@ function staticFunctionValue(
   if (
     startupSources.length !== 1 ||
     !initializer ||
-    !ts.isFunctionExpression(initializer) ||
+    !(ts.isFunctionExpression(initializer) || ts.isArrowFunction(initializer)) ||
     !sourceDynamicClosureSignature(policy, initializer) ||
     !isTopLevelStatementDeclaration(declaration) ||
     !ts.isIdentifier(name)
@@ -528,6 +534,7 @@ export function programDynamicContracts(
     ? declarationsReadAsValues(
         checker,
         startupSources,
+        sourceFiles,
         input.inventoryOptions?.resolvedDependencies,
         (fn) =>
           identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
@@ -585,7 +592,7 @@ export function programDynamicContracts(
     return functionObjects &&
       functions &&
       functionCodeStrict !== undefined &&
-      !ts.isSourceFile(code) &&
+      isReceiverBindingFunction(code) &&
       !receiverFree?.has(code) &&
       readsAmbientThisGlobal(code)
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
@@ -595,7 +602,17 @@ export function programDynamicContracts(
   const evalGlobalNames = new Set(
     [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
   );
-  const objects = { ...source, functions };
+  // A sloppy receiver binding can produce the realm global object or a primitive wrapper (OrdinaryCallBindThis).
+  const objects = receivers.coercesReceiver
+    ? {
+        ...source,
+        functions,
+        present: true,
+        globalObject: true,
+        wrappers: new Set(NATIVE_WRAPPER_CONSTRUCTORS),
+        mayHoldStringObjects: true,
+      }
+    : { ...source, functions };
   const provenance = sourceDynamicProvenance(
     input,
     startupSources,
@@ -715,9 +732,10 @@ export function programDynamicContracts(
  * be the object of static member accesses (`ownThisEscapes`), whose writes of `Symbol` (`this.Symbol = …`) the
  * pristine proof counts. The file-wide census (`sourceMayWriteGlobalObject`) cannot answer this: it counts every
  * function's `this` as the global object, which a sloppy plain call makes it elsewhere, and so refuses acorn.
- * Two run-time conditions keep the global object from reaching code as `this` on this path; each must extend this
- * proof when it lifts. A sloppy function's plain call aborts instead of binding it (C2-D3, `dynamicCurrentThis`;
- * #7503). A member access on the Script global object aborts instead of looking the key up (`builtins:findOwn`), so
+ * (#7737) A sloppy function's plain call binds the global object as `this` (`dynamicCurrentThis`). One run-time
+ * condition keeps code from writing `Symbol` through the global object it receives that way; it must extend this
+ * proof when it lifts. A member access on the Script global object aborts instead of looking the key up
+ * (`builtins:findOwn`), so a sloppy function's `this[k] = …` never stores on it, and
  * an accessor it inherits (`Object.defineProperty(Object.prototype, "x", { get })`, then `this.x`) never runs with
  * it as receiver.
  */
@@ -752,9 +770,11 @@ function programIsolatesSymbol(
  * class member, which only the dispatcher calls, binds its own `this` from the dispatcher's receiver
  * (`ambientThisStrict`, defined only where functions are values). (#7363 A4) `ambientThisMayBeGlobal`: some
  * function that is not known strict reads its ambient `this` and lets it escape. That one is judged from the code's
- * own strictness, whether or not functions are values: a sloppy plain call gives the global object too, and only the
- * run-time trap in sloppy `dyn.current_this` stops it today (#7503). (#7844) `observesNewTarget`: some callable takes
+ * own strictness, whether or not functions are values: a sloppy plain call gives the global object too (#7737).
+ * (#7844) `observesNewTarget`: some callable takes
  * [[Construct]]'s record as its new.target: a class, whose [[Call]] throws without it (`dynamicConstruct`).
+ * (#7737) `coercesReceiver`: some sloppy function binds its receiver, so `dyn.current_this` can produce the global
+ * object or a primitive wrapper.
  */
 function receiverBindings(
   checker: ts.TypeChecker,
@@ -766,6 +786,7 @@ function receiverBindings(
   readonly closuresReadArgumentsEntry: boolean;
   readonly ambientThisMayBeGlobal: boolean;
   readonly observesNewTarget: boolean;
+  readonly coercesReceiver: boolean;
 } {
   const checksEval =
     (code.completionSources?.size ?? 0) > 0 ||
@@ -774,13 +795,15 @@ function receiverBindings(
   let closuresReadArgumentsEntry = false;
   let observesNewTarget = false;
   let ambientThisMayBeGlobal = false;
+  let coercesReceiver = false;
   const visit = (node: ts.Node): void => {
     observesNewTarget ||= isClassDefinition(node);
     if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
+      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node) || materializesStableArguments(node);
+      coercesReceiver ||= ambientThisStrict === false;
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
@@ -795,7 +818,13 @@ function receiverBindings(
     ambientThisMayBeGlobal ||= checksEval && !ts.isExternalModule(file) && scriptThisEscapes(file, GLOBAL_ALIASES);
     visit(file);
   }
-  return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal, observesNewTarget };
+  return {
+    closuresBindReceivers,
+    closuresReadArgumentsEntry,
+    ambientThisMayBeGlobal,
+    observesNewTarget,
+    coercesReceiver,
+  };
 }
 
 /**

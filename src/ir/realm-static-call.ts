@@ -28,6 +28,7 @@ import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../shared/contracts/date-utc.js";
+import { foldMathExtrema, mathExtremaPlan } from "../shared/contracts/math-extrema.js";
 import type { NativeObjectStatic } from "../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "./program/dynamic-object-statics.js";
 import {
@@ -257,9 +258,12 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
   if (!mathPlanIsVariadic(plan)) {
     return emit(mathParameters(plan, values.slice(0, plan.arity).map(toNumber), () => f64(NaN)));
   }
-  const args = values.map(toNumber);
-  if (args.length) return args.reduce((a, b) => emit([a, b]));
-  return f64(plan.intrinsic === "math.min" ? Infinity : -Infinity);
+  const { empty } = mathExtremaPlan(plan.intrinsic === "math.min" ? "min" : "max");
+  return foldMathExtrema(
+    values.map(toNumber),
+    (a, b) => emit([a, b]),
+    () => f64(empty),
+  );
 }
 
 /**
@@ -269,7 +273,7 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
  * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
  * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp or (#7732)
- * BigInt constructor argument.
+ * BigInt constructor argument. RegExp reads ordinary pattern and flags object fields through runtime ToString.
  * Array distinguishes a single numeric length from element values using their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
@@ -286,7 +290,8 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     const family = realmConstructorId(call.expression.text)?.family;
     if (
       family === "error" ||
-      (depth === 0 && (family === "date" || family === "array" || family === "regexp" || family === "bigint"))
+      (family === "regexp" && depth <= 1) ||
+      (depth === 0 && (family === "date" || family === "array" || family === "bigint"))
     )
       return true;
   }

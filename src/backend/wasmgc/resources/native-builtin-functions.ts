@@ -80,6 +80,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
   NATIVE_ERROR_CONSTRUCTORS,
+  initialObjectStringKeys,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -575,6 +576,7 @@ function operands(
     push: input.arguments.push.handle,
     createNull: dd.storage.createNull.handle,
     boxNumber: values.functions.boxNumber.handle,
+    boxFamilySymbol: lookup.symbols.functions.box.handle,
     defineDataBody: owner.descriptorInventory.functions[0]!.handle,
     defineAccessorBody: owner.descriptorInventory.functions[1]!.handle,
     defineAttributes: owner.dependencies.descriptors.defineAttributes.handle,
@@ -615,6 +617,15 @@ function operands(
           ]
         : [],
     ),
+    partialObjectShapes: (pack.requests.requirements.objects ?? []).flatMap((row, index) => {
+      const initialKeys = row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
+      if (!initialKeys) return [];
+      const omitted = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
+      return [
+        { singleton: tx.physicalIndex(pack.objects[index]!.global), hiddenKeys: omitted.map((name) => literal(name)) },
+      ];
+    }),
+    propertyStringType: input.strings.layout.anyStrTypeIdx,
     provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
       const keys = pack.requests.requirements.intrinsics.filter(

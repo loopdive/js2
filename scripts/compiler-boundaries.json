@@ -142,6 +142,7 @@
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/async-plan-graph.ts",
         "src/ir/analysis/promise-plan-abi.ts",
+        "src/ir/analysis/generator-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
@@ -150,7 +151,9 @@
         "src/ir/analysis/alloc-verification.ts",
         "src/ir/analysis/nested-stackification.ts",
         "src/ir/analysis/backend-legality.ts",
-        "src/ir/analysis/value-types.ts"
+        "src/ir/analysis/value-types.ts",
+        "src/ir/analysis/slot-ssa.ts",
+        "src/ir/analysis/induction.ts"
       ],
       "required": true,
       "entries": [
@@ -326,6 +329,8 @@
         "src/backend/wasmgc/resources/native-errors.ts",
         "src/backend/wasmgc/resources/native-values.ts",
         "src/backend/wasmgc/resources/native-string-number.ts",
+        "src/backend/wasmgc/resources/native-json-reviver.ts",
+        "src/backend/wasmgc/resources/native-json-parse.ts",
         "src/backend/wasmgc/resources/native-string-flatten.ts",
         "src/backend/wasmgc/resources/native-argument-vectors.ts",
         "src/backend/wasmgc/resources/native-closures.ts",
@@ -404,6 +409,11 @@
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/emit-idioms.ts",
         "src/runtime/wasmgc/values/json-bodies.ts",
+        "src/runtime/wasmgc/values/json-parse-errors.ts",
+        "src/runtime/wasmgc/values/decimal-to-binary64.ts",
+        "src/runtime/wasmgc/values/json-parse-string.ts",
+        "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+        "src/runtime/wasmgc/values/json-parse-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
         "src/runtime/wasmgc/values/number-bodies.ts",
         "src/runtime/wasmgc/values/string-number-grammar.ts",
@@ -420,6 +430,7 @@
         "src/runtime/wasmgc/values/string-substring-body.ts",
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+        "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/string-whitespace.ts",
         "src/runtime/wasmgc/values/string-flatten-bodies.ts",
         "src/runtime/wasmgc/values/string-utf8-decode-bodies.ts",
@@ -444,6 +455,9 @@
         "src/runtime/wasmgc/async/frame-defaults.ts",
         "src/runtime/wasmgc/async/prepared-async-frame-engine.ts",
         "src/runtime/wasmgc/async/prepared-async-frame-types.ts",
+        "src/runtime/wasmgc/frame/frame-defaults.ts",
+        "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts",
+        "src/runtime/wasmgc/frame/prepared-generator-frame-engine.ts",
         "src/runtime/wasmgc/values/object-layouts.ts",
         "src/runtime/wasmgc/values/any-to-string-body.ts",
         "src/runtime/wasmgc/values/any-to-string-object-bodies.ts",
@@ -471,6 +485,7 @@
         "src/runtime/wasmgc/values/closure-vector-apply-body.ts",
         "src/runtime/wasmgc/values/object-same-value-body.ts",
         "src/runtime/wasmgc/values/ordinary-object-access-bodies.ts",
+        "src/runtime/wasmgc/values/arguments-object-body.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
@@ -506,6 +521,7 @@
         "src/runtime/wasmgc/values/builtin-function-bodies.ts",
         "src/runtime/wasmgc/values/builtin-function-property-bodies.ts",
         "src/runtime/wasmgc/values/builtin-function-prototype-bodies.ts",
+        "src/runtime/wasmgc/values/hinted-data-get.ts",
         "src/runtime/wasmgc/values/create-list-from-array-like-body.ts",
         "src/runtime/wasmgc/values/function-prototype-invoker-bodies.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
@@ -517,6 +533,7 @@
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
         "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
+        "src/runtime/wasmgc/values/regexp-word-buckets.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/realm-regexp-replace.ts",
@@ -1961,6 +1978,7 @@
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
         "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
+        "src/runtime/wasmgc/values/regexp-word-buckets.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/realm-regexp-replace.ts",
@@ -2058,6 +2076,11 @@
     {
       "from": "src/codegen/prepared-async-frame-adapter.ts",
       "to": "src/backend/wasmgc/async/prepared-async-frame-adapter.ts"
+    },
+    {
+      "from": "src/runtime/wasmgc/async/prepared-async-frame-engine.ts",
+      "to": "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts",
+      "symbols": ["get", "set", "constant", "physicalIndex", "sameType"]
     },
     {
       "from": "src/codegen/prepared-async-frame-types.ts",
@@ -2525,6 +2548,16 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-json-reviver.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-json-parse.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-string-flatten.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2596,6 +2629,31 @@
     },
     {
       "path": "src/runtime/wasmgc/values/json-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-errors.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/decimal-to-binary64.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-string.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -2766,6 +2824,11 @@
     },
     {
       "path": "src/ir/analysis/promise-plan-abi.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/generator-plan-abi.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
@@ -11904,6 +11967,14 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/compiler/early-errors/required-syntax.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
       "path": "src/compiler/early-errors/tdz.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -12065,6 +12136,14 @@
       "path": "src/emit/opcodes.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/internal-gc-carriers.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit",
+      "destination": "wasm-emit",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Encode-time projection of private standalone carriers to native GC references (#7769); moves to src/wasm/emit with resolve-layout once WasmModule leaves the mixed ir/types model."
     },
     {
       "path": "src/emit/resolve-layout.ts",
@@ -13931,6 +14010,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/passes/narrow-counters.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Counter narrowing still rewrites the mixed src/ir/nodes.ts aliases; move it to ir-passes once it reads only src/ir/core/nodes.ts."
+    },
+    {
       "path": "src/ir/passes/gvn-core.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15200,6 +15287,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/frame-auxiliaries.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/source-origin.ts",
       "state": "clean",
       "layer": "foundation"
@@ -15581,6 +15673,21 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/frame/frame-defaults.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/frame/prepared-generator-frame-engine.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/host-async-imports.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -15780,6 +15887,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -16016,6 +16128,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/ordinary-object-access-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/arguments-object-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -17342,6 +17459,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/ir/analysis/ascii-prefix-loop.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7754",
+      "nextBoundary": "AST-only loop proof reuses the shared binding-write inventory. Certify the clean frontend boundary after that inventory and the TypeScript facade complete migration."
+    },
+    {
       "path": "src/frontend/boolean-return-boundary.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17514,6 +17639,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/hinted-data-get.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-invocation-substrate.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -17630,6 +17760,11 @@
     },
     {
       "path": "src/ir/core/date-callables.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/switch-table.ts",
       "state": "clean",
       "layer": "ir-core"
     },
@@ -18109,6 +18244,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-concat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-date.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18143,6 +18283,11 @@
     },
     {
       "path": "src/shared/contracts/date-utc.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/math-extrema.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -18373,6 +18518,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/analysis/slot-ssa.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/induction.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/value-types.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -18570,12 +18725,27 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-frame-resources.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/prepared-frame-layout.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/prepared-frame-operations.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/prepared-native-async-frame.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/prepared-native-generator-frame.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -18601,6 +18771,16 @@
     },
     {
       "path": "src/ir/program/prepared-native-async-frame-plan.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/prepared-frame-planning.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/prepared-native-generator-frame-plan.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -18699,6 +18879,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-word-buckets.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

@@ -8,13 +8,13 @@
   "completedCases": 48735,
   "skippedCases": 114,
   "compileErrorCases": 1356,
-  "compileTimeoutCases": 22,
+  "compileTimeoutCases": 21,
   "verifiedExecutionCases": 0,
   "verifiedFrontendCases": 0,
   "unverifiedExecutionCases": 48621,
-  "timestamp": "2026-12-06T02:49:14.879Z",
-  "baseline_generated_at": "2026-12-06T02:49:14.879Z",
-  "baseline_sha": "aabc9132ef8538221b9e32da329220f07185c0a4",
+  "timestamp": "2026-12-07T03:10:00.684Z",
+  "baseline_generated_at": "2026-12-07T03:10:00.684Z",
+  "baseline_sha": "ae433d4c2ec7d193d617d912086a5b6d39126781",
   "oracle_version": 18,
   "mode": {
     "target": "standalone",
@@ -25,11 +25,11 @@
   "summary": {
     "total": 48232,
     "pass": 42478,
-    "fail": 4513,
+    "fail": 4514,
     "compile_error": 1201,
-    "compile_timeout": 22,
+    "compile_timeout": 21,
     "skip": 18,
-    "compilable": 46991,
+    "compilable": 46992,
     "host_free_pass": 42478,
     "ir_only_pass": 2529,
     "ir_measured": 39004,
@@ -39,11 +39,11 @@
       "standard": {
         "total": 47146,
         "pass": 41435,
-        "fail": 4484,
+        "fail": 4485,
         "compile_error": 1187,
-        "compile_timeout": 22,
+        "compile_timeout": 21,
         "skip": 18,
-        "compilable": 45919,
+        "compilable": 45920,
         "host_free_pass": 41435,
         "ir_only_pass": 2505,
         "ir_measured": 37925,
@@ -84,11 +84,11 @@
       "official": {
         "total": 48232,
         "pass": 42478,
-        "fail": 4513,
+        "fail": 4514,
         "compile_error": 1201,
-        "compile_timeout": 22,
+        "compile_timeout": 21,
         "skip": 18,
-        "compilable": 46991,
+        "compilable": 46992,
         "host_free_pass": 42478,
         "ir_only_pass": 2529,
         "ir_measured": 39004,
@@ -99,11 +99,11 @@
       "full": {
         "total": 48735,
         "pass": 42714,
-        "fail": 4529,
+        "fail": 4530,
         "compile_error": 1356,
-        "compile_timeout": 22,
+        "compile_timeout": 21,
         "skip": 114,
-        "compilable": 47243,
+        "compilable": 47244,
         "host_free_pass": 42714,
         "ir_only_pass": 2529,
         "ir_measured": 39013,
@@ -116,11 +116,11 @@
   "official_summary": {
     "total": 48232,
     "pass": 42478,
-    "fail": 4513,
+    "fail": 4514,
     "compile_error": 1201,
-    "compile_timeout": 22,
+    "compile_timeout": 21,
     "skip": 18,
-    "compilable": 46991,
+    "compilable": 46992,
     "host_free_pass": 42478,
     "ir_only_pass": 2529,
     "ir_measured": 39004,
@@ -130,11 +130,11 @@
   "full_summary": {
     "total": 48735,
     "pass": 42714,
-    "fail": 4529,
+    "fail": 4530,
     "compile_error": 1356,
-    "compile_timeout": 22,
+    "compile_timeout": 21,
     "skip": 114,
-    "compilable": 47243,
+    "compilable": 47244,
     "host_free_pass": 42714,
     "ir_only_pass": 2529,
     "ir_measured": 39013,
@@ -144,11 +144,11 @@
   "strict_summary": {
     "total": 45721,
     "pass": 40106,
-    "fail": 4421,
+    "fail": 4422,
     "compile_error": 1154,
-    "compile_timeout": 22,
+    "compile_timeout": 21,
     "skip": 18,
-    "compilable": 44527,
+    "compilable": 44528,
     "host_free_pass": 40106,
     "ir_only_pass": 2507,
     "ir_measured": 36589,
@@ -158,15 +158,15 @@
   "ir_fallback_codes": [
     {
       "code": "unsupported:select:body-shape-rejected",
-      "tests": 32163,
-      "units": 54291,
-      "passing_tests": 27051
+      "tests": 32061,
+      "units": 53558,
+      "passing_tests": 26952
     },
     {
       "code": "unsupported:select:param-type-not-resolvable",
-      "tests": 12429,
-      "units": 29969,
-      "passing_tests": 9451
+      "tests": 12411,
+      "units": 29951,
+      "passing_tests": 9433
     },
     {
       "code": "unsupported:select:logical-value-unsupported",
@@ -223,6 +223,12 @@
       "passing_tests": 598
     },
     {
+      "code": "unsupported:select:generator-function",
+      "tests": 956,
+      "units": 981,
+      "passing_tests": 878
+    },
+    {
       "code": "unsupported:select:class-method",
       "tests": 809,
       "units": 1602,
@@ -236,9 +242,9 @@
     },
     {
       "code": "unsupported:select:template-substitution-unsupported",
-      "tests": 636,
-      "units": 1808,
-      "passing_tests": 615
+      "tests": 635,
+      "units": 1807,
+      "passing_tests": 614
     },
     {
       "code": "unsupported:select:external-call",
@@ -260,27 +266,21 @@
     },
     {
       "code": "unsupported:select:param-shape-rejected",
-      "tests": 397,
-      "units": 704,
-      "passing_tests": 274
+      "tests": 278,
+      "units": 582,
+      "passing_tests": 156
     },
     {
       "code": "unsupported:select:error-constructor-unsupported",
-      "tests": 263,
-      "units": 529,
-      "passing_tests": 108
+      "tests": 257,
+      "units": 523,
+      "passing_tests": 102
     },
     {
       "code": "unsupported:resolve:late-preparation-unsupported",
       "tests": 249,
       "units": 1035,
       "passing_tests": 221
-    },
-    {
-      "code": "unsupported:select:destructuring-param-complex",
-      "tests": 153,
-      "units": 172,
-      "passing_tests": 153
     },
     {
       "code": "unsupported:select:call-resolution-unsupported",
@@ -296,9 +296,9 @@
     },
     {
       "code": "unsupported:select:string-method-unsupported",
-      "tests": 130,
-      "units": 130,
-      "passing_tests": 119
+      "tests": 129,
+      "units": 129,
+      "passing_tests": 118
     },
     {
       "code": "unsupported:select:closure-signature-mismatch",
@@ -311,6 +311,12 @@
       "tests": 105,
       "units": 105,
       "passing_tests": 71
+    },
+    {
+      "code": "unsupported:select:destructuring-param-complex",
+      "tests": 84,
+      "units": 103,
+      "passing_tests": 84
     },
     {
       "code": "unsupported:select:date-constructor-unsupported",
@@ -347,12 +353,6 @@
       "tests": 47,
       "units": 47,
       "passing_tests": 47
-    },
-    {
-      "code": "unsupported:build:imported-call-planning-unsupported",
-      "tests": 30,
-      "units": 31,
-      "passing_tests": 25
     },
     {
       "code": "unsupported:build:array-representation-unsupported",
@@ -495,11 +495,11 @@
     "standard": {
       "total": 47146,
       "pass": 41435,
-      "fail": 4484,
+      "fail": 4485,
       "compile_error": 1187,
-      "compile_timeout": 22,
+      "compile_timeout": 21,
       "skip": 18,
-      "compilable": 45919,
+      "compilable": 45920,
       "host_free_pass": 41435,
       "ir_only_pass": 2505,
       "ir_measured": 37925,
@@ -1280,8 +1280,8 @@
       "path": "built-ins/TypedArray",
       "pass": 1089,
       "fail": 356,
-      "compile_error": 0,
-      "compile_timeout": 1,
+      "compile_error": 1,
+      "compile_timeout": 0,
       "skip": 0,
       "total": 1446,
       "host_free_pass": 1089,
@@ -1500,8 +1500,8 @@
       "name": "language/expressions",
       "path": "language/expressions",
       "pass": 9600,
-      "fail": 1128,
-      "compile_error": 356,
+      "fail": 1129,
+      "compile_error": 355,
       "compile_timeout": 0,
       "skip": 18,
       "total": 11102,
@@ -1745,15 +1745,15 @@
     }
   ],
   "error_categories": {
-    "assertion_fail": 2656,
-    "host_import_leak": 335,
+    "assertion_fail": 2657,
+    "host_import_leak": 330,
     "illegal_cast": 211,
     "missing_builtin": 50,
     "negative_test_fail": 15,
     "null_deref": 3,
     "oob": 7,
-    "other": 1452,
-    "promise_error": 56,
+    "other": 1453,
+    "promise_error": 60,
     "range_error": 29,
     "runtime_error": 335,
     "syntax_error": 14,
@@ -1846,16 +1846,16 @@
         "sample_files": [
           "test/built-ins/Temporal/Duration/prototype/round/roundingincrement-days-large.js",
           "test/built-ins/Temporal/PlainMonthDay/from/argument-string-calendar-case-insensitive.js",
-          "test/built-ins/Temporal/Duration/prototype/round/valid-increments.js",
           "test/built-ins/Temporal/Duration/prototype/subtract/precision-no-floating-point-loss.js",
-          "test/built-ins/Temporal/PlainDate/prototype/toLocaleString/return-string.js"
+          "test/built-ins/Temporal/PlainDate/prototype/toLocaleString/return-string.js",
+          "test/built-ins/Temporal/PlainYearMonth/from/argument-string-calendar-case-insensitive.js"
         ],
         "sample_signatures": [
           "assertion_fail:Test262Error: round to 1e8-# days with plain relativeTo: days result: Expected SameValue(«#», «#») to be true",
           "range_error:RangeError: MM-DD format is only valid with iso8601 calendar",
-          "compile_timeout:timeout (10s)",
           "assertion_fail:Test262Error: duration1.subtract(duration2): days result: Expected SameValue(«#», «#») to be true",
-          "range_error:RangeError: Intl.DateTimeFormat is unavailable under --target standalone (no ICU data in pure Wasm) (option dateStyle)"
+          "range_error:RangeError: Intl.DateTimeFormat is unavailable under --target standalone (no ICU data in pure Wasm) (option dateStyle)",
+          "range_error:RangeError: YYYY-MM format is only valid with iso8601 calendar"
         ]
       },
       {
@@ -1896,8 +1896,8 @@
         "sample_signatures": [
           "host_import_leak:standalone target emitted host imports: env::AsyncDisposableStack_disposeAsync, env::AsyncDisposableStack_new, env::AsyncDisposableStack_use (##)",
           "assertion_fail:Test262Error: Symbol(Symbol.asyncDispose) should be an own property",
-          "assertion_fail:Test262Error: Expected SameValue(«undefined», «function () { [native code] }») to be true",
           "assertion_fail:Test262Error: Expected SameValue(«null», «[object Object]») to be true",
+          "assertion_fail:Test262Error: Expected SameValue(«undefined», «function () { [native code] }») to be true",
           "assertion_fail:Test262Error: Expected stack2 to be an instance of AsyncDisposableStack"
         ]
       },
@@ -2169,7 +2169,7 @@
           "assertion_fail:Test262Error: RegExp.rightContext getter throws for cross-realm receiver Expected a TypeError to be thrown but no exception was thrown at all",
           "assertion_fail:Test262Error: Expected SameValue(«null», «[object Object]») to be true",
           "assertion_fail:Test262Error: RegExp.input getter throws for cross-realm receiver Expected a TypeError to be thrown but no exception was thrown at all",
-          "other:L#:## Codegen error: '__get_builtin' (dynamic-shape object/property operation) is not yet supported in --target standalone (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/struct"
+          "other:L#:## Codegen error: '__get_builtin' (dynamic-shape object/property operation) has no native lowering yet (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/struct.set with no JS h"
         ]
       },
       {
@@ -2261,8 +2261,8 @@
           "assertion_fail:Test262Error: Expected a but got a TypeError",
           "assertion_fail:Test262Error: Expected true but got false",
           "assertion_fail:Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true",
-          "other:L#:## Codegen error: '__object_groupBy' (dynamic-shape object/property operation) is not yet supported in --target standalone (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/str",
-          "other:L#:## Codegen error: '__get_builtin' (dynamic-shape object/property operation) is not yet supported in --target standalone (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/struct"
+          "other:L#:## Codegen error: '__object_groupBy' (dynamic-shape object/property operation) has no native lowering yet (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/struct.set with no J",
+          "other:L#:## Codegen error: '__get_builtin' (dynamic-shape object/property operation) has no native lowering yet (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/struct.set with no JS h"
         ]
       },
       {
@@ -2332,8 +2332,8 @@
           "assertion_fail": 250,
           "wasm_compile": 79,
           "illegal_cast": 5,
-          "promise_error": 21,
           "other": 64,
+          "promise_error": 21,
           "runtime_error": 8,
           "host_import_leak": 27,
           "range_error": 6,
@@ -2352,15 +2352,15 @@
         "sample_files": [
           "test/language/expressions/class/async-gen-method/yield-promise-reject-next-yield-star-sync-iterator.js",
           "test/language/statements/class/elements/new-no-sc-line-method-rs-static-generator-method-privatename-identifier.js",
-          "test/built-ins/Iterator/prototype/forEach/argument-validation-failure-closes-underlying.js",
           "test/built-ins/Iterator/prototype/forEach/next-method-returns-throwing-value.js",
+          "test/built-ins/Iterator/prototype/forEach/argument-validation-failure-closes-underlying.js",
           "test/built-ins/Iterator/prototype/take/next-method-returns-throwing-value.js"
         ],
         "sample_signatures": [
           "type_error:TypeError: Cannot read properties of undefined (reading a class field)",
           "type_error:TypeError: Invalid iterator protocol",
-          "assertion_fail:Test262Error: Expected SameValue(«false», «true») to be true",
           "assertion_fail:Test262Error: Expected a Test262Error but got a TypeError",
+          "assertion_fail:Test262Error: Expected SameValue(«false», «true») to be true",
           "assertion_fail:Test262Error: Expected a ReturnCalledError but got a Error"
         ]
       },
@@ -2537,8 +2537,8 @@
         "statuses": {
           "pass": 0,
           "fail": 1101,
-          "compile_error": 70,
-          "compile_timeout": 5,
+          "compile_error": 71,
+          "compile_timeout": 4,
           "skip": 0,
           "total": 1176,
           "host_free_pass": 0,
@@ -2550,7 +2550,7 @@
           "illegal_cast": 171,
           "host_import_leak": 62,
           "type_error": 86,
-          "other": 13,
+          "other": 14,
           "oob": 5,
           "promise_error": 2,
           "range_error": 2,
@@ -3093,8 +3093,8 @@
         "count": 278,
         "statuses": {
           "pass": 0,
-          "fail": 273,
-          "compile_error": 5,
+          "fail": 274,
+          "compile_error": 4,
           "compile_timeout": 0,
           "skip": 0,
           "total": 278,
@@ -3104,10 +3104,9 @@
         },
         "error_categories": {
           "promise_error": 10,
-          "assertion_fail": 154,
+          "assertion_fail": 155,
           "other": 106,
           "runtime_error": 4,
-          "host_import_leak": 1,
           "type_error": 1,
           "negative_test_fail": 1,
           "wasm_compile": 1
@@ -3302,9 +3301,9 @@
         },
         "error_categories": {
           "assertion_fail": 11,
-          "promise_error": 13,
+          "promise_error": 17,
           "other": 35,
-          "host_import_leak": 61,
+          "host_import_leak": 57,
           "missing_builtin": 32,
           "type_error": 30,
           "runtime_error": 3,

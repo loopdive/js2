@@ -1511,7 +1511,7 @@ export function prepareIrProgramSources(
       startup,
       signatures,
       callGraph.uses,
-      dynamicContracts.codeStrictness,
+      dynamicContracts,
       diagnostic,
     );
     const units: SourceUnitLowering = {

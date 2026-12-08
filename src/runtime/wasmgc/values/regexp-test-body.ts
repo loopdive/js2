@@ -6,9 +6,17 @@
  */
 import { RE_FLAG_G, RE_FLAG_Y } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
-import { RE_FIELD_CLASS_TABLE, RE_FIELD_NGROUPS, RE_FIELD_NSCRATCH, RE_FIELD_PROG } from "./regexp-carrier-layouts.js";
+import {
+  RE_FIELD_CLASS_TABLE,
+  RE_FIELD_FLAGS,
+  RE_FIELD_NGROUPS,
+  RE_FIELD_NSCRATCH,
+  RE_FIELD_PROG,
+} from "./regexp-carrier-layouts.js";
 import { i32Const as int, localGet as get, localSet as set } from "./emit-idioms.js";
 import { regExpFlagSet } from "./regexp-shared-instrs.js";
+import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
+import { andThen, eqz, sel } from "./regexp-pattern-compiler/dsl.js";
 
 const i32 = { kind: "i32" } as const;
 const f64 = { kind: "f64" } as const;
@@ -42,6 +50,26 @@ export interface RegExpBuiltinExecOperands {
   readonly flatString: TypeHandle;
   readonly words: TypeHandle;
   readonly search: FuncHandle;
+}
+
+/** Only the built-in Boolean matcher can discard the capture result of an authenticated indexed program. */
+export function indexedBooleanCaptureArray(
+  { regexp, carrier, words }: Pick<RegExpBuiltinExecOperands, "regexp" | "carrier" | "words">,
+  program: number,
+  emptyCaptures: number,
+  ordinary: Instr[],
+): Instr[] {
+  const indexedWithoutFlags = andThen(eqz(field(regexp, carrier, RE_FIELD_FLAGS)), [
+    ...field(regexp, carrier, RE_FIELD_PROG),
+    set(program),
+    ...hasIndexedAlternativeProgram(words, program),
+  ]);
+  return sel(
+    { kind: "ref", typeIdx: words },
+    indexedWithoutFlags,
+    [{ op: "global.get", index: emptyCaptures }],
+    ordinary,
+  );
 }
 
 interface RegExpBuiltinExecOutput {

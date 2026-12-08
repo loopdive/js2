@@ -1003,6 +1003,7 @@ export function renameInstrOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId
       return { ...inst, value: v };
     }
     case "gen.epilogue":
+    case "gen.start":
       // No operands to rewrite.
       return inst;
     // Slice 7b (#1169f): yield* delegation.
@@ -1190,7 +1191,8 @@ export function renameInstrOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId
     // (#1373 Phase B) Async / await IR nodes — rename single operand.
     // Phase C may need richer renaming (continuation-closure capture
     // sets); for now the simple operand rename is sufficient.
-    case "await": {
+    case "await":
+    case "gen.yield": {
       const op = mapId(rename, inst.operand);
       if (op === inst.operand) return inst;
       return { ...inst, operand: op };

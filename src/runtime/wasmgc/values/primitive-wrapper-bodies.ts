@@ -8,6 +8,10 @@ import {
   type PrimitiveWrapperKind,
 } from "./primitive-wrapper-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
+import {
+  buildBuiltinFunctionParentStep,
+  type BuiltinFunctionPrototypeOperands,
+} from "./builtin-function-prototype-bodies.js";
 
 interface PrimitiveWrapperStorageTypes {
   readonly objectTypeIdx: number;
@@ -322,6 +326,9 @@ export interface WrapperDataOperands extends WrapperRepresentation {
   readonly kinds: readonly RealmWrapperMethodKind[];
   readonly undefinedGlobal: number;
   readonly sameValue: FuncHandle;
+  readonly prototypes: BuiltinFunctionPrototypeOperands;
+  readonly findOwn: FuncHandle;
+  readonly arrayIndex: FuncHandle;
 }
 
 /**
@@ -332,12 +339,16 @@ export interface WrapperDataOperands extends WrapperRepresentation {
  * ToString.
  */
 export function buildWrapperDataDefinition(d: WrapperDataOperands): Body {
-  const data = (kind: RealmWrapperKind): Instr[] => [
-    local(0),
+  const data = (kind: RealmWrapperKind, receiver = 0): Instr[] => [
+    local(receiver),
     { op: "call", funcIdx: kind.read },
     ...SLOT[kind.kind].toCarrier(d),
   ];
-  const isWrapper = (kind: RealmWrapperKind): Instr[] => [local(0), asAny, { op: "ref.test", typeIdx: kind.typeIdx }];
+  const isWrapper = (kind: RealmWrapperKind, receiver = 0): Instr[] => [
+    local(receiver),
+    asAny,
+    { op: "ref.test", typeIdx: kind.typeIdx },
+  ];
   const answer = (test: readonly Instr[], value: readonly Instr[]): Instr[] => [
     ...test,
     { op: "if", blockType: { kind: "empty" }, then: [...value, { op: "return" }] },
@@ -361,17 +372,73 @@ export function buildWrapperDataDefinition(d: WrapperDataOperands): Body {
     { op: "i32.eq" },
     { op: "if", blockType: { kind: "empty" }, then },
   ];
+  const absent: Instr[] = [{ op: "global.get", index: d.undefinedGlobal }, asExtern];
+  const missing: Instr[] = [...absent, { op: "return" }];
+  const string = d.kinds.find(({ kind }) => kind === "String");
+  const [cursor, next, index] = [3, 4, 5];
+  const stringIndexChain: Instr[] =
+    string === undefined
+      ? []
+      : [
+          ...answer(
+            [
+              local(1),
+              { op: "call", funcIdx: d.arrayIndex },
+              { op: "local.tee", index },
+              { op: "i64.const", value: -1n },
+              { op: "i64.eq" },
+            ],
+            absent,
+          ),
+          local(0),
+          { op: "local.set", index: cursor },
+          {
+            op: "loop",
+            blockType: { kind: "empty" },
+            body: [
+              ...answer([local(cursor), { op: "ref.is_null" }], absent),
+              ...answer(
+                [local(cursor), local(1), { op: "call", funcIdx: d.findOwn }, { op: "ref.is_null" }, { op: "i32.eqz" }],
+                absent,
+              ),
+              ...isWrapper(string, cursor),
+              {
+                op: "if",
+                blockType: { kind: "empty" },
+                then: answer(
+                  [
+                    local(index),
+                    local(cursor),
+                    { op: "call", funcIdx: string.read },
+                    { op: "struct.get", typeIdx: d.anyStrTypeIdx, fieldIdx: 0 },
+                    { op: "i64.extend_i32_u" },
+                    { op: "i64.lt_u" },
+                  ],
+                  data(string, cursor),
+                ),
+              },
+              ...buildBuiltinFunctionParentStep(d.prototypes, cursor, next, [{ op: "unreachable" }], missing),
+              local(next),
+              { op: "local.set", index: cursor },
+              { op: "br", depth: 0 },
+            ],
+          },
+          { op: "unreachable" },
+        ];
   return {
-    locals: [],
+    locals:
+      string === undefined
+        ? []
+        : [
+            { name: "cursor", type: { kind: "externref" } },
+            { name: "next", type: { kind: "externref" } },
+            { name: "index", type: { kind: "i64" } },
+          ],
     body: [
-      ...selected(WRAPPER_DATA.slot, [
-        ...d.kinds.flatMap((kind) => answer(isWrapper(kind), data(kind))),
-        { op: "global.get", index: d.undefinedGlobal },
-        asExtern,
-        { op: "return" },
-      ]),
+      ...selected(WRAPPER_DATA.slot, [...d.kinds.flatMap((kind) => answer(isWrapper(kind), data(kind))), ...missing]),
       ...selected(WRAPPER_DATA.valueOf, method(WRAPPER_DATA.valueOf)),
       ...selected(WRAPPER_DATA.toString, method(WRAPPER_DATA.toString)),
+      ...(string === undefined ? [] : selected(WRAPPER_DATA.stringIndexChain, stringIndexChain)),
       { op: "ref.null.extern" },
     ],
   };

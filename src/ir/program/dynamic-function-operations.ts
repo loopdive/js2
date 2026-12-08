@@ -28,8 +28,10 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { ERROR_ID, FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import { ERROR_ID, FUNCTION_PROTOTYPE_ID, GLOBAL_OBJECT_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { bindsFunctions, boundFunctionTest, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+
+import { toObjectOf } from "./dynamic-object-constructors.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
@@ -57,11 +59,8 @@ function getPrototype(b: Builders, callee: IrValueId, prototype: IrValueId): IrI
   return [b.text("prototype", name), carried(name, key), realmCall("js.object.get", [callee, key, callee], prototype)];
 }
 
-/**
- * OrdinaryCallBindThis (§10.2.1.2) over the receiver the dispatcher installed: strict code takes it as is, sloppy
- * code takes an object as is (ToObject of an object). (C2-D3) Sloppy code with `undefined`, `null` or a primitive
- * would take the global object or a wrapper, which the realm does not have: the run-time abort, never a stand-in (a
- * stand-in global object would let `this.x = 1` miss the global `x`).
+/** OrdinaryCallBindThis: strict code keeps the supplied receiver. Sloppy code uses the realm
+ * global object for a nullish receiver and ToObject for the other receivers.
  */
 export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
   const receiver = instr.strict ? instr.result! : b.fresh();
@@ -75,7 +74,21 @@ export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
     b.branch(
       cond,
       (r) => [carried(receiver, r)],
-      (r) => b.abort(instr, "a sloppy-mode this that is not an object: needs the global object or a wrapper", r),
+      (r) =>
+        b.kindChain(
+          instr,
+          receiver,
+          r,
+          (kind, out) => {
+            if (kind === "null" || kind === "undefined") return b.realmIntrinsic(GLOBAL_OBJECT_ID, out);
+            return (
+              toObjectOf(b, receiver, kind, out)?.instrs ??
+              b.abort(instr, "a sloppy-mode this primitive has no wrapper", out)
+            );
+          },
+          b.kinds.kindsOf(receiver).filter((kind) => !b.objects.includes(kind)),
+          CARRIER,
+        ),
       instr.result!,
       CARRIER,
     ),
