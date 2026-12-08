@@ -297,3 +297,30 @@ Met, with one latent gap closed before the PR: the kernel routines beside the ow
 - Left open on purpose: `js.object.inherits` (`instanceof`, `isPrototypeOf`) walks from the global object's link to
   Object.prototype. That answers as node does for every prototype a program can hold while no routine hands out
   the global object's own [[Prototype]], and both tests assert it.
+
+## Observed Script var properties (2026-12-03)
+
+For a single startup Script, a supported `var` whose global property a source
+operation observes uses the realm's ordinary property storage. The existing
+realm initializer seeds it with `undefined` before user statements. Bare
+references and property references then share that writable, enumerable,
+non-configurable descriptor. Repeated declarations share the one property.
+A bare call loads the current value and passes an undefined receiver.
+
+The compiler keeps its existing treatment of lexical bindings, unknown
+global keys, multi-source plans, dynamic scope and unmodelled structural
+operations. The native own-property guard continues to trap on an unknown
+miss even when the realm has materialized Script properties.
+
+In a five-file original Test262 differential on upstream base `47053a91866`
+and pinned Test262 `b363f29d3c4`, **0/5 became 5/5**. Two earlier compile
+refusals and three native traps became verified Required Prepared Standalone
+WasmGC passes across their required sloppy and strict variants. The sample
+covers global initialization, global property reads, prefix and postfix
+updates, and deletion of a repeated declared binding. This is a targeted
+sample. Three focused Script tests matched V8. Twenty pairs across JS-host
+and old direct Standalone emitted identical bytes.
+
+The older Sputnik `S11.4.1_A3.1` delete control also passes through verified
+IR. Three additional later-edition controls retain their upstream refusal
+signatures.

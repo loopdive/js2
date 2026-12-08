@@ -37,109 +37,110 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): I
   const EQ_HEAP = -19; // WasmGC `eq` abstract heap type
 
   // params: a=0, b=1 ; locals: aa=2 (anyref), ba=3 (anyref)
-  const bothTag = (tagIdx: number): Instr[] => [
-    { op: "local.get", index: 0 },
-    { op: "call", funcIdx: tagIdx },
-    { op: "local.get", index: 1 },
-    { op: "call", funcIdx: tagIdx },
+  const get = (index: number): Instr => ({ op: "local.get", index });
+  const callValue = (index: number, tagIdx: FuncHandle): Instr[] => [get(index), { op: "call", funcIdx: tagIdx }];
+  const testRef = (index: number, typeIdx: TypeHandle): Instr[] => [get(index), { op: "ref.test", typeIdx }];
+  const bothTag = (tagIdx: FuncHandle): Instr[] => [
+    ...callValue(0, tagIdx),
+    ...callValue(1, tagIdx),
     { op: "i32.and" },
   ];
-  // Reference identity over the WasmGC `eq` heap (the anyref temps are already
-  // materialised in locals 2/3 by `identityArm`'s preamble below).
+  // The anyref temporaries are materialized before the string and identity comparisons.
+  const refEqual = (): Instr[] => [
+    get(2),
+    { op: "ref.cast", typeIdx: EQ_HEAP },
+    get(3),
+    { op: "ref.cast", typeIdx: EQ_HEAP },
+    { op: "ref.eq" },
+  ];
+  const constant = (value: number): Instr => ({ op: "i32.const", value });
+  const choose = (then: Instr[], alternate: Instr[]): Instr => ({
+    op: "if",
+    blockType: { kind: "val", type: { kind: "i32" } },
+    then,
+    else: alternate,
+  });
   const refIdentityArm: Instr[] = [
-    { op: "local.get", index: 2 },
-    { op: "ref.test", typeIdx: EQ_HEAP },
-    { op: "local.get", index: 3 },
-    { op: "ref.test", typeIdx: EQ_HEAP },
+    ...testRef(2, EQ_HEAP),
+    ...testRef(3, EQ_HEAP),
     { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: 2 },
-        { op: "ref.cast", typeIdx: EQ_HEAP },
-        { op: "local.get", index: 3 },
-        { op: "ref.cast", typeIdx: EQ_HEAP },
-        { op: "ref.eq" },
-      ],
-      else: [{ op: "i32.const", value: 0 }],
-    },
+    choose(refEqual(), [constant(0)]),
   ];
   // String SameValue = value equality (flatten both, __str_equals); else ref
   // identity. `__str_flatten`/`__str_equals` are resolved at the top of this
   // same `ensureObjectRuntime` pass (object-runtime helpers already call them,
   // e.g. __obj_hash/__obj_find), so the call indices are regime-consistent.
-  const stringOrIdentityArm: Instr[] =
+  const stringEqual: Instr[] | undefined =
     strFlattenIdx !== undefined && strEqualsIdx !== undefined && anyStrTypeIdx >= 0
       ? [
-          { op: "local.get", index: 2 },
-          { op: "ref.test", typeIdx: anyStrTypeIdx },
-          { op: "local.get", index: 3 },
-          { op: "ref.test", typeIdx: anyStrTypeIdx },
-          { op: "i32.and" },
-          {
-            op: "if",
-            blockType: { kind: "val", type: { kind: "i32" } },
-            then: [
-              { op: "local.get", index: 2 },
-              { op: "ref.cast", typeIdx: anyStrTypeIdx },
-              { op: "call", funcIdx: strFlattenIdx },
-              { op: "local.get", index: 3 },
-              { op: "ref.cast", typeIdx: anyStrTypeIdx },
-              { op: "call", funcIdx: strFlattenIdx },
-              { op: "call", funcIdx: strEqualsIdx },
-            ],
-            else: refIdentityArm,
-          },
+          get(2),
+          { op: "ref.cast", typeIdx: anyStrTypeIdx },
+          { op: "call", funcIdx: strFlattenIdx },
+          get(3),
+          { op: "ref.cast", typeIdx: anyStrTypeIdx },
+          { op: "call", funcIdx: strFlattenIdx },
+          { op: "call", funcIdx: strEqualsIdx },
         ]
-      : refIdentityArm;
-  const identityArm: Instr[] = [
+      : undefined;
+  const materialize: Instr[] = [
     { op: "local.get", index: 0 },
     { op: "any.convert_extern" },
     { op: "local.set", index: 2 },
     { op: "local.get", index: 1 },
     { op: "any.convert_extern" },
     { op: "local.set", index: 3 },
-    ...stringOrIdentityArm,
   ];
-  const bigintArm = ({ typeofBigIdx, bigint }: BigIntEqualityArm, elseArm: Instr[]): Instr[] => [
-    ...bothTag(typeofBigIdx),
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then:
-        bigint.kind === "carrier"
-          ? [
-              { op: "local.get", index: 0 },
-              { op: "any.convert_extern" },
-              { op: "local.get", index: 1 },
-              { op: "any.convert_extern" },
-              { op: "call", funcIdx: bigint.equalIdx },
-            ]
-          : [
-              { op: "local.get", index: 0 },
-              { op: "call", funcIdx: bigint.toBigIdx },
-              { op: "local.get", index: 1 },
-              { op: "call", funcIdx: bigint.toBigIdx },
-              { op: "i64.eq" },
-            ],
-      else: elseArm,
-    },
-  ];
-  const boolArm = (elseArm: Instr[]): Instr[] => [
-    ...bothTag(typeofBoolIdx),
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: 0 },
-        { op: "call", funcIdx: unboxBoolIdx },
-        { op: "local.get", index: 1 },
-        { op: "call", funcIdx: unboxBoolIdx },
-        { op: "i32.eq" },
-      ],
-      else: elseArm,
-    },
+  const bigintEqual = ({ bigint }: BigIntEqualityArm): Instr[] =>
+    bigint.kind === "carrier"
+      ? [
+          get(0),
+          { op: "any.convert_extern" },
+          get(1),
+          { op: "any.convert_extern" },
+          { op: "call", funcIdx: bigint.equalIdx },
+        ]
+      : [...callValue(0, bigint.toBigIdx), ...callValue(1, bigint.toBigIdx), { op: "i64.eq" }];
+  const boolEqual: Instr[] = [...callValue(0, unboxBoolIdx), ...callValue(1, unboxBoolIdx), { op: "i32.eq" }];
+  const numberEqual: Instr[] = [...callValue(0, unboxNumIdx), ...callValue(1, unboxNumIdx), { op: "f64.eq" }];
+  const isNull = (index: number): Instr[] => [get(index), { op: "ref.is_null" }];
+
+  if (resources.numberEquality === "number-equal") {
+    const answerWhen = (test: Instr[], answer: Instr[]): Instr[] => [
+      ...test,
+      { op: "if", blockType: { kind: "empty" }, then: [...answer, { op: "return" }] },
+    ];
+    // Native carrier families are disjoint, so a mismatched second operand is unequal.
+    const family = (left: Instr[], right: Instr[], answer: Instr[]): Instr[] =>
+      answerWhen(left, [...right, choose(answer, [constant(0)])]);
+    const taggedFamily = (test: FuncHandle, answer: Instr[]): Instr[] =>
+      family(callValue(0, test), callValue(1, test), answer);
+    return [
+      ...answerWhen(isNull(0), isNull(1)),
+      ...materialize,
+      // Native string identity skips only the private flatten memoization.
+      ...(stringEqual
+        ? family(testRef(2, anyStrTypeIdx), testRef(3, anyStrTypeIdx), [
+            ...refEqual(),
+            choose([constant(1)], stringEqual),
+          ])
+        : []),
+      ...taggedFamily(typeofNumIdx, numberEqual),
+      ...taggedFamily(typeofBoolIdx, boolEqual),
+      ...(resources.bigint === undefined ? [] : taggedFamily(resources.typeofBigIdx, bigintEqual(resources))),
+      ...refIdentityArm,
+    ];
+  }
+
+  const identityArm: Instr[] = [
+    ...materialize,
+    ...(stringEqual
+      ? [
+          ...testRef(2, anyStrTypeIdx),
+          ...testRef(3, anyStrTypeIdx),
+          { op: "i32.and" } as const,
+          choose(stringEqual, refIdentityArm),
+        ]
+      : refIdentityArm),
   ];
   // SameValue numbers: compare f64 bit patterns (NaN==NaN, +0!=-0).
   const sameValueNumbers: Instr[] = [
@@ -161,34 +162,16 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): I
     { op: "i32.and" },
     { op: "i32.or" },
   ];
-  const numberEqual: Instr[] = [
-    { op: "local.get", index: 0 },
-    { op: "call", funcIdx: unboxNumIdx },
-    { op: "local.get", index: 1 },
-    { op: "call", funcIdx: unboxNumIdx },
-    { op: "f64.eq" },
+  const pair = (test: FuncHandle, equal: Instr[], alternate: Instr[]): Instr[] => [
+    ...bothTag(test),
+    choose(equal, alternate),
   ];
-  const numberArm = (elseArm: Instr[]): Instr[] => [
-    ...bothTag(typeofNumIdx),
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: resources.numberEquality === "number-equal" ? numberEqual : sameValueNumbers,
-      else: elseArm,
-    },
-  ];
-  const nullArm = (rest: Instr[]): Instr[] => [
-    { op: "local.get", index: 0 },
-    { op: "ref.is_null" },
-    { op: "local.get", index: 1 },
-    { op: "ref.is_null" },
+  const bigintOrIdentity =
+    resources.bigint === undefined ? identityArm : pair(resources.typeofBigIdx, bigintEqual(resources), identityArm);
+  return [
+    ...isNull(0),
+    ...isNull(1),
     { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "i32.const", value: 1 }],
-      else: rest,
-    },
+    choose([constant(1)], pair(typeofNumIdx, sameValueNumbers, pair(typeofBoolIdx, boolEqual, bigintOrIdentity))),
   ];
-  return nullArm(numberArm(boolArm(resources.bigint === undefined ? identityArm : bigintArm(resources, identityArm))));
 }

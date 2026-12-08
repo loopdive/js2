@@ -5,6 +5,72 @@ import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from ".
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
 
 it(
+  "materializes the inherited valueOf identity for presence, property reads and calls",
+  () =>
+    agrees(`
+var obj = {};
+var present = "valueOf" in obj;
+var method = obj.valueOf;
+var actual = obj.valueOf() === obj;
+var other = {};
+obj.valueOf = function () { return 7; };
+var out = "" + present + ":" + (method === other.valueOf) + ":" + actual + ":" + obj.valueOf();
+`),
+  300_000,
+);
+
+it(
+  "answers a definitive valueOf miss on a null-prototype object",
+  () =>
+    agrees(`
+var obj = Object.create(null, {});
+var before = "valueOf" in obj;
+obj.valueOf = 7;
+var out = "" + before + ":" + ("valueOf" in obj) + ":" + obj.valueOf;
+`),
+  300_000,
+);
+
+it(
+  "preserves ToObject and the nullish TypeError on the inherited valueOf callable",
+  () =>
+    agrees(`
+var obj = {};
+var method = obj.valueOf;
+var present = "valueOf" in obj;
+var boxed = method.call(true);
+var out = "" + present + ":" + (method.call(obj) === obj) + ":" + typeof boxed + ":" + (boxed.valueOf() === true);
+try { method.call(null); } catch (e) { out += ":" + (e instanceof TypeError); }
+`),
+  300_000,
+);
+
+it(
+  "uses the yielded presence key and preserves evaluation of both operands",
+  () =>
+    agrees(`
+var trace = "";
+var obj = {};
+var present = (trace += "l", "valueOf") in (trace += "r", obj);
+var number = +obj;
+var out = "" + present + ":" + trace + ":" + (number !== number) + ":" + (obj.valueOf() === obj);
+`),
+  300_000,
+);
+
+it(
+  "keeps an internal presence probe from materializing valueOf for unrelated coercion",
+  () =>
+    agrees(`
+var obj = {};
+function read(x) { return x.valueOf; }
+var number = +obj;
+var out = "" + (number !== number);
+`),
+  300_000,
+);
+
+it(
   "walks inherited descriptors without reading a getter and distinguishes own undefined from absent",
   () =>
     agrees(`

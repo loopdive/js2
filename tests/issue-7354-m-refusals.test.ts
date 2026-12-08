@@ -86,6 +86,12 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   );
 
   it(
+    "reads Number.prototype.toFixed from a primitive number argument",
+    () => agreesWithNode("function f(v){ return typeof v.toFixed; } var out = f(1);"),
+    180_000,
+  );
+
+  it(
     "reads the realm's charAt function from a primitive string argument",
     () =>
       agreesWithNode(
@@ -142,7 +148,6 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   // (the TypeError), so the kind that cannot answer is the abort. (#7354 F1, D4) A write of Object.prototype's
   // writable data key `toString` creates an own property (tests/issue-7354-f1-function-kind.test.ts).
   it.each([
-    ["B24: Number.prototype.toFixed", "function f(v){ return v.toFixed; } f(1);"],
     ["B24: Object.prototype.valueOf", "function f(v){ return v.valueOf; } f(true);"],
     // C6: the `__proto__` accessor's setter answers for a primitive receiver even in strict code.
     ["C6: a sloppy __proto__ write", "function f(v){ v.__proto__ = 2; } f(1);"],
@@ -164,11 +169,6 @@ describe("#7354 M1 — refusals that stay", () => {
   it.each([
     // C5 (a computed key) left this table: #7579 lowers the key as the dynamic value and legalizes it
     // (tests/issue-7579-array-literals.test.ts).
-    [
-      "E38: Object.prototype.toString of an object in a program that names Symbol",
-      "function f(v){ return Object.prototype.toString.call(v); } var s = typeof Symbol; f({});",
-      gapText("Object.prototype.toString of an object in a program that names 'Symbol'"),
-    ],
     // (#7354 F2) A method call is a Get and a call through its value; without a function value it is always the
     // TypeError (tests/issue-7354-f2-calls-through-values).
     [
@@ -196,5 +196,14 @@ describe("#7354 M1 — refusals that stay", () => {
 it(
   "answers G45: in through ordinary property lookup",
   () => agreesWithNode("function f(v){ return 'a' in v; } var out = String(f({a:1})) + String(f({}));"),
+  180_000,
+);
+
+it(
+  "answers E38: Object.prototype.toString of an object in a program that names Symbol",
+  () =>
+    agreesWithNode(
+      "function f(v){ return Object.prototype.toString.call(v); } var s = typeof Symbol; var out = f({});",
+    ),
   180_000,
 );

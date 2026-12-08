@@ -4,11 +4,34 @@ import { IR_CLASS_SHAPE_CELL } from "../core/types.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { firstMutablePart, hasDataPrototype, isFrozenDataNode } from "../../shared/contracts/settled-verdict.js";
 
-class FrozenMap<K, V> implements ReadonlyMap<K, V> {
+// Bound in `FrozenCollection`'s static block: module-local functions, not class properties reachable via `.constructor`.
+let settleMembers: <T extends FrozenCollection>(collection: T) => T;
+let membersFrozen: (collection: FrozenCollection) => boolean;
+
+/**
+ * The one fact a frozen collection's shape cannot show: whether its members are deeply frozen prepared data. Only the
+ * two producers that establish it set it: `copyChildren`, whose members are copies or roots already deeply frozen, and
+ * `freezePreparedIrRuntimeValue` after its walk froze them. A `preparedIrReadonlyMap` of live members keeps it false.
+ */
+class FrozenCollection {
+  #membersFrozen = false;
+
+  static {
+    settleMembers = (collection) => {
+      collection.#membersFrozen = true;
+      return collection;
+    };
+    membersFrozen = (collection) => collection.#membersFrozen;
+  }
+}
+
+class FrozenMap<K, V> extends FrozenCollection implements ReadonlyMap<K, V> {
   readonly #map: Map<K, V>;
 
   constructor(entries: Iterable<readonly [K, V]>) {
+    super();
     this.#map = new Map(entries);
     Object.freeze(this);
   }
@@ -47,10 +70,11 @@ class FrozenMap<K, V> implements ReadonlyMap<K, V> {
   }
 }
 
-class FrozenSet<T> implements ReadonlySet<T> {
+class FrozenSet<T> extends FrozenCollection implements ReadonlySet<T> {
   readonly #set: Set<T>;
 
   constructor(values: Iterable<T>) {
+    super();
     this.#set = new Set(values);
     Object.freeze(this);
   }
@@ -86,6 +110,10 @@ class FrozenSet<T> implements ReadonlySet<T> {
   }
 }
 
+Object.freeze(FrozenCollection.prototype);
+
+Object.freeze(FrozenCollection);
+
 Object.freeze(FrozenMap.prototype);
 
 Object.freeze(FrozenMap);
@@ -94,21 +122,30 @@ Object.freeze(FrozenSet.prototype);
 
 Object.freeze(FrozenSet);
 
+type FrozenCollectionKind = "map" | "set";
+
 export function preparedIrReadonlyMap<K, V>(entries: Iterable<readonly [K, V]>): ReadonlyMap<K, V> {
   return new FrozenMap(entries);
 }
 
 /**
- * The keys and values of a genuine frozen collection (private brand and exact prototype), or undefined for anything
- * else. Its private storage never changes after construction; a borrowed prototype proves nothing.
+ * Which genuine frozen collection `value` is (private brand and exact prototype), or undefined for anything else. Its
+ * entries never change after construction (only the settled-members bit may, once, from false to true); a borrowed
+ * prototype proves nothing. Brand + exact prototype suffice: the constructor freezes `this` before anyone holds it, so
+ * no own key can exist. A subclass carries the brand but not the prototype: it is not a collection here.
  */
-export function preparedIrFrozenCollectionMembers(value: object): readonly unknown[] | undefined {
+function genuineFrozenCollection(value: object): FrozenCollectionKind | undefined {
   const prototype = Object.getPrototypeOf(value);
-  const map = FrozenMap.branded(value) && prototype === FrozenMap.prototype;
-  const set = FrozenSet.branded(value) && prototype === FrozenSet.prototype;
-  // Brand + exact prototype suffice: the constructor freezes `this` before anyone holds it, so no own key can exist.
-  if (!map && !set) return undefined;
-  return map ? [...(value as ReadonlyMap<unknown, unknown>)].flat() : [...(value as ReadonlySet<unknown>)];
+  if (FrozenMap.branded(value) && prototype === FrozenMap.prototype) return "map";
+  if (FrozenSet.branded(value) && prototype === FrozenSet.prototype) return "set";
+  return undefined;
+}
+
+/** The keys and values of a genuine frozen collection, or undefined for anything else. */
+export function preparedIrFrozenCollectionMembers(value: object): readonly unknown[] | undefined {
+  const kind = genuineFrozenCollection(value);
+  if (kind === undefined) return undefined;
+  return kind === "map" ? [...(value as ReadonlyMap<unknown, unknown>)].flat() : [...(value as ReadonlySet<unknown>)];
 }
 
 /** Exact data comparison for replay/projection evidence, including recursive layouts and collection entries. */
@@ -121,7 +158,7 @@ export function preparedIrDataMismatch(left: unknown, right: unknown): string | 
       return Object.is(expected, actual) ? undefined : "";
     }
     // Deeply frozen prepared data holds only data, so it equals itself without a walk.
-    if (expected === actual && deeplyFrozen.has(expected)) return undefined;
+    if (expected === actual && isDeeplyFrozenPreparedIrValue(expected)) return undefined;
     const first = firstPair.get(expected);
     if (first === actual) return undefined;
     if (first === undefined) firstPair.set(expected, actual);
@@ -147,15 +184,7 @@ export function preparedIrDataMismatch(left: unknown, right: unknown): string | 
       return mismatch === undefined ? undefined : ".values" + mismatch;
     }
     if (Array.isArray(expected) !== Array.isArray(actual)) return " (array kind)";
-    for (const value of [expected, actual]) {
-      const prototype = Object.getPrototypeOf(value);
-      if (
-        hasNativeCollectionState(value) ||
-        (!Array.isArray(value) && prototype !== null && prototype !== Object.prototype)
-      ) {
-        return " (non-data object)";
-      }
-    }
+    if (isNonDataObject(expected) || isNonDataObject(actual)) return " (non-data object)";
     const expectedKeys = Reflect.ownKeys(expected);
     const actualKeys = Reflect.ownKeys(actual);
     if (expectedKeys.length !== actualKeys.length) return " (field population)";
@@ -193,21 +222,39 @@ function isRecursiveIrClassShape(value: object): boolean {
   );
 }
 
-/**
- * Every value `immutableCopy` returned and every object `freezePreparedIrRuntimeValue` froze. Each is deeply frozen
- * prepared data and freezing cannot be undone, so membership is permanent: copying such a value again would rebuild an
- * equal tree (it is returned as is), and a walk asking whether it can still change has its answer.
- */
-const deeplyFrozen = new WeakSet<object>();
 const setRecordPrototype = Object.setPrototypeOf;
 
+/**
+ * Whether `value` is deeply frozen prepared data, read from the value itself (#7704: no table): a frozen array or plain
+ * record, or a genuine frozen collection whose members were settled. Every producer of prepared data must freeze
+ * bottom-up, children before their parent; on that constraint the root stands for its tree and is passed on by
+ * reference, never copied or walked again. So with the self-checks off a nested function, accessor or cycle under such
+ * a root is not refused and `preparedIrDataMismatch(x, x)` does not walk: the trust #7380 grants the compiler's own
+ * data. With the self-checks on, every trusted root is walked first and a part that can still change under it throws
+ * (`checkFrozenBottomUp`), so each test run enforces the constraint on every producer it reaches.
+ */
 export function isDeeplyFrozenPreparedIrValue(value: object): boolean {
-  return deeplyFrozen.has(value);
+  return trustedDeeplyFrozen(value, genuineFrozenCollection(value));
+}
+
+/** `isDeeplyFrozenPreparedIrValue` for a caller that already knows `value`'s `genuineFrozenCollection` kind. */
+function trustedDeeplyFrozen(value: object, kind: FrozenCollectionKind | undefined): boolean {
+  const trusted = kind ? membersFrozen(value as FrozenCollection) : isFrozenDataNode(value);
+  if (trusted && preparedValidationEnabled()) checkFrozenBottomUp(value);
+  return trusted;
+}
+
+/** Throws when `root`, trusted by its shape, holds a part that can still change: its producer did not freeze bottom-up. */
+function checkFrozenBottomUp(root: object): void {
+  const path = firstMutablePart(root, preparedIrFrozenCollectionMembers, () => false);
+  if (path !== undefined) {
+    invalidPreparedData(`a root frozen as prepared data holds a part that can still change at (root)${path}`);
+  }
 }
 
 function immutableCopy(value: unknown, ancestors: Set<object>, activeCopies: Map<object, unknown>): unknown {
   if (typeof value === "function") invalidPreparedData("prepared data cannot contain executable functions");
-  if (value === null || typeof value !== "object" || deeplyFrozen.has(value)) return value;
+  if (value === null || typeof value !== "object" || isDeeplyFrozenPreparedIrValue(value)) return value;
   if (ancestors.has(value)) {
     const recursiveShapeCopy = activeCopies.get(value);
     if (recursiveShapeCopy !== undefined && isRecursiveIrClassShape(value)) return recursiveShapeCopy;
@@ -216,19 +263,23 @@ function immutableCopy(value: unknown, ancestors: Set<object>, activeCopies: Map
   ancestors.add(value);
   const copy = copyChildren(value, ancestors, activeCopies);
   ancestors.delete(value);
-  deeplyFrozen.add(copy);
   return copy;
 }
 
 function copyChildren(value: object, ancestors: Set<object>, activeCopies: Map<object, unknown>): object {
   const copyItem = (item: unknown) => immutableCopy(item, ancestors, activeCopies);
   if (FrozenMap.branded(value) || value instanceof Map)
-    return preparedIrReadonlyMap([...value].map(([key, item]) => [copyItem(key), copyItem(item)] as const));
-  if (FrozenSet.branded(value) || value instanceof Set) return new FrozenSet([...value].map(copyItem));
-  if (Array.isArray(value)) return Object.freeze(value.map(copyItem));
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) {
+    return settleMembers(new FrozenMap([...value].map(([key, item]) => [copyItem(key), copyItem(item)] as const)));
+  if (FrozenSet.branded(value) || value instanceof Set) return settleMembers(new FrozenSet([...value].map(copyItem)));
+  if (!hasDataPrototype(value)) {
+    const prototype = Object.getPrototypeOf(value);
     invalidPreparedData(`prepared data contains unsupported mutable ${prototype?.constructor?.name ?? "object"}`);
+  }
+  if (Array.isArray(value)) {
+    // Not `map` or `forEach`: an own property of `value` can redirect either (`map` also through `constructor`).
+    const copy = new Array<unknown>(value.length);
+    for (let index = 0; index < value.length; index++) if (index in value) copy[index] = copyItem(value[index]);
+    return Object.freeze(copy);
   }
   // Establish the null prototype before copying any fields while allowing compact layouts for small records.
   const copy = setRecordPrototype({}, null) as Record<PropertyKey, unknown>;
@@ -246,9 +297,6 @@ function copyChildren(value: object, ancestors: Set<object>, activeCopies: Map<o
     });
   }
   activeCopies.delete(value);
-  // A fresh null-prototype record has no collection slot, now or ever: record the fact instead of probing for it.
-  const { apply, set, cache } = nativeCollectionBrand;
-  apply(set, cache, [copy, false]);
   return Object.freeze(copy);
 }
 
@@ -267,8 +315,17 @@ const nativeCollectionBrand = Object.freeze({
   probes: Object.freeze([Map.prototype.has, Set.prototype.has, WeakMap.prototype.has, WeakSet.prototype.has]),
 });
 
+/**
+ * Whether `value` is refused as prepared data by the comparison and the in-place freezer: an object with a native
+ * collection slot, or a non-array whose prototype is neither `Object.prototype` nor null. An array is data whatever its
+ * prototype (it is compared and frozen element by element), but only `isFrozenDataNode` arrays are ever vouched for.
+ */
+function isNonDataObject(value: object): boolean {
+  return hasNativeCollectionState(value) || (!Array.isArray(value) && !hasDataPrototype(value));
+}
+
 function hasNativeCollectionState(value: object): boolean {
-  // Both callers also refuse a non-array whose prototype is neither Object's nor null, which covers every genuine
+  // `isNonDataObject` also refuses a non-array whose prototype is neither Object's nor null, which covers every genuine
   // collection (an array has no collection slot). The thrown probes add only a collection whose prototype was
   // replaced or erased: a forged input, so they run only with the self-checks on (#7380).
   if (!preparedValidationEnabled()) return false;
@@ -297,9 +354,8 @@ function hasNativeCollectionState(value: object): boolean {
 export function freezePreparedIrRuntimeValue<T>(value: T): T {
   const visited = new Set<object>();
   const active = new Set<object>();
-  // Whether every frozen object also has the shape the settled verdicts accept (a genuine frozen collection, or the
-  // array/record prototype); a foreign array prototype is frozen but must not be reported as deeply frozen data.
-  let settledShapes = true;
+  const collections: FrozenCollection[] = [];
+  let dataNodesOnly = true;
   const freeze = (item: unknown): void => {
     if (typeof item === "function") invalidPreparedData("runtime data cannot contain executable functions");
     if (item === null || typeof item !== "object") return;
@@ -308,25 +364,25 @@ export function freezePreparedIrRuntimeValue<T>(value: T): T {
         invalidPreparedData("runtime data must be acyclic outside exact IR class shapes");
       return;
     }
-    if (visited.has(item) || deeplyFrozen.has(item)) return;
+    if (visited.has(item)) return;
+    // A settled collection's members are already frozen; a frozen record or array is not a stop, since some producers
+    // freeze only the top of what they hand over and rely on this walk for the rest. A branded collection that is not
+    // genuine (a subclass) is never walked through its own iterator: it takes the record path, which refuses it.
+    const kind = genuineFrozenCollection(item);
+    if (kind !== undefined && trustedDeeplyFrozen(item, kind)) return;
     active.add(item);
-    if (FrozenMap.branded(item)) {
-      settledShapes &&= preparedIrFrozenCollectionMembers(item) !== undefined;
-      for (const [key, entry] of item) {
+    if (kind === "map") {
+      for (const [key, entry] of item as ReadonlyMap<unknown, unknown>) {
         freeze(key);
         freeze(entry);
       }
-    } else if (FrozenSet.branded(item)) {
-      settledShapes &&= preparedIrFrozenCollectionMembers(item) !== undefined;
-      for (const entry of item) freeze(entry);
+      collections.push(item as FrozenCollection);
+    } else if (kind === "set") {
+      for (const entry of item as ReadonlySet<unknown>) freeze(entry);
+      collections.push(item as FrozenCollection);
     } else {
-      const prototype = Object.getPrototypeOf(item);
-      if (
-        hasNativeCollectionState(item) ||
-        (!Array.isArray(item) && prototype !== Object.prototype && prototype !== null)
-      )
-        invalidPreparedData("runtime data contains mutable or executable context state");
-      settledShapes &&= !Array.isArray(item) || prototype === Array.prototype || prototype === null;
+      if (isNonDataObject(item)) invalidPreparedData("runtime data contains mutable or executable context state");
+      dataNodesOnly &&= hasDataPrototype(item);
       for (const key of Reflect.ownKeys(item)) {
         const descriptor = Object.getOwnPropertyDescriptor(item, key);
         if (!descriptor || !("value" in descriptor))
@@ -339,8 +395,10 @@ export function freezePreparedIrRuntimeValue<T>(value: T): T {
     visited.add(item);
   };
   freeze(value);
-  // Only after the whole walk: a refusal part-way leaves an ancestor of a visited object unfrozen.
-  if (settledShapes) for (const item of visited) deeplyFrozen.add(item);
+  // Only after the whole walk (a refusal part-way, or a cycle back to an ancestor, leaves members still unfrozen), and
+  // only when every node walked is one `isFrozenDataNode` accepts: an array with a foreign prototype is frozen as data
+  // but must not be vouched for by a settled collection above it.
+  if (dataNodesOnly) for (const collection of collections) settleMembers(collection);
   return value;
 }
 
