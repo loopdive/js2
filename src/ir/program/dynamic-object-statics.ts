@@ -266,26 +266,26 @@ function objectStatic(
       );
     case "freeze":
     case "seal":
-      return byKind(
-        first,
-        (r) => b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r),
-        (_kind, r) => [carried(first, r)],
-        result,
-      );
     case "preventExtensions": {
+      // ES2015+: a primitive argument is returned as is, never a TypeError.
       const unchanged: Arm = (r) => [carried(first, r)];
-      return byKind(
-        first,
-        (r) => {
-          const success = b.fresh();
-          return [
-            realmCall("js.object.prevent-extensions", [first], success),
-            b.branch(success, unchanged, (s) => typeErrorAnswer(b, instr, "Cannot prevent extensions", s), r, CARRIER),
-          ];
-        },
-        (_kind, r) => unchanged(r),
-        result,
-      );
+      const onServed: Arm =
+        name === "preventExtensions"
+          ? (r) => {
+              const success = b.fresh();
+              return [
+                realmCall("js.object.prevent-extensions", [first], success),
+                b.branch(
+                  success,
+                  unchanged,
+                  (s) => typeErrorAnswer(b, instr, "Cannot prevent extensions", s),
+                  r,
+                  CARRIER,
+                ),
+              ];
+            }
+          : (r) => b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
+      return byKind(first, onServed, (_kind, r) => unchanged(r), result);
     }
     case "isExtensible":
     case "isFrozen":
