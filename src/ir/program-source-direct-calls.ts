@@ -3,12 +3,10 @@
  * The Prepared source producer's direct-call plans: the program call graph's, and those it does not hold. The call
  * graph walks each function declaration's own body, so it plans neither a call in top-level code (the module-init) nor
  * (#7354 F1b, R7) a call inside a closure a unit creates. from-ast lowers a closure's body in its enclosing terminal
- * unit's context (the lifted body keeps that unit as its plan owner), so every such call is planned under that unit: a
- * call of a top-level function declaration by name is its direct call wherever it appears.
+ * unit's context, so a call of a named declaration needs the same plan inside and outside the unit body.
  *
- * (#7354 C2, C2-D2) A function that binds its own `this` reads the receiver the dispatcher installed, so it may be
- * entered only through the dispatcher (a call through its value, `new`): a direct call installs no receiver and
- * refuses by name.
+ * A receiver-reading declaration with a prepared function home uses its value.
+ * The dispatcher supplies undefined for a bare name call and restores its own call state.
  */
 import { ts } from "../ts-api.js";
 import { preparedIrProgramCallableResults } from "./program-callable-contract.js";
@@ -25,6 +23,8 @@ import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "
 import type { IrModuleInitPlan } from "./program/startup.js";
 import type { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { ProgramDynamicContracts } from "./source-dynamic-contracts.js";
+import { newTargetContract } from "./this-binding.js";
+import { onPreparedDynamicLane } from "./function-object-lowering.js";
 
 export function sourceCallSignature(
   declaration: ts.FunctionDeclaration,
@@ -38,6 +38,7 @@ export function sourceCallSignature(
     resultTypes: bodyResult ? [bodyResult] : [],
   });
   const returnType = results[0] ?? null;
+  const newTarget = newTargetContract(declaration, onPreparedDynamicLane(resolver));
   if (
     returnType === null &&
     resolver.createsFunctionObjects?.() &&
@@ -46,8 +47,8 @@ export function sourceCallSignature(
     declaration.body &&
     !someReturnedValue(declaration.body, () => true)
   )
-    return { params, returnType, returnsImplicitUndefined: true };
-  return { params, returnType };
+    return { params, returnType, returnsImplicitUndefined: true, ...newTarget };
+  return { params, returnType, ...newTarget };
 }
 
 function unsupported(detail: string): never {
@@ -66,22 +67,24 @@ export function prepareSourceDirectCalls(
   startup: readonly IrModuleInitPlan[],
   signatures: ReadonlyMap<IrUnitId, IrDirectCallSignature>,
   uses: ReturnType<typeof buildIrProgramCallableBindingGraph>["uses"],
-  codeStrictness: ProgramDynamicContracts["codeStrictness"],
+  contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues">,
   diagnostic: IrPlanningDiagnosticOwner,
 ): ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan> {
   const directCalls = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
-  // (#7354 H2, #7372 2a-3) A call of a rewritten declaration reads its binding: no direct call.
-  const rewritten = (unitId: IrUnitId): boolean => {
+  const { codeStrictness } = contracts;
+  const declarationValues = new Set(contracts.declarationValues);
+  const requiresBindingCall = (unitId: IrUnitId): boolean => {
     const declaration = identity.declarationByUnitId.get(unitId);
     return (
       declaration !== undefined &&
       ts.isFunctionDeclaration(declaration) &&
       declaration.name !== undefined &&
-      preparedBindingRewritten(checker, declaration.name)
+      (preparedBindingRewritten(checker, declaration.name) ||
+        (declarationValues.has(declaration) && codeStrictness(declaration).ambientThisStrict !== undefined))
     );
   };
   for (const use of uses) {
-    if (rewritten(use.targetUnitId)) continue;
+    if (requiresBindingCall(use.targetUnitId)) continue;
     diagnostic.active = use.ownerUnitId;
     const signature = signatures.get(use.targetUnitId);
     const target = identity.terminalByUnitId.get(use.targetUnitId);
@@ -98,7 +101,7 @@ export function prepareSourceDirectCalls(
     const target =
       callableResolver.resolveImportedFunctionTarget(call.expression) ??
       callableResolver.resolveTopLevelFunctionValueTarget(call.expression);
-    if (!target || rewritten(target.targetUnitId)) return;
+    if (!target || requiresBindingCall(target.targetUnitId)) return;
     const signature = signatures.get(target.targetUnitId);
     if (!signature) unsupported(`startup call ${target.targetUnitId} has no complete declared contract`);
     directCalls.set(call, {

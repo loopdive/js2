@@ -75,6 +75,8 @@ export interface RealmFamilyOperands {
     /** (#7739) With `identityOnly`: the function that aborts, its name naming this object. */
     readonly unmodelledAbort?: FuncHandle;
     readonly scriptProperties?: readonly string[];
+    /** (#7372 slice 3) With the global object: keys no realm property answers, until a write creates one. */
+    readonly createdProperties?: readonly string[];
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
   readonly rootProperties: readonly RealmFamilyProperty[];

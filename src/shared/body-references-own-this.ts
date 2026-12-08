@@ -28,25 +28,40 @@ export function isDirectEvalCall(node: ts.Node): boolean {
 }
 
 /**
- * The first truthy `visit` result over the uses of `node`'s own `this`: each `this` keyword of its scope, and each
- * direct `eval` call, whose text may read `this` in source the outer AST does not hold (a runtime-built string
- * included). A nested function or class binds its own `this` except in the parts its enclosing code evaluates
+ * The first truthy `visit` result over the uses (`isUse`) in the scope `roots` belong to. A nested function (not an
+ * arrow) or class binds its own `this` and `new.target` (§9.1.1.3) except in the parts its enclosing code evaluates
  * ({@link enclosingScopeParts}). Iterative DFS, so deep ASTs stay within the CI cgroup's stack (as
  * `bodyUsesArguments`).
  */
-function forEachOwnThis<T>(node: ts.Node, visit: (use: ts.Expression) => T | undefined): T | undefined {
-  const stack: ts.Node[] = [node];
+export function forEachOwnScopeUse<T>(
+  roots: readonly ts.Node[],
+  isUse: (node: ts.Node) => boolean,
+  visit: (use: ts.Expression) => T | undefined,
+): T | undefined {
+  const stack: ts.Node[] = [...roots];
   while (stack.length > 0) {
     const current = stack.pop()!;
-    if (current.kind === ts.SyntaxKind.ThisKeyword || isDirectEvalCall(current)) {
+    if (isUse(current)) {
       const result = visit(current as ts.Expression);
       if (result) return result;
     }
     if (!isReceiverBindingFunction(current) && !ts.isClassLike(current))
       current.forEachChild((child) => void stack.push(child));
-    else if (current !== node) stack.push(...enclosingScopeParts(current));
+    else stack.push(...enclosingScopeParts(current));
   }
   return undefined;
+}
+
+const isThisUse = (node: ts.Node): boolean => node.kind === ts.SyntaxKind.ThisKeyword || isDirectEvalCall(node);
+
+/**
+ * The first truthy `visit` result over the uses of `node`'s own `this`: each `this` keyword of its scope, and each
+ * direct `eval` call, whose text may read `this` in source the outer AST does not hold (a runtime-built string
+ * included). A `node` that binds its own `this` has none here.
+ */
+function forEachOwnThis<T>(node: ts.Node, visit: (use: ts.Expression) => T | undefined): T | undefined {
+  if (isReceiverBindingFunction(node) || ts.isClassLike(node)) return undefined;
+  return forEachOwnScopeUse([node], isThisUse, visit);
 }
 
 /**

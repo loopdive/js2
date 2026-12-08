@@ -38,7 +38,7 @@ it.each([
   ["function Symbol() {}", NOT_IN_SCOPE],
   ["if (false) Symbol = 1;", 'assignment to undeclared identifier "Symbol"'],
   ["if (false) this.Symbol = 1;", NOT_IN_SCOPE],
-  ["if (false) globalThis.Symbol = 1;", 'identifier "globalThis" is not in scope'],
+  ["if (false) globalThis.Symbol = 1;", NOT_IN_SCOPE],
   ["var f = function () { this.Symbol = 1; }; if (false) f();", NOT_IN_SCOPE],
   ['var k = "x"; if (false) this[k] = 1;', NOT_IN_SCOPE],
   ['var g = this; if (false) g["Sym" + "bol"] = 1;', NOT_IN_SCOPE],
@@ -92,11 +92,13 @@ describe("the own-this census sees the parts a nested function or class leaves t
   });
 });
 
-it("aborts where a sloppy function's plain call would write the global object", async () => {
+// (#7737) A sloppy function's plain call binds the global object as `this`; its member write on the Script global object
+// aborts (`builtins:findOwn`), so it never replaces the global `Symbol`.
+it("aborts where a sloppy function's plain call writes the global object", async () => {
   await abortsAtRunTime(
     `var f = function (k) { this[k] = 1; }; f("Symbol"); ${GUARDED_WRITE}`,
     runnerOptions(),
-    "a sloppy-mode this that is not an object: needs the global object or a wrapper",
+    undefined,
     (source) => runInNewContext(source, {}),
   );
 }, 240_000);

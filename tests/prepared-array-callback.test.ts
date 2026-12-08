@@ -42,3 +42,28 @@ it("dispatches a replacement normally and propagates an abrupt callback from the
     try { a.forEach(function(v) { out += String(v); if (v === 5) throw "stop"; }); }
     catch (e) { out += e; }
   `));
+
+it("filter reads length and checks the callback before creating its result, then defines selected elements densely", () =>
+  agrees(`
+    var log = "";
+    var object = Object.create({1:"p"}); object[0] = "a"; object[3] = "d"; object.length = 5;
+    var context = {};
+    var kept = Array.prototype.filter.call(object, function(v, i, o) {
+      log += v + String(i) + String(this === context) + String(o === object);
+      if (i === 0) { o[4] = "e"; o.length = 9; }
+      return v !== "d";
+    }, context);
+    try { Array.prototype.filter.call({get length() {log += "L"; return 0;}}); } catch (e) {log += String(e instanceof TypeError);}
+    var out = log + kept.join() + String(kept.length) + String(Array.isArray(kept)) + String(kept !== object);
+  `));
+
+it("filter reads an array receiver's constructor and propagates an abrupt callback", () =>
+  agrees(`
+    var a = [1, 2, 3, 4]; var log = "";
+    var b = a.filter(function(v) { return v % 2 === 0; });
+    a.constructor = 5;
+    try { a.filter(function() { return true; }); } catch (e) { log += String(e instanceof TypeError); }
+    a.constructor = undefined;
+    try { a.filter(function(v) { if (v === 3) throw "stop"; return true; }); } catch (e) { log += e; }
+    var out = log + b.join("|") + String(b.length);
+  `));

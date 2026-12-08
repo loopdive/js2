@@ -31,6 +31,7 @@ import type { TypeOracle } from "../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import { primitiveRealmMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
+import { NATIVE_WRAPPER_CONSTRUCTORS } from "../runtime/contracts/native-realm-catalog.js";
 import type { IrType } from "./core/types.js";
 import type { IrFunction } from "./core/nodes.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "./core/callable-bindings.js";
@@ -47,6 +48,7 @@ import { legalizeDynamicAllocations } from "./program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
+import { isNewTargetObserver } from "../shared/new-target-reads.js";
 import { realmObjectOf } from "./program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
 import {
@@ -54,6 +56,7 @@ import {
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
+  mayWriteGlobalKey,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
 import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
@@ -371,10 +374,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
    * `externref`: `null` is its null reference (from-ast's dynamic `null` literal and `=== null` test), and a
    * catch binding reads the exception payload as the dynamic value (provenance models it: a local without an
    * initializer). Invariant: every payload that can reach a catch is in the admitted set (a dynamic value, a boxed
-   * number, `null`) or an Error object, for which every dynamic operation is exact too. A string, Boolean or object
-   * throw, a TDZ ReferenceError and the runtime's null-vector throw (`ref.null extern`, which would read as `null`)
-   * all refuse before a catch today; the slice that makes one reachable updates
-   * tests/issue-7354-x-dynamic-throw.test.ts, which pins each.
+   * number, `null`) or an Error object, including the ReferenceError a module binding's TDZ guard throws.
+   * The throw/catch coverage for admitted payloads and remaining refusals lives in tests/issue-7354-x-dynamic-throw.test.ts.
    */
   readonly resolver: {
     readonly resolveDynamic?: () => ValType;
@@ -531,6 +532,7 @@ export function programDynamicContracts(
     ? declarationsReadAsValues(
         checker,
         startupSources,
+        sourceFiles,
         input.inventoryOptions?.resolvedDependencies,
         (fn) =>
           identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
@@ -555,8 +557,14 @@ export function programDynamicContracts(
     globals.isPristineGlobal(node) &&
     (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal));
   const topLevelThis = planTopLevelThis(sourceGoal);
+  // Every verified global eval text executes against the entry's global object. Only the
+  // startup Script instantiates its properties; eval's own function activations stay separate.
+  const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const onlyEntryAndGlobalEval =
+    !literalCode.isolatedEvalOwners?.size &&
+    sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
   const propertyVars =
-    nativeDynamicLane(policy) && startupSources.length === 1 && sourceFiles.length === 1
+    nativeDynamicLane(policy) && startupSources.length === 1 && onlyEntryAndGlobalEval
       ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
       : undefined;
   const source = programObjects(
@@ -567,6 +575,7 @@ export function programDynamicContracts(
     globals,
     topLevelThis,
     isolatedSymbolBinding,
+    propertyVars?.resolves,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
@@ -588,8 +597,18 @@ export function programDynamicContracts(
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
-  const receivers = receiverBindings(sourceFiles, codeStrictness, literalCode);
-  const objects = { ...source, functions };
+  const receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
+  // A sloppy receiver binding can produce the realm global object or a primitive wrapper (OrdinaryCallBindThis).
+  const objects = receivers.coercesReceiver
+    ? {
+        ...source,
+        functions,
+        present: true,
+        globalObject: true,
+        wrappers: new Set(NATIVE_WRAPPER_CONSTRUCTORS),
+        mayHoldStringObjects: true,
+      }
+    : { ...source, functions };
   const provenance = sourceDynamicProvenance(
     input,
     startupSources,
@@ -625,7 +644,12 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalDynamicCodeCallees(literalCode)),
+          unresolvedNameIsAbsent: absentProgramGlobal(
+            checker,
+            sourceFiles,
+            literalDynamicCodeCallees(literalCode),
+            literalCode.lexicalBlockEvalSources,
+          ),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&
@@ -703,9 +727,10 @@ export function programDynamicContracts(
  * be the object of static member accesses (`ownThisEscapes`), whose writes of `Symbol` (`this.Symbol = …`) the
  * pristine proof counts. The file-wide census (`sourceMayWriteGlobalObject`) cannot answer this: it counts every
  * function's `this` as the global object, which a sloppy plain call makes it elsewhere, and so refuses acorn.
- * Two run-time conditions keep the global object from reaching code as `this` on this path; each must extend this
- * proof when it lifts. A sloppy function's plain call aborts instead of binding it (C2-D3, `dynamicCurrentThis`;
- * #7503). A member access on the Script global object aborts instead of looking the key up (`builtins:findOwn`), so
+ * (#7737) A sloppy function's plain call binds the global object as `this` (`dynamicCurrentThis`). One run-time
+ * condition keeps code from writing `Symbol` through the global object it receives that way; it must extend this
+ * proof when it lifts. A member access on the Script global object aborts instead of looking the key up
+ * (`builtins:findOwn`), so a sloppy function's `this[k] = …` never stores on it, and
  * an accessor it inherits (`Object.defineProperty(Object.prototype, "x", { get })`, then `this.x`) never runs with
  * it as receiver.
  */
@@ -740,11 +765,14 @@ function programIsolatesSymbol(
  * class member, which only the dispatcher calls, binds its own `this` from the dispatcher's receiver
  * (`ambientThisStrict`, defined only where functions are values). (#7363 A4) `ambientThisMayBeGlobal`: some
  * function that is not known strict reads its ambient `this` and lets it escape. That one is judged from the code's
- * own strictness, whether or not functions are values: a sloppy plain call gives the global object too, and only the
- * run-time trap in sloppy `dyn.current_this` stops it today (#7503). (#7844) `observesNewTarget`: some callable takes
- * [[Construct]]'s record as its new.target: a class, whose [[Call]] throws without it (`dynamicConstruct`).
+ * own strictness, whether or not functions are values: a sloppy plain call gives the global object too (#7737).
+ * (#7844) `observesNewTarget`: some callable takes [[Construct]]'s record as its new.target: a class, whose [[Call]]
+ * throws without it, or a function that reads it (`isNewTargetObserver`).
+ * (#7737) `coercesReceiver`: some sloppy function binds its receiver, so `dyn.current_this` can produce the global
+ * object or a primitive wrapper.
  */
 function receiverBindings(
+  checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   codeStrictness: CodeStrictness,
   code: LiteralDynamicCodeSites,
@@ -753,19 +781,24 @@ function receiverBindings(
   readonly closuresReadArgumentsEntry: boolean;
   readonly ambientThisMayBeGlobal: boolean;
   readonly observesNewTarget: boolean;
+  readonly coercesReceiver: boolean;
 } {
-  const checksEvalCompletion = (code.completionSources?.size ?? 0) > 0;
+  const checksEval =
+    (code.completionSources?.size ?? 0) > 0 ||
+    (code.evalCalls.size > 0 && mayWriteGlobalKey(checker, sourceFiles, "eval", literalDynamicCodeCallees(code)));
   let closuresBindReceivers = false;
   let closuresReadArgumentsEntry = false;
   let observesNewTarget = false;
   let ambientThisMayBeGlobal = false;
+  let coercesReceiver = false;
   const visit = (node: ts.Node): void => {
-    observesNewTarget ||= isClassDefinition(node);
-    if (checksEvalCompletion && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
+    observesNewTarget ||= isClassDefinition(node) || isNewTargetObserver(node);
+    if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
       closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node) || materializesStableArguments(node);
+      coercesReceiver ||= ambientThisStrict === false;
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
@@ -777,11 +810,16 @@ function receiverBindings(
     ts.forEachChild(node, visit);
   };
   for (const file of sourceFiles) {
-    ambientThisMayBeGlobal ||=
-      checksEvalCompletion && !ts.isExternalModule(file) && scriptThisEscapes(file, GLOBAL_ALIASES);
+    ambientThisMayBeGlobal ||= checksEval && !ts.isExternalModule(file) && scriptThisEscapes(file, GLOBAL_ALIASES);
     visit(file);
   }
-  return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal, observesNewTarget };
+  return {
+    closuresBindReceivers,
+    closuresReadArgumentsEntry,
+    ambientThisMayBeGlobal,
+    observesNewTarget,
+    coercesReceiver,
+  };
 }
 
 /**

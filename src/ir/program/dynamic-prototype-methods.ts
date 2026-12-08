@@ -138,6 +138,7 @@ const ARRAY_ALGORITHMS = {
   join: arrayJoin,
   forEach: arrayCallback("forEach"),
   every: arrayCallback("every"),
+  filter: arrayCallback("filter"),
 };
 
 /**

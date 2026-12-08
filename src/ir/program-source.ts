@@ -236,6 +236,7 @@ function sourceMapStartupOccurrences(
       "exports",
       "invocation",
       "gaps",
+      ...(Object.hasOwn(plan, "createdProperties") ? ["createdProperties"] : []),
     ]);
     const file = identity.sourceFileBySourceId.get(plan.sourceId);
     const unitId = file && identity.moduleInitUnitIdBySourceFile.get(file);
@@ -1387,7 +1388,7 @@ export function prepareIrProgramSources(
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
-    const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts);
+    const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts, sourceFiles);
     if (refusal) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
       throw refusal;
@@ -1420,6 +1421,7 @@ export function prepareIrProgramSources(
           called: code.calledSources.has(sourceFile),
           scriptVarModel: "with-for-in-heads",
           scriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+          createdProperties: dynamicContracts.scriptVarProperties?.createdIn(sourceFile),
           blockFunctions: dynamicContracts.blockFunctions.filter((block) => inSource(block.declaration)),
         }),
       );
@@ -1507,7 +1509,7 @@ export function prepareIrProgramSources(
       startup,
       signatures,
       callGraph.uses,
-      dynamicContracts.codeStrictness,
+      dynamicContracts,
       diagnostic,
     );
     const units: SourceUnitLowering = {

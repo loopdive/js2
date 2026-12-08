@@ -13,7 +13,6 @@ import type { NativeStringLayout } from "./string-layouts.js";
 interface CursorOperands {
   readonly kernel: BuiltinFunctionPrototypeOperands;
   readonly strings: NativeStringLayout;
-  readonly methodBag: number;
   readonly stringPrototype: number;
   readonly charCodeAt: FuncHandle;
   readonly charCodeAtKey: readonly Instr[];
@@ -36,10 +35,18 @@ const empty = { kind: "empty" } as const;
 const i32 = { kind: "i32" } as const;
 
 /** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
-export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFunctionDefinition {
+export function buildAdvanceAsciiPrefixDefinition(
+  d: CursorOperands,
+  mode: { kind: "methods"; methodBag: number } | { kind: "switch" },
+): BuiltinFunctionDefinition {
   const k = d.kernel;
   const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = d.strings;
   const { objectTypeIdx: obj, entryTypeIdx: entry } = k;
+  // Operands: the receiver and its keys (methods: two verified source methods with their identities), then the
+  // accepted and the exiting ASCII bitmaps, four i32 words each.
+  const accepted = mode.kind === "methods" ? 7 : 3;
+  const exits = accepted + 4;
+  const firstLocal = exits + 4;
   const [
     raw,
     receiver,
@@ -55,7 +62,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
     character,
     consumed,
     input,
-  ] = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+  ] = Array.from({ length: 14 }, (_, index) => firstLocal + index);
   const ref = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
   const locals: LocalDef[] = [
     { name: "value", type: { kind: "anyref" } },
@@ -86,7 +93,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
     { op: "i32.ne" },
     miss(),
   ];
-  const verifySourceMethod = (key: number, source: number): Instr[] => [
+  const verifySourceMethod = (methodBag: number, key: number, source: number): Instr[] => [
     ...find(receiver, key),
     tee(property),
     { op: "ref.is_null" },
@@ -116,12 +123,12 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
     field(k.rootTypeIdx, CLOSURE_BAG_FIELD_IDX),
     { op: "any.convert_extern" },
     tee(raw),
-    test(d.methodBag),
+    test(methodBag),
     { op: "i32.eqz" },
     miss(),
     get(raw),
-    cast(d.methodBag),
-    field(d.methodBag, ASCII_METHOD_IDENTITY_FIELD),
+    cast(methodBag),
+    field(methodBag, ASCII_METHOD_IDENTITY_FIELD),
     get(source),
     call(k.sameValue),
     { op: "i32.eqz" },
@@ -138,6 +145,21 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
       else: [get(lower)],
     },
   ];
+  const matches = (first: number): Instr[] => [
+    get(character),
+    n(64),
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: i32 },
+      then: bitmapPair(first + 2, first + 3),
+      else: bitmapPair(first, first + 1),
+    },
+    get(character),
+    { op: "i32.shr_u" },
+    n(1),
+    { op: "i32.and" },
+  ];
   const scan: Instr[] = [
     get(cursor),
     get(length),
@@ -152,19 +174,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
     n(128),
     { op: "i32.ge_u" },
     miss(1),
-    get(character),
-    n(64),
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: bitmapPair(9, 10),
-      else: bitmapPair(7, 8),
-    },
-    get(character),
-    { op: "i32.shr_u" },
-    n(1),
-    { op: "i32.and" },
+    ...matches(accepted),
     { op: "i32.eqz" },
     miss(1),
     get(cursor),
@@ -172,6 +182,12 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
     { op: "i32.add" },
     set(cursor),
     { op: "br", depth: 0 },
+  ];
+  const publish: Instr[] = [
+    get(position),
+    get(cursor),
+    { op: "ref.i31" },
+    { op: "struct.set", typeIdx: entry, fieldIdx: PROP_ENTRY_FIELD.value },
   ];
   return {
     locals,
@@ -237,8 +253,9 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
           { op: "i32.ge_u" },
           miss(),
           // Preserve the source's lookup protocol. Checking a live data descriptor never invokes an accessor.
-          ...verifySourceMethod(3, 4),
-          ...verifySourceMethod(5, 6),
+          ...(mode.kind === "methods"
+            ? [...verifySourceMethod(mode.methodBag, 3, 4), ...verifySourceMethod(mode.methodBag, 5, 6)]
+            : []),
           { op: "global.get", index: d.stringPrototype },
           { op: "any.convert_extern" },
           cast(obj),
@@ -272,17 +289,20 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
           get(start),
           { op: "i32.sub" },
           tee(consumed),
-          { op: "i32.eqz" },
-          miss(),
-          get(position),
+          { op: "if", blockType: empty, then: publish },
           get(cursor),
-          { op: "ref.i31" },
+          get(length),
+          { op: "i32.ge_u" },
           {
-            op: "struct.set",
-            typeIdx: entry,
-            fieldIdx: PROP_ENTRY_FIELD.value,
+            op: "if",
+            blockType: { kind: "val", type: i32 },
+            then: [n(1)],
+            else: [get(character), n(128), { op: "i32.lt_u" }, ...matches(exits), { op: "i32.and" }],
           },
-          get(consumed),
+          // The low bit marks completion: EOF or a proven exit. Methods also report the consumed count above it.
+          ...(mode.kind === "methods"
+            ? ([get(consumed), n(1), { op: "i32.shl" }, { op: "i32.or" }] satisfies Instr[])
+            : []),
           { op: "return" },
         ],
       },

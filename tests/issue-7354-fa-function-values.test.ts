@@ -18,7 +18,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { abortsAtRunTime, agreesWithNode, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (target: "standalone" | "gc" = "standalone"): Test262CompileOptions =>
   ({
@@ -185,9 +185,9 @@ describe("#7354 Fa — function values on the Prepared path", () => {
       "function g() { var k = function () { return x; }; var x = 1; return k(); }\nvar out = String(g());",
     ));
 
-  // (#7354 C2) Sloppy `this` without a receiver would be the global object, which the realm lacks: the run-time abort.
-  it("ends a sloppy function value's `this` without a receiver at the run-time abort", () =>
-    abortsAtRunTime("var f = function () { return this; }; f();"));
+  // (#7354 C2, #7737) Sloppy `this` without a receiver is the global object.
+  it("binds a sloppy function value's `this` without a receiver to the global object", () =>
+    agreesWithNode("var f = function () { return this; }; var out = typeof f();"));
 
   // The ABI join admits a closure only as a lifted closure body's `__self`: a nested function taking a captured
   // closure as a parameter (annotated TypeScript, so it reaches the join) still needs a boundary producer.

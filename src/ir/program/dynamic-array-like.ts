@@ -28,7 +28,7 @@ export const stringMutation =
     typeErrorAnswer(b, instr, `Array.prototype.${method} cannot change a String's length or characters`, result);
 
 /**
- * The `onString` of a method that reads a String's elements as an array-like (join): a String converts to its String
+ * The `onString` of a method that reads a String's elements as an array-like (join, forEach, every, filter): a String converts to its String
  * object like any primitive, and a String object reads through {@link unlessStringObject}.
  */
 export const STRING_ELEMENTS = Symbol("string elements");
@@ -141,6 +141,18 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
     { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: text, resultType: STRING },
     carried(text, key),
   ];
+}
+
+/** CreateDataProperty(`object`, ToString(`index`), `value`), `descriptor` being the full data descriptor word. */
+export function defineIndex(
+  b: ObjectStaticBuilders,
+  object: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
+  descriptor: IrValueId,
+): IrInstr[] {
+  const key = b.fresh();
+  return [...indexKey(b, index, key), realmCall("js.object.define-data", [object, key, value, descriptor])];
 }
 
 /** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */
