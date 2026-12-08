@@ -22,6 +22,8 @@ export interface IrModuleInitBindingIntent {
   readonly declarationKind: IrModuleBindingDeclarationKind;
   readonly mutable: boolean;
   readonly initialization: "undefined-at-instantiation" | "tdz";
+  /** A realm property with no ABI global. Script properties are seeded at startup. The called eval creates its configurable property at invocation. */
+  readonly objectProperty?: true | "eval";
   readonly globalBindingId: IrBindingId | null;
   readonly tdzBindingId: IrBindingId | null;
   readonly start: number;
@@ -89,6 +91,11 @@ export interface IrModuleInitPlan {
   readonly exports: readonly IrModuleInitExportIntent[];
   readonly invocation: IrModuleInitInvocationPolicy;
   readonly gaps: readonly IrModuleInitPlanGap[];
+  /**
+   * (#7372 slice 3) The own properties of the single startup Script realm's global object that only a sloppy write
+   * of an undeclared name creates: absent at instantiation, no ABI global.
+   */
+  readonly createdProperties?: readonly string[];
 }
 
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */

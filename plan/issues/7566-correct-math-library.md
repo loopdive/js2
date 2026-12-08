@@ -431,6 +431,14 @@ correct values for programs, not rows.
    node 22, macOS or Windows; (c) ship (a) on the ordinary lanes and keep `pow`/`**` refused on the Prepared path.
    The plan of record is (c) until answered. This needs one run on node 24/25 first, which I could not do.
 2. **Large-argument trig storage** (slice 3): scratch helpers (B) or the array-free form (A)?
+   Analysed in #7896 (2026-12-07), with measurements: recommendation **B with scalar f64 globals for `y0`/`y1`**. That
+   is one module scratch: an `(array (mut f64))` global behind f64-ABI get/set leaves for the Payne–Hanek kernel, and
+   the trig tables (`npio2_hw`, `ipio2`, `PIo2`) as array data. It is exact by construction, with the kernel's int32 work emulated exactly in f64 (every integer below 2^24). It costs +0.1 to +0.3 ns per call on the medium path in a
+   WasmGC micro-benchmark, against +1.4 to +2.5 ns for an array slot and +65 to +75 ns for per-call arrays. Multi-value
+   (C) is rejected as a new capability across the dialect, leaf planner and linear backend for one function. node 25.9.0
+   and 22.23.5 agree bit for bit on `sin`/`cos`/`tan` on 1.5M arguments including large ones, so fdlibm is the reference
+   for both. The gc cost is the bodies' (about +6 to +7 KB, estimated); #7897 bounds which programs pay it.
+   **Decided 2026-12-07 (lead): B′.**
 3. **Notices in compiled output.** The ported code is embedded in every user program that calls these members. Is
    a root `THIRD_PARTY_NOTICES.md` in the package enough, or must the compiler's output carry the Sun and V8
    notices (for example in a custom section)? The project's own licence has the LLVM exception for exactly this

@@ -17,11 +17,12 @@ import type { AbortBodies } from "./abort-bodies.js";
 import type { TypedIrProgramInput } from "./program/input-contracts.js";
 import { legalizeDynamicGlobals } from "./program/dynamic-value-legalization.js";
 import { AllocSiteRegistry } from "./analysis/alloc-registry.js";
-import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId, irSourceGlobalRef } from "./abi-bindings.js";
+import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "./abi-bindings.js";
 import { irUnitCallableBindingId } from "./callable-bindings.js";
 import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMapNodeProjection } from "./from-ast.js";
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "./identity.js";
 import type { IrSourceId, IrUnitId } from "../shared/contracts/ir-identity.js";
+import { createDerivedIrUnitId } from "../shared/contracts/identity-values.js";
 import type {
   IrUnitInventory,
   IrPreparedSourceMap,
@@ -34,24 +35,20 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { assertPreparedSourceMap } from "./program/validation.js";
 import { PositionMap } from "../position-map.js";
-import {
-  buildIrPlanningIdentityContext,
-  requireIrPlanningOwnerUnitId,
-  type IrPlanningDiagnosticOwner,
-} from "./planning-identity.js";
+import { buildIrPlanningIdentityContext, type IrPlanningDiagnosticOwner } from "./planning-identity.js";
 import { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 import { buildIrUnitTypeMap } from "./propagate.js";
 import { buildIrModuleInitPlan } from "./module-init-plan.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "./literal-dynamic-code.js";
 import type { IrModuleInitPlan } from "./program/startup.js";
-import { isModuleInitGlobalDeclaration, moduleInitBindings } from "./module-init-vars.js";
+import { prepareSourceGlobals } from "./program-source-globals.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "./runtime/contracts/prepared.js";
 import type { IrType } from "./core/types.js";
 import { freezePreparedIrRuntimeValue } from "./program/data.js";
-import { classifyIrFailure, IrUnsupportedError } from "./outcomes.js";
+import { classifyIrFailure } from "./outcomes.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
 import { locatedFailure } from "./program/owner.js";
 import { preparedSelectRefusal } from "./prepared-select-refusals.js";
@@ -239,6 +236,7 @@ function sourceMapStartupOccurrences(
       "exports",
       "invocation",
       "gaps",
+      ...(Object.hasOwn(plan, "createdProperties") ? ["createdProperties"] : []),
     ]);
     const file = identity.sourceFileBySourceId.get(plan.sourceId);
     const unitId = file && identity.moduleInitUnitIdBySourceFile.get(file);
@@ -269,6 +267,7 @@ function sourceMapStartupOccurrences(
         "mutable",
         "initialization",
         "globalBindingId",
+        ...(Object.hasOwn(binding, "objectProperty") ? ["objectProperty"] : []),
         "tdzBindingId",
         "start",
         "end",
@@ -300,7 +299,10 @@ function sourceMapStartupOccurrences(
         binding.initialization !== (kind === "var" ? "undefined-at-instantiation" : "tdz") ||
         names.length !== expectedNames.length ||
         names.some((name, ordinal) => name !== expectedNames[ordinal]) ||
-        binding.globalBindingId !== (identifier ? irModuleGlobalBindingId(plan.sourceId, index) : null) ||
+        (binding.objectProperty !== undefined &&
+          (binding.objectProperty !== (plan.invocation.kind === "called" ? "eval" : true) || kind !== "var")) ||
+        binding.globalBindingId !==
+          (identifier && !binding.objectProperty ? irModuleGlobalBindingId(plan.sourceId, index) : null) ||
         binding.tdzBindingId !==
           (identifier && kind !== "var" ? irModuleTdzGlobalBindingId(plan.sourceId, index) : null)
       )
@@ -975,26 +977,6 @@ export function captureTypedIrProgramInput(
   return typed;
 }
 
-function unsupported(detail: string): never {
-  throw new IrUnsupportedError("type-resolution-unsupported", "build", detail);
-}
-
-function storageType(identity: IrModuleBindingIdentity): IrType {
-  const value = identity.valueKind;
-  switch (value.kind) {
-    case "f64":
-      return { kind: "val", val: { kind: "f64" } };
-    case "i32":
-      return { kind: "val", val: { kind: "i32", boolean: true } };
-    case "string":
-      return { kind: "string" };
-    case "dynamic":
-      return { kind: "dynamic" };
-    default:
-      return unsupported(`whole-program source storage has no typed carrier for ${value.kind}`);
-  }
-}
-
 /** Validate the explicit source request before inventory construction or source planning. */
 function selectNativePromiseDelaySourceProjection(
   input: Pick<IrProgramSourceInput, "promiseDelayProjection" | "policy">,
@@ -1330,43 +1312,6 @@ function finishSourceMapCatalog(
   });
 }
 
-/** Prepare top-level variable storage by binding ID and declaration. */
-function prepareSourceGlobals(
-  sourceFiles: readonly ts.SourceFile[],
-  identity: ReturnType<typeof buildIrPlanningIdentityContext>,
-  moduleResolver: ReturnType<typeof makeIrIdentityModuleBindingResolver>,
-  globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
-  globalByDeclaration: Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
-  diagnostic: IrPlanningDiagnosticOwner,
-): void {
-  for (const source of sourceFiles) {
-    for (const bound of source.statements.flatMap((statement) => moduleInitBindings(statement, "with-for-in-heads"))) {
-      const declaration = "unmapped" in bound ? bound.unmapped : bound.declaration;
-      diagnostic.active = requireIrPlanningOwnerUnitId(identity, declaration);
-      if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name))
-        unsupported("whole-program binding pattern requires the existing destructuring producer");
-      if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")) continue; // (#7372) a nested `var` binds only where the model says
-      const inspected = moduleResolver.inspectDirectBinding(declaration.name);
-      if (inspected.kind !== "supported")
-        unsupported(`module binding ${declaration.name.text} has no exact typed storage: ${inspected.kind}`);
-      const global = inspected.identity;
-      diagnostic.active = global.storageOwnerUnitId;
-      const lexical = (declaration.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
-      const binding: ModuleBindingGlobal = {
-        ownerUnitId: global.ownerUnitId,
-        globalRef: irSourceGlobalRef(global.globalBindingId, declaration.name.text),
-        tdzGlobalRef: lexical ? irSourceGlobalRef(global.tdzBindingId, `${declaration.name.text}$tdz`) : null,
-        globalName: declaration.name.text,
-        tdzGlobalName: lexical ? `${declaration.name.text}$tdz` : null,
-        type: storageType(global),
-      };
-      const entry = globalById.get(global.globalBindingId) ?? { binding, identity: global };
-      globalById.set(global.globalBindingId, entry);
-      globalByDeclaration.set(declaration, entry);
-    }
-  }
-}
-
 /** The input's inventory options for its own entry and checker; (#7363 A3) each dynamic-code source after its site. */
 function sourceInventoryOptions(
   input: IrProgramSourceInput,
@@ -1430,11 +1375,21 @@ export function prepareIrProgramSources(
     });
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
+    const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
+    const readBaseOrigin =
+      entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
+    const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
     const toPrimitiveOwner = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
-    const contractOptions = { literalCode: code, numberFormatOwner: entryId, toPrimitiveOwner, identity };
+    const contractOptions = {
+      literalCode: code,
+      numberFormatOwner: entryId,
+      toPrimitiveOwner,
+      identity,
+      propertyReadBase: readBase,
+    };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
-    const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts);
+    const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts, sourceFiles, input.checker);
     if (refusal) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
       throw refusal;
@@ -1452,6 +1407,8 @@ export function prepareIrProgramSources(
       },
       identity,
     );
+    const propertyBackedDeclaration = (node: ts.Node) =>
+      code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.scriptVarProperties?.owns(node) === true;
     for (const sourceFile of sourceFiles) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
       const inSource = (node: ts.Node) => node.getSourceFile() === sourceFile;
@@ -1466,6 +1423,9 @@ export function prepareIrProgramSources(
           carrierExports: input,
           called: code.calledSources.has(sourceFile),
           scriptVarModel: "with-for-in-heads",
+          scriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+          evalVarProperty: code.publishingEvalSources.has(sourceFile),
+          createdProperties: dynamicContracts.scriptVarProperties?.createdIn(sourceFile),
           blockFunctions: dynamicContracts.blockFunctions.filter((block) => inSource(block.declaration)),
         }),
       );
@@ -1509,7 +1469,15 @@ export function prepareIrProgramSources(
       dynamicContracts,
       diagnostic,
     );
-    prepareSourceGlobals(sourceFiles, identity, moduleResolver, globalById, globalByDeclaration, diagnostic);
+    prepareSourceGlobals(
+      sourceFiles,
+      identity,
+      moduleResolver,
+      globalById,
+      globalByDeclaration,
+      diagnostic,
+      propertyBackedDeclaration,
+    );
     const values = declarationValues(
       input.checker,
       dynamicContracts.declarationValues,
@@ -1545,7 +1513,7 @@ export function prepareIrProgramSources(
       startup,
       signatures,
       callGraph.uses,
-      dynamicContracts.codeStrictness,
+      dynamicContracts,
       diagnostic,
     );
     const units: SourceUnitLowering = {
@@ -1588,6 +1556,19 @@ export function prepareIrProgramSources(
       functions.push(...legalized);
       appendLiftedSourceProvenance(lowered.liftedUnitProvenance, inventory, unit, derivedUnits);
       if (derivedSourceRows !== undefined) appendSourceMapDerivedRows(derivedSourceRows, lowered, identity, unit);
+    }
+    // Asked before the ToPrimitive lift below, which retargets calls into new function objects: the demand is recorded
+    // on the lowered ones.
+    const sharedReadBase = dynamicContracts.propertyReadBase?.(functions);
+    if (entryOwner && readBaseOrigin && sharedReadBase) {
+      diagnostic.active = entryOwner.id;
+      functions.push(sharedReadBase);
+      derivedUnits.push({
+        ...readBaseOrigin,
+        id: sharedReadBase.unitId,
+        sourceId: entryId,
+        terminalOwnerId: entryOwner.id,
+      });
     }
     nativeFamily?.assertCurrent();
     if (toPrimitiveOwner) {

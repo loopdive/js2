@@ -250,11 +250,51 @@ function inventory(root, policy, error) {
   return { modules, assets };
 }
 
+const MAX_MOVE_HOPS = 8;
+
+/**
+ * The original path and every later home of one symbol. A move chain follows a symbol that moved again after its
+ * file moved (#7873: the frame primitives left the async engine for `frame/prepared-frame-dispatch.ts`). A move with
+ * `symbols` carries only those symbols; the others stay at its `from`. `carried` is whether such a move carried this
+ * one: the symbol then counts only at the chain's last path.
+ */
+function movedPaths(moves, originalPath, symbol, error) {
+  const paths = [originalPath];
+  let carried = false;
+  while (moves.has(paths.at(-1))) {
+    const move = moves.get(paths.at(-1));
+    if (move.symbols && !move.symbols.includes(symbol)) break;
+    carried ||= Boolean(move.symbols);
+    const next = move.to;
+    if (paths.includes(next)) {
+      error("move-cycle", [...paths, next].join(" -> "));
+      break;
+    }
+    if (paths.length > MAX_MOVE_HOPS) {
+      error("move-chain-too-long", originalPath + ": more than " + MAX_MOVE_HOPS + " moves");
+      break;
+    }
+    paths.push(next);
+  }
+  return { paths, carried };
+}
+
 function evidenceReport(policy, modules, error) {
   const moves = new Map();
   for (const move of policy.moves) {
-    if (!safePath(move.from) || !safePath(move.to) || moves.has(move.from)) error("invalid-move", move.from);
-    moves.set(move.from, move.to);
+    if (
+      !safePath(move.from) ||
+      !safePath(move.to) ||
+      moves.has(move.from) ||
+      (move.symbols !== undefined &&
+        (!Array.isArray(move.symbols) ||
+          !move.symbols.length ||
+          move.symbols.some((name) => typeof name !== "string" || !name)))
+    ) {
+      error("invalid-move", move.from);
+      continue;
+    }
+    moves.set(move.from, move);
   }
   return policy.evidence.map((record) => {
     if (
@@ -271,9 +311,10 @@ function evidenceReport(policy, modules, error) {
       const key = item.originalPath + "#" + item.symbol;
       if (!safePath(item.originalPath) || !item.symbol || keys.has(key)) error("evidence-symbol", key);
       keys.add(key);
-      const paths = [item.originalPath, moves.get(item.originalPath)].filter(Boolean);
+      const { paths, carried } = movedPaths(moves, item.originalPath, item.symbol, error);
       const present = paths.filter((path) => modules.has(path));
       const found = present.filter((path) => {
+        if (carried && path !== paths.at(-1)) return false;
         const tree = ts.createSourceFile(path, modules.get(path).text, ts.ScriptTarget.Latest, true);
         let match = false;
         const visit = (node) => {

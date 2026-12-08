@@ -31,9 +31,11 @@ import type { TypeOracle } from "../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import { primitiveRealmMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
+import { NATIVE_WRAPPER_CONSTRUCTORS } from "../runtime/contracts/native-realm-catalog.js";
 import type { IrType } from "./core/types.js";
 import type { IrFunction } from "./core/nodes.js";
-import { irIntrinsicFuncRef } from "./core/callable-bindings.js";
+import { irIntrinsicFuncRef, irUnitFuncRef } from "./core/callable-bindings.js";
+import { buildSharedPropertyReadBase } from "./property-read-base-helper.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { ownRefusal } from "./abort-bodies.js";
 import type { IrUnitId } from "./identity.js";
@@ -46,6 +48,7 @@ import { legalizeDynamicAllocations } from "./program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
+import { isNewTargetObserver } from "../shared/new-target-reads.js";
 import { realmObjectOf } from "./program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
 import {
@@ -53,10 +56,11 @@ import {
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
+  mayWriteGlobalKey,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
 import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
-import type { IrSourceId } from "../shared/contracts/ir-identity.js";
+import type { IrFunctionIdentity, IrSourceId } from "../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "./program/formatter-support.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
@@ -73,6 +77,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "./ordinary-obje
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
+import { scriptVarProperties } from "./script-var-properties.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { isClassMemberDeclaration } from "./class-values.js";
 import {
@@ -84,7 +89,7 @@ import {
 import { promiseFulfillment } from "../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
-import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
+import { materializesStableArguments, readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
 import {
   literalDynamicCodeCallees,
@@ -249,7 +254,7 @@ function sourceBooleanResult(
 }
 
 /**
- * (#7354 Fa) A function expression whose parameters and result carry no TypeScript annotation is a function value
+ * (#7354 Fa) A function expression or arrow whose parameters and result carry no TypeScript annotation is a function value
  * with P's all-dynamic signature on the native lane: every parameter and the result are the dynamic value. Its
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. A parameter list with a default, a rest element or
@@ -267,7 +272,12 @@ function sourceDynamicClosureSignature(
   const objectClosure = objectMember || ownedByDescriptorLiteral(expression);
   if (
     !nativeDynamicLane(policy) ||
-    !(ts.isFunctionExpression(expression) || ts.isFunctionDeclaration(expression) || objectMember) ||
+    !(
+      ts.isFunctionExpression(expression) ||
+      ts.isFunctionDeclaration(expression) ||
+      ts.isArrowFunction(expression) ||
+      objectMember
+    ) ||
     (objectClosure && dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native") ||
     expression.type !== undefined ||
     expression.asteriskToken !== undefined ||
@@ -288,7 +298,7 @@ function sourceDynamicClosureSignature(
 }
 
 /**
- * (#7354 Fa) A script `var` that holds its function-expression initializer from its declaration on: a top-level
+ * (#7354 Fa) A script `var` that holds its closure initializer from its declaration on: a top-level
  * statement's declarator of the program's only startup source (`programDynamicContracts`), whose binding nothing
  * else writes (`preparedBindingRewritten`, which sees every write on this path). from-ast keeps the closure on the
  * binding's module-init scope entry when it lowers the store, so only module-init code after the declaration, outside
@@ -306,7 +316,7 @@ function staticFunctionValue(
   if (
     startupSources.length !== 1 ||
     !initializer ||
-    !ts.isFunctionExpression(initializer) ||
+    !(ts.isFunctionExpression(initializer) || ts.isArrowFunction(initializer)) ||
     !sourceDynamicClosureSignature(policy, initializer) ||
     !isTopLevelStatementDeclaration(declaration) ||
     !ts.isIdentifier(name)
@@ -339,6 +349,10 @@ export function exportCarrierProjection(
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  readonly evalGlobalNames: ReadonlySet<string>;
+  readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
+  /** An implementation is needed only if a retained lowered function actually called it. */
+  readonly propertyReadBase?: (functions: readonly IrFunction[]) => IrFunction | undefined;
   /** (#7354 F1b, #7840) The top-level declarations read as values (`function-declaration-values.ts`). */
   readonly declarationValues: readonly ValueDeclaration[];
   /** (#7372 2a) The script's Annex B block functions (`annexb-block-function-values.ts`). */
@@ -361,10 +375,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
    * `externref`: `null` is its null reference (from-ast's dynamic `null` literal and `=== null` test), and a
    * catch binding reads the exception payload as the dynamic value (provenance models it: a local without an
    * initializer). Invariant: every payload that can reach a catch is in the admitted set (a dynamic value, a boxed
-   * number, `null`) or an Error object, for which every dynamic operation is exact too. A string, Boolean or object
-   * throw, a TDZ ReferenceError and the runtime's null-vector throw (`ref.null extern`, which would read as `null`)
-   * all refuse before a catch today; the slice that makes one reachable updates
-   * tests/issue-7354-x-dynamic-throw.test.ts, which pins each.
+   * number, `null`) or an Error object, including the ReferenceError a module binding's TDZ guard throws.
+   * The throw/catch coverage for admitted payloads and remaining refusals lives in tests/issue-7354-x-dynamic-throw.test.ts.
    */
   readonly resolver: {
     readonly resolveDynamic?: () => ValType;
@@ -497,11 +509,13 @@ export function programDynamicContracts(
     numberFormatOwner,
     toPrimitiveOwner,
     identity,
+    propertyReadBase,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
     readonly toPrimitiveOwner?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
+    readonly propertyReadBase?: IrFunctionIdentity;
   },
 ): ProgramDynamicContracts {
   const { checker } = input;
@@ -519,6 +533,7 @@ export function programDynamicContracts(
     ? declarationsReadAsValues(
         checker,
         startupSources,
+        sourceFiles,
         input.inventoryOptions?.resolvedDependencies,
         (fn) =>
           identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
@@ -543,6 +558,16 @@ export function programDynamicContracts(
     globals.isPristineGlobal(node) &&
     (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal));
   const topLevelThis = planTopLevelThis(sourceGoal);
+  // Every verified global eval text executes against the entry's global object. Only the
+  // startup Script instantiates its properties; eval's own function activations stay separate.
+  const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const onlyEntryAndGlobalEval =
+    !literalCode.isolatedEvalOwners?.size &&
+    sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
+  const propertyVars =
+    nativeDynamicLane(policy) && startupSources.length === 1 && onlyEntryAndGlobalEval
+      ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
+      : undefined;
   const source = programObjects(
     sourceFiles,
     declarationValues.length > 0 ||
@@ -551,10 +576,15 @@ export function programDynamicContracts(
     globals,
     topLevelThis,
     isolatedSymbolBinding,
+    propertyVars?.resolves,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
   const functions = source.functions || builtinCaller;
+  const readBase =
+    propertyReadBase && nativeDynamicLane(policy)
+      ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
+      : undefined;
 
   const receiverFree = literalCode.isolatedEvalOwners;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
@@ -562,14 +592,27 @@ export function programDynamicContracts(
     return functionObjects &&
       functions &&
       functionCodeStrict !== undefined &&
-      !ts.isSourceFile(code) &&
+      isReceiverBindingFunction(code) &&
       !receiverFree?.has(code) &&
       readsAmbientThisGlobal(code)
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
-  const receivers = receiverBindings(sourceFiles, codeStrictness, literalCode);
-  const objects = { ...source, functions };
+  const receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
+  const evalGlobalNames = new Set(
+    [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
+  );
+  // A sloppy receiver binding can produce the realm global object or a primitive wrapper (OrdinaryCallBindThis).
+  const objects = receivers.coercesReceiver
+    ? {
+        ...source,
+        functions,
+        present: true,
+        globalObject: true,
+        wrappers: new Set(NATIVE_WRAPPER_CONSTRUCTORS),
+        mayHoldStringObjects: true,
+      }
+    : { ...source, functions };
   const provenance = sourceDynamicProvenance(
     input,
     startupSources,
@@ -577,6 +620,7 @@ export function programDynamicContracts(
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,
+    (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
@@ -593,6 +637,8 @@ export function programDynamicContracts(
     });
   return {
     ...provenance,
+    evalGlobalNames,
+    scriptVarProperties: propertyVars,
     declarationValues,
     blockFunctions,
     codeStrictness,
@@ -603,10 +649,17 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalDynamicCodeCallees(literalCode)),
+          unresolvedNameIsAbsent: absentProgramGlobal(
+            checker,
+            sourceFiles,
+            literalDynamicCodeCallees(literalCode),
+            literalCode.lexicalBlockEvalSources,
+          ),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
-            !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
+            !propertyVars?.owns(declaration) &&
+            !receivers.closuresBindReceivers &&
+            staticFunctionValue(checker, policy, startupSources, declaration),
           closuresBindReceivers: () => receivers.closuresBindReceivers,
           closuresReadArgumentsEntry: () => receivers.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
@@ -640,6 +693,14 @@ export function programDynamicContracts(
         `function ${functionName(declaration)} returns ${checker.typeToString(result)}, which has no Prepared result contract`,
       );
     },
+    ...(readBase && propertyReadBase
+      ? {
+          propertyReadBase: (functions: readonly IrFunction[]) =>
+            functions.some((fn) => readBase.usedBy.has(fn))
+              ? buildSharedPropertyReadBase(propertyReadBase, allocations, { objects, catches: false })
+              : undefined,
+        }
+      : {}),
     legalize: (roots, functions, owners, converts) =>
       legalizeSourceDynamicValues(
         checker,
@@ -650,7 +711,9 @@ export function programDynamicContracts(
         sourceFiles,
         globals,
         allocations,
-        legalizationProgram(),
+        // The selector's demand is read off the source units' lowering, before a derived helper is legalized
+        // (`legalizeDerived`): only this legalization may call it.
+        { ...legalizationProgram(), ...(readBase ? { propertyReadBase: readBase } : {}) },
         owners,
         converts,
       ),
@@ -669,9 +732,10 @@ export function programDynamicContracts(
  * be the object of static member accesses (`ownThisEscapes`), whose writes of `Symbol` (`this.Symbol = …`) the
  * pristine proof counts. The file-wide census (`sourceMayWriteGlobalObject`) cannot answer this: it counts every
  * function's `this` as the global object, which a sloppy plain call makes it elsewhere, and so refuses acorn.
- * Two run-time conditions keep the global object from reaching code as `this` on this path; each must extend this
- * proof when it lifts. A sloppy function's plain call aborts instead of binding it (C2-D3, `dynamicCurrentThis`;
- * #7503). A member access on the Script global object aborts instead of looking the key up (`builtins:findOwn`), so
+ * (#7737) A sloppy function's plain call binds the global object as `this` (`dynamicCurrentThis`). One run-time
+ * condition keeps code from writing `Symbol` through the global object it receives that way; it must extend this
+ * proof when it lifts. A member access on the Script global object aborts instead of looking the key up
+ * (`builtins:findOwn`), so a sloppy function's `this[k] = …` never stores on it, and
  * an accessor it inherits (`Object.defineProperty(Object.prototype, "x", { get })`, then `this.x`) never runs with
  * it as receiver.
  */
@@ -706,11 +770,14 @@ function programIsolatesSymbol(
  * class member, which only the dispatcher calls, binds its own `this` from the dispatcher's receiver
  * (`ambientThisStrict`, defined only where functions are values). (#7363 A4) `ambientThisMayBeGlobal`: some
  * function that is not known strict reads its ambient `this` and lets it escape. That one is judged from the code's
- * own strictness, whether or not functions are values: a sloppy plain call gives the global object too, and only the
- * run-time trap in sloppy `dyn.current_this` stops it today (#7503). (#7844) `observesNewTarget`: some callable takes
- * [[Construct]]'s record as its new.target: a class, whose [[Call]] throws without it (`dynamicConstruct`).
+ * own strictness, whether or not functions are values: a sloppy plain call gives the global object too (#7737).
+ * (#7844) `observesNewTarget`: some callable takes [[Construct]]'s record as its new.target: a class, whose [[Call]]
+ * throws without it, or a function that reads it (`isNewTargetObserver`).
+ * (#7737) `coercesReceiver`: some sloppy function binds its receiver, so `dyn.current_this` can produce the global
+ * object or a primitive wrapper.
  */
 function receiverBindings(
+  checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   codeStrictness: CodeStrictness,
   code: LiteralDynamicCodeSites,
@@ -719,19 +786,24 @@ function receiverBindings(
   readonly closuresReadArgumentsEntry: boolean;
   readonly ambientThisMayBeGlobal: boolean;
   readonly observesNewTarget: boolean;
+  readonly coercesReceiver: boolean;
 } {
-  const checksEvalCompletion = (code.completionSources?.size ?? 0) > 0;
+  const checksEval =
+    (code.completionSources?.size ?? 0) > 0 ||
+    (code.evalCalls.size > 0 && mayWriteGlobalKey(checker, sourceFiles, "eval", literalDynamicCodeCallees(code)));
   let closuresBindReceivers = false;
   let closuresReadArgumentsEntry = false;
   let observesNewTarget = false;
   let ambientThisMayBeGlobal = false;
+  let coercesReceiver = false;
   const visit = (node: ts.Node): void => {
-    observesNewTarget ||= isClassDefinition(node);
-    if (checksEvalCompletion && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
+    observesNewTarget ||= isClassDefinition(node) || isNewTargetObserver(node);
+    if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
+      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node) || materializesStableArguments(node);
+      coercesReceiver ||= ambientThisStrict === false;
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
@@ -743,11 +815,16 @@ function receiverBindings(
     ts.forEachChild(node, visit);
   };
   for (const file of sourceFiles) {
-    ambientThisMayBeGlobal ||=
-      checksEvalCompletion && !ts.isExternalModule(file) && scriptThisEscapes(file, GLOBAL_ALIASES);
+    ambientThisMayBeGlobal ||= checksEval && !ts.isExternalModule(file) && scriptThisEscapes(file, GLOBAL_ALIASES);
     visit(file);
   }
-  return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal, observesNewTarget };
+  return {
+    closuresBindReceivers,
+    closuresReadArgumentsEntry,
+    ambientThisMayBeGlobal,
+    observesNewTarget,
+    coercesReceiver,
+  };
 }
 
 /**

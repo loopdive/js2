@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ASCII_METHOD_IDENTITY_FIELD } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import {
   DATE_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
@@ -171,8 +172,8 @@ import {
   reserveNativeSourceObjectResources,
   fillNativeSourceObjectResources,
   nativeSourceObjectReservationInventory,
+  nativeSourceObjectTypes,
   requireCompletedNativeSourceObjects,
-  nativeSourceObjectsFormatIndexKeys,
   type NativeSourceObjectFeature,
 } from "../resources/native-source-objects.js";
 
@@ -378,7 +379,11 @@ function beginRealm(
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     };
   });
-  const builtinRows = { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) };
+  const builtinRows = {
+    key: key + ":builtins",
+    intrinsics,
+    ...familyObjects(held, entryOf, requirements.description),
+  };
   const needsOwnNames = requirements.description.objectUses.some(({ feature }) => feature === "js.object.own-names");
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
@@ -439,6 +444,19 @@ export function reserveNativeProgramFoundation(
   return { vectorTypes, stringTypes, earlyStrings, realm };
 }
 
+function reserveAsciiMethodBag(tx: PhysicalModuleReservations, key: string, object: TypeReservation): TypeReservation {
+  const shape = object.object;
+  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== ASCII_METHOD_IDENTITY_FIELD)
+    fail("ASCII method authorization needs the extensible ordinary carrier");
+  return tx.reserveType(key + ":ascii-method-bag", {
+    kind: "struct",
+    name: "$AsciiMethodBag",
+    final: true,
+    superTypeIdx: object.typeIndex,
+    fields: [...shape.fields, { name: "[[AsciiMethodIdentity]]", type: { kind: "externref" }, mutable: false }],
+  });
+}
+
 function reserveRealmDate(tx: PhysicalModuleReservations, key: string, object: TypeReservation): TypeReservation {
   const shape = object.object;
   if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== DATE_VALUE_FIELD)
@@ -458,6 +476,7 @@ function reserveKernelResources(
   owner: Owner,
   exception: TagReservation | TagImportReservation,
   accessorCalls: NativeBuiltinFunctionDependencies["accessorCalls"],
+  reviverCall: FunctionReservation | undefined,
 ) {
   const number = pack.strings.number,
     valuePlan = owner.input.valueRequirements,
@@ -473,24 +492,22 @@ function reserveKernelResources(
   const bigintPlan = declareNativeBigIntResources(key + ":bigints"),
     bigints = reserveNativeBigIntResources(tx, key + ":bigints", bigintPlan);
   const symbols = reserveNativeSymbolCarrierResources(tx, key + ":symbols", strings);
-  // Keep ordinary storage extensible only for realms that need wrapper or Date subtypes.
+  // Keep ordinary storage extensible only when the realm reserves an object subtype.
   const heldRows = heldCatalogRows(pack.requirements.description);
   const wrapperKinds = heldWrapperKinds(heldRows);
   const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
   const regexpLiterals = pack.strings.regexp?.literals;
   // (#7352) Before the descriptor pack, whose defines of an array go through the array define.
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
-  // (#7715) A RegExp match Array's elements are keyed by index like an own-names list's.
+  const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
   const arrays = heldRows.some((row) => row.array)
-    ? reserveNativeRealmArrays(
-        tx,
-        key,
-        nativeSourceObjectsFormatIndexKeys(features) ? strings.layout.nativeStrTypeIdx : undefined,
-      )
+    ? reserveNativeRealmArrays(tx, key, strings.layout.nativeStrTypeIdx)
     : undefined;
   const layoutRequirements = {
       key: key + ":objects",
-      ...(wrapperKinds.length || holdsDate || regexpLiterals ? { extensible: true as const } : {}),
+      ...(wrapperKinds.length || holdsDate || regexpLiterals || holdsAsciiMethodBag
+        ? { extensible: true as const }
+        : {}),
     },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
@@ -498,6 +515,7 @@ function reserveKernelResources(
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
   const date = holdsDate ? reserveRealmDate(tx, key, layouts.object) : undefined;
+  const asciiMethodBag = holdsAsciiMethodBag ? reserveAsciiMethodBag(tx, key, layouts.object) : undefined;
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
@@ -609,7 +627,9 @@ function reserveKernelResources(
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
-    ...(features.includes("js.object.symbol-iterator") ? { symbolBox: symbols.functions.box } : {}),
+    ...(features.some((feature) => feature === "js.object.create-arguments" || feature === "js.object.symbol-iterator")
+      ? { symbolBox: symbols.functions.box }
+      : {}),
     values: number.values,
     layouts,
     storage,
@@ -617,11 +637,13 @@ function reserveKernelResources(
     kernel,
     flatten,
     scanner: number.scanner,
+    ...(features.includes("js.object.json-parse") && reviverCall ? { reviverCall } : {}),
     errors: pack.substrate.errors,
     bigints,
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
     ...(date ? { date } : {}),
+    ...(asciiMethodBag ? { asciiMethodBag } : {}),
     ...(regexp ? { regexp } : {}),
     ...(regexpMatch ? { regexpMatch } : {}),
     ...(number.dynamicValues?.toBoolean ? { toBoolean: number.dynamicValues.toBoolean } : {}),
@@ -638,6 +660,7 @@ function reserveKernelResources(
     wrappers,
     arrays,
     date,
+    asciiMethodBag,
     regexp,
     regexpMatch,
     regexpCompiler,
@@ -680,7 +703,14 @@ export function reserveNativeRealmKernel(
   owner.phase = "reserving-kernel";
   try {
     const accessorCalls = invocation && nativeInvocationAccessorCalls(tx, invocation);
-    owner.kernel = reserveKernelResources(tx, pack, owner, exception, accessorCalls);
+    owner.kernel = reserveKernelResources(
+      tx,
+      pack,
+      owner,
+      exception,
+      accessorCalls,
+      invocation?.methods.find((row) => row.arity === 3)?.function,
+    );
     owner.phase = "reserved";
     return owner.kernel.kernel;
   } catch (error) {
@@ -731,7 +761,9 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeObjectLayoutReservationInventory(tx, k.layouts, k.layoutPlan),
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).types : []),
     ...kernel.types,
+    ...nativeSourceObjectTypes(tx, k.sourceObjects),
     ...(k.date ? [k.date] : []),
+    ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
     ...(arrays?.types ?? []),
     ...(k.regexpMatch?.types ?? []),

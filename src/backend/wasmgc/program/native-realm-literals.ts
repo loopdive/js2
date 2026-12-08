@@ -41,6 +41,8 @@ export function planNativeRealmLiterals(
       "Value is not callable",
       ...NATIVE_BUILTIN_FUNCTION_LITERALS,
       ...NATIVE_OBJECT_DESCRIPTOR_LITERALS,
+      ...(requirements.description.scriptProperties ?? []),
+      ...(requirements.description.createdProperties ?? []),
       ...nativeSourceObjectLiterals(requirements.description.objectUses.map((use) => use.feature)),
       // (#7354 A1) The array define's messages, where the realm holds arrays.
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),

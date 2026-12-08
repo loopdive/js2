@@ -18,7 +18,11 @@ import {
   heldCatalogRowTexts,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
-import { NATIVE_REALM_CATALOG, type NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  GLOBAL_OBJECT_ID,
+  NATIVE_REALM_CATALOG,
+  type NativeRealmIntrinsic,
+} from "../../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * What a built-in entry is: one of the realm's two bootstrap functions, (#7354 P1) a method the realm's
@@ -44,7 +48,7 @@ export type NativeBuiltinPropertyValue =
   | { readonly kind: "accessor"; readonly get: string; readonly set?: string };
 /** (#7354 G1) A property the kernel seeds on an entry's bag or on a realm object, non-enumerable unless marked. */
 export interface NativeBuiltinProperty {
-  readonly key: string;
+  readonly key: string | number;
   readonly value: NativeBuiltinPropertyValue;
   readonly writable: boolean;
   readonly configurable: boolean;
@@ -62,10 +66,15 @@ export interface NativeBuiltinObject {
   /** (#7352) %Array.prototype%, itself an array. */
   readonly array?: true;
   readonly properties: readonly NativeBuiltinProperty[];
+  /** The source exposes this partial singleton’s ordinary properties; its initial shape comes from the realm catalog. */
+  readonly ordinaryProperties?: true;
   /** (#7609) An object the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;
   /** (#7826) An object holding a property no program may change (`NativeRealmIntrinsic.fixed`). */
   readonly fixed?: true;
+  readonly scriptProperties?: readonly string[];
+  /** (#7372 slice 3) Keys of the global object no realm property answers: a miss of one is an ordinary miss. */
+  readonly createdProperties?: readonly string[];
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
@@ -240,8 +249,38 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
       aliases.add(alias);
     }
   }
+  for (const object of input.objects ?? []) {
+    if (!validGlobalKeys(object, object.scriptProperties, [])) fail("invalid Script global property allocation");
+    if (!validGlobalKeys(object, object.createdProperties, object.scriptProperties ?? []))
+      fail("invalid created Script global property");
+  }
   if (input.intrinsics[0]?.behavior !== "function-prototype")
     fail("Function.prototype must establish the realm anchor");
+}
+/**
+ * (#7609, #7372 slice 3) A list of the global object's Script keys: absent, or distinct non-empty names on the
+ * identity-only global object that none of its catalog properties and none of `disjointFrom` name.
+ */
+function validGlobalKeys(
+  object: NativeBuiltinObject,
+  names: readonly string[] | undefined,
+  disjointFrom: readonly string[],
+): boolean {
+  return (
+    names === undefined ||
+    (object.id === GLOBAL_OBJECT_ID &&
+      object.identityOnly === true &&
+      Array.isArray(names) &&
+      names.length > 0 &&
+      new Set(names).size === names.length &&
+      names.every(
+        (name) =>
+          typeof name === "string" &&
+          name.length > 0 &&
+          !disjointFrom.includes(name) &&
+          !object.properties.some(({ key }) => name === key),
+      ))
+  );
 }
 function freezeData<T>(value: T): T {
   if (value && typeof value === "object") {
@@ -465,6 +504,9 @@ function partialOwnNameRows(requests: NativeBuiltinFunctionRequirements): string
         id === held.id || (NATIVE_REALM_CATALOG.bootstrap.includes(id) && callable?.implementation === held.id),
     );
     if (!row) throw new Error("native realm: unknown own names receiver " + held.id);
+    // (#7816) A partially materialized ordinary singleton already rejects enumeration in the bag's ownKeys.
+    // Its stored entries only suffice for individual keys; comparing the complete catalog again adds no protection.
+    if (!row.callable && row.identityOnly && row.initialStringKeys) return [];
     const partial = row.properties.some(
       ({ key }) =>
         key.kind === "string" &&

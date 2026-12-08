@@ -3,6 +3,7 @@
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
 import { isNativeNumberDecimalFormatMethod, NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
+import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -17,6 +18,7 @@ import {
   type FunctionConstructorKind,
 } from "../shared/contracts/function-constructor-kind.js";
 import { findConstructorImplementation } from "../shared/class-syntax.js";
+import { isFunctionConstructor } from "../shared/new-target-reads.js";
 import type { IrUnitId } from "./identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
@@ -155,15 +157,6 @@ function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {
   return isFunctionConstructor(fn) ? FUNCTION_CONSTRUCTOR_KIND.function : FUNCTION_CONSTRUCTOR_KIND.none;
 }
 
-/** A function declaration or expression with [[Construct]]: neither a generator nor async. */
-function isFunctionConstructor(fn: FunctionObjectSource): fn is ts.FunctionDeclaration | ts.FunctionExpression {
-  return (
-    (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) &&
-    fn.asteriskToken === undefined &&
-    !fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
-  );
-}
-
 /** The parameters OrdinaryFunctionCreate counts: (#7840) a class's are its constructor's. */
 function functionParameters(fn: FunctionObjectSource): readonly ts.ParameterDeclaration[] {
   return ts.isClassLike(fn) ? (findConstructorImplementation(fn)?.parameters ?? []) : fn.parameters;
@@ -213,8 +206,9 @@ export function emitFunctionObjectInit(
   // invariant (producer-promise): callers pass the value `closure.new` just produced — #4502.
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
   const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
+  const identity = asciiPrefixMethodIdentity(fn);
   builder.emitCall(
-    irIntrinsicFuncRef("js.object.init-function"),
+    irIntrinsicFuncRef(identity ? "js.object.init-ascii-method" : "js.object.init-function"),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
       builder.emitCoerceToExternref(builder.emitStringConst(name)),
@@ -224,6 +218,7 @@ export function emitFunctionObjectInit(
       ),
       builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
+      ...(identity ? [builder.emitCoerceToExternref(builder.emitStringConst(identity))] : []),
     ],
     null,
   );

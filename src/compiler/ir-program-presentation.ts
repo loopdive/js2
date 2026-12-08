@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
+import { createsFunctionObjects, exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
 import { exportsAsValue, isClassValueDeclaration, valueBindingName } from "../ir/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../ir/class-values.js";
+import { newTargetParameter } from "../ir/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
@@ -381,7 +382,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         );
       if (ts.isFunctionDeclaration(node) && node.body) {
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
-        const presented = primitiveSignature(input.checker, node);
+        // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
+        const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
+        const presented = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
         const ordinary =
           !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) && !node.asteriskToken;
@@ -392,7 +395,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
           gap(
             "declaration",
             "non-numeric-boundary",
-            "complete synchronous numeric or Boolean function declarations are required",
+            leadsWithNewTarget
+              ? "an exported function that reads new.target has no slot for it in its export's signature (#7844)"
+              : "complete synchronous numeric or Boolean function declarations are required",
             { sourceFile: source.fileName },
           );
         else

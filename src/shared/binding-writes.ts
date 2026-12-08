@@ -197,6 +197,35 @@ export function isNonReferenceName(id: ts.Identifier): boolean {
   return isDeclaredLocalName(id) || ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent);
 }
 
+/**
+ * A node in a type position, which the emitted program erases: it reads no binding at run time. That is a type
+ * annotation or argument, a type alias, interface or type parameter, a type-level `typeof`, a type-only import or
+ * export, and an `implements` or interface `extends` clause. The expression of a class `extends` clause and of an
+ * instantiation expression (`f<number>`) is evaluated, so it is not one; their type arguments are.
+ */
+export function isTypePosition(node: ts.Node): boolean {
+  for (let child = node; child.parent; child = child.parent) {
+    const parent = child.parent;
+    if (ts.isExpressionWithTypeArguments(parent)) return parent.expression !== child || isTypeOnlyHeritage(parent);
+    if (ts.isTypeNode(parent) || ts.isTypeOnlyImportOrExportDeclaration(parent)) return true;
+    if (ts.isTypeAliasDeclaration(parent) || ts.isInterfaceDeclaration(parent) || ts.isTypeParameterDeclaration(parent))
+      return true;
+    // Every name of a dotted reference (`ns.I`) is decided by where the whole reference stands.
+    if (ts.isPropertyAccessExpression(parent)) continue;
+    if (ts.isExpression(parent) || ts.isStatement(parent)) return false;
+  }
+  return false;
+}
+
+/** An `implements` clause or an interface's `extends` clause: the clauses that name types, not values. */
+function isTypeOnlyHeritage(heritage: ts.ExpressionWithTypeArguments): boolean {
+  const clause = heritage.parent;
+  return (
+    ts.isHeritageClause(clause) &&
+    (clause.token === ts.SyntaxKind.ImplementsKeyword || ts.isInterfaceDeclaration(clause.parent))
+  );
+}
+
 /** A comma expression `a, b`: its value is its right side's. */
 export function isCommaExpression(expr: ts.Expression): expr is ts.BinaryExpression {
   return ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.CommaToken;

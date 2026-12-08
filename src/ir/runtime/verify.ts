@@ -1452,6 +1452,7 @@ function verifyBlock(
 function collectUses(instr: IrBlock["instrs"][number]): readonly IrValueId[] {
   switch (instr.kind) {
     case "const":
+    case "gen.start":
       return [];
     case "call":
       return instr.args;
@@ -1662,6 +1663,7 @@ function collectUses(instr: IrBlock["instrs"][number]): readonly IrValueId[] {
     // The verifier sees their operands as plain SSA uses; lowering
     // (Phase C, #1373b) will define the per-arm SSA scope.
     case "await":
+    case "gen.yield":
       return [instr.operand];
     case "async.return":
       return [instr.value];
@@ -2158,6 +2160,8 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "gen.yieldStar": { skip: "resolver-typed: delegation carrier chosen by the generator lowering" },
   "gen.setReturn": { skip: "resolver-typed: return-slot carrier chosen by the generator lowering" },
   await: { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
+  "gen.start": { skip: "resolver-typed: split into a generator plan start suspend before lowering (#7850)" },
+  "gen.yield": { skip: "resolver-typed: split into a generator plan yield suspend before lowering (#7850)" },
   "async.return": { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
   "async.throw": { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
 

@@ -8,8 +8,11 @@ import {
   varDeclaratorWrittenNames,
 } from "../shared/binding-writes.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
+import type { IrFunctionBuilder } from "./builder.js";
+import type { ScopeBinding } from "./from-ast.js";
 import type { IrType, IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
+import { arrowInheritedBindings } from "./this-binding.js";
 
 /** A function whose body may capture outer bindings. */
 type CapturingFunction =
@@ -177,6 +180,7 @@ export function analyseClosureCaptures(
   const roots: ts.Node[] = fn.parameters.flatMap((p) => (p.initializer ? [p.initializer] : []));
   if (fn.body) roots.push(fn.body);
   const { referenced, written } = collectFreeBindings(roots, fn, host.checker);
+  if (ts.isArrowFunction(fn)) for (const name of arrowInheritedBindings(fn)) referenced.add(name);
 
   const outerWrites = collectOuterWrites(fn);
 
@@ -262,6 +266,31 @@ function validateExactCapturePlan(
     if (lookup(name) !== "local") {
       // invariant (producer-promise): the prepared exact proof promised this shape — #4502.
       throw new Error(`ir/from-ast: exact closure capture "${name}" is not a local in scope (${funcName})`);
+    }
+  }
+}
+
+/** Bind each captured field of a lifted closure before installing its own arguments binding. */
+export function lowerClosureCaptureBindings(
+  captures: readonly NestedCapture[],
+  captureFieldTypes: readonly IrType[],
+  selfV: IrValueId,
+  builder: IrFunctionBuilder,
+  scope: Map<string, ScopeBinding>,
+): void {
+  for (let i = 0; i < captures.length; i++) {
+    const cap = captures[i]!;
+    const fieldType = captureFieldTypes[i]!;
+    const v = builder.emitClosureCap(selfV, i, fieldType);
+    if (cap.withField) {
+      scope.set(cap.name, {
+        kind: "withField",
+        receiver: v,
+        name: cap.withField.name,
+        type: cap.withField.type,
+      });
+    } else {
+      scope.set(cap.name, { kind: "local", value: v, type: fieldType });
     }
   }
 }
