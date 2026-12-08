@@ -19,7 +19,10 @@ import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from
 export interface BuiltinFunctionEntryOperands {
   readonly id: string;
   readonly typeIdx: number;
-  /** The closure metadata type this carrier extends; `match` excludes its subtypes from the source arm. */
+  /**
+   * The closure metadata type this carrier extends, or an earlier entry's the engine treats as identical; `match`
+   * excludes its subtypes from the source arm.
+   */
   readonly metadataTypeIdx: number;
   readonly metadataId: number;
   readonly liftedTypeIdx: number;

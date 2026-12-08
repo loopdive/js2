@@ -13,6 +13,7 @@ import type { IrType } from "../core/types.js";
 import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
   IR_CLOSURE_PUBLISH_ARGC,
+  IR_CLOSURE_PUBLISH_CONSTRUCT,
   IR_CLOSURE_RECEIVER,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
@@ -27,8 +28,10 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { ERROR_ID, FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import { ERROR_ID, FUNCTION_PROTOTYPE_ID, GLOBAL_OBJECT_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { bindsFunctions, boundFunctionTest, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+
+import { toObjectOf } from "./dynamic-object-constructors.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
@@ -56,11 +59,8 @@ function getPrototype(b: Builders, callee: IrValueId, prototype: IrValueId): IrI
   return [b.text("prototype", name), carried(name, key), realmCall("js.object.get", [callee, key, callee], prototype)];
 }
 
-/**
- * OrdinaryCallBindThis (§10.2.1.2) over the receiver the dispatcher installed: strict code takes it as is, sloppy
- * code takes an object as is (ToObject of an object). (C2-D3) Sloppy code with `undefined`, `null` or a primitive
- * would take the global object or a wrapper, which the realm does not have: the run-time abort, never a stand-in (a
- * stand-in global object would let `this.x = 1` miss the global `x`).
+/** OrdinaryCallBindThis: strict code keeps the supplied receiver. Sloppy code uses the realm
+ * global object for a nullish receiver and ToObject for the other receivers.
  */
 export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
   const receiver = instr.strict ? instr.result! : b.fresh();
@@ -74,7 +74,21 @@ export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
     b.branch(
       cond,
       (r) => [carried(receiver, r)],
-      (r) => b.abort(instr, "a sloppy-mode this that is not an object: needs the global object or a wrapper", r),
+      (r) =>
+        b.kindChain(
+          instr,
+          receiver,
+          r,
+          (kind, out) => {
+            if (kind === "null" || kind === "undefined") return b.realmIntrinsic(GLOBAL_OBJECT_ID, out);
+            return (
+              toObjectOf(b, receiver, kind, out)?.instrs ??
+              b.abort(instr, "a sloppy-mode this primitive has no wrapper", out)
+            );
+          },
+          b.kinds.kindsOf(receiver).filter((kind) => !b.objects.includes(kind)),
+          CARRIER,
+        ),
       instr.result!,
       CARRIER,
     ),
@@ -104,8 +118,12 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * Object.prototype; the body runs with the new object as `this` (the dispatcher); an object result (`IS_OBJECT`)
  * replaces the new object.
  *
+ * (#7844) Where the program observes new.target (`observesNewTarget`), the call is the last step after the callee is
+ * recorded (`js.closure.publish-construct`): the callee's entry takes the record as its new.target, and a class's
+ * [[Call]] without one throws (`function-declaration-values.ts`).
+ *
  * IsConstructor is the function-kind test, then (#7354 O2) the function object's own answer
- * (`js.object.is-constructor`, the bit `init-function` sets from `isConstructorFunction`: an accessor has no
+ * (`js.object.is-constructor`, the bit `init-function` sets from `constructorKindOf`: an accessor has no
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
 export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
@@ -133,6 +151,7 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
     return [
       ...getPrototype(b, callee, prototype),
       ...b.kindChain(instr, prototype, object, link, b.admitted, CARRIER),
+      ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee], null)] : []),
       {
         kind: "call",
         target: irClosureMethodReference(args.length),

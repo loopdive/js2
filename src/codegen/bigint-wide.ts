@@ -72,7 +72,7 @@ import { ensureNativeStringHelpers } from "./native-strings.js";
 import { nativeStringLayoutOf } from "./native-strings-shared.js";
 import { addFuncType } from "./registry/types.js";
 import { addUnionImports } from "./registry/imports.js";
-import { wideTypes } from "./context/bigint-carrier-types.js";
+import { wideTypes } from "./registry/bigint-carrier-types.js";
 
 const I64_MIN = -(1n << 63n);
 const I64_MAX = (1n << 63n) - 1n;

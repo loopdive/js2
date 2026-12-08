@@ -80,6 +80,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
   NATIVE_ERROR_CONSTRUCTORS,
+  initialObjectStringKeys,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -305,7 +306,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
 const unmodelledIds = ({ requirements, partialOwnNames }: NativeBuiltinFunctionRequests): string[] => [
   ...new Set([
     ...[...requirements.intrinsics, ...(requirements.objects ?? [])]
-      .filter((row) => row.identityOnly || ("fixed" in row && row.fixed))
+      .filter((row) => row.identityOnly || row.fixed)
       .map((row) => row.id),
     ...partialOwnNames,
   ]),
@@ -553,6 +554,14 @@ function operands(
   };
   const lookup = dd.storageDependencies.lookupDependencies,
     values = dd.sameValueDependencies.values;
+  // Builtins declare their metadata types separately, but most are one type at run time: name each by the first
+  // entry's metadata type it equals, so `match` tests each run-time type once.
+  const metadataTypes = new Map<string, number>();
+  const metadataTypeOf = ({ metadata: { type } }: (typeof pack.entries)[number]): number => {
+    const key = tx.runtimeTypeKey(type);
+    if (!metadataTypes.has(key)) metadataTypes.set(key, type.typeIndex);
+    return metadataTypes.get(key)!;
+  };
   const literal = (text: string, external = true): Instr[] => [
     ...nativeStringLiteralInstrs(tx, input.strings, text),
     ...(external ? [{ op: "extern.convert_any" } as Instr] : []),
@@ -596,7 +605,7 @@ function operands(
       ...pack.requests.requirements.intrinsics[index]!,
       properties: pack.requests.requirements.intrinsics[index]!.properties ?? [],
       typeIdx: entry.type.typeIndex,
-      metadataTypeIdx: entry.metadata.type.typeIndex,
+      metadataTypeIdx: metadataTypeOf(entry),
       metadataId: entry.metadata.metadata.id,
       liftedTypeIdx: entry.metadata.signature.liftedFuncTypeIndex,
       singleton: tx.physicalIndex(entry.singleton),
@@ -606,6 +615,15 @@ function operands(
       ...unmodelledAbort(entry.id),
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
+    partialObjectShapes: (pack.requests.requirements.objects ?? []).flatMap((row, index) => {
+      const initialKeys = row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
+      if (!initialKeys) return [];
+      const omitted = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
+      return [
+        { singleton: tx.physicalIndex(pack.objects[index]!.global), hiddenKeys: omitted.map((name) => literal(name)) },
+      ];
+    }),
+    propertyStringType: input.strings.layout.anyStrTypeIdx,
     provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
       const keys = pack.requests.requirements.intrinsics.filter(
@@ -794,13 +812,22 @@ export function nativeBuiltinFunctionReservationInventory(
     ] as const),
   });
 }
+/** Resolve aliases from the same authenticated reservation pack while building a physical body. */
+export function nativeBuiltinFunctionSingletonBindings(
+  tx: PhysicalModuleReservations,
+  pack: NativeBuiltinFunctionReservations,
+): (alias: string) => Entry {
+  current(tx, pack);
+  const bindings = new Map<string, Entry>();
+  for (const [index, row] of pack.requests.requirements.intrinsics.entries())
+    for (const alias of row.aliases) bindings.set(alias, pack.entries[index]!);
+  return (alias) => bindings.get(alias) ?? fail("unknown intrinsic alias");
+}
+
 export function nativeBuiltinFunctionSingletonBinding(
   tx: PhysicalModuleReservations,
   pack: NativeBuiltinFunctionReservations,
   alias: string,
 ): Entry {
-  current(tx, pack);
-  const index = pack.requests.requirements.intrinsics.findIndex((row) => row.aliases.includes(alias));
-  if (index < 0) fail("unknown intrinsic alias");
-  return pack.entries[index]!;
+  return nativeBuiltinFunctionSingletonBindings(tx, pack)(alias);
 }

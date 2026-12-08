@@ -192,7 +192,9 @@ export interface ProgramObjects {
   readonly present: boolean;
   readonly functions: boolean;
   readonly namesSymbol: boolean;
+  readonly mathOwnProperties?: boolean;
   readonly globalObject: boolean;
+  readonly argumentsObjects?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   /** (#7732) The program reads `BigInt.prototype`, the one way to obtain (and change) a BigInt's prototype. */
@@ -271,6 +273,17 @@ export interface LegalizationProgram {
    * program" (`number-to-string-radix.ts`).
    */
   readonly numberFormatRadix?: IrFuncRef;
+  /**
+   * (#7777) A conversion site calls its OrdinaryToPrimitive variant's helper symbol, which the program lifts one
+   * function for (`src/ir/to-primitive-helpers.ts`). Else a site writes the algorithm in place.
+   */
+  readonly sharedToPrimitive?: boolean;
+  /**
+   * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
+   * whose [[Call]] throws without the record, or a function that reads it (`source-dynamic-contracts.ts`,
+   * `receiverBindings`).
+   */
+  readonly observesNewTarget?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -306,8 +319,9 @@ export const holdsRealmObject = (program: LegalizationProgram): boolean =>
 /**
  * The kinds a value of a program may be: the object kind only where the program builds objects or (#7354 G1) may hold
  * an error, (#7561) a wrapper, (#7352) an array, (#7574) the realm's root or (#7709) a realm plain object, which are
- * ordinary objects, and (F1) the function kind only where it creates function values or (G1) may hold a built-in one
- * (a realm constructor, an error's methods), and (#7732) the bigint kind where the BigInt family is held.
+ * ordinary objects, (F1) the function kind only where it creates function values or (G1) may hold a built-in one (a
+ * realm constructor, an error's methods), and (#7732) the bigint kind only where it holds the BigInt family:
+ * `BigInt(…)` is a BigInt's one producer.
  */
 export function admittedKinds(program: LegalizationProgram): readonly CarrierKind[] {
   const builtins = holdsFamily(program, "error") || program.objects.realmFamilies.size > 0;

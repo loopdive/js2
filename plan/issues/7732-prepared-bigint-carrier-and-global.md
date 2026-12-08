@@ -410,3 +410,56 @@ All of these are named aborts or refusals, so none gives a wrong answer:
 - BigInt literals `1n` (refused as before).
 - `BigInt.asIntN` / `asUintN` (a refusal by name).
 - `toLocaleString`, BigInt wrapper objects, `BigInt(v)` of an object (ToPrimitive), and `BigInt(v)` of an integral number at or beyond 2^63.
+
+### Merges with main (2026-12-05)
+
+The merges of main 68c9c916 and 1a5c3c3f, and of #7731 81826cd5, were reviewed for the guarantees above. The review
+found five departures, all fixed on the PR:
+
+| # | Departure | Fix |
+| --- | --- | --- |
+| 1 | Main's `objectRead` named Object.prototype for every absent key, losing release-review finding 9 | `PropertyGet.prototype`: the realm object a primitive reads through names the key it owns (test: "a key BigInt.prototype owns") |
+| 2 | BigInt.prototype's conversion methods read the receiver as every kind its value holds | `receiverKinds`, as Object.prototype.valueOf reads it |
+| 3 | The computed-key TypeError message was inlined again beside `framed` | `framed`, one helper |
+| 4 | ToNumber's recursion read a method's answer as any primitive | `answers`, as ToString and `+` read it |
+| 5 | A one-call `aborted` helper with unused parameters | inlined |
+
+`f64Const` became main's `numberConst`. Main's fix of `tests/issue-7354-o2-object-values.test.ts` (PR #7863) expects
+`ProgramObjects` without this issue's `bigintPrototype`; the merge that brought it adds `bigintPrototype: false` to
+that test's expected object.
+
+### Merge with main 5d30ff27 (2026-12-05)
+
+Main restructured the realm's plain objects (#7709: `REALM_OBJECT_ROWS` for Math and console) and landed #7731
+(#7770). Every file #7731 alone touched now matches main. Resolution, per file:
+
+| File | Kept |
+| --- | --- |
+| `builtin-prototype-keys.ts` | main's `RealmObject` rows; the rung names lose `math` (main's), keep `bigint`. `BIGINT_ID` is re-exported beside `GLOBAL_OBJECT_ID` |
+| `dynamic-object-tag.ts` | main's tag loop over `REALM_OBJECT_ROWS`, then BigInt.prototype's tag, keyed by `FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint` (no catalog import: it would add an ir→runtime edge) |
+| `dynamic-prototype-methods.ts` | main's realm-object rungs and console imports, then the `BigInt` rung; `BIGINT_ID` from `builtin-prototype-keys` |
+| `dynamic-value-kinds.ts` | main's doc comment with the bigint clause added |
+| `native-realm-requirements.ts` | main's `REALM_OBJECT_ROWS` families, then the BigInt family |
+| `native-realm-catalog.ts` | main's `plainObjectRows(MATH)` / `(CONSOLE)`, then `bigintRows()` |
+| `tests/issue-3518-native-realm-requirements.test.ts` | main's console ids, then the BigInt ids, in catalog row order |
+| `scripts/compiler-boundaries.json` | both new entries (`dynamic-bigint.ts`, main's `dynamic-console.ts`) |
+
+The delta review of d0522116 asked to fold the twice-written receiver kinds of a value-reading method:
+`thisValueKinds`, beside `thisKinds`.
+
+### Merges with main cd473131 and 5fef13a7 (2026-12-05)
+
+Main brought String split's indexOf helper (#7849), the RegExp constructor (#7699) and one ToBoolean owner (#7739).
+Following the lead's rulings, no resolution leaves two mechanisms side by side. Per file:
+
+| File | Kept |
+| --- | --- |
+| `native-source-objects.ts` | #7732's per-adapter `own` helpers absorb main's `splitIndexOf`: an own helper may name the row whose function it is (`servedAs`). Where the realm serves String indexOf, split calls that row's function; otherwise the helper `split-index-of` is reserved and filled, with main's key and order. String indexOf's adapter is one const (`STRING_INDEX_OF`) both rows use. From #7739, main's `toPropertyDescriptor` over the dynamic value's ToBoolean (`dependencies.toBoolean`); the source objects reserve no ToBoolean of their own |
+| `native-dynamic-values.ts` | `selectNativeDynamicValues` takes one realm demand, `NativeRealmValueDemand { toBoolean, bigInts }`, in place of main's `realmNeedsToBoolean` and #7732's `bigIntsCarried`. The one ToBoolean takes the (wide-aware) BigInt arm whenever it is selected and BigInts can reach the carrier, including when only the realm asks for it |
+| `native-string-values.ts` | builds that demand: main's `nativeRealmNeedsToBoolean`, and whether the realm holds `%BigInt%` |
+| `realm-static-call.ts`, `dynamic-value-legalization.ts` | main's RegExp constructor beside the BigInt one |
+| `tests/issue-3518-native-realm-requirements.test.ts` | the BigInt ids, then main's `%RegExp%`, in catalog row order |
+| `tests/issue-7354-d1-dynamic-carrier.test.ts` | the selection's calls pass the empty realm demand |
+| `tests/issue-7354-o2-object-values.test.ts` | main's `defaultRegExpSplit` (#7849) is added to the expected `ProgramObjects`; the test is red on main 5fef13a7 without it |
+
+New test: a descriptor attribute that is a BigInt (`0n`, `1n`, `2^64`) reads through the one ToBoolean.

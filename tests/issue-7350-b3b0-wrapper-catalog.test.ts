@@ -99,9 +99,12 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
               "%String.prototype.match%",
               "%String.prototype.replace%",
               "%String.prototype.slice%",
+              "%String.prototype.split%",
               "%String.prototype.substring%",
             ]
           : []),
+        // (#7007) the decimal formats
+        ...(name === "Number" ? ["%Number.prototype.toFixed%", "%Number.prototype.toPrecision%"] : []),
         `%${name}.prototype.toString%`,
         ...(name === "String" ? ["%String.prototype.trim%"] : []),
         `%${name}.prototype.valueOf%`,

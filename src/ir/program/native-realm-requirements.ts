@@ -8,6 +8,8 @@ import {
   REGEXP_GETTER_IDS,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
+  MATH_ID,
+  MATH_OWN_PROPERTIES_SELECTOR,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -21,6 +23,7 @@ import {
   modelledRow,
   realmMethodId,
   type NativeRealmIntrinsic,
+  type NativeRealmProperty,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_TO_STRING_ID,
@@ -70,6 +73,8 @@ export interface NativeRealmDescription {
    */
   readonly restrictedFunctionAccessors: boolean;
   readonly scriptProperties?: readonly string[];
+  /** (#7372 slice 3) The global object's keys only a sloppy write creates: proven absent until it runs. */
+  readonly createdProperties?: readonly string[];
   readonly numberUses: readonly {
     readonly occurrence: number;
     readonly semanticOccurrence: number;
@@ -146,7 +151,9 @@ type Use = NativeObjectAccessRequirements["uses"][number];
 /** (#7354 G1) The catalog id `js.object.intrinsic` answers for `use`, if `use` is a call of it. */
 const intrinsicOf = (use: Use): string | undefined =>
   use.feature === "js.object.intrinsic" && use.selector !== undefined
-    ? NATIVE_VALUE_INTRINSICS[use.selector]
+    ? use.selector === MATH_OWN_PROPERTIES_SELECTOR
+      ? MATH_ID
+      : NATIVE_VALUE_INTRINSICS[use.selector]
     : undefined;
 /**
  * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
@@ -171,7 +178,7 @@ const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
  */
 const RAISING_FEATURES: Readonly<Record<RaisedErrorName, ReadonlySet<string>>> = {
   RangeError: new Set(["js.object.create-range-error", ...REGEXP_MATCH_CONTRACTS]),
-  SyntaxError: new Set(["js.object.construct-regexp", "js.object.json-parse"]),
+  SyntaxError: new Set(["js.object.construct-regexp"]),
 };
 /**
  * The errors the program raises beyond TypeError, in `NATIVE_ERROR_TAGS` order: only these does the realm reserve a
@@ -244,16 +251,19 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
 }));
 /** (#7699) The contracts that create a RegExp: a literal's, and a constructed one. */
 const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp", "js.object.construct-regexp"]);
-/** The contracts that create an array: ArrayCreate, (#7710) an own-key list and (#7715) a RegExp match result. */
-const ARRAY_CREATING: ReadonlySet<string> = new Set([
-  "js.object.json-parse",
+/** Uses that create an array or need its prototype (arguments objects hold the intrinsic Array.prototype.values). */
+const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
+  "js.object.create-arguments",
   "js.object.create-array",
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.regexp-exec",
+  "js.object.string-split",
+  "js.object.regexp-split",
+  "js.object.json-parse",
 ]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
-  creates: (use) => ARRAY_CREATING.has(use.feature),
+  creates: (use) => ARRAY_CONTRACTS.has(use.feature),
   always: [],
 };
 /** (#7574) The realm's root, which every program that holds `Object` can obtain (its `prototype`). */
@@ -321,8 +331,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     implied: bindsCaughtValue,
     // (#7350 B3e) A RangeError the legalization raises is the family's where it is held, and pins its constructor
     // (its prototype is `heldWith` it); it never makes the family held.
+    // (#7771) JSON.parse builds its SyntaxError with the family's own `js.object.create-error`, so it pins the
+    // constructor without being a raised error (`RAISING_FEATURES` reserve a creator outside the family).
     pinned: (uses) => [
       ...raisedErrors(uses).map((name) => `%${name}%`),
+      ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
       ...uses.flatMap(({ feature, selector }) => {
         const name =
           feature === "js.object.create-error" && selector !== undefined
@@ -344,11 +357,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // `length` throws the realm's RangeError (ArraySetLength), which a caught value can be.
   {
     members: familyIntrinsics(["Array"]),
-    contracts: ARRAY_CREATING,
+    contracts: ARRAY_CONTRACTS,
     base: ["%Array%", IS_ARRAY_ID],
     pinned: (uses, named) => [
       ...pinnedMembers([ARRAY_PROTOTYPE])(uses, named),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%Array.prototype%"] : []),
+      ...(uses.some(({ feature }) => feature === "js.object.create-arguments")
+        ? [realmMethodId("Array.prototype", "values")]
+        : []),
     ],
     throws: ["%RangeError%"],
   },
@@ -428,6 +444,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
+  // A named HasProperty use needs the actual root descriptor even if it never reads the method value.
+  if (uses.some((use) => use.feature === "js.object.has-resolved")) {
+    named.add(OBJECT_PROTOTYPE_ID);
+    named.add(objectPrototypeMethodId("valueOf"));
+  }
   const used = HELD_FAMILIES.filter(
     (family) =>
       family.members.some((id) => named.has(id)) ||
@@ -443,6 +464,11 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     ]),
   );
 }
+/** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
+const holdsValue =
+  (ids: ReadonlySet<string>) =>
+  (property: NativeRealmProperty): boolean =>
+    property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
 /**
  * (#7354 G1) The catalog rows of the realm `description` holds: those of every realm and those its held values bring,
  * (#7350 B3b-0) each as far as a realm models it (`modelledRow`); (#7561) a family row without the properties whose
@@ -459,12 +485,46 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
       callable !== undefined && heldWith === undefined && !values.has(id) ? [] : [id],
     ),
   );
+  const mathOwnProperties = description.objectUses.some(
+    (use) => use.feature === "js.object.intrinsic" && use.selector === MATH_OWN_PROPERTIES_SELECTOR,
+  );
   return held.map((row) => {
-    const properties = row.properties.filter(
-      (property) => property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id),
-    );
+    if (row.id === MATH_ID && !mathOwnProperties) {
+      const { initialStringKeys: _initialStringKeys, ...identity } = row;
+      return {
+        ...identity,
+        properties: row.properties.filter(
+          (property) => property.kind === "data" && property.value.kind === "intrinsic",
+        ),
+      };
+    }
+    const properties = row.properties.filter(holdsValue(ids));
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
+}
+/**
+ * The literal texts of the held rows, once each: each callable's initial name, a partially materialized object's
+ * complete initial string keys (#7816, which its own-miss guard compares), each property's string key and string
+ * value, skipping a property whose value the realm does not hold (#7354 A1). A superset of what the kernel seeds
+ * (`familyProperties`): any held row's id counts as held, since reserving a text the kernel never reads is harmless
+ * while a missing one fails the fill. The realm's literal plan and the public builtin declaration read this one set.
+ */
+export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): readonly string[] {
+  const held = holdsValue(new Set(rows.map((row) => row.id)));
+  return [
+    ...new Set(
+      rows.flatMap((row) => [
+        ...(row.callable ? [row.callable.initialName] : []),
+        ...(row.initialStringKeys ?? []),
+        ...row.properties
+          .filter(held)
+          .flatMap((property) => [
+            ...(property.key.kind === "string" ? [property.key.value] : []),
+            ...(property.kind === "data" && property.value.kind === "string" ? [property.value.value] : []),
+          ]),
+      ]),
+    ),
+  ];
 }
 function calculate(
   program: PreparedIrProgram,
@@ -487,8 +547,16 @@ function calculate(
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
     bindings.flatMap((binding) => (binding.objectProperty ? binding.names : [])),
   );
-  if (scriptProperties.length) held.add(GLOBAL_OBJECT_ID);
-  if (!selectedSource && !access.uses.length && !numbers.length && !scriptProperties.length) return undefined;
+  const createdProperties = program.startup.flatMap((plan) => plan.createdProperties ?? []);
+  if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
+  if (
+    !selectedSource &&
+    !access.uses.length &&
+    !numbers.length &&
+    !scriptProperties.length &&
+    !createdProperties.length
+  )
+    return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
   if (!anchor) fail("missing prepared entry anchor");
   return {
@@ -501,6 +569,7 @@ function calculate(
     intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
     ...(scriptProperties.length ? { scriptProperties } : {}),
+    ...(createdProperties.length ? { createdProperties } : {}),
     numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

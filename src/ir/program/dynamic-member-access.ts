@@ -18,13 +18,15 @@ import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
   functionPrototypeHolds,
-  primitivePrototypeMethod,
-  primitivePrototypeName,
+  FUNCTION_INHERITED_ROOT_KEYS,
   identityOnlyKeyRefusal,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
+  OBJECT_PROTOTYPE_ID,
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
   provesConstructorOwnMiss,
+  primitivePrototypeName,
+  primitivePrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { callPropertyReadBase, propertyReadError } from "./dynamic-property-read-base.js";
@@ -78,11 +80,12 @@ export interface MemberAccessBuilders
   readonly toNumber: Conversion;
   readonly kinds: Pick<KnownKinds, "learn">;
   readonly concat: (lhs: IrValueId, rhs: IrValueId, result: IrValueId) => IrInstr;
+  /** (#7574) The program can obtain the realm's root, `Object.prototype` (it holds the Object family). */
+  readonly root: boolean;
   /** (#7557) The program can obtain `Function.prototype` (it holds the Function family). */
   readonly functionPrototype: boolean;
   /** Held prototype objects whose built-in iterator descriptor the realm omits. */
-  readonly iteratorPrototypes?: readonly string[];
-  readonly root: boolean;
+  readonly iteratorPrototypes: readonly string[];
   readonly branch: (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType?: IrType) => IrInstr;
   readonly kindChain: (
     instr: IrInstr,
@@ -194,7 +197,7 @@ function constantKey(
 /** Ordinary lookup is valid when the receiver has no virtual String-wrapper indices. */
 function guardStringObjectIndices(
   b: MemberAccessBuilders,
-  { instr, recv }: MemberSite,
+  { instr, recv, key }: MemberSite,
   { operation, resultType }: Pick<Access, "operation" | "resultType">,
   name: string | undefined,
   result: IrValueId,
@@ -204,7 +207,7 @@ function guardStringObjectIndices(
   if (!b.objects.mayHoldStringObjects || (name !== undefined && !isArrayIndexKey(name))) return ordinary(result);
   const indexed = b.fresh();
   return [
-    ...stringObjectHasIndices(b, instr, recv, indexed),
+    ...stringObjectHasIndices(b, instr, recv, indexed, resultType === BOOLEAN ? undefined : key),
     b.branch(
       indexed,
       (r) => abort(`${operation} of an object that may be a String object: needs its index properties`, r),
@@ -300,6 +303,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     gap(`member read '${name}' in a program that creates no function value`);
   if (b.errors && V8_ERROR_KEYS.has(name))
     gap(`member read '${name}' (V8's own error property) where a value may be an error`);
+  const inheritsFromRoot = b.root && FUNCTION_INHERITED_ROOT_KEYS.has(name);
   const access: Access = {
     operation: `member read '${name}'`,
     resultType: b.carrier,
@@ -309,7 +313,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       if (kind === "object")
         return OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) ? "Object.prototype's accessor" : undefined;
       if (kind === "function")
-        return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
+        return BUILTIN_REACHABLE_KEYS.function.has(name) &&
+          !functionPrototypeHolds(name, b.functionPrototype) &&
+          !inheritsFromRoot
           ? "Function.prototype's properties"
           : undefined;
       if (MEMBER_ACCESS_ARM[kind] !== "primitive" || isStringOwnKey(kind, name)) return undefined;
@@ -332,7 +338,11 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         instr.recv,
         name,
         r,
-        (s) => [realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s)],
+        (s) => [
+          // The named Get needs the root descriptor even when the source reference to Object was folded.
+          ...(inheritsFromRoot ? b.realmIntrinsic(OBJECT_PROTOTYPE_ID, b.fresh()) : []),
+          realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s),
+        ],
         abort,
       ),
     // (#7693) A string's own keys come first.
@@ -345,17 +355,20 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   const kinds = b.kindsOf(instr.recv);
   const index = isArrayIndexKey(name);
   // Use one Get only when every possible base takes that same operation. The old String object index guard and
-  // the function arguments check remain part of the fallback, as do reads that require a per-kind refusal.
+  // the function arguments check remain part of the fallback, as do reads that require a per-kind refusal and
+  // (#7693) a string's own keys. (#7732) A family method the realm answers without its prototype (`primitiveRead`) is
+  // one of Object.prototype's keys, which the first test keeps out.
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
     kinds.length >= 3 &&
     kinds.includes("object") &&
     name !== "arguments" &&
     !(index && b.objects.mayHoldStringObjects) &&
-    !(kinds.includes("string") && (name === "length" || index)) &&
     kinds.every(
       (kind) =>
-        !access.missing(kind) && (MEMBER_ACCESS_ARM[kind] !== "primitive" || primitiveBase(b, kind) !== undefined),
+        !access.missing(kind) &&
+        !isStringOwnKey(kind, name) &&
+        (MEMBER_ACCESS_ARM[kind] !== "primitive" || primitiveBase(b, kind) !== undefined),
     )
   ) {
     const [ordinary, base] = [b.fresh(), b.fresh()];
@@ -560,6 +573,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     b.kinds.learn(key, [kind]);
     return [carried(site.key, key), key];
   };
+  const operation = `member ${deleting ? "delete" : write === undefined ? "read" : "write"} with a computed key`;
   const keyed = (
     receiver: "object" | "function",
     r: IrValueId,
@@ -618,8 +632,12 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         b.branch(known, readOrWrite, absent, s, resultType),
       ];
     };
+    const withKey = (key: IrValueId, lookup: (out: IrValueId) => IrInstr[]): IrInstr[] =>
+      receiver === "function"
+        ? lookup(r)
+        : guardStringObjectIndices(b, { ...site, key }, { operation, resultType }, undefined, r, abort, lookup);
     const kinds = b.kindsOf(site.key);
-    if (kinds.length === 1 && kinds[0] === "string") return named(site.key, r);
+    if (kinds.length === 1 && kinds[0] === "string") return withKey(site.key, (out) => named(site.key, out));
 
     // Strings and object coercions can produce any name. Other primitives use the direct access path.
     const namedKinds = kinds.filter(
@@ -627,22 +645,25 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     );
     const [text, key] = [b.fresh(), b.fresh()];
     const conversion = [...b.stringOf(instr, site.key, text), carried(text, key)];
-    if (namedKinds.length === kinds.length) return [...conversion, ...named(key, r)];
-    if (namedKinds.length === 0) return [...conversion, ...access(key, r)];
-    const lookup = b.fresh();
     return [
       ...conversion,
-      ...b.anyKind(instr, namedKinds, site.key, lookup),
-      b.branch(
-        lookup,
-        (out) => named(key, out),
-        (out) => access(key, out),
-        r,
-        resultType,
-      ),
+      ...withKey(key, (out) => {
+        if (namedKinds.length === kinds.length) return named(key, out);
+        if (namedKinds.length === 0) return access(key, out);
+        const lookup = b.fresh();
+        return [
+          ...b.anyKind(instr, namedKinds, site.key, lookup),
+          b.branch(
+            lookup,
+            (s) => named(key, s),
+            (s) => access(key, s),
+            out,
+            resultType,
+          ),
+        ];
+      }),
     ];
   };
-  const operation = `member ${deleting ? "delete" : write === undefined ? "read" : "write"} with a computed key`;
   return {
     operation,
     resultType,
@@ -677,10 +698,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       return b.kindChain(instr, site.key, r, byKey, b.kindsOf(site.key), resultType);
     },
     unread,
-    object: (r, abort, throwTypeError) =>
-      guardStringObjectIndices(b, site, { operation, resultType }, undefined, r, abort, (s) =>
-        keyed("object", s, throwTypeError, abort),
-      ),
+    object: (r, abort, throwTypeError) => keyed("object", r, throwTypeError, abort),
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
     primitive: (kind, r) => {
       const abort = (s: IrValueId) => b.abort(instr, `${operation} of ${article(kind)}`, s);
@@ -708,10 +726,10 @@ function accessIteratorKey(
   ordinary: (result: IrValueId) => IrInstr[],
   abort: Abort,
 ): IrInstr[] {
-  const prototypes = b.iteratorPrototypes ?? [];
+  const prototypes = b.iteratorPrototypes;
   const guarded = prototypes.reduceRight<(s: IrValueId) => IrInstr[]>(
     (otherwise, id) => (s) => {
-      const [proto, precedes] = [b.fresh(), b.fresh()];
+      const { prototype: proto, precedes, instrs } = keyPathReaches(b, recv, id, key);
       const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[Symbol.iterator]`, out);
       const unheld = (out: IrValueId) => {
         if (instr.kind !== "dyn.member_set") return missing(out);
@@ -729,31 +747,66 @@ function accessIteratorKey(
           ),
         ];
       };
-      return [
-        ...b.realmIntrinsic(id, proto),
-        ...b.selectorCall("js.object.key-path-unresolved", [recv, proto, key], 0, precedes),
-        b.branch(precedes, unheld, otherwise, s, resultType),
-      ];
+      return [...instrs, b.branch(precedes, unheld, otherwise, s, resultType)];
     },
     ordinary,
   );
-  const [absent, unmodelled] = [b.fresh(), b.fresh()];
+  const unresolved = unmodelledKeyPath(b, instr, recv, key, instr.kind === "dyn.member_set");
   return [
-    b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...b.selectorCall(
-      "js.object.key-path-unresolved",
-      [recv, absent, key],
-      Number(instr.kind === "dyn.member_set"),
-      unmodelled,
-    ),
+    ...unresolved.instrs,
     b.branch(
-      unmodelled,
+      unresolved.unmodelled,
       (r) => abort("a Symbol.iterator key reaches an unmodelled builtin object", r),
       guarded,
       result,
       resultType,
     ),
   ];
+}
+
+/** (#7839) The builders the key-path walks ask for. */
+type KeyPathBuilders = Pick<MemberAccessBuilders, "fresh" | "intrinsic" | "selectorCall" | "realmIntrinsic">;
+
+/**
+ * (#7839) Whether the walk from `recv` for `key` meets an identity-only object (whose keys are unknown) before it
+ * resolves `key`, into `unmodelled`; `write` asks for a write receiver's fixed mark too.
+ */
+export function unmodelledKeyPath(
+  b: KeyPathBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  key: IrValueId,
+  write: boolean,
+): { readonly unmodelled: IrValueId; readonly instrs: IrInstr[] } {
+  const [absent, unmodelled] = [b.fresh(), b.fresh()];
+  return {
+    unmodelled,
+    instrs: [
+      b.intrinsic(instr, "js.value.undefined", [], absent),
+      ...b.selectorCall("js.object.key-path-unresolved", [recv, absent, key], Number(write), unmodelled),
+    ],
+  };
+}
+
+/**
+ * (#7839) Whether the walk from `recv` reaches the realm's `id` (into `prototype`) without an own `key` on the way or
+ * on `id` itself, into `precedes`: the key then resolves to `id`'s projected property, which the realm may not hold.
+ */
+export function keyPathReaches(
+  b: KeyPathBuilders,
+  recv: IrValueId,
+  id: string,
+  key: IrValueId,
+): { readonly prototype: IrValueId; readonly precedes: IrValueId; readonly instrs: IrInstr[] } {
+  const [prototype, precedes] = [b.fresh(), b.fresh()];
+  return {
+    prototype,
+    precedes,
+    instrs: [
+      ...b.realmIntrinsic(id, prototype),
+      ...b.selectorCall("js.object.key-path-unresolved", [recv, prototype, key], 0, precedes),
+    ],
+  };
 }
 
 /** The (#7486) reason of {@link canonicalNumeric}'s run-time abort. */

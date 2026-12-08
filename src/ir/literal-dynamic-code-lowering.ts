@@ -5,12 +5,13 @@
  * the called script that holds its text, a `Function` site makes a fresh function object of its source's declaration.
  */
 import { irUnitFuncRef } from "./core/callable-bindings.js";
+import { irDynamic } from "./core/types.js";
 import type { IrFuncRef } from "./core/value-references.js";
 import { ts } from "../ts-api.js";
 import {
-  emitFunctionDeclarationObject,
+  emitSourceCallableObject,
   type FunctionValueHost,
-  type FunctionDeclarationUnit,
+  type SourceCallableUnit,
 } from "./function-declaration-values.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import type { IrValueId } from "./nodes.js";
@@ -19,11 +20,15 @@ export interface LiteralDynamicCodeResolver {
   /** The authenticated eval entry for the live bindings read from this caller. */
   literalCallerEval?(
     call: ts.CallExpression,
-  ): { unit: FunctionDeclarationUnit; inputs: readonly ts.Identifier[] } | undefined;
-  /** A called script initializer; null means that its text has no instructions. */
-  literalEvalCalledInit?(call: ts.CallExpression): IrFuncRef | null | undefined;
-  /** The declaration unit that the dynamic Function constructor instantiates. */
-  literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): FunctionDeclarationUnit | undefined;
+  ): { unit: SourceCallableUnit; inputs: readonly ts.Identifier[] } | undefined;
+  /**
+   * (#7363 A2) The module-init of the called script that holds this direct eval's literal text
+   * (`literal-dynamic-code.ts`): `null` when the text runs nothing; undefined when the call has no such script.
+   * `completion`: the init answers the eval's completion value.
+   */
+  literalEvalCalledInit?(call: ts.CallExpression): { init: IrFuncRef | null; completion: boolean } | undefined;
+  /** (#7487) The declaration unit of this literal `Function` site's source (`literal-dynamic-code.ts`); else none. */
+  literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): SourceCallableUnit | undefined;
 }
 
 /** The slice of the lowering context a site is lowered in. */
@@ -48,17 +53,19 @@ export function lowerLiteralDynamicCodeSite(
 ): IrValueId | null | undefined {
   const evaluation = read && ts.isCallExpression(site) && cx.resolver?.literalCallerEval?.(site);
   if (evaluation && read) {
-    const { unit, inputs } = evaluation;
-    cx.builder.emitCall(irUnitFuncRef({ unitId: unit.unitId, name: unit.unitName }), inputs.map(read), unit.returnType);
+    // A caller eval's source is a function declaration of the program, so it has its own unit.
+    const { unit, contract } = evaluation.unit;
+    const callee = irUnitFuncRef({ unitId: unit!.id, name: unit!.name });
+    cx.builder.emitCall(callee, evaluation.inputs.map(read), contract.returnType);
     return null;
   }
-  const init = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;
+  const evaluationSite = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;
   // (#7363 A4) The eval's text, a called script of the program; `null` when the text runs nothing.
-  if (init !== undefined) {
-    if (init !== null) cx.builder.emitCall(init, [], null);
-    return null;
+  if (evaluationSite) {
+    const { init, completion } = evaluationSite;
+    return init ? cx.builder.emitCall(init, [], completion ? irDynamic() : null) : null;
   }
   // (#7487) CreateDynamicFunction's function object, named "anonymous"; a fresh one each time the site runs.
   const unit = cx.resolver?.literalFunctionUnit?.(site);
-  return unit === undefined ? undefined : emitFunctionDeclarationObject(cx, unit, "anonymous");
+  return unit === undefined ? undefined : emitSourceCallableObject(cx, unit, "anonymous");
 }

@@ -40,7 +40,11 @@ import {
   moduleBindingDeclarationOrder,
   moduleBindingLexicalFlags as lexicalFlags,
 } from "./module-init-vars.js";
-import { isTopLevelStatementDeclaration, type ScriptVarModel } from "../shared/var-declaration-lists.js";
+import {
+  withVarDeclarationSymbol,
+  isTopLevelStatementDeclaration,
+  type ScriptVarModel,
+} from "../shared/var-declaration-lists.js";
 import {
   IrPlanningIdentityInvariantError,
   requireIrPlanningOwnerUnitId,
@@ -968,6 +972,8 @@ export interface IrModuleBindingResolverOptions {
    * `var` has a home: scripts stay excluded (the pre-#7105 rule).
    */
   readonly scriptVarHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
+  /** (#7831) A `let`/`const`'s home where the pipeline allocates its own globals; only `dynamic` is read. */
+  readonly lexicalHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
 }
@@ -998,19 +1004,9 @@ const NON_F64_NATIVE_NUMBER_ALIASES = new Set(["i8", "i16", "i32", "u8", "u16", 
 
 // ── (#4218 Phase 1) Binding queries through the oracle ────────────────
 //
-// The binding-resolution helpers below used to call
-// `checker.getSymbolAtLocation` directly — the single largest remaining
-// TS5-checker consumer after the lib-walk removal (~20k calls/corpus run).
-// They now go through the `TypeOracle` surface (`valueDeclarationOf` /
-// `declarationsOf`, added by #4218 P1): under the `checker` backend the
-// memoized `TsCheckerOracle` answers (same checker, per-node cache); under
-// the `inhouse` backend the binder answers with no checker at all.
-// Mirrors the `UpdateRetypeQuerySource` pattern in update-retyped-bindings.ts.
+// #4218 P1: the memoized checker oracle and the in-house binder share declaration lookup.
+// The checker can additionally recover lexical var declarations obscured by a with environment.
 type BindingQuerySource = ts.TypeChecker | Pick<TypeOracle, "valueDeclarationOf" | "declarationsOf">;
-
-function bindingOracle(source: BindingQuerySource): Pick<TypeOracle, "valueDeclarationOf" | "declarationsOf"> {
-  return "valueDeclarationOf" in source && "declarationsOf" in source ? source : checkerOracleOf(source);
-}
 
 /** Ordered declaration candidates: value declaration first, then the full
  * merged list — the exact priority the raw
@@ -1018,8 +1014,11 @@ function bindingOracle(source: BindingQuerySource): Pick<TypeOracle, "valueDecla
 export function bindingDeclarationCandidates(
   node: ts.Identifier,
   source: BindingQuerySource,
+  model?: ScriptVarModel,
 ): readonly (ts.Declaration | undefined)[] {
-  const oracle = bindingOracle(source);
+  const lexical = "resolveName" in source && withVarDeclarationSymbol(node, source, model);
+  if (lexical) return lexical.declarations ?? [];
+  const oracle = "declarationsOf" in source ? source : checkerOracleOf(source);
   const candidates = [oracle.valueDeclarationOf(node), ...oracle.declarationsOf(node)];
   return scriptVarBehindLibGlobal(node, candidates) ?? candidates;
 }
@@ -1106,7 +1105,7 @@ export function moduleBindingDeclarations(
 ): IrModuleBindingDeclaration[] {
   const sourceFile = node.getSourceFile();
   const direct = new Set<IrModuleBindingDeclaration>();
-  for (const candidate of bindingDeclarationCandidates(node, checker))
+  for (const candidate of bindingDeclarationCandidates(node, checker, model))
     if (isModuleBindingDeclaration(candidate, sourceFile, model)) direct.add(candidate);
   return [...direct].sort((a, b) => a.pos - b.pos);
 }
@@ -1132,7 +1131,7 @@ function directTopLevelDeclaration(
   const sourceFile = node.getSourceFile();
   const declaration = uniqueTopLevelVariableDeclaration(node, checker, model, true);
   if (!declaration) return undefined;
-  const candidates = bindingDeclarationCandidates(node, checker);
+  const candidates = bindingDeclarationCandidates(node, checker, model);
   if (candidates.length === 0) return undefined;
   if (lexicalFlags(declaration) !== 0) return declaration;
 
@@ -1185,6 +1184,12 @@ function scriptVarHomeOf(
   if (lexicalFlags(declaration) !== 0) return undefined;
   // (#7106 lever L2) Every home passes the one rule for a declaration that may never run.
   return bindingValue.reachableScriptVarHome(declaration, options?.scriptVarHome?.(declaration));
+}
+
+/** The storage the pipeline owns as the dynamic carrier: a `var`'s dynamic home, or (#7831) a `let`/`const`'s. */
+function ownsDynamicHome(declaration: IrModuleBindingDeclaration, options: IrModuleBindingResolverOptions): boolean {
+  if (lexicalFlags(declaration) === 0) return scriptVarHomeOf(declaration, options) === "dynamic";
+  return options.lexicalHome?.(declaration) === "dynamic";
 }
 
 /**
@@ -1726,12 +1731,12 @@ function writeValueMatches(
   resolve: (node: ts.Identifier) => IrLegacyModuleBindingIdentity | undefined,
 ): boolean {
   const valueExpr = unwrapParens(value);
-  // (#7106) The script dynamic home accepts any value: the IR lowers it to the
+  // (#7106, #7831) An owned dynamic home accepts any value: the IR lowers it to the
   // dynamic carrier or refuses the unit when it has no boxing producer. A bare
   // `null` is the exception the builder refuses at the write (from-ast's `null`
   // arm: `nullValueAdmissible` has no dynamic carrier for it). #7127 lowers it;
   // when that lands, this refusal goes.
-  if (targetKind.kind === "dynamic" && scriptVarHomeOf(declaration, options) === "dynamic")
+  if (targetKind.kind === "dynamic" && ownsDynamicHome(declaration, options))
     return valueExpr.kind !== ts.SyntaxKind.NullKeyword;
   if (targetKind.kind === "dynamic") {
     // The current IR boxing producer accepts exactly the three primitive
@@ -2467,31 +2472,22 @@ export function makeIrLegacyModuleBindingResolver(
     if (!valueKind && lexical && isModuleStringStorageType(declaredType, checker)) {
       valueKind = { kind: "string" } as const;
     }
-    // (#5289) An `any`/`unknown` module binding. ONE kind for both lanes,
-    // exactly like the `string` arm above — and for a stronger reason than
-    // "the backend picks the spelling": the two carriers here are chosen by
-    // ONE function of ONE flag on BOTH sides of the boundary.
+    // (#5289) An `any`/`unknown` module binding. ONE kind for both lanes, like the `string` arm above: legacy's
+    // allocation (`resolveWasmType`, src/codegen/index.ts) and IR's resolution (`resolveIrDynamicCarrierType`,
+    // src/codegen/any-helpers.ts) choose the carrier by ONE function of ONE flag (`ctx.fast` → `(ref null
+    // $AnyValue)`, else externref). `resolveModuleBindingGlobal`'s `dynamic` arm already calls the second, so
+    // admitting the binding does not WIDEN the storage-agreement check: a lane whose slot was widened for another
+    // reason disagrees loudly as an `abi-type-index-mismatch`, never silently.
     //
-    //   legacy allocation  `resolveWasmType`            (src/codegen/index.ts)
-    //     ctx.fast → `(ref null $AnyValue)` · else → externref
-    //   IR resolution      `resolveIrDynamicCarrierType` (src/codegen/any-helpers.ts)
-    //     ctx.fast → `(ref null $AnyValue)` · else → externref
+    // `let`/`const` only, deliberately excluding `var`, on the same measured grounds as R4-M1's string arm: every
+    // legacy arm that widens a module slot away from the checker-inferred type is `var`-specific, and the widened
+    // carrier is `externref`, which in FAST mode is not the dynamic carrier; that disagreement is only reportable as
+    // a hard Program-ABI invariant, so the arm excludes it by construction.
     //
-    // `resolveModuleBindingGlobal`'s `dynamic` arm already calls the second,
-    // so admitting the binding here does not WIDEN the storage-agreement check
-    // — it makes the check load-bearing for a population it never saw. A lane
-    // whose slot was widened for some other reason (see the `var` exclusion
-    // below) disagrees loudly as an `abi-type-index-mismatch`, never silently.
-    //
-    // `let`/`const` only, deliberately excluding `var`, on the same measured
-    // grounds as R4-M1's string arm: every legacy arm that widens a module
-    // slot away from the checker-inferred type is `var`-specific, and the
-    // widened carrier is `externref`, which in FAST mode is not the dynamic
-    // carrier. That disagreement is only reportable as a hard Program-ABI
-    // invariant, never as a demote, so the arm excludes it by construction.
-    if (!valueKind && lexical && isModuleDynamicStorageType(declaredType)) {
+    // (#7831) A pipeline that allocates its own globals gives an untyped `let`/`const` the same carrier, asked after
+    // every typed kind. The ordinary pipeline shares legacy's slots and names no `lexicalHome`, so it is unchanged.
+    if (!valueKind && lexical && (isModuleDynamicStorageType(declaredType) || ownsDynamicHome(lexical, options)))
       valueKind = { kind: "dynamic" } as const;
-    }
     if (!valueKind) return { kind: "unsupported", declaration, arm: "no-value-kind" };
     const capabilityCertified = scriptVarCapability !== undefined;
     if (!certifiedScriptVarUse(valueKind, capabilityCertified, node, declaration, classifyPrimitiveExpression))

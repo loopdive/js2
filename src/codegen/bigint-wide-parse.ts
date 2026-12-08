@@ -22,7 +22,7 @@ import {
   buildExactBigIntFromStringBody,
   buildExactBigIntFromStringLocals,
 } from "../runtime/wasmgc/values/bigint-wide-parse-body.js";
-import { wideTypes } from "./context/bigint-carrier-types.js";
+import { wideTypes } from "./registry/bigint-carrier-types.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { nativeStringLayoutOf } from "./native-strings-shared.js";

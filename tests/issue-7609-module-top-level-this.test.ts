@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { planTopLevelThis } from "../src/ir/this-binding.js";
+import { planSourceGoal, planTopLevelThis } from "../src/ir/this-binding.js";
 import {
   compile,
   compileMulti,
@@ -88,7 +88,7 @@ it.each(["script", "module"] as const)(
       ts.ScriptTarget.Latest,
       true,
     );
-    const plan = planTopLevelThis(source, goal, [source]);
+    const plan = planTopLevelThis(planSourceGoal(source, goal, [source]));
     const uses: ReturnType<typeof plan>[] = [];
     const visit = (node: ts.Node) => {
       if (node.kind === ts.SyntaxKind.ThisKeyword) uses.push(plan(node));

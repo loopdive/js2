@@ -21,7 +21,7 @@ export interface OrdinaryObjectGrowResources {
   readonly accessorFlag: number;
 }
 
-export const NATIVE_OBJECT_INITIAL_CAPACITY = 8;
+export { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 /** (#7700) The field of an ordinary object that counts its inserted own properties ({@link ordinaryObjectStorageFields}). */
 export const ORDINARY_OBJECT_COUNT_FIELD = 2;
 

@@ -44,6 +44,8 @@ export type RuntimeFeature =
   | "js.closure.publish-extras"
   | "js.closure.argument-extra"
   | "js.closure.extras-vector"
+  | "js.closure.publish-construct"
+  | "js.closure.take-new-target"
   | "js.closure.install-builtin-caller"
   | "js.closure.argument"
   | "js.closure.argument-count"
@@ -436,6 +438,7 @@ export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PR
 /** Semantic declarations only; no physical provider is granted by this catalogue. */
 export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-default",
+  "js.object.create-arguments",
   "js.object.create-null",
   "js.object.create-with-prototype",
   "js.object.define-data",
@@ -454,6 +457,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.computed-known",
   "js.object.create-type-error",
   "js.object.set",
+  "js.object.try-initialize-fresh",
+  "js.object.try-initialize-fresh-three",
   "js.object.has-brand",
   "js.object.is-ordinary-carrier",
   "js.object.create-date",
@@ -473,6 +478,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.has-own",
   "js.object.create-wrapper",
   "js.object.wrapper-data",
+  "js.object.number-format-exact",
   "js.object.has-source-closure-layout",
   "js.object.is-constructor",
   "js.object.string-index-of",
@@ -482,6 +488,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.ascii-switch-exit",
   "js.object.scan-ascii-word",
   "js.object.init-ascii-method",
+  "js.object.string-split",
+  "js.object.regexp-split",
   "js.object.string-char-code-at",
   "js.object.string-last-index-of",
   "js.object.string-substring",
@@ -509,6 +517,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.bigint-from-number",
   "js.object.bigint-to-string",
   "js.object.is-bigint",
+  "js.object.has-resolved",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -528,6 +537,7 @@ export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OrdinaryObjectRuntimeFeature> =
 );
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
+  "native.js.object.create-arguments",
   "native.js.object.create-null",
   "native.js.object.create-with-prototype",
   "native.js.object.define-data",
@@ -546,6 +556,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.computed-known",
   "native.js.object.create-type-error",
   "native.js.object.set",
+  "native.js.object.try-initialize-fresh",
+  "native.js.object.try-initialize-fresh-three",
   "native.js.object.has-brand",
   "native.js.object.is-ordinary-carrier",
   "native.js.object.create-date",
@@ -565,6 +577,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.has-own",
   "native.js.object.create-wrapper",
   "native.js.object.wrapper-data",
+  "native.js.object.number-format-exact",
   "native.js.object.has-source-closure-layout",
   "native.js.object.is-constructor",
   "native.js.object.string-index-of",
@@ -574,6 +587,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.ascii-switch-exit",
   "native.js.object.scan-ascii-word",
   "native.js.object.init-ascii-method",
+  "native.js.object.string-split",
+  "native.js.object.regexp-split",
   "native.js.object.string-char-code-at",
   "native.js.object.string-last-index-of",
   "native.js.object.string-substring",
@@ -601,6 +616,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.bigint-from-number",
   "native.js.object.bigint-to-string",
   "native.js.object.is-bigint",
+  "native.js.object.has-resolved",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

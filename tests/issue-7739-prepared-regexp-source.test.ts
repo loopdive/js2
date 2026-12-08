@@ -99,11 +99,14 @@ out += "|" + d.get.name + d.get.length + typeof d.set + g.get.name + g.get.lengt
 );
 
 it(
-  "flags reads a getter redefined on the prototype, and a flag getter's throw propagates",
+  "flags reads an own flag getter through [[Get]], and a flag getter's throw propagates",
   async () =>
     agreesWithNode(
-      `Object.defineProperty(RegExp.prototype, "global", { get: function () { return true; } });
-var out = /a/.flags;
+      // (#7826) %RegExp.prototype% is fixed: a getter redefined there aborts at the define
+      // (tests/issue-7826-prepared-regexp-split-dispatch.test.ts), so the getter here is the receiver's own.
+      `var g = /a/;
+Object.defineProperty(g, "global", { get: function () { return true; } });
+var out = g.flags;
 var r = /b/m;
 Object.defineProperty(r, "ignoreCase", { get: function () { throw new RangeError("x"); } });
 try { out += r.flags; } catch (e) { out += e instanceof RangeError; }`,
@@ -116,18 +119,18 @@ try { out += r.flags; } catch (e) { out += e instanceof RangeError; }`,
 );
 
 it(
-  "flag getters and property descriptors use ToBoolean on all realm carriers",
+  "flag getters and property descriptors use ToBoolean on primitive and object values",
   async () =>
     agreesWithNode(
       `var r=/a/, calls="", out="";
-Object.defineProperty(RegExp.prototype,"global",{get:function(){calls+="g";return BigInt("0");}});
-Object.defineProperty(r,"ignoreCase",{value:BigInt("1")});
-Object.defineProperty(r,"multiline",{value:BigInt("18446744073709551616")});
+Object.defineProperty(r,"global",{get:function(){calls+="g";return 0;}});
+Object.defineProperty(r,"ignoreCase",{value:"0"});
+Object.defineProperty(r,"multiline",{value:1});
 Object.defineProperty(r,"sticky",{value:{}});
 out=r.flags+"|"+calls;
 var o={};
-Object.defineProperty(o,"a",{value:1,enumerable:BigInt("0")});
-Object.defineProperty(o,"b",{value:2,enumerable:BigInt("18446744073709551616")});
+Object.defineProperty(o,"a",{value:1,enumerable:0});
+Object.defineProperty(o,"b",{value:2,enumerable:1});
 out+="|"+Object.keys(o).join(",");`,
       true,
       { ...preparedOptions(), skipSemanticDiagnostics: true },

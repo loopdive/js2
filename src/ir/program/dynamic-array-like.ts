@@ -15,8 +15,7 @@ import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { unlessStringObject } from "./own-property-guards.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
+import type { Arm } from "./dynamic-value-chains.js";
 
 /**
  * The answer of pop, and of push without arguments, on a String or String object: their first write fails, as a
@@ -29,7 +28,7 @@ export const stringMutation =
     typeErrorAnswer(b, instr, `Array.prototype.${method} cannot change a String's length or characters`, result);
 
 /**
- * The `onString` of a method that reads a String's elements as an array-like (join): a String converts to its String
+ * The `onString` of a method that reads a String's elements as an array-like (join, forEach, every, filter): a String converts to its String
  * object like any primitive, and a String object reads through {@link unlessStringObject}.
  */
 export const STRING_ELEMENTS = Symbol("string elements");
@@ -37,13 +36,13 @@ export const STRING_ELEMENTS = Symbol("string elements");
 /**
  * ToObject(`this`) of `call` into the object `body` reads, into `result`; a String or a String object answers
  * `onString` instead (e.g. {@link stringMutation}), unless it is {@link STRING_ELEMENTS}. Null and undefined are
- * ToObject's TypeError.
+ * ToObject's TypeError. Omit `onString` for a method that keeps the boxed String as a whole value.
  */
 export function arrayLikeReceiver(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
   method: string,
-  onString: Arm | typeof STRING_ELEMENTS,
+  onString: Arm | typeof STRING_ELEMENTS | undefined,
   body: (object: IrValueId) => Arm,
   result: IrValueId,
 ): IrInstr[] {
@@ -54,7 +53,7 @@ export function arrayLikeReceiver(
     receiver,
     object,
     (kind, r) => {
-      if (kind === "string" && onString !== STRING_ELEMENTS) return onString(r);
+      if (kind === "string" && typeof onString === "function") return onString(r);
       const converted = toObjectOf(b, receiver, kind, r);
       if (!converted) return typeErrorAnswer(b, instr, TO_OBJECT, r);
       if (!canMakeWrapper(b.program.objects, converted.wrapper))
@@ -64,6 +63,7 @@ export function arrayLikeReceiver(
     receiverKinds(b, receiver, detached),
     CARRIER,
   );
+  if (onString === undefined) return [...toObject, ...body(object)(result)];
   if (onString === STRING_ELEMENTS)
     return [...toObject, ...unlessStringObject(b, instr, b.program, object, undefined, body(object))(result)];
   if (!b.program.objects.mayHoldStringObjects) return [...toObject, ...body(object)(result)];
@@ -141,6 +141,18 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
     { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: text, resultType: STRING },
     carried(text, key),
   ];
+}
+
+/** CreateDataProperty(`object`, ToString(`index`), `value`), `descriptor` being the full data descriptor word. */
+export function defineIndex(
+  b: ObjectStaticBuilders,
+  object: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
+  descriptor: IrValueId,
+): IrInstr[] {
+  const key = b.fresh();
+  return [...indexKey(b, index, key), realmCall("js.object.define-data", [object, key, value, descriptor])];
 }
 
 /** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */

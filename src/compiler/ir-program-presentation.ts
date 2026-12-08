@@ -1,5 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
+import { createsFunctionObjects, exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
+import { exportsAsValue, isClassValueDeclaration, valueBindingName } from "../ir/function-declaration-values.js";
+import { isClassMemberDeclaration } from "../ir/class-values.js";
+import { newTargetParameter } from "../ir/this-binding.js";
+import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
@@ -24,7 +28,7 @@ import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/program-physical-plan.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
-import { runsAtStartup } from "../ir/module-init-plan.js";
+import { runsAtStartup } from "../ir/program/startup.js";
 import type { WasmModule } from "../ir/types.js";
 import type { IrType } from "../ir/core/types.js";
 import { runIrProgramDriver } from "./ir-program-driver.js";
@@ -126,6 +130,8 @@ export type PreparedIrPipelinePresentationResult =
   | Exclude<IrProgramPresentationResult, { kind: "prepared-presentation" }>;
 
 type PresentationSlot = "number" | "boolean" | "promise";
+/** (#7829) A global's slot: a number in its own Wasm type, or any other value in the dynamic-value carrier. */
+type GlobalSlot = "number" | "value";
 /** A declaration whose every parameter and result has a number/Boolean/Promise slot capture. */
 interface PrimitiveDeclaration {
   readonly slots: "primitive";
@@ -150,17 +156,23 @@ const numeric = (type: ValType): boolean => ["i32", "i64", "f32", "f64"].include
 function booleanCarrier(type: ValType): boolean {
   return type.kind === "i32" && type.boolean === true && type.symbol === undefined && type.int32 === undefined;
 }
-function sourceSlotMatches(slot: PresentationSlot, type: IrType | undefined): boolean {
-  if (slot === "promise")
+/** A slot held in an `externref`: a Promise, or (#7829) the dynamic-value carrier. */
+const externSlot = (slot: PresentationSlot | GlobalSlot): boolean => slot === "promise" || slot === "value";
+function sourceSlotMatches(slot: PresentationSlot | GlobalSlot, type: IrType | undefined): boolean {
+  if (externSlot(slot))
     return type?.kind === "val" && preparedIrDataMismatch(type.val, { kind: "externref" }) === undefined;
   if (!type || type.kind !== "val") return false;
   if (slot === "boolean") return type.typeRef === undefined && booleanCarrier(type.val);
   return numeric(type.val) && (type.val.kind !== "i32" || type.val.boolean !== true);
 }
-function physicalSlotMatches(slot: PresentationSlot, physical: ValType, logical: IrType | undefined): boolean {
+function physicalSlotMatches(
+  slot: PresentationSlot | GlobalSlot,
+  physical: ValType,
+  logical: IrType | undefined,
+): boolean {
   return (
     sourceSlotMatches(slot, logical) &&
-    (slot === "promise"
+    (externSlot(slot)
       ? physical.kind === "externref"
       : logical?.kind === "val" && physical.kind === logical.val.kind) &&
     (slot !== "boolean" || booleanCarrier(physical))
@@ -263,7 +275,8 @@ interface GlobalCapture {
   start: number;
   end: number;
   name: string;
-  numeric: boolean;
+  /** Absent: the binding has no slot an export may present. */
+  slot?: GlobalSlot;
 }
 interface PresentationCapture {
   input: IrWholeProgramPreparationInput;
@@ -308,13 +321,16 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         sourceFile: source.fileName,
       });
   }
+  // (#7829) The preparation's carrier-export projection, which must be the one these options ask for.
+  const values = input.exportCarrierProjection !== undefined;
   checkPreparedPresentationProfile(options, backend, policy, gap);
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||
     (options.moduleName ?? "module") !== backend.moduleName ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
-    (options.deferTopLevelInit === true) !== input.deferTopLevelInit
+    (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
+    (values && input.exportCarrierProjection !== exportCarrierProjection(backend, options.wit))
   )
     gap(
       "options",
@@ -335,60 +351,56 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
     gap("codegenOptions.link", "option-association", "resolved link collection must agree with captured options");
   const declarations: DeclarationCapture[] = [];
   const globals: GlobalCapture[] = [];
-  function classify(type: ts.Type): "number" | "boolean" | "void" | undefined {
-    if ((type.flags & ts.TypeFlags.NumberLike) !== 0) return "number";
-    if ((type.flags & ts.TypeFlags.BooleanLike) !== 0) return "boolean";
-    if ((type.flags & ts.TypeFlags.Void) !== 0) return "void";
-    return undefined;
-  }
   for (const source of input.sourceFiles) {
     for (const statement of source.statements) {
+      const span = (node: ts.Node) => ({ sourceFile: source.fileName, start: node.getStart(source), end: node.end });
+      // (#7829) A function declaration is a global witness for its home, if it has one: the join finds the witness only
+      // through the home's startup binding, which shares its span and name. (#7840) So is a class declaration.
+      if (values && ((ts.isFunctionDeclaration(statement) && statement.body) || isClassValueDeclaration(statement)))
+        globals.push({ ...span(statement), name: valueBindingName(statement), slot: "value" });
       if (!ts.isVariableStatement(statement)) continue;
       // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
-      // `export { name }` of one is refused at the export join, whose witness must be numeric.
+      // `export { name }` of one is refused at the export join, whose witness must have a slot.
       const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
       for (const declaration of statement.declarationList.declarations) {
         if (!ts.isIdentifier(declaration.name)) continue;
-        const span = { sourceFile: source.fileName, start: declaration.getStart(source), end: declaration.end };
-        const numeric = classify(input.checker.getTypeAtLocation(declaration)) === "number";
-        if (exported && !numeric)
-          gap("declaration", "non-numeric-boundary", "top-level global storage needs a numeric source classification", {
-            sourceFile: source.fileName,
-          });
-        globals.push({ ...span, name: declaration.name.text, numeric });
-      }
-    }
-    const visit = (node: ts.Node): void => {
-      if (ts.isFunctionDeclaration(node) && node.body) {
-        const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
-        const signature = input.checker.getSignatureFromDeclaration(node);
-        const params: PresentationSlot[] = [];
-        let unsupportedParam = false;
-        for (const param of node.parameters) {
-          const kind = classify(input.checker.getTypeAtLocation(param));
-          if (
-            kind === "number" ||
-            (kind === "boolean" && !param.questionToken && !param.dotDotDotToken && !param.initializer)
-          )
-            params.push(kind);
-          else unsupportedParam = true;
-        }
-        const returnType = signature && input.checker.getReturnTypeOfSignature(signature);
-        const fulfillmentType = returnType && sourcePromiseFulfillment(input.checker, returnType);
-        const fulfillment = fulfillmentType && classify(fulfillmentType);
-        const result: PresentationSlot | "void" | undefined = fulfillment
-          ? "promise"
-          : returnType && classify(returnType);
-        const synchronous =
-          !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) && !node.asteriskToken;
-        const primitive = signature && !unsupportedParam && result;
-        const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
-        if (!exported && synchronous && !primitive) declarations.push(Object.freeze({ ...loc, slots: "none" }));
-        else if (!primitive || (!synchronous && (result !== "promise" || node.asteriskToken)))
+        // A Boolean global keeps its own `i32` storage, which no global export presents.
+        const kind = primitiveKind(input.checker.getTypeAtLocation(declaration));
+        const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
+        if (exported && !slot)
           gap(
             "declaration",
             "non-numeric-boundary",
-            "complete synchronous numeric or Boolean function declarations are required",
+            "top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot",
+            { sourceFile: source.fileName },
+          );
+        globals.push({ ...span(declaration), name: declaration.name.text, ...(slot ? { slot } : {}) });
+      }
+    }
+    const visit = (node: ts.Node): void => {
+      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it.
+      if (isClassMemberDeclaration(node))
+        declarations.push(
+          Object.freeze({ sourceFile: source.fileName, start: node.getStart(source), end: node.end, slots: "none" }),
+        );
+      if (ts.isFunctionDeclaration(node) && node.body) {
+        const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
+        // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
+        const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
+        const presented = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
+        const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
+        const ordinary =
+          !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) && !node.asteriskToken;
+        // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
+        if (!presented && (exported ? exportsAsValue(input.checker, node, input) : ordinary))
+          declarations.push(Object.freeze({ ...loc, slots: "none" }));
+        else if (!presented)
+          gap(
+            "declaration",
+            "non-numeric-boundary",
+            leadsWithNewTarget
+              ? "an exported function that reads new.target has no slot for it in its export's signature (#7844)"
+              : "complete synchronous numeric or Boolean function declarations are required",
             { sourceFile: source.fileName },
           );
         else
@@ -396,7 +408,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
             Object.freeze({
               ...loc,
               slots: "primitive",
-              params: Object.freeze(params),
+              params: Object.freeze([...presented.params]),
               ...(options.wit
                 ? {
                     witParamNames: Object.freeze(
@@ -404,10 +416,10 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
                     ),
                   }
                 : {}),
-              results: Object.freeze(result === "void" ? [] : [result]),
-              synchronous,
+              results: Object.freeze(presented.result === "void" ? [] : [presented.result]),
+              synchronous: presented.synchronous,
               exported,
-              ...(fulfillment ? { fulfillment } : {}),
+              ...(presented.fulfillment ? { fulfillment: presented.fulfillment } : {}),
             }),
           );
       }
@@ -533,7 +545,7 @@ function checkAbiExports(
             row.end === binding.binding.end &&
             binding.binding.names.length === 1 &&
             row.name === binding.binding.names[0] &&
-            row.numeric,
+            row.slot !== undefined,
         );
       const global =
         slot?.space === "global"
@@ -549,15 +561,13 @@ function checkAbiExports(
         physical.length !== 1 ||
         physical[0]!.desc.kind !== "global" ||
         physical[0]!.desc.index !== slot.index ||
-        type.kind !== "val" ||
-        !numeric(type.val) ||
-        global.type.kind !== type.val.kind ||
+        !physicalSlotMatches(witnesses[0]!.slot!, global.type, type) ||
         global.mutable !== target.contract.mutable
       )
         gap(
           "exports",
           "global-export-join",
-          "primitive source binding, global ABI slot and physical export must join exactly",
+          "source binding slot, global ABI slot and physical export must join exactly",
           { bindingId: plan.id },
         );
       if (witExports)
@@ -944,14 +954,6 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   return presentation;
 }
 
-function sourcePromiseFulfillment(checker: ts.TypeChecker, type: ts.Type): ts.Type | undefined {
-  const ambient = checker.resolveName("Promise", undefined, ts.SymbolFlags.Type, false);
-  if (!ambient?.declarations?.length || !ambient.declarations.every((row) => row.getSourceFile().isDeclarationFile))
-    return undefined;
-  if (!(type.flags & ts.TypeFlags.Object) || type.getSymbol() !== ambient) return undefined;
-  const args = checker.getTypeArguments(type as ts.TypeReference);
-  return args.length === 1 ? args[0] : undefined;
-}
 function promiseContractMatches(
   declaration: PrimitiveDeclaration,
   promise: Extract<PreparedIrProgram["abi"]["entries"][number]["contract"], { kind: "callable" }>["promise"],

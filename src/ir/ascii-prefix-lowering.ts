@@ -101,7 +101,7 @@ export function emitAsciiPrefixPlan(
   scope: ReadonlyMap<string, ScopeBinding>,
   returns: IrType | null,
   body: readonly IrInstr[],
-): void {
+): IrValueId | undefined {
   const receiver = scope.get("this");
   if (receiver?.kind !== "local") return;
   const plan = planAsciiPrefix(stmt);
@@ -131,13 +131,15 @@ export function emitAsciiPrefixPlan(
   emitWordExit(b, stmt, plan, operands, scope, returns, clear);
   const count = b.emitCall(
     irIntrinsicFuncRef("js.object.advance-ascii-prefix"),
-    [...operands.source, ...operands.consume],
+    [...operands.source, ...operands.consume, ...ints(b, plan.exit)],
     IR_I32,
   )!;
+  // The low result bit marks completion (EOF or a proven exit); the remaining bits count consumed code units.
   if (flag?.kind === "slot") {
-    const consumed = b.emitBinary("i32.ne", count, zero(b), IR_BOOL);
+    const consumed = b.emitBinary("i32.ge_u", count, b.emitConst({ kind: "i32", value: 2 }, IR_I32), IR_BOOL);
     b.emitIfStmt({ cond: consumed, then: b.collectBodyInstrs(clear), else: [] });
   }
+  return b.emitBinary("i32.and", count, b.emitConst({ kind: "i32", value: 1 }, IR_I32), IR_BOOL);
 }
 
 /** Resolve the live method, then lower the actual argument under its proved module binding. */

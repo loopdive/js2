@@ -3,12 +3,10 @@
  * The Prepared source producer's direct-call plans: the program call graph's, and those it does not hold. The call
  * graph walks each function declaration's own body, so it plans neither a call in top-level code (the module-init) nor
  * (#7354 F1b, R7) a call inside a closure a unit creates. from-ast lowers a closure's body in its enclosing terminal
- * unit's context (the lifted body keeps that unit as its plan owner), so every such call is planned under that unit: a
- * call of a top-level function declaration by name is its direct call wherever it appears.
+ * unit's context, so a call of a named declaration needs the same plan inside and outside the unit body.
  *
- * (#7354 C2, C2-D2) A function that binds its own `this` reads the receiver the dispatcher installed, so it may be
- * entered only through the dispatcher (a call through its value, `new`): a direct call installs no receiver and
- * refuses by name.
+ * A receiver-reading declaration with a prepared function home uses its value.
+ * The dispatcher supplies undefined for a bare name call and restores its own call state.
  */
 import { ts } from "../ts-api.js";
 import { preparedIrProgramCallableResults } from "./program-callable-contract.js";
@@ -16,14 +14,17 @@ import { someReturnedValue } from "./function-returns.js";
 import type { IrType } from "./core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "./ast-lowering-plans.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
+import { isClassMemberDeclaration } from "./class-values.js";
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import { makeIrIdentityImportedFunctionResolver } from "./imported-functions.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
+import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "./planning-identity.js";
 import type { IrModuleInitPlan } from "./program/startup.js";
 import type { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { ProgramDynamicContracts } from "./source-dynamic-contracts.js";
+import { newTargetContract } from "./this-binding.js";
+import { onPreparedDynamicLane } from "./function-object-lowering.js";
 
 export function sourceCallSignature(
   declaration: ts.FunctionDeclaration,
@@ -37,6 +38,7 @@ export function sourceCallSignature(
     resultTypes: bodyResult ? [bodyResult] : [],
   });
   const returnType = results[0] ?? null;
+  const newTarget = newTargetContract(declaration, onPreparedDynamicLane(resolver));
   if (
     returnType === null &&
     resolver.createsFunctionObjects?.() &&
@@ -45,8 +47,8 @@ export function sourceCallSignature(
     declaration.body &&
     !someReturnedValue(declaration.body, () => true)
   )
-    return { params, returnType, returnsImplicitUndefined: true };
-  return { params, returnType };
+    return { params, returnType, returnsImplicitUndefined: true, ...newTarget };
+  return { params, returnType, ...newTarget };
 }
 
 function unsupported(detail: string): never {
@@ -55,8 +57,8 @@ function unsupported(detail: string): never {
 
 /**
  * Every direct call of the program: the call graph's `uses`, then every call of a top-level function by name in
- * top-level code and in the closures of every unit, under the terminal unit that lowers it (`diagnostic.active` names
- * the unit being planned).
+ * top-level code, in the closures of every unit and (#7840) in a class member's body, under the terminal unit that
+ * lowers it (`diagnostic.active` names the unit being planned).
  */
 export function prepareSourceDirectCalls(
   checker: ts.TypeChecker,
@@ -65,22 +67,24 @@ export function prepareSourceDirectCalls(
   startup: readonly IrModuleInitPlan[],
   signatures: ReadonlyMap<IrUnitId, IrDirectCallSignature>,
   uses: ReturnType<typeof buildIrProgramCallableBindingGraph>["uses"],
-  codeStrictness: ProgramDynamicContracts["codeStrictness"],
-  diagnostic: { active: IrUnitId | undefined },
+  contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues">,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan> {
   const directCalls = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
-  // (#7354 H2, #7372 2a-3) A call of a rewritten declaration reads its binding: no direct call.
-  const rewritten = (unitId: IrUnitId): boolean => {
+  const { codeStrictness } = contracts;
+  const declarationValues = new Set(contracts.declarationValues);
+  const requiresBindingCall = (unitId: IrUnitId): boolean => {
     const declaration = identity.declarationByUnitId.get(unitId);
     return (
       declaration !== undefined &&
       ts.isFunctionDeclaration(declaration) &&
       declaration.name !== undefined &&
-      preparedBindingRewritten(checker, declaration.name)
+      (preparedBindingRewritten(checker, declaration.name) ||
+        (declarationValues.has(declaration) && codeStrictness(declaration).ambientThisStrict !== undefined))
     );
   };
   for (const use of uses) {
-    if (rewritten(use.targetUnitId)) continue;
+    if (requiresBindingCall(use.targetUnitId)) continue;
     diagnostic.active = use.ownerUnitId;
     const signature = signatures.get(use.targetUnitId);
     const target = identity.terminalByUnitId.get(use.targetUnitId);
@@ -97,7 +101,7 @@ export function prepareSourceDirectCalls(
     const target =
       callableResolver.resolveImportedFunctionTarget(call.expression) ??
       callableResolver.resolveTopLevelFunctionValueTarget(call.expression);
-    if (!target || rewritten(target.targetUnitId)) return;
+    if (!target || requiresBindingCall(target.targetUnitId)) return;
     const signature = signatures.get(target.targetUnitId);
     if (!signature) unsupported(`startup call ${target.targetUnitId} has no complete declared contract`);
     directCalls.set(call, {
@@ -122,9 +126,11 @@ export function prepareSourceDirectCalls(
   }
   for (const unit of identity.inventory.terminalUnits) {
     const declaration = identity.declarationByUnitId.get(unit.id);
-    if (unit.kind === "module-init" || !declaration || !ts.isFunctionDeclaration(declaration)) continue;
+    // (#7840) The call graph plans no call in a class member's body: every call by name there is planned here.
+    const member = isClassMemberDeclaration(declaration);
+    if (unit.kind === "module-init" || !declaration || !(ts.isFunctionDeclaration(declaration) || member)) continue;
     diagnostic.active = unit.id;
-    ts.forEachChild(declaration, (child) => visit(unit.id, child, false));
+    ts.forEachChild(declaration, (child) => visit(unit.id, child, member));
   }
   for (const { ownerUnitId, target } of directCalls.values()) {
     const declaration =

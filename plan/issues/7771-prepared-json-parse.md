@@ -78,3 +78,33 @@ three programs including parsing with and without a reviver. Six end-to-end
 Node-agreement tests include wrong-expectation twins for the reviewed fixes. In six nearby test
 suites, 180 cases passed and one was skipped. The remaining JSON.stringify
 replacer assertion also failed on stock.
+
+## Merge with main (2026-12-07)
+
+Main `200435183abe` had replaced the hand-written Math family with catalog
+rows for the realm's plain objects (#7709, `PlainObject` and
+`REALM_OBJECT_ROWS`) and the per-adapter helper parameters of
+`native-source-objects.ts` with `OwnHelper` rows. The merge puts JSON on those
+mechanisms instead of keeping a second, JSON-only copy of each:
+
+- JSON is a third `PlainObject` row. Its identifier read, `typeof`, object tag
+  and held family come from the shared rows. Two fields carry what only JSON
+  has: its own `@@toStringTag` property, and method rows that stay
+  `unavailable` in the catalog as before.
+- `JSON.parse` is one entry of `REALM_OBJECT_ALGORITHMS`, so a direct call is
+  answered at its site and a detached one in the built-in caller, as `Math.pow`
+  is. The separate identity test in `dynamic-builtin-call.ts` is gone.
+- A program that may parse still holds `parse` as a value. That installs the
+  built-in caller, whose three-argument dispatcher the reviver walk calls.
+- The parser stays one pack with its own types. Its entry function is the
+  `js.object.json-parse` adapter's helper in the `own` list.
+
+Checked on the merged tree on 2026-12-07: the scoped Prepared Standalone run
+of `built-ins/JSON/parse` passed 57 of 77 files. Of the 42 files named after
+ES5 section 15.12, all passed except `S15.12.2_A1.js`, as in the result above.
+Thirty-two ad-hoc programs gave the
+same verdict on the merge as on the PR head `bdc2fda8cf0b`.
+`tests/issue-7354-ty-typeof-comparisons.test.ts` expected `typeof JSON` to
+refuse, which this change makes stale. Its row now checks node's answer,
+"object". The same edit moves the `Symbol` row, already red on main since
+#7773 and #7713, to node's "function".

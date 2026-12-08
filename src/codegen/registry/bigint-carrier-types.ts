@@ -4,7 +4,7 @@
  * imports, so a codegen file that needs the indices does not import `bigint-wide.ts` and join its import cycle.
  */
 import type { BigIntCarrierTypes } from "../../runtime/wasmgc/values/bigint-carrier-body.js";
-import type { CodegenContext } from "./types.js";
+import type { CodegenContext } from "../context/types.js";
 
 /** The narrow, limbs and wide carrier types, or undefined when the module has no wide form. */
 export function wideTypes(ctx: CodegenContext): BigIntCarrierTypes | undefined {

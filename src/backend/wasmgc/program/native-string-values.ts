@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { nativeSourceObjectReadsDescriptor } from "../resources/native-source-objects.js";
-import { BIGINT_ID, regexpGetterId } from "../../../runtime/contracts/native-realm-catalog.js";
+import { BIGINT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import { closureInvocationKind } from "../../../ir/core/closure-invocation-callables.js";
@@ -21,6 +20,7 @@ import { nativeStringInvocationRequirements } from "./native-invocation-abi.js";
 import { selectNativeBooleans, type NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 import type { PreparedIrProgramFailure } from "../../../ir/program/prepared-contracts.js";
 import { REGEXP_MATCH_CONTRACTS } from "../../../runtime/contracts/native-realm-catalog.js";
+import { nativeRealmNeedsToBoolean } from "../resources/native-source-objects.js";
 import {
   collectNativeStringValueDemands,
   nativeStringsReachCarrier,
@@ -159,6 +159,7 @@ export type NativeStringValuePlanningOutcome =
   | {
       readonly kind: "planned";
       readonly plan: NativeStringValuePhysicalPlan;
+      readonly outputRequirements?: NativeStringOutputRequirements;
       readonly invocationRequirements?: NativeInvocationRequirements;
       readonly realmLiterals?: NativeRealmLiteralPlan;
     }
@@ -347,9 +348,13 @@ export function planNativeStringValuePhysical(
   const dynamicValues = selectNativeDynamicValues(
     demands.intrinsics.filter((row) => executable(row.occurrence)).map((row) => row.instruction),
     nativeStringsReachCarrier(demands),
-    realmRequirements?.description.intrinsics.includes(BIGINT_ID) === true,
-    realmRequirements?.description.intrinsics.includes(regexpGetterId("flags")) ||
-      objectUses.some(({ feature }) => nativeSourceObjectReadsDescriptor(feature)),
+    {
+      toBoolean: nativeRealmNeedsToBoolean(
+        realmRequirements?.description.intrinsics ?? [],
+        objectUses.map(({ feature }) => feature),
+      ),
+      bigInts: realmRequirements?.description.intrinsics.includes(BIGINT_ID) === true,
+    },
   );
   const numeric =
     invocation ||
@@ -491,6 +496,7 @@ export function planNativeStringValuePhysical(
   issuedPlans.set(plan, { demands, invocationRequirements, realmLiterals, literalIndex });
   return {
     kind: "planned",
+    ...(output ? { outputRequirements } : {}),
     ...(invocationRequirements ? { invocationRequirements } : {}),
     ...(realmLiterals ? { realmLiterals } : {}),
     plan,

@@ -163,7 +163,9 @@ export interface RealmErrorBuilders {
  * (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each, or (#7732) the Error
  * constructor whose `js.object.create-error` does (a SyntaxError, held where the Error family is).
  */
-type RealmErrorContract = "js.object.create-type-error" | "js.object.create-range-error" | RealmConstructor<"error">;
+type RealmErrorContract = RealmTypeErrorContract | "js.object.create-range-error" | RealmConstructor<"error">;
+/** (#7844) The realm contract that builds a TypeError, which the front end also throws (`throw-type-error.ts`). */
+export type RealmTypeErrorContract = "js.object.create-type-error";
 
 /**
  * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one
@@ -262,15 +264,28 @@ export interface StringObjectTest {
   readonly data: IrValueId;
 }
 
-/** Whether the object `object` is a String object (its wrapped data is a string). */
-export function isStringObject(b: StringObjectBuilders, instr: IrInstr, object: IrValueId): StringObjectTest {
+/**
+ * Whether the object `object` is a String object (its wrapped data is a string). With `inheritedKey`, whether the
+ * prototype chain reaches a String wrapper that supplies that virtual index (`WRAPPER_DATA.stringIndexChain`).
+ */
+export function isStringObject(
+  b: StringObjectBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  inheritedKey?: IrValueId,
+): StringObjectTest {
   const [absent, data, string] = [b.fresh(), b.fresh(), b.fresh()];
   return {
     data,
     string,
     instrs: [
       { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-      ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
+      ...b.selectorCall(
+        "js.object.wrapper-data",
+        [object, inheritedKey ?? absent],
+        inheritedKey === undefined ? WRAPPER_DATA.slot : WRAPPER_DATA.stringIndexChain,
+        data,
+      ),
       b.intrinsic(instr, "js.value.is_string", [data], string),
     ],
   };
@@ -282,8 +297,9 @@ export function stringObjectHasIndices(
   instr: IrInstr,
   object: IrValueId,
   indexed: IrValueId,
+  inheritedKey?: IrValueId,
 ): IrInstr[] {
-  const { data, string, instrs } = isStringObject(b, instr, object);
+  const { data, string, instrs } = isStringObject(b, instr, object, inheritedKey);
   const characters = b.fresh();
   return [
     ...instrs,

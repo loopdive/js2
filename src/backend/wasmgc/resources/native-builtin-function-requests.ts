@@ -15,6 +15,7 @@ import {
 import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
+  heldCatalogRowTexts,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import {
@@ -65,9 +66,15 @@ export interface NativeBuiltinObject {
   /** (#7352) %Array.prototype%, itself an array. */
   readonly array?: true;
   readonly properties: readonly NativeBuiltinProperty[];
+  /** The source exposes this partial singleton’s ordinary properties; its initial shape comes from the realm catalog. */
+  readonly ordinaryProperties?: true;
   /** (#7609) An object the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;
+  /** (#7826) An object holding a property no program may change (`NativeRealmIntrinsic.fixed`). */
+  readonly fixed?: true;
   readonly scriptProperties?: readonly string[];
+  /** (#7372 slice 3) Keys of the global object no realm property answers: a miss of one is an ordinary miss. */
+  readonly createdProperties?: readonly string[];
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
@@ -243,22 +250,37 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     }
   }
   for (const object of input.objects ?? []) {
-    const names = object.scriptProperties;
-    if (
-      names !== undefined &&
-      (object.id !== GLOBAL_OBJECT_ID ||
-        object.identityOnly !== true ||
-        !Array.isArray(names) ||
-        names.length === 0 ||
-        new Set(names).size !== names.length ||
-        names.some(
-          (name) => typeof name !== "string" || name.length === 0 || object.properties.some(({ key }) => name === key),
-        ))
-    )
-      fail("invalid Script global property allocation");
+    if (!validGlobalKeys(object, object.scriptProperties, [])) fail("invalid Script global property allocation");
+    if (!validGlobalKeys(object, object.createdProperties, object.scriptProperties ?? []))
+      fail("invalid created Script global property");
   }
   if (input.intrinsics[0]?.behavior !== "function-prototype")
     fail("Function.prototype must establish the realm anchor");
+}
+/**
+ * (#7609, #7372 slice 3) A list of the global object's Script keys: absent, or distinct non-empty names on the
+ * identity-only global object that none of its catalog properties and none of `disjointFrom` name.
+ */
+function validGlobalKeys(
+  object: NativeBuiltinObject,
+  names: readonly string[] | undefined,
+  disjointFrom: readonly string[],
+): boolean {
+  return (
+    names === undefined ||
+    (object.id === GLOBAL_OBJECT_ID &&
+      object.identityOnly === true &&
+      Array.isArray(names) &&
+      names.length > 0 &&
+      new Set(names).size === names.length &&
+      names.every(
+        (name) =>
+          typeof name === "string" &&
+          name.length > 0 &&
+          !disjointFrom.includes(name) &&
+          !object.properties.some(({ key }) => name === key),
+      ))
+  );
 }
 function freezeData<T>(value: T): T {
   if (value && typeof value === "object") {
@@ -383,18 +405,7 @@ interface PublicOwner {
 }
 const publicOwners = new WeakMap<NativePublicBuiltinFunctionRequests, PublicOwner>();
 function publicLiterals(tx: PhysicalModuleReservations, owner: PublicOwner) {
-  const texts = [
-    ...new Set(
-      heldCatalogRows(owner.realm.description).flatMap((row) => [
-        ...(row.callable ? [row.callable.initialName] : []),
-        ...row.properties.flatMap((property) => [
-          ...(property.key.kind === "string" ? [property.key.value] : []),
-          ...(property.kind === "data" && property.value.kind === "string" ? [property.value.value] : []),
-        ]),
-      ]),
-    ),
-  ];
-  return literalBindings(tx, owner.dependencies.strings, texts);
+  return literalBindings(tx, owner.dependencies.strings, heldCatalogRowTexts(heldCatalogRows(owner.realm.description)));
 }
 export function declareNativePublicBuiltinFunctionRequests(
   tx: PhysicalModuleReservations,
@@ -493,6 +504,9 @@ function partialOwnNameRows(requests: NativeBuiltinFunctionRequirements): string
         id === held.id || (NATIVE_REALM_CATALOG.bootstrap.includes(id) && callable?.implementation === held.id),
     );
     if (!row) throw new Error("native realm: unknown own names receiver " + held.id);
+    // (#7816) A partially materialized ordinary singleton already rejects enumeration in the bag's ownKeys.
+    // Its stored entries only suffice for individual keys; comparing the complete catalog again adds no protection.
+    if (!row.callable && row.identityOnly && row.initialStringKeys) return [];
     const partial = row.properties.some(
       ({ key }) =>
         key.kind === "string" &&

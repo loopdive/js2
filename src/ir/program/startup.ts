@@ -13,7 +13,8 @@ export interface IrModuleInitInvocationPolicy {
   readonly exactlyOnce: boolean;
 }
 
-export type IrModuleBindingDeclarationKind = "var" | "let" | "const";
+/** A block-function home is initialized when its block starts. */
+export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "block-function";
 
 export interface IrModuleInitBindingIntent {
   readonly declarationOrdinal: number;
@@ -90,4 +91,14 @@ export interface IrModuleInitPlan {
   readonly exports: readonly IrModuleInitExportIntent[];
   readonly invocation: IrModuleInitInvocationPolicy;
   readonly gaps: readonly IrModuleInitPlanGap[];
+  /**
+   * (#7372 slice 3) The own properties of the single startup Script realm's global object that only a sloppy write
+   * of an undeclared name creates: absent at instantiation, no ABI global.
+   */
+  readonly createdProperties?: readonly string[];
+}
+
+/** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
+export function runsAtStartup(plan: IrModuleInitPlan): boolean {
+  return plan.executable && plan.invocation.kind !== "called";
 }

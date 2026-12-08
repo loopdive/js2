@@ -2,7 +2,6 @@
 
 import {
   ASCII_TOKEN_REGION_BITMAP,
-  ASCII_TOKEN_REGION_PARAMETERS,
   ASCII_TOKEN_REGION_PUNCTUATION,
   ASCII_TOKEN_REGION_PUNCTUATION_BITMAP,
   ASCII_TOKEN_REGION_WORD,
@@ -137,6 +136,17 @@ function checkWordInputs(stringType: number, raw: number, start: number): Instr[
   ];
 }
 
+/**
+ * Operands: the receiver and its keys (the word and token-region scans also take their source values), then the
+ * accepted ASCII bitmap and, except for a terminator scan, the exiting one, four i32 words each. Locals follow.
+ */
+function cursorOperands(kind: CursorMode["kind"]) {
+  const accepted =
+    kind === "dispatch" ? ASCII_TOKEN_REGION_BITMAP : { switch: 3, terminator: 4, methods: 7, word: 9 }[kind];
+  const exits = accepted + 4;
+  return { accepted, exits, firstLocal: kind === "terminator" ? exits : exits + 4 };
+}
+
 interface CursorFinish {
   readonly start: number;
   readonly cursor: number;
@@ -165,8 +175,8 @@ function finishCursor(
       ...publish,
       n(1),
     ];
+  const { exits } = cursorOperands(kind);
   const count: Instr[] = [get(cursor), get(start), { op: "i32.sub" }];
-  if (kind === "methods") return [...count, tee(consumed), { op: "i32.eqz" }, miss(), ...publish, get(consumed)];
   if (kind === "word")
     return [
       ...count,
@@ -183,7 +193,7 @@ function finishCursor(
           n(128),
           { op: "i32.ge_u" },
           miss(1),
-          ...matchBitmap(character, 13),
+          ...matchBitmap(character, exits),
           { op: "i32.eqz" },
           miss(1),
         ],
@@ -197,26 +207,21 @@ function finishCursor(
     get(cursor),
     get(length),
     { op: "i32.ge_u" },
-    { op: "if", blockType: empty, then: [n(1), { op: "return" }] },
-    get(character),
-    n(128),
-    { op: "i32.lt_u" },
-    ...matchBitmap(character, 7),
-    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: i32 },
+      then: [n(1)],
+      else: [get(character), n(128), { op: "i32.lt_u" }, ...matchBitmap(character, exits), { op: "i32.and" }],
+    },
+    // The low bit marks completion: EOF or a proven exit. Methods also report the consumed count above it.
+    ...(kind === "methods" ? ([get(consumed), n(1), { op: "i32.shl" }, { op: "i32.or" }] satisfies Instr[]) : []),
   ];
 }
 
 /** Allocate the shared cursor frame and the additional locals for its selected operation. */
 function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number, entry: number) {
   const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = strings;
-  const first =
-    mode.kind === "dispatch"
-      ? ASCII_TOKEN_REGION_PARAMETERS
-      : mode.kind === "word"
-        ? 17
-        : mode.kind === "terminator"
-          ? 8
-          : 11;
+  const first = cursorOperands(mode.kind).firstLocal;
   const [
     raw,
     receiver,
@@ -429,6 +434,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     { op: "i32.eqz" },
     miss(),
   ];
+  const { accepted } = cursorOperands(mode.kind);
   const terminatorTest: Instr[] =
     mode.kind === "terminator" ? [get(character), get(terminator), { op: "i32.eq" }, miss(1)] : [];
   const charAtCursor = readCodeUnit(data, offset, cursor, nativeStrDataTypeIdx);
@@ -443,10 +449,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     { op: "i32.ge_u" },
     miss(1),
     ...terminatorTest,
-    ...matchBitmap(
-      character,
-      mode.kind === "terminator" ? 4 : mode.kind === "word" ? 9 : mode.kind === "methods" ? 7 : 3,
-    ),
+    ...matchBitmap(character, accepted),
     { op: "i32.eqz" },
     miss(1),
     get(cursor),

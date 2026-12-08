@@ -158,14 +158,17 @@ it(
       deferred(),
       "String.prototype.replace with a search value that is not a RegExp",
     );
-    // RegExp.prototype.exec replaced through the prototype: RegExpExec would call it. Node runs this in a fresh realm,
-    // so this worker's RegExp.prototype stays intact.
-    await abortsAtRunTime(
-      `var p = /x/.constructor.prototype; p.exec = function () { return null; }; var out = "aba".replace(/a/, "c");`,
-      deferred(),
-      "String.prototype.replace through a RegExp whose exec the program replaced",
-      freshRealmOut,
-    );
+    // RegExp.prototype.exec replaced through the prototype: RegExpExec would call it. (#7826) %RegExp.prototype% is
+    // fixed, so the write itself aborts in the kernel's named abort of the row. Node runs this in a fresh realm, so
+    // this worker's RegExp.prototype stays intact.
+    expect(
+      await abortsAtRunTime(
+        `var p = /x/.constructor.prototype; p.exec = function () { return null; }; var out = "aba".replace(/a/, "c");`,
+        deferred(),
+        undefined,
+        freshRealmOut,
+      ),
+    ).toMatch(/:builtins:unmodelled:%RegExp\.prototype%$/);
   },
   SLOW,
 );

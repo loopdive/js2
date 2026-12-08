@@ -9,6 +9,7 @@
 // - B2: a text that stores into an identifier is no site. The proofs over a script binding walk only its own file,
 //   so a write in the text would go unseen.
 // A site after `break` is never lowered, so its program compiles on main.
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { literalDynamicCodeFileName, literalDynamicCodeTexts } from "../src/ir/literal-dynamic-code.js";
@@ -85,11 +86,13 @@ describe("#7363 RV7432 B1 — a text the compile's gates refuse joins no program
   });
 
   // A diagnostic no gate refuses is tolerated in a text as in an entry: the text joins, and the site is claimed. The
-  // program then stops in the text, whose read has no lowering yet; without the text it fails too, at the site.
+  // text's read of a name nothing declares is a catchable ReferenceError, as in node (#7706: the site hides no global
+  // write, so the name is provably absent).
   it.each(SETTINGS)("a text that reads an undeclared global joins (%s)", async (_setting, settings) => {
-    expect(await gaps('eval("undeclaredX");', settings)).toEqual([
-      'ir/from-ast: identifier "undeclaredX" is not in scope in <module-init>',
-    ]);
+    const source = `var caught; try { eval("undeclaredX"); } catch (e) { caught = e instanceof ReferenceError; }
+if (caught !== true) throw 1;`;
+    expect(() => runInNewContext(source)).not.toThrow();
+    expect(await sourcesOf(source, settings)).toEqual(["test.js", literalEvalFileName(0)]);
   });
 
   // TypeScript reports these only as semantic diagnostics, which no gate refuses; the site predicate does.

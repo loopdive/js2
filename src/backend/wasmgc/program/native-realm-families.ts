@@ -12,6 +12,7 @@ import {
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import type {
   NativeBuiltinFunctionRequirements,
+  NativeBuiltinObject,
   NativeBuiltinProperty,
 } from "../resources/native-builtin-function-requests.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
@@ -91,7 +92,7 @@ export const holdsFixedProperty = (row: NativeRealmIntrinsic): boolean =>
 export function familyObjects(
   heldRows: readonly NativeRealmIntrinsic[],
   entryOf: (id: string) => string | undefined,
-  scriptProperties: readonly string[] | undefined,
+  { scriptProperties, createdProperties }: Pick<NativeBuiltinObject, "scriptProperties" | "createdProperties">,
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
@@ -103,7 +104,10 @@ export function familyObjects(
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
       properties: familyProperties(row, entryOf, true),
       ...(row.id === GLOBAL_OBJECT_ID && scriptProperties?.length ? { scriptProperties } : {}),
+      ...(row.id === GLOBAL_OBJECT_ID && createdProperties?.length ? { createdProperties } : {}),
+      ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
+      ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));
   const rootRow = heldRows.find((row) => row.id === OBJECT_PROTOTYPE_ID)!;

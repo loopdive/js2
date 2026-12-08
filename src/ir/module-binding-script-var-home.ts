@@ -19,12 +19,17 @@
  * carrier cannot hold yet is refused at its store, not here. A string home
  * needs the presentation's string policies (#7354 Str).
  *
+ * (#7831) A top-level `let`/`const` holding a value the resolver does not type (`holdsUntypedValue`) has the same
+ * `dynamic` home on that lane. The resolver still types a native-Map binding itself and asks for this home only where it
+ * has no typed value kind; the binding's TDZ global, not a reads proof, guards a read before its initializer.
+ *
  * Not shared with codegen's classifier: that one reads back the slot legacy's
  * allocation chose (including legacy's own zero for an unwritten typed slot),
  * so a common core would either change legacy's answer or inherit its zero.
  */
 import { isLeafModule } from "./module-init-vars.js";
 import { GLOBAL_CONSTANTS } from "../shared/ambient-intrinsics.js";
+import { withVarDeclarationSymbol } from "../shared/var-declaration-lists.js";
 import { isJsPropertyDeclarationTarget } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 import { type NamedVariableDeclaration, scriptVarReadsFollowInitializer } from "./module-binding-script-var.js";
@@ -38,7 +43,8 @@ import { IrUnsupportedError } from "./outcomes.js";
 import { moduleDeclares } from "./select-planned-closure-operands.js";
 
 /**
- * The `scriptVarHome` resolver option of a pipeline whose IR owns every top-level `var`'s storage, over the
+ * The `scriptVarHome` and (#7831) `lexicalHome` resolver options of a pipeline whose IR owns every top-level
+ * binding's storage, over the
  * program's `startupSources`: every source but its literal dynamic-code sources (#7363 A3, #7487). Every script of a
  * program shares one global scope, and the reads proof walks only the declaration's file, so a typed home needs that
  * file to be the program's only startup source: a read in another script or module that runs first would otherwise
@@ -80,9 +86,14 @@ export function irOwnedScriptVarHome(
   };
   return (declaration) => {
     if (!isNamedVariableDeclaration(declaration)) return undefined;
-    // A `var` only: the resolver asks for nothing else, but the dynamic provenance asks for every top-level
-    // variable, and a lexical global is typed by the resolver.
-    if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0) return undefined;
+    // (#7831) A `let`/`const` stores no hoisted `undefined` and has one declarator: only the startup and value rules.
+    if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0)
+      return storesDynamic &&
+        declaration.type === undefined &&
+        ownsStartup(declaration) &&
+        holdsUntypedValue(checker, declaration)
+        ? "dynamic"
+        : undefined;
     // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
     // declaration: a var sharing its name with a function declaration has no sound home.
     if (moduleDeclares(declaration.getSourceFile(), declaration.name.text, true))
@@ -98,7 +109,10 @@ export function irOwnedScriptVarHome(
     // each later one a write. A JS property declaration on the binding (`o.p = v`, `Object.defineProperty(o, …)`)
     // declares no binding; the call itself is refused by name where from-ast meets it (#7364).
     const declarators = moduleBindingDeclarations(declaration.name, checker, "with-for-in-heads");
-    const declarations = checker.getSymbolAtLocation(declaration.name)?.declarations ?? [];
+    const symbol =
+      withVarDeclarationSymbol(declaration.name, checker, "with-for-in-heads") ??
+      checker.getSymbolAtLocation(declaration.name);
+    const declarations = symbol?.declarations ?? [];
     const own = (other: ts.Declaration) =>
       !other.getSourceFile().isDeclarationFile && !isJsPropertyDeclarationTarget(other);
     if (declarators[0] !== declaration || declarations.filter(own).length !== declarators.length) return undefined;
@@ -131,6 +145,23 @@ function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.Source
   } catch {
     return false;
   }
+}
+
+/**
+ * No part of the binding's checker type is a number, boolean or string (the resolver's typed kinds), `any` or
+ * `unknown`: an object, symbol, bigint, `null` or `undefined`, a union of them, or an intersection with an object (a
+ * branded string). `any`/`unknown` keep their pre-#7831 answer: #5289 already stores them, and naming them a dynamic
+ * home here would change what the provenance reports for bindings this slice does not reach.
+ */
+function holdsUntypedValue(checker: ts.TypeChecker, declaration: NamedVariableDeclaration): boolean {
+  const type = checker.getTypeAtLocation(declaration.name);
+  const excluded =
+    ts.TypeFlags.NumberLike |
+    ts.TypeFlags.BooleanLike |
+    ts.TypeFlags.StringLike |
+    ts.TypeFlags.Any |
+    ts.TypeFlags.Unknown;
+  return (type.isUnion() ? type.types : [type]).every((part) => (part.flags & excluded) === 0);
 }
 
 function isNamedVariableDeclaration(declaration: IrModuleBindingDeclaration): declaration is NamedVariableDeclaration {

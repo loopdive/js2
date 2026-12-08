@@ -2,7 +2,7 @@
 import type { CompileOptions } from "../index.js";
 import type { analyzeMultiSource } from "../checker/index.js";
 import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
-import { preparedSourceOptions } from "../compiler/prepared-code-strictness.js";
+import { preparedEntrySourceGoal } from "../compiler/prepared-code-strictness.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { deadBindingElisionApplies, elideDeadTopLevelBindings } from "../deadcode-elide.js";
 import type { CompileTargetProfile } from "../target-profile.js";
@@ -72,7 +72,7 @@ export function elideDeadBindings(
   const scriptKind = multiFileScriptKind(normalizeMultiFileName(file));
   const pinned = frontendErrorOffsets(source, scriptKind, analysis, options);
   if (!pinned) return files;
-  const goal = preparedSourceOptions(options).entrySourceGoal;
+  const goal = preparedEntrySourceGoal(options);
   const observeScriptVars = profile.target === "standalone" && (goal === "script" || (goal !== "module" && !ts.isExternalModule(source)));
   const foldLiteralEvalAdditions =
     options.allowJs === true && profile.backend === "wasmgc" && profile.target === "standalone" && goal === "script";

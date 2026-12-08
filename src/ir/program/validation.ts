@@ -400,6 +400,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
+  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
@@ -429,7 +430,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
           plan.invocation.kind === "called" ||
-          program.startup.length !== 1
+          startupScripts.length !== 1
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
         scriptProperties.add(name!);
@@ -438,6 +439,18 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
         if (id !== null && entries.get(id)?.contract.kind !== "global")
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
     }
+    const created = plan.createdProperties;
+    if (
+      created !== undefined &&
+      (!Array.isArray(created) ||
+        created.length === 0 ||
+        new Set(created).size !== created.length ||
+        created.some((name) => typeof name !== "string" || name.length === 0 || scriptProperties.has(name)) ||
+        plan.invocation.target !== "standalone" ||
+        plan.invocation.kind === "called" ||
+        program.startup.length !== 1)
+    )
+      invalid(`startup source ${source.id} has an invalid created Script property`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
@@ -605,12 +618,13 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
     ]);
     const span = sourceMapStartupRange(binding, length);
     sourceMapArray(binding.names);
+    const lexical = binding.declarationKind === "let" || binding.declarationKind === "const";
     if (
       binding.declarationOrdinal !== index ||
       span.start < end ||
-      !["var", "let", "const"].includes(binding.declarationKind) ||
+      !["var", "let", "const", "block-function"].includes(binding.declarationKind) ||
       binding.mutable !== (binding.declarationKind !== "const") ||
-      binding.initialization !== (binding.declarationKind === "var" ? "undefined-at-instantiation" : "tdz") ||
+      binding.initialization !== (lexical ? "tdz" : "undefined-at-instantiation") ||
       binding.names.length !== 1 ||
       typeof binding.names[0] !== "string" ||
       !binding.names[0] ||
@@ -619,9 +633,7 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
         : typeof binding.globalBindingId !== "string" ||
           !binding.globalBindingId ||
           ids.has(binding.globalBindingId)) ||
-      (binding.declarationKind === "var"
-        ? binding.tdzBindingId !== null
-        : typeof binding.tdzBindingId !== "string" || !binding.tdzBindingId)
+      (!lexical ? binding.tdzBindingId !== null : typeof binding.tdzBindingId !== "string" || !binding.tdzBindingId)
     )
       sourceMapInvalid("startup binding contradicts its declared occurrence");
     if (binding.globalBindingId !== null) ids.add(binding.globalBindingId);
@@ -730,6 +742,7 @@ function sourceMapStartupOccurrences(
       "exports",
       "invocation",
       "gaps",
+      ...(Object.hasOwn(plan, "createdProperties") ? ["createdProperties"] : []),
     ]);
     if (plan.sourceId === point.sourceId || plan.unitId === point.donorUnitId) candidates.push(plan);
   }

@@ -10,6 +10,7 @@ import {
 import {
   abortIfUnmodelled,
   buildBuiltinFunctionEntryGet,
+  createdKeyMiss,
   findInStorage,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
@@ -36,22 +37,50 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: d.objectTypeIdx },
 ];
-/** The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown. */
-const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
-  ...abortIfUnmodelled(d, object(d, cursor)),
-  ...object(d, cursor),
-  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-  { op: "extern.convert_any" },
-];
+/**
+ * The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown, unless its
+ * initial shape is known or (#7372 slice 3) the lookup's `key` is one only a write creates on the global object
+ * (`createdKeyMiss`), so the walk continues to the seeded parent.
+ */
+const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: number): Instr[] => {
+  const unmodelled = abortIfUnmodelled(
+    d,
+    object(d, cursor),
+    key === undefined ? [] : createdKeyMiss(d, cursor, key, 0),
+  );
+  return [
+    ...(d.partialObjectShapes.length
+      ? [
+          {
+            op: "block",
+            blockType: empty,
+            body: [
+              ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
+                get(cursor),
+                { op: "global.get", index: singleton },
+                call(d.sameValue),
+                { op: "br_if", depth: 0 },
+              ]),
+              ...unmodelled,
+            ],
+          } satisfies Instr,
+        ]
+      : unmodelled),
+    ...object(d, cursor),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+    { op: "extern.convert_any" },
+  ];
+};
 /** Returns actual parent, or an explicit gap. Null on the incomplete anchor is not public absence. */
 export function ordinaryParent(
   d: BuiltinFunctionPrototypeOperands,
   cursor: number,
   next: number,
   gap: Instr[],
+  key?: number,
 ): Instr[] {
   return [
-    ...parentLink(d, cursor),
+    ...parentLink(d, cursor, key),
     { op: "local.tee", index: next },
     { op: "ref.is_null" },
     {
@@ -165,7 +194,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               // Do not follow a parent or report its incompleteness until the own entry misses.
               get(3),
               { op: "ref.is_null" },
-              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2)) },
+              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2), 1) },
             ],
             else: [
               get(2),

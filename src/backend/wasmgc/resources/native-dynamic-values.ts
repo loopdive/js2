@@ -74,18 +74,27 @@ export interface NativeDynamicValueSelection {
 }
 
 /**
- * The functions the projection's executable dynamic-value intrinsics demand, or
+ * What the program's realm asks of the dynamic value: (#7739) ToBoolean, which its descriptor conversion and a held
+ * RegExp `flags` getter call, and (#7732) whether its BigInts can reach the carrier, so strict equality and that one
+ * ToBoolean take their BigInt arms.
+ */
+export interface NativeRealmValueDemand {
+  readonly toBoolean: boolean;
+  readonly bigInts: boolean;
+}
+
+/**
+ * The functions the projection's executable dynamic-value intrinsics, and the realm (`realm`), demand, or
  * `undefined` when it has none. The `undefined` probe counts only when the
  * manifest bound it to the native runtime function, not the host import.
  */
 export function selectNativeDynamicValues(
   intrinsics: readonly IrInstrIntrinsic[],
   stringsCarried: boolean,
-  bigIntsCarried: boolean,
-  realmNeedsToBoolean = false,
+  realm: NativeRealmValueDemand,
 ): NativeDynamicValueSelection | undefined {
   const has = (id: string) => intrinsics.some((instruction) => instruction.id === id);
-  const toBoolean = realmNeedsToBoolean || has("js.value.to_boolean");
+  const toBoolean = realm.toBoolean || has("js.value.to_boolean");
   const selection = {
     strictEq: has("js.value.strict_eq"),
     strictEqStrings: stringsCarried && has("js.value.strict_eq"),
@@ -103,7 +112,7 @@ export function selectNativeDynamicValues(
     isFunction: has("js.value.is_function"),
     unsupported: has("js.value.unsupported"),
     unsupportedAt: has("js.value.unsupported_at"),
-    bigInts: bigIntsCarried && (has("js.value.strict_eq") || toBoolean),
+    bigInts: realm.bigInts && (has("js.value.strict_eq") || toBoolean),
   };
   return Object.values(selection).some(Boolean) ? selection : undefined;
 }

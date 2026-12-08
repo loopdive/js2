@@ -12,6 +12,7 @@ export interface PrefixPlan {
   readonly reader: string;
   readonly readerSource: string;
   readonly bitmap: readonly number[];
+  readonly exit: readonly number[];
   readonly predicate: string;
   readonly passiveArguments: readonly string[];
   readonly lastFlag?: string;
@@ -244,6 +245,16 @@ function hasOtherUse(loop: ts.WhileStatement | ts.ForStatement, name: string): b
   const captures = (node: ts.Node): boolean =>
     ts.isFunctionLike(node) ? mentions(node) : ts.forEachChild(node, captures) === true;
   return visit(loop.parent.parent) || captures(loop);
+}
+
+/** Recognize a branch whose only observable action is leaving this loop. */
+function isPlainLoopExit(statement: ts.Statement | undefined, character: string, value: number): boolean {
+  const stmt = statement && singleStatement(statement);
+  if (!stmt) return false;
+  if (ts.isBreakStatement(stmt)) return stmt.label === undefined;
+  if (!ts.isIfStatement(stmt)) return false;
+  const test = evaluate(stmt.expression, character, value);
+  return typeof test === "boolean" && isPlainLoopExit(test ? stmt.thenStatement : stmt.elseStatement, character, value);
 }
 
 function cursorFields(
@@ -761,16 +772,19 @@ export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined
   const cursor = closedCursor(source, forward, position, input);
   if (!cursor) return;
   const bitmap = [0, 0, 0, 0];
+  const exit = [0, 0, 0, 0];
   const parameter = (classify.parameters[0]!.name as ts.Identifier).text;
   for (let char = 0; char < 128; char++) {
     const accepted = predicateResult(classify.body, parameter, char);
     if (accepted === undefined || (accepted && evaluate(increment.right, character.name, char) !== 1)) return;
     if (accepted) bitmap[char >>> 5]! |= 1 << (char & 31);
+    else if (isPlainLoopExit(test.elseStatement, character.name, char)) exit[char >>> 5]! |= 1 << (char & 31);
   }
   if (!bitmap.some((word) => word !== 0)) return;
   return {
     ...cursor,
     bitmap,
+    exit,
     predicate: name,
     passiveArguments: passiveArguments.map(({ text }) => text),
     ...(lastFlag && { lastFlag }),
