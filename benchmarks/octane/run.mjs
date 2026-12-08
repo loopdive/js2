@@ -33,8 +33,8 @@ import { READY_MARKER, ROW_MARKER, SAMPLES } from "./common.mjs";
 import { ensureOctaneSources, MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ALL_LANES = ["node", "gc", "standalone", "linear", "porffor"];
-const JS2_LANES = new Set(["gc", "standalone", "linear"]);
+const ALL_LANES = ["node", "gc", "standalone", "ir", "linear", "porffor"];
+const JS2_LANES = new Set(["gc", "standalone", "ir", "linear"]);
 
 function parseArgs(argv) {
   const get = (name) => {

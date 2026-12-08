@@ -31,7 +31,10 @@ import { describe, expect, it } from "vitest";
 const read = (file: string) => readFileSync(join(process.cwd(), ".github/workflows", file), "utf8");
 const WORKFLOW = read("test262-sharded.yml");
 const EVENTS = ["schedule", "workflow_dispatch", "push", "merge_group", "pull_request"] as const;
-type Event = (typeof EVENTS)[number] | "pull_request_target";
+type Event = (typeof EVENTS)[number];
+/** (#7917) A PR's head repository: this repository, or the team fork (a third of the open queue). */
+const HEAD_REPOS = ["loopdive/js2", "ttraenkler/js2"] as const;
+type HeadRepo = (typeof HEAD_REPOS)[number];
 
 /**
  * Jobs whose ancestors are skipped only together with the job itself, through
@@ -156,7 +159,12 @@ function evaluate(condition: string, resolve: (id: string) => Value): Value {
   return or();
 }
 
-function runStates(jobs: Job[], event: Event, failed: ReadonlySet<string> = new Set()): Map<string, RunState> {
+function runStates(
+  jobs: Job[],
+  event: Event,
+  failed: ReadonlySet<string> = new Set(),
+  headRepo: HeadRepo = HEAD_REPOS[0],
+): Map<string, RunState> {
   const byName = new Map(jobs.map((j) => [j.name, j]));
   const states = new Map<string, RunState>();
   const state = (name: string): RunState => {
@@ -172,6 +180,7 @@ function runStates(jobs: Job[], event: Event, failed: ReadonlySet<string> = new 
       if (id === "github.event_name") return event;
       if (id === "github.actor") return "a-developer";
       if (id === "github.repository") return "loopdive/js2";
+      if (id === "github.event.pull_request.head.repo.full_name") return headRepo;
       const result = /^needs\.([a-z0-9-]+)\.result$/.exec(id);
       if (result) {
         const s = state(result[1]!);
@@ -299,20 +308,20 @@ function productions(
   event: "pull_request" | "merge_group",
   context: string,
   mutate = (_file: string, jobs: Job[]) => jobs,
+  headRepo: HeadRepo = HEAD_REPOS[0],
 ): Production[] {
   const out: Production[] = [];
   for (const file of PRODUCERS[context]!) {
     const text = read(file);
     const on = triggers(text);
-    const trigger = event === "pull_request" && !on.has(event) ? "pull_request_target" : event;
-    if (!on.has(trigger)) continue;
+    if (!on.has(event)) continue;
     const jobs = mutate(file, parseJobs(text));
     const job = jobs.find((j) => j.display === context);
     if (!job) continue;
     out.push({
       file,
-      state: runStates(jobs, trigger).get(job.name)!,
-      pathFiltered: on.get(trigger)!.paths,
+      state: runStates(jobs, event, new Set(), headRepo).get(job.name)!,
+      pathFiltered: on.get(event)!.paths,
     });
   }
   return out;
@@ -373,7 +382,11 @@ describe("#7558 required contexts: slim pull request, full merge queue", () => {
     expect(productions("pull_request", "equivalence-gate").map((p) => p.state)).toEqual(["skipped"]);
     const cheap = productions("pull_request", "cheap gate (main-ancestor + lint)");
     expect(cheap.find((p) => p.file === "test262-sharded.yml")!.state).toBe("run");
-    expect(productions("pull_request", "cla-check").map((p) => p.state)).toEqual(["run"]);
+    // (#7917) For a fork PR too: a skipped required check would pass it unverified.
+    for (const headRepo of HEAD_REPOS) {
+      const states = productions("pull_request", "cla-check", undefined, headRepo).map((p) => p.state);
+      expect(states, headRepo).toEqual(["run"]);
+    }
   });
 
   it("pull_request: nothing else in ci.yml runs", () => {

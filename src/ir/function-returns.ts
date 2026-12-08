@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The `return <expr>` statements of one function body, the walk the selector and the source contracts share. */
+/** Shared source analysis of function returns. */
 import { ts } from "../ts-api.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 
@@ -9,7 +9,30 @@ export function someReturnedValue(body: ts.Block, predicate: (value: ts.Expressi
     ts.isReturnStatement(node)
       ? node.expression !== undefined && predicate(node.expression)
       : !ts.isFunctionLike(node) && !ts.isClassLike(node) && ts.forEachChild(node, visit) === true;
-  return ts.forEachChild(body, visit) === true;
+  return statementsThroughReturn(body.statements).some(visit);
+}
+
+/** Keep the full list if skipping the suffix could hide a binding visible before the return. */
+export function statementsThroughReturn(
+  statements: readonly ts.Statement[],
+  alreadyBound?: (declaration: ts.VariableDeclaration) => boolean,
+): readonly ts.Statement[] {
+  const index = statements.findIndex(ts.isReturnStatement);
+  if (index < 0 || index + 1 === statements.length) return statements;
+  for (let i = index + 1; i < statements.length; i++) {
+    if (declaresBinding(statements[i]!, alreadyBound)) return statements;
+  }
+  return statements.slice(0, index + 1);
+}
+
+function declaresBinding(node: ts.Node, alreadyBound?: (declaration: ts.VariableDeclaration) => boolean): boolean {
+  if (ts.isVariableDeclarationList(node)) return !alreadyBound || !node.declarations.every(alreadyBound);
+  if (ts.isDeclarationStatement(node)) return true;
+  return (
+    !ts.isFunctionLike(node) &&
+    !ts.isClassLike(node) &&
+    ts.forEachChild(node, (child) => declaresBinding(child, alreadyBound)) === true
+  );
 }
 
 /** Prepared tails that already use the ordinary statement emitter before their implicit return. */

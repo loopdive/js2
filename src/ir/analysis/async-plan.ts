@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Backend-neutral async suspension plan.
+ * Backend-neutral resumable plan: an async function's or (#7850) a sync
+ * generator's suspension graph.
  *
  * This is the preparation boundary needed by #1042/#1373b: source analysis
- * produces one immutable state graph and every async backend consumes that
+ * produces one immutable state graph and every resumable backend consumes that
  * graph. The contract deliberately contains only structural IR identities,
- * IR values/types/instructions, and semantic Promise/scheduler intents. It has
+ * IR values/types/instructions, and semantic runtime intents. It has
  * no TypeScript AST, checker, codegen context, callbacks, target selection, or
  * concrete Wasm indices.
  *
@@ -14,7 +15,7 @@
  * consume an IrAsyncPlan.
  */
 
-import { collectUses, forEachInstrDeep, type IrValueId } from "../core/nodes.js";
+import { collectUses, forEachInstrDeep, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import {
   asyncPlanLiveIn,
@@ -25,14 +26,10 @@ import {
   terminatorUses,
   type StateEdge,
 } from "./async-plan-graph.js";
-import {
-  sortPromiseRuntimeIntents,
-  verifyCanonicalPromiseAbi,
-  verifyPromiseRuntimeIntents,
-  verifyPromiseSettlement,
-  type PromisePlanReport,
-} from "./promise-plan-abi.js";
+import { promisePlanAbiChecks, sortPromiseRuntimeIntents, type PlanAbiReport } from "./promise-plan-abi.js";
+import { generatorPlanAbiChecks, verifySuspendCauses } from "./generator-plan-abi.js";
 export { canonicalPromiseAbi, irAsyncPlanNeedsNumberBridge } from "./promise-plan-abi.js";
+export { awaitedOperand } from "../core/async-plan.js";
 import type {
   IrAsyncStateId,
   IrAsyncHandlerId,
@@ -86,6 +83,15 @@ export class IrAsyncPlanInvariantError extends Error {
     this.name = "IrAsyncPlanInvariantError";
   }
 }
+
+/** Source-level suspending control a producer must turn into plan terminators. */
+const UNLOWERED_SUSPENDING_CONTROL: ReadonlySet<IrInstr["kind"]> = new Set([
+  "await",
+  "async.return",
+  "async.throw",
+  "gen.start",
+  "gen.yield",
+]);
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -318,15 +324,18 @@ function verifyLiveSpills(
  */
 export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerifyError[] {
   const errors: IrAsyncPlanVerifyError[] = [];
-  const report: PromisePlanReport = (code, message, state) => addError(errors, code, message, state);
+  const report: PlanAbiReport = (code, message, state) => addError(errors, code, message, state);
   verifyPureData(plan, errors);
-  if (plan.schemaVersion !== 1 || plan.kind !== "async-function") {
+  if (plan.schemaVersion !== 1 || (plan.kind !== "async-function" && plan.kind !== "generator")) {
     addError(errors, "invalid-abi", "unsupported async-plan schema or callable kind");
   }
   if (typeof plan.ownerUnitId !== "string" || !plan.ownerUnitId.startsWith("ir-unit:v1:")) {
     addError(errors, "invalid-owner", "ownerUnitId must be a structural IrUnitId");
   }
-  verifyCanonicalPromiseAbi(plan, report);
+  const abiChecks =
+    plan.kind === "generator" ? generatorPlanAbiChecks(plan, report) : promisePlanAbiChecks(plan, report);
+  abiChecks.abi();
+  verifySuspendCauses(plan, report);
 
   const values = new Map<IrValueId, IrType>();
   for (const entry of plan.values) {
@@ -394,7 +403,7 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
     for (const instr of state.body) {
       for (const use of collectUses(instr, { deep: true })) checkValue(use, `state ${state.id} body`, state.id);
       forEachInstrDeep(instr, (nested) => {
-        if (nested.kind === "await" || nested.kind === "async.return" || nested.kind === "async.throw") {
+        if (UNLOWERED_SUSPENDING_CONTROL.has(nested.kind)) {
           addError(
             errors,
             "unlowered-async-control",
@@ -446,7 +455,7 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
         );
       }
     }
-    verifyPromiseSettlement(plan, state, values, report);
+    abiChecks.resolve(state, values);
     for (const edge of stateEdges(state, handlers)) {
       if (!states.has(edge.target)) {
         addError(errors, "unknown-state", `state ${state.id} targets unknown state ${edge.target}`, state.id);
@@ -519,7 +528,7 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
     }
   }
 
-  verifyPromiseRuntimeIntents(plan, report);
+  abiChecks.runtimeIntents();
   return Object.freeze(errors);
 }
 

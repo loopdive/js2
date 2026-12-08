@@ -14,6 +14,20 @@ import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "./from-ast.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 
+export function matchingVarBinding(
+  declaration: ts.VariableDeclaration,
+  scope: ReadonlyMap<string, ScopeBinding>,
+): Extract<ScopeBinding, { kind: "local" | "slot" }> | undefined {
+  const { name, parent } = declaration;
+  if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
+    return undefined;
+  const binding = scope.get(name.text);
+  return (binding?.kind === "local" || binding?.kind === "slot") &&
+    binding.bodyVar === enclosingFunctionBody(declaration)
+    ? binding
+    : undefined;
+}
+
 /**
  * Where a hoisted name lives: a cell when a function inside the body names it (a capture needs the cell), else a slot
  * of the function.
@@ -318,18 +332,17 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
 }
 
 /** Locals and parameters explicitly assigned within this body, excluding nested functions. */
-export function collectMutatedLetNames(body: ts.Block | undefined, preparedForIn = false): Set<string> {
+export function collectMutatedLetNames(body: ts.ConciseBody | undefined, preparedForIn = false): Set<string> {
   const writes = new Set<string>();
   if (!body) return writes;
   const visit = (node: ts.Node): void => {
     // Skip nested function bodies — their writes belong to their own
     // scope. The outer `mutatedLets` only governs outer-scope `let`s.
     if (
-      node !== body &&
-      (ts.isFunctionDeclaration(node) ||
-        ts.isFunctionExpression(node) ||
-        ts.isArrowFunction(node) ||
-        ts.isMethodDeclaration(node))
+      ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node) ||
+      ts.isMethodDeclaration(node)
     ) {
       return;
     }
@@ -358,6 +371,6 @@ export function collectMutatedLetNames(body: ts.Block | undefined, preparedForIn
     }
     forEachChild(node, visit);
   };
-  forEachChild(body, visit);
+  visit(body);
   return writes;
 }
