@@ -27,6 +27,8 @@ Keep the provider signature and shared emitter unchanged. The early guard belong
 
 ## Verification
 
+Regression test: `tests/issue-3518-native-object-descriptor-resources.test.ts` (native SameValue identity guard and descriptor fixtures).
+
 A separate instrumented copy of the compiler output observed 322,993 early returns in 334,827 SameValue calls on unchanged Acorn 8.16.0 and 40,805 in 62,258 calls on the Deno core script. The source-built control and candidate differed in one raw Wasm function, `__object_is`. The raw module grew by 35 bytes and the O4 module by 31 bytes. Both builds used the required Prepared Standalone WasmGC pipeline. Candidate raw and O4 matched 23 reference ASTs and the Deno AST. Candidate O4 matched all 41,890 Acorn and 5,174 Deno token labels and spans.
 
 Warm elapsed time used resident input, stock Node 25.9.0, and 120 paired blocks per order. Paired savings use a byte-identical duplicate of the control.
