@@ -13,7 +13,8 @@ export interface IrModuleInitInvocationPolicy {
   readonly exactlyOnce: boolean;
 }
 
-export type IrModuleBindingDeclarationKind = "var" | "let" | "const";
+/** A block-function home is initialized when its block starts. */
+export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "block-function";
 
 export interface IrModuleInitBindingIntent {
   readonly declarationOrdinal: number;
@@ -21,6 +22,8 @@ export interface IrModuleInitBindingIntent {
   readonly declarationKind: IrModuleBindingDeclarationKind;
   readonly mutable: boolean;
   readonly initialization: "undefined-at-instantiation" | "tdz";
+  /** A mutable own property of the single startup Script realm, with no ABI global. */
+  readonly objectProperty?: true;
   readonly globalBindingId: IrBindingId | null;
   readonly tdzBindingId: IrBindingId | null;
   readonly start: number;

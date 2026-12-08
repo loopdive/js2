@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
-import { exportsAsValue, functionBindingName } from "../ir/function-declaration-values.js";
+import { exportsAsValue, isClassValueDeclaration, valueBindingName } from "../ir/function-declaration-values.js";
+import { isClassMemberDeclaration } from "../ir/class-values.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
@@ -350,9 +351,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
     for (const statement of source.statements) {
       const span = (node: ts.Node) => ({ sourceFile: source.fileName, start: node.getStart(source), end: node.end });
       // (#7829) A function declaration is a global witness for its home, if it has one: the join finds the witness only
-      // through the home's startup binding, which shares its span and name.
-      if (values && ts.isFunctionDeclaration(statement) && statement.body)
-        globals.push({ ...span(statement), name: functionBindingName(statement), slot: "value" });
+      // through the home's startup binding, which shares its span and name. (#7840) So is a class declaration.
+      if (values && ((ts.isFunctionDeclaration(statement) && statement.body) || isClassValueDeclaration(statement)))
+        globals.push({ ...span(statement), name: valueBindingName(statement), slot: "value" });
       if (!ts.isVariableStatement(statement)) continue;
       // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
       // `export { name }` of one is refused at the export join, whose witness must have a slot.
@@ -373,6 +374,11 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       }
     }
     const visit = (node: ts.Node): void => {
+      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it.
+      if (isClassMemberDeclaration(node))
+        declarations.push(
+          Object.freeze({ sourceFile: source.fileName, start: node.getStart(source), end: node.end, slots: "none" }),
+        );
       if (ts.isFunctionDeclaration(node) && node.body) {
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
         const presented = primitiveSignature(input.checker, node);

@@ -104,7 +104,7 @@ export function indexedArgumentAccess(
 ): IrValueId | undefined {
   const { argumentsFrame: frame, builder, funcName } = scope;
   if (operation === undefined) {
-    const length = argumentsLengthRead(expr, frame?.count, funcName);
+    const length = argumentsLengthRead(expr, frame, funcName);
     if (length !== undefined) return length;
   }
   const args = frame?.indexed;

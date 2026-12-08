@@ -15,6 +15,9 @@ import { ASYNC_HOST_ADAPTERS, assertCanonicalPreparedAsyncHostCapabilityRecord }
 import { asCallableRuntimeHostCapabilityRecord } from "./host-capabilities.js";
 import { projectRuntimeBackendRequirements } from "./manifest.js";
 
+/** Frame consumers read their plan kind and suspend operands through the attachment they already authenticate against. */
+export { awaitedOperand, planSuspendOperand, PLAN_FUNC_KIND } from "../core/async-plan.js";
+
 const preparedManifestByPlan = new WeakMap<IrAsyncPlan, FrozenRuntimeManifest>();
 
 function runtimeAttachmentError(owner: string, detail: string): never {

@@ -21,11 +21,13 @@
  * own direct read inside the values it stores (`x = x + 1`: if every other value is typed, so is that one) and
  * the locals answered together (`source-dynamic-locals.ts`).
  */
+import type { TypeOracle } from "../checker/oracle.js";
 import { ts } from "../ts-api.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../shared/binding-writes.js";
 import { isAmbientThis } from "./this-binding.js";
 import { preparedBindingRewritten, scriptVarWrites } from "./module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
+import { heterogeneousAssignmentRetypesModuleBinding } from "./heterogeneous-module-bindings.js";
 import { yieldsRight } from "./analysis/carrier-expression.js";
 import { irOwnedScriptVarHome } from "./module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration } from "./module-init-vars.js";
@@ -59,12 +61,13 @@ export interface SourceDynamicProvenance {
  * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
-  checker: ts.TypeChecker,
+  { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
   startupSources: readonly ts.SourceFile[],
   pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   entrySource: ts.SourceFile | undefined,
+  readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
@@ -95,10 +98,12 @@ export function sourceDynamicProvenance(
     write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric";
   // Every store, the declaration's own included. Fail-closed: without a write list (`with`, direct `eval`) anything
   // may be stored. (#7372 2a-3) An Annex B block function of the name stores a function object.
+  // A later assignment of another JavaScript type retypes the binding: the resolver's own verdict, asked of its oracle.
   const storesCarry = (declaration: ts.VariableDeclaration): boolean => {
     if (
-      ts.isIdentifier(declaration.name) &&
-      annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text)
+      heterogeneousAssignmentRetypesModuleBinding(oracle ?? checker, declaration) ||
+      (ts.isIdentifier(declaration.name) &&
+        annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text))
     )
       return true;
     return answeringOwnStores(
@@ -137,6 +142,7 @@ export function sourceDynamicProvenance(
     );
 
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
+    if (readsScriptVarProperty?.(node)) return true;
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     // A name without a declaration (`arguments`, an absent global) is the dynamic value, on both questions.
     if (declaration === undefined) return true;

@@ -163,7 +163,9 @@ export interface RealmErrorBuilders {
  * (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each, or (#7732) the Error
  * constructor whose `js.object.create-error` does (a SyntaxError, held where the Error family is).
  */
-type RealmErrorContract = "js.object.create-type-error" | "js.object.create-range-error" | RealmConstructor<"error">;
+type RealmErrorContract = RealmTypeErrorContract | "js.object.create-range-error" | RealmConstructor<"error">;
+/** (#7844) The realm contract that builds a TypeError, which the front end also throws (`throw-type-error.ts`). */
+export type RealmTypeErrorContract = "js.object.create-type-error";
 
 /**
  * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one

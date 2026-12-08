@@ -21,10 +21,11 @@ import { isValueReference } from "../shared/intrinsic-prototype-writes.js";
 import { isLeafModule } from "./module-init-vars.js";
 import { ts } from "../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../shared/contracts/dynamic-call-helpers.js";
-import { irSourceGlobalRef } from "./abi-bindings.js";
+import { IR_CLOSURE_TAKE_NEW_TARGET } from "./core/closure-invocation-callables.js";
+import { irModuleGlobalBindingId, irSourceGlobalRef } from "./abi-bindings.js";
 import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import { IrFunctionBuilder } from "./builder.js";
-import { irRuntimeFuncRef, irUnitFuncRef } from "./callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "./callable-bindings.js";
 import type { IrBindingId, IrSourceId, IrUnitId } from "./identity.js";
 import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "./nodes.js";
@@ -37,6 +38,9 @@ import { irTypeIsBoolean } from "./boolean-brand.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../frontend/function-export-signature.js";
+import { findConstructorImplementation, isClassDefinition } from "../shared/class-syntax.js";
+import { functionInstanceName } from "../shared/named-evaluation.js";
+import { emitThrowTypeErrorIf } from "./throw-type-error.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 
@@ -81,10 +85,21 @@ export function exportsAsValue(
 }
 
 /**
+ * (#7840) A top-level declaration whose binding holds its value in a home: a function declaration read as a value, or
+ * a class declaration.
+ */
+export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration;
+
+/** (#7840) A named top-level class declaration with code: its binding holds its constructor's function object. */
+export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
+  return isClassDefinition(node) && ts.isClassDeclaration(node) && node.name !== undefined;
+}
+
+/**
  * (#7833) A declaration's binding: its name, or for an anonymous `export default function` the module's
  * `*default*` binding (§16.2.1.6.4), which no source name can spell.
  */
-export function functionBindingName(declaration: ts.FunctionDeclaration): string {
+export function valueBindingName(declaration: ValueDeclaration): string {
   return declaration.name?.text ?? "*default*";
 }
 
@@ -95,20 +110,21 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
 
 /**
  * Top-level function declarations read as values at startup. In a Module graph, a declaration in a leaf is
- * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A call's callee is no value read: a call
- * stays the declaration's direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
+ * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A function's
+ * call is no value read: it stays the declaration's direct call; (#7844) a class's call is one, since a class has no
+ * direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
  * its `prototype` included. (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
  * an `export` modifier marks (`export default function` included), whose export is its value (`exportedAsValue`:
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
- * (`functionDeclarationValues`), not by its export's join.
+ * (`declarationValues`), not by its export's join.
  */
-export function functionDeclarationsReadAsValues(
+export function declarationsReadAsValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   supportsModuleHome: (declaration: ts.FunctionDeclaration) => boolean,
   exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
-): readonly ts.FunctionDeclaration[] {
+): readonly ValueDeclaration[] {
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
   if (multiple && !modules) return [];
@@ -117,6 +133,7 @@ export function functionDeclarationsReadAsValues(
     : startupSources;
   if (owners.length === 0) return [];
   const read = new Set<ts.Declaration>();
+  const called = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
   const visit = (node: ts.Node): void => {
     if (ts.isFunctionDeclaration(node) && node.body && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
@@ -124,25 +141,28 @@ export function functionDeclarationsReadAsValues(
     else if (ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier) {
       const declaration = checker.getExportSpecifierLocalTargetSymbol(node)?.valueDeclaration;
       if (declaration) exported.add(declaration);
-    } else if (ts.isIdentifier(node) && readsValue(node)) {
+    } else if (ts.isIdentifier(node) && (readsValue(node) || isCallee(node))) {
       if (!modules || (isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
         let symbol = modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node);
         if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-        if (symbol?.valueDeclaration) read.add(symbol.valueDeclaration);
+        if (symbol?.valueDeclaration) (isCallee(node) ? called : read).add(symbol.valueDeclaration);
       }
     }
     ts.forEachChild(node, visit);
   };
   for (const source of startupSources) visit(source);
   // (#7372 2a-3) An Annex B block function of its name writes the binding: calls of the name then read the home.
+  // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
+  // one: a class has no direct call, and its value's [[Call]] throws.
   return owners.flatMap((source) =>
     source.statements.filter(
-      (statement): statement is ts.FunctionDeclaration =>
-        ts.isFunctionDeclaration(statement) &&
-        (!multiple || supportsModuleHome(statement)) &&
-        ((statement.name !== undefined &&
-          (read.has(statement) || annexBWritesScriptBinding(source, statement.name.text))) ||
-          (exported.has(statement) && exportedAsValue(statement))),
+      (statement): statement is ValueDeclaration =>
+        (isClassValueDeclaration(statement) && (read.has(statement) || called.has(statement))) ||
+        (ts.isFunctionDeclaration(statement) &&
+          (!multiple || supportsModuleHome(statement)) &&
+          ((statement.name !== undefined &&
+            (read.has(statement) || annexBWritesScriptBinding(source, statement.name.text))) ||
+            (exported.has(statement) && exportedAsValue(statement)))),
     ),
   );
 }
@@ -154,62 +174,104 @@ export function functionDeclarationsReadAsValues(
 function readsValue(identifier: ts.Identifier): boolean {
   const { parent } = identifier;
   return !(
-    (ts.isFunctionDeclaration(parent) && parent.name === identifier) ||
-    (ts.isCallExpression(parent) && parent.expression === identifier) ||
+    ((ts.isFunctionDeclaration(parent) || ts.isClassDeclaration(parent)) && parent.name === identifier) ||
+    isCallee(identifier) ||
     ts.isExportSpecifier(parent)
   );
 }
 
+const isCallee = (identifier: ts.Identifier): boolean =>
+  ts.isCallExpression(identifier.parent) && identifier.parent.expression === identifier;
+
 /**
- * The startup bindings of the homes: each a `var`-like binding (a function declaration's binding is mutable and is
- * set at instantiation; the module-init stores the value before any other code), numbered after the script's
- * declarations (`firstOrdinal`).
+ * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function
+ * declaration's is `var`-like: mutable and set at instantiation (the module-init stores the value before any other
+ * code). (#7840) A class's is declared as its home is built: initialized where its statement runs (§15.7.15
+ * InitializeBoundName), with no TDZ slot since select admits no read that may precede that, and not mutable since
+ * select admits no write either (`prepared-class-refusals.ts`). The source binding is `let`-like; #7842, which admits
+ * a write and an earlier read, gives it both.
  */
-export function functionValueBindings(
+export function declarationValueBindings(
   sourceFile: ts.SourceFile,
-  declarations: readonly ts.FunctionDeclaration[],
+  sourceId: IrSourceId,
+  declarations: readonly ValueDeclaration[],
   firstOrdinal: number,
-  globalBindingId: (ordinal: number) => IrModuleInitBindingIntent["globalBindingId"],
+  functionKind: "var" | "block-function" = "var",
 ): IrModuleInitBindingIntent[] {
-  return declarations.map((declaration, index) =>
-    Object.freeze({
-      declarationOrdinal: firstOrdinal + index,
-      names: Object.freeze([functionBindingName(declaration)]),
-      declarationKind: "var" as const,
-      mutable: true,
-      initialization: "undefined-at-instantiation" as const,
-      globalBindingId: globalBindingId(firstOrdinal + index),
+  return declarations.map((declaration, index) => {
+    const ordinal = firstOrdinal + index;
+    const lexical = ts.isClassDeclaration(declaration);
+    return Object.freeze({
+      declarationOrdinal: ordinal,
+      names: Object.freeze([valueBindingName(declaration)]),
+      declarationKind: lexical ? ("const" as const) : functionKind,
+      mutable: !lexical,
+      initialization: lexical ? ("tdz" as const) : ("undefined-at-instantiation" as const),
+      globalBindingId: irModuleGlobalBindingId(sourceId, ordinal),
       tdzBindingId: null,
       start: declaration.getStart(sourceFile),
       end: declaration.end,
-    }),
-  );
+    });
+  });
 }
 
-/** A declaration's unit and the unit's contract: what a function object of the declaration calls. */
-export interface FunctionDeclarationUnit {
-  readonly declaration: ts.FunctionDeclaration;
-  readonly unitId: IrUnitId;
-  readonly unitName: string;
+/**
+ * (#7840) What a function object calls, the one shape every source callable's value takes: the source it is made of
+ * (a function declaration, a class method, or a class, the function object of its constructor), the unit its
+ * trampoline calls with its own arguments, that unit's contract, and the trampoline's name. A class whose constructor
+ * has no code calls no unit: its [[Construct]] answers the new object (§10.2.2 step 10), so the trampoline answers
+ * `undefined`.
+ */
+export interface SourceCallableUnit {
+  readonly declaration: ts.FunctionDeclaration | ts.MethodDeclaration | ts.ClassLikeDeclaration;
+  readonly unit: { readonly id: IrUnitId; readonly name: string } | undefined;
   readonly params: readonly IrType[];
   readonly returnType: IrType | null;
+  readonly label: string;
 }
 
-/** One declaration's value: its unit, the unit's contract, and its home. */
-export interface FunctionDeclarationValue extends FunctionDeclarationUnit {
+/** One function declaration's value: its unit, the unit's contract, and its home. */
+export interface FunctionDeclarationValue extends SourceCallableUnit {
+  readonly declaration: ts.FunctionDeclaration;
   readonly home: ModuleBindingGlobal;
 }
 
-/** The declaration's unit; a contract the trampoline cannot carry (a typed parameter) refuses by name. */
-export function functionDeclarationUnit(
+/** One declaration's home, and for a function declaration what its value calls. */
+export type DeclarationValue =
+  | (FunctionDeclarationValue & { readonly global: FunctionValueGlobal })
+  | {
+      readonly declaration: ts.ClassDeclaration;
+      readonly home: ModuleBindingGlobal;
+      readonly global: FunctionValueGlobal;
+    };
+
+export function isFunctionDeclarationValue(
+  value: DeclarationValue,
+): value is DeclarationValue & FunctionDeclarationValue {
+  return ts.isFunctionDeclaration(value.declaration);
+}
+
+type UnitContracts = ReadonlyMap<IrUnitId, { readonly params: readonly IrType[]; readonly returnType: IrType | null }>;
+
+/**
+ * The callable's unit: a declaration's or a method's own, a class's its constructor's. A function declaration's
+ * contract the trampoline cannot carry (a typed parameter) refuses by name; a class member's is all-dynamic.
+ */
+export function sourceCallableUnit(
   identity: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId">,
-  signatures: ReadonlyMap<IrUnitId, { readonly params: readonly IrType[]; readonly returnType: IrType | null }>,
-  declaration: ts.FunctionDeclaration,
-): FunctionDeclarationUnit {
-  const unitId = identity.unitIdByDeclaration.get(declaration)!;
-  const { params, returnType } = signatures.get(unitId)!;
-  if (params.some((type) => type.kind !== "dynamic")) refuse(declaration, "has a typed parameter");
-  return { declaration, unitId, unitName: identity.terminalByUnitId.get(unitId)!.displayName, params, returnType };
+  signatures: UnitContracts,
+  declaration: SourceCallableUnit["declaration"],
+): SourceCallableUnit {
+  const code = ts.isClassLike(declaration) ? findConstructorImplementation(declaration) : declaration;
+  const unitId = code && identity.unitIdByDeclaration.get(code);
+  const unit = unitId && { id: unitId, name: identity.terminalByUnitId.get(unitId)!.displayName };
+  const { params, returnType } = unit ? signatures.get(unit.id)! : { params: [], returnType: null };
+  if (ts.isFunctionDeclaration(declaration) && params.some((type) => type.kind !== "dynamic"))
+    refuse(declaration, "has a typed parameter");
+  const label = ts.isFunctionDeclaration(declaration)
+    ? valueBindingName(declaration)
+    : (unit?.name ?? `${declaration.name?.getText() ?? "class"}_new`);
+  return { declaration, unit, params, returnType, label };
 }
 
 /** A home as the source producer lists its globals. */
@@ -224,22 +286,32 @@ export interface FunctionValueGlobal {
 }
 
 /**
- * Each declaration's value, with its home on the startup binding its script's plan holds for it. A name with a second
- * declaration (whose last-wins and Annex B semantics are not modelled), or a unit whose contract the trampoline
- * cannot carry, refuses by name, owned by the declaration's unit (`diagnostic`).
+ * Each declaration's home on the startup binding its script's plan holds for it, and a function declaration's value.
+ * A function name with a second declaration (whose last-wins and Annex B semantics are not modelled), or a unit whose
+ * contract the trampoline cannot carry, refuses by name, owned by the declaration's unit (`diagnostic`). (#7840) A
+ * class binding no identifier writes (select refuses a write) holds its function object from its statement on.
  */
-export function functionDeclarationValues(
+export function declarationValues(
   checker: ts.TypeChecker,
-  declarations: readonly ts.FunctionDeclaration[],
+  declarations: readonly ValueDeclaration[],
   startup: readonly IrModuleInitPlan[],
   identity: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId" | "sourceIdBySourceFile">,
-  signatures: ReadonlyMap<IrUnitId, { readonly params: readonly IrType[]; readonly returnType: IrType | null }>,
+  signatures: UnitContracts,
   diagnostic: IrPlanningDiagnosticOwner,
-): readonly (FunctionDeclarationValue & { readonly global: FunctionValueGlobal })[] {
+): readonly DeclarationValue[] {
   return declarations.map((declaration) => {
-    const name = functionBindingName(declaration);
-    const unitId = identity.unitIdByDeclaration.get(declaration)!;
-    diagnostic.active = unitId;
+    const name = valueBindingName(declaration);
+    const sourceId = identity.sourceIdBySourceFile.get(declaration.getSourceFile());
+    const plan = startup.find((row) => row.sourceId === sourceId)!;
+    const binding = plan.bindings.find((row) => row.names[0] === name && row.start === declaration.getStart())!;
+    if (ts.isClassDeclaration(declaration)) {
+      const global = moduleInitDynamicHome(plan.unitId!, plan.sourceId, binding.globalBindingId!, name, {
+        type: irDynamic(JS_TAG_IDS.Function),
+        mutable: false,
+      });
+      return { declaration, home: global.binding, global };
+    }
+    diagnostic.active = identity.unitIdByDeclaration.get(declaration)!;
     // A JS symbol also lists the member stores of its function (`f.x = 1`), which declare no binding.
     // (#7372 2a-3) An Annex B block function the checker binds to the file is no second declaration: it has its own
     // block binding and writes this home (`annexb-block-function-values.ts`). (#7833) An anonymous `export default
@@ -251,11 +323,7 @@ export function functionDeclarationValues(
     if (declarations.filter((other) => annexBDeclaringRange(other) === null).length > 1)
       refuse(declaration, "has a second declaration");
     const rewritten = own !== undefined && preparedBindingRewritten(checker, own);
-    const unit = functionDeclarationUnit(identity, signatures, declaration);
-    const start = declaration.getStart();
-    const sourceId = identity.sourceIdBySourceFile.get(declaration.getSourceFile());
-    const plan = startup.find((row) => row.sourceId === sourceId)!;
-    const binding = plan.bindings.find((row) => row.names[0] === name && row.start === start)!;
+    const unit = sourceCallableUnit(identity, signatures, declaration);
     // A script without top-level code has no module-init to make the value: nothing of it runs.
     const moduleInit =
       plan.unitId ??
@@ -267,7 +335,7 @@ export function functionDeclarationValues(
       type: irDynamic(rewritten ? undefined : JS_TAG_IDS.Function),
       mutable: rewritten,
     });
-    return { ...unit, home: global.binding, global };
+    return { ...unit, declaration, home: global.binding, global };
   });
 }
 
@@ -313,18 +381,15 @@ export function emitFunctionDeclarationValues(
   cx: FunctionValueHost,
   values: readonly FunctionDeclarationValue[],
 ): void {
-  for (const value of values) cx.builder.emitGlobalSet(value.home.globalRef, emitFunctionDeclarationObject(cx, value));
+  for (const value of values) cx.builder.emitGlobalSet(value.home.globalRef, emitSourceCallableObject(cx, value));
 }
 
 /**
- * A fresh function object of the declaration, as a dynamic value: a closure of its trampoline, made a function object
- * (`emitFunctionObjectInit`, named `name` when given). (#7487) A literal `Function` site makes one per evaluation.
+ * A fresh function object of the callable, as a dynamic value: a closure of its trampoline, made a function object
+ * (`emitFunctionObjectInit`, named `name` when given). (#7487) A literal `Function` site makes one per evaluation;
+ * (#7840) a class definition one for its constructor and one per method.
  */
-export function emitFunctionDeclarationObject(
-  cx: FunctionValueHost,
-  unit: FunctionDeclarationUnit,
-  name?: string,
-): IrValueId {
+export function emitSourceCallableObject(cx: FunctionValueHost, unit: SourceCallableUnit, name?: string): IrValueId {
   const signature: IrClosureSignature = { params: unit.params, returnType: DYNAMIC };
   const closure = cx.builder.emitClosureNew(liftTrampoline(cx, unit, signature), signature, [], []);
   emitFunctionObjectInit(cx.builder, closure, unit.declaration, cx.resolver, name);
@@ -332,14 +397,43 @@ export function emitFunctionDeclarationObject(
   return cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_CALL_BOX_FN), [callable], irDynamic())!;
 }
 
-/** `(__self, ...args) => carrier(unit(...args))`: a derived function of the lowering unit. */
-function liftTrampoline(cx: FunctionValueHost, value: FunctionDeclarationUnit, signature: IrClosureSignature) {
+/**
+ * `(__self, ...args) => carrier(unit(...args))`: a derived function of the lowering unit. (#7844) A class's first
+ * instruction is its [[Call]] check (`throwUnlessConstructed`).
+ */
+function liftTrampoline(cx: FunctionValueHost, value: SourceCallableUnit, signature: IrClosureSignature) {
   const parameters = value.params.map((type, index) => [`a${index}`, type] as const);
-  const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[]) => {
-    const target = irUnitFuncRef({ unitId: value.unitId, name: value.unitName });
+  const { declaration } = value;
+  const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => {
+    if (ts.isClassLike(declaration)) throwUnlessConstructed(builder, self!, signature, declaration);
+    if (!value.unit) return [builder.emitDynUndefined()];
+    const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
     return [intoCarrier(builder, builder.emitCall(target, args, value.returnType), value.returnType)];
   };
-  return liftFunction(cx, `${functionBindingName(value.declaration)}__value`, parameters, [DYNAMIC], fill, signature);
+  return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature);
+}
+
+/**
+ * (#7844) A class constructor's [[Call]] throws a TypeError (§10.2.1 step 2). Its trampoline takes the record of the
+ * [[Construct]] that dispatched to it (`js.closure.take-new-target` of its own function object: `undefined` unless the
+ * record is this object, and cleared either way) before any argument is used, and throws the realm's TypeError where
+ * there is none. The message names the class as its `name` property does (NamedEvaluation included).
+ */
+function throwUnlessConstructed(
+  builder: IrFunctionBuilder,
+  self: IrValueId,
+  signature: IrClosureSignature,
+  node: ts.ClassLikeDeclaration,
+): void {
+  const own = builder.emitCoerceToExternref(builder.emitCallablePack(self, signature));
+  const newTarget = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_TAKE_NEW_TARGET), [own], irDynamic())!;
+  const message = `Class constructor ${functionInstanceName(node) ?? ""} cannot be invoked without 'new'`;
+  emitThrowTypeErrorIf(
+    builder,
+    builder.emitTagTest(newTarget, JS_TAG_IDS.Undefined),
+    message,
+    "js.object.create-type-error",
+  );
 }
 
 /**
