@@ -401,11 +401,15 @@ interface ArgumentsUsePlan {
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
 const stableArguments = new WeakMap<ts.FunctionExpression, boolean>();
-/** An ordinary function with no formals has an empty parameter map, even in sloppy mode. */
+/**
+ * A function expression whose own arguments object the lowering builds at entry as an ordinary object. Its formals
+ * are plain identifiers that its body never names: a sloppy function's parameter map (§10.4.4) then aliases nothing
+ * the program can observe, so the ordinary object is the mapped one's equal.
+ */
 export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpression {
   if (
     !ts.isFunctionExpression(fn) ||
-    fn.parameters.length ||
+    !fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken && !p.initializer) ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
     ownArgumentsObjectUse(fn) !== "other"
@@ -416,10 +420,7 @@ export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpre
   const unsafe = (node: ts.Node): true | undefined => {
     if (isFunctionScopeBoundary(node) && !ts.isArrowFunction(node)) return;
     if (ts.isWithStatement(node)) return true;
-    if (ts.isCallExpression(node)) {
-      const callee = skipOuterExpressions(node.expression);
-      if (ts.isIdentifier(callee) && callee.text === "eval") return true;
-    }
+    if (isDirectEval(node)) return true;
     if (ts.isIdentifier(node) && node.text === "arguments" && namesBinding(node) && argumentsObjectOwner(node) === fn) {
       if (
         occurrenceIsWriteTarget(node) ||
@@ -432,9 +433,33 @@ export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpre
     }
     return forEachChild(node, unsafe);
   };
-  const stable = !unsafe(fn.body);
+  const stable = !unsafe(fn.body) && !namesOwnFormal(fn);
   stableArguments.set(fn, stable);
   return stable;
+}
+
+/**
+ * Whether `fn`'s body, nested functions included, may reach one of its own formals: a reference, a `var` or (sloppy
+ * §10.2.11 step 36) a top-level function declaration of its name, or a direct `eval`, which can name any.
+ */
+function namesOwnFormal(fn: ts.FunctionExpression): boolean {
+  const formals = new Set(fn.parameters.map((p) => (p.name as ts.Identifier).text));
+  const declaresTopLevel = (node: ts.Identifier) =>
+    ts.isFunctionDeclaration(node.parent) && node.parent.name === node && node.parent.parent === fn.body;
+  const names = (node: ts.Node): true | undefined =>
+    (ts.isIdentifier(node) &&
+      formals.has(node.text) &&
+      (declaresTopLevel(node) || (namesBinding(node) && bindingScope(node, false) === fn))) ||
+    isDirectEval(node)
+      ? true
+      : forEachChild(node, names);
+  return formals.size > 0 && names(fn.body) === true;
+}
+
+function isDirectEval(node: ts.Node): boolean {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = skipOuterExpressions(node.expression);
+  return ts.isIdentifier(callee) && callee.text === "eval";
 }
 
 export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObjectUse {

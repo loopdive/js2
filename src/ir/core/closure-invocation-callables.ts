@@ -26,8 +26,9 @@ export const IR_CLOSURE_PUBLISH_CONSTRUCT = "js.closure.publish-construct";
 export const IR_CLOSURE_TAKE_NEW_TARGET = "js.closure.take-new-target";
 const PUBLISH_EXTRAS_PREFIX = "js.closure.publish-extras:";
 /**
- * (#7927) A new argument vector of N carriers (`js.closure.vector:N`): a site's own arguments as the vector the
- * caller's callables read and splice, where a [[Construct]] passes them on with others (a bound function's).
+ * (#7927) A new argument vector of the first `length` of N carriers (`js.closure.vector:N(length, …)`, all N where
+ * `length` is larger): a site's own arguments, or (#7929) an entry's formals, as the vector the caller's callables read
+ * and splice.
  */
 const VECTOR_PREFIX = "js.closure.vector:";
 /**

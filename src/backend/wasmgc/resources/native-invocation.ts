@@ -74,7 +74,7 @@ import {
   buildPublishConstructBody,
   buildTakeNewTargetBody,
   buildPublishExtraArgumentsBody,
-  buildVectorBody,
+  buildVectorDefinition,
 } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import type { ClosureInvocationLayout } from "../../../runtime/wasmgc/values/closure-invocation-types.js";
 import {
@@ -334,7 +334,7 @@ export function reserveNativeInvocationResources(
       Object.freeze({
         arity,
         function: tx.reserveFunction(key(`vector:${arity}`), `__closure_vector_${arity}`, {
-          params: Array.from({ length: arity }, () => ({ kind: "externref" as const })),
+          params: [{ kind: "f64" }, ...Array.from({ length: arity }, () => ({ kind: "externref" as const }))],
           results: [{ kind: "externref" }],
         }),
       }),
@@ -692,8 +692,7 @@ export function fillNativeInvocationResources(
   if (pack.extrasVector) tx.fillFunction(pack.extrasVector, { locals: [], body: buildExtrasVectorBody(state) });
   for (const row of pack.publishExtras)
     tx.fillFunction(row.function, { locals: [], body: buildPublishExtraArgumentsBody(state, row.arity) });
-  for (const row of pack.vectors)
-    tx.fillFunction(row.function, { locals: [], body: buildVectorBody(state, row.arity) });
+  for (const row of pack.vectors) tx.fillFunction(row.function, buildVectorDefinition(state, row.arity));
   if (pack.publishArgc) tx.fillFunction(pack.publishArgc, { locals: [], body: buildPublishArgcBody(state) });
   if (pack.newTarget) fillNewTarget(tx, pack.newTarget, state);
   tx.fillFunction(pack.isUndefined, {
