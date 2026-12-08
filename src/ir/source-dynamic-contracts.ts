@@ -54,6 +54,7 @@ import {
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
+  mayWriteGlobalKey,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
 import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
@@ -555,8 +556,14 @@ export function programDynamicContracts(
     globals.isPristineGlobal(node) &&
     (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal));
   const topLevelThis = planTopLevelThis(sourceGoal);
+  // Every verified global eval text executes against the entry's global object. Only the
+  // startup Script instantiates its properties; eval's own function activations stay separate.
+  const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const onlyEntryAndGlobalEval =
+    !literalCode.isolatedEvalOwners?.size &&
+    sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
   const propertyVars =
-    nativeDynamicLane(policy) && startupSources.length === 1 && sourceFiles.length === 1
+    nativeDynamicLane(policy) && startupSources.length === 1 && onlyEntryAndGlobalEval
       ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
       : undefined;
   const source = programObjects(
@@ -588,7 +595,7 @@ export function programDynamicContracts(
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
-  const receivers = receiverBindings(sourceFiles, codeStrictness, literalCode);
+  const receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
   const objects = { ...source, functions };
   const provenance = sourceDynamicProvenance(
     input,
@@ -745,6 +752,7 @@ function programIsolatesSymbol(
  * [[Construct]]'s record as its new.target: a class, whose [[Call]] throws without it (`dynamicConstruct`).
  */
 function receiverBindings(
+  checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   codeStrictness: CodeStrictness,
   code: LiteralDynamicCodeSites,
@@ -754,14 +762,16 @@ function receiverBindings(
   readonly ambientThisMayBeGlobal: boolean;
   readonly observesNewTarget: boolean;
 } {
-  const checksEvalCompletion = (code.completionSources?.size ?? 0) > 0;
+  const checksEval =
+    (code.completionSources?.size ?? 0) > 0 ||
+    (code.evalCalls.size > 0 && mayWriteGlobalKey(checker, sourceFiles, "eval", literalDynamicCodeCallees(code)));
   let closuresBindReceivers = false;
   let closuresReadArgumentsEntry = false;
   let observesNewTarget = false;
   let ambientThisMayBeGlobal = false;
   const visit = (node: ts.Node): void => {
     observesNewTarget ||= isClassDefinition(node);
-    if (checksEvalCompletion && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
+    if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
@@ -777,8 +787,7 @@ function receiverBindings(
     ts.forEachChild(node, visit);
   };
   for (const file of sourceFiles) {
-    ambientThisMayBeGlobal ||=
-      checksEvalCompletion && !ts.isExternalModule(file) && scriptThisEscapes(file, GLOBAL_ALIASES);
+    ambientThisMayBeGlobal ||= checksEval && !ts.isExternalModule(file) && scriptThisEscapes(file, GLOBAL_ALIASES);
     visit(file);
   }
   return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal, observesNewTarget };

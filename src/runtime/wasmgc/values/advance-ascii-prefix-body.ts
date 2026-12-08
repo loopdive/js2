@@ -105,7 +105,11 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
   const k = d.kernel;
   const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = d.strings;
   const { objectTypeIdx: obj, entryTypeIdx: entry } = k;
-  const first = mode.kind === "trivia" ? 18 : 11;
+  // Operands: the receiver and its keys (methods: two verified source methods with their identities; trivia: the
+  // comment scanner's inputs), then the accepted and the exiting ASCII bitmaps, four i32 words each.
+  const accepted = mode.kind === "trivia" ? 10 : mode.kind === "methods" ? 7 : 3;
+  const exits = accepted + 4;
+  const firstLocal = exits + 4;
   const [
     raw,
     receiver,
@@ -121,22 +125,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     character,
     consumed,
     input,
-  ] = [
-    first,
-    first + 1,
-    first + 2,
-    first + 3,
-    first + 4,
-    first + 5,
-    first + 6,
-    first + 7,
-    first + 8,
-    first + 9,
-    first + 10,
-    first + 11,
-    first + 12,
-    first + 13,
-  ];
+  ] = Array.from({ length: 14 }, (_, index) => firstLocal + index);
   const [options, locationsChecked, callbackChecked, lineChecked, blockChecked, lookahead, commentEnd] = [
     input + 1,
     input + 2,
@@ -268,7 +257,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     n(128),
     { op: "i32.ge_u" },
     miss(1),
-    ...matchBitmap(character, mode.kind === "trivia" ? 10 : mode.kind === "methods" ? 7 : 3),
+    ...matchBitmap(character, accepted),
     { op: "i32.eqz" },
     miss(1),
     get(cursor),
@@ -370,20 +359,20 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           get(start),
           { op: "i32.sub" },
           tee(consumed),
+          { op: "if", blockType: empty, then: publish },
+          get(cursor),
+          get(length),
+          { op: "i32.ge_u" },
+          {
+            op: "if",
+            blockType: { kind: "val", type: i32 },
+            then: [n(1)],
+            else: [get(character), n(128), { op: "i32.lt_u" }, ...matchBitmap(character, exits), { op: "i32.and" }],
+          },
+          // The low bit marks completion: EOF or a proven exit. Methods also report the consumed count above it.
           ...(mode.kind === "methods"
-            ? ([{ op: "i32.eqz" }, miss(), ...publish, get(consumed)] satisfies Instr[])
-            : ([
-                { op: "if", blockType: empty, then: publish },
-                get(cursor),
-                get(length),
-                { op: "i32.ge_u" },
-                { op: "if", blockType: empty, then: [n(1), { op: "return" }] },
-                get(character),
-                n(128),
-                { op: "i32.lt_u" },
-                ...matchBitmap(character, mode.kind === "trivia" ? 14 : 7),
-                { op: "i32.and" },
-              ] satisfies Instr[])),
+            ? ([get(consumed), n(1), { op: "i32.shl" }, { op: "i32.or" }] satisfies Instr[])
+            : []),
           { op: "return" },
         ],
       },
