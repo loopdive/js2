@@ -2,16 +2,19 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray` and selected String.prototype methods. Their
- * steps (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
+ * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray`, `Math.pow`, `Math.min`, `Math.max`
+ * and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps (ToPropertyKey, ToString) can
+ * call the program's code, which only the program can run (`stringOf`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
-import { TO_OBJECT, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, I32, booleanConst, boxedBoolean, carried } from "./dynamic-value-chains.js";
-import { F64, numberConst } from "./dynamic-value-types.js";
+import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
+import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-function-operations.js";
@@ -19,7 +22,6 @@ import type { RadixArgument } from "./number-to-string-radix.js";
 import { ownPropertyOfKind } from "./own-property-guards.js";
 
 export type Call = Extract<IrInstr, { kind: "call" }>;
-type Arm = (result: IrValueId) => IrInstr[];
 
 /**
  * A call that may be of a built-in: its callee, its `this` and its arguments (`args[i]`, absent where the call passes
@@ -56,11 +58,70 @@ export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, r
   ];
 }
 
+/** All arguments have been evaluated. Convert each in order, even after the result becomes NaN. */
+export function mathExtrema(
+  b: ObjectStaticBuilders,
+  { instr, args, argumentVector }: BuiltinCall,
+  name: MathExtrema,
+  result: IrValueId,
+): IrInstr[] {
+  const { empty, intrinsic } = mathExtremaPlan(name);
+  const box = (value: IrValueId) => b.intrinsic(instr, "js.number.box", [value], result);
+  if (argumentVector === undefined) {
+    const body: IrInstr[] = [];
+    const emitted = (instrs: (id: IrValueId) => IrInstr[]) => {
+      const id = b.fresh();
+      body.push(...instrs(id));
+      return id;
+    };
+    const answer = foldMathExtrema(
+      args.map((value) => emitted((numeric) => b.toNumber(instr, value, numeric))),
+      (left, right) => emitted((next) => [b.intrinsic(instr, intrinsic, [left, right], next)]),
+      () => emitted((initial) => [numberConst(empty, initial)]),
+    );
+    return [...body, box(answer)];
+  }
+  const [initial, count, zero, answer] = Array.from({ length: 4 }, b.fresh);
+  const accumulator = b.slot("mathExtremaResult", { kind: "f64" });
+  return [
+    argumentCount(argumentVector, count),
+    numberConst(empty, initial),
+    numberConst(0, zero),
+    writeSlot(accumulator, initial),
+    ...forEachArgument(b, "mathExtremaIndex", argumentVector, zero, count, (argument) => {
+      const [value, previous, next] = Array.from({ length: 3 }, b.fresh);
+      return [
+        ...b.toNumber(instr, argument, value),
+        readSlot(accumulator, previous),
+        b.intrinsic(instr, intrinsic, [previous, value], next),
+        writeSlot(accumulator, next),
+      ];
+    }),
+    readSlot(accumulator, answer),
+    box(answer),
+  ];
+}
+
+/** (#7771) JSON.parse: ToString of the text, then the realm's parser and reviver; an operand not passed is `undefined`. */
+export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const operands = [args[0], args[1]].map((value) => {
+    const id = value ?? b.fresh();
+    return { id, body: value === undefined ? [b.intrinsic(instr, "js.value.undefined", [], id)] : [] };
+  });
+  const [text, boxedText] = [b.fresh(), b.fresh()];
+  return [
+    ...operands.flatMap(({ body }) => body),
+    ...b.stringOf(instr, operands[0]!.id, text),
+    carried(text, boxedText),
+    realmCall("js.object.json-parse", [boxedText, operands[1]!.id], result),
+  ];
+}
+
 const constant =
   (answer: boolean) =>
   (result: IrValueId): IrInstr[] => [booleanConst(answer, result)];
 
-const isUncoercible = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
+export const isUncoercible = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
 
 /**
  * §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then ToObject(this value) and its own property `P` (enumerable too
@@ -122,117 +183,17 @@ export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
 }
 
+/** Whether a carrier of the given kind has the realm's Array brand. */
+export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
+  isOrdinaryObject(kind)
+    ? (r) => b.selectorCall("js.object.has-brand", [value], REALM_BRAND.array, r)
+    : constant(false);
+
 /** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
 export function isArray(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const argument = call.args[0];
   if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
-  const brand = (s: IrValueId) => b.selectorCall("js.object.has-brand", [argument], REALM_BRAND.array, s);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    boxedBoolean(b, call.instr, isOrdinaryObject(kind) ? brand : constant(false), r);
+    boxedBoolean(b, call.instr, arrayBrandOfKind(b, argument, kind), r);
   return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
-}
-
-/**
- * §22.1.3.32 String.prototype.trim: RequireObjectCoercible(this value), then TrimString of its ToString (the
- * program's code where it is an object, `stringOf`), written once for every kind the receiver may hold.
- */
-export function trim(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const { instr, receiver } = call;
-  const trimmed: Arm = (r) => {
-    const [text, ref] = [b.fresh(), b.fresh()];
-    return [...b.stringOf(instr, receiver, text), carried(text, ref), realmCall("js.object.string-trim", [ref], r)];
-  };
-  return stringMethodReceiver(b, call, "trim", trimmed, result);
-}
-
-/** ToString of the receiver and search string precede ToIntegerOrInfinity of the position. */
-export function indexOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const {
-    instr,
-    receiver,
-    args: [search, position],
-  } = call;
-  return stringMethodReceiver(
-    b,
-    call,
-    "indexOf",
-    (r) => {
-      const [text, needle, haystackRef, needleRef] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-      const [offset, found, number] = [b.fresh(), b.fresh(), b.fresh()];
-      return [
-        ...b.stringOf(instr, receiver, text),
-        ...(search === undefined ? [b.text("undefined", needle)] : b.stringOf(instr, search, needle)),
-        carried(text, haystackRef),
-        carried(needle, needleRef),
-        ...stringOffset(b, instr, position, offset),
-        realmCall("js.object.string-index-of", [haystackRef, needleRef, offset], found),
-        { kind: "unary", op: "f64.convert_i32_s", rand: found, result: number, resultType: F64 },
-        b.intrinsic(instr, "js.number.box", [number], r),
-      ];
-    },
-    result,
-  );
-}
-
-/** Read a UTF-16 code unit from ToString(this) at ToIntegerOrInfinity(position). */
-export function charCodeAt(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const {
-    instr,
-    receiver,
-    args: [position],
-  } = call;
-  return stringMethodReceiver(
-    b,
-    call,
-    "charCodeAt",
-    (r) => {
-      const [text, ref, offset, code] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-      return [
-        ...b.stringOf(instr, receiver, text),
-        carried(text, ref),
-        ...stringOffset(b, instr, position, offset),
-        realmCall("js.object.string-char-code-at", [ref, offset], code),
-        b.intrinsic(instr, "js.number.box", [code], r),
-      ];
-    },
-    result,
-  );
-}
-
-/** Positions outside the signed-i32 range are outside all native strings. NaN and undefined select index zero. */
-function stringOffset(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  position: IrValueId | undefined,
-  result: IrValueId,
-): IrInstr[] {
-  if (position === undefined) return [{ kind: "const", value: { kind: "i32", value: 0 }, result, resultType: I32 }];
-  const number = b.fresh();
-  return [
-    ...b.toNumber(instr, position, number),
-    { kind: "unary", op: "i32.trunc_sat_f64_s", rand: number, result, resultType: I32 },
-  ];
-}
-
-function stringMethodReceiver(
-  b: ObjectStaticBuilders,
-  call: BuiltinCall,
-  name: string,
-  algorithm: Arm,
-  result: IrValueId,
-): IrInstr[] {
-  const { instr, receiver } = call;
-  const uncoercible = receiverKinds(b, receiver, call.detached).filter(isUncoercible);
-  if (uncoercible.length === 0) return algorithm(result);
-  const refused = b.fresh();
-  return [
-    ...b.anyKind(instr, uncoercible, receiver, refused),
-    b.branch(
-      refused,
-      (r) => typeErrorAnswer(b, call.instr, `String.prototype.${name} called on null or undefined`, r),
-      algorithm,
-      result,
-      CARRIER,
-    ),
-  ];
 }

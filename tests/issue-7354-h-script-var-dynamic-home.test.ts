@@ -19,7 +19,7 @@ import {
 } from "../src/test262/test262-prepared-entry.js";
 import type { IrSourceId, IrUnitId } from "../src/shared/contracts/ir-identity.js";
 import { irModuleGlobalBindingId, irSourceGlobalRef } from "../src/ir/abi-bindings.js";
-import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (fileName = "test.js", target: "standalone" | "gc" = "standalone"): Test262CompileOptions =>
   ({
@@ -83,6 +83,15 @@ const NO_HOME = "has no exact typed storage: not-direct";
 const HOISTED_X = "var e = f(); var x = 1; function f() { return x; } ";
 
 describe("#7354 H — the dynamic home of a script var", () => {
+  it("uses a script var's current type after it stores a constructor", async () => {
+    await agreesWithNode(
+      'var receiver = 0; var before = typeof receiver; var found = (receiver = Number, "MAX_VALUE") in receiver; var out = before + "," + found;',
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  }, 180_000);
+
   // Each program carries node's answer and runs twice: as written (returns) and with a wrong answer (throws), so a
   // pass cannot come from a check that never ran.
   it.each(
@@ -204,9 +213,9 @@ describe("#7354 H — the dynamic home of a script var", () => {
     // (#7579) An array literal is the realm's array now (tests/issue-7579-array-literals.test.ts).
     // (#7354 Fa) A function expression is stored now (tests/issue-7354-fa-function-values.test.ts).
     // (#7354 F1b) A function declaration read as a value is stored now (tests/issue-7354-f1b-declaration-values.test.ts).
-    ["holding a built-in member (slice B)", "var g = Math.max;", 'identifier "Math" is not in scope'],
-    // An exported var is a host boundary (slice G), not a script var.
-    ["exported", "export var x; x = 1;", "top-level global storage needs a numeric source classification"],
+    // (#7745) `Math.min` and `Math.max` are stored now (tests/issue-7564-prepared-math.test.ts): `sin` has no function yet.
+    ["holding a built-in member (slice B)", "var g = Math.sin;", 'identifier "Math" is not in scope'],
+    // (#7829) An exported var is a global of the dynamic-value carrier now (tests/issue-7829-prepared-carrier-exports.test.ts).
   ] as const)("refuses a script var %s", async (name, program, message) => {
     if (typeof program !== "string") {
       const [a, b] = program;

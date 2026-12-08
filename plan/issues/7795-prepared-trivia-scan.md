@@ -1,9 +1,10 @@
 ---
 id: 7795
 title: "Scan proved whitespace and comments in Prepared standalone"
-status: in-review
+status: done
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
+completed: 2026-12-08
 priority: high
 horizon: s
 feasibility: medium
@@ -34,3 +35,5 @@ The existing ASCII switch optimization can skip uncomplicated whitespace. Acorn 
 The review branch is based on the [existing switch-loop PR](https://github.com/loopdive/js2/pull/7790) with current main merged. Its baseline and candidate both stop at the existing Acorn TokenType binding admission refusal. The runtime figures above were measured with both variants on the published [full Acorn integration parent](https://github.com/loopdive/js2/pull/7840). The review branch passes the six focused rules and tests.
 
 Coordination and the full measured result are in [the standing coordination PR](https://github.com/loopdive/js2/pull/7526#issuecomment-7438359691). Independent release review and upstream integration remain open.
+
+Regression test: `tests/prepared-proven-trivia.test.ts`.

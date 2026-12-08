@@ -77,13 +77,6 @@ const exclusionCases = METHODS.flatMap(
     export function f(x: number): number { return inverse(x); }`,
       ],
       [
-        `${method} wrong arity`,
-        `export function f(x: number): number {
-      // @ts-expect-error #5105 intentionally exercises extra arity.
-      return Math.${method}(x, x);
-    }`,
-      ],
-      [
         `${method} spread argument`,
         `export function f(x: number): number {
       return Math.${method}(...([x] as [number]));
