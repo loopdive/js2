@@ -17,6 +17,22 @@ describe("global eval block declarations with a lexical-only binding", () => {
       "uses the eval body's own strictness",
       "var f=19; eval('\"use strict\"; {if(f()!==2)throw 1; function f(){return 2;}}'); if(f!==19)throw 2;",
     ],
+    [
+      "throws ReferenceError and reports typeof undefined outside strict eval",
+      "eval('\"use strict\";{function f(){}}'); if(typeof f!=='undefined')throw 1; try{f;throw 2;}catch(e){if(!(e instanceof ReferenceError))throw 3;}",
+    ],
+    [
+      "keeps the name absent in a function called before and after sloppy lexical eval",
+      "function read(){try{f;throw 1;}catch(e){if(!(e instanceof ReferenceError))throw 2;}} read();eval('{let f=4;{function f(){}}}');read();",
+    ],
+    [
+      "keeps an independently shadowed parameter outside eval",
+      "eval('\"use strict\";{function f(){}}'); function read(f){return f;} if(read(19)!==19)throw 1;",
+    ],
+    [
+      "keeps declarations from two independent eval environments private",
+      "eval('\"use strict\";{function f(){return 1;}if(f()!==1)throw 1;}');eval('{let f=4;{function f(){}}}');if(typeof f!=='undefined')throw 2;",
+    ],
   ])(
     "%s",
     async (_label, source) => {
