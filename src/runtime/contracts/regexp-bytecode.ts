@@ -58,6 +58,7 @@ export interface NativeRegExpLiteralProgram {
   readonly flags: number;
   readonly nGroups: number;
   readonly nScratch: number;
+  readonly captureNames?: readonly number[];
   readonly prog: readonly number[];
   readonly classTable: readonly number[];
 }

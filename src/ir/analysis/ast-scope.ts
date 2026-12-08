@@ -255,6 +255,14 @@ export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
 }
 
+/** Names that could bind a reference between this call site and the shared script environment. */
+export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (let scope = site.parent; scope && !ts.isSourceFile(scope); scope = scope.parent)
+    for (const name of scopeNames(scope, false)) names.add(name);
+  return names;
+}
+
 /**
  * (#7363) Whether `identifier` names a permanent binding of an enclosing function's variable environment: a
  * parameter, a body `var`, a top-level function or class, or an Annex B block function that writes its var binding.

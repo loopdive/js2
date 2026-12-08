@@ -84,7 +84,7 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
       return [from, p.add(from, p.min(p.max(count, p.constant(0)), p.sub(length, from)))];
     },
   },
-  // §22.1.3.13 with a non-global RegExp argument (`dynamic-regexp-test.ts`).
+  // §22.1.3.13 through the realm's default @@match (`dynamic-regexp-test.ts`).
   match: { algorithm: regexpMatch },
   // §22.1.3.19 with a RegExp search value and a string replacement (`dynamic-regexp-test.ts`).
   replace: { algorithm: regexpReplace },

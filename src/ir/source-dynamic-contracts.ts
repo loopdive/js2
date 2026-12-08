@@ -567,7 +567,16 @@ export function programDynamicContracts(
     sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
   const propertyVars =
     nativeDynamicLane(policy) && startupSources.length === 1 && onlyEntryAndGlobalEval
-      ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
+      ? scriptVarProperties(
+          checker,
+          startupSources[0]!,
+          sourceFiles,
+          (node) => topLevelThis(node) === "script",
+          (callee) =>
+            ts.isIdentifier(callee) &&
+            (callee.text === "String" || callee.text === "Number") &&
+            globals.isPristineGlobal(callee),
+        )
       : undefined;
   const source = programObjects(
     sourceFiles,
@@ -586,7 +595,6 @@ export function programDynamicContracts(
     propertyReadBase && nativeDynamicLane(policy)
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
-
   const receiverFree = literalCode.isolatedEvalOwners;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
@@ -714,7 +722,11 @@ export function programDynamicContracts(
         allocations,
         // The selector's demand is read off the source units' lowering, before a derived helper is legalized
         // (`legalizeDerived`): only this legalization may call it.
-        { ...legalizationProgram(), ...(readBase ? { propertyReadBase: readBase } : {}) },
+        {
+          ...legalizationProgram(),
+          ownDataGroups: nativeDynamicLane(policy),
+          ...(readBase ? { propertyReadBase: readBase } : {}),
+        },
         owners,
         converts,
       ),

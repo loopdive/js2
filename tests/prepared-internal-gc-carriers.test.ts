@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { internalGcCarriers } from "../src/emit/internal-gc-carriers.js";
+import { internalGcCarriers } from "../src/backend/wasmgc/program/internal-gc-carriers.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
 import { createEmptyModule, type ValType, type WasmModule } from "../src/ir/types.js";

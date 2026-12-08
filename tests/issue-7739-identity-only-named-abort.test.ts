@@ -44,6 +44,11 @@ it.each([
     "%Array.prototype%",
   ],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
+  [
+    "an unmodelled Date.prototype key with a data property of the same name on its parent",
+    "var f = Date.prototype.toString;",
+    "%Date.prototype%",
+  ],
   ["an unmodelled Date.prototype key", "var f = new Date(0).toISOString;", "%Date.prototype%"],
   ["an unmodelled global object key", "var g = this.foo;", "%GlobalObject%"],
   [

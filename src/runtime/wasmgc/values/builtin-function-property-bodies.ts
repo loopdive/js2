@@ -15,6 +15,7 @@ import {
 } from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly entryTypeIdx: number;
@@ -42,7 +43,11 @@ const nonnull = (index: number): Instr[] => [get(index), { op: "ref.as_non_null"
 function bag(d: BuiltinFunctionPropertyOperands): Instr[] {
   return [get(0), call(d.bag), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.objectTypeIdx }];
 }
-export function entryField(d: BuiltinFunctionPropertyOperands, local: number, fieldIdx: number): Instr[] {
+export function entryField(
+  d: Pick<BuiltinFunctionPropertyOperands, "entryTypeIdx">,
+  local: number,
+  fieldIdx: number,
+): Instr[] {
   return [...nonnull(local), { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx }];
 }
 /** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */
@@ -410,6 +415,38 @@ export function buildBuiltinFunctionOwnDescriptor(d: BuiltinFunctionPropertyOper
     ],
   };
 }
+/** Remove an already verified configurable own entry from its live table. */
+export function tombstoneOwnEntry(
+  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "entryTypeIdx">,
+  object: number,
+  entry: number,
+): Instr[] {
+  return [
+    ...nonnull(entry),
+    ...entryField(d, entry, PROP_ENTRY_FIELD.flags),
+    n(flags.tombstone),
+    { op: "i32.or" },
+    { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.flags },
+    ...[PROP_ENTRY_FIELD.value, PROP_ENTRY_FIELD.get, PROP_ENTRY_FIELD.set].flatMap((fieldIdx): Instr[] => [
+      ...nonnull(entry),
+      { op: "ref.null", typeIdx: flags.noneHeap },
+      { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx },
+    ]),
+    ...nonnull(object),
+    ...nonnull(object),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.count },
+    n(1),
+    { op: "i32.sub" },
+    { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.count },
+    ...nonnull(object),
+    ...nonnull(object),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.tombstones },
+    n(1),
+    { op: "i32.add" },
+    { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.tombstones },
+  ];
+}
+
 /** On a miss, use the same presence check as {@link buildBuiltinFunctionFindOwn}. */
 export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
   const unknownMiss = holdsIdentityOnly(d) ? abortUnknownOwnMiss(d, nonnull(2)) : [];
@@ -438,28 +475,7 @@ export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
       ...abortWhereFixed(d, bag(d)),
-      ...nonnull(3),
-      ...entryField(d, 3, 2),
-      n(flags.tombstone),
-      { op: "i32.or" },
-      { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: 2 },
-      ...[1, 4, 5].flatMap((fieldIdx): Instr[] => [
-        ...nonnull(3),
-        { op: "ref.null", typeIdx: flags.noneHeap },
-        { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx },
-      ]),
-      ...nonnull(2),
-      ...nonnull(2),
-      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 2 },
-      n(1),
-      { op: "i32.sub" },
-      { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: 2 },
-      ...nonnull(2),
-      ...nonnull(2),
-      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 3 },
-      n(1),
-      { op: "i32.add" },
-      { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: 3 },
+      ...tombstoneOwnEntry(d, 2, 3),
       n(1),
     ],
   };

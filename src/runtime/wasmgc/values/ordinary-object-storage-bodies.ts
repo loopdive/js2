@@ -49,7 +49,10 @@ export function buildOrdinaryObjectCreateBody(resources: OrdinaryObjectCreateRes
 }
 
 /** Canonical PropertyKey input; the legacy caller retains its existing coercion prefix. */
-export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertResources): Instr[] {
+export function buildOrdinaryObjectInsertBody(
+  resources: OrdinaryObjectInsertResources,
+  firstDeletedSlot?: number,
+): Instr[] {
   const {
     objectTypeIdx,
     propMapTypeIdx,
@@ -59,6 +62,65 @@ export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertRes
     nonExtensibleFlag: OBJ_FLAG_NONEXTENSIBLE,
     tombstoneFlag: FLAG_TOMBSTONE,
   } = resources;
+  const keyMatches = buildObjectKeyMatch(resources, 9, 13, 14, 10);
+  const isLive: Instr[] = [
+    { op: "local.get", index: 9 },
+    { op: "ref.as_non_null" },
+    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+    { op: "i32.const", value: FLAG_TOMBSTONE },
+    { op: "i32.and" },
+    { op: "i32.eqz" },
+  ];
+  // Zero means no deleted slot. Store slot + 1 so bucket zero is reusable.
+  const occupiedMatch: Instr[] =
+    firstDeletedSlot === undefined
+      ? [...keyMatches, ...isLive, { op: "i32.and" }]
+      : [
+          ...isLive,
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "i32" } },
+            then: keyMatches,
+            else: [
+              { op: "local.get", index: firstDeletedSlot },
+              { op: "i32.eqz" },
+              {
+                op: "if",
+                blockType: { kind: "empty" },
+                then: [
+                  { op: "local.get", index: 8 },
+                  { op: "i32.const", value: 1 },
+                  { op: "i32.add" },
+                  { op: "local.set", index: firstDeletedSlot },
+                ],
+              },
+              { op: "i32.const", value: 0 },
+            ],
+          },
+        ];
+  // Finding an empty bucket proves that no live entry with this key is further along the probe chain.
+  const reuseDeletedSlot: Instr[] =
+    firstDeletedSlot === undefined
+      ? []
+      : [
+          { op: "local.get", index: firstDeletedSlot },
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: [
+              { op: "local.get", index: firstDeletedSlot },
+              { op: "i32.const", value: 1 },
+              { op: "i32.sub" },
+              { op: "local.set", index: 8 },
+              { op: "local.get", index: 0 },
+              { op: "local.get", index: 0 },
+              { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 3 },
+              { op: "i32.const", value: 1 },
+              { op: "i32.sub" },
+              { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 3 },
+            ],
+          },
+        ];
   return [
     // (#2866) classify the search key → searchAny(12)/isSym(13)/symId(14)/fkey(10).
     // searchAny is the raw converted key (string OR $Symbol) — it is what gets
@@ -120,6 +182,7 @@ export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertRes
                 // arr[i] = struct.new $PropEntry { searchAny, value, flags, seq,
                 //                                   get=null, set=null }  (#2866:
                 //   store the raw converted key — $AnyString or $Symbol)
+                ...reuseDeletedSlot,
                 { op: "local.get", index: 5 },
                 { op: "local.get", index: 8 },
                 { op: "local.get", index: 12 },
@@ -141,15 +204,7 @@ export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertRes
               ],
             },
             // occupied + LIVE + key matches → update in place  (#2866 key_match)
-            ...buildObjectKeyMatch(resources, 9, 13, 14, 10),
-            // AND not a tombstone
-            { op: "local.get", index: 9 },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
-            { op: "i32.const", value: FLAG_TOMBSTONE },
-            { op: "i32.and" },
-            { op: "i32.eqz" },
-            { op: "i32.and" },
+            ...occupiedMatch,
             {
               op: "if",
               blockType: { kind: "empty" },

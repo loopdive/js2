@@ -120,7 +120,7 @@ const fixedArray = (E: RxEnv, values: readonly number[]): X => [
   { op: "array.new_fixed", typeIdx: E.arr, length: values.length },
 ];
 
-export function defineUnicodeProperties(E: RxEnv): void {
+export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
   const { fn } = E;
   // property(st): parse `p{Name}` / `P{Name}` (cursor on the letter) and
   // append the property's ranges to the pool.
@@ -176,11 +176,11 @@ export function defineUnicodeProperties(E: RxEnv): void {
     const VALUE_ONLY = L.add("valueOnly");
     const RLEN_ = L.add("rlen");
     const tab = (index: X): X => ag(E, get(TAB), index);
-    const prefixIs = (word: string): X =>
-      allOf(
-        eq(get(EQ_AT), c(word.length)),
-        ...Array.from(word, (w, k) => eq(src(E, add(get(START), c(k))), c(w.charCodeAt(0)))),
-      );
+    const prefixIs = (word: string): X => {
+      const length = eq(get(EQ_AT), c(word.length));
+      const chars = Array.from(word, (w, k) => eq(src(E, add(get(START), c(k))), c(w.charCodeAt(0))));
+      return checkedBounds ? andThen(length, allOf(...chars)) : allOf(length, ...chars);
+    };
     return [
       ...set(TAB, fixedArray(E, propertyNameTable())),
       ...set(N, [...get(TAB), { op: "array.len" }]),
@@ -225,6 +225,12 @@ export function defineUnicodeProperties(E: RxEnv): void {
     const HI = L.add("hi");
     const E_ = L.add("e");
     const rp = (index: X): X => ag(E, sg(E, F_RP), index);
+    const hasNext = lt(get(I), get(N));
+    const beforeNext = sub(shrU(ag(E, get(TAB), get(I)), c(5)), c(1));
+    const maxCodePoint = c(0x10ffff);
+    const endOfSpan: X = checkedBounds
+      ? [...hasNext, { op: "if", blockType: { kind: "val", type: I32 }, then: beforeNext, else: maxCodePoint }]
+      : sel(I32, hasNext, beforeNext, maxCodePoint);
     return [
       ...if_(ge(get(MASK), c(ASCII_BIT)), [...call(fn.range, ST, c(0), c(0x7f)), ...ret()]),
       ...set(TAB, fixedArray(E, spans)),
@@ -235,7 +241,7 @@ export function defineUnicodeProperties(E: RxEnv): void {
         ...inc(I),
         ...if_(eqz(and(shrU(get(MASK), and(get(E_), c(31))), c(1))), cont("spans")),
         ...set(LO, shrU(get(E_), c(5))),
-        ...set(HI, sel(I32, lt(get(I), get(N)), sub(shrU(ag(E, get(TAB), get(I)), c(5)), c(1)), c(0x10ffff))),
+        ...set(HI, endOfSpan),
         ...if_(
           andThen(gt(sg(E, F_RLEN), get(S)), eq(add(rp(sub(sg(E, F_RLEN), c(1))), c(1)), get(LO))),
           as(E, sg(E, F_RP), sub(sg(E, F_RLEN), c(1)), get(HI)),

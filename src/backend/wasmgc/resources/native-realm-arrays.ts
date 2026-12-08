@@ -94,6 +94,14 @@ export const nativeRealmArrayInventory = (arrays: NativeRealmArrays) => ({
 /** The realm's RangeError selector (`js.object.create-error`). */
 const RANGE_ERROR = NATIVE_ERROR_CONSTRUCTORS.indexOf("RangeError");
 
+export function nativeArrayPrototypeGlobal(
+  objects: ReturnType<typeof nativeBuiltinFunctionOperands>["objects"],
+): number {
+  const prototype = objects.find(({ id }) => id === "%Array.prototype%");
+  if (!prototype) throw new Error("native realm arrays: the realm holds no %Array.prototype%");
+  return prototype.global;
+}
+
 export function fillNativeRealmArrays(
   tx: PhysicalModuleReservations,
   arrays: NativeRealmArrays,
@@ -106,15 +114,13 @@ export function fillNativeRealmArrays(
 ): void {
   const { kernel, values } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
-  const prototype = d.objects.find(({ id }) => id === "%Array.prototype%");
-  if (!prototype) throw new Error("native realm arrays: the realm holds no %Array.prototype%");
   const errorCreate = kernel.errorCreate;
   const operands: RealmArrayOperands = {
     objectTypeIdx: d.objectTypeIdx,
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-    prototype: prototype.global,
+    prototype: nativeArrayPrototypeGlobal(d.objects),
     initializer: d.initializer,
     createWithPrototype: d.createWithPrototype,
     findOwn: d.findOrdinary,

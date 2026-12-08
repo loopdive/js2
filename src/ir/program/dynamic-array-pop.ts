@@ -12,7 +12,7 @@ import {
 } from "./dynamic-array-like.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { F64, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 const METHOD = "pop";
 
@@ -51,5 +51,16 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
         ),
       ];
     };
-  return arrayLikeReceiver(b, call, METHOD, stringMutation(b, instr, METHOD), pop, result);
+  const [tail, missed] = [b.fresh(), b.fresh()];
+  return [
+    realmCall("js.object.try-array-pop", [call.receiver], tail),
+    { kind: "unary", op: "ref.is_null", rand: tail, result: missed, resultType: BOOLEAN },
+    b.branch(
+      missed,
+      (r) => arrayLikeReceiver(b, call, METHOD, stringMutation(b, instr, METHOD), pop, r),
+      (r) => [carried(tail, r)],
+      result,
+      CARRIER,
+    ),
+  ];
 }

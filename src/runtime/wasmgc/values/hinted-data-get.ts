@@ -5,6 +5,7 @@ import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-protot
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryField, holdsIdentityOnlyObject } from "./builtin-function-property-bodies.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
+import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
@@ -25,6 +26,7 @@ export function buildHintedDataGet(
   const [base, key, map, hash] = [firstLocal, firstLocal + 1, firstLocal + 2, firstLocal + 3];
   const occupiedKey = firstLocal + 4;
   const occupiedHash = firstLocal + 5;
+  const probe = firstLocal + 6;
   const miss: Instr = { op: "br_if", depth: 0 };
   const mask = (): Instr[] => [get(map), { op: "array.len" }, n(1), { op: "i32.sub" }];
   const objectField = (fieldIdx: number): Instr[] => [
@@ -32,15 +34,12 @@ export function buildHintedDataGet(
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
     { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx },
   ];
-  // The lookup owns virtual String properties and the gaps of identity-only rows.
-  const guardOrdinary = (): Instr[] => [
-    ...(stringWrapperType === undefined
-      ? []
-      : [get(base), { op: "ref.test", typeIdx: stringWrapperType } as Instr, miss]),
-    ...(holdsIdentityOnlyObject(d)
-      ? [...objectField(OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" } as Instr, miss]
-      : []),
-  ];
+  const rejectStringWrapper: Instr[] =
+    stringWrapperType === undefined ? [] : [get(base), { op: "ref.test", typeIdx: stringWrapperType }, miss];
+  const rejectIdentityOnly = (): Instr[] =>
+    holdsIdentityOnlyObject(d)
+      ? [...objectField(OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }, miss]
+      : [];
   const returnHintedData = (): Instr => ({
     op: "block",
     blockType: empty,
@@ -72,6 +71,7 @@ export function buildHintedDataGet(
       { name: "cachedHash", type: { kind: "i32" } },
       { name: "occupiedKey", type: { kind: "anyref" } },
       { name: "occupiedHash", type: { kind: "i32" } },
+      { name: "probe", type: { kind: "i32" } },
     ],
     body: [
       {
@@ -94,62 +94,30 @@ export function buildHintedDataGet(
           { op: "ref.test", typeIdx: hashedStringType },
           { op: "i32.eqz" },
           miss,
-          ...guardOrdinary(),
+          ...rejectIdentityOnly(),
           ...objectField(OBJECT_FIELD.props),
           set(map),
           returnHintedData(),
+          // String [[GetOwnProperty]] checks stored own descriptors before virtual indices.
+          // An exact live data hit is final. A table miss cannot prove the property absent.
+          ...rejectStringWrapper,
           get(key),
           { op: "ref.cast", typeIdx: hashedStringType },
           { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
           { op: "local.tee", index: hash },
           { op: "i32.eqz" },
           miss,
-          // A null slot ends linear probing. With an occupied home slot, distinct
-          // cached content hashes rule out that key; then check the next slot.
-          get(map),
+          // A null slot ends the receiver's linear probe chain. Only skip an
+          // occupied slot if its cached string hash proves the key differs.
           get(hash),
-          ...mask(),
-          { op: "i32.and" },
-          { op: "array.get", typeIdx: d.mapTypeIdx },
-          { op: "local.tee", index: entry },
-          { op: "ref.is_null" },
-          { op: "i32.eqz" },
-          {
-            op: "if",
-            blockType: empty,
-            then: [
-              ...entryField(d, entry, PROP_ENTRY_FIELD.key),
-              { op: "local.tee", index: occupiedKey },
-              { op: "ref.test", typeIdx: hashedStringType },
-              { op: "i32.eqz" },
-              { op: "br_if", depth: 1 },
-              get(occupiedKey),
-              { op: "ref.cast", typeIdx: hashedStringType },
-              { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
-              { op: "local.tee", index: occupiedHash },
-              { op: "i32.eqz" },
-              { op: "br_if", depth: 1 },
-              get(hash),
-              get(occupiedHash),
-              { op: "i32.eq" },
-              { op: "br_if", depth: 1 },
-              get(map),
-              get(hash),
-              n(1),
-              { op: "i32.add" },
-              ...mask(),
-              { op: "i32.and" },
-              { op: "array.get", typeIdx: d.mapTypeIdx },
-              { op: "ref.is_null" },
-              { op: "i32.eqz" },
-              { op: "br_if", depth: 1 },
-            ],
-          },
+          set(probe),
+          proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2),
           ...objectField(OBJECT_FIELD.proto),
           { op: "local.tee", index: base },
           { op: "ref.is_null" },
           miss,
-          ...guardOrdinary(),
+          ...rejectStringWrapper,
+          ...rejectIdentityOnly(),
           ...objectField(OBJECT_FIELD.props),
           set(map),
           returnHintedData(),

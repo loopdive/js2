@@ -31,6 +31,17 @@ export const ORDINARY_OBJECT_DESCRIPTOR_ENCODING = Object.freeze({
   setterSpecified: DESCRIPTOR_WORD.setterSpecified,
 });
 
+/** Descriptor bits that can refuse a verified nonnull own data entry. */
+export function maskOwnDataEntryFlags(entryTypeIdx: TypeHandle, entry: number, writable = false): Instr[] {
+  const { accessor, tombstone, writable: writableBit } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
+  return [
+    { op: "local.get", index: entry },
+    { op: "struct.get", typeIdx: entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.flags },
+    { op: "i32.const", value: accessor | tombstone | (writable ? writableBit : 0) },
+    { op: "i32.and" },
+  ];
+}
+
 /** Update a checked own writable data entry and return success. Only the value changes. */
 export function storeOwnDataValue(entryTypeIdx: TypeHandle, entry: number, value: number): Instr[] {
   return [

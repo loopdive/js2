@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -12,6 +13,7 @@ import type { BuiltinCallerCallable } from "../../../ir/runtime/closure-invocati
 import type { NativeInvocationRequirements } from "../../../ir/program/native-invocation-requirements.js";
 import {
   assertNativeInvocationRequirementsIssued,
+  booleanGetterUse,
   BUILTIN_CALLER_ARITY,
 } from "../../../ir/program/native-invocation-requirements.js";
 import type { NativeObjectAccessRequirements } from "../../../ir/program/native-object-access-requirements.js";
@@ -80,7 +82,6 @@ import {
   type NativeBooleanBoxReservations,
 } from "./native-booleans.js";
 import { objectResultIsBoolean } from "../../../ir/program/native-object-result-values.js";
-import { booleanGetterUse } from "../../../ir/program/native-getter-invocation-requirements.js";
 
 export interface NativeInvocationDependencies {
   readonly source: NativeSourceClosureTypes;
@@ -601,7 +602,7 @@ export function fillNativeInvocationResources(
   callables: NativeSourceClosureCallables,
   exception: TagReservation | TagImportReservation,
   builtinMethods = false,
-): void {
+): InvocationContextSlots {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate fill");
   requireNativeSourceClosureCallables(tx, callables, owner.dependencies.source);
@@ -695,6 +696,34 @@ export function fillNativeInvocationResources(
   }
   owner.callables = callables;
   owner.filled = true;
+  return {
+    globals: [state.currentThis, state.argc, state.extrasArgv],
+    sourceMethods: {
+      undefinedGlobal: state.undefinedGlobal,
+      dispatchers: pack.methods.map((row) => ({ handle: row.function.handle, arity: row.arity })),
+      targets: callables.entries
+        .filter(
+          (row) =>
+            row.signature.info.returnType?.kind === "externref" &&
+            row.signature.info.paramTypes.every((t) => t.kind === "externref"),
+        )
+        .map((row) => ({
+          handle: row.slot.handle,
+          allocation: row.shape.type.typeIndex,
+          self: row.signature.liftedSelfTypeIndex,
+          arity: row.signature.info.paramTypes.length,
+        })),
+    },
+    argumentHelpers: [
+      ...(pack.argumentsLength ? [pack.argumentsLength.handle] : []),
+      ...pack.callerCallables.map((c) => c.function.handle),
+    ],
+    adapters: [
+      ...pack.methods.map((method) => method.function.handle),
+      ...(pack.applyVector ? [pack.applyVector.handle] : []),
+      ...pack.callerCallables.filter((c) => c.kind === "apply-arguments").map((c) => c.function.handle),
+    ],
+  };
 }
 
 function fillNewTarget(

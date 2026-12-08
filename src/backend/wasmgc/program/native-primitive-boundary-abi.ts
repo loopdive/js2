@@ -19,9 +19,9 @@ import {
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
 import type { NativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
-import { booleanGetterUse } from "../../../ir/program/native-getter-invocation-requirements.js";
 import {
   assertNativeInvocationRequirementsIssued,
+  booleanGetterUse,
   type NativeInvocationRequirements,
 } from "../../../ir/program/native-invocation-requirements.js";
 import { objectResultIsBoolean } from "../../../ir/program/native-object-result-values.js";

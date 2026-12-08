@@ -45,9 +45,12 @@ import {
 } from "./numeric-slot-coercion.js";
 import { lowerNativeConsoleLine } from "./console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
+import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
 import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./script-property-reference.js";
 import * as functionObjects from "./function-object-lowering.js";
-import { planAsciiPrefix, planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
+import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
+import { emitAsciiPrefixPlan, emitAsciiTerminatedFor, emitAsciiTokenRegionAt } from "./ascii-prefix-lowering.js";
+import { lowerArrayTailRead } from "./array-tail-lowering.js";
 import { carrierOperand } from "./function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./abort-bodies.js";
@@ -217,7 +220,7 @@ import {
   denseFillPlanForLoop,
   isNestedBitwiseResult,
 } from "./dense-array-plans.js";
-import { forEachInstrDeep, type IrSiteId } from "./core/nodes.js";
+import type { IrSiteId } from "./core/nodes.js";
 import type { IrSourceId } from "../shared/contracts/ir-identity.js";
 import type {
   IrSourceMapOrigin,
@@ -2254,15 +2257,10 @@ function thenArmTerminates(stmt: ts.Statement): boolean {
  * non-primitive trapped — 8 ES5 harness self-tests.
  */
 function terminateTailFallOut(cx: LowerCtx): void {
-  if (cx.returnType === null) {
-    cx.builder.terminate({ kind: "return", values: [] });
-    return;
-  }
-  if (cx.returnType.kind === "dynamic") {
-    cx.builder.terminate({ kind: "return", values: [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] });
-    return;
-  }
-  cx.builder.terminate({ kind: "unreachable" });
+  if (cx.returnType === null || cx.returnType.kind === "dynamic") {
+    const values = cx.returnType ? [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] : [];
+    cx.builder.terminate({ kind: "return", values });
+  } else cx.builder.terminate({ kind: "unreachable" });
 }
 
 function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): void {
@@ -2321,6 +2319,7 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
     return;
   }
   for (let i = 0; i < stmts.length - 1; i++) {
+    emitAsciiTokenRegionAt(stmts[i]!, cx, () => functionObjectLoweringHost(cx));
     const done = cx.sourceMap
       ? withNodeSourceSite(cx, stmts[i]!, () => lowerStatementListPrefix(stmts, i, cx))
       : lowerStatementListPrefix(stmts, i, cx);
@@ -4676,6 +4675,18 @@ function bindLocalName(
  */
 function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst: boolean, cx: LowerCtx): void {
   const isLexical = (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
+  if (
+    isLexical &&
+    !isConst &&
+    !d.type &&
+    !cx.moduleBindings?.has(name) &&
+    d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
+    functionObjects.onPreparedDynamicLane(cx.resolver)
+  ) {
+    // BindingInitialization of a lexical declaration without an initializer uses undefined at this statement.
+    bindLocalName(d, name, cx.builder.emitDynUndefined(), false, cx);
+    return;
+  }
   if (isConst || isLexical || d.type || cx.moduleBindings?.has(name)) {
     demoteToLegacy(
       "body-shape-rejected",
@@ -5114,9 +5125,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     }
     return closure;
   }
-  if (ts.isElementAccessExpression(expr)) {
-    return lowerElementAccess(expr, cx, hint);
-  }
+  if (ts.isElementAccessExpression(expr)) return lowerArrayTailRead(expr, cx, () => lowerElementAccess(expr, cx, hint));
   if (ts.isArrayLiteralExpression(expr)) return lowerArrayLiteral(expr, cx, hint);
   const environment = environmentRead(expr, cx);
   if (environment !== undefined) return environment;
@@ -11221,53 +11230,7 @@ function emitAsciiPrefixBeforeLoop(
   body: readonly IrInstr[],
 ): IrValueId | undefined {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
-  const receiver = cx.scope.get("this");
-  if (receiver?.kind !== "local") return;
-  const plan = planAsciiPrefix(stmt);
-  if (
-    !plan ||
-    cx.scope.has(plan.predicate) ||
-    plan.passiveArguments.some((name) => {
-      const binding = cx.scope.get(name);
-      return binding?.kind !== "local" && binding?.kind !== "slot";
-    })
-  )
-    return;
-  const flag = plan.lastFlag ? cx.scope.get(plan.lastFlag) : undefined;
-  if (plan.lastFlag && (flag?.kind !== "slot" || flag.type.kind !== "val" || flag.type.val.kind !== "i32")) return;
-  let callsLexicalPredicate = false;
-  for (const root of body)
-    forEachInstrDeep(root, (instruction) => {
-      if (
-        instruction.kind === "call" &&
-        instruction.target.binding.kind === "unit" &&
-        instruction.target.name === plan.predicate
-      )
-        callsLexicalPredicate = true;
-    });
-  if (!callsLexicalPredicate) return;
-  const b = cx.builder;
-  const literals = [plan.position, plan.input, plan.forward, plan.forwardSource, plan.reader, plan.readerSource];
-  const count = b.emitCall(
-    irIntrinsicFuncRef("js.object.advance-ascii-prefix"),
-    [
-      b.emitCoerceToExternref(receiver.value),
-      ...literals.map((value) => b.emitCoerceToExternref(b.emitStringConst(value))),
-      ...[...plan.bitmap, ...plan.exit].map((value) => b.emitConst({ kind: "i32", value }, IR_I32)),
-    ],
-    IR_I32,
-  )!;
-  const number = (value: number) => b.emitConst({ kind: "i32", value }, IR_I32);
-  // The low result bit marks completion. The remaining bits count consumed code units.
-  const complete = b.emitBinary("i32.and", count, number(1), IR_BOOL);
-  if (flag?.kind === "slot") {
-    const consumed = b.emitBinary("i32.ge_u", count, number(2), IR_BOOL);
-    const clear = b.collectBodyInstrs(() =>
-      b.emitSlotWrite(flag.slotIndex, b.emitConst({ kind: "bool", value: false }, IR_BOOL)),
-    );
-    b.emitIfStmt({ cond: consumed, then: clear, else: [] });
-  }
-  return complete;
+  return emitAsciiPrefixPlan(cx.builder, stmt, cx.scope, cx.noEarlyReturn ? null : cx.returnType, body);
 }
 
 /** On a proved switch exit the cursor already holds the pending source position. */
@@ -11876,7 +11839,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
     return;
   }
 
-  loopCx.builder.emitForLoop({
+  emitAsciiTerminatedFor(stmt, loopCx, {
     cond: condInstrs,
     condValue: condResult,
     body: bodyInstrs,
@@ -16174,6 +16137,7 @@ function lowerClosureExpressionWithSignature(
   recordSourceMapDerived(cx, liftedIdentity, expr);
 
   const closure = cx.builder.emitClosureNew(liftedTarget, signature, captureFieldTypes, captureArgs, {
+    ...(functionObjects.onPreparedDynamicLane(cx.resolver) && { prototypeMethod: prototypeMethodCandidate(expr) }),
     ...(exact?.hostOneShot === true ? { hostOneShot: true } : {}),
     ...(exact?.domCallbackAuthority ? { domCallbackAuthority: exact.domCallbackAuthority } : {}),
   });
