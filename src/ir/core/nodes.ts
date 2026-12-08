@@ -50,6 +50,8 @@ import type {
   IrInstrGenEpilogue,
   IrInstrGenPush,
   IrInstrGenSetReturn,
+  IrInstrGenStart,
+  IrInstrGenYield,
   IrInstrGenYieldStar,
   IrInstrIterDone,
   IrInstrIterNew,
@@ -1684,6 +1686,8 @@ export type {
   IrInstrGenEpilogue,
   IrInstrGenYieldStar,
   IrInstrGenSetReturn,
+  IrInstrGenStart,
+  IrInstrGenYield,
   IrInstrExternNew,
   IrInstrExternCall,
   IrInstrExternProp,
@@ -1774,6 +1778,8 @@ export type IrInstr =
   | IrInstrGenEpilogue
   | IrInstrGenYieldStar
   | IrInstrGenSetReturn
+  | IrInstrGenStart
+  | IrInstrGenYield
   | IrInstrForOfString
   // Slice 9 (#1169h) — exception handling.
   | IrInstrThrow
@@ -2168,6 +2174,8 @@ export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInst
     case "extern.propSet":
     case "extern.regex":
     case "await":
+    case "gen.start":
+    case "gen.yield":
     case "async.return":
     case "async.throw":
     case "early.return":
@@ -2351,6 +2359,8 @@ export function mapNestedBuffers(
     case "extern.propSet":
     case "extern.regex":
     case "await":
+    case "gen.start":
+    case "gen.yield":
     case "async.return":
     case "async.throw":
     case "early.return":
@@ -2383,6 +2393,7 @@ export function directUses(instr: IrInstr): readonly IrValueId[] {
     case "string.const":
     case "slot.read":
     case "gen.epilogue":
+    case "gen.start":
     case "extern.regex":
       return [];
     case "call":
@@ -2546,6 +2557,7 @@ export function directUses(instr: IrInstr): readonly IrValueId[] {
     case "for.loop":
       return [instr.condValue];
     case "await":
+    case "gen.yield":
       return [instr.operand];
     case "async.return":
       return [instr.value];

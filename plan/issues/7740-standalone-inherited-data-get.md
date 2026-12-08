@@ -1,10 +1,11 @@
 ---
 id: 7740
 title: "Read a live inherited data property after proving its receiver has no own entry"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-03
-updated: 2026-12-04
+updated: 2026-12-08
+completed: 2026-12-08
 priority: high
 horizon: s
 feasibility: medium
@@ -33,3 +34,7 @@ Node 25.9.0 ran both orders under one benchmark lock. Each order used fresh proc
 Three instrumented self-parses per raw module recorded identical counts. The candidate eliminated all 6,632,181 calls from source Get to the status-returning kernel Get. General lookups fell from 2,093,216 to 1,222,665 and ordinary own searches from 5,910,278 to 4,169,176. The initializer body was unchanged in this comparison.
 
 The raw module grew from 7,082,747 to 7,083,462 bytes. O4 grew from 6,535,255 to 6,535,887 bytes. The control O4 SHA-256 was `ac5992a26041c0f0339b9d18698ab092d2c125c4ae4abbd2ec537696bcb58650`. The candidate O4 SHA-256 was `96850025d9ac37894309e2b668313614b1d28664c12a394ed3a3722588712ff7`.
+
+## Regression tests
+
+`tests/issue-7725-hinted-own-data-get.test.ts` and `tests/issue-7354-o-objects.test.ts`.

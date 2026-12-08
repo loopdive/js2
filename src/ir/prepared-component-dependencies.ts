@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { irValueTypes } from "./analysis/value-types.js";
+import { irAsyncPlanCompletionType } from "./core/async-plan.js";
 import {
   arePairedIrModuleGlobalBindingIds,
   irClassTypeRef,
@@ -512,7 +513,8 @@ function reachableAsyncPlanVecTypes(fn: IrFunction): ReadonlySet<IrType> {
   };
   const plan = fn.asyncPlan;
   if (!plan) return vectors;
-  if (plan.abi.fulfillmentType) collectType(plan.abi.fulfillmentType);
+  const completionType = irAsyncPlanCompletionType(plan);
+  if (completionType) collectType(completionType);
   for (const value of plan.params) collectType(value.type);
   for (const value of plan.values) collectType(value.type);
   for (const spill of plan.spills) collectType(spill.type);
@@ -669,6 +671,8 @@ function implicitSupportRequirement(
       return instr.provider
         ? null
         : `${instr.kind} resolves host/runtime callables or globals without explicit symbolic refs`;
+    case "gen.start":
+    case "gen.yield":
     case "await":
     case "async.return":
     case "async.throw":
@@ -785,7 +789,7 @@ function addClassLayout(
     if (dependency) {
       evidence.abiDependencies.set(
         key,
-        Object.freeze({ ...dependency, borrowing: { kind: "nested-accessor-class-layout" as const } }),
+        Object.freeze({ ...dependency, borrowing: Object.freeze({ kind: "nested-accessor-class-layout" as const }) }),
       );
     }
   }
@@ -1022,10 +1026,10 @@ function recordGlobalReference(
             dependencyKey,
             Object.freeze({
               ...dependency,
-              borrowing: {
+              borrowing: Object.freeze({
                 kind: "class-setter-writeback-global" as const,
                 dynamicCarrierBindingId: writeback.dynamicCarrierRef.binding.bindingId,
-              },
+              }),
             }),
           );
           return;
@@ -1069,10 +1073,10 @@ function recordGlobalReference(
             dependencyKey,
             Object.freeze({
               ...dependency,
-              borrowing: {
+              borrowing: Object.freeze({
                 kind: "class-setter-writeback-tdz-global" as const,
                 valueGlobalBindingId: writeback.valueGlobalBindingId,
-              },
+              }),
             }),
           );
           return;
@@ -1387,7 +1391,8 @@ function collectFunctionEvidence(
   for (const result of fn.resultTypes) collectType(result);
   recordConstructorNewSupportDependency(evidence, fn, terminalOwnerUnitId, input, ownership);
   if (fn.asyncPlan) {
-    if (fn.asyncPlan.abi.fulfillmentType) collectType(fn.asyncPlan.abi.fulfillmentType);
+    const completionType = irAsyncPlanCompletionType(fn.asyncPlan);
+    if (completionType) collectType(completionType);
     for (const value of fn.asyncPlan.values) collectType(value.type);
     for (const spill of fn.asyncPlan.spills) collectType(spill.type);
   }
