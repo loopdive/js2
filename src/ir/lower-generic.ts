@@ -42,6 +42,7 @@
 
 // #1713: BackendEmitter trait seam. The layout-handle types this file
 // historically declared now live in `backend/handles.js`.
+import { createAbruptExitLowering, type ControlFrame } from "./lowering/abrupt-exits.js";
 import { denseI32SwitchRange } from "./core/switch-table.js";
 import type { BackendEmitter, BackendI32BitwiseOp } from "./backend/emitter.js";
 import type { IrLowerResolver, IrLoweredBody, IrLoweredSignature } from "./backend/lower-contracts.js";
@@ -1019,13 +1020,7 @@ export function lowerIrFunctionBody<S, Slot>(
   //                  actually contains a continue for this label, keeping
   //                  continue-free loops byte-identical).
   //   - "plain"    — any other frame (if / try / labeled-block later).
-  //                  A try frame carries its ACTIVE `finallyBody` while its
-  //                  try-body buffer is being emitted: a br.label that
-  //                  crosses it inlines the finally immediately before the
-  //                  br (the same inlining IrInstrTry lowering already does
-  //                  for normal completion). The field is masked (undefined)
-  //                  while the finally itself / the catch path is emitted so
-  //                  a break inside a finally never re-runs its own finally.
+  //                  Try frames carry their active cleanup destination.
   //
   // #2952 slice 3 — `iterCloseSlot`: set on a `forof.iter` loop's OUTER
   // (break-target) frame. A `br.label` that CROSSES the frame (labeled
@@ -1035,19 +1030,14 @@ export function lowerIrFunctionBody<S, Slot>(
   // is skipped by a crossing br. A br that TARGETS the frame (unlabeled /
   // labeled break of this very loop) lands AT that close call, so the
   // resolver emits nothing extra on a match — only on a cross.
-  type CtrlFrame =
-    | { kind: "break"; label: IrLabelId; iterCloseSlot?: number }
-    | { kind: "continue"; label: IrLabelId }
-    | { kind: "plain"; finallyBody?: readonly IrInstr[]; iterCloseSlot?: number; finallyRanSlot?: number };
-  const ctrlStack: CtrlFrame[] = [];
-  // (#6651 U4) per-try i32 `finallyRan` flag — see the "try" arm.
-  const setFinallyRan = (slot: number, value: 0 | 1, out: S): void => {
-    emitter.emitScalarConst("i32", value, out);
-    emitter.emitLocalSet(slot, out);
-  };
+  const ctrlStack: ControlFrame[] = [];
   const allocScratchLocal = (name: string, type: ValType): number => {
     const idx = func.params.length + locals.length;
-    locals.push({ name: `${name}_${idx}`, type, logicalType: { kind: "val", val: type } });
+    locals.push({
+      name: `${name}_${idx}`,
+      type,
+      logicalType: { kind: "val", val: type },
+    });
     return idx;
   };
   const stringBuilderCx = createStringBuilderLowering(slotDefs, emitter, slotWasmIdx, allocScratchLocal, {
@@ -1084,51 +1074,13 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   };
 
-  /**
-   * Resolve a `br.label` at the current emission point: scan the ctrlStack
-   * from the innermost frame (depth 0), counting every frame; inline each
-   * crossed try-finally (innermost first — JS runs inner finallys before
-   * outer ones on an abrupt exit); emit `br <depth>` at the matching frame.
-   *
-   * A br.label inside an inlined finally resolves against the SAME stack
-   * (the code physically sits at the branch site), with the finally's own
-   * frame masked — so `try { break } finally { continue }` correctly lets
-   * the continue win (its br is emitted before the break's br, which
-   * becomes unreachable), matching ECMA-262 completion-value overriding.
-   */
-  const resolveBrLabel = (label: IrLabelId, mode: "break" | "continue", out: S): void => {
-    for (let i = ctrlStack.length - 1, depth = 0; i >= 0; i--, depth++) {
-      const frame = ctrlStack[i]!;
-      if (frame.kind === mode && frame.label === label) {
-        emitter.emitBr(depth, out);
-        return;
-      }
-      if (frame.kind === "plain" && frame.finallyBody) {
-        const saved = frame.finallyBody;
-        frame.finallyBody = undefined; // mask: a finally never re-runs itself
-        if (frame.finallyRanSlot !== undefined) setFinallyRan(frame.finallyRanSlot, 1, out); // (#6651 U4)
-        emitBufferAsStatements(saved, out);
-        frame.finallyBody = saved;
-      }
-      // #2952 slice 3 — crossing OUT of a forof.iter loop: close its
-      // iterator before the br (IteratorClose §14.7.5.7 — the loop's own
-      // close call sits past the frame this br skips over). Scan order
-      // gives inner-before-outer, matching finally interleaving: a
-      // finally INSIDE the for-of body was inlined above (its frame is
-      // above this one); one OUTSIDE is inlined after (frame below).
-      if (frame.kind !== "continue" && frame.iterCloseSlot !== undefined) {
-        emitter.emitLocalGet(frame.iterCloseSlot, out);
-        // Frames with iterCloseSlot exist only under backends whose
-        // legality admits forof.iter (same raw-call emission iter.return uses).
-        // pushraw-ok(#2952): plain call op, mirrors the iter.return arm
-        emitter.pushRaw(out, {
-          op: "call",
-          funcIdx: resolver.resolveFunc(irRuntimeFuncRef("__iterator_return")),
-        });
-      }
-    }
-    throw new Error(`ir/lower: br.label(${label as number}, ${mode}) has no enclosing frame in ${func.name}`);
-  };
+  const { emitReturnExit, resolveBrLabel, emitTry } = createAbruptExitLowering(emitter, ctrlStack, {
+    funcName: func.name,
+    resultType: () => lowerIrTypeToValType(func.resultTypes[0]!, resolver, func.name),
+    allocScratchLocal,
+    emitBufferAsStatements,
+    resolveIteratorReturn: () => resolver.resolveFunc(irRuntimeFuncRef("__iterator_return")),
+  });
 
   /**
    * #1303 — Defensive coercion for bitwise op operands.
@@ -1664,13 +1616,10 @@ export function lowerIrFunctionBody<S, Slot>(
       // (NB: `case "if.stmt"` is handled below with the #2952 slice-2 arm —
       // it pushes plain CtrlFrames so br.label depth-derivation counts the
       // arm's structured frame.)
-      // (#2856) Early return from inside a nested buffer — the Wasm `return`
-      // op unwinds every enclosing block/loop and returns from the function.
-      // The value (when present) was coerced to the function's result type by
-      // from-ast (same `coerceReturnValue` the tail path uses).
+      // The AST lowerer already coerced the operand to the function result.
       case "early.return": {
         if (instr.value !== null) emitValue(instr.value, out);
-        emitter.emitReturn(out);
+        emitReturnExit(instr.value !== null, out);
         return;
       }
       case "raw.wasm":
@@ -3032,8 +2981,7 @@ export function lowerIrFunctionBody<S, Slot>(
         return;
       }
       // #2952 slice 2 — unlabeled break/continue. Depth derived at emit time
-      // by the ctrlStack resolver; crossed try-finallys are inlined before
-      // the br. Verifier guarantees an enclosing loop binds the label.
+      // by the ctrlStack resolver, including cleanup in crossed try regions.
       case "br.label": {
         resolveBrLabel(instr.label, instr.mode, out);
         return;
@@ -3148,179 +3096,10 @@ export function lowerIrFunctionBody<S, Slot>(
         return;
       }
       case "try": {
-        // Build:
-        //   try
-        //     <body instrs>
-        //     [<inline finally on normal exit>]
-        //   catch $__exn          (when there's a source catch)
-        //     local.set $payloadSlot   (or drop, when no binding)
-        //     [<wrap catch body in inner try if finally exists>]
-        //     <catch body>
-        //     [<inline finally on normal exit>]
-        //   catch_all              (when there's a finally)
-        //     <inline finally>
-        //     rethrow 0
-        //   end
         const tagIdx = resolver.ensureExnTag?.();
-        if (tagIdx === undefined) {
-          throw new Error(`ir/lower: resolver cannot resolve __exn tag for try (${func.name})`);
-        }
-
-        // #1584 (a0-tail): out-of-subset — embeds Instr[] try/catch/finally
-        // sub-buffers into a raw WasmGC `{op:"try"...}`. Assert S = Instr[].
-        const wasmOut = requireInstrSink(out);
-
-        // Helper: emit a body buffer (Instr[]) into a target out array,
-        // honoring the SSA materialisation rules used by forof.vec. `target`
-        // is a local Instr[] sub-buffer; the arm asserted S = Instr[] so the
-        // cast to S on the recursive emit is sound (#1584 §2a).
-        const emitBodyBuffer = (bodyInstrs: readonly IrInstr[], target: Instr[]): void => {
-          for (const bodyInstr of bodyInstrs) {
-            if (bodyInstr.result === null) {
-              emitInstrTree(bodyInstr, target as unknown as S);
-            } else if (crossBlock.has(bodyInstr.result)) {
-              emitInstrTree(bodyInstr, target as unknown as S);
-              target.push({
-                op: "local.set",
-                index: localIdx.get(bodyInstr.result)!,
-              });
-              materialized.add(bodyInstr.result);
-            } else if ((totalUses.get(bodyInstr.result) ?? 0) === 0 && isSideEffecting(bodyInstr, instrEffects)) {
-              // (#2856) Zero-use side-effecting instr — eager emit + drop,
-              // same contract as `emitBlockBody` (see the if-arm variant).
-              emitInstrTree(bodyInstr, target as unknown as S);
-              emitter.emitDrop(target as unknown as S);
-            }
-            // Intra-block multi-use: handled via tee at use site.
-          }
-        };
-
-        // #2952 slice 2 — one CtrlFrame for the try op (it is exactly one
-        // Wasm label). The frame carries the ACTIVE finallyBody only while
-        // the try-body buffer is emitted: a br.label crossing out of the try
-        // body must inline the finally before its br. Everywhere else (the
-        // finally's own inline emissions, the catch path) it is masked —
-        // the catch path's finally obligations are owned by the dedicated
-        // inner-try frame below, and a finally must never re-run itself.
-        // (#6651 U4) §14.15.3: a throw BY the finally completes the try; this
-        // statement's handlers must not see it (`finally { i++; throw }` ran
-        // twice). Every inlined finally copy raises `finallyRan` first and
-        // every handler skips its own work while it is set. Async bodies are
-        // out of scope (see `statements/finally-ran-guard.ts`).
-        const finallyRanSlot =
-          instr.finallyBody && func.funcKind !== "async"
-            ? allocScratchLocal("$finally_ran", { kind: "i32" })
-            : undefined;
-        const emitGuardedFinally = (target: Instr[]): void => {
-          if (finallyRanSlot === undefined) {
-            emitBodyBuffer(instr.finallyBody!, target);
-            return;
-          }
-          const runFinally: Instr[] = [];
-          ctrlStack.push({ kind: "plain" }); // (#7106) the guard `if` below is one more Wasm label
-          emitBodyBuffer(instr.finallyBody!, runFinally);
-          ctrlStack.pop();
-          emitter.emitLocalGet(finallyRanSlot, target as unknown as S);
-          emitter.emitIf({ kind: "empty" }, [] as unknown as S, runFinally as unknown as S, target as unknown as S);
-        };
-        const tryFrame: Extract<CtrlFrame, { kind: "plain" }> = { kind: "plain", finallyBody: instr.finallyBody };
-        if (finallyRanSlot !== undefined) tryFrame.finallyRanSlot = finallyRanSlot;
-        ctrlStack.push(tryFrame);
-
-        // Try body — emits user instrs + inlined finally on normal exit.
-        const tryBody: Instr[] = [];
-        if (finallyRanSlot !== undefined) setFinallyRan(finallyRanSlot, 0, tryBody as unknown as S);
-        emitBodyBuffer(instr.body, tryBody);
-        tryFrame.finallyBody = undefined; // mask for all remaining emissions
-        if (instr.finallyBody) {
-          if (finallyRanSlot !== undefined) setFinallyRan(finallyRanSlot, 1, tryBody as unknown as S);
-          emitBodyBuffer(instr.finallyBody, tryBody);
-        }
-
-        // Catch handlers.
-        const catches: { tagIdx: number; body: Instr[] }[] = [];
-        let catchAll: Instr[] | undefined;
-
-        if (instr.catchClause) {
-          const catchBody: Instr[] = [];
-          if (finallyRanSlot !== undefined) {
-            // (#6651 U4) the finally threw — propagate its value, skip the catch.
-            const pending = allocScratchLocal("$finally_exn", { kind: "externref" });
-            const propagate: Instr[] = [];
-            emitter.emitLocalGet(pending, propagate as unknown as S);
-            emitter.emitThrow(tagIdx, propagate as unknown as S);
-            emitter.emitLocalSet(pending, catchBody as unknown as S);
-            emitter.emitLocalGet(finallyRanSlot, catchBody as unknown as S);
-            emitter.emitIf({ kind: "empty" }, propagate as unknown as S, [] as unknown as S, catchBody as unknown as S);
-            emitter.emitLocalGet(pending, catchBody as unknown as S);
-          }
-          // Bind payload (or drop). Slot index === -1 means no binding.
-          if (instr.catchClause.payloadSlot >= 0) {
-            catchBody.push({
-              op: "local.set",
-              index: slotWasmIdx(instr.catchClause.payloadSlot),
-            });
-          } else {
-            catchBody.push({ op: "drop" });
-          }
-          if (instr.finallyBody) {
-            // Wrap user catch body in an inner try/catch_all so a throw
-            // inside the catch body still runs finally before propagating.
-            // #1584 (a4): the inner try + rethrow route through the trait.
-            // #2952 slice 2 — the inner try is one more Wasm label; its
-            // frame carries the finally while the catch body emits (a
-            // br.label out of the catch must run the finally), masked while
-            // the finally itself emits into the inner catch_all.
-            const innerFrame: Extract<CtrlFrame, { kind: "plain" }> = { ...tryFrame, finallyBody: instr.finallyBody };
-            ctrlStack.push(innerFrame);
-            const innerBody: Instr[] = [];
-            emitBodyBuffer(instr.catchClause.body, innerBody);
-            innerFrame.finallyBody = undefined;
-            const innerCatchAll: Instr[] = [];
-            emitGuardedFinally(innerCatchAll);
-            emitter.emitRethrow(0, innerCatchAll as unknown as S);
-            ctrlStack.pop();
-            emitter.emitTry(
-              { kind: "empty" },
-              innerBody as unknown as S,
-              [],
-              innerCatchAll as unknown as S,
-              catchBody as unknown as S,
-            );
-            // Normal-exit from catch: inline finally.
-            emitBodyBuffer(instr.finallyBody, catchBody);
-          } else {
-            emitBodyBuffer(instr.catchClause.body, catchBody);
-          }
-          catches.push({ tagIdx, body: catchBody });
-        }
-
-        if (instr.finallyBody) {
-          // catch_all that runs finally and rethrows. Used both when
-          // there's no source catch (try/finally only) AND when there
-          // IS a source catch (the catch handles `__exn`; an unmatched
-          // exception falls through to catch_all). Wasm's structured
-          // try op evaluates catches in order — `catch __exn` matches
-          // any of our throws (we only have one tag), so catch_all is
-          // strictly the "leak" path for non-`__exn` exceptions
-          // (out-of-memory, host runtime aborts, etc.). Slice 9 still
-          // emits it because finally MUST run on EVERY exit path.
-          const ca: Instr[] = [];
-          emitGuardedFinally(ca);
-          emitter.emitRethrow(0, ca as unknown as S);
-          catchAll = ca;
-        }
-
-        ctrlStack.pop(); // tryFrame
-
-        // #1584 (a4): the structured try routes through the trait.
-        emitter.emitTry(
-          { kind: "empty" },
-          tryBody as unknown as S,
-          catches as unknown as { tagIdx: number; body: S }[],
-          catchAll as unknown as S | undefined,
-          wasmOut as unknown as S,
-        );
+        if (tagIdx === undefined) throw new Error(`ir/lower: resolver cannot resolve __exn tag for try (${func.name})`);
+        requireInstrSink(out);
+        emitTry(instr, tagIdx, slotWasmIdx, out);
         return;
       }
       // Slice 6 part 4 (#1183) — string for-of (native-strings mode).
