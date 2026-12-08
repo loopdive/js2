@@ -3,7 +3,8 @@
 // #7350 B3e — Number.prototype.toString(radix) on the Prepared path (src/ir/program/number-to-string-radix.ts). A
 // constant radix is read at compile time: outside 2–36 a catchable RangeError, 10 ToString, any other the native radix
 // body behind a guard that aborts by name where the body would print other digits than node (#7653). Any other radix
-// is the named run-time abort (#7655). The RangeError constructor is reserved only where a program raises one.
+// is read at run time: an integer from 2 to 36 prints, anything else is the named run-time abort (#7655). The
+// RangeError constructor is reserved only where a program raises one.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
@@ -97,6 +98,8 @@ var a; try { s.toString(1); } catch (e) { a = e.name; }
 var b; try { s.toString(r); } catch (e) { b = e.name; }
 var out = a + b + seen.v;`,
   ],
+  // A script `var` is a global, read at run time; inside a function the same `var` is a constant.
+  ["a variable radix of 16", "var r = 16; var out = new Number(255).toString(r);"],
 ];
 
 describe("#7350 B3e — Number.prototype.toString(radix) agrees with node", () => {
@@ -106,7 +109,7 @@ describe("#7350 B3e — Number.prototype.toString(radix) agrees with node", () =
 const ABORT = {
   fraction: "Number.prototype.toString(radix) of a fraction the native formatter cannot print exactly (#7653)",
   integer: "Number.prototype.toString(radix) of an integer beyond 2^53 - 1 (#7653)",
-  nonConstant: "Number.prototype.toString with a non-constant radix",
+  nonConstant: "Number.prototype.toString with a run-time radix that is no integer from 2 to 36",
 } as const;
 const ABORTS: readonly (readonly [string, string, string])[] = [
   ["1e-15 in radix 2", "var out = new Number(1e-15).toString(2);", ABORT.fraction],
@@ -128,11 +131,8 @@ const ABORTS: readonly (readonly [string, string, string])[] = [
   ],
 ];
 
-/** A script `var` radix: a global, not known at compile time. Inside a function the same `var` is a constant. */
-const VARIABLE_RADIX = "var r = 16; var out = new Number(255).toString(r);";
-
 describe("#7350 B3e — named run-time aborts", () => {
-  it.each([...atBothLevels(ABORTS), ["a variable radix", VARIABLE_RADIX, ABORT.nonConstant] as const])(
+  it.each(atBothLevels(ABORTS))(
     "%s",
     (_name, body, reason) => abortsAtRunTime(body + CALLS, runnerOptions(), reason, freshRealmOut),
     SLOW,
@@ -143,7 +143,18 @@ describe("#7350 B3e — named run-time aborts", () => {
       ["2^53 - 1 in radix 16", "var out = new Number(9007199254740991).toString(16);"],
     ]),
   )("the twin agrees: %s", (_name, body) => agrees(body), SLOW);
-  it("a function's variable radix is its constant", () => agrees(inFunction(VARIABLE_RADIX)), SLOW);
+  // A script `var` radix is a global, read at run time; inside a function the same `var` is a constant (RangeError).
+  it(
+    "a script var radix of 37",
+    () =>
+      abortsAtRunTime(
+        "var r = 37; var out; try { out = new Number(255).toString(r); } catch (e) { out = e.name; }" + CALLS,
+        runnerOptions(),
+        ABORT.nonConstant,
+        freshRealmOut,
+      ),
+    SLOW,
+  );
 });
 
 describe("#7350 B3e — typed-number receivers still refuse (out of scope)", () => {

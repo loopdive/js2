@@ -2,6 +2,7 @@
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
   builtinUndefined,
+  ensureBuiltinRealm,
   builtinFailure,
   sourceClosureOrdinal,
   type BuiltinFunctionDefinition,
@@ -35,7 +36,23 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
 ];
 /** The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown. */
 const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
-  ...abortIfUnmodelled(d, object(d, cursor)),
+  ...(d.partialObjectShapes.length
+    ? [
+        {
+          op: "block",
+          blockType: empty,
+          body: [
+            ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
+              get(cursor),
+              { op: "global.get", index: singleton },
+              call(d.sameValue),
+              { op: "br_if", depth: 0 },
+            ]),
+            ...abortIfUnmodelled(d, object(d, cursor)),
+          ],
+        } satisfies Instr,
+      ]
+    : abortIfUnmodelled(d, object(d, cursor))),
   ...object(d, cursor),
   { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
   { op: "extern.convert_any" },
@@ -87,7 +104,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
       { name: "next", type: { kind: "externref" } },
     ],
     body: [
-      call(d.initializer),
+      ...ensureBuiltinRealm(d),
       get(0),
       set(2),
       {
@@ -98,23 +115,31 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
           { op: "ref.is_null" },
           { op: "if", blockType: empty, then: missing(0) },
           get(2),
-          call(d.match),
+          { op: "any.convert_extern" },
+          { op: "ref.test", typeIdx: d.objectTypeIdx },
           {
             op: "if",
             blockType: empty,
-            then: [get(2), get(1), call(d.findOwn), set(3), get(2), call(d.getPrototypeOf), set(4)],
-            else: [
-              get(2),
-              { op: "any.convert_extern" },
-              { op: "ref.test", typeIdx: d.objectTypeIdx },
-              { op: "i32.eqz" },
-              { op: "if", blockType: empty, then: missing(3) },
-              ...findInStorage(d, [get(2)], get(1)),
+            then: [
+              ...findInStorage(d, 2, 1),
               set(3),
               // Do not follow a parent or report its incompleteness until the own entry misses.
               get(3),
               { op: "ref.is_null" },
               { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2)) },
+            ],
+            else: [
+              get(2),
+              call(d.match),
+              { op: "i32.eqz" },
+              { op: "if", blockType: empty, then: missing(3) },
+              get(2),
+              get(1),
+              call(d.findOwn),
+              set(3),
+              get(2),
+              call(d.getPrototypeOf),
+              set(4),
             ],
           },
           get(3),

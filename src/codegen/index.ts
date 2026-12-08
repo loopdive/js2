@@ -136,6 +136,7 @@ import {
   type IrFallbackReason,
   type IrSelection,
   irFunctionBodyReturnsValue,
+  generatorSelectionOption,
 } from "../ir/select.js";
 import type {
   IrFnctorNativeStringBoundaryPlan,
@@ -3342,6 +3343,7 @@ function planIrOverlay(
       ...(resolveModuleBinding ? { resolveModuleBinding } : {}),
       ...makeIrCheckerSelectionOptions(ast.checker),
       ...bigIntOperandOption(ast.checker, hostFreeEnvironment(ctx)), // (#7525)
+      ...generatorSelectionOption(hostFreeEnvironment(ctx)), // (#7857)
       jsonParseFoldsAtCompileTime: (call) => jsonParseTextFoldsAtCompileTime(ctx, call), // (#7267)
       classifyArrayElementFamily,
       nativeRegExpCompiles: staticRegExpPairCompiles, // (#7106 lever R)

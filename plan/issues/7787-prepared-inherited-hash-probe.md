@@ -1,10 +1,11 @@
 ---
 id: 7787
 title: "Prove own-property absence across a bounded hash probe before reading inherited data"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-08
+completed: 2026-12-08
 priority: high
 horizon: s
 feasibility: medium
@@ -39,3 +40,5 @@ Measured on 2026-12-04 with Node 25.9.0. The control was `cf94f941576332f7c30126
 The median paired wall-time reductions were 5.36% (95% block-bootstrap interval 2.79–9.63%) and 3.93% (1.17–5.98%). Parser-thread CPU decreased 5.48% and 3.47%. Compiling the candidate source took 120.01 s and offline O4 took 80.32 s. Candidate process/harness startup took 39.64 / 35.01 ms, V8 module compilation 17.34 / 12.90 ms, initialization 40.29 / 34.48 ms and first cold parse 806.88 / 656.59 ms. O4 grew by 14 bytes to 4,587,121 bytes. Its SHA-256 is `615fad45de73945e24a4e145752dafdb79645bab01bb8d13ffb2e02180b8e13d`.
 
 Raw and O4 each passed all 23 exact AST comparisons, including Acorn's source. Both have zero imports, and the raw compiler reported zero abort bodies. The scanner, runtime and full-parser compatibility corpus produced 42/42 byte-identical pairs across default JS host, forced direct JS host and direct standalone. A focused regression exercises a parent read with multiple colliding keys, a displaced own getter beyond the probe limit, deletion and a subsequent inherited read. Both focused suites passed on the isolated PR base (45 tests) and on the integrated compiler (50 tests).
+
+Regression test: `tests/issue-7725-hinted-own-data-get.test.ts`.

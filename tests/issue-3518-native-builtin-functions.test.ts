@@ -17,6 +17,7 @@ import {
   requireNativeBuiltinFunctionReservations,
   requireCompletedNativeBuiltinFunctionKernel,
   nativeBuiltinFunctionSingletonBinding,
+  nativeBuiltinFunctionSingletonBindings,
   nativeBuiltinFunctionReservationInventory,
 } from "../src/backend/wasmgc/resources/native-builtin-functions.js";
 import { requireNativeBuiltinFunctionRequests } from "../src/backend/wasmgc/resources/native-builtin-function-requests.js";
@@ -76,6 +77,35 @@ function typeError(run: () => unknown, tag: WebAssembly.Tag): WebAssembly.Except
   return caught as WebAssembly.Exception;
 }
 describe.each([false, true])("native builtin function objects; displaced=%s", (offset) => {
+  it("classifies ordinary values and source closures between builtin lookups", () => {
+    const { runtime: r } = builtinFunctionRuntime(offset);
+    expect(r.match(null)).toBe(0);
+    const values = [
+      r.functionPrototype(),
+      r.objectPrototype(),
+      r.sourceValue(),
+      r.throwTypeError(),
+      r.undefinedValue(),
+    ];
+    expect(values.map((value) => r.match(value))).toEqual([1, 0, 3, 2, 0]);
+  });
+  it("retains a seeded singleton during reentry and propagates a failed realm on later reads", () => {
+    const { runtime: r } = builtinFunctionRuntime(offset);
+    const singleton = r.functionPrototype();
+    const length = r.key(1);
+    r.state.value = 1;
+    expect(r.functionPrototype()).toBe(singleton);
+    expect(r.match(singleton)).toBe(1);
+    expect(r.state.value).toBe(1);
+    r.state.value = -1;
+    for (const read of [
+      () => r.functionPrototype(),
+      () => r.match(singleton),
+      () => r.get(singleton, length, singleton),
+    ])
+      typeError(read, r.exception);
+    expect(r.state.value).toBe(-1);
+  });
   it("executes the real callable prototype with one authentic common root and no imports", () => {
     const { runtime: r, fixture: f, compiled, keyTexts } = builtinFunctionRuntime(offset),
       kernel = f.kernel!;
@@ -146,6 +176,12 @@ describe.each([false, true])("native builtin function objects; displaced=%s", (o
     const value = r.key(keyTexts.indexOf("value"));
     r.defineAccessor(fp, value, r.sourceValue(), r.undefinedValue(), 822);
     expect(() => r.get(fp, value, fp)).toThrow(WebAssembly.RuntimeError);
+    const binding = nativeBuiltinFunctionSingletonBindings(f.tx, kernel);
+    const physicalIndex = vi.spyOn(f.tx, "physicalIndex");
+    expect(binding("%Function.prototype%")).toBe(binding("functionPrototype"));
+    expect(() => binding("unknown")).toThrow(/unknown/);
+    expect(physicalIndex).not.toHaveBeenCalled();
+    physicalIndex.mockRestore();
     expect(nativeBuiltinFunctionSingletonBinding(f.tx, kernel, "%Function.prototype%")).toBe(
       nativeBuiltinFunctionSingletonBinding(f.tx, kernel, "functionPrototype"),
     );
@@ -593,6 +629,7 @@ describe("native builtin issuer authentication", () => {
     );
     expect(() => requireNativeBuiltinFunctionRequests(f.tx, { ...f.requests })).toThrow(/copied/);
     expect(() => nativeBuiltinFunctionSingletonBinding(f.tx, p, "unknown")).toThrow(/unknown/);
+    expect(() => nativeBuiltinFunctionSingletonBindings(f.tx, { ...p })).toThrow(/copied/);
     expect(() => requireNativeSourceClosureTypes(f.tx, { ...f.source.types }, f.sourceRequirements)).toThrow(/copied/);
   });
   it("refuses a late resource collision before reserving a partial kernel", () => {

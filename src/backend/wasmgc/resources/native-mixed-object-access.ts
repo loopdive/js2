@@ -21,23 +21,19 @@ import {
   type MixedObjectDefinition,
 } from "../../../runtime/wasmgc/values/mixed-object-access-bodies.js";
 import {
-  buildOrdinaryObjectHashDefinition,
-  buildOrdinaryObjectKeyEqualsDefinition,
-  buildOrdinaryObjectFindDefinition,
-} from "../../../runtime/wasmgc/values/ordinary-object-key-definitions.js";
-import {
   buildStringExoticIndexDefinition,
   buildStringVirtualOwnDescriptorDefinition,
   buildStringExoticOwnDescriptorDefinition,
 } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import {
   buildStringCopyTreeDefinition,
-  buildStringFlattenDefinition,
+  buildStringFlattenEntryDefinition,
+  buildStringFlattenNonFlatDefinition,
 } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import { buildStringUtf8ToFlatDefinition } from "../../../runtime/wasmgc/values/string-utf8-decode-bodies.js";
 import { buildStringEqualityDefinition } from "../../../runtime/wasmgc/values/string-equality-body.js";
 import { planNativeStringLiteral } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { ordinaryObjectKeyDefinitions } from "./native-object-access.js";
 import {
   requireNativeObjectRealmDeclarations,
   type NativeObjectRealmDeclarations,
@@ -374,10 +370,11 @@ function canonicalDependencies(tx: PhysicalModuleReservations, d: NativeMixedObj
     : { kind: "absent" as const };
   canonical(tx, flatten.copyTree, buildStringCopyTreeDefinition(layout, flatten.worklist.typeIndex, decoder));
   if (flatten.utf8Decoder) canonical(tx, flatten.utf8Decoder, buildStringUtf8ToFlatDefinition(layout));
+  canonical(tx, flatten.flatten, buildStringFlattenEntryDefinition(layout, flatten.nonFlat.handle));
   canonical(
     tx,
-    flatten.flatten,
-    buildStringFlattenDefinition(layout, {
+    flatten.nonFlat,
+    buildStringFlattenNonFlatDefinition(layout, {
       copyTree: flatten.copyTree.handle,
       emptyLiteralGlobalIndex: tx.physicalIndex(flatten.emptyLiteral),
       utf8Decoder: decoder,
@@ -392,35 +389,10 @@ function canonicalDependencies(tx: PhysicalModuleReservations, d: NativeMixedObj
     lookup.equality.equals,
     buildStringEqualityDefinition(layout, flatten.flatten.handle, lookup.equality.lazy),
   );
-  const keys = {
-    anyStrTypeIdx: layout.anyStrTypeIdx,
-    nativeStrTypeIdx: layout.nativeStrTypeIdx,
-    nativeStrRef: { kind: "ref" as const, typeIdx: layout.nativeStrTypeIdx },
-    strDataTypeIdx: layout.nativeStrDataTypeIdx,
-    symbolTypeIdx: lookup.symbols.types.symbol.typeIndex,
-    symbolKeysEnabled: true,
-    strFlattenIdx: flatten.flatten.handle,
-    strEqualsIdx: lookup.equality.equals.handle,
-  };
-  canonical(
-    tx,
-    own.lookup.hash,
-    buildOrdinaryObjectHashDefinition({ ...keys, hashedStrTypeIdx: layout.hashedStrTypeIdx, nativeFirst: true }),
-  );
-  canonical(tx, own.lookup.keyEquals, buildOrdinaryObjectKeyEqualsDefinition(keys));
-  canonical(
-    tx,
-    own.lookup.findOwn,
-    buildOrdinaryObjectFindDefinition({
-      ...keys,
-      objectTypeIdx: lookup.layouts.object.typeIndex,
-      propMapTypeIdx: lookup.layouts.propMap.typeIndex,
-      propEntryTypeIdx: lookup.layouts.propEntry.typeIndex,
-      keyEqualsIdx: own.lookup.keyEquals.handle,
-      objHashIdx: own.lookup.hash.handle,
-      tombstoneFlag: ORDINARY_OBJECT_DESCRIPTOR_ENCODING.tombstone,
-    }),
-  );
+  const keys = ordinaryObjectKeyDefinitions(lookup, own.lookup);
+  canonical(tx, own.lookup.hash, keys.hash);
+  canonical(tx, own.lookup.keyEquals, keys.keyEquals);
+  canonical(tx, own.lookup.findOwn, keys.findOwn);
   const strings = {
     anyStrTypeIdx: layout.anyStrTypeIdx,
     nativeStrTypeIdx: layout.nativeStrTypeIdx,
