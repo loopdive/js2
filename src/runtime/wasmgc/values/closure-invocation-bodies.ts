@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { TypeDef } from "../../../wasm/model/module-records.js";
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { CLOSURE_ARITY_FIELD_IDX } from "./closure-layouts.js";
 import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
@@ -256,16 +256,64 @@ export function buildClosureMethodArgumentState(
   return [...setupInstrs, ...publishExtras(state, closureArity + 2, Math.max(0, arity - closureArity))];
 }
 
+/** A new array of the `count` (> 0) parameters from `firstLocal`. */
+function fixedArray(state: ClosureArgumentState, firstLocal: number, count: number): Instr[] {
+  return [
+    ...Array.from({ length: count }, (_, index): Instr => ({ op: "local.get", index: firstLocal + index })),
+    { op: "array.new_fixed", typeIdx: state.extrasArrTypeIdx, length: count },
+  ];
+}
+
 function publishExtras(state: ClosureArgumentState, firstLocal: number, count: number): Instr[] {
   const vector: Instr[] = count
     ? [
         { op: "i32.const", value: count },
-        ...Array.from({ length: count }, (_, index): Instr => ({ op: "local.get", index: firstLocal + index })),
-        { op: "array.new_fixed", typeIdx: state.extrasArrTypeIdx, length: count },
+        ...fixedArray(state, firstLocal, count),
         { op: "struct.new", typeIdx: state.extrasVecTypeIdx },
       ]
     : [{ op: "ref.null", typeIdx: state.extrasVecTypeIdx }];
   return [...vector, { op: "global.set", index: state.extrasArgv }];
+}
+
+/**
+ * (#7927) `js.closure.vector:N(length, …N operands)`: the first `length` operands (all N where it is larger) as a new
+ * argument vector. Locals: the length as an i32, then the new array.
+ */
+export function buildVectorDefinition(
+  state: ClosureArgumentState,
+  count: number,
+): { readonly locals: LocalDef[]; readonly body: Instr[] } {
+  const [length, out] = [count + 1, count + 2];
+  const get = (index: number): Instr => ({ op: "local.get", index });
+  return {
+    locals: [
+      { name: "length", type: { kind: "i32" } },
+      { name: "out", type: { kind: "ref_null", typeIdx: state.extrasArrTypeIdx } },
+    ],
+    body: [
+      get(0),
+      { op: "i32.trunc_sat_f64_u" },
+      { op: "local.tee", index: length },
+      { op: "i32.const", value: count },
+      get(length),
+      { op: "i32.const", value: count },
+      { op: "i32.lt_u" },
+      { op: "select" },
+      { op: "local.tee", index: length },
+      { op: "array.new_default", typeIdx: state.extrasArrTypeIdx },
+      { op: "local.tee", index: out },
+      { op: "i32.const", value: 0 },
+      ...fixedArray(state, 1, count),
+      { op: "i32.const", value: 0 },
+      get(length),
+      { op: "array.copy", dstTypeIdx: state.extrasArrTypeIdx, srcTypeIdx: state.extrasArrTypeIdx },
+      get(length),
+      get(out),
+      { op: "ref.as_non_null" },
+      { op: "struct.new", typeIdx: state.extrasVecTypeIdx },
+      { op: "extern.convert_any" },
+    ],
+  };
 }
 
 export function buildPublishExtraArgumentsBody(state: ClosureArgumentState, count: number): Instr[] {

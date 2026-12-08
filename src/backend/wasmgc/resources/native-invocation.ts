@@ -74,6 +74,7 @@ import {
   buildPublishConstructBody,
   buildTakeNewTargetBody,
   buildPublishExtraArgumentsBody,
+  buildVectorDefinition,
 } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import type { ClosureInvocationLayout } from "../../../runtime/wasmgc/values/closure-invocation-types.js";
 import {
@@ -112,6 +113,8 @@ export interface NativeInvocationReservations {
   readonly argumentExtra?: FunctionReservation;
   readonly extrasVector?: FunctionReservation;
   readonly publishExtras: readonly { readonly arity: number; readonly function: FunctionReservation }[];
+  /** (#7927) `js.closure.vector:N`, one per arity some site packs. */
+  readonly vectors: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   /** (#7844) The new.target protocol: `__construct_callee`, and the record's publication and take. */
   readonly newTarget?: {
     readonly constructCallee: GlobalReservation;
@@ -257,6 +260,7 @@ export function reserveNativeInvocationResources(
     ...(requirements.argumentExtra ? [key("argument-extra")] : []),
     ...(requirements.extrasVector ? [key("extras-vector")] : []),
     ...requirements.publishExtrasArities.map((arity) => key(`publish-extras:${arity}`)),
+    ...requirements.vectorArities.map((arity) => key(`vector:${arity}`)),
     ...(requirements.publishConstruct || requirements.takeNewTarget ? [key("construct-callee")] : []),
     ...(requirements.publishConstruct ? [key("publish-construct")] : []),
     ...(requirements.takeNewTarget ? [key("take-new-target")] : []),
@@ -325,6 +329,17 @@ export function reserveNativeInvocationResources(
       }),
     ),
   );
+  const vectors = Object.freeze(
+    requirements.vectorArities.map((arity) =>
+      Object.freeze({
+        arity,
+        function: tx.reserveFunction(key(`vector:${arity}`), `__closure_vector_${arity}`, {
+          params: [{ kind: "f64" }, ...Array.from({ length: arity }, () => ({ kind: "externref" as const }))],
+          results: [{ kind: "externref" }],
+        }),
+      }),
+    ),
+  );
   const isUndefined = tx.reserveFunction(key("is-undefined"), "__closure_is_undefined", {
     params: [{ kind: "externref" }],
     results: [{ kind: "i32" }],
@@ -380,6 +395,7 @@ export function reserveNativeInvocationResources(
     ...(argumentExtra ? { argumentExtra } : {}),
     ...(extrasVector ? { extrasVector } : {}),
     publishExtras,
+    vectors,
     ...(newTarget ? { newTarget } : {}),
     isUndefined,
     methods,
@@ -407,6 +423,7 @@ export function reserveNativeInvocationResources(
       ...(argumentExtra ? [argumentExtra] : []),
       ...(extrasVector ? [extrasVector] : []),
       ...publishExtras.map((row) => row.function),
+      ...vectors.map((row) => row.function),
       ...(newTarget?.publish ? [newTarget.publish] : []),
       ...(newTarget?.take ? [newTarget.take] : []),
       isUndefined,
@@ -675,6 +692,7 @@ export function fillNativeInvocationResources(
   if (pack.extrasVector) tx.fillFunction(pack.extrasVector, { locals: [], body: buildExtrasVectorBody(state) });
   for (const row of pack.publishExtras)
     tx.fillFunction(row.function, { locals: [], body: buildPublishExtraArgumentsBody(state, row.arity) });
+  for (const row of pack.vectors) tx.fillFunction(row.function, buildVectorDefinition(state, row.arity));
   if (pack.publishArgc) tx.fillFunction(pack.publishArgc, { locals: [], body: buildPublishArgcBody(state) });
   if (pack.newTarget) fillNewTarget(tx, pack.newTarget, state);
   tx.fillFunction(pack.isUndefined, {

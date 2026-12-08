@@ -16499,7 +16499,7 @@ function liftClosureBody(
   // (#7106 S1e, #7717) As a declaration's entry: the frame takes the extras before the count consumes them.
   const objectFrame =
     cx.unselected && writtenParameterSlots
-      ? argumentObject.closureArgumentsObject(expr, functionCodeStrict, selfV, signature, builder)
+      ? argumentObject.closureArgumentsObject(expr, functionCodeStrict, selfV, signature, parameterValues, builder)
       : undefined;
   if (objectFrame?.object)
     scope.set("arguments", { kind: "local", value: objectFrame.object.value, type: irDynamic() });
@@ -16509,7 +16509,7 @@ function liftClosureBody(
     (readsArgumentsEntry
       ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
       : undefined);
-  if (argumentsFrame) argumentsFrame.count = builder.emitDynArgumentsLength(expr.parameters.length);
+  if (argumentsFrame) argumentsFrame.count ??= builder.emitDynArgumentsLength(expr.parameters.length);
   const innerCx: LowerCtx = {
     ...sourceScope,
     builder,
