@@ -36,6 +36,7 @@ export { addImport, ensureExnTag } from "./physical-imports.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import { ensureLateImport, flushLateImportShifts } from "../shared.js";
 import { nativeStringLiteralInstrs } from "../native-string-literals.js";
+import { nativeStringLayoutOf } from "../native-strings-shared.js";
 import { shiftFnShadowSlots } from "../fn-global-shadow.js"; // (#4648)
 import { buildIsUndefinedExternBody, undefinedSingletonActive, ensureAnyValueType } from "../any-helpers.js";
 import {
@@ -885,15 +886,7 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
     ctx.nativeStrTypeIdx >= 0 &&
     ctx.nativeStrDataTypeIdx >= 0 &&
     strFlattenIdx !== undefined
-      ? {
-          anyStrTypeIdx: ctx.anyStrTypeIdx,
-          nativeStrTypeIdx: ctx.nativeStrTypeIdx,
-          nativeStrDataTypeIdx: ctx.nativeStrDataTypeIdx,
-          consStrTypeIdx: ctx.consStrTypeIdx,
-          hashedStrTypeIdx: ctx.hashedStrTypeIdx,
-          utf8StrDataTypeIdx: ctx.utf8StrDataTypeIdx,
-          utf8StrTypeIdx: ctx.utf8StrTypeIdx,
-        }
+      ? nativeStringLayoutOf(ctx)
       : undefined;
 
   // (#2106 S1) `undefinedSingleton` regime support for the union natives:
