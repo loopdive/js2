@@ -55,7 +55,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
     character,
     consumed,
     input,
-  ] = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+  ] = [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28];
   const ref = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
   const locals: LocalDef[] = [
     { name: "value", type: { kind: "anyref" } },
@@ -138,6 +138,21 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
       else: [get(lower)],
     },
   ];
+  const matches = (first: number): Instr[] => [
+    get(character),
+    n(64),
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: i32 },
+      then: bitmapPair(first + 2, first + 3),
+      else: bitmapPair(first, first + 1),
+    },
+    get(character),
+    { op: "i32.shr_u" },
+    n(1),
+    { op: "i32.and" },
+  ];
   const scan: Instr[] = [
     get(cursor),
     get(length),
@@ -152,19 +167,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
     n(128),
     { op: "i32.ge_u" },
     miss(1),
-    get(character),
-    n(64),
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: bitmapPair(9, 10),
-      else: bitmapPair(7, 8),
-    },
-    get(character),
-    { op: "i32.shr_u" },
-    n(1),
-    { op: "i32.and" },
+    ...matches(7),
     { op: "i32.eqz" },
     miss(1),
     get(cursor),
@@ -272,17 +275,33 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands): BuiltinFun
           get(start),
           { op: "i32.sub" },
           tee(consumed),
-          { op: "i32.eqz" },
-          miss(),
-          get(position),
-          get(cursor),
-          { op: "ref.i31" },
           {
-            op: "struct.set",
-            typeIdx: entry,
-            fieldIdx: PROP_ENTRY_FIELD.value,
+            op: "if",
+            blockType: empty,
+            then: [
+              get(position),
+              get(cursor),
+              { op: "ref.i31" },
+              {
+                op: "struct.set",
+                typeIdx: entry,
+                fieldIdx: PROP_ENTRY_FIELD.value,
+              },
+            ],
+          },
+          get(cursor),
+          get(length),
+          { op: "i32.ge_u" },
+          {
+            op: "if",
+            blockType: { kind: "val", type: i32 },
+            then: [n(1)],
+            else: [get(character), n(128), { op: "i32.lt_u" }, ...matches(11), { op: "i32.and" }],
           },
           get(consumed),
+          n(1),
+          { op: "i32.shl" },
+          { op: "i32.or" },
           { op: "return" },
         ],
       },

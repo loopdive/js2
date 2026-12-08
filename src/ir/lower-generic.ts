@@ -43,6 +43,7 @@
 // #1713: BackendEmitter trait seam. The layout-handle types this file
 // historically declared now live in `backend/handles.js`.
 import { createAbruptExitLowering, type ControlFrame } from "./lowering/abrupt-exits.js";
+import { denseI32SwitchRange } from "./core/switch-table.js";
 import type { BackendEmitter, BackendI32BitwiseOp } from "./backend/emitter.js";
 import type { IrLowerResolver, IrLoweredBody, IrLoweredSignature } from "./backend/lower-contracts.js";
 import { emitStringOperation, type StringOperationContext } from "./lowering/string-operations.js";
@@ -3042,12 +3043,9 @@ export function lowerIrFunctionBody<S, Slot>(
 
         const dispatch: Instr[] = [];
         // br_table fast path: i32 disc, every test an int32, dense span.
-        const nonNullTests = instr.tests.filter((t): t is number => t !== null);
-        const allInt32 = nonNullTests.every((t) => Number.isInteger(t) && t >= -0x80000000 && t <= 0x7fffffff);
-        const span = nonNullTests.length > 0 ? Math.max(...nonNullTests) - Math.min(...nonNullTests) + 1 : 0;
-        const useBrTable = discK === "i32" && allInt32 && nonNullTests.length >= 2 && span <= 128;
-        if (useBrTable) {
-          const min = Math.min(...nonNullTests);
+        const range = discK === "i32" ? denseI32SwitchRange(instr.tests) : null;
+        if (range) {
+          const { min, span } = range;
           const targets: number[] = new Array(span).fill(noMatchDepth);
           for (let k = 0; k < instr.tests.length; k++) {
             const t = instr.tests[k];

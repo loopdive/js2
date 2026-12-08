@@ -158,7 +158,7 @@ export function reserveNativeStaticRegExpVm(
         // Poison and indexed alternatives belong to the dynamic pattern compiler.
         poisonThrow: [{ op: "unreachable" }],
         indexedLiteralAlt: indexedWords
-          ? buildIndexedAnchoredLiteralAltSearch(i32ArrayTypeIdx, strDataTypeIdx)
+          ? buildIndexedAnchoredLiteralAltSearch(i32ArrayTypeIdx, strDataTypeIdx, true)
           : { locals: [], body: [] },
       }),
     );
@@ -167,6 +167,7 @@ export function reserveNativeStaticRegExpVm(
   return Object.freeze({
     words,
     search,
+    emptyCaptures,
     fill,
     types: Object.freeze([...(borrowedWords ? [] : [words]), frame, frames]),
     globals: Object.freeze([stack, emptyCaptures]),
