@@ -47,7 +47,7 @@ import { lowerNativeConsoleLine } from "./console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
 import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./script-property-reference.js";
 import * as functionObjects from "./function-object-lowering.js";
-import { planAsciiPrefix } from "./analysis/ascii-prefix-loop.js";
+import { planAsciiPrefix, planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
 import { carrierOperand } from "./function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./abort-bodies.js";
@@ -11282,6 +11282,29 @@ function emitAsciiPrefixBeforeLoop(
   return complete;
 }
 
+/** On a proved switch exit the cursor already holds the pending source position. */
+function lowerAsciiSwitchCondition(stmt: ts.WhileStatement, cx: LowerCtx): IrValueId {
+  const b = cx.builder;
+  const original = () => coerceLoopCondToBool(lowerExpr(stmt.expression, cx, IR_I32), stmt.expression, cx, "while");
+  const receiver = cx.scope.get("this");
+  const plan =
+    receiver?.kind === "local" && functionObjects.onPreparedDynamicLane(cx.resolver)
+      ? planAsciiSwitch(stmt)
+      : undefined;
+  if (!plan || receiver?.kind !== "local") return original();
+  const exit = b.emitCall(
+    irIntrinsicFuncRef("js.object.ascii-switch-exit"),
+    [
+      b.emitCoerceToExternref(receiver.value),
+      ...[plan.position, plan.input].map((value) => b.emitCoerceToExternref(b.emitStringConst(value))),
+      ...[...plan.consume, ...plan.exit].map((value) => b.emitConst({ kind: "i32", value }, IR_I32)),
+    ],
+    IR_I32,
+  )!;
+  const known = b.emitBinary("i32.ne", exit, b.emitConst({ kind: "i32", value: 0 }, IR_I32), IR_BOOL);
+  return b.emitIfElseValue(known, () => b.emitConst({ kind: "bool", value: false }, IR_BOOL), original, IR_BOOL);
+}
+
 function lowerWhileStatement(stmt: ts.WhileStatement, cx: LowerCtx): void {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
     withNodeSourceSite(cx, stmt, () => lowerWhileStatement(stmt, cx));
@@ -11300,14 +11323,7 @@ function lowerWhileStatement(stmt: ts.WhileStatement, cx: LowerCtx): void {
   // produces no value). (#1980)
   let condResult: IrValueId | null = null;
   const condInstrs = loopCx.builder.collectBodyInstrs(() => {
-    const raw = lowerExpr(stmt.expression, loopCx, irVal({ kind: "i32" }));
-    // #2136 — an f64 (numeric-truthiness) condition was previously bailed to
-    // legacy (#1980) because the lowerer's unconditional `i32.eqz` on an f64
-    // emitted invalid Wasm. Instead, coerce it to an i32 bool via ToBoolean
-    // INSIDE the cond buffer (so the coercion re-runs each iteration) and use
-    // the coerced value as `condValue`. The shared coercer also handles the
-    // proven string and reference families accepted by the selector.
-    condResult = coerceLoopCondToBool(raw, stmt.expression, loopCx, "while");
+    condResult = lowerAsciiSwitchCondition(stmt, loopCx);
   });
   if (condResult === null || condResult === undefined) {
     // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
