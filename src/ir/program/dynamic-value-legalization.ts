@@ -185,7 +185,6 @@ export function legalizeDynamicValues(
     errors,
     objects: program.objects,
     stringOf,
-    toNumber,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
     iteratorPrototypes: [
