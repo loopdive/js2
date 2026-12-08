@@ -74,6 +74,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "./ordinary-obje
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
+import { scriptVarProperties } from "./script-var-properties.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { isClassMemberDeclaration } from "./class-values.js";
 import {
@@ -85,7 +86,7 @@ import {
 import { promiseFulfillment } from "../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
-import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
+import { materializesStableArguments, readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
 import {
   literalDynamicCodeCallees,
@@ -250,7 +251,7 @@ function sourceBooleanResult(
 }
 
 /**
- * (#7354 Fa) A function expression whose parameters and result carry no TypeScript annotation is a function value
+ * (#7354 Fa) A function expression or arrow whose parameters and result carry no TypeScript annotation is a function value
  * with P's all-dynamic signature on the native lane: every parameter and the result are the dynamic value. Its
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. A parameter list with a default, a rest element or
@@ -268,7 +269,12 @@ function sourceDynamicClosureSignature(
   const objectClosure = objectMember || ownedByDescriptorLiteral(expression);
   if (
     !nativeDynamicLane(policy) ||
-    !(ts.isFunctionExpression(expression) || ts.isFunctionDeclaration(expression) || objectMember) ||
+    !(
+      ts.isFunctionExpression(expression) ||
+      ts.isFunctionDeclaration(expression) ||
+      ts.isArrowFunction(expression) ||
+      objectMember
+    ) ||
     (objectClosure && dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native") ||
     expression.type !== undefined ||
     expression.asteriskToken !== undefined ||
@@ -289,7 +295,7 @@ function sourceDynamicClosureSignature(
 }
 
 /**
- * (#7354 Fa) A script `var` that holds its function-expression initializer from its declaration on: a top-level
+ * (#7354 Fa) A script `var` that holds its closure initializer from its declaration on: a top-level
  * statement's declarator of the program's only startup source (`programDynamicContracts`), whose binding nothing
  * else writes (`preparedBindingRewritten`, which sees every write on this path). from-ast keeps the closure on the
  * binding's module-init scope entry when it lowers the store, so only module-init code after the declaration, outside
@@ -307,7 +313,7 @@ function staticFunctionValue(
   if (
     startupSources.length !== 1 ||
     !initializer ||
-    !ts.isFunctionExpression(initializer) ||
+    !(ts.isFunctionExpression(initializer) || ts.isArrowFunction(initializer)) ||
     !sourceDynamicClosureSignature(policy, initializer) ||
     !isTopLevelStatementDeclaration(declaration) ||
     !ts.isIdentifier(name)
@@ -340,6 +346,7 @@ export function exportCarrierProjection(
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** An implementation is needed only if a retained lowered function actually called it. */
   readonly propertyReadBase?: (functions: readonly IrFunction[]) => IrFunction | undefined;
   /** (#7354 F1b, #7840) The top-level declarations read as values (`function-declaration-values.ts`). */
@@ -548,6 +555,10 @@ export function programDynamicContracts(
     globals.isPristineGlobal(node) &&
     (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal));
   const topLevelThis = planTopLevelThis(sourceGoal);
+  const propertyVars =
+    nativeDynamicLane(policy) && startupSources.length === 1 && sourceFiles.length === 1
+      ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
+      : undefined;
   const source = programObjects(
     sourceFiles,
     declarationValues.length > 0 ||
@@ -571,7 +582,7 @@ export function programDynamicContracts(
     return functionObjects &&
       functions &&
       functionCodeStrict !== undefined &&
-      !ts.isSourceFile(code) &&
+      isReceiverBindingFunction(code) &&
       !receiverFree?.has(code) &&
       readsAmbientThisGlobal(code)
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
@@ -586,6 +597,7 @@ export function programDynamicContracts(
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,
+    propertyVars?.resolves,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
@@ -602,6 +614,7 @@ export function programDynamicContracts(
     });
   return {
     ...provenance,
+    scriptVarProperties: propertyVars,
     declarationValues,
     blockFunctions,
     codeStrictness,
@@ -615,7 +628,9 @@ export function programDynamicContracts(
           unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalDynamicCodeCallees(literalCode)),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
-            !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
+            !propertyVars?.owns(declaration) &&
+            !receivers.closuresBindReceivers &&
+            staticFunctionValue(checker, policy, startupSources, declaration),
           closuresBindReceivers: () => receivers.closuresBindReceivers,
           closuresReadArgumentsEntry: () => receivers.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
@@ -750,7 +765,7 @@ function receiverBindings(
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
+      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node) || materializesStableArguments(node);
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=

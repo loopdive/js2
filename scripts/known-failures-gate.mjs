@@ -72,7 +72,7 @@
 //   KNOWN_FAILURES_FETCH_BASE=1  fetch `measuredAt` from origin when the clone lacks it (CI)
 //   KNOWN_FAILURES_FORK_HEAP_MB  per-fork heap for the parallel pass (default 2048)
 //   KNOWN_FAILURES_RERUN_HEAP_MB per-fork heap for serial re-runs (default 4096)
-//   KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC a serial re-run longer than this is scored red "timeout" (default 180)
+//   KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC a serial re-run longer than this is scored red "timeout" (default 1200)
 //   KNOWN_FAILURES_STEP_TIMEOUT_MIN the CI step timeout; no vitest run starts in its last 15 minutes (default: none)
 //   KNOWN_FAILURES_BATCH         files per vitest invocation (default 150)
 //   KNOWN_FAILURES_BISECT_BUDGET_S seconds of bisection runs per runFiles call (default 900)
@@ -413,9 +413,29 @@ function vitestOnce(root, toRel, files, { serial, heapMb, timeoutMs }) {
 
 const STARTED_AT = Date.now();
 
-/** (#7860) A file that runs longer than this alone is hung: it is scored red ("timeout") instead of holding the shard. */
+/**
+ * (#7860) A file that runs longer than this alone is hung: it is scored red ("timeout") instead of holding the shard.
+ * (#7907) It must exceed the slowest healthy file: issue-7350-b3e-number-radix runs 788 s alone on Node 25.
+ */
 function serialFileTimeoutMs() {
-  return envInt("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", 180) * 1000;
+  return envInt("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", 1200) * 1000;
+}
+
+/**
+ * (#7907) Name each file that took over half the serial timeout, so a file drifting towards it is split before its
+ * re-run is scored red.
+ */
+export function warnSlowFiles(results, label) {
+  const limitMs = serialFileTimeoutMs();
+  for (const [file, { entry }] of results) {
+    const ms = entry?.endTime - entry?.startTime;
+    if (ms > limitMs / 2) {
+      console.log(
+        `::warning title=Slow test file::${label}: ${file} took ${Math.round(ms / 1000)} s, over half the ` +
+          `${limitMs / 1000} s serial re-run timeout.`,
+      );
+    }
+  }
 }
 
 /** Minutes the gate keeps after its deadline to score, write the partial and exit before the step is killed. */
@@ -528,7 +548,8 @@ async function locateErrorFiles(search, files, keys) {
   let exhausted = false;
   for (const part of [files.slice(0, half), files.slice(half)]) {
     // The budget counts only time spent bisecting: the batches' own vitest runs between bisections do not use it.
-    const remaining = bisection.budgetMs - bisection.spentMs;
+    // (#7901) Nor may a bisection run past the shard's deadline: naming a file never costs the shard its partial.
+    const remaining = Math.min(bisection.budgetMs - bisection.spentMs, untilDeadlineMs());
     if (remaining <= 0) return true;
     const t0 = Date.now();
     const r = await runOnce(root, toRel, part, { ...options, timeoutMs: Math.min(options.timeoutMs, remaining) });
@@ -614,8 +635,9 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
       heapMb: rerunHeap,
       timeoutMs: Math.min(fileTimeoutMs, untilDeadlineMs()),
     });
-    if (r.timedOut && r.started.size === 0) {
-      // (#7876) The runner itself is broken: every remaining file would cost the full cap. They stay unscored.
+    if (r.timedOut && r.started.size === 0 && untilDeadlineMs() > 0) {
+      // (#7876) The runner itself is broken: every remaining file would cost the full cap. They stay unscored. (#7894)
+      // Not when the deadline cut the run: that is the deadline's stop, reported below.
       console.error(
         `known-failures-gate: a serial re-run started nothing in ${fileTimeoutMs / 1000} s; ` +
           `stopping, ${queue.length - index} file(s) left unscored.`,
@@ -634,7 +656,10 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
     if (!r.started.has(file))
       console.error(`known-failures-gate: the serial re-run never started ${file}; left unscored.`);
     onProgress?.(results);
+    // (#7894) The deadline cut this invocation: name it here, since for the last file no next turn reports it.
+    if (r.timedOut && pastDeadline(label, queue.length - index)) break;
   }
+  warnSlowFiles(results, label);
   return results;
 }
 
@@ -679,14 +704,26 @@ async function confirmChanges(root, toRel, results, known) {
     else if (!s.red && known.has(file)) toGreen.push(file);
   }
   const candidates = [...toRed.slice(0, max), ...toGreen.slice(0, max)];
+  // (#7894) A red file past the cap stays red, the conservative side. A known-red file that passed once past the cap is
+  // never confirmed alone, so it keeps its baseline status: no run banks it as fixed on one run's word.
+  for (const file of toGreen.slice(max)) results.set(file, { crash: `not confirmed alone (over ${max} candidates)` });
+  if (toRed.length > max || toGreen.length > max) {
+    console.error(
+      `known-failures-gate: ${toRed.length} new red and ${toGreen.length} fixed candidate(s); confirming ${max} of each.`,
+    );
+  }
   const flakes = [];
-  if (!candidates.length) return flakes;
+  const unconfirmed = [];
+  if (!candidates.length) return { flakes, unconfirmed };
   console.log(`known-failures-gate: confirming ${candidates.length} status change(s) with a serial re-run…`);
   const rerun = await runFiles(root, toRel, candidates, { label: "confirm", serial: true });
   for (const file of candidates) {
     const first = statusOf(results.get(file), toRel);
     const again = rerun.get(file);
-    if (!again) continue;
+    if (!again) {
+      unconfirmed.push(file);
+      continue;
+    }
     const second = statusOf(again, toRel);
     const firstChanged = first.red !== known.has(file) || first.unexpected;
     const secondChanged = second.red !== known.has(file) || second.unexpected;
@@ -695,7 +732,7 @@ async function confirmChanges(root, toRel, results, known) {
       results.set(file, again);
     }
   }
-  return flakes;
+  return { flakes, unconfirmed };
 }
 
 // ---------------------------------------------------------------------------
@@ -960,7 +997,20 @@ async function main(argv, env) {
         label: shard ? `shard ${shard}` : "suite",
         onProgress: writePartial,
       });
-      if (known) flakes = await confirmChanges(root, toRel, results, known);
+      if (known) {
+        const confirmed = await confirmChanges(root, toRel, results, known);
+        flakes = confirmed.flakes;
+        // (#7894) A status change the serial re-run could not confirm is not banked on one run's word: drop it from
+        // the results and rewrite the partial, which the first pass left `complete`, before failing the run.
+        if (confirmed.unconfirmed.length) {
+          for (const file of confirmed.unconfirmed) results.delete(file);
+          writePartial(results);
+          throw new Error(
+            `the confirm re-run produced no result for ${confirmed.unconfirmed.length} changed file(s): ` +
+              `${confirmed.unconfirmed.join(", ")} — their status change is unconfirmed`,
+          );
+        }
+      }
     } catch (e) {
       console.error(`known-failures-gate: ${e.message}`);
       return 2;

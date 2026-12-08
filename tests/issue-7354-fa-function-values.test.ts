@@ -148,11 +148,7 @@ describe("#7354 Fa — function values on the Prepared path", () => {
       "var f = function (a = 1) { return a; }; f();",
       "module-level closure binding 'f' not in module-init Slice 2 scope",
     ],
-    [
-      "an arrow function",
-      "var f = (a) => a; f(1);",
-      "module-level closure binding 'f' not in module-init Slice 2 scope",
-    ],
+    // (#7743) An arrow function in a var is a function value now: an agreement test below.
     // (#7354 F1) A closure returned as a dynamic result is a function value
     // (tests/issue-7354-f1-function-expressions.test.ts), called through a value in slice F2. (#7354 L0c) A captured
     // `var` written after the closure is created is the function's one cell now
@@ -169,6 +165,9 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   ])("refuses %s by name", async (_, program, message) => {
     expect(await refusal(program)).toContain(message);
   });
+
+  // (#7743) An untyped arrow function stored in a var is called through its function value.
+  it("calls an arrow function stored in a var", () => agreesWithNode("var f = (a) => a; var out = String(f(1));"));
 
   // (#7717) A sloppy closure's mapped arguments object aliases its written parameter.
   it("reads `arguments` aliasing a written parameter", () =>
@@ -304,6 +303,11 @@ describe("#7354 Fa — the closure contracts", () => {
     ["initialized with a literal without the contract", ["var f = function (a = 1) { return a; };"]],
     // (#7372 2a-3) An Annex B block function of the name writes the var when it is evaluated (§B.3.2.2).
     ["redeclared by a block-level function", ["var f = function (a) { return 1; }; { function f(a) { return 2; } }"]],
+    // A top-level `this.f = ...` writes the Script global's `f`, so the var no longer holds its closure.
+    [
+      "rewritten through top-level `this`",
+      ["var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
+    ],
   ])("refuses a static closure to a var %s", (_, sources) => {
     const { resolver, f } = contractsOf(sources);
     expect(resolver.staticFunctionValue!(f)).toBe(false);
@@ -314,7 +318,6 @@ describe("#7354 Fa — the closure contracts", () => {
   it.each([
     ["in a source that lets the global object escape", "var f = function (a) { return a; }; var g = globalThis;"],
     ["in a source that runs dynamic code", 'var f = function (a) { return a; }; eval("");'],
-    ["rewritten through `this`", "var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
     ["rewritten through `this` in a function", "var f = function (a) { return 1; }; function w() { this.f = 0; }"],
     ["rewritten through `globalThis.f`", "var f = function (a) { return 1; }; globalThis.f = 0;"],
     ["in a source that reaches `Function` by `constructor`", 'var f = function (a) {}; f.constructor("f = 0")();'],

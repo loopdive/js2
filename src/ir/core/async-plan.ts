@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Backend-neutral async suspension plan.
+ * Backend-neutral resumable plan: an async function's or (#7850) a sync
+ * generator's suspension graph.
  *
  * This is the preparation boundary needed by #1042/#1373b: source analysis
- * produces one immutable state graph and every async backend consumes that
+ * produces one immutable state graph and every resumable backend consumes that
  * graph. The contract deliberately contains only structural IR identities,
- * IR values/types/instructions, and semantic Promise/scheduler intents. It has
+ * IR values/types/instructions, and semantic runtime intents. It has
  * no TypeScript AST, checker, codegen context, callbacks, target selection, or
  * concrete Wasm indices.
  *
@@ -31,6 +32,16 @@ export interface IrCanonicalPromiseAbi {
   readonly rejectionType: "dynamic";
   readonly consumerContract: "promise-only";
   readonly settlementTiming: "always-async";
+}
+
+/**
+ * The ABI of a sync generator plan: callers receive a generator object. `returnType` is the return completion's value
+ * type (`{value, done: true}`); null means an `undefined` completion value.
+ */
+export interface IrGeneratorAbi {
+  readonly kind: "generator-object";
+  readonly version: 1;
+  readonly returnType: IrType | null;
 }
 
 /** Semantic requirements. A backend selects providers only after preparation. */
@@ -88,10 +99,9 @@ export interface IrAsyncHandler {
   readonly parent: IrAsyncHandlerId | null;
 }
 
-export interface IrAsyncSuspendTerminator {
+interface IrSuspendBase {
   readonly site?: IrSiteId;
   readonly kind: "suspend";
-  readonly awaited: IrValueId;
   readonly resume: {
     readonly state: IrAsyncStateId;
     /** Must be the target state's fulfilled resume value. */
@@ -100,6 +110,65 @@ export interface IrAsyncSuspendTerminator {
   readonly rejected: { readonly kind: "handler"; readonly handler: IrAsyncHandlerId } | { readonly kind: "reject" };
   /** Exact values that must survive while the activation is suspended. */
   readonly live: readonly IrValueId[];
+}
+
+/** An `await`; async plans only. Its JSON has no `cause`. */
+export interface IrAwaitSuspend extends IrSuspendBase {
+  readonly cause?: never;
+  readonly awaited: IrValueId;
+}
+
+/** A `yield`; generator plans only. `next(v)` follows `resume`, `throw(e)` follows `rejected`. */
+export interface IrYieldSuspend extends IrSuspendBase {
+  readonly cause: "yield";
+  readonly yielded: IrValueId;
+}
+
+/**
+ * GeneratorStart (*suspendedStart*): the entry state runs the parameter prologue and ends in exactly one start
+ * suspend, whose target binds the ignored first `next` argument. Generator plans only.
+ */
+export interface IrStartSuspend extends IrSuspendBase {
+  readonly cause: "start";
+}
+
+export type IrAsyncSuspendTerminator = IrAwaitSuspend | IrYieldSuspend | IrStartSuspend;
+
+/** The value a suspend hands out: the awaited or the yielded value. A start suspend has none. */
+export function suspendOperand(terminator: IrAsyncSuspendTerminator): IrValueId | undefined {
+  switch (terminator.cause) {
+    case undefined:
+      return terminator.awaited;
+    case "yield":
+      return terminator.yielded;
+    case "start":
+      return undefined;
+  }
+}
+
+/**
+ * The awaited value of an async frame's suspend. The verifier admits no other cause in an async plan; a frame
+ * consumer still refuses one through `refuse`, its own failure path (a frame gap, or a hard error).
+ */
+export function awaitedOperand(
+  terminator: IrAsyncSuspendTerminator,
+  refuse: (cause: "yield" | "start") => never,
+): IrValueId {
+  return terminator.cause === undefined ? terminator.awaited : refuse(terminator.cause);
+}
+
+/**
+ * The outbound value of a frame's suspend, by plan kind: an async plan's awaited value, or a generator's yielded value
+ * (undefined for its start suspend). The verifier admits no other cause; a frame consumer still refuses one through
+ * `refuse`, its own failure path.
+ */
+export function planSuspendOperand(
+  kind: IrAsyncPlan["kind"],
+  terminator: IrAsyncSuspendTerminator,
+  refuse: (cause: "await" | "yield" | "start") => never,
+): IrValueId | undefined {
+  if (kind === "async-function") return awaitedOperand(terminator, refuse);
+  return terminator.cause === undefined ? refuse("await") : suspendOperand(terminator);
 }
 
 export interface IrAsyncGotoTerminator {
@@ -142,11 +211,9 @@ export type IrAsyncTerminator =
   | IrAsyncRejectTerminator
   | IrAsyncCompleteTerminator;
 
-export interface IrAsyncPlan {
+interface IrAsyncPlanCommon {
   readonly schemaVersion: 1;
   readonly ownerUnitId: IrUnitId;
-  readonly kind: "async-function";
-  readonly abi: IrCanonicalPromiseAbi;
   readonly entry: IrAsyncStateId;
   readonly params: readonly IrAsyncPlanValue[];
   /** Exhaustive value/type table, including params, resumes, and body defs. */
@@ -157,7 +224,28 @@ export interface IrAsyncPlan {
   readonly runtimeIntents: readonly IrAsyncRuntimeIntent[];
 }
 
-/** Invariant codes of the plan verifier (`analysis/async-plan.ts` and the Promise ABI checks it calls). */
+export interface IrAsyncFunctionPlan extends IrAsyncPlanCommon {
+  readonly kind: "async-function";
+  readonly abi: IrCanonicalPromiseAbi;
+}
+
+/** A sync generator: `resolve` is the return completion and `reject` the throw completion. */
+export interface IrGeneratorPlan extends IrAsyncPlanCommon {
+  readonly kind: "generator";
+  readonly abi: IrGeneratorAbi;
+}
+
+export type IrAsyncPlan = IrAsyncFunctionPlan | IrGeneratorPlan;
+
+/** The `funcKind` of each plan kind's owner: the one pairing of the two. */
+export const PLAN_FUNC_KIND = { "async-function": "async", generator: "generator" } as const;
+
+/** The value type a plan completes with: the Promise fulfillment or the generator's return value. */
+export function irAsyncPlanCompletionType(plan: IrAsyncPlan): IrType | null {
+  return plan.kind === "async-function" ? plan.abi.fulfillmentType : plan.abi.returnType;
+}
+
+/** Invariant codes of the plan verifier (`analysis/async-plan.ts` and the Promise and generator ABI checks it calls). */
 export type IrAsyncPlanInvariantCode =
   | "forbidden-data"
   | "invalid-owner"
@@ -178,6 +266,7 @@ export type IrAsyncPlanInvariantCode =
   | "unknown-state"
   | "unreachable-state"
   | "invalid-resume"
+  | "invalid-suspend"
   | "unlowered-async-control"
   | "duplicate-handler"
   | "unknown-handler"

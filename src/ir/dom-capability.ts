@@ -5,7 +5,7 @@
 // and lowering must consume one node-identity plan without importing either
 // codegen or the JavaScript runtime.
 
-import { isBindingSiteName, isNonReferenceName } from "../shared/binding-writes.js";
+import { isBindingSiteName, isNonReferenceName, isTypePosition } from "../shared/binding-writes.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { buildIrUnitInventory, terminalIrUnitsForSource } from "./identity.js";
 
@@ -224,30 +224,8 @@ function isNonBindingPropertyName(identifier: ts.Identifier): boolean {
  * authority demand. Ordinary object members named `document` are not binding
  * declarations or value references, so they remain a negative control.
  */
-function isTypeOnlyDomSurfaceSyntax(node: ts.Node): boolean {
-  if (ts.isPartOfTypeNode(node)) return true;
-  let typeQueryParent = node.parent;
-  while (ts.isQualifiedName(typeQueryParent)) typeQueryParent = typeQueryParent.parent;
-  if (ts.isTypeQueryNode(typeQueryParent)) return true;
-  const parent = node.parent;
-  return (
-    (ts.isIdentifier(node) &&
-      (ts.isTypeAliasDeclaration(parent) ||
-        ts.isInterfaceDeclaration(parent) ||
-        ts.isTypeParameterDeclaration(parent)) &&
-      parent.name === node) ||
-    ((ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) &&
-      ts.isTypeOnlyImportOrExportDeclaration(parent)) ||
-    (ts.isImportClause(parent) && parent.isTypeOnly)
-  );
-}
-
 function isPossiblyDocumentValueBindingOrReference(identifier: ts.Identifier): boolean {
-  if (
-    identifier.text !== "document" ||
-    isNonBindingPropertyName(identifier) ||
-    isTypeOnlyDomSurfaceSyntax(identifier)
-  ) {
+  if (identifier.text !== "document" || isNonBindingPropertyName(identifier) || isTypePosition(identifier)) {
     return false;
   }
   // After excluding type-only and non-binding names, any remaining spelling is
@@ -314,7 +292,7 @@ export function sourceTouchesIrStandaloneDomSurface(checker: ts.TypeChecker, sou
         ts.isIdentifier(node) &&
         (reservedImportNames.has(node.text) ||
           isPossiblyDocumentValueBindingOrReference(node) ||
-          (!isTypeOnlyDomSurfaceSyntax(node) && ambientDocumentSymbol(node, checker) !== undefined) ||
+          (!isTypePosition(node) && ambientDocumentSymbol(node, checker) !== undefined) ||
           namespaceImportExportsLibraryDomSurface(node, checker))
       ) {
         touches = true;
@@ -322,7 +300,7 @@ export function sourceTouchesIrStandaloneDomSurface(checker: ts.TypeChecker, sou
       }
       if (
         (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
-        !isTypeOnlyDomSurfaceSyntax(node) &&
+        !isTypePosition(node) &&
         typeContainsLibraryDomSurface(checker.getTypeAtLocation(node))
       ) {
         touches = true;

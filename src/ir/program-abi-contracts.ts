@@ -98,7 +98,7 @@ export function prepareIrProgramAbiEntries(
         ref,
         params,
         results,
-        ...(fn.asyncPlan ? { promise: fn.asyncPlan.abi } : {}),
+        ...(fn.asyncPlan?.kind === "async-function" ? { promise: fn.asyncPlan.abi } : {}),
       },
     });
   }

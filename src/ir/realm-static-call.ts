@@ -28,6 +28,7 @@ import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../shared/contracts/date-utc.js";
+import { foldMathExtrema, mathExtremaPlan } from "../shared/contracts/math-extrema.js";
 import type { NativeObjectStatic } from "../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "./program/dynamic-object-statics.js";
 import {
@@ -257,9 +258,12 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
   if (!mathPlanIsVariadic(plan)) {
     return emit(mathParameters(plan, values.slice(0, plan.arity).map(toNumber), () => f64(NaN)));
   }
-  const args = values.map(toNumber);
-  if (args.length) return args.reduce((a, b) => emit([a, b]));
-  return f64(plan.intrinsic === "math.min" ? Infinity : -Infinity);
+  const { empty } = mathExtremaPlan(plan.intrinsic === "math.min" ? "min" : "max");
+  return foldMathExtrema(
+    values.map(toNumber),
+    (a, b) => emit([a, b]),
+    () => f64(empty),
+  );
 }
 
 /**

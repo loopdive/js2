@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import { verifyIrAsyncPlan } from "../src/ir/async-plan.js";
-import { prepareLinearSuspendingIrFunction } from "../src/ir/async-linear-prepare.js";
+import { ASYNC_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async-linear-prepare.js";
 import { createIrSourceId, createIrUnitId } from "../src/ir/identity.js";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/nodes.js";
 
@@ -102,7 +102,7 @@ function slotBackedChain(): IrFunction {
 
 describe("#3527 generic linear async preparation", () => {
   it("splits every await and carries exact values through an empty intermediate body", () => {
-    const prepared = prepareLinearSuspendingIrFunction(genericThreeState());
+    const prepared = prepareLinearSuspendingIrFunction(genericThreeState(), ASYNC_SUSPENSION);
     expect(prepared).not.toBeNull();
     const plan = prepared!.main.asyncPlan!;
     expect(verifyIrAsyncPlan(plan)).toEqual([]);
@@ -129,7 +129,7 @@ describe("#3527 generic linear async preparation", () => {
   });
 
   it("resolves mutable slot reads to the reaching version and spills that version only", () => {
-    const prepared = prepareLinearSuspendingIrFunction(slotBackedChain());
+    const prepared = prepareLinearSuspendingIrFunction(slotBackedChain(), ASYNC_SUSPENSION);
     expect(prepared).not.toBeNull();
     const plan = prepared!.main.asyncPlan!;
     expect(verifyIrAsyncPlan(plan)).toEqual([]);
@@ -150,11 +150,11 @@ describe("#3527 generic linear async preparation", () => {
       ...fn,
       blocks: [{ ...block, instrs: block.instrs.slice(1) }],
     };
-    expect(prepareLinearSuspendingIrFunction(malformed)).toBeNull();
+    expect(prepareLinearSuspendingIrFunction(malformed, ASYNC_SUSPENSION)).toBeNull();
   });
 
   it("rejects liveness, spill, state, and runtime evidence corruption", () => {
-    const plan = prepareLinearSuspendingIrFunction(genericThreeState())!.main.asyncPlan!;
+    const plan = prepareLinearSuspendingIrFunction(genericThreeState(), ASYNC_SUSPENSION)!.main.asyncPlan!;
     const first = plan.states[0]!;
     expect(first.terminator.kind).toBe("suspend");
     if (first.terminator.kind !== "suspend") return;
