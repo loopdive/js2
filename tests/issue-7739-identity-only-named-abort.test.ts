@@ -71,7 +71,7 @@ it("lists every initial string own name of RegExp.prototype, including the legac
   );
 });
 
-// Node 22 has no Temporal, so its list lacks the one ES2026 name `toTemporalInstant`.
+// (#7918) Node 22 has no Temporal, so its list lacks the one ES2026 name `toTemporalInstant`.
 it("lists every initial string own name of Date.prototype, including the Annex B names", () => {
   expect([...initialObjectStringKeys(DATE_PROTOTYPE_ID)!].sort()).toEqual(
     [...Object.getOwnPropertyNames(Date.prototype), "toTemporalInstant"].sort(),
