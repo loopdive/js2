@@ -15,6 +15,7 @@ import {
   agreesWithNode,
   freshRealmOut,
   refusal,
+  runPrepared,
   runnerOptions,
 } from "./helpers/prepared-node-agreement.js";
 
@@ -113,6 +114,10 @@ var out = String(Array.isArray(Array(1, 2)));`,
     "a shadowing parameter named Object is the user's binding",
     "var run = function (Object) { return Object.defineProperty; };\nvar out = String(run({ defineProperty: 5 }));",
   ],
+  [
+    "getOwnPropertyNames called through the value",
+    "var n = Object.getOwnPropertyNames;\nvar out = String(n({ a: 1 }).length);",
+  ],
 ];
 
 describe("#7580 — Object statics as values agree with node", () => {
@@ -133,6 +138,148 @@ assert.sameValue(typeof __getOwnPropertyNames, "function");
 var out = "ok";`;
       await agreesWithNode(`${PRELUDE}\n${body}`, true, runnerOptions(), freshRealmOut);
     },
+    SLOW,
+  );
+});
+
+describe("Prepared Object integrity", () => {
+  it(
+    "prevents new properties while retaining existing writes and inherited setters",
+    () =>
+      agrees(`var received = 0;
+var proto = {};
+Object.defineProperty(proto, "inherited", { set: function (v) { received = v; } });
+var object = Object.create(proto), array = [1];
+object.kept = 1;
+var prevent = Object.preventExtensions, same = prevent(object) === object;
+prevent(array);
+object.kept = 3;
+object.inherited = 4;
+object.extra = 5;
+array[0] = 6;
+array[1] = 7;
+array.length = 3;
+function strictWrite(v) { "use strict"; v.extra = 8; }
+var writeThrows = false, defineThrows = false;
+try { strictWrite(object); } catch (e) { writeThrows = e instanceof TypeError; }
+try { Object.defineProperty(array, "1", { value: 9 }); } catch (e) { defineThrows = e instanceof TypeError; }
+var out = String(same) + String(Object.isExtensible(object)) + String(Object.isExtensible(array))
+  + String(object.kept) + String(received) + String(object.extra) + String(array[0]) + String(array[1]) + String(array.length)
+  + String(writeThrows) + String(defineThrows);`),
+    SLOW,
+  );
+  it(
+    "freezes own data and accessors without invoking getters or changing values",
+    () =>
+      agrees(`var visits = "", object = {};
+Object.defineProperty(object, "hidden", { value: 3, writable: true, configurable: true });
+Object.defineProperty(object, "accessor", {
+  get: function () { visits += "g"; return 9; },
+  set: function (value) { visits += value; },
+  configurable: true
+});
+var freeze = Object.freeze, same = freeze(object) === object;
+var visitsAfterFreeze = visits;
+var data = Object.getOwnPropertyDescriptor(object, "hidden");
+var accessor = Object.getOwnPropertyDescriptor(object, "accessor");
+object.hidden = 4;
+object.accessor = "s";
+var out = String(same) + String(Object.isFrozen(object)) + String(data.writable) + String(data.configurable)
+  + String(data.enumerable) + String(accessor.configurable) + String(typeof accessor.get)
+  + visitsAfterFreeze + String(object.hidden) + String(object.accessor) + visits + String(delete object.hidden);`),
+    SLOW,
+  );
+  it(
+    "shares integrity behavior while preserving sealed writes, array holes and frozen length",
+    () =>
+      agrees(`var seal = Object.seal, sealed = Object.isSealed, array = [1, , 3];
+var same = seal(array) === array, initiallyFrozen = Object.isFrozen(array);
+array[0] = 2;
+array[1] = 4;
+Object.freeze(array);
+array[0] = 5;
+array.length = 1;
+function strictLength(a) { "use strict"; a.length = 0; }
+var strictThrew = false;
+try { strictLength(array); } catch (e) { strictThrew = e instanceof TypeError; }
+var length = Object.getOwnPropertyDescriptor(array, "length");
+var out = String(same) + String(sealed(array)) + String(initiallyFrozen) + String(Object.isFrozen(array))
+  + String(array[0]) + String(array[1]) + String(array[2]) + String(array.length)
+  + String(length.writable) + String(length.configurable) + String(strictThrew);`),
+    SLOW,
+  );
+  it(
+    "applies the primitive rules to direct and extracted statics",
+    () =>
+      agrees(`var freeze = Object.freeze, extensible = Object.isExtensible;
+var out = String(freeze(7)) + String(Object.seal(null)) + String(Object.preventExtensions(false))
+  + String(extensible(3)) + String(extensible()) + String(Object.isFrozen(3)) + String(Object.isSealed());`),
+    SLOW,
+  );
+  it(
+    "counts the writable length of a non-extensible empty array",
+    async () => {
+      // TestIntegrityLevel checks the length descriptor. Node 22 reports true here despite writable length.
+      const body = `var array = [];
+Object.preventExtensions(array);
+if (!Object.getOwnPropertyDescriptor(array, "length").writable || Object.isFrozen(array)) throw 1;
+Object.freeze(array);
+if (!Object.isFrozen(array)) throw 2;`;
+      expect(await runPrepared(body + CALLS, runnerOptions())).toBe("returned");
+    },
+    SLOW,
+  );
+  it(
+    "does not freeze a partially materialized realm intrinsic",
+    () => aborts('Object.freeze(Object); var out = "";'),
+    SLOW,
+  );
+  it(
+    "freezes function objects and primitive wrappers",
+    () =>
+      agrees(`function f() {}
+f.own = 1;
+var s = new String("ab"), n = new Number(2), b = new Boolean(false);
+Object.freeze(f);
+Object.freeze(s);
+Object.seal(n);
+Object.preventExtensions(b);
+f.own = 2;
+f.extra = 3;
+n.extra = 4;
+b.extra = 5;
+var out = String(Object.isFrozen(f)) + String(f.own) + String(f.extra) + String(Object.isFrozen(s))
+  + String(Object.isSealed(n)) + String(Object.isFrozen(n)) + String(n.extra) + String(Object.isExtensible(b))
+  + String(b.extra) + String(s.length);`),
+    SLOW,
+  );
+  it(
+    "prevents extensions of Object.prototype, then writes to it",
+    () =>
+      agrees(`Object.preventExtensions(Object.prototype);
+Object.prototype.added = 1;
+var o = {};
+o.own = 2;
+var out = String(Object.isExtensible(Object.prototype)) + String(o.added) + String(o.own);`),
+    SLOW,
+  );
+  it(
+    "freezes an arguments object",
+    () =>
+      agrees(`var f = function () {
+  Object.freeze(arguments);
+  arguments[0] = 9;
+  return String(arguments[0]) + String(Object.isFrozen(arguments)) + String(arguments.length);
+};
+var out = f(1, 2);`),
+    SLOW,
+  );
+  it(
+    "ends at the run-time abort for sort of a frozen array",
+    () =>
+      aborts(`var a = Object.freeze([2, 1]);
+var out = "";
+try { a.sort(); } catch (e) { out = String(e instanceof TypeError); }`),
     SLOW,
   );
 });
@@ -206,6 +353,14 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
     SLOW,
   );
 
+  it(
+    "refuses a constant Object.hasOwn key absent from a partial constructor at compile time",
+    async () => {
+      const source = 'var out = Object.hasOwn(Boolean, "foo");' + CALLS;
+      expect(await refusal(source, runnerOptions())).toContain("Boolean.foo is not reachable");
+    },
+    SLOW,
+  );
   it(
     "refuses a static the realm does not hold, read as a value",
     async () => {

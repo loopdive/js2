@@ -164,9 +164,9 @@ describe("#3526 typed IR runtime manifest foundation", () => {
       first.providers.map((provider) => [provider.feature, provider.dependencies]),
     );
     expect(dependencies["math.pow"]).toEqual([]);
-    expect(dependencies["math.acos"]).toEqual(["math.atan"]);
-    expect(dependencies["math.asin"]).toEqual(["math.atan"]);
-    expect(dependencies["math.atan2"]).toEqual(["math.atan"]);
+    expect(dependencies["math.acos"]).toEqual([]);
+    expect(dependencies["math.asin"]).toEqual([]);
+    expect(dependencies["math.atan2"]).toEqual([]);
     expect(dependencies["math.log10"]).toEqual(["math.log"]);
     expect(dependencies["math.log1p"]).toEqual(["math.log"]);
     expect(dependencies["math.cosh"]).toEqual(["math.exp"]);
@@ -264,7 +264,6 @@ describe("#3526 typed IR runtime manifest foundation", () => {
       "math.acosh",
       "math.asin",
       "math.asinh",
-      "math.atan",
       "math.atan2",
       "math.atanh",
       "math.cbrt",

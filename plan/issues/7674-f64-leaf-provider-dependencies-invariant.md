@@ -4,7 +4,7 @@ title: "Prepared IR path: planF64Leaves throws an invariant for a leaf provider 
 status: ready
 sprint: current
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-12-06
 priority: medium
 horizon: s
 feasibility: medium
@@ -13,7 +13,7 @@ task_type: bugfix
 area: ir
 goal: ir-full-coverage
 depends_on: []
-related: [7666, 7566]
+related: [7666, 7566, 7895]
 ---
 
 # #7674 — f64 leaf providers with `dependencies` hit an invariant
@@ -24,3 +24,18 @@ related: [7666, 7566]
 ## Acceptance
 - A leaf provider's dependencies are planned (the dependency becomes a leaf too) or the member is refused by name — never an invariant throw.
 - Settle this before porting the next `Math` members (`cosh`, `expm1`, `log1p`, …).
+
+## Path found by #7895 (2026-12-06)
+
+The invariant comes from `canonicalProvider` (`src/ir/program/data.ts`), which accepts no provider with
+`dependencies`. #7895 met it with `math.atan2` (dependency `math.atan`): every Prepared atan2 program threw. Those
+`dependencies` duplicate the library registry's `callees` (`src/stdlib/math/`), which both emission paths
+already follow: `f64LeafClosure` walks `withMathCallees`, and `emitInlineMathFunctions` walks `mathLibraryClosure`.
+Dropping atan2's dependency fixed it on both paths, with no other change.
+
+So the resolution is to remove the duplicate, not to plan dependencies: a `math.*` provider whose body is in the
+registry carries no `dependencies`. Each remaining row (`log10`, `log1p`, `asinh`, `acosh`, `atanh` → `math.log`;
+`cosh`, `sinh`, `tanh`, `expm1` → `math.exp`; `sin`, `cos` → `math.reduce-trig`; `tan` → `math.sin`, `math.cos`)
+is dropped in the slice that ports its member (#7896 and the later #7566 slices). Dropping them all at once is
+also possible, but it changes the manifest of unported members, so it needs its own byte A/B. The pins in
+`tests/issue-3526-ir-runtime-manifest.test.ts` move with each row.

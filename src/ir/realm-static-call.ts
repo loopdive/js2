@@ -214,14 +214,10 @@ export type RealmGlobals = Pick<FunctionObjectLoweringHost, "isPristineGlobal" |
  * How deep an argument's object literals hold descriptor fields: a descriptor (`defineProperty`'s third argument) one
  * level, a map of descriptors (`defineProperties`' and `create`'s second) two; any other argument none.
  */
-const DESCRIPTOR_DEPTH: Readonly<Record<NativeObjectStatic, readonly number[]>> = {
+const DESCRIPTOR_DEPTH: Readonly<Partial<Record<NativeObjectStatic, readonly number[]>>> = {
   defineProperty: [0, 0, 1],
   defineProperties: [0, 2],
   create: [0, 2],
-  getOwnPropertyDescriptor: [0, 0],
-  getOwnPropertyNames: [0],
-  hasOwn: [0, 0],
-  keys: [0],
 };
 
 /**
@@ -309,7 +305,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     globals.isPristineGlobal(call.expression.expression)
   )
     return true;
-  return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name][index] ?? 0);
+  return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name]?.[index] ?? 0);
 }
 
 /**
@@ -319,6 +315,12 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
 function constantOwnKeys(name: NativeObjectStatic, keys: ts.Expression): readonly string[] {
   switch (name) {
     case "create":
+    case "freeze":
+    case "isExtensible":
+    case "isFrozen":
+    case "isSealed":
+    case "preventExtensions":
+    case "seal":
       return [];
     case "defineProperties":
       return ts.isObjectLiteralExpression(keys)
