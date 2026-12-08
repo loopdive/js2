@@ -7,7 +7,13 @@
  * literals may name a group or carry the `d` flag holds no `exec` (`ProgramObjects.regexpUnbuiltMatchParts`).
  */
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
-import { counterLoopInstrs } from "./emit-idioms.js";
+import {
+  counterLoopInstrs,
+  i32Const as int,
+  localGet as get,
+  localSet as set,
+  localTee as tee,
+} from "./emit-idioms.js";
 import { createArrayDataProperty } from "./realm-array-bodies.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
 import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-test-body.js";
@@ -24,10 +30,6 @@ export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "s
   readonly indexKey: FuncHandle;
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const tee = (index: number): Instr => ({ op: "local.tee", index });
-const int = (value: number): Instr => ({ op: "i32.const", value });
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 

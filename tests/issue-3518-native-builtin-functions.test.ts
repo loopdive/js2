@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { emitBinary } from "../src/emit/binary.js";
+import type { BuiltinFunctionRuntime } from "./helpers/native-builtin-functions.js";
 import { setImmediate } from "node:timers/promises";
 import {
   builtinFunctionFixture,
@@ -15,6 +17,7 @@ import {
   requireNativeBuiltinFunctionReservations,
   requireCompletedNativeBuiltinFunctionKernel,
   nativeBuiltinFunctionSingletonBinding,
+  nativeBuiltinFunctionSingletonBindings,
   nativeBuiltinFunctionReservationInventory,
 } from "../src/backend/wasmgc/resources/native-builtin-functions.js";
 import { requireNativeBuiltinFunctionRequests } from "../src/backend/wasmgc/resources/native-builtin-function-requests.js";
@@ -86,6 +89,23 @@ describe.each([false, true])("native builtin function objects; displaced=%s", (o
     ];
     expect(values.map((value) => r.match(value))).toEqual([1, 0, 3, 2, 0]);
   });
+  it("retains a seeded singleton during reentry and propagates a failed realm on later reads", () => {
+    const { runtime: r } = builtinFunctionRuntime(offset);
+    const singleton = r.functionPrototype();
+    const length = r.key(1);
+    r.state.value = 1;
+    expect(r.functionPrototype()).toBe(singleton);
+    expect(r.match(singleton)).toBe(1);
+    expect(r.state.value).toBe(1);
+    r.state.value = -1;
+    for (const read of [
+      () => r.functionPrototype(),
+      () => r.match(singleton),
+      () => r.get(singleton, length, singleton),
+    ])
+      typeError(read, r.exception);
+    expect(r.state.value).toBe(-1);
+  });
   it("executes the real callable prototype with one authentic common root and no imports", () => {
     const { runtime: r, fixture: f, compiled, keyTexts } = builtinFunctionRuntime(offset),
       kernel = f.kernel!;
@@ -156,6 +176,12 @@ describe.each([false, true])("native builtin function objects; displaced=%s", (o
     const value = r.key(keyTexts.indexOf("value"));
     r.defineAccessor(fp, value, r.sourceValue(), r.undefinedValue(), 822);
     expect(() => r.get(fp, value, fp)).toThrow(WebAssembly.RuntimeError);
+    const binding = nativeBuiltinFunctionSingletonBindings(f.tx, kernel);
+    const physicalIndex = vi.spyOn(f.tx, "physicalIndex");
+    expect(binding("%Function.prototype%")).toBe(binding("functionPrototype"));
+    expect(() => binding("unknown")).toThrow(/unknown/);
+    expect(physicalIndex).not.toHaveBeenCalled();
+    physicalIndex.mockRestore();
     expect(nativeBuiltinFunctionSingletonBinding(f.tx, kernel, "%Function.prototype%")).toBe(
       nativeBuiltinFunctionSingletonBinding(f.tx, kernel, "functionPrototype"),
     );
@@ -281,6 +307,57 @@ describe.each([false, true])("native builtin function objects; displaced=%s", (o
     r.preventExtensions(fp);
     expect(r.setPrototypeOf(fp, null)).toBe(1);
     expect(r.setPrototypeOf(fp, op)).toBe(0);
+  });
+  it("bypasses the general lookup only on a verified warm own-data hit", () => {
+    const { fixture } = builtinFunctionRuntime(offset);
+    const lookup = fixture.kernel!.functions.lookup.object;
+    const diagnostic = {
+      ...fixture.module,
+      functions: fixture.module.functions.map((fn) =>
+        fn === lookup ? { ...fn, locals: [], body: [{ op: "unreachable" } as const] } : fn,
+      ),
+    };
+    const compiled = new WebAssembly.Module(emitBinary(diagnostic) as BufferSource);
+    const r = new WebAssembly.Instance(compiled).exports as unknown as BuiltinFunctionRuntime;
+    const base = r.createNull(),
+      key = r.hintedKey();
+    r.ordinaryDefineData(base, key, 17, 191);
+    expect(() => r.get(base, key, null)).toThrow(WebAssembly.RuntimeError);
+    r.functionPrototype();
+    expect(r.writeOwn(base, key, 33)).toBe(1);
+    expect(r.get(base, key, null)).toEqual([1, 33]);
+    expect(() => r.get(base, r.hintedKey(), null)).toThrow(WebAssembly.RuntimeError);
+    r.defineAccessor(base, key, r.throwTypeError(), r.undefinedValue(), 822);
+    expect(() => r.get(base, key, null)).toThrow(WebAssembly.RuntimeError);
+  });
+  it("revalidates a hashed own-data entry across mutation, growth and collection", () => {
+    const { runtime: r, keyTexts } = builtinFunctionRuntime(offset);
+    const key = r.hintedKey();
+    const obj = r.createNull();
+    const u = r.undefinedValue();
+    r.ordinaryDefineData(obj, key, 1, 191);
+    expect(r.state.value).toBe(0);
+    expect(r.get(obj, key, obj)).toEqual([1, 1]);
+    expect(r.state.value).toBe(2);
+    expect(r.get(obj, key, obj)).toEqual([1, 1]);
+    expect(r.writeOwn(obj, key, 2)).toBe(1);
+    for (const name of keyTexts.filter((name) => name.startsWith("added") && name !== "added5"))
+      r.ordinaryDefineData(obj, r.key(keyTexts.indexOf(name)), 3, 191);
+    expect(globalThis.gc).toBeTypeOf("function");
+    globalThis.gc?.();
+    expect(r.get(obj, key, obj)).toEqual([1, 2]);
+    expect(r.get(obj, r.hintedKey(), obj)).toEqual([1, 2]);
+    const another = r.createNull();
+    r.ordinaryDefineData(another, r.key(keyTexts.indexOf("added14")), 5, 191);
+    r.ordinaryDefineData(another, key, 4, 191);
+    expect(r.get(another, key, another)).toEqual([1, 4]);
+    expect(r.get(obj, key, obj)).toEqual([1, 2]);
+    r.defineAccessor(obj, key, r.throwTypeError(), u, 822);
+    typeError(() => r.get(obj, key, obj), r.exception);
+    expect(r.deleteOwn(obj, key)).toBe(1);
+    expect(r.get(obj, key, obj)).toEqual([0, u]);
+    r.ordinaryDefineData(obj, key, u, 191);
+    expect(r.get(obj, key, obj)).toEqual([1, u]);
   });
   it("rejects cloned and foreign singleton objects and preserves the original abrupt reference/tag", () => {
     const { runtime: r, instantiate, keyTexts } = builtinFunctionRuntime(offset),
@@ -552,6 +629,7 @@ describe("native builtin issuer authentication", () => {
     );
     expect(() => requireNativeBuiltinFunctionRequests(f.tx, { ...f.requests })).toThrow(/copied/);
     expect(() => nativeBuiltinFunctionSingletonBinding(f.tx, p, "unknown")).toThrow(/unknown/);
+    expect(() => nativeBuiltinFunctionSingletonBindings(f.tx, { ...p })).toThrow(/copied/);
     expect(() => requireNativeSourceClosureTypes(f.tx, { ...f.source.types }, f.sourceRequirements)).toThrow(/copied/);
   });
   it("refuses a late resource collision before reserving a partial kernel", () => {

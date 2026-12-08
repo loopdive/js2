@@ -33,6 +33,7 @@ import {
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildBuiltinFunctionFindOwn,
+  buildUnmodelledDispatch,
   buildBuiltinFunctionHasOwn,
   buildBuiltinFunctionDefine,
   buildBuiltinFunctionGetOwn,
@@ -79,6 +80,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
   NATIVE_ERROR_CONSTRUCTORS,
+  initialObjectStringKeys,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -104,6 +106,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly wrappers?: NativeRealmWrappers;
   readonly date?: TypeReservation;
   readonly regexp?: TypeReservation;
+  /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
+  readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
 const functionRoles = [
   "initialize",
@@ -162,6 +166,14 @@ export interface NativeBuiltinFunctionReservations {
   };
   /** (#7354 G1) The held families' ordinary objects, by catalog id. */
   readonly objects: readonly { readonly id: string; readonly global: GlobalReservation }[];
+  /**
+   * (#7739) Where the realm holds an identity-only or fixed row: the named abort of each, by catalog id, and the
+   * dispatch to them (`buildUnmodelledDispatch`).
+   */
+  readonly unmodelled?: {
+    readonly dispatch: FunctionReservation;
+    readonly rows: readonly { readonly id: string; readonly abort: FunctionReservation }[];
+  };
   readonly errorCreate?: FunctionReservation;
   readonly realmType: TypeReservation;
   readonly exception: TagReservation | TagImportReservation;
@@ -193,12 +205,15 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   if (
     required.some((key) => !Object.hasOwn(d, key)) ||
     Object.keys(d).some(
-      (key) => ![...required, "errorCreate", "accessorCalls", "wrappers", "date", "regexp"].includes(key),
+      (key) => ![...required, "errorCreate", "accessorCalls", "wrappers", "date", "regexp", "algorithms"].includes(key),
     )
   )
     fail("unexpected dependency input");
   if (d.exception.kind !== "tag" && d.exception.kind !== "tag-import") fail("exception is not a tag");
   requireNativeBuiltinFunctionRequests(tx, d.requests);
+  for (const id of Object.keys(d.algorithms ?? {}))
+    if (d.requests.requirements.intrinsics.find((row) => row.id === id)?.behavior !== "native")
+      fail("supplied algorithm without its native entry");
   const input = nativeBuiltinFunctionRequestDependencies(tx, d.requests),
     dd = d.descriptorDependencies;
   assertBuiltinFunctionDataRecord(dd);
@@ -287,6 +302,15 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   same(declaration.signature, { params: [ext, ext, ext, f64], results: [ext] }, "wrong descriptor return-target ABI");
   return inventory;
 }
+/** Named refusals for incomplete rows reached by kernel operations or a complete own-name query. */
+const unmodelledIds = ({ requirements, partialOwnNames }: NativeBuiltinFunctionRequests): string[] => [
+  ...new Set([
+    ...[...requirements.intrinsics, ...(requirements.objects ?? [])]
+      .filter((row) => row.identityOnly || row.fixed)
+      .map((row) => row.id),
+    ...partialOwnNames,
+  ]),
+];
 function resourceKeys(requests: NativeBuiltinFunctionRequests): readonly string[] {
   const key = requests.requirements.key;
   return [
@@ -297,6 +321,8 @@ function resourceKeys(requests: NativeBuiltinFunctionRequests): readonly string[
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
     ...(requests.requirements.objects ?? []).map((row) => key + ":object:" + row.id),
+    ...unmodelledIds(requests).map((id) => key + ":unmodelled:" + id),
+    ...(unmodelledIds(requests).length ? [key + ":unmodelled"] : []),
   ];
 }
 export function reserveNativeBuiltinFunctionResources(
@@ -400,12 +426,25 @@ export function reserveNativeBuiltinFunctionResources(
       Object.freeze({ id, global: tx.reserveGlobal(key + ":object:" + id, key + ":" + id, ext, true) }),
     ),
   );
+  const unmodelledRows = unmodelledIds(d.requests).map((id) =>
+    Object.freeze({
+      id,
+      abort: tx.reserveFunction(key + ":unmodelled:" + id, key + ":unmodelled:" + id, { params: [], results: [] }),
+    }),
+  );
+  const unmodelled = unmodelledRows.length
+    ? Object.freeze({
+        dispatch: tx.reserveFunction(key + ":unmodelled", key + ":unmodelled", { params: [ext], results: [] }),
+        rows: Object.freeze(unmodelledRows),
+      })
+    : undefined;
   const pack = Object.freeze({
     requests: d.requests,
     entries: Object.freeze(entries),
     functions,
     globals,
     objects,
+    ...(unmodelled ? { unmodelled } : {}),
     ...(d.errorCreate ? { errorCreate: d.errorCreate } : {}),
     realmType,
     exception: d.exception,
@@ -419,6 +458,7 @@ export function reserveNativeBuiltinFunctionResources(
     functions: Object.freeze([
       ...Object.values(functions),
       ...entries.flatMap((row) => [row.algorithm, row.lifted, row.getter]),
+      ...(unmodelled ? [unmodelled.dispatch, ...unmodelled.rows.map((row) => row.abort)] : []),
       ...(d.errorCreate ? [d.errorCreate] : []),
     ]),
     globals: Object.freeze([
@@ -506,7 +546,12 @@ function operands(
   const input = nativeBuiltinFunctionRequestDependencies(tx, pack.requests),
     dd = owner.dependencies.descriptorDependencies,
     calls = owner.dependencies.accessorCalls,
-    wrappers = owner.dependencies.wrappers;
+    wrappers = owner.dependencies.wrappers,
+    algorithms = owner.dependencies.algorithms;
+  const unmodelledAbort = (id: string) => {
+    const row = pack.unmodelled?.rows.find((candidate) => candidate.id === id);
+    return row && { unmodelledAbort: row.abort.handle };
+  };
   const lookup = dd.storageDependencies.lookupDependencies,
     values = dd.sameValueDependencies.values;
   const literal = (text: string, external = true): Instr[] => [
@@ -531,6 +576,7 @@ function operands(
     push: input.arguments.push.handle,
     createNull: dd.storage.createNull.handle,
     boxNumber: values.functions.boxNumber.handle,
+    boxFamilySymbol: lookup.symbols.functions.box.handle,
     defineDataBody: owner.descriptorInventory.functions[0]!.handle,
     defineAccessorBody: owner.descriptorInventory.functions[1]!.handle,
     defineAttributes: owner.dependencies.descriptors.defineAttributes.handle,
@@ -541,6 +587,7 @@ function operands(
     objects: (pack.requests.requirements.objects ?? []).map((row, index) => ({
       ...row,
       global: tx.physicalIndex(pack.objects[index]!.global),
+      ...unmodelledAbort(row.id),
     })),
     exceptionTag: tx.physicalIndex(pack.exception),
     lengthKey: literal("length"),
@@ -556,8 +603,19 @@ function operands(
       singleton: tx.physicalIndex(entry.singleton),
       lifted: entry.lifted.handle,
       algorithm: entry.algorithm.handle,
+      ...(algorithms?.[entry.id] && { supplied: algorithms[entry.id]!.handle }),
+      ...unmodelledAbort(entry.id),
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
+    partialObjectShapes: (pack.requests.requirements.objects ?? []).flatMap((row, index) => {
+      const initialKeys = row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
+      if (!initialKeys) return [];
+      const omitted = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
+      return [
+        { singleton: tx.physicalIndex(pack.objects[index]!.global), hiddenKeys: omitted.map((name) => literal(name)) },
+      ];
+    }),
+    propertyStringType: input.strings.layout.anyStrTypeIdx,
     provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
       const keys = pack.requests.requirements.intrinsics.filter(
@@ -575,6 +633,9 @@ function operands(
     }),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
+    hashedStringType: lookup.strings.layout.hashedStrTypeIdx,
+    stringWrapperType:
+      owner.dependencies.wrappers && tx.physicalIndex(owner.dependencies.wrappers.layouts.types.String),
     findOrdinary: dd.storageDependencies.lookup.findOwn.handle,
     findOwn: pack.functions.findOwn.handle,
     defineData: owner.dependencies.descriptors.defineData.handle,
@@ -585,6 +646,7 @@ function operands(
     lookup: pack.functions.lookup.handle,
     isExtensible: pack.functions.isExtensible.handle,
     sameValue: dd.sameValue.sameValue.handle,
+    ...(pack.unmodelled && { unmodelled: pack.unmodelled.dispatch.handle }),
     ...(wrappers && {
       wrapperAllocation: (id, primitiveData, prototype) =>
         wrapperOfConstant(
@@ -632,10 +694,12 @@ export function fillNativeBuiltinFunctionResources(
   tx.fillGlobal(pack.globals.state, [{ op: "i32.const", value: 0 }]);
   tx.fillGlobal(pack.globals.realmReady, [{ op: "i32.const", value: 0 }]);
   for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "ref.null.extern" }]);
+  for (const { abort } of pack.unmodelled?.rows ?? [])
+    tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });
   if (pack.errorCreate) tx.fillFunction(pack.errorCreate, buildErrorCreateDefinition(errorCreateOperands(d)));
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "ref.null", typeIdx: entry.type.typeIndex }]);
-    tx.fillFunction(entry.algorithm, buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!.behavior));
+    tx.fillFunction(entry.algorithm, buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!));
     tx.fillFunction(entry.lifted, buildBuiltinFunctionLiftedDefinition(d, d.entries[index]!, index));
     tx.fillFunction(entry.getter, buildBuiltinFunctionSingletonDefinition(d, d.entries[index]!));
     tx.declareFunctionReference(entry.lifted);
@@ -669,6 +733,7 @@ export function fillNativeBuiltinFunctionResources(
       { op: "extern.convert_any" },
     ],
   });
+  if (pack.unmodelled) tx.fillFunction(pack.unmodelled.dispatch, buildUnmodelledDispatch(d));
   fill("findOwn", buildBuiltinFunctionFindOwn(d));
   fill("hasOwn", buildBuiltinFunctionHasOwn(d));
   fill("getOwn", buildBuiltinFunctionGetOwn(d));
@@ -739,13 +804,22 @@ export function nativeBuiltinFunctionReservationInventory(
     ] as const),
   });
 }
+/** Resolve aliases from the same authenticated reservation pack while building a physical body. */
+export function nativeBuiltinFunctionSingletonBindings(
+  tx: PhysicalModuleReservations,
+  pack: NativeBuiltinFunctionReservations,
+): (alias: string) => Entry {
+  current(tx, pack);
+  const bindings = new Map<string, Entry>();
+  for (const [index, row] of pack.requests.requirements.intrinsics.entries())
+    for (const alias of row.aliases) bindings.set(alias, pack.entries[index]!);
+  return (alias) => bindings.get(alias) ?? fail("unknown intrinsic alias");
+}
+
 export function nativeBuiltinFunctionSingletonBinding(
   tx: PhysicalModuleReservations,
   pack: NativeBuiltinFunctionReservations,
   alias: string,
 ): Entry {
-  current(tx, pack);
-  const index = pack.requests.requirements.intrinsics.findIndex((row) => row.aliases.includes(alias));
-  if (index < 0) fail("unknown intrinsic alias");
-  return pack.entries[index]!;
+  return nativeBuiltinFunctionSingletonBindings(tx, pack)(alias);
 }

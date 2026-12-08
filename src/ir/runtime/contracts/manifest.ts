@@ -44,6 +44,8 @@ export type RuntimeFeature =
   | "js.closure.publish-extras"
   | "js.closure.argument-extra"
   | "js.closure.extras-vector"
+  | "js.closure.publish-construct"
+  | "js.closure.take-new-target"
   | "js.closure.install-builtin-caller"
   | "js.closure.argument"
   | "js.closure.argument-count"
@@ -404,13 +406,15 @@ export const REFERENCE_ERROR_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type ReferenceErrorRuntimeProviderId = (typeof REFERENCE_ERROR_RUNTIME_PROVIDER_IDS)[number];
 
+/** The stdout sink's feature: a `console.log` line (#7709: the Prepared console's methods too). */
+export const NATIVE_STDOUT_APPEND_FEATURE = "async.native.console-append";
 /** Whole-program builtin demands; deliberately not async frame runtime intents. */
 export const NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES = Object.freeze([
   "async.native.delay",
   "async.native.all",
   "async.native.clock-zero",
   "async.native.number-to-string",
-  "async.native.console-append",
+  NATIVE_STDOUT_APPEND_FEATURE,
 ] as const);
 
 export type NativeAsyncCallableRuntimeFeature = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES)[number];
@@ -434,17 +438,23 @@ export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PR
 /** Semantic declarations only; no physical provider is granted by this catalogue. */
 export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-default",
+  "js.object.create-arguments",
   "js.object.create-null",
   "js.object.create-with-prototype",
   "js.object.define-data",
   "js.object.define-accessor",
   "js.object.define-attributes",
+  "js.object.symbol-iterator",
   "js.object.get",
+  "js.object.key-path-unresolved",
   "js.object.has",
   "js.object.computed-known",
   "js.object.create-type-error",
   "js.object.set",
+  "js.object.try-initialize-fresh",
+  "js.object.try-initialize-fresh-three",
   "js.object.has-brand",
+  "js.object.is-ordinary-carrier",
   "js.object.create-date",
   "js.object.date-time",
   "js.object.set-date-time",
@@ -462,12 +472,18 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.has-own",
   "js.object.create-wrapper",
   "js.object.wrapper-data",
+  "js.object.number-format-exact",
+  "js.object.has-source-closure-layout",
   "js.object.is-constructor",
   "js.object.string-index-of",
   "js.object.advance-ascii-prefix",
   "js.object.ascii-switch-exit",
   "js.object.init-ascii-method",
+  "js.object.string-split",
+  "js.object.regexp-split",
   "js.object.string-char-code-at",
+  "js.object.string-last-index-of",
+  "js.object.string-substring",
   "js.object.string-trim",
   "js.object.delete",
   "js.object.string-buffer",
@@ -478,11 +494,20 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-array",
   "js.object.create-range-error",
   "js.object.create-regexp",
+  "js.object.construct-regexp",
   "js.object.is-regexp",
+  "js.object.regexp-global",
   "js.object.regexp-match",
   "js.object.regexp-exec",
+  "js.object.regexp-replace",
   "js.object.parse-int",
+  "js.object.json-parse",
   "js.object.parse-float",
+  "js.object.bigint-from-string",
+  "js.object.bigint-from-number",
+  "js.object.bigint-to-string",
+  "js.object.is-bigint",
+  "js.object.has-resolved",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -502,17 +527,23 @@ export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OrdinaryObjectRuntimeFeature> =
 );
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
+  "native.js.object.create-arguments",
   "native.js.object.create-null",
   "native.js.object.create-with-prototype",
   "native.js.object.define-data",
   "native.js.object.define-accessor",
   "native.js.object.define-attributes",
+  "native.js.object.symbol-iterator",
   "native.js.object.get",
+  "native.js.object.key-path-unresolved",
   "native.js.object.has",
   "native.js.object.computed-known",
   "native.js.object.create-type-error",
   "native.js.object.set",
+  "native.js.object.try-initialize-fresh",
+  "native.js.object.try-initialize-fresh-three",
   "native.js.object.has-brand",
+  "native.js.object.is-ordinary-carrier",
   "native.js.object.create-date",
   "native.js.object.date-time",
   "native.js.object.set-date-time",
@@ -530,12 +561,18 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.has-own",
   "native.js.object.create-wrapper",
   "native.js.object.wrapper-data",
+  "native.js.object.number-format-exact",
+  "native.js.object.has-source-closure-layout",
   "native.js.object.is-constructor",
   "native.js.object.string-index-of",
   "native.js.object.advance-ascii-prefix",
   "native.js.object.ascii-switch-exit",
   "native.js.object.init-ascii-method",
+  "native.js.object.string-split",
+  "native.js.object.regexp-split",
   "native.js.object.string-char-code-at",
+  "native.js.object.string-last-index-of",
+  "native.js.object.string-substring",
   "native.js.object.string-trim",
   "native.js.object.delete",
   "native.js.object.string-buffer",
@@ -546,11 +583,20 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-array",
   "native.js.object.create-range-error",
   "native.js.object.create-regexp",
+  "native.js.object.construct-regexp",
   "native.js.object.is-regexp",
+  "native.js.object.regexp-global",
   "native.js.object.regexp-match",
   "native.js.object.regexp-exec",
+  "native.js.object.regexp-replace",
   "native.js.object.parse-int",
+  "native.js.object.json-parse",
   "native.js.object.parse-float",
+  "native.js.object.bigint-from-string",
+  "native.js.object.bigint-from-number",
+  "native.js.object.bigint-to-string",
+  "native.js.object.is-bigint",
+  "native.js.object.has-resolved",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

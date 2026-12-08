@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#7697) The Prepared path's direct `parseInt` / `parseFloat` calls, served by the realm, and its BigInt guard. The
-// operands are function parameters, so nothing folds at compile time.
+// (#7697) The Prepared path's direct `parseInt` / `parseFloat` calls, served by the realm, and its BigInt guard ((#7732)
+// now with the realm's `BigInt`). The operands are function parameters, so nothing folds at compile time.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortBodies, agreesWithNode, refusal, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -79,41 +79,27 @@ var out = readInt("17") + ":" + readRadixNumber("1f", 16) + ":" + readNumber("1.
   }, 120_000);
 });
 
-describe("#7697 BigInt is absent on the Prepared path", () => {
-  // A deliberate divergence from node (which has BigInt): the IR has no BigInt value, so this path's realm has no
-  // `BigInt` global, as a pre-ES2020 engine. `typeof BigInt` is "undefined", acorn's guard takes its null arm, and
-  // any other read or call throws `ReferenceError: BigInt is not defined`.
-  it('answers typeof BigInt with "undefined" and folds the guard to null', async () => {
-    const source = `function g(str) { return typeof BigInt !== "undefined" ? BigInt(str) : null; }
-var out = typeof BigInt + ":" + g("12");
-if (out !== "undefined:null") throw 1;`;
-    expect(await runPrepared(source)).toBe("returned");
-    expect(await runPrepared(source.replace('"undefined:null"', '"function:12"'))).toBe("threw");
-  }, 120_000);
-
-  it("throws a ReferenceError for a call or read of BigInt, and serves the if / && guards", async () => {
-    const source = `function h(s) { return BigInt(s); }
+describe("#7697 the BigInt guard, with the realm's BigInt (#7732)", () => {
+  // (#7732) The realm provides `BigInt`: `typeof BigInt` is "function", acorn's guard takes its BigInt arm, and a read
+  // or call of `BigInt` is the realm's function. Before #7732 this path had no BigInt (`typeof` "undefined").
+  it('answers typeof BigInt with "function" and serves the guards', async () => {
+    await agreesWithNode(`function g(str) { return typeof BigInt !== "undefined" ? BigInt(str) : null; }
+function h(s) { return BigInt(s); }
 function r() { var b = BigInt; return typeof b; }
-function g(s) { if (typeof BigInt !== "undefined") return BigInt(s); return null; }
+function i(s) { if (typeof BigInt !== "undefined") return BigInt(s); return null; }
 function k(s) { return typeof BigInt === "function" && BigInt(s); }
-function caught(f) { try { f("1"); return "none"; } catch (e) { return (e instanceof ReferenceError) + ":" + e.message; } }
-var out = caught(h) + "," + caught(r) + "," + g("1") + "," + k("1");
-if (out !== "true:BigInt is not defined,true:BigInt is not defined,null,false") throw 1;`;
-    expect(await abortBodies(source)).toEqual([]);
-    expect(await runPrepared(source)).toBe("returned");
-    expect(await runPrepared(source.replace("null,false", "1,1"))).toBe("threw");
+var out = typeof BigInt + ":" + String(g("12")) + "," + String(h("1")) + "," + r() + "," + String(i("1")) + "," + String(k("1"));`);
   }, 120_000);
 
-  // The global object inherits Object.prototype, so a program that may install the key there keeps main's refusal:
-  // "undefined" would be wrong on any engine.
+  // The global object's own `BigInt` shadows a key a program writes on Object.prototype.
   it.each([
     ["a store on Object.prototype", `Object.prototype.BigInt = 5;`],
     ["a store through an alias", `var o = Object.prototype; o.BigInt = 1;`],
     ["defineProperty", `Object.defineProperty(Object.prototype, "BigInt", { value: 1 });`],
   ])(
-    "keeps the refusal after %s",
+    "answers typeof BigInt after %s",
     async (_label, write) => {
-      expect(await refusal(`${write}\nvar out = typeof BigInt;`)).toContain('identifier "BigInt" is not in scope');
+      await agreesWithNode(`${write}\nvar out = typeof BigInt;`, true, undefined, freshRealmOut);
     },
     120_000,
   );

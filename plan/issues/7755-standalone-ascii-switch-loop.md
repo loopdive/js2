@@ -1,9 +1,10 @@
 ---
 id: 7755
 title: "Prove ASCII switch-loop advances and exits in Prepared standalone"
-status: in-review
+status: done
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-08
+completed: 2026-12-08
 priority: high
 horizon: s
 feasibility: medium
