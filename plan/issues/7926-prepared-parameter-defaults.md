@@ -91,6 +91,10 @@ No miscompile found; probes agree with Node (shadowing `var` in the body, unmapp
 6. `ArgumentsFrame.indexed.strict` meant "unmapped". Renamed to `unmapped`.
 7. Plan text named the old function and "at select". Corrected.
 
+Note: `tests/issue-7363-prepared-eval-refusal.test.ts` row "a default-valued parameter" expects the old refusal; with
+this change `function f(eval = 1) { eval("1"); }` compiles and agrees with Node (a TypeError). On main 743f0d270
+seven other rows of that file already fail the same way (the case compiles now); the file is left to its lane.
+
 ## Result
 
 Local IR standalone runs, base main 5f97e0aa vs branch:

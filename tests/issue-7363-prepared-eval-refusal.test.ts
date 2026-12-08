@@ -101,6 +101,11 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
       'function f({ eval }) { eval("1"); }\nf({ eval: 1 });',
       "ir/from-ast: object destructuring source must be IrType.object or IrType.class (got dynamic) in f",
     ],
+    [
+      "a default-valued parameter",
+      'function f(eval = 1) { eval("1"); }\nf();',
+      "ir/from-ast: rest/default/optional param not in Phase 1 IR scope (f)",
+    ],
     ["a catch binding", 'try { throw 1; } catch (eval) { eval("1"); }', DYNAMIC_CALL],
     [
       "a destructured catch binding",
@@ -113,13 +118,6 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a switch let", 'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }', ordinaryCall("f")],
   ])("does not take %s for the global eval", async (_label, source, gap) => {
     expect(await gaps(source)).toEqual([gap]);
-  });
-
-  // (#7926) A default-valued parameter is lowered now: the call goes through the number it holds, a TypeError.
-  it("does not take a default-valued parameter for the global eval", async () => {
-    await agreesWithNode(
-      'var out = "x";\nfunction f(eval = 1) { try { eval("1"); } catch (e) { out = e.constructor.name; } }\nf();',
-    );
   });
 
   // (#7354 T) The IIFE used to refuse as a call through a value; now it runs, and `eval` is the expression itself.
