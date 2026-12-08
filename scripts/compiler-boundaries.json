@@ -150,7 +150,9 @@
         "src/ir/analysis/alloc-verification.ts",
         "src/ir/analysis/nested-stackification.ts",
         "src/ir/analysis/backend-legality.ts",
-        "src/ir/analysis/value-types.ts"
+        "src/ir/analysis/value-types.ts",
+        "src/ir/analysis/slot-ssa.ts",
+        "src/ir/analysis/induction.ts"
       ],
       "required": true,
       "entries": [
@@ -13980,6 +13982,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/passes/narrow-counters.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Counter narrowing still rewrites the mixed src/ir/nodes.ts aliases; move it to ir-passes once it reads only src/ir/core/nodes.ts."
+    },
+    {
       "path": "src/ir/passes/gvn-core.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18463,6 +18473,16 @@
       "path": "src/ir/program/typeof-comparisons.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/analysis/slot-ssa.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/induction.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
     },
     {
       "path": "src/ir/analysis/value-types.ts",
