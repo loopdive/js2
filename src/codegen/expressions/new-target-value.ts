@@ -15,7 +15,7 @@
 //     body of the same function never sets it, so it answers `undefined`;
 //   * an arrow has no own `new.target`: its creator snapshots the value into
 //     `NEW_TARGET_LEXICAL_LOCAL`, which the closure captures like any binding.
-import { ts, forEachChild } from "../../ts-api.js";
+import { ts } from "../../ts-api.js";
 import type { ValType, Instr } from "../../ir/types.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { allocLocal, allocTempLocal, releaseTempLocal } from "../context/locals.js";
@@ -23,29 +23,10 @@ import { coerceType, compileExpression, resolveEnclosingClassName } from "../sha
 // Late-bound: a direct import of late-imports.ts would close an import cycle (#6797).
 import { emitUndefined } from "../registry/expression-helper-delegates.js";
 import { emitNewTargetClassId, getOrAssignClassNewTargetId } from "../new-target.js";
+import { referencesOwnNewTarget } from "../../shared/new-target-reads.js";
 
 /** Closure-captured local holding an arrow's lexical `new.target`. */
 export const NEW_TARGET_LEXICAL_LOCAL = "__new_target_lex";
-
-function isNewTargetMeta(node: ts.Node): boolean {
-  return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.NewKeyword && node.name.text === "target";
-}
-
-/** Does `node` read `new.target` in ITS OWN activation (arrows included, other functions/classes not)? */
-export function referencesOwnNewTarget(node: ts.Node): boolean {
-  let found = false;
-  const visit = (n: ts.Node): void => {
-    if (found) return;
-    if (isNewTargetMeta(n)) {
-      found = true;
-      return;
-    }
-    if ((ts.isFunctionLike(n) && !ts.isArrowFunction(n)) || ts.isClassLike(n)) return;
-    forEachChild(n, visit);
-  };
-  forEachChild(node, visit);
-  return found;
-}
 
 /** Emits `new.target` as an externref value. Only called on the standalone target. */
 export function compileNewTargetValue(ctx: CodegenContext, fctx: FunctionContext): ValType {

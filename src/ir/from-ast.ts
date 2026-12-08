@@ -515,7 +515,8 @@ import {
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
-import { bindEntryThis, lowerThis, type TopLevelThisPlan } from "./this-binding.js";
+import { bindEntryThis, callArgs, enterClosure, environmentRead, leadingNewTarget } from "./this-binding.js";
+import type { TopLevelThisPlan } from "./this-binding.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./class-values.js";
 import type { IrGeneratorLoweringOptions } from "./generator-selection.js";
 
@@ -1983,11 +1984,10 @@ export function lowerFunctionAstToIr(
     new Set(params.filter((param) => param.type.kind === "dynamic").map((param) => param.name)),
   );
 
-  // Single scope map for both params and let/const locals. Phase 1 forbids
-  // shadowing (enforced by the selector) so there is no nesting to track.
-  const scope = new Map<string, ScopeBinding>();
-  // #1370 Phase B: synthetic `__self` for instance methods. Must be added
-  // FIRST so its SSA index matches the legacy `local 0` slot the
+  // One scope map for params and let/const locals (the selector forbids shadowing), led by (#7844) `new.target`'s.
+  const scope = new Map<string, ScopeBinding>(leadingNewTarget(fn, options.resolver, builder));
+  // #1370 Phase B: synthetic `__self` for instance methods. Must be the
+  // first parameter so its SSA index matches the legacy `local 0` slot the
   // pre-allocated typeIdx expects (see `class-bodies.ts:301`). `this` is
   // bound in scope to this SSA value; subsequent `this.field` /
   // `this.method()` accesses route through the existing class.get /
@@ -5133,7 +5133,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     return lowerElementAccess(expr, cx, hint);
   }
   if (ts.isArrayLiteralExpression(expr)) return lowerArrayLiteral(expr, cx, hint);
-  if (expr.kind === ts.SyntaxKind.ThisKeyword) return lowerThis(expr, cx);
+  const environment = environmentRead(expr, cx);
+  if (environment !== undefined) return environment;
   if (ts.isIdentifier(expr)) {
     const read = classifyIdentifierRead(expr, cx);
     switch (read.kind) {
@@ -7826,7 +7827,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     (extra) => lowerCarrierOperand(extra, calleeName, cx),
     (extra) => lowerDiscardedExpression(extra, cx),
   );
-  const result = cx.builder.emitCall(direct.target, args, calleeSig.returnType);
+  const result = cx.builder.emitCall(direct.target, callArgs(calleeSig, args, cx.builder), calleeSig.returnType);
   if (result === null) {
     if (statementPosition) return null;
     if (calleeSig.returnsImplicitUndefined) return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
@@ -16462,8 +16463,7 @@ function liftClosureBody(
       scaffold(parameter, bindParameter);
     }
   }
-  // (#7106 Stage 4, #7354 C2) A lifted closure that reads its own `this` binds it at entry too.
-  if (thisStrict !== undefined) scaffold(expr, () => bindEntryThis(scope, builder, thisStrict));
+  enterClosure(expr, selfV, thisStrict, cx.resolver, scope, builder, (emit) => scaffold(expr, emit));
   // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '` in assert.js's `sameValue`,
   // `if (a === undefined) a = 3` in a function value) reads through mutable storage, seeded from its entry value:
   // the slot a top-level function's reassigned parameter gets. Any other closure keeps its parameters immutable.

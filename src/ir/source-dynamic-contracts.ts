@@ -48,6 +48,7 @@ import { legalizeDynamicAllocations } from "./program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
+import { isNewTargetObserver } from "../shared/new-target-reads.js";
 import { realmObjectOf } from "./program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
 import {
@@ -765,8 +766,8 @@ function programIsolatesSymbol(
  * (`ambientThisStrict`, defined only where functions are values). (#7363 A4) `ambientThisMayBeGlobal`: some
  * function that is not known strict reads its ambient `this` and lets it escape. That one is judged from the code's
  * own strictness, whether or not functions are values: a sloppy plain call gives the global object too (#7737).
- * (#7844) `observesNewTarget`: some callable takes
- * [[Construct]]'s record as its new.target: a class, whose [[Call]] throws without it (`dynamicConstruct`).
+ * (#7844) `observesNewTarget`: some callable takes [[Construct]]'s record as its new.target: a class, whose [[Call]]
+ * throws without it, or a function that reads it (`isNewTargetObserver`).
  * (#7737) `coercesReceiver`: some sloppy function binds its receiver, so `dyn.current_this` can produce the global
  * object or a primitive wrapper.
  */
@@ -791,7 +792,7 @@ function receiverBindings(
   let ambientThisMayBeGlobal = false;
   let coercesReceiver = false;
   const visit = (node: ts.Node): void => {
-    observesNewTarget ||= isClassDefinition(node);
+    observesNewTarget ||= isClassDefinition(node) || isNewTargetObserver(node);
     if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {

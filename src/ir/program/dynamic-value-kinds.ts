@@ -290,7 +290,8 @@ export interface LegalizationProgram {
   readonly sharedToPrimitive?: boolean;
   /**
    * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
-   * whose [[Call]] throws without the record (`source-dynamic-contracts.ts`, `receiverBindings`).
+   * whose [[Call]] throws without the record, or a function that reads it (`source-dynamic-contracts.ts`,
+   * `receiverBindings`).
    */
   readonly observesNewTarget?: boolean;
 }

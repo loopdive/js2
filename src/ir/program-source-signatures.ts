@@ -20,6 +20,7 @@ import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./pla
 import { preparedIrDataMismatch } from "./program/data.js";
 import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
 import { sourceCallSignature } from "./program-source-direct-calls.js";
+import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import { buildIrUnitTypeMap, lowerTypeToIrType } from "./propagate.js";
 import { checkerScalar, type ProgramDynamicContracts } from "./source-dynamic-contracts.js";
 
@@ -143,7 +144,7 @@ export function prepareSourceFunctionSignatures(
     const declaration = identity.declarationByUnitId.get(unit.id);
     const contract =
       declaration && isClassMemberDeclaration(declaration)
-        ? classMemberUnitContract(declaration)
+        ? classMemberUnitContract(declaration, inputs)
         : declaration && ts.isFunctionDeclaration(declaration) && declaration.body
           ? functionDeclarationContract(inputs, unit, declaration)
           : unsupported(`whole-program source producer has no body producer for ${unit.kind}`);
@@ -153,8 +154,11 @@ export function prepareSourceFunctionSignatures(
 }
 
 /** (#7840) A class member's: the all-dynamic contract, which only its trampoline calls with. */
-function classMemberUnitContract(declaration: ClassMemberDeclaration): UnitContract {
-  const signature = classMemberContract(declaration);
+function classMemberUnitContract(
+  declaration: ClassMemberDeclaration,
+  { dynamic }: FunctionContractInputs,
+): UnitContract {
+  const signature = classMemberContract(declaration, onPreparedDynamicLane(dynamic.resolver));
   return { signature, bodyResult: signature.returnType };
 }
 

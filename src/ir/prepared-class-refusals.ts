@@ -11,16 +11,17 @@
  *   static member (#7841), a computed key (#7842), a field, a static block, a private name, or a generator or async
  *   method. A read of its binding must follow the class statement (its TDZ, #7842), and nothing may write it.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
- *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted. A member that reads
- *   `new.target` is refused by name until #7844 step B, and so is a member whose body lowering cannot take it: one that
- *   uses `super` (the home object, with the extends work), has a parameter list that is not simple (§15.1.3), reads
- *   `arguments` beyond `arguments.length`, or calls `eval` directly.
+ *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
+ *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
+ *   home object, with the extends work), has a parameter list that is not simple (§15.1.3), reads `arguments` beyond
+ *   `arguments.length`, or calls `eval` directly.
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../shared/binding-writes.js";
 import { ownArgumentsObjectUse } from "./analysis/ast-scope.js";
 import { isSimpleParameterList } from "../shared/is-strict-function.js";
 import { isDirectEvalCall } from "../shared/body-references-own-this.js";
+import { isMetaPropertyName } from "../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
@@ -154,9 +155,6 @@ function classRefusal(
   const early = ts.isClassDeclaration(node) ? reads.reads.find((read) => !readsAfterDefinition(read, node)) : undefined;
   if (early)
     return unsupported(`is read before its definition may have run (\`${early.parent.getText()}\`, its TDZ: #7842)`);
-  const target = newTargetRead(node);
-  if (target)
-    return unsupported(`reads \`${target.getText()}\` in a member, which needs the new.target protocol (#7844)`);
   const inner =
     node.name && ts.isClassExpression(node)
       ? symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name)[0]
@@ -266,8 +264,8 @@ function readsAfterDefinition(read: ts.Node, declaration: ts.ClassDeclaration): 
 }
 
 /**
- * The reads of `symbol` under `root` but `exclude` (its declaring name). The `target` of a `new.target` is no read: the
- * checker resolves it to the enclosing class ({@link newTargetRead} refuses it by name).
+ * The reads of `symbol` under `root` but `exclude` (its declaring name). The `target` of a `new.target` is no read of the
+ * class, though the checker resolves it to the enclosing one.
  */
 function symbolReads(
   checker: ts.TypeChecker,
@@ -282,7 +280,7 @@ function symbolReads(
       child !== exclude &&
       !isTypePosition(child) &&
       !isNonReferenceName(child) &&
-      !ts.isMetaProperty(child.parent) &&
+      !isMetaPropertyName(child) &&
       checker.getSymbolAtLocation(child) === symbol
     )
       reads.push(child);
@@ -290,16 +288,4 @@ function symbolReads(
   };
   visit(root);
   return reads;
-}
-
-/** A `new.target` of a member of `node` (also inside an arrow, whose `new.target` is its member's). */
-function newTargetRead(node: ts.ClassLikeDeclaration): ts.MetaProperty | undefined {
-  let found: ts.MetaProperty | undefined;
-  const visit = (child: ts.Node): void => {
-    if (found || (ts.isFunctionLike(child) && !ts.isArrowFunction(child)) || ts.isClassLike(child)) return;
-    if (ts.isMetaProperty(child) && child.keywordToken === ts.SyntaxKind.NewKeyword) found = child;
-    else ts.forEachChild(child, visit);
-  };
-  for (const member of node.members) if (isClassMemberDeclaration(member)) ts.forEachChild(member, visit);
-  return found;
 }
