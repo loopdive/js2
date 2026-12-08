@@ -554,6 +554,14 @@ function operands(
   };
   const lookup = dd.storageDependencies.lookupDependencies,
     values = dd.sameValueDependencies.values;
+  // Builtins declare their metadata types separately, but most are one type at run time: name each by the first
+  // entry's metadata type it equals, so `match` tests each run-time type once.
+  const metadataTypes = new Map<string, number>();
+  const metadataTypeOf = ({ metadata: { type } }: (typeof pack.entries)[number]): number => {
+    const key = tx.runtimeTypeKey(type);
+    if (!metadataTypes.has(key)) metadataTypes.set(key, type.typeIndex);
+    return metadataTypes.get(key)!;
+  };
   const literal = (text: string, external = true): Instr[] => [
     ...nativeStringLiteralInstrs(tx, input.strings, text),
     ...(external ? [{ op: "extern.convert_any" } as Instr] : []),
@@ -597,7 +605,7 @@ function operands(
       ...pack.requests.requirements.intrinsics[index]!,
       properties: pack.requests.requirements.intrinsics[index]!.properties ?? [],
       typeIdx: entry.type.typeIndex,
-      metadataTypeIdx: entry.metadata.type.typeIndex,
+      metadataTypeIdx: metadataTypeOf(entry),
       metadataId: entry.metadata.metadata.id,
       liftedTypeIdx: entry.metadata.signature.liftedFuncTypeIndex,
       singleton: tx.physicalIndex(entry.singleton),
