@@ -17721,6 +17721,11 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/switch-table.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/runtime/js-tag-domain.ts",
       "state": "clean",
       "layer": "ir-runtime"
