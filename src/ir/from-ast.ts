@@ -1744,52 +1744,45 @@ function refuseIrGenerator(name: string): never {
   );
 }
 
-function lowerParameterDefault(
-  pending: PendingParameterDefault,
-  builder: IrFunctionBuilder,
-  innerCx: LowerCtx,
-  scope: Map<string, ScopeBinding>,
-  liftedName: string,
-): IrValueId {
+function lowerParameterDefault(pending: PendingParameterDefault, cx: LowerCtx): IrValueId {
+  const { builder } = cx;
   if (pending.type.kind === "dynamic") {
-    const resolved = lowerDynamicParameterDefault(pending, builder, (e) => lowerDynamicStoreOperand(e, innerCx));
-    scope.set(pending.name, { kind: "local", value: resolved, type: pending.type });
+    const resolved = lowerDynamicParameterDefault(pending, builder, (e) => lowerDynamicStoreOperand(e, cx));
+    cx.scope.set(pending.name, { kind: "local", value: resolved, type: pending.type });
     return resolved;
   }
   if (asVal(pending.type)?.kind !== "f64") {
     demoteToLegacy(
       "body-shape-rejected",
-      `ir/from-ast: closure default parameter must use the f64 carrier (${liftedName})`,
+      `ir/from-ast: closure default parameter must use the f64 carrier (${cx.funcName})`,
     );
   }
   const rawBits = builder.emitUnary("i64.reinterpret_f64", pending.rawValue, IR_I64);
   const sentinelBits = builder.emitConst({ kind: "i64", value: F64_UNDEFINED_BITS }, IR_I64);
   const missing = builder.emitBinary("i64.eq", rawBits, sentinelBits, IR_I32);
-  const fallback = lowerExpr(pending.initializer, innerCx, pending.type);
+  const fallback = lowerExpr(pending.initializer, cx, pending.type);
   if (!irTypeAssignable(builder.typeOf(fallback), pending.type)) {
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: closure default initializer type mismatch (${liftedName})`);
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: closure default initializer type mismatch (${cx.funcName})`);
   }
   const resolved = builder.emitSelect(missing, fallback, pending.rawValue, pending.type);
-  scope.set(pending.name, { kind: "local", value: resolved, type: pending.type });
+  cx.scope.set(pending.name, { kind: "local", value: resolved, type: pending.type });
   return resolved;
 }
 
-/** (#7926) A declaration's dynamic defaults, in order, each seeding its parameter's slot when the body reassigns it. */
+/**
+ * (#7926) A function's defaults, in order, in its entry; `storeMutable` then seeds a reassigned parameter's slot from
+ * the value taken. Shared by declarations and closures.
+ */
 function lowerEntryParameterDefaults(
   pendingDefaults: readonly PendingParameterDefault[],
   cx: LowerCtx,
-  options: AstToIrOptions,
   sourceScope: FrontendSourceScope | undefined,
-  mutableParameter: (parameter: ts.ParameterDeclaration, name: string) => boolean,
+  storeMutable: (pending: PendingParameterDefault, value: IrValueId) => void,
 ): void {
   for (const pending of pendingDefaults) {
-    const lower = () => {
-      const value = lowerParameterDefault(pending, cx.builder, cx, cx.scope, cx.funcName);
-      if (mutableParameter(pending.parameter, pending.name))
-        lowerMutableParameterStorage({ ...pending, value }, options, cx.funcName, cx.scope, cx.builder);
-    };
-    if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", pending.parameter, lower);
-    else lower();
+    const emit = () => storeMutable(pending, lowerParameterDefault(pending, cx));
+    if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", pending.initializer, emit);
+    else emit();
   }
 }
 
@@ -2213,7 +2206,10 @@ export function lowerFunctionAstToIr(
   if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   if (options.ambientThisStrict !== undefined) bindEntryThis(scope, builder, options.ambientThisStrict);
-  lowerEntryParameterDefaults(pendingDefaults, cx, options, sourceScope, mutableParameter);
+  lowerEntryParameterDefaults(pendingDefaults, cx, sourceScope, (pending, value) => {
+    if (mutableParameter(pending.parameter, pending.name))
+      lowerMutableParameterStorage({ ...pending, value }, options, name, scope, builder);
+  });
   if (isGenerator) builder.emitGenStart(); // (#7850) GeneratorStart: the body runs on the first `next`
   if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
@@ -7946,7 +7942,10 @@ function lowerClosureCall(
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
   }
   const expandedArgExprs = expandStaticSpreadArgs(argExprs, cx.funcName);
-  const defaultParamStart = signature.defaultParamStart ?? signature.params.length;
+  // (#7926) The all-dynamic contract pads a missing argument with `undefined`, from which the callee's entry takes
+  // its default; only a typed signature's f64 default suffix bounds the count from below.
+  const dynamicContract = isDynamicClosureSignature(signature);
+  const defaultParamStart = dynamicContract ? 0 : (signature.defaultParamStart ?? signature.params.length);
   if (expandedArgExprs.length < defaultParamStart || expandedArgExprs.length > signature.params.length) {
     demoteToLegacy("call-arity-unsupported", `ir/from-ast: closure call arity mismatch in ${cx.funcName}`);
   }
@@ -7954,8 +7953,14 @@ function lowerClosureCall(
   for (let i = 0; i < signature.params.length; i++) {
     const expected = signature.params[i]!;
     const argument = expandedArgExprs[i];
+    if (dynamicContract && argument === undefined) {
+      args.push(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined));
+      continue;
+    }
     let argVal =
-      i >= defaultParamStart && (argument === undefined || isUnshadowedGlobalExpression(argument, "undefined", cx))
+      !dynamicContract &&
+      i >= defaultParamStart &&
+      (argument === undefined || isUnshadowedGlobalExpression(argument, "undefined", cx))
         ? emitExpressionDefaultMissingF64(expected, cx)
         : lowerExpr(argument!, cx, expected);
     // (#7354 Fa) A parameter of a function value's all-dynamic signature boxes its argument as a direct call's does.
@@ -16542,10 +16547,9 @@ function liftClosureBody(
     allocRegistry: cx.allocRegistry,
   };
 
-  for (const pending of pendingDefaults) {
-    scaffold(pending.initializer, () => lowerParameterDefault(pending, builder, innerCx, scope, liftedName));
-    storeMutableParameter(pending.parameter);
-  }
+  lowerEntryParameterDefaults(pendingDefaults, innerCx, sourceScope, (pending) =>
+    storeMutableParameter(pending.parameter),
+  );
 
   for (const pending of pendingDestructures) {
     lowerBindingPattern(pending.pattern, pending.value, false, innerCx);

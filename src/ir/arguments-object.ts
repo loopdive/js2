@@ -48,8 +48,8 @@ export interface ArgumentsFrame {
     extras: ReadonlyMap<number, IrValueId>;
     /** Present exactly when some read's key is computed; every formal is then the dynamic carrier. */
     computed?: ComputedReads;
-    /** The object is unmapped (`argumentsUnmapped`): no index aliases its formal. */
-    strict: boolean;
+    /** No index aliases its formal (`argumentsUnmapped`). */
+    unmapped: boolean;
     slots: ReadonlyMap<number, MutablePosition>;
   };
 }
@@ -117,7 +117,7 @@ export function functionArgumentsFrame(
         incoming,
         extras: extraValues,
         ...(computed ? { computed } : {}),
-        strict: argumentsUnmapped(fn, options.functionCodeStrict),
+        unmapped: argumentsUnmapped(fn, options.functionCodeStrict),
         slots,
       },
     };

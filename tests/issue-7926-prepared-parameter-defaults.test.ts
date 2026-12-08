@@ -22,7 +22,8 @@ var expr = function (a = tick("e")) { return a; };
 var arrow = (a, b = a * 2) => a + b;
 var obj = { k: 7, m(a = this.k) { return a; } };
 var out = decl(1) + "|" + decl(1, undefined, "x") + "|" + decl(1, 5) + "|" + expr() + expr(null) + expr(0);
-out += "|" + arrow(3) + "|" + arrow(3, 1) + "|" + obj.m() + obj.m(2) + "|" + log;`),
+function local() { var c = function (a = 3, b) { return a + ":" + b; }; return c() + "," + c(undefined, 1) + "," + c(2); }
+out += "|" + arrow(3) + "|" + arrow(3, 1) + "|" + obj.m() + obj.m(2) + "|" + local() + "|" + log;`),
   SLOW,
 );
 
