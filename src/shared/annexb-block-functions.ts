@@ -576,6 +576,12 @@ export function cancelledAnnexBReadHasNoEnclosingBinding(id: ts.Identifier): boo
   );
 }
 
+/** Whether a declaration of `id`'s own Script binds it before the Script's variable environment: a block or switch,
+ * a loop head, a catch, a nested function, or a lexical declaration at the Script's top level. */
+export function boundInScript(id: ts.Identifier): boolean {
+  return boundByInterveningScope(id, id.text, -1) || listBindsLexically(id.getSourceFile().statements, id.text);
+}
+
 /**
  * Annex B's synthetic var binding belongs to the function activation that
  * contains the statement-position declaration. TypeScript resolves some
