@@ -10,7 +10,8 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { isArrayIndexKey } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
-import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
+import type { OwnPropertyQuery } from "./own-property-guards.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { carried } from "./dynamic-value-types.js";
@@ -94,12 +95,21 @@ function indexRead(
   return [...body, b.branch(isIndex, unit, absent, result, b.carrier)];
 }
 
-/** The code unit of the string `recv` at the canonical index the string `key` names, else `undefined`. */
-export const stringIndexOfKey = (recv: IrValueId, key: IrValueId, result: IrValueId): IrInstr =>
-  realmCall("js.object.string-primitive-index", [recv, key], result);
+/**
+ * The code unit of the string `recv` at the canonical index the string `key` names (the realm's canonical index read),
+ * and whether it names none.
+ */
+function indexOfKey(b: Pick<ChainBuilders, "fresh" | "anyKind">, instr: IrInstr, recv: IrValueId, key: IrValueId) {
+  const [unit, missing] = [b.fresh(), b.fresh()];
+  const instrs: IrInstr[] = [
+    realmCall("js.object.string-primitive-index", [recv, key], unit),
+    ...b.anyKind(instr, ["undefined"], unit, missing),
+  ];
+  return { unit, missing, instrs };
+}
 
 /** `length` where the string `key` is `"length"`, a string's one own key that is no index; `other` otherwise. */
-export function onLengthKey(
+function onLengthKey(
   b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic" | "branch">,
   instr: IrInstr,
   key: IrValueId,
@@ -127,13 +137,30 @@ export function stringKeyRead(
   result: IrValueId,
 ): IrInstr[] {
   const index: Arm = (r) => {
-    const [unit, missing] = [b.fresh(), b.fresh()];
-    return [
-      stringIndexOfKey(recv, key, unit),
-      ...b.anyKind(instr, ["undefined"], unit, missing),
-      b.branch(missing, absent, (s) => [carried(unit, s)], r, b.carrier),
-    ];
+    const { unit, missing, instrs } = indexOfKey(b, instr, recv, key);
+    return [...instrs, b.branch(missing, absent, (s) => [carried(unit, s)], r, b.carrier)];
   };
   const length = (r: IrValueId) => stringConstantRead(b, instr, recv, "length", absent, r);
   return onLengthKey(b, instr, key, length, index, result, b.carrier);
+}
+
+/**
+ * (#7350 B3c) HasOwnProperty of the string `object` with the string `key` (§10.4.3.5 StringGetOwnProperty), as a
+ * boxed Boolean: an index below its length (enumerable), or its `length` (not enumerable).
+ */
+export function stringOwnsKey(b: ChainBuilders, instr: IrInstr, query: OwnPropertyQuery, r: IrValueId): IrInstr[] {
+  const { object, key, enumerable } = query;
+  const index: Arm = (s) =>
+    boxedBoolean(
+      b,
+      instr,
+      (t) => {
+        const { missing, instrs } = indexOfKey(b, instr, object, key);
+        return [...instrs, { kind: "unary", op: "i32.eqz", rand: missing, result: t, resultType: BOOLEAN }];
+      },
+      s,
+    );
+  if (enumerable) return index(r);
+  const length: Arm = (s) => boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s);
+  return onLengthKey(b, instr, key, length, index, r, CARRIER);
 }

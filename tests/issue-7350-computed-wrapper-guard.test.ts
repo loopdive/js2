@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it(
   "allows computed access on ordinary objects when the realm holds String.prototype",
@@ -104,6 +104,32 @@ try { write(s, "1"); } catch (e) { out += e instanceof TypeError; }
 try { drop(s, "1"); } catch (e) { out += "|" + (e instanceof TypeError); }
 out += "|" + s[1];`,
       true,
+      runnerOptions(),
+    ),
+  300_000,
+);
+
+it(
+  "freezes and seals a String object whose virtual indices are already frozen",
+  () =>
+    agreesWithNode(
+      `var names = Object.getOwnPropertyNames([]);
+var s = new String("ab"), t = new String("cd");
+Object.freeze(s);
+Object.seal(t);
+var out = Object.isFrozen(s) + "|" + Object.isSealed(t) + "|" + Object.isFrozen(t) + "|" + s[0] + t[1] + names.length;`,
+      true,
+      runnerOptions(),
+    ),
+  300_000,
+);
+
+it(
+  "aborts a computed string key on a string that may name a member the realm did not hold",
+  () =>
+    abortsAtRunTime(
+      `function kind(s, k) { return typeof s[k]; }
+var out = kind("abc", "0") + kind("abc", "charAt");`,
       runnerOptions(),
     ),
   300_000,

@@ -177,7 +177,10 @@ function objectStatic(
     return [...toPropertyKey(b, instr, value, text), carried(text, key), ...then(key)];
   };
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
-  /** (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`). */
+  /**
+   * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
+   * String object's virtual index (`unlessStringObject`): a define or a properties map reads stored entries alone.
+   */
   const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) => {
     const known = key && constantArgumentOf(b.definitions, key);
     const supported = unlessStringObject(b, instr, b.program, object, known, then);

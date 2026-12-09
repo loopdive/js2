@@ -14,9 +14,9 @@ import {
   isArrayIndexKey,
 } from "./builtin-prototype-keys.js";
 import { stringObjectHasIndices } from "./dynamic-realm-calls.js";
-import { onLengthKey, stringIndexOfKey } from "./string-own-properties.js";
+import { stringOwnsKey } from "./string-own-properties.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { BOOLEAN, booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
+import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
@@ -59,31 +59,6 @@ export const ownPropertyOfKind =
           : stringOwnsKey(b, instr, query, r);
     }
   };
-
-/**
- * §10.4.3.5 StringGetOwnProperty of the string `object`, as a boxed Boolean: an index below its length (enumerable),
- * or its `length` (not enumerable).
- */
-function stringOwnsKey(b: ChainBuilders, instr: IrInstr, query: OwnPropertyQuery, r: IrValueId): IrInstr[] {
-  const { object, key, enumerable } = query;
-  const index: Arm = (s) =>
-    boxedBoolean(
-      b,
-      instr,
-      (t) => {
-        const [unit, missing] = [b.fresh(), b.fresh()];
-        return [
-          stringIndexOfKey(object, key, unit),
-          ...b.anyKind(instr, ["undefined"], unit, missing),
-          { kind: "unary", op: "i32.eqz", rand: missing, result: t, resultType: BOOLEAN },
-        ];
-      },
-      s,
-    );
-  if (enumerable) return index(r);
-  const length: Arm = (s) => boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s);
-  return onLengthKey(b, instr, key, length, index, r, CARRIER);
-}
 
 /**
  * An own-property query of `object` with `key` (when it is a constant) that the realm could answer "absent" for a

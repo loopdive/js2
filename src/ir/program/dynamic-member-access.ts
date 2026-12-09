@@ -563,7 +563,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
      * else answered where the chain holds it, else absent.
      */
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
-      const [found, unheld] = [b.fresh(), b.fresh()];
+      const found = b.fresh();
       const absent = (t: IrValueId) => (deleting || write !== undefined ? access(key, t) : [unread(t)]);
       const readOrWrite = (t: IrValueId) => {
         if (receiver !== "function") return access(key, t);
@@ -589,10 +589,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         realmCall("js.object.has", [recv, key], found),
         b.branch(found, readOrWrite, absent, t, resultType),
       ];
-      return [
-        ...b.selectorCall("js.object.unheld", [recv, key], UNHELD_ACCESS[mode], unheld),
-        b.branch(unheld, (t) => abort(UNPINNED_KEY, t), held, s, resultType),
-      ];
+      return unlessUnpinned(b, recv, key, mode, held, (t) => abort(UNPINNED_KEY, t), s, resultType);
     };
     const kinds = b.kindsOf(site.key);
     if (kinds.length === 1 && kinds[0] === "string") return named(site.key, r);
@@ -666,7 +663,18 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       };
       const byString = (s: IrValueId): IrInstr[] => {
         const [narrowed, key] = keyAs("string");
-        const read = (t: IrValueId) => primitiveRead(b, instr, { recv, key, kind, name: undefined }, t);
+        // Any name: [[Get]] on the held prototype, behind the abort for a member the realm left out.
+        const read = (t: IrValueId): IrInstr[] => {
+          const prototype = primitiveBase(b, kind);
+          if (prototype === undefined) return abort(t);
+          const base = b.fresh();
+          const get: Arm = (u) => [realmCall("js.object.get", [base, key, recv], u)];
+          const unpinned = (u: IrValueId) => b.abort(instr, UNPINNED_KEY, u);
+          return [
+            ...b.realmIntrinsic(prototype, base),
+            ...unlessUnpinned(b, base, key, "read", get, unpinned, t, resultType),
+          ];
+        };
         return [narrowed, ...stringKeyRead(b, instr, recv, key, read, s)];
       };
       const byKey = (keyKind: CarrierKind, s: IrValueId) =>
@@ -767,6 +775,27 @@ export function keyPathReaches(
       ...b.selectorCall("js.object.key-path-unresolved", [recv, prototype, key], 0, precedes),
     ],
   };
+}
+
+/**
+ * (#7692) `then`, but `unpinned` where a member the realm left out would answer the string `key` on `object`'s chain
+ * before any property the chain holds (`js.object.unheld`, by the access).
+ */
+function unlessUnpinned(
+  b: MemberAccessBuilders,
+  object: IrValueId,
+  key: IrValueId,
+  mode: keyof typeof UNHELD_ACCESS,
+  then: Arm,
+  unpinned: Arm,
+  result: IrValueId,
+  resultType: IrType,
+): IrInstr[] {
+  const unheld = b.fresh();
+  return [
+    ...b.selectorCall("js.object.unheld", [object, key], UNHELD_ACCESS[mode], unheld),
+    b.branch(unheld, unpinned, then, result, resultType),
+  ];
 }
 
 /** The (#7486) reason of a computed key's run-time abort where it names a member the realm left out (#7692). */

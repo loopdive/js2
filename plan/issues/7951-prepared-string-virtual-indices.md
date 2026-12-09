@@ -48,14 +48,18 @@ Target structure (where each piece lives, what it reuses):
   (`native-realm-arrays.ts`), reserved once where arrays or a for-in over String objects need it; arrays borrow it.
 - **IR**: member access drops the String-object index guard (`guardStringObjectIndices`) and main's
   `WRAPPER_DATA.stringIndexChain` selector that only that guard used. `ownPropertyOfKind` answers a string's own
-  index and `length`. A computed string key on a string reads through `stringKeyRead`
-  (`string-own-properties.ts`, next to #7693's constant and Number reads), which shares `onLengthKey` and the realm's
-  canonical index read (`js.object.string-primitive-index`) with the own-property query. #7693's Number and constant
-  reads stay the one primitive read path; the stack's duplicate primitive reader is dropped.
+  index and `length` (`stringOwnsKey`). A computed string key on a string reads through `stringKeyRead`; both live in
+  `string-own-properties.ts` next to #7693's constant and Number reads and share one canonical index lookup
+  (`js.object.string-primitive-index`, the realm's CanonicalNumericIndexString parse a string key needs). #7693's
+  Number and constant reads stay the IR path for those keys; the stack's own Number/constant primitive reader is
+  dropped. A string key that names no own property reads the held prototype behind #7692's unheld-member abort
+  (`unlessUnpinned`, shared with the object arm).
+- **Integrity levels**: SetIntegrityLevel skips a property already at the level (its define is a no-op), so a String
+  object's frozen virtual indices never reach a define that would store them.
 - **Kept guards**: `unlessStringObject` still guards operations that read stored entries alone (properties maps,
   `Object.keys`, array-likes), and `defineProperty` of an index.
 
-Code-quality acceptance: no second primitive index reader beside #7693's; one index-key formatter; no dead selector,
+Code-quality acceptance: no second reader for the keys #7693 reads; one index-key formatter; no dead selector,
 parameter or field left behind by the removed guard (`stringIndexChain`, `isStringObject`'s `inheritedKey`,
 `OwnPropertyQuery.operation`).
 
@@ -66,6 +70,9 @@ pass → fail.
 
 ## Result
 
-ES5 subset above, same harness, main `686905a4ea` vs this branch: 283 → 291 pass, 0 pass → fail. New passes:
-`Object/getOwnPropertyDescriptor/15.2.3.3-3-14.js`, `Object/getOwnPropertyNames/15.2.3.4-4-40.js` … `-44.js`,
-`String/S15.5.5.1_A3.js`, `String/S15.5.5.1_A4_T2.js`.
+ES5 subset above plus the String-object files of `Object/freeze`, `seal`, `isFrozen`, `isSealed`,
+`preventExtensions` (344 files), same harness, 2026-12-09, main `686905a4ea` vs this branch: 290 → 302 pass,
+0 pass → fail. New passes: `Object/getOwnPropertyDescriptor/15.2.3.3-3-14.js`,
+`Object/getOwnPropertyNames/15.2.3.4-4-40.js` … `-44.js`, `Object/freeze/15.2.3.9-2-a-8.js`, `-2-a-12.js`,
+`Object/preventExtensions/15.2.3.10-3-15.js`, `-3-5-1.js`, `String/S15.5.5.1_A3.js`, `String/S15.5.5.1_A4_T2.js`.
+(The adversarial review caught `Object/freeze/15.2.3.9-2-d-3.js` going pass → fail before the integrity fix.)
