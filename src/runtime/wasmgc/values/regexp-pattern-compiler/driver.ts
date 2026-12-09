@@ -78,7 +78,8 @@ import {
 export interface RegExpPatternCompilerDriverOperands {
   /** Flat native string struct `{ len, off, data }`, the result of `flattenFuncIdx`. */
   flatStringTypeIdx: TypeHandle;
-  captureNames?: boolean;
+  /** Append the prepared matcher tail: the capture-name table and `[[OriginalSource]]`. */
+  preparedFields?: boolean;
   indexedWordAlternatives?: boolean;
   /** `$NativeRegExp` carrier struct. */
   regexpTypeIdx: TypeHandle;
@@ -203,7 +204,7 @@ export function buildRegExpPatternCompilerDriverBody(
     { op: "ref.null.extern" },
     ...c(0),
     ...c(0),
-    ...(operands.captureNames ? replacementNameTable(E, L, field) : []),
+    ...(operands.preparedFields ? [...replacementNameTable(E, L, field), ...get(PATTERN)] : []),
     { op: "struct.new", typeIdx: operands.regexpTypeIdx },
     ...operands.afterCreate,
   ];
