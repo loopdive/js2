@@ -4,7 +4,7 @@
  * String.prototype.match's @@match. The module keeps #7722's name because it is an entry of an active
  * compiler-boundaries layer, which a rename would demote (`check-compiler-boundaries.mjs`); renaming it needs a
  * moves-aware gate. `test` is RegExpExec, which honours a program's own `exec`; `exec` is RegExpBuiltinExec. All
- * convert their strings ({@link stringArgument}), brand the RegExp ({@link requireRegExp}) and match from its
+ * convert their strings ({@link argumentString}), brand the RegExp ({@link requireRegExp}) and match from its
  * `lastIndex` in the realm ({@link builtinExec}); `test` and `match` call the built-in only where the RegExp's `exec`
  * is the realm's own ({@link execDispatch}), and (#7826) `replace` and split only where the RegExp's protocol is
  * %RegExp.prototype%'s ({@link ownProtocol}). The realm contract differs: a Boolean for `test`, the match Array or
@@ -13,14 +13,15 @@
 import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { argumentText, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { argumentString, holdsLiteral } from "./string-operands.js";
 import { realmCall, typeErrorThen, unlessUndefined } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { IS_OBJECT, holdsFamily, holdsRegExpExec } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, booleanConst } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { globalMatch, hasFlag } from "./regexp-global-match.js";
+import { globalMatch } from "./regexp-global-match.js";
 import { stringReplace } from "./dynamic-string-replace.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
@@ -41,7 +42,7 @@ export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: I
   const object: Arm = (r) => {
     const subject = b.fresh();
     return [
-      ...stringArgument(b, instr, args[0], subject),
+      ...argumentString(b, instr, args[0], subject),
       ...execDispatch(
         b,
         instr,
@@ -63,7 +64,7 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
     b,
     call,
     (r) => [
-      ...stringArgument(b, call.instr, call.args[0], subject),
+      ...argumentString(b, call.instr, call.args[0], subject),
       ...builtinExec(b, call.instr, call.receiver, subject, "js.object.regexp-exec", [], r),
     ],
     result,
@@ -74,9 +75,10 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
  * (#7700) String.prototype.replace past RequireObjectCoercible: where `searchValue` is a realm RegExp, its @@replace
  * (§22.2.6.11) for the realm's own `exec` and a string replacement. ToString(this), IsCallable then ToString of
  * `replaceValue`, the flags read ({@link ownProtocol}), then the realm's search loop: from 0 for a global RegExp, whose
- * `lastIndex` the spec neither reads nor converts, else from ToNumber(lastIndex). Any other search value (a string
- * search, a program's Symbol.replace), a function replacement and a RegExp with an own property besides `lastIndex` are
- * the run-time abort.
+ * `lastIndex` the spec neither reads nor converts, else from ToNumber(lastIndex). (#7931) Any other search value is a
+ * string search (`dynamic-string-replace.ts`), except in a program that names Symbol (any object may hold its own
+ * @@replace) and for %RegExp.prototype% or an heir of it, whose @@replace is the realm's. A function replacement of a
+ * RegExp search and a RegExp with an own property besides `lastIndex` are the run-time abort.
  */
 export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const {
@@ -101,11 +103,11 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
   };
   const fromLastIndex: Arm = (r) => builtinExec(b, instr, search, subject, contract, [template], r);
   const replaced: Arm = (r) => [
-    ...stringArgument(b, instr, replacement, template),
+    ...argumentString(b, instr, replacement, template),
     ...ownProtocol(b, search, unsupported, byGlobal(b, fromZero, fromLastIndex), r),
   ];
   const strings: Arm = (r) => {
-    const conversion = stringArgument(b, instr, receiver, subject);
+    const conversion = argumentString(b, instr, receiver, subject);
     if (replacement === undefined) return [...conversion, ...replaced(r)];
     const callable = b.fresh();
     return [
@@ -202,17 +204,6 @@ function regexpTypeError(
   result: IrValueId,
 ): IrInstr[] {
   return typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(instr, "js.value.undefined", [], result));
-}
-
-/** ToString of `value` (`undefined` where the call passes none) into the carrier `result`. */
-function stringArgument(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId | undefined,
-  result: IrValueId,
-): IrInstr[] {
-  const text = b.fresh();
-  return [...argumentText(b, instr, value, text), carried(text, result)];
 }
 
 /**
@@ -460,7 +451,7 @@ export function regexpMatch(b: ObjectStaticBuilders, call: BuiltinCall, result: 
       ...b.stringOf(instr, flags, text),
       carried(text, ref),
     ];
-    const global = hasFlag(b, body, ref, "g");
+    const global = holdsLiteral(b, body, ref, "g");
     return [...body, b.branch(global, (v) => globalMatch(b, instr, reg, subject, ref, once, v), once, r, CARRIER)];
   };
   const fresh: Arm = (r) => {
@@ -488,11 +479,11 @@ export function regexpMatch(b: ObjectStaticBuilders, call: BuiltinCall, result: 
       ),
     ];
   };
-  if (pattern === undefined) return [...stringArgument(b, instr, receiver, subject), ...fresh(reg), ...match(result)];
+  if (pattern === undefined) return [...argumentString(b, instr, receiver, subject), ...fresh(reg), ...match(result)];
   const defaultMatch = b.fresh();
   return [
     ...hasDefaultRegExpMatch(b, instr, pattern, defaultMatch),
-    ...stringArgument(b, instr, receiver, subject),
+    ...argumentString(b, instr, receiver, subject),
     b.branch(defaultMatch, (v) => [carried(pattern, v)], fresh, reg, CARRIER),
     ...match(result),
   ];

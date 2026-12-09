@@ -34,19 +34,25 @@ Target structure:
   - IsCallable(replaceValue), else ToString(replaceValue);
   - the realm's `js.object.string-index-of`;
   - the two `js.object.string-substring` halves around the match, joined with `string.concat`.
-  - A function replacement is called like Array callbacks are (`irClosureMethodReference(3)`, `this` undefined) with
+  - A function replacement is called through `callbackCall` (shared with Array callbacks), `this` undefined, with
     (matched, position, string), and its answer converted.
-  - A template holding `$` is the run-time abort. A string search has no captures, but `$&`, `` $` ``, `$'` and `$$`
+  - A template holding `$` is the run-time abort where the search matches. A string search has no captures, but `$&`, `` $` ``, `$'` and `$$`
     would need GetSubstitution, which lives in the RegExp VM.
 - `dynamic-regexp-test.ts` `regexpReplace`: the not-RegExp arm runs the string search. Two cases stay the abort:
   - the program names `Symbol` (an object may hold its own @@replace);
   - the search is %RegExp.prototype% or inherits from it (its @@replace is the realm's).
-- Reuse:
-  - `argumentText` (ToString of an argument, "undefined" when absent) moves beside `toPropertyKey` in
-    `dynamic-object-statics.ts`: the native-string half of `stringArgument`, shared without an import cycle.
-  - Split's inline "inherits RegExp.prototype" arm becomes `unlessRegExpHeir`, shared by split and replace, which
-    removes the duplicate.
+- Reuse and folded duplicates:
+  - `src/ir/program/string-operands.ts` (new) holds the string operands of the String and RegExp methods:
+    - `argumentText` / `argumentString` (ToString of an argument, "undefined" when absent). It replaces
+      `dynamic-regexp-test.ts`'s `stringArgument` and the inline copy in `string-method-algorithms.ts`.
+    - `holdsLiteral`, which was `regexp-global-match.ts`'s `hasFlag`. It now serves the flags tests and the
+      template's `$` test.
+  - `callbackCall` (`dynamic-realm-calls.ts`) is a built-in method's callback call, with the abort where the program
+    has no function values. Array callbacks and the replace function share it.
+  - Split's inline "inherits RegExp.prototype" arm becomes `unlessRegExpHeir`, shared by split and replace.
   - The position arithmetic is `string-positions.ts`.
+- The heir check tests the `object` kind only: `js.object.inherits` walks ordinary-object links (it casts to the
+  ordinary layout), and a function object's [[Prototype]] is fixed at Function.prototype on this path (#7354 C).
 
 Acceptance:
 
@@ -61,3 +67,17 @@ branch on main a9df2da8 against the 2026-12-08/09 main census, local, standalone
 pass (12 `String/prototype/replace`, 6 `language/function-code/10.4.3-1-10x` whose callback checks its `this`, 1
 `concat` that may be main's own progress), 0 pass → not-pass. The 6 remaining replace failures are function
 replacements with a RegExp search (the realm's RegExp replace has no callback): a separate gap.
+
+Adversarial review (fresh context, 2026-12-09): **FAIL** on duplication and one spec deviation, no blocker. Every
+finding is fixed:
+
+- The `$` test ran before the search: a `$` template now aborts only where the search matches.
+- The callback call duplicated Array callbacks': it is now the shared `callbackCall`.
+- `hasFlag` and the replace module's `$` search duplicated each other: both are now `holdsLiteral`.
+- The position conversion is now `positions().asNumber`.
+- The ToString-argument helpers moved to `string-operands.ts`, and three sites folded into them.
+- The `regexpReplace` JSDoc is updated.
+- A shadowed name and a non-null assertion are removed.
+- The `object`-only heir check is now recorded in the plan.
+
+Re-measured after the fixes on the same 260 files: still +19, 0 pass → not-pass.

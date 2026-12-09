@@ -1,13 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayLikeReceiver, defineIndex, indexKey, lengthOfArrayLike, STRING_ELEMENTS } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, indexSearch, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /**
@@ -70,17 +69,7 @@ function visitor(
     present: (index, key, has) => [...indexKey(b, index, key), realmCall("js.object.has", [object, key], has)],
     apply: (index, key, value, truth) => {
       const [boxedIndex, answer] = [b.fresh(), b.fresh()];
-      const invoke: IrInstr[] = b.program.objects.functions
-        ? [
-            {
-              kind: "call",
-              target: irClosureMethodReference(3),
-              args: [receiver, callback, value, boxedIndex, object],
-              result: answer,
-              resultType: CARRIER,
-            },
-          ]
-        : b.abort(instr, "Array callback requires the realm's function dispatcher", answer);
+      const invoke = callbackCall(b, instr, "Array", callback, receiver, [value, boxedIndex, object], answer);
       return [
         realmCall("js.object.get", [object, key, object], value),
         b.intrinsic(instr, "js.number.box", [index], boxedIndex),

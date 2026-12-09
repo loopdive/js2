@@ -65,14 +65,6 @@ export function toPropertyKey(b: ObjectStaticBuilders, instr: IrInstr, value: Ir
   return known === undefined ? b.stringOf(instr, value, text) : [b.text(known, text)];
 }
 
-/** ToString of an argument into the native string `result`; one the call does not pass is `undefined`'s. */
-export const argumentText = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId | undefined,
-  result: IrValueId,
-): IrInstr[] => (value === undefined ? [b.text("undefined", result)] : b.stringOf(instr, value, result));
-
 /** The evaluated operands reach HasProperty without reading a property or converting a key on a primitive RHS. */
 export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [receiver, operand] = instr.args as readonly [IrValueId, IrValueId];
