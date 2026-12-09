@@ -6,7 +6,7 @@ import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { methodAbort, ownProtocol } from "./dynamic-regexp-test.js";
+import { methodAbort, ownProtocol, unlessRegExpHeir } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
@@ -85,17 +85,9 @@ function regExpSplit(
     const [text, needle] = [b.fresh(), b.fresh()];
     return [b.text("", text), carried(text, needle), realmCall("js.object.string-split", [subject, needle, count], r)];
   });
-  const inheriting: Arm = (r) => {
-    const [prototype, inherits] = [b.fresh(), b.fresh()];
-    return [
-      ...b.realmIntrinsic(REGEXP_PROTOTYPE_ID, prototype),
-      realmCall("js.object.inherits", [separator, prototype], inherits),
-      b.branch(inherits, unsupported("with an object that inherits RegExp.prototype's @@split"), plain, r, CARRIER),
-    ];
-  };
   const unbranded: Arm = (r) => [
     ...intrinsic.instrs,
-    b.branch(intrinsic.cond, intrinsic.answer, inheriting, r, CARRIER),
+    b.branch(intrinsic.cond, intrinsic.answer, unlessRegExpHeir(b, separator, unsupported, "split", plain), r, CARRIER),
   ];
   const onObject: Arm = (r) => {
     const isRegExp = b.fresh();
