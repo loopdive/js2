@@ -494,7 +494,7 @@ function isolatedActivationEvalText(
     )
   ) {
     if (declared.varNames.size) return;
-    const block = lexicalEvalBlockText(site, owner, script.sourceFile, closedSites);
+    const block = lexicalEvalBlockText(site, formalNames, script.sourceFile, closedSites);
     return block === undefined ? undefined : { kind: "lexical-eval", text: block };
   }
   if (formalNames.length) {

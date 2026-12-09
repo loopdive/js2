@@ -320,14 +320,11 @@ function reachesCallerEnvironment(
 /** The text with every Annex B block function rewritten to a discarded named function expression, which keeps
  * its text and leaves its name private; undefined when a read could observe the dropped binding. An effective var
  * copy also needs a whole-text non-use proof and must not alias a caller parameter. */
-function withoutBlockFunctionBindings(
-  script: ts.SourceFile,
-  parameters: readonly ts.ParameterDeclaration[],
-): string | undefined {
+function withoutBlockFunctionBindings(script: ts.SourceFile, formalNames: readonly string[]): string | undefined {
   let text = script.text;
   for (const { declaration, scope, writesVar } of [...annexBBlockFunctions(script)].reverse()) {
     const name = declaration.name.text;
-    if (writesVar && parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === name)) return;
+    if (writesVar && formalNames.includes(name)) return;
     const observes = (node: ts.Node): boolean =>
       node !== declaration &&
       ((ts.isIdentifier(node) && node.text === name) || ts.forEachChild(node, observes) === true);
@@ -343,7 +340,7 @@ function withoutBlockFunctionBindings(
  * folded), and every external reference must resolve through to the same script environment from the call site. */
 export function lexicalEvalBlockText(
   site: ts.CallExpression,
-  owner: ts.FunctionLikeDeclaration,
+  formalNames: readonly string[],
   script: ts.SourceFile,
   closedSites: ReadonlySet<ts.Node>,
 ): string | undefined {
@@ -358,6 +355,6 @@ export function lexicalEvalBlockText(
     reachesCallerEnvironment(script, namesBeforeScript(site), uninitializedGlobals(entry, closedSites))
   )
     return;
-  const text = withoutBlockFunctionBindings(script, owner.parameters);
+  const text = withoutBlockFunctionBindings(script, formalNames);
   return text === undefined ? undefined : `{\n${text}\n}`;
 }
