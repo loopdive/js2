@@ -20,6 +20,7 @@ import { regexpMatch, regexpReplace } from "./dynamic-regexp-test.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
+import { argumentString } from "./string-operands.js";
 
 /** How a method converts an argument, and what it takes where the call passes none. */
 type Argument =
@@ -156,9 +157,8 @@ function argument(
   value: IrValueId | undefined,
 ): IrValueId {
   if (kind === "string") {
-    const [text, ref] = [b.fresh(), b.fresh()];
-    const conversion = value === undefined ? [b.text("undefined", text)] : b.stringOf(instr, value, text);
-    body.push(...conversion, carried(text, ref));
+    const ref = b.fresh();
+    body.push(...argumentString(b, instr, value, ref));
     return ref;
   }
   if (value === undefined) return p.constant(kind === "position" ? 0 : PAST_THE_END);

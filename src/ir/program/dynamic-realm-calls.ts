@@ -7,6 +7,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
+  irClosureMethodReference,
   IR_CLOSURE_APPLY_ARGUMENTS,
   IR_CLOSURE_ARGUMENT,
   IR_CLOSURE_ARGUMENT_COUNT,
@@ -24,6 +25,7 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
@@ -57,6 +59,25 @@ export const closureCall = (
   result,
   resultType,
 });
+
+/**
+ * (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result`. A program without function
+ * values has no closure dispatcher, so the callback can only be a built-in: `method`'s abort.
+ */
+export function callbackCall(
+  b: Pick<ObjectStaticBuilders, "program" | "abort">,
+  instr: IrInstr,
+  method: string,
+  callee: IrValueId,
+  self: IrValueId,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  if (!b.program.objects.functions)
+    return b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
+  const target = irClosureMethodReference(args.length);
+  return [{ kind: "call", target, args: [self, callee, ...args], result, resultType: CARRIER }];
+}
 
 /** The number of arguments in a caller vector as an f64. */
 export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
