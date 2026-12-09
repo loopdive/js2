@@ -445,6 +445,28 @@ export function buildExactObjectKeyMatch(entryType: TypeHandle, entry: number, k
   ];
 }
 
+/** The first bucket an ordinary-table probe visits for the key on the stack. */
+export function startObjectPropertyProbe(hash: FuncHandle, mask: number, slot: number): Instr[] {
+  return [
+    { op: "call", funcIdx: hash },
+    { op: "local.get", index: mask },
+    { op: "i32.and" },
+    { op: "local.set", index: slot },
+  ];
+}
+
+/** All ordinary-table probes resolve collisions in the same wrapped order. */
+export function advanceObjectPropertyProbe(slot: number, mask: number): Instr[] {
+  return [
+    { op: "local.get", index: slot },
+    { op: "i32.const", value: 1 },
+    { op: "i32.add" },
+    { op: "local.get", index: mask },
+    { op: "i32.and" },
+    { op: "local.set", index: slot },
+  ];
+}
+
 /** Mask the index hinted by a hashed key for the receiver's current table. */
 export function buildObjectHintedIndex(hashedStringType: TypeHandle, key: number, mask: readonly Instr[]): Instr[] {
   return [
@@ -678,12 +700,7 @@ export function buildObjectFindBody(resources: ObjectFindResources): Instr[] {
               ],
             },
             // i = (i + 1) & mask ; loop
-            { op: "local.get", index: 5 },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.get", index: 4 },
-            { op: "i32.and" },
-            { op: "local.set", index: 5 },
+            ...advanceObjectPropertyProbe(5, 4),
             { op: "br", depth: 0 },
           ],
         },
