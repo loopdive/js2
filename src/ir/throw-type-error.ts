@@ -1,24 +1,48 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrFunctionBuilder } from "./builder.js";
-import { irRuntimeFuncRef } from "./callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
 import { irDynamic, irVal, type IrValueId } from "./nodes.js";
+import type { RealmTypeErrorContract } from "./program/dynamic-realm-calls.js";
 
 /** ToObject's TypeError (§7.1.18) for `undefined` / `null`. */
 export const NOT_COERCIBLE = "Cannot convert undefined or null to object";
 
-/** `throw new TypeError(message)` through the native `__new_TypeError`. */
-function emitThrowTypeError(builder: IrFunctionBuilder, message: string): void {
+/**
+ * What builds the TypeError: the native `__new_TypeError`, or (#7844) on the Prepared path the realm's contract, whose
+ * error a source `catch` reads as a dynamic value (the legalization's own `realmErrorOf` throws the same).
+ */
+type TypeErrorMaker = "__new_TypeError" | RealmTypeErrorContract;
+
+/** `throw new TypeError(message)` through `maker`. */
+function emitThrowTypeError(builder: IrFunctionBuilder, message: string, maker: TypeErrorMaker): void {
+  if (maker !== "__new_TypeError") {
+    const text = builder.emitCoerceToExternref(builder.emitStringConst(message));
+    const error = builder.emitCall(irIntrinsicFuncRef(maker), [text], irDynamic());
+    // invariant (producer-promise): the realm contract has a result — #4502.
+    if (error === null) throw new Error("ir/throw-type-error: realm TypeError contract returned no value");
+    builder.emitThrow(builder.emitCoerceToExternref(error));
+    return;
+  }
   const boxed = builder.emitBox(builder.emitStringConst(message), irDynamic(JS_TAG_IDS.String));
-  const error = builder.emitCall(irRuntimeFuncRef("__new_TypeError"), [boxed], irVal({ kind: "externref" }));
+  const error = builder.emitCall(irRuntimeFuncRef(maker), [boxed], irVal({ kind: "externref" }));
   // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
   if (error === null) throw new Error("ir/throw-type-error: TypeError constructor returned no value");
   builder.emitThrow(error);
 }
 
-/** `if (cond) throw new TypeError(message)`. */
-export function emitThrowTypeErrorIf(builder: IrFunctionBuilder, cond: IrValueId, message: string): void {
-  builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(() => emitThrowTypeError(builder, message)), else: [] });
+/** `if (cond) throw new TypeError(message)`, by default through the native `__new_TypeError`. */
+export function emitThrowTypeErrorIf(
+  builder: IrFunctionBuilder,
+  cond: IrValueId,
+  message: string,
+  maker: TypeErrorMaker = "__new_TypeError",
+): void {
+  builder.emitIfStmt({
+    cond,
+    then: builder.collectBodyInstrs(() => emitThrowTypeError(builder, message, maker)),
+    else: [],
+  });
 }
 
 /**
@@ -33,14 +57,19 @@ export function emitThrowTypeErrorAlways(builder: IrFunctionBuilder, message: st
 /** `if (Type(value) is not Object) throw new TypeError(message)`, for a `dynamic` value: neither an object nor a function. */
 export function emitThrowTypeErrorUnlessObject(builder: IrFunctionBuilder, value: IrValueId, message: string): void {
   const unlessFunction = builder.collectBodyInstrs(() => {
-    const neither = builder.collectBodyInstrs(() => emitThrowTypeError(builder, message));
+    const neither = builder.collectBodyInstrs(() => emitThrowTypeError(builder, message, "__new_TypeError"));
     builder.emitIfStmt({ cond: builder.emitTagTest(value, JS_TAG_IDS.Function), then: [], else: neither });
   });
   builder.emitIfStmt({ cond: builder.emitTagTest(value, JS_TAG_IDS.Object), then: [], else: unlessFunction });
 }
 
 /** §7.1.18 ToObject's TypeError, for a `dynamic` value: `undefined` or `null`. */
-export function emitThrowTypeErrorIfNullish(builder: IrFunctionBuilder, value: IrValueId, message: string): void {
-  emitThrowTypeErrorIf(builder, builder.emitTagTest(value, JS_TAG_IDS.Undefined), message);
-  emitThrowTypeErrorIf(builder, builder.emitTagTest(value, JS_TAG_IDS.Null), message);
+export function emitThrowTypeErrorIfNullish(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  message: string,
+  maker: TypeErrorMaker = "__new_TypeError",
+): void {
+  emitThrowTypeErrorIf(builder, builder.emitTagTest(value, JS_TAG_IDS.Undefined), message, maker);
+  emitThrowTypeErrorIf(builder, builder.emitTagTest(value, JS_TAG_IDS.Null), message, maker);
 }

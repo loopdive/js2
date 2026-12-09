@@ -86,7 +86,7 @@ export interface SourcePos {
 type InstrBase =
   // locals are function-scoped and never shift — they stay raw `number`.
   | { op: "local.get"; index: number }
-  | { op: "local.set"; index: number }
+  | { op: "local.set"; index: number; nativeInvocationResult?: true }
   | { op: "local.tee"; index: number }
   // globals share the `index` field name with locals but live in the module
   // index space, so they carry a GlobalHandle (binary.ts discriminates on `op`).
@@ -187,14 +187,14 @@ type InstrBase =
   | { op: "br_table"; targets: number[]; defaultDepth: number }
   | { op: "return" }
   | { op: "end" }
-  | { op: "call"; funcIdx: FuncHandle }
+  | { op: "call"; funcIdx: FuncHandle; prototypeMethod?: string }
   | { op: "return_call"; funcIdx: FuncHandle }
   | { op: "call_indirect"; typeIdx: TypeHandle; tableIdx: number }
   | { op: "drop" }
   | { op: "select" }
   | { op: "unreachable" }
   | { op: "nop" }
-  | { op: "struct.new"; typeIdx: TypeHandle }
+  | { op: "struct.new"; typeIdx: TypeHandle; prototypeMethod?: { id: string; target: FuncHandle } }
   | { op: "struct.get"; typeIdx: TypeHandle; fieldIdx: number }
   | { op: "struct.set"; typeIdx: TypeHandle; fieldIdx: number }
   | { op: "array.new"; typeIdx: TypeHandle }

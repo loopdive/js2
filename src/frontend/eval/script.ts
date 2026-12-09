@@ -4,7 +4,7 @@
  * Pure syntax over a foreign SourceFile; the legacy fold, the runtime-eval provider and the IR read it.
  */
 import { ts } from "../typescript.js";
-import { isUseStrictDirectiveExpression } from "../../shared/use-strict-directive.js";
+import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import type { FoldedEvalDeclarationNames } from "./declaration-names.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { evalCallerCapabilities, SLOPPY_SCRIPT_GOAL, staticEarlyError } from "./early-errors.js";
@@ -24,27 +24,6 @@ export interface ParsedEvalScript {
   readonly bodyIsStrict: boolean;
   /** A direct eval also inherits its caller's strictness; an indirect one does not. */
   readonly evalIsStrict: boolean;
-}
-
-/**
- * (#2923 park fix) Does the eval Script begin with a `"use strict"` directive
- * prologue? Per §11.2.1 a directive prologue is the leading run of
- * ExpressionStatements whose expression is a StringLiteral; `"use strict"`
- * anywhere in that run turns the body strict. A strict eval body carries
- * early-error + strict-name semantics (function `eval`/`arguments` params,
- * assignment to `eval`, …) the AST splice does not enforce, so we keep bailing
- * function declarations in such a body to the dynamic host-eval path.
- */
-export function evalBodyHasUseStrictDirective(stmts: ts.NodeArray<ts.Statement>): boolean {
-  for (const s of stmts) {
-    if (!ts.isExpressionStatement(s)) break;
-    // Only a plain StringLiteral counts as a directive (a template does not).
-    if (!ts.isStringLiteral(s.expression)) break;
-    // §11.2.2 matches the RAW token — see src/shared/use-strict-directive.ts.
-    if (isUseStrictDirectiveExpression(s.expression)) return true;
-    // Some other directive (e.g. "use asm") → keep scanning the prologue.
-  }
-  return false;
 }
 
 /**

@@ -21,6 +21,7 @@ import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
 import type { NativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
 import {
   assertNativeInvocationRequirementsIssued,
+  booleanGetterUse,
   type NativeInvocationRequirements,
 } from "../../../ir/program/native-invocation-requirements.js";
 import { objectResultIsBoolean } from "../../../ir/program/native-object-result-values.js";
@@ -74,12 +75,7 @@ export function selectNativeBooleans(
         gap: { occurrence: row.occurrence, detail: "native Boolean extraction needs its exact keyed Get result proof" },
       };
   }
-  const getterBox = invocation?.getterUses.find((use) =>
-    objectResultIsBoolean(
-      invocation.source.demands.owners.find((row) => row.unitId === use.liftedUnitId)?.projectedFunction.closureSubtype
-        ?.signature.returnType,
-    ),
-  );
+  const getterBox = invocation && booleanGetterUse(invocation);
   if (getterBox && demands.projection.prepared.manifest.policy.booleanBoundary.box !== "native")
     return {
       gap: {

@@ -6,13 +6,28 @@
  * here.
  */
 import { ts, forEachChild } from "../ts-api.js";
-import { skipOuterExpressions } from "../shared/binding-writes.js";
-import { isStrictContext } from "../shared/is-strict-function.js";
+import { identifierValueSymbol, skipOuterExpressions } from "../shared/binding-writes.js";
+import { isSimpleParameterList, isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
 import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "./from-ast.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
+import { onPreparedDynamicLane } from "./function-object-lowering.js";
+
+export function matchingVarBinding(
+  declaration: ts.VariableDeclaration,
+  scope: ReadonlyMap<string, ScopeBinding>,
+): Extract<ScopeBinding, { kind: "local" | "slot" }> | undefined {
+  const { name, parent } = declaration;
+  if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
+    return undefined;
+  const binding = scope.get(name.text);
+  return (binding?.kind === "local" || binding?.kind === "slot") &&
+    binding.bodyVar === enclosingFunctionBody(declaration)
+    ? binding
+    : undefined;
+}
 
 /**
  * Where a hoisted name lives: a cell when a function inside the body names it (a capture needs the cell), else a slot
@@ -24,15 +39,22 @@ export type HoistedStorage = "cell" | "slot";
 export function functionEntry(
   body: ts.Block,
   resolver: Pick<IrFromAstResolver, "dynamicClosureSignature"> | undefined,
+  checker: ts.TypeChecker,
 ) {
   const declarations = body.statements.filter(
     (statement): statement is ts.FunctionDeclaration =>
       isFunctionLocalDeclaration(statement) && resolver?.dynamicClosureSignature?.(statement) !== undefined,
   );
+  const formals = (body.parent as ts.FunctionLikeDeclaration).parameters;
   const parameters = new Set<string>();
-  for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
-    for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
-  return { declarations, parameters };
+  for (const parameter of formals) for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
+  const overlapsNonSimpleParameters =
+    declarations.some((declaration) => parameters.has(declaration.name!.text)) && !isSimpleParameterList(formals);
+  const names = new Map(hoistedBodyNames(body, checker));
+  // A var retains the incoming binding. A hoisted function initializes that name before the body runs.
+  for (const name of parameters) names.delete(name);
+  for (const declaration of declarations) names.set(declaration.name!.text, "cell");
+  return { declarations, parameters, names, overlapsNonSimpleParameters };
 }
 
 /** Statements whose bindings and values have already been established at entry. */
@@ -102,7 +124,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     else list.push(value);
   };
   const visit = (node: ts.Node, inFunction: boolean): void => {
-    const symbol = ts.isIdentifier(node) ? bindingSymbol(node, checker) : undefined;
+    const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
     if (symbol !== undefined) {
       add(references, symbol, node as ts.Identifier);
       if (inFunction) readByFunction.add(symbol);
@@ -134,14 +156,6 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   const bindings = { names, captured };
   analysed.set(body, bindings);
   return bindings;
-}
-
-/** The binding an identifier names; a shorthand property (`{ x }`) names its value's. */
-function bindingSymbol(identifier: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
-  const { parent } = identifier;
-  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
-    ? checker.getShorthandAssignmentValueSymbol(parent)
-    : checker.getSymbolAtLocation(identifier);
 }
 
 /** A parameter of `body`'s function, or a `let` statement's binding in it. */
@@ -273,25 +287,40 @@ function bindsName(binding: ts.BindingName, name: string): boolean {
   return [...collectPatternBindingNames(binding)].includes(name);
 }
 
-/** Parameter writes through a mapped arguments index share the parameter's existing cell when captured. */
+/**
+ * The names a function body writes, and which of its parameters need a slot. A parameter a function inside shares
+ * lives in its body entry's cell instead (`sharesCell`), when it is written through a mapped arguments index or (#7909)
+ * reassigned in a body the Prepared lane hoists (`hoistFunctionBody`, which a class constructor's `_init` body skips).
+ */
 export function functionMutations(
   fn: ts.FunctionLikeDeclaration,
-  options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "checker">,
+  options: Pick<
+    AstToIrOptions,
+    "unselected" | "functionCodeStrict" | "checker" | "resolver" | "constructorInitClassShape"
+  >,
 ) {
-  const mutatedLets = collectMutatedLetNames(fn.body && ts.isBlock(fn.body) ? fn.body : undefined, options.unselected);
+  const mutatedLets = collectMutatedLetNames(fn.body, options.unselected);
   const mapped = new Set<string>();
-  if (options.unselected && options.functionCodeStrict === false && ts.isFunctionDeclaration(fn)) {
+  // (#7926) Only a simple parameter list's arguments object is mapped (`argumentsUnmapped`).
+  if (
+    options.unselected &&
+    options.functionCodeStrict === false &&
+    isSimpleParameterList(fn.parameters) &&
+    ts.isFunctionDeclaration(fn)
+  ) {
     const { use, writes } = argumentsUsePlan(fn);
     if (use === "indexed") {
       for (const index of writes)
         if (index < fn.parameters.length) mapped.add((fn.parameters[index]!.name as ts.Identifier).text);
     }
   }
+  const hoistedBody = onPreparedDynamicLane(options.resolver) && options.constructorInitClassShape === undefined;
   return {
     mutatedLets,
     mutableParameter(parameter: ts.ParameterDeclaration, name: string): boolean {
-      if (!mapped.has(name)) return mutatedLets.has(name);
-      return !options.checker || !sharesCell(parameter, options.checker);
+      if (!mapped.has(name) && !mutatedLets.has(name)) return false;
+      const inCell = mapped.has(name) || hoistedBody;
+      return !inCell || !options.checker || !sharesCell(parameter, options.checker);
     },
   };
 }
@@ -319,18 +348,17 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
 }
 
 /** Locals and parameters explicitly assigned within this body, excluding nested functions. */
-export function collectMutatedLetNames(body: ts.Block | undefined, preparedForIn = false): Set<string> {
+export function collectMutatedLetNames(body: ts.ConciseBody | undefined, preparedForIn = false): Set<string> {
   const writes = new Set<string>();
   if (!body) return writes;
   const visit = (node: ts.Node): void => {
     // Skip nested function bodies — their writes belong to their own
     // scope. The outer `mutatedLets` only governs outer-scope `let`s.
     if (
-      node !== body &&
-      (ts.isFunctionDeclaration(node) ||
-        ts.isFunctionExpression(node) ||
-        ts.isArrowFunction(node) ||
-        ts.isMethodDeclaration(node))
+      ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node) ||
+      ts.isMethodDeclaration(node)
     ) {
       return;
     }
@@ -359,6 +387,6 @@ export function collectMutatedLetNames(body: ts.Block | undefined, preparedForIn
     }
     forEachChild(node, visit);
   };
-  forEachChild(body, visit);
+  visit(body);
   return writes;
 }

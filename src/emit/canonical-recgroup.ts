@@ -37,16 +37,8 @@
 // shared runtime provider exports the first helper family that consumes it.
 
 import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
-import type {
-  ArrayTypeDef,
-  FieldDef,
-  FuncTypeDef,
-  StructTypeDef,
-  SubTypeDef,
-  TypeDef,
-  ValType,
-  WasmModule,
-} from "../ir/types.js";
+import { structuralToken, type FlatTypeDef } from "../wasm/physical/type-tokens.js";
+import type { FieldDef, TypeDef, ValType, WasmModule } from "../ir/types.js";
 
 /**
  * The closed, ordered set of runtime GC type names that form the shared
@@ -97,9 +89,6 @@ export const RUNTIME_RECGROUP_ABI_VERSION = 3;
 
 const RUNTIME_NAME_SET = new Set(RUNTIME_RECGROUP_TYPE_NAMES);
 
-/** A flat type table member (no nested `rec` wrappers). */
-type FlatTypeDef = FuncTypeDef | StructTypeDef | ArrayTypeDef | SubTypeDef;
-
 /** The name a TypeDef carries, if any (func types may be anonymous). */
 function typeDefName(t: TypeDef): string | undefined {
   switch (t.kind) {
@@ -111,82 +100,6 @@ function typeDefName(t: TypeDef): string | undefined {
       return t.name;
     case "rec":
       return undefined;
-  }
-}
-
-/**
- * Canonicalize a ValType to a name-independent token. Ref types are encoded
- * relative to the group: a ref to a member of the group is `r<localIndex>`
- * (intra-group topology, position-relative — what canonicalization actually
- * compares), a ref outside the group is `x` (an opaque external marker — its
- * absolute index is not part of THIS group's canonical identity), and abstract
- * heap types pass through structurally.
- *
- * `localOf` maps an absolute type index to its 0-based position within the
- * group, or undefined if the index is not a group member.
- */
-function valTypeToken(t: ValType, localOf: (absIdx: number) => number | undefined): string {
-  switch (t.kind) {
-    case "ref":
-    case "ref_null": {
-      const local = localOf(t.typeIdx);
-      const nul = t.kind === "ref_null" ? "n" : "";
-      if (local !== undefined) return `${nul}r${local}`;
-      return `${nul}x`;
-    }
-    case "i32":
-      return t.boolean ? "i32b" : "i32";
-    case "i64":
-      return t.bigint ? "i64big" : "i64";
-    default:
-      return t.kind;
-  }
-}
-
-function fieldToken(f: FieldDef, localOf: (absIdx: number) => number | undefined): string {
-  return `${f.mutable ? "m" : ""}${valTypeToken(f.type, localOf)}`;
-}
-
-/** Structural token for a single (already-unwrapped) type def, relative to the group. */
-function structuralToken(t: FlatTypeDef, localOf: (absIdx: number) => number | undefined): string {
-  switch (t.kind) {
-    case "func": {
-      const p = t.params.map((v) => valTypeToken(v, localOf)).join(",");
-      const r = t.results.map((v) => valTypeToken(v, localOf)).join(",");
-      return `func(${p})->(${r})`;
-    }
-    case "struct": {
-      const sup =
-        t.superTypeIdx !== undefined && t.superTypeIdx >= 0
-          ? (() => {
-              const local = localOf(t.superTypeIdx);
-              return local !== undefined ? `sub r${local}${t.final ? "!" : ""} ` : `sub x${t.final ? "!" : ""} `;
-            })()
-          : // An omitted superTypeIdx emits a plain (implicitly final) struct,
-            // even if unused final metadata is present. Explicit roots follow
-            // the subtype header's finality, just like the binary parser below.
-            t.superTypeIdx !== undefined && !t.final
-            ? "open "
-            : "";
-      const fields = t.fields.map((f) => fieldToken(f, localOf)).join(";");
-      return `${sup}struct{${fields}}`;
-    }
-    case "array":
-      return `array<${t.mutable ? "m" : ""}${valTypeToken(t.element, localOf)}>`;
-    case "sub": {
-      const sup =
-        t.superType !== null
-          ? (() => {
-              const local = localOf(t.superType);
-              return local !== undefined ? `sub r${local}${t.final ? "!" : ""} ` : `sub x${t.final ? "!" : ""} `;
-            })()
-          : // A final parentless subtype has the same binary meaning as its
-            // plain composite type; only a nonfinal root needs a token prefix.
-            t.final
-            ? ""
-            : "open ";
-      return `${sup}${structuralToken(t.type, localOf)}`;
-    }
   }
 }
 
@@ -222,7 +135,7 @@ export function canonicalHashOfTypeGroup(group: readonly FlatTypeDef[], absIndic
 
   const parts: string[] = [`v${RUNTIME_RECGROUP_ABI_VERSION}`, `n${group.length}`];
   for (let i = 0; i < group.length; i++) {
-    parts.push(`${i}:${structuralToken(group[i]!, localOf)}`);
+    parts.push(`${i}:${structuralToken(group[i]!, { localOf })}`);
   }
   return fnv1a64(parts.join("|"));
 }
@@ -479,7 +392,12 @@ function parseBinaryTypeDef(c: BinaryCursor): FlatTypeDef {
   }
   if (tag === BINARY_TYPE.array) {
     const element = parseBinaryValType(c, true);
-    return { kind: "array", name: `#${c.offset}`, element, mutable: readByte(c) === 1 };
+    return {
+      kind: "array",
+      name: `#${c.offset}`,
+      element,
+      mutable: readByte(c) === 1,
+    };
   }
   if (tag === BINARY_TYPE.sub || tag === BINARY_TYPE.subFinal) {
     const superCount = readUnsignedLeb(c);
@@ -533,7 +451,12 @@ function parseBinaryTypeGroups(binary: Uint8Array): ParsedBinaryTypeGroup[] {
       groups.push({ start, end: absolute - 1, recursive: true, defs });
     } else {
       const start = absolute++;
-      groups.push({ start, end: start, recursive: false, defs: [parseBinaryTypeDef(c)] });
+      groups.push({
+        start,
+        end: start,
+        recursive: false,
+        defs: [parseBinaryTypeDef(c)],
+      });
     }
   }
   if (c.offset !== typeSection.length) throw new Error("trailing bytes in Wasm type section");

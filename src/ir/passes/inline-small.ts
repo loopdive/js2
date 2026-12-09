@@ -7,7 +7,7 @@
 // callee bodies into the caller's blocks, avoiding a `call` instruction at
 // lowering time.
 //
-// ## Scope (v1): single-block callees only
+// ## Scope: single-block callees with structured branches
 //
 // A callee is inlinable iff ALL of:
 //
@@ -19,7 +19,7 @@
 //     fall out of this slice.
 //   - Sole block's terminator is `return <value>` (exactly one value).
 //   - Callee is non-recursive (not part of any SCC, including self-loops).
-//   - Callee body ≤ N instructions (N = 10 by default).
+//   - Callee body ≤ N instructions, including both arms of structured branches (N = 10 by default).
 //   - Callee body contains no `raw.wasm` — its `ops` may reference
 //     function-local Wasm indices (local.get, etc.) which would be invalid
 //     in a different caller's local frame. Plain SSA ops (const, binary,
@@ -36,8 +36,8 @@
 // For each caller function, walk block instrs. For each `call` to an
 // inlinable callee:
 //
-//   1. Allocate a fresh IrValueId for every value the callee's block
-//      defines (instruction results). Parameters map directly to the
+//   1. Allocate a fresh IrValueId for every value defined by the callee's
+//      block and its structured arms. Parameters map directly to the
 //      caller's call-site argument values.
 //   2. Splice the callee's instructions into the caller's block at the
 //      call-site position, with operands + results rewritten through the
@@ -74,6 +74,7 @@ import {
   asValueId,
   forEachInstrDeep,
   forEachNestedBuffer,
+  mapNestedBuffers,
   type IrBlock,
   type IrBranch,
   type IrFunction,
@@ -154,25 +155,33 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModu
     byUnitId.set(fn.unitId, fn);
   }
 
-  const recursiveSet = computeRecursiveSet(mod, byUnitId);
-  const localUnitCallSiteCounts = computeLocalUnitCallSiteCounts(mod, byUnitId);
+  const { edges, callSiteCounts: localUnitCallSiteCounts } = collectLocalUnitCalls(mod, byUnitId);
+  const recursiveSet = computeRecursiveSet(edges);
   const externalCapabilityBoundaryUnits = computeExternalCapabilityBoundaryUnits(mod);
   const provenanceBearingUnitIds = new Set(
     mod.functions.filter(hasCountedStringAppendProvenance).map((fn) => fn.unitId),
   );
 
+  const inlineSizes = new Map<IrUnitId, number | null>();
+  const getInlineSize = (callee: IrFunction): number | null => {
+    const cached = inlineSizes.get(callee.unitId);
+    if (cached !== undefined) return cached;
+    const size =
+      inlineBodySize(
+        callee,
+        recursiveSet,
+        localUnitCallSiteCounts,
+        externalCapabilityBoundaryUnits,
+        provenanceBearingUnitIds,
+      ) ?? null;
+    inlineSizes.set(callee.unitId, size);
+    return size;
+  };
+
   const newFunctions: IrFunction[] = [];
   let anyChanged = false;
   for (const fn of mod.functions) {
-    const inlined = inlineIntoFunction(
-      fn,
-      byUnitId,
-      recursiveSet,
-      localUnitCallSiteCounts,
-      externalCapabilityBoundaryUnits,
-      provenanceBearingUnitIds,
-      registry,
-    );
+    const inlined = inlineIntoFunction(fn, byUnitId, getInlineSize, provenanceBearingUnitIds, registry);
     if (inlined !== fn) anyChanged = true;
     newFunctions.push(inlined);
   }
@@ -187,9 +196,7 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModu
 function inlineIntoFunction(
   caller: IrFunction,
   byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
-  recursiveSet: ReadonlySet<IrUnitId>,
-  localUnitCallSiteCounts: ReadonlyMap<IrUnitId, number>,
-  externalCapabilityBoundaryUnits: ReadonlySet<IrUnitId>,
+  getInlineSize: (callee: IrFunction) => number | null,
   provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
   registry?: AllocSiteRegistry,
 ): IrFunction {
@@ -206,7 +213,7 @@ function inlineIntoFunction(
   // scoped rename primitive. The shared exhaustive buffer authority makes this
   // barrier cover for/while, if, try, and for-of together. It runs before any
   // fresh ids or allocation forks, so a rejected caller is byte-for-byte
-  // unchanged. Body-bearing callees are already rejected by `canInline`.
+  // unchanged. Newly copied arms instead use a complete callee rename map.
   for (const block of caller.blocks) {
     for (const instr of block.instrs) {
       let hasNestedBuffer = false;
@@ -262,29 +269,20 @@ function inlineIntoFunction(
 
       const binding = rewritten.target.binding;
       const callee = binding.kind === "unit" ? byUnitId.get(binding.unitId) : undefined;
-      if (
-        !callee ||
-        !canInline(
-          callee,
-          recursiveSet,
-          localUnitCallSiteCounts,
-          externalCapabilityBoundaryUnits,
-          provenanceBearingUnitIds,
-        )
-      ) {
+      const calleeSize = callee ? getInlineSize(callee) : null;
+      if (!callee || calleeSize === null) {
         newInstrs.push(rewritten);
         continue;
       }
 
       const body = callee.blocks[0]!;
-      const calleeSize = body.instrs.length;
       const budget = Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_CALLEE_INSTRS);
       if (currentSize + calleeSize > budget) {
         newInstrs.push(rewritten);
         continue;
       }
 
-      // Return terminator shape — already guarded by `canInline`, but assert
+      // Return terminator shape — already guarded by `inlineBodySize`, but assert
       // locally so TypeScript narrows and we catch invariants slipping.
       const term = body.terminator;
       if (term.kind !== "return" || term.values.length !== 1) {
@@ -314,24 +312,21 @@ function inlineIntoFunction(
         calleeRename.set(callee.params[i]!.value, rewritten.args[i]!);
       }
       for (const inst of body.instrs) {
-        if (inst.result !== null) {
-          calleeRename.set(inst.result, asValueId(nextValueId++));
-        }
+        forEachInstrDeep(inst, (nested) => {
+          if (nested.result !== null) calleeRename.set(nested.result, asValueId(nextValueId++));
+        });
       }
-
-      // Splice callee body into caller (renamed). `canInline` rejects
-      // body-bearing instrs (forof.*, try, while.loop, for.loop), so we
-      // never need to recurse into nested body buffers here — see
-      // canInline's #1374 comment.
       for (const inst of body.instrs) {
-        // Rule 1 / fork: a spliced copy is a genuinely distinct runtime
-        // allocation, so fork a fresh AllocSiteId off the callee's site rather
-        // than sharing it (inlining the same callee twice must not conflate
-        // the two allocations — #747 escape analysis depends on this).
-        const renamed = offsetSlotIndex(renameAllInInstr(inst, calleeRename), slotOffset);
-        const site = inlineSourceSite(renamed.site, rewritten.site, caller.unitId);
-        const located = site === renamed.site ? renamed : { ...renamed, site };
-        newInstrs.push(forkInlineAllocation(located, registry));
+        newInstrs.push(
+          finishInlineClone(
+            renameInstrOperands(inst, calleeRename),
+            calleeRename,
+            slotOffset,
+            rewritten.site,
+            caller.unitId,
+            registry,
+          ),
+        );
       }
 
       // The call's result becomes the renamed return value for all downstream
@@ -394,151 +389,119 @@ function appendCalleeSlots(callee: IrFunction, callerSlots: IrSlotDef[]): number
   return offset;
 }
 
-/**
- * #6921 — shift a spliced instruction's slot reference into the caller's
- * table. Only top-level `slot.read` / `slot.write` can reference a callee
- * slot here: `canInline` rejects every buffer-bearing kind and every other
- * slot-indexed kind. The buffer assertion keeps a future `canInline`
- * relaxation from silently reintroducing unremapped nested slot uses.
- */
-function offsetSlotIndex(inst: IrInstr, offset: number): IrInstr {
-  forEachNestedBuffer(inst, () => {
-    throw new Error(`inlineSmall: cannot remap slots inside nested buffer of '${inst.kind}'`);
-  });
-  if (offset === 0) return inst;
-  if (inst.kind === "slot.read" || inst.kind === "slot.write") {
-    return { ...inst, slotIndex: inst.slotIndex + offset };
-  }
-  return inst;
+/** Operand rewriting already walked the arms. Finish each copied definition once. */
+function finishInlineClone(
+  instr: IrInstr,
+  rename: ReadonlyMap<IrValueId, IrValueId>,
+  slotOffset: number,
+  callSite: IrSiteId | undefined,
+  owner: IrUnitId,
+  registry: AllocSiteRegistry | undefined,
+): IrInstr {
+  const nested = mapNestedBuffers(instr, (buffer) =>
+    buffer.map((child) => finishInlineClone(child, rename, slotOffset, callSite, owner, registry)),
+  );
+  const relocated =
+    nested.kind === "slot.read" || nested.kind === "slot.write"
+      ? { ...nested, slotIndex: nested.slotIndex + slotOffset }
+      : nested;
+  const result = relocated.result === null ? null : mapId(rename, relocated.result);
+  const defined = result === relocated.result ? relocated : { ...relocated, result };
+  const site = inlineSourceSite(defined.site, callSite, owner);
+  return forkInlineAllocation(site === defined.site ? defined : { ...defined, site }, registry);
 }
 
 // ---------------------------------------------------------------------------
 // Inlinability check
 // ---------------------------------------------------------------------------
 
-function canInline(
+function inlineBodySize(
   callee: IrFunction,
   recursiveSet: ReadonlySet<IrUnitId>,
   localUnitCallSiteCounts: ReadonlyMap<IrUnitId, number>,
   externalCapabilityBoundaryUnits: ReadonlySet<IrUnitId>,
   provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
-): boolean {
-  if (provenanceBearingUnitIds.has(callee.unitId)) return false;
-  if (callee.blocks.length !== 1) return false;
-  if (recursiveSet.has(callee.unitId)) return false;
-  // Preserve a shared host/capability boundary when duplicating it would fan
-  // out across multiple local call sites. This is deliberately keyed by exact
-  // unit identity and exact structural import bindings: compatibility labels
-  // neither create nor erase the boundary. Single-site helpers still inline.
-  if ((localUnitCallSiteCounts.get(callee.unitId) ?? 0) > 1 && externalCapabilityBoundaryUnits.has(callee.unitId)) {
-    return false;
-  }
-  const body = callee.blocks[0]!;
-  if (body.instrs.length > MAX_CALLEE_INSTRS) return false;
-  const term = body.terminator;
-  if (term.kind !== "return") return false;
-  if (term.values.length !== 1) return false;
-  // #1374 — body-bearing instrs (forof.*, try, while.loop, for.loop) carry
-  // their own SSA def-spaces inside nested body buffers AND reference slot
-  // indices declared on the callee's `IrFunction.slots`. Splicing such a
-  // callee body into a caller without a deep SSA rename + slot migration
-  // would either leave duplicate SSA defs (caught later by `lower.ts`'s
-  // `registerInstrDefs` walk), produce stale local-index references that
-  // fail Wasm validation, or — when both happen at once — cause `lower.ts`
-  // emitter to infinite-recurse on a circular operand→result reference.
-  // Skip these conservatively. The caller still goes through IR; it just
-  // emits a regular `call` instr to the standalone callee. Lifting this
-  // restriction would require migrating callee slots into the caller and
-  // rewriting nested body-buffer SSA — out of scope for this slice.
-  // raw.wasm carries function-local backend indices that don't survive a
-  // change of enclosing function — conservative skip in the same spirit.
-  // #6921 — callee slots are remapped into the caller, which serves only
-  // top-level `slot.read` / `slot.write`. The pass does not transfer a
-  // captured environment or a suspension protocol, so callees carrying one
-  // are rejected outright (guards composed from #5387 / PR 5748), including a
-  // `PreparedIrFunction.asyncRuntime` backend attachment.
+): number | undefined {
   if (
+    callee.blocks.length !== 1 ||
+    provenanceBearingUnitIds.has(callee.unitId) ||
+    recursiveSet.has(callee.unitId) ||
     callee.generatorBufferSlot !== undefined ||
     callee.closureSubtype !== undefined ||
     callee.asyncPlan !== undefined ||
     callee.asyncRuntime !== undefined ||
     (callee.funcKind ?? "regular") !== "regular"
-  ) {
-    return false;
+  )
+    return;
+  // Import/capability boundaries stay shared across multiple local call sites.
+  if ((localUnitCallSiteCounts.get(callee.unitId) ?? 0) > 1 && externalCapabilityBoundaryUnits.has(callee.unitId))
+    return;
+  const body = callee.blocks[0]!;
+  if (
+    body.instrs.length > MAX_CALLEE_INSTRS ||
+    body.terminator.kind !== "return" ||
+    body.terminator.values.length !== 1
+  )
+    return;
+  let size = 0;
+  let supported = true;
+  for (const instr of body.instrs) {
+    forEachInstrDeep(instr, (nested) => {
+      size++;
+      supported &&= inlineInstructionSupported(nested);
+    });
+    if (!supported || size > MAX_CALLEE_INSTRS) return;
   }
-  for (const inst of body.instrs) {
-    if (inst.kind === "raw.wasm" || inst.kind === "closure.cap") return false;
-    if (inst.kind.startsWith("gen.")) return false;
-    if (
-      inst.kind === "forof.vec" ||
-      inst.kind === "forof.iter" ||
-      inst.kind === "forof.string" ||
-      inst.kind === "try" ||
-      inst.kind === "while.loop" ||
-      inst.kind === "for.loop" ||
-      // (#2856) The value-producing `if` (#1392) carries then/else arm
-      // buffers with their OWN SSA defs, which `renameAllInInstr` does not
-      // deep-rename — splicing one into a caller produced duplicate SSA
-      // defs (post-inline verify failure → silent legacy demote). It was
-      // missed when #1392 added the kind; latent until #2856's call-arg
-      // ref→ref_null widening made single-block callees with bounds-checked
-      // vec reads (emitSafeVecGet emits an `if`) actually inlinable.
-      inst.kind === "if" ||
-      // #2952 slice 2 — if.stmt carries nested body buffers (same deep-SSA
-      // concern as the loop kinds above); br.label references a loop label
-      // scoped to the callee (and is verifier-invalid at a block's top
-      // level anyway). Both skip conservatively.
-      inst.kind === "if.stmt" ||
-      inst.kind === "br.label" ||
-      // #2952 slice 4 — labeled.block / switch carry nested body buffers
-      // + callee-scoped labels; skip conservatively like if.stmt.
-      inst.kind === "labeled.block" ||
-      inst.kind === "switch" ||
-      // (#2856) early.return lowers to a Wasm `return` — spliced into a
-      // caller it would return from the CALLER, not simulate the callee's
-      // return, so it is never inlinable.
-      inst.kind === "early.return"
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return size;
 }
 
-// ---------------------------------------------------------------------------
-// External-boundary fan-out analysis
-// ---------------------------------------------------------------------------
+function inlineInstructionSupported(instr: IrInstr): boolean {
+  switch (instr.kind) {
+    case "if":
+    case "if.stmt":
+      return true;
+    // These instructions carry callee-relative control, slots, or backend state.
+    case "raw.wasm":
+    case "closure.cap":
+    case "forof.vec":
+    case "forof.iter":
+    case "forof.string":
+    case "try":
+    case "while.loop":
+    case "for.loop":
+    case "br.label":
+    case "labeled.block":
+    case "switch":
+    case "early.return":
+      return false;
+    default:
+      return !instr.kind.startsWith("gen.");
+  }
+}
 
 /**
- * Count every exact call to a locally-visible unit, including calls nested in
- * declarative instruction buffers. The count describes the input module, not
- * only callers that this pass can currently rewrite: a nested or otherwise
- * non-inlinable site still makes duplicating the same external boundary at a
- * different site a multi-site expansion.
+ * The call graph and fan-out count use the same local unit bindings. Calls
+ * in nested buffers count even when the pass cannot rewrite their sites.
  */
-function computeLocalUnitCallSiteCounts(
-  mod: IrModule,
-  byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
-): Map<IrUnitId, number> {
-  const counts = new Map<IrUnitId, number>();
+function collectLocalUnitCalls(mod: IrModule, byUnitId: ReadonlyMap<IrUnitId, IrFunction>) {
+  const edges = new Map<IrUnitId, Set<IrUnitId>>();
+  const callSiteCounts = new Map<IrUnitId, number>();
   for (const fn of mod.functions) {
+    const targets = new Set<IrUnitId>();
     for (const block of fn.blocks) {
       for (const instr of block.instrs) {
         forEachInstrDeep(instr, (nested) => {
-          if (
-            nested.kind !== "call" ||
-            nested.target.binding.kind !== "unit" ||
-            !byUnitId.has(nested.target.binding.unitId)
-          ) {
-            return;
-          }
-          const unitId = nested.target.binding.unitId;
-          counts.set(unitId, (counts.get(unitId) ?? 0) + 1);
+          if (nested.kind !== "call") return;
+          const binding = nested.target.binding;
+          if (binding.kind !== "unit" || !byUnitId.has(binding.unitId)) return;
+          targets.add(binding.unitId);
+          callSiteCounts.set(binding.unitId, (callSiteCounts.get(binding.unitId) ?? 0) + 1);
         });
       }
     }
+    edges.set(fn.unitId, targets);
   }
-  return counts;
+  return { edges, callSiteCounts };
 }
 
 /** Exact units whose bodies contain an external capability boundary. */
@@ -575,26 +538,10 @@ function isExternalCapabilityBoundary(instr: IrInstr): boolean {
  * bindings to locally-visible callees count — imports and providers do not
  * enter the graph even when their compatibility label matches a local unit.
  */
-function computeRecursiveSet(mod: IrModule, byUnitId: ReadonlyMap<IrUnitId, IrFunction>): Set<IrUnitId> {
-  const edges = new Map<IrUnitId, Set<IrUnitId>>();
-  for (const fn of mod.functions) {
-    const set = new Set<IrUnitId>();
-    for (const block of fn.blocks) {
-      for (const instr of block.instrs) {
-        if (
-          instr.kind === "call" &&
-          instr.target.binding.kind === "unit" &&
-          byUnitId.has(instr.target.binding.unitId)
-        ) {
-          set.add(instr.target.binding.unitId);
-        }
-      }
-    }
-    edges.set(fn.unitId, set);
-  }
+function computeRecursiveSet(edges: ReadonlyMap<IrUnitId, ReadonlySet<IrUnitId>>): Set<IrUnitId> {
   const recursive = new Set<IrUnitId>();
-  for (const fn of mod.functions) {
-    if (reachesSelf(fn.unitId, edges)) recursive.add(fn.unitId);
+  for (const unitId of edges.keys()) {
+    if (reachesSelf(unitId, edges)) recursive.add(unitId);
   }
   return recursive;
 }
@@ -1056,6 +1003,7 @@ export function renameInstrOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId
       return { ...inst, value: v };
     }
     case "gen.epilogue":
+    case "gen.start":
       // No operands to rewrite.
       return inst;
     // Slice 7b (#1169f): yield* delegation.
@@ -1243,7 +1191,8 @@ export function renameInstrOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId
     // (#1373 Phase B) Async / await IR nodes — rename single operand.
     // Phase C may need richer renaming (continuation-closure capture
     // sets); for now the simple operand rename is sufficient.
-    case "await": {
+    case "await":
+    case "gen.yield": {
       const op = mapId(rename, inst.operand);
       if (op === inst.operand) return inst;
       return { ...inst, operand: op };
@@ -1281,19 +1230,6 @@ export function renameInstrOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId
       );
     }
   }
-}
-
-/**
- * Rewrite operands AND result through `rename`. Used when splicing a callee
- * instruction into the caller — every callee-scope id (including results)
- * must be mapped to a caller-scope id.
- */
-function renameAllInInstr(inst: IrInstr, rename: ReadonlyMap<IrValueId, IrValueId>): IrInstr {
-  const operandsRenamed = renameInstrOperands(inst, rename);
-  if (operandsRenamed.result === null) return operandsRenamed;
-  const newResult = rename.get(operandsRenamed.result) ?? operandsRenamed.result;
-  if (newResult === operandsRenamed.result) return operandsRenamed;
-  return { ...operandsRenamed, result: newResult };
 }
 
 function renameTerminatorOperands(t: IrTerminator, rename: ReadonlyMap<IrValueId, IrValueId>): IrTerminator {

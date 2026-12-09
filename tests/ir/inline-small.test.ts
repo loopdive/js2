@@ -36,6 +36,8 @@ import {
   type IrValueId,
 } from "../../src/ir/index.js";
 import { createIrCountedStringAppendSiteId } from "../../src/ir/counted-string-append-provenance.js";
+import { AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
+import { IrFunctionBuilder } from "../../src/ir/builder.js";
 import { inlineSmall } from "../../src/ir/passes/inline-small.js";
 import { IR_STRING_REPEAT_FN } from "../../src/ir/string-runtime.js";
 import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js";
@@ -85,6 +87,46 @@ function makeAbsCallee(): IrFunction {
     ],
     exported: false,
     valueCount: 5,
+  };
+}
+
+function makeStructuredAbsCallee(): IrFunction {
+  const base = makeAbsCallee();
+  const block = base.blocks[0]!;
+  return {
+    ...base,
+    slots: [{ index: 0, name: "absolute", type: F64 }],
+    blocks: [
+      {
+        ...block,
+        instrs: [
+          ...block.instrs.slice(0, 2),
+          {
+            kind: "if.stmt",
+            cond: id(2),
+            then: [
+              block.instrs[2]!,
+              { kind: "slot.write", slotIndex: 0, value: id(3), result: null, resultType: null },
+            ],
+            else: [{ kind: "slot.write", slotIndex: 0, value: id(0), result: null, resultType: null }],
+            result: null,
+            resultType: null,
+          },
+          {
+            kind: "if",
+            cond: id(2),
+            then: [{ kind: "slot.read", slotIndex: 0, result: id(4), resultType: F64 }],
+            thenValue: id(4),
+            else: [{ kind: "slot.read", slotIndex: 0, result: id(5), resultType: F64 }],
+            elseValue: id(5),
+            result: id(6),
+            resultType: F64,
+          },
+        ],
+        terminator: { kind: "return", values: [id(6)] },
+      },
+    ],
+    valueCount: 7,
   };
 }
 
@@ -516,6 +558,152 @@ describe("#1167b — inlineSmall (unit)", () => {
     expect(sel.whenFalse).toBe(id(0));
   });
 
+  it("clones structured arm definitions and slots independently at each call site", () => {
+    const callee = makeStructuredAbsCallee();
+    const base = makeRunCaller(callee);
+    const block = base.blocks[0]!;
+    const caller: IrFunction = {
+      ...base,
+      slots: [{ index: 0, name: "caller", type: F64 }],
+      blocks: [
+        {
+          ...block,
+          instrs: [
+            block.instrs[0]!,
+            { kind: "call", target: irUnitFuncRef(callee), args: [id(1)], result: id(2), resultType: F64 },
+            { kind: "binary", op: "f64.add", lhs: id(1), rhs: id(2), result: id(3), resultType: F64 },
+          ],
+          terminator: { kind: "return", values: [id(3)] },
+        },
+      ],
+      valueCount: 4,
+    };
+    expect(verifyIrFunction(callee)).toEqual([]);
+    const inlined = inlineSmall({ functions: [callee, caller] }).functions[1]!;
+    expect(verifyIrFunction(inlined)).toEqual([]);
+    expect(inlined.slots?.map(({ index }) => index)).toEqual([0, 1, 2]);
+    const instructions = inlined.blocks[0]!.instrs;
+    const values = instructions.filter((instr) => instr.kind === "if");
+    const writes = instructions.filter((instr) => instr.kind === "if.stmt");
+    expect(instructions.some((instr) => instr.kind === "call")).toBe(false);
+    expect(values).toHaveLength(2);
+    expect(writes).toHaveLength(2);
+    for (const [site, slotIndex] of [1, 2].entries()) {
+      const result = values[site]!;
+      expect(result.then).toEqual([
+        expect.objectContaining({ kind: "slot.read", slotIndex, result: result.thenValue }),
+      ]);
+      expect(result.else).toEqual([
+        expect.objectContaining({ kind: "slot.read", slotIndex, result: result.elseValue }),
+      ]);
+      expect(writes[site]!.then[1]).toMatchObject({ kind: "slot.write", slotIndex });
+      expect(writes[site]!.else[0]).toMatchObject({ kind: "slot.write", slotIndex });
+    }
+    expect(instructions.at(-1)).toMatchObject({ kind: "binary", lhs: values[0]!.result, rhs: values[1]!.result });
+  });
+
+  it("forks an allocation in each copied arm with its own call-site provenance", () => {
+    const registry = new AllocSiteRegistry();
+    const calleeIdentity = irIdentities.next("allocate");
+    const callerIdentity = irIdentities.next("run");
+    const site = (donorUnitId: IrFunction["unitId"], start: number) =>
+      ({
+        line: 1,
+        column: start,
+        origin: {
+          kind: "source",
+          point: {
+            sourceId: irIdentities.sourceId,
+            donorUnitId,
+            analyzed: { start, end: start + 1 },
+            original: { start, end: start + 1 },
+            mapping: "exact",
+          },
+        },
+      }) as const;
+    const donorSite = site(calleeIdentity.unitId, 10);
+    const callSites = [site(callerIdentity.unitId, 30), site(callerIdentity.unitId, 50)];
+    const calleeBuilder = new IrFunctionBuilder(calleeIdentity, [STRING], false, registry, undefined, true);
+    const calleeCondition = calleeBuilder.addParam("cond", BOOL);
+    const fallback = calleeBuilder.addParam("fallback", STRING);
+    calleeBuilder.openBlock();
+    calleeBuilder.withSourceSite(donorSite, () => {
+      const answer = calleeBuilder.emitIfElseValue(
+        calleeCondition,
+        () => calleeBuilder.emitStringConst("chosen"),
+        () => fallback,
+        STRING,
+      );
+      calleeBuilder.terminate({ kind: "return", values: [answer] });
+    });
+    const callee = calleeBuilder.finish();
+    const donor = callee.blocks[0]!.instrs[0]!;
+    if (donor.kind !== "if") throw new Error("fixture must have a structured branch");
+    const donorAllocation = donor.then[0]!.alloc!;
+
+    const callerBuilder = new IrFunctionBuilder(callerIdentity, [STRING], true, registry, undefined, true);
+    const condition = callerBuilder.addParam("cond", BOOL);
+    const fallbackArgument = callerBuilder.addParam("fallback", STRING);
+    callerBuilder.openBlock();
+    const copies = callSites.map((callSite) =>
+      callerBuilder.withSourceSite(
+        callSite,
+        () => callerBuilder.emitCall(irUnitFuncRef(callee), [condition, fallbackArgument], STRING)!,
+      ),
+    );
+    callerBuilder.withSourceSite(callSites[1]!, () => {
+      const combined = callerBuilder.emitStringConcat(copies[0]!, copies[1]!);
+      callerBuilder.terminate({ kind: "return", values: [combined] });
+    });
+    const caller = callerBuilder.finish();
+
+    const inlined = inlineSmall({ functions: [callee, caller] }, registry).functions[1]!;
+    expect(verifyIrFunction(inlined)).toEqual([]);
+    const forks = inlined.blocks[0]!.instrs.filter((instr) => instr.kind === "if").map((instr) => instr.then[0]!);
+    expect(forks).toHaveLength(2);
+    expect(new Set([donorAllocation, ...forks.map((instr) => instr.alloc)]).size).toBe(3);
+    for (const [index, fork] of forks.entries()) {
+      const expected = {
+        ...donorSite,
+        origin: { ...donorSite.origin, inlinedAt: [callSites[index]!.origin.point] },
+      };
+      expect(fork.site).toEqual(expected);
+      expect(registry.resolve(fork.alloc!)?.origin).toEqual(expected);
+    }
+    expect(registry.resolve(donorAllocation)?.origin).toEqual(donorSite);
+  });
+
+  it("counts both arms against the callee size budget", () => {
+    const base = makeStructuredAbsCallee();
+    const block = base.blocks[0]!;
+    const branch = block.instrs[3]!;
+    if (branch.kind !== "if") throw new Error("fixture must end in a value-producing if");
+    const oversized: IrFunction = {
+      ...base,
+      blocks: [
+        {
+          ...block,
+          instrs: [
+            ...block.instrs.slice(0, -1),
+            {
+              ...branch,
+              else: [
+                ...branch.else,
+                { kind: "const", value: { kind: "f64", value: 1 }, result: id(7), resultType: F64 },
+                { kind: "binary", op: "f64.add", lhs: id(5), rhs: id(7), result: id(8), resultType: F64 },
+              ],
+              elseValue: id(8),
+            },
+          ],
+        },
+      ],
+      valueCount: 9,
+    };
+    expect(verifyIrFunction(oversized)).toEqual([]);
+    const caller = makeRunCaller(oversized);
+    expect(inlineSmall({ functions: [oversized, caller] }).functions[1]).toBe(caller);
+  });
+
   it("counts nested local call sites and preserves a shared imported capability boundary", () => {
     const callee = makeImportedBoundaryCallee("host-backed");
     const directCaller = makeZeroArgCaller("direct", irUnitFuncRef(callee));
@@ -639,6 +827,53 @@ describe("#1167b — inlineSmall (unit)", () => {
     // Nothing changed — both references are the same.
     expect(out.functions[0]).toBe(rec);
     expect(out.functions[1]).toBe(caller);
+  });
+
+  it.each(["self", "mutual"])("keeps a call when a structured arm creates a %s cycle", (cycle) => {
+    const base = makeAbsCallee();
+    const recIdentity = irIdentities.next("rec");
+    const peerIdentity = irIdentities.next("peer");
+    const block = base.blocks[0]!;
+    const rec: IrFunction = {
+      ...base,
+      ...recIdentity,
+      blocks: [
+        {
+          ...block,
+          instrs: [
+            ...block.instrs.slice(0, 2),
+            {
+              kind: "if",
+              cond: id(2),
+              then: [
+                block.instrs[2]!,
+                {
+                  kind: "call",
+                  target: irUnitFuncRef(cycle === "self" ? recIdentity : peerIdentity),
+                  args: [id(3)],
+                  result: id(4),
+                  resultType: F64,
+                },
+              ],
+              thenValue: id(4),
+              else: [],
+              elseValue: id(0),
+              result: id(5),
+              resultType: F64,
+            },
+          ],
+          terminator: { kind: "return", values: [id(5)] },
+        },
+      ],
+      valueCount: 6,
+    };
+    const peer = { ...makeRunCaller(rec), ...peerIdentity, exported: false };
+    const caller = makeRunCaller(rec);
+    const functions = cycle === "self" ? [rec, caller] : [rec, peer, caller];
+    for (const fn of functions) expect(verifyIrFunction(fn)).toEqual([]);
+
+    const module = { functions };
+    expect(inlineSmall(module)).toBe(module);
   });
 
   it("uses exact unit identities when duplicate display names include a recursive function", () => {
@@ -892,6 +1127,60 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
     expect(run(3)).toBe(6);
     expect(run(-4)).toBe(-8);
     expect(run(0)).toBe(0);
+  });
+
+  it("inlines a structured branch through the Prepared Standalone entry", async () => {
+    const result = await compile(
+      `
+        function positiveOrZero(n: number): number {
+          let x = n;
+          if (n < 0) x = 0;
+          return x;
+        }
+        export function run(n: number): number { return positiveOrZero(n); }
+      `,
+      {
+        fileName: "structured-inline.ts",
+        target: "standalone",
+        wholeProgram: { kind: "prepared-program-required", version: 1 },
+        emitWat: true,
+      },
+    );
+    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
+    const runBody = extractFuncBody(result.wat, "run");
+    expect(runBody).toContain("(if");
+    expect(runBody).not.toContain("call ");
+    const module = await WebAssembly.compile(result.binary);
+    expect(WebAssembly.Module.imports(module)).toEqual([]);
+    const instance = await WebAssembly.instantiate(module, {});
+    const run = instance.exports.run as (n: number) => number;
+    expect(run(-4)).toBe(0);
+    expect(run(7)).toBe(7);
+  });
+
+  it("keeps a structured recursive call through the Prepared Standalone entry", async () => {
+    const result = await compile(
+      `
+        function rec(n: number): number { return n < 1 ? 3 : rec(n - 1); }
+        export function run(n: number): number { return rec(n); }
+      `,
+      {
+        fileName: "structured-inline-recursion.ts",
+        target: "standalone",
+        wholeProgram: { kind: "prepared-program-required", version: 1 },
+        emitWat: true,
+      },
+    );
+    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
+    const runBody = extractFuncBody(result.wat, "run");
+    expect(runBody).toMatch(/\b(?:return_)?call \d+/);
+    expect(runBody).not.toContain("(if");
+    const module = await WebAssembly.compile(result.binary);
+    expect(WebAssembly.Module.imports(module)).toEqual([]);
+    const instance = await WebAssembly.instantiate(module, {});
+    const run = instance.exports.run as (n: number) => number;
+    expect(run(0)).toBe(3);
+    expect(run(5)).toBe(3);
   });
 
   it("does NOT inline a recursive callee: run body still contains a call", async () => {

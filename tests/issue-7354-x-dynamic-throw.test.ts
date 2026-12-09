@@ -13,6 +13,8 @@ import type { IrFunction, IrInstr } from "../src/ir/core/nodes.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
+  compileMulti,
+  requiredPreparedAbortBodies,
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
@@ -179,12 +181,6 @@ describe("#7354 X — throw and catch with the Prepared dynamic value", () => {
   // this list is also what keeps `TYPEOF_KIND` (the `typeof` answers of the admitted kinds) complete.
   it.each([
     ["a typed Boolean throw", "try { throw true; } catch (e) { if (!e) throw 1; }", "throw val not in slice 9"],
-    [
-      "a TDZ ReferenceError",
-      "function f() { return x; }\ntry { f(); } catch (e) { if (!e) throw 1; }\nlet x = 1;",
-      // (#7354 L0c) The lane has no ReferenceError to throw, so the TDZ check refuses its function.
-      "TDZ check of 'x' has no Prepared throw in f",
-    ],
     // (#7579) "a vector store" left this table: an array literal is the realm's array, whose store throws no null.
     [
       "a call through a dynamic value in a program without a function value (always a TypeError)",
@@ -205,11 +201,53 @@ describe("#7354 X — throw and catch with the Prepared dynamic value", () => {
     expect(messages(result).join("\n")).toContain(expected);
   });
 
-  // (#7354 L0c) Without a catch too, the TDZ check refuses only its function, whose body is the run-time abort.
-  it("ends a TDZ ReferenceError in a program without a catch at its function's abort", async () => {
-    expect(await abortBodies("function f() { return x; }\nf();\nlet x = 1;")).toEqual([
-      "f: ir/from-ast: TDZ check of 'x' has no Prepared throw in f",
-    ]);
+  it.each(["return x", "x = 2"])(
+    "throws the realm's ReferenceError for an early lexical access: %s",
+    async (access) => {
+      await twice(
+        (answer) => `function f() { ${access}; }
+        function probe() { try { f(); } catch (e) { return e instanceof ReferenceError && e.name === 'ReferenceError'; } return false; }
+        if (probe() !== ${answer}) throw 1;
+        let x = 1; f();`,
+        "true",
+        "false",
+      );
+    },
+  );
+
+  it("preserves the error prototype when source never reads the constructor binding", async () => {
+    await twice(
+      (answer) => `function read() { return x; }
+        try { read(); throw 1; } catch (e) { if (!(e instanceof Error) || e.name !== ${answer}) throw 2; }
+        const x = 1;`,
+      "'ReferenceError'",
+      "'TypeError'",
+    );
+  });
+
+  it("raises an uncaught TDZ exception and can read the initialized value", async () => {
+    const source = "function f() { return x; }\nf();\nlet x = 1;";
+    expect(await abortBodies(source)).toEqual([]);
+    expect(await run(source)).toBe("threw");
+    expect(await run("function f() { return x; } let x = 3; if (f() !== 3) throw 1;")).toBe("returned");
+  });
+
+  it("checks a dependency's lexical initialization before an exported function reads it", async () => {
+    const compiled = await compileMulti(
+      {
+        "leaf.mjs": "export const marker = 17;",
+        "entry.ts": 'import {marker} from "./leaf.mjs"; export function read():number { return marker; }',
+      },
+      "entry.ts",
+      { ...options(), fileName: "entry.ts", deferTopLevelInit: true },
+    );
+    expect(compiled.success).toBe(true);
+    expect(requiredPreparedAbortBodies(compiled)).toEqual([]);
+    const exports = instantiatePreparedArtifact(compiled).instance.exports;
+    const read = exports.read as () => number;
+    expect(read).toThrow(WebAssembly.Exception);
+    (exports.__module_init as () => void)();
+    expect(read()).toBe(17);
   });
 
   // (#7354 O2) An ordinary object is a kind of the dynamic value, so a thrown object reaches the catch binding as

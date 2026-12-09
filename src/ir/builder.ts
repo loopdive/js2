@@ -92,10 +92,6 @@ export class IrFunctionBuilder {
   // before the first block is opened. Default is `"regular"` (no special
   // treatment in lowering).
   private funcKind: "regular" | "generator" | "async" = "regular";
-  // Slice 7a (#1169f): for `funcKind === "generator"` only — the slot
-  // index of the `__gen_buffer` Wasm-local. Set when the generator
-  // prologue is emitted in from-ast.
-  private generatorBufferSlot: number | undefined = undefined;
   // #2952 slice 2 — per-function loop-label allocator (see IrLabelId in
   // nodes.ts). Labels identify loop frames for `br.label`; unlabeled
   // break/continue resolve to the innermost loop's synthesised label.
@@ -278,7 +274,20 @@ export class IrFunctionBuilder {
     return result;
   }
 
-  emitCall(target: IrFuncRef, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null {
+  /** (#7839) A call with a result type answers its value: no caller needs a void check. */
+  emitCall(target: IrFuncRef, args: readonly IrValueId[], resultType: IrType, prototypeMethod?: string): IrValueId;
+  emitCall(
+    target: IrFuncRef,
+    args: readonly IrValueId[],
+    resultType: IrType | null,
+    prototypeMethod?: string,
+  ): IrValueId | null;
+  emitCall(
+    target: IrFuncRef,
+    args: readonly IrValueId[],
+    resultType: IrType | null,
+    prototypeMethod?: string,
+  ): IrValueId | null {
     let result: IrValueId | null = null;
     if (resultType !== null) {
       result = this.allocator.fresh();
@@ -289,7 +298,15 @@ export class IrFunctionBuilder {
     // emitted Wasm is unchanged), and gives the analysis an attachment point
     // for call-result origin rules (JSON.parse, string methods, …).
     const alloc = resultType?.kind === "string" ? this.allocId("string", resultType) : undefined;
-    this.pushInstr({ kind: "call", target, args: [...args], result, resultType, alloc });
+    this.pushInstr({
+      kind: "call",
+      target,
+      args: [...args],
+      result,
+      resultType,
+      alloc,
+      ...(prototypeMethod && { prototypeMethod }),
+    });
     return result;
   }
 
@@ -1141,7 +1158,9 @@ export class IrFunctionBuilder {
     signature: IrClosureSignature,
     captureFieldTypes: readonly IrType[],
     captures: readonly IrValueId[],
-    options: Pick<NonNullable<IrFunction["closureSubtype"]>, "hostOneShot" | "domCallbackAuthority"> = {},
+    options: Pick<NonNullable<IrFunction["closureSubtype"]>, "hostOneShot" | "domCallbackAuthority"> & {
+      readonly prototypeMethod?: string;
+    } = {},
   ): IrValueId {
     if (captureFieldTypes.length !== captures.length) {
       throw new Error(
@@ -1158,6 +1177,7 @@ export class IrFunctionBuilder {
       signature,
       captureFieldTypes: [...captureFieldTypes],
       captures: [...captures],
+      ...(options.prototypeMethod && { prototypeMethod: options.prototypeMethod }),
       ...(options.hostOneShot ? { hostOneShot: true } : {}),
       ...(options.domCallbackAuthority ? { domCallbackAuthority: options.domCallbackAuthority } : {}),
       result,
@@ -1558,14 +1578,13 @@ export class IrFunctionBuilder {
     });
   }
 
-  /**
-   * Slice 10 (#1169i) — emit `extern.regex` for a `/pattern/flags`
-   * RegExp literal. Result is `{ kind: "extern", className: "RegExp" }`
-   * (opaque externref handle to the RegExp instance).
-   */
-  emitRegExpLiteral(pattern: string, flags: string): IrValueId {
+  /** The source plan supplies the realm carrier type for a native literal. */
+  emitRegExpLiteral(
+    pattern: string,
+    flags: string,
+    resultType: IrType = { kind: "extern", className: "RegExp" },
+  ): IrValueId {
     const result = this.allocator.fresh();
-    const resultType: IrType = { kind: "extern", className: "RegExp" };
     this.valueTypes.set(result, resultType);
     const alloc = this.allocId("extern", resultType);
     this.pushInstr({
@@ -1614,7 +1633,6 @@ export class IrFunctionBuilder {
       ...(closureSubtype ? { closureSubtype } : {}),
       ...(this.slotDefs.length > 0 ? { slots: [...this.slotDefs] } : {}),
       ...(this.funcKind !== "regular" ? { funcKind: this.funcKind } : {}),
-      ...(this.generatorBufferSlot !== undefined ? { generatorBufferSlot: this.generatorBufferSlot } : {}),
     };
   }
 
@@ -1630,20 +1648,6 @@ export class IrFunctionBuilder {
       throw new Error(`IrFunctionBuilder: setFuncKind conflict in ${this.id.name} (was ${this.funcKind}, now ${kind})`);
     }
     this.funcKind = kind;
-  }
-
-  /**
-   * Slice 7a (#1169f): record the slot index of the `__gen_buffer`
-   * Wasm-local. Called from the generator-prologue emitter in from-ast
-   * after `declareSlot("__gen_buffer", { kind: "externref" })` allocates
-   * the slot. The lowerer reads this when expanding `gen.push` /
-   * `gen.epilogue`.
-   */
-  setGeneratorBufferSlot(slotIndex: number): void {
-    if (this.funcKind !== "generator") {
-      throw new Error(`IrFunctionBuilder: setGeneratorBufferSlot requires funcKind=generator (${this.id.name})`);
-    }
-    this.generatorBufferSlot = slotIndex;
   }
 
   /**
@@ -1674,33 +1678,24 @@ export class IrFunctionBuilder {
     return result;
   }
 
-  /** Emit a `gen.push` instr — push a yielded value onto the buffer. */
-  emitGenPush(value: IrValueId): void {
-    if (this.funcKind !== "generator") {
-      throw new Error(`IrFunctionBuilder: emitGenPush requires funcKind=generator (${this.id.name})`);
-    }
-    this.pushInstr({ kind: "gen.push", value, result: null, resultType: null });
+  /** (#7850) Emit `gen.start` (GeneratorStart); the result is the ignored first `next` argument. */
+  emitGenStart(): IrValueId {
+    return this.emitGenSuspend((result, resultType) => ({ kind: "gen.start", result, resultType }));
   }
 
-  /**
-   * Emit a `gen.epilogue` instr — produce the Generator-like object via
-   * `__create_generator(buffer, pendingThrow)`. Returns the SSA value of
-   * the resulting externref (the Generator object), suitable for use in a
-   * `return [result]` terminator.
-   */
-  emitGenEpilogue(): IrValueId {
+  /** (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends. */
+  emitGenYield(operand: IrValueId): IrValueId {
+    return this.emitGenSuspend((result, resultType) => ({ kind: "gen.yield", operand, result, resultType }));
+  }
+
+  private emitGenSuspend(instr: (result: IrValueId, resultType: IrType) => IrInstr): IrValueId {
     if (this.funcKind !== "generator") {
-      throw new Error(`IrFunctionBuilder: emitGenEpilogue requires funcKind=generator (${this.id.name})`);
-    }
-    if (this.generatorBufferSlot === undefined) {
-      throw new Error(`IrFunctionBuilder: emitGenEpilogue requires setGeneratorBufferSlot first (${this.id.name})`);
+      throw new Error(`IrFunctionBuilder: generator suspensions require funcKind=generator (${this.id.name})`);
     }
     const result = this.allocator.fresh();
-    const resultType: IrType = irVal({ kind: "externref" });
+    const resultType = irDynamic();
     this.valueTypes.set(result, resultType);
-    // `__create_generator(buffer)` allocates the Generator object (black-box).
-    const alloc = this.allocId("generator", resultType);
-    this.pushInstr({ kind: "gen.epilogue", result, resultType, alloc });
+    this.pushInstr(instr(result, resultType));
     return result;
   }
 
@@ -1716,26 +1711,6 @@ export class IrFunctionBuilder {
       throw new Error(`IrFunctionBuilder: emitGenYieldStar requires funcKind=generator (${this.id.name})`);
     }
     this.pushInstr({ kind: "gen.yieldStar", inner, result: null, resultType: null });
-  }
-
-  /**
-   * #2951: emit a `gen.setReturn` instr — stash a generator's `return
-   * <value>` on the buffer via `__gen_set_return(buf, value)`. The lowerer
-   * BOXES `value` to externref (f64 → __box_number; i32 → convert+box;
-   * ref/ref_null → extern.convert_any; externref → pass through). The caller
-   * passes `value` in its NATIVE dispatch shape (f64 / i32 stay native;
-   * reference-shaped values coerced to externref upstream), exactly like
-   * `emitGenPush`. Guarded on `funcKind === "generator"` +
-   * `generatorBufferSlot` set (mirrors the `emitGenPush` guards).
-   */
-  emitGenSetReturn(value: IrValueId): void {
-    if (this.funcKind !== "generator") {
-      throw new Error(`IrFunctionBuilder: emitGenSetReturn requires funcKind=generator (${this.id.name})`);
-    }
-    if (this.generatorBufferSlot === undefined) {
-      throw new Error(`IrFunctionBuilder: emitGenSetReturn requires setGeneratorBufferSlot first (${this.id.name})`);
-    }
-    this.pushInstr({ kind: "gen.setReturn", value, result: null, resultType: null });
   }
 
   private requireBlock(): OpenBlock {

@@ -67,6 +67,39 @@ describe("#7354 M1 — the TypeError the legalization raises", () => {
 });
 
 describe("#7354 M1 — keys a built-in prototype holds", () => {
+  it(
+    "enumerates a dynamic object in a function's final for-in",
+    () => agreesWithNode('function f(v){ for (var k in v) { out += k; } } var out = ""; f({a:1});'),
+    180_000,
+  );
+
+  it(
+    "reads the UTF-16 length of a string argument",
+    () => agreesWithNode('function f(v){ return v.length; } var out = String(f("a😀"));'),
+    180_000,
+  );
+
+  it(
+    "reads a string argument's first indexed property and misses on an empty string",
+    () => agreesWithNode("function f(v){ return v['0']; } var out = f('abc') + ',' + String(f(''));"),
+    180_000,
+  );
+
+  it(
+    "reads Number.prototype.toFixed from a primitive number argument",
+    () => agreesWithNode("function f(v){ return typeof v.toFixed; } var out = f(1);"),
+    180_000,
+  );
+
+  it(
+    "reads the realm's charAt function from a primitive string argument",
+    () =>
+      agreesWithNode(
+        "function f(v){ return v.charAt; } var out = typeof f('a') + ',' + String(f('a') === String.prototype.charAt);",
+      ),
+    180_000,
+  );
+
   // C3: the catalog's Object.prototype keys are the one list. (#7354 C2) Off an object, a data key is found on the
   // object's own or source-built chain, else it is Object.prototype's, which the realm lacks: the abort. The accessor
   // `__proto__` is the only key no object can answer, so it still refuses at compile time.
@@ -115,10 +148,6 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   // (the TypeError), so the kind that cannot answer is the abort. (#7354 F1, D4) A write of Object.prototype's
   // writable data key `toString` creates an own property (tests/issue-7354-f1-function-kind.test.ts).
   it.each([
-    ["B23: a string's length", "function f(v){ return v.length; } f('abc');"],
-    ["B23: a string's index key", "function f(v){ return v['0']; } f('abc');"],
-    ["B24: Number.prototype.toFixed", "function f(v){ return v.toFixed; } f(1);"],
-    ["B24: String.prototype.charAt", "function f(v){ return v.charAt; } f('a');"],
     ["B24: Object.prototype.valueOf", "function f(v){ return v.valueOf; } f(true);"],
     // C6: the `__proto__` accessor's setter answers for a primitive receiver even in strict code.
     ["C6: a sloppy __proto__ write", "function f(v){ v.__proto__ = 2; } f(1);"],
@@ -127,7 +156,7 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
 
   // The kinds that answer still answer beside an aborting one.
   it(
-    "answers a nullish receiver's TypeError where its string arm would abort",
+    "throws TypeError when a length read receives null or undefined",
     () =>
       agreesWithNode(
         "function f(v){ try { return v.length; } catch (e) { return 'T'; } } var out = ''; out = out + f(undefined); out = out + f(null);",
@@ -140,11 +169,6 @@ describe("#7354 M1 — refusals that stay", () => {
   it.each([
     // C5 (a computed key) left this table: #7579 lowers the key as the dynamic value and legalizes it
     // (tests/issue-7579-array-literals.test.ts).
-    [
-      "E38: Object.prototype.toString of an object in a program that names Symbol",
-      "function f(v){ return Object.prototype.toString.call(v); } var s = typeof Symbol; f({});",
-      gapText("Object.prototype.toString of an object in a program that names 'Symbol'"),
-    ],
     // (#7354 F2) A method call is a Get and a call through its value; without a function value it is always the
     // TypeError (tests/issue-7354-f2-calls-through-values).
     [
@@ -152,25 +176,35 @@ describe("#7354 M1 — refusals that stay", () => {
       "function f(v){ return v.m(); } f({});",
       gapText("js.closure.call:0 in a program that creates no function value"),
     ],
-    ["G45: in", "function f(v){ return 'a' in v; } f({a:1});", gapText("__extern_has")],
-    [
-      "G45: for-in",
-      "function f(v){ for (var k in v) {} } f({a:1});",
-      "ir/from-ast: unsupported tail statement ForInStatement in f",
-    ],
     // (#7354 O1) Object.defineProperty and its three siblings run (tests/issue-7354-o1-*); a static the catalog does
     // not mark native stays refused: (#7574) `Object` is a value, whose identity row lacks the static.
     [
       "G45: an Object static that is not native",
-      "var o = {}; Object.freeze(o);",
-      gapText("Object.freeze is not reachable on this path yet (#7350 B3bc)"),
-    ],
-    [
-      "F44: a return inside try",
-      "function fin(v){ try { return 1; } finally { v.z; } } fin({z:1});",
-      "ir/from-ast: early return inside try/for-of-iter not in IR scope (fin)",
+      "var o = {}; Object.assign(o, {});",
+      gapText("Object.assign is not reachable on this path yet (#7350 B3bc)"),
     ],
   ])("refuses %s", async (_label, source, reason) => {
     expect(await refusal(source)).toContain(reason);
   });
 });
+
+it(
+  "answers G45: in through ordinary property lookup",
+  () => agreesWithNode("function f(v){ return 'a' in v; } var out = String(f({a:1})) + String(f({}));"),
+  180_000,
+);
+
+it(
+  "answers E38: Object.prototype.toString of an object in a program that names Symbol",
+  () =>
+    agreesWithNode(
+      "function f(v){ return Object.prototype.toString.call(v); } var s = typeof Symbol; var out = f({});",
+    ),
+  180_000,
+);
+
+it(
+  "answers F44: a return inside try runs its finally",
+  () => agreesWithNode("function fin(v){ try { return 1; } finally { v.z; } } var out = String(fin({z:1}));"),
+  180_000,
+);

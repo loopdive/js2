@@ -17,7 +17,12 @@ import {
 } from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
-import { argumentVectorEach, argumentVectorElement, type ArgumentVectorTypes } from "./argument-vector-bodies.js";
+import {
+  abortAtPartialReceivers,
+  eachOwnKey,
+  type OwnKeyWalkOperands,
+  type PartialOwnKeyReceiver,
+} from "./own-key-walk-bodies.js";
 
 /** The realm string literals the array bodies read. */
 export const REALM_ARRAY_LITERALS = Object.freeze(["Invalid array length", "Cannot redefine property: length"]);
@@ -34,6 +39,7 @@ export interface RealmArrayOperands {
   /** The storage's own-entry find `(object, key) -> entry`, and the kernel's DeleteOwn `(object, key) -> i32`. */
   readonly findOwn: FuncHandle;
   readonly deleteOwn: FuncHandle;
+  readonly indexKey: FuncHandle;
   /** The kernel's index of an array index key `(key) -> i64`, -1 for any other key. */
   readonly arrayIndex: FuncHandle;
   /** The descriptor pack's ValidateAndApplyPropertyDescriptor, data and accessor (each throws on a rejection). */
@@ -116,19 +122,59 @@ export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
   };
 }
 
-/** GetOwnPropertyKeys with type string, returning a fresh realm array. */
+/**
+ * CreateDataPropertyOrThrow (§7.3.7) of `value` under `key` on the realm array `array`, through the array define,
+ * whose answer is dropped: a define of a fresh array's own property cannot be rejected.
+ */
+export function createArrayDataProperty(
+  defineArray: FuncHandle,
+  array: readonly Instr[],
+  key: readonly Instr[],
+  value: readonly Instr[],
+): Instr[] {
+  return [
+    ...array,
+    ...key,
+    ...value,
+    { op: "ref.null.extern" },
+    { op: "ref.null.extern" },
+    f64(WHOLE | flags.writable | flags.enumerable | flags.configurable),
+    i32(1),
+    call(defineArray),
+    { op: "drop" },
+  ];
+}
+
+/**
+ * GetOwnPropertyKeys with type string, returning a fresh realm array; (#7710) `enumerableOnly`: only the keys whose own
+ * property is enumerable (EnumerableOwnProperties with kind key). Both read the keys by the realm's own-key walk.
+ */
 export function buildOwnPropertyNamesDefinition(
-  d: ArgumentVectorTypes & {
-    readonly ownKeys: FuncHandle;
+  d: OwnKeyWalkOperands & {
     readonly createArray: FuncHandle;
     readonly defineArray: FuncHandle;
     readonly indexKey: FuncHandle;
     readonly anyStrTypeIdx: number;
     readonly sameValue: FuncHandle;
-    readonly partialReceivers: readonly (readonly Instr[])[];
+    /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
+    readonly partialReceivers: readonly PartialOwnKeyReceiver[];
+    readonly enumerableOnly: boolean;
   },
 ): Definition {
-  const [keys, array, index, key, outputIndex] = [1, 2, 3, 4, 5];
+  const [keys, array, index, key, outputIndex, word] = [1, 2, 3, 4, 5, 6];
+  const append: Instr[] = [
+    ...createArrayDataProperty(d.defineArray, [get(array)], [get(outputIndex), call(d.indexKey)], [get(key)]),
+    get(outputIndex),
+    i32(1),
+    { op: "i32.add" },
+    set(outputIndex),
+  ];
+  const enumerable: Instr[] = [
+    get(word),
+    i32(flags.enumerable),
+    { op: "i32.and" },
+    { op: "if", blockType: empty, then: append },
+  ];
   return {
     locals: [
       { name: "keys", type: { kind: "externref" } },
@@ -136,45 +182,18 @@ export function buildOwnPropertyNamesDefinition(
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
       { name: "outputIndex", type: { kind: "i32" } },
+      ...(d.enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
     ],
     body: [
-      ...d.partialReceivers.flatMap((receiver): Instr[] => [
-        get(0),
-        ...receiver,
-        call(d.sameValue),
-        { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
-      ]),
-      get(0),
-      call(d.ownKeys),
-      set(keys),
+      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(0)]),
       f64(0),
       call(d.createArray),
       set(array),
-      ...argumentVectorEach(d, [get(keys)], index, 1, [
-        ...argumentVectorElement(d, [get(keys)], [get(index)]),
-        tee(key),
+      ...eachOwnKey(d, [get(0)], { keys, index, key, ...(d.enumerableOnly ? { word } : {}) }, [
+        get(key),
         { op: "any.convert_extern" },
         { op: "ref.test", typeIdx: d.anyStrTypeIdx },
-        {
-          op: "if",
-          blockType: empty,
-          then: [
-            get(array),
-            get(outputIndex),
-            call(d.indexKey),
-            get(key),
-            { op: "ref.null.extern" },
-            { op: "ref.null.extern" },
-            f64(WHOLE | flags.writable | flags.enumerable | flags.configurable),
-            i32(1),
-            call(d.defineArray),
-            { op: "drop" },
-            get(outputIndex),
-            i32(1),
-            { op: "i32.add" },
-            set(outputIndex),
-          ],
-        },
+        { op: "if", blockType: empty, then: d.enumerableOnly ? enumerable : append },
       ]),
       get(array),
     ],
@@ -341,6 +360,66 @@ function lengthToNumber(d: RealmArrayOperands): Instr[] {
   ];
 }
 
+/** Delete the truncated indices and record the highest one that prevents shrinking, if any. */
+function deleteTruncatedIndices(d: RealmArrayOperands): Instr[] {
+  return [
+    { op: "i64.const", value: -1n },
+    set(L.highest),
+    get(L.newLength),
+    f64(1),
+    { op: "f64.add" },
+    get(L.length),
+    { op: "f64.eq" },
+    {
+      op: "if",
+      blockType: empty,
+      // The old length bounds every array index. For a one-element shrink only newLength can be deleted.
+      then: [
+        get(L.object),
+        get(L.newLength),
+        { op: "i32.trunc_f64_u" },
+        call(d.indexKey),
+        call(d.deleteOwn),
+        { op: "i32.eqz" },
+        {
+          op: "if",
+          blockType: empty,
+          then: [get(L.newLength), { op: "i64.trunc_f64_s" }, set(L.highest)],
+        },
+      ],
+      else: [
+        ...eachIndexFromNewLength(d, [
+          ...entryFlagIs(d, L.entry, flags.configurable, false),
+          get(L.candidate),
+          get(L.highest),
+          { op: "i64.gt_s" },
+          { op: "i32.and" },
+          { op: "if", blockType: empty, then: [get(L.candidate), set(L.highest)] },
+        ]),
+        // Every index above the highest rejection is configurable and must be deleted.
+        ...eachIndexFromNewLength(d, [
+          get(L.candidate),
+          get(L.highest),
+          { op: "i64.gt_s" },
+          {
+            op: "if",
+            blockType: empty,
+            then: [
+              get(L.object),
+              get(L.entry),
+              { op: "ref.as_non_null" },
+              { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
+              { op: "extern.convert_any" },
+              call(d.deleteOwn),
+              { op: "drop" },
+            ],
+          },
+        ]),
+      ],
+    },
+  ];
+}
+
 /**
  * §10.4.2.4 ArraySetLength, answering through `return`. Shrinking deletes the index properties at or above the new
  * length; a non-configurable one at index k stops it at k + 1 (the specification deletes from the top, so every index
@@ -356,6 +435,7 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
     ...requireArrayLength(d, L.newLength),
     get(L.newLength),
     ...lengthOf(d, L.lengthEntry),
+    tee(L.length),
     { op: "f64.ge" },
     {
       op: "if",
@@ -374,36 +454,7 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
       [get(L.newLength)],
       [get(L.word), { op: "i32.trunc_f64_s" }, i32(flags.writable), { op: "i32.or" }, { op: "f64.convert_i32_s" }],
     ),
-    // The highest non-configurable index at or above the new length, else -1.
-    { op: "i64.const", value: -1n },
-    set(L.highest),
-    ...eachIndexFromNewLength(d, [
-      ...entryFlagIs(d, L.entry, flags.configurable, false),
-      get(L.candidate),
-      get(L.highest),
-      { op: "i64.gt_s" },
-      { op: "i32.and" },
-      { op: "if", blockType: empty, then: [get(L.candidate), set(L.highest)] },
-    ]),
-    // Every index above it goes; each of them is configurable.
-    ...eachIndexFromNewLength(d, [
-      get(L.candidate),
-      get(L.highest),
-      { op: "i64.gt_s" },
-      {
-        op: "if",
-        blockType: empty,
-        then: [
-          get(L.object),
-          get(L.entry),
-          { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
-          { op: "extern.convert_any" },
-          call(d.deleteOwn),
-          { op: "drop" },
-        ],
-      },
-    ]),
+    ...deleteTruncatedIndices(d),
     get(L.highest),
     { op: "i64.const", value: 0n },
     { op: "i64.ge_s" },
@@ -439,8 +490,8 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
  * The array define `(object, key, value, getter, setter, word, throw) -> i32` (§10.4.2.1 ArrayDefineOwnProperty; the
  * descriptor is the pack's word with its value or accessor halves). `throw` 1 throws the TypeError where the definition
  * is rejected (DefinePropertyOrThrow), 0 answers false (OrdinarySet). The ordinary defines it calls throw on their own
- * rejections, which OrdinarySet never reaches: it checked the property it updates, and no Prepared program makes an
- * object non-extensible.
+ * rejections. OrdinarySet checks the receiver’s extensibility before creating a property and its descriptor
+ * before updating an existing one.
  *
  * - `length` (its own entry, found as the key's): {@link arraySetLength}. ToNumber of a number, Boolean, `undefined` or
  *   `null` value is the realm's; a string or an object needs the program's ToNumber / ToPrimitive, the run-time abort.

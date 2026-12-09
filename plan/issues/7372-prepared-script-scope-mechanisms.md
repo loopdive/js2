@@ -528,6 +528,21 @@ write proof:
 - Prepared suites: 2,171/2,173 before these test updates. The 2 failures were that Fa pin and the
   `issue-7354-o-objects` case that also fails on main.
 
+#### Cancelled script var copies (2026-12-03, base `84e82a7326f1`)
+
+When the Annex B early-error check cancels a block function's script `var` copy,
+the block still has a lexical binding. A reference outside the block now goes
+through the ordinary global lookup and its existing absence proof. The global
+analysis records nested lexical bindings for value analysis without treating
+them as potential global declarations. Prepared startup records each block
+function home separately and checks its name and source span before lowering.
+
+The matched official Required Prepared Standalone cohort improved from 57/105 to
+65/105. ES5 improved from 8/56 to 16/56, with zero lost passes across the six
+reported edition groups. Both runs excluded the same staging proposal. The
+Annex B and startup suites passed 39 tests, and six JS-host and six direct
+Standalone Wasm comparisons were byte-identical to the base.
+
 ### Slice 3 — sloppy write to an undeclared name (planned)
 
 PutValue on an unresolvable reference in sloppy code creates a global object property. Plan: the name gets a
@@ -608,6 +623,30 @@ Measured:
 - Prepared tests (#7188, every #7354 file, prepared-entry/-runtime, this issue): 733/733. Vitest exits 1 on one
   worker RPC timeout under CPU load, not a test failure.
 - Gates: typecheck, loc, func (also against `origin/main`), coercion-sites, oracle-ratchet, dead-exports.
+
+## 2026-12-03 — re-entered Annex B script blocks
+
+Entering a block inside a script-level loop still creates a fresh function object. The
+Prepared path can reuse the module home for its lexical name when no deferred
+function or class refers to that name and no direct `eval` or `with` can observe the
+home in that scope. The existing declaration evaluation still copies the new
+function to the script binding where Annex B permits that copy. Scope captures
+and dynamic observation continue to refuse admission.
+
+The 34-file Test262 comparison covers 25 original loop-home refusals from the
+9,029-file checkpoint and nine original ES3 `break` controls. It uses Required
+Prepared Standalone WasmGC, pinned Test262 `b363f29d`, upstream `d557875e`,
+and one compiler worker. The original ES3 `S12.8_A3.js` gains verified IR
+execution. The pass count moves from 9/34 to 10/34, with zero losses. Both counts
+include eight verified parser negatives. The remaining 24 reach the independent
+cancelled-binding refusal. With that patch alone the same cohort is 9/34, and
+with both patches it is 10/34. The 24 then split evenly between missing lexical
+`for` initialization, lexical `for-in` heads, and dynamic `for-of` iteration.
+The new ES3 pass carries one unused diagnostic-harness abort body.
+
+The whole Annex B regression file passes 29/29 with Prepared validation enabled.
+JS-host and direct standalone binaries are byte-identical across the original
+and the fresh-identity and deferred-capture controls (six pairs).
 
 ## Review round 1 (RV7321b, head `2c3a877c`): BLOCKER, addressed
 

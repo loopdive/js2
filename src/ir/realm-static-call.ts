@@ -10,10 +10,12 @@
  * (#7580) The fold reads no member, and stays right where `Object` is a value because the kernel aborts every write
  * that would change a static the realm holds (`NativeRealmIntrinsic.fixed`), whatever route obtained the object.
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
- * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`).
+ * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697) and those of `parseInt` / `parseFloat`.
  */
 import { ts } from "../ts-api.js";
-import { irRuntimeFuncRef } from "./callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
+import { coerceIrNumeric } from "./numeric-slot-coercion.js";
+import { coerceIrValueToExternref } from "./value-coercion.js";
 import { asVal, irDynamic, irVal, type IrValueId } from "./nodes.js";
 import {
   createsFunctionObjects,
@@ -21,11 +23,12 @@ import {
   type FunctionObjectLoweringHost,
 } from "./function-object-lowering.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import { IR_MATH_METHOD_TABLE } from "./select.js";
+import { IR_MATH_METHOD_TABLE, mathCallee, mathParameters, mathPlanIsVariadic } from "./math-method-table.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../shared/contracts/date-utc.js";
+import { foldMathExtrema, mathExtremaPlan } from "../shared/contracts/math-extrema.js";
 import type { NativeObjectStatic } from "../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "./program/dynamic-object-statics.js";
 import {
@@ -162,6 +165,35 @@ export function lowerRealmConversionCall(
   return not(not(b.emitDynTruthy(carried)));
 }
 
+export type RealmParseName = "parseInt" | "parseFloat";
+
+/**
+ * (#7697) A source-bound `parseInt(s, r)` / `parseFloat(s)` (`prepare-number-conversion.ts`): every argument evaluated
+ * in source order, then ToString of the first (absent, "undefined"), then for `parseInt` ToInt32 of the radix (absent,
+ * 0: no radix), then the realm's parse (`js.object.parse-int` / `parse-float`). `toStringOf` is `String(v)`'s conversion
+ * of an evaluated operand (from-ast's).
+ */
+export function lowerRealmParseCall(
+  call: ts.CallExpression,
+  host: FunctionObjectLoweringHost,
+  name: RealmParseName,
+  toStringOf: (value: IrValueId, operand: ts.Expression) => IrValueId,
+): IrValueId {
+  const b = host.builder;
+  const values = call.arguments.map((argument) => host.lowerExpression(argument));
+  const [string, radix] = call.arguments;
+  const text = string ? toStringOf(values[0]!, string) : b.emitStringConst("undefined");
+  const f64 = irVal({ kind: "f64" });
+  const args = [coerceIrValueToExternref(b, text)];
+  if (name === "parseInt" && radix === undefined) args.push(b.emitConst({ kind: "f64", value: 0 }, f64));
+  else if (name === "parseInt") {
+    const int32 = coerceIrNumeric(b, realmToNumber(values[1]!, radix, host), irVal({ kind: "i32", int32: true }), true);
+    args.push(b.emitUnary("f64.convert_i32_s", int32!, f64));
+  }
+  const contract = name === "parseInt" ? "js.object.parse-int" : "js.object.parse-float";
+  return b.emitCall(irIntrinsicFuncRef(contract), args, f64)!;
+}
+
 /**
  * ToNumber of `value`, the evaluated `operand`, on the realm's lane: a number as it is, a Boolean inline, any other
  * operand as a carrier through the legalization.
@@ -182,49 +214,51 @@ export type RealmGlobals = Pick<FunctionObjectLoweringHost, "isPristineGlobal" |
  * How deep an argument's object literals hold descriptor fields: a descriptor (`defineProperty`'s third argument) one
  * level, a map of descriptors (`defineProperties`' and `create`'s second) two; any other argument none.
  */
-const DESCRIPTOR_DEPTH: Readonly<Record<NativeObjectStatic, readonly number[]>> = {
+const DESCRIPTOR_DEPTH: Readonly<Partial<Record<NativeObjectStatic, readonly number[]>>> = {
   defineProperty: [0, 0, 1],
   defineProperties: [0, 2],
   create: [0, 2],
-  getOwnPropertyDescriptor: [0, 0],
-  getOwnPropertyNames: [0],
 };
 
-/** (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber). */
+/**
+ * (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber).
+ * `mathCallee` also names a computed `Math["<method>"]`, but `foldsBuiltinMember` folds a dot member only, so on this
+ * path the computed form stays refused (#7883's scope note).
+ */
 function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier: ts.Identifier) => boolean) {
-  const callee = call.expression;
+  const callee = mathCallee(call.expression);
   if (
-    !ts.isPropertyAccessExpression(callee) ||
-    !ts.isIdentifier(callee.expression) ||
-    callee.expression.text !== "Math" ||
-    !foldsBuiltinMember(callee.expression) ||
+    callee === undefined ||
+    !foldsBuiltinMember(callee.receiver) ||
     call.questionDotToken ||
-    callee.questionDotToken ||
-    call.arguments.some(ts.isSpreadElement) ||
-    !Object.hasOwn(IR_MATH_METHOD_TABLE, callee.name.text)
+    call.arguments.some(ts.isSpreadElement)
   )
     return undefined;
-  const plan = IR_MATH_METHOD_TABLE[callee.name.text]!;
-  return call.arguments.length === plan.arity || plan.intrinsic === "math.min" || plan.intrinsic === "math.max"
-    ? plan
-    : undefined;
+  return IR_MATH_METHOD_TABLE[callee.method];
 }
 
-/** Evaluate all arguments before ToNumber, including arguments after a NaN. */
+/**
+ * Evaluate all arguments before ToNumber, including arguments after a NaN. `min` and `max` convert every argument;
+ * any other method converts its parameters only, reading a missing one as `undefined` (NaN) and dropping an extra one
+ * once evaluated (§21.3.2).
+ */
 export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObjectLoweringHost): IrValueId | undefined {
   const plan = realmMathPlan(call, host.foldsBuiltinMember);
   if (!plan) return undefined;
-  const args = call.arguments
-    .map((arg) => host.lowerExpression(arg))
-    .map((v, i) => realmToNumber(v, call.arguments[i]!, host));
+  const values = call.arguments.map((arg) => host.lowerExpression(arg));
   const position = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart());
-  const emit = (values: IrValueId[]) =>
-    host.builder.emitIntrinsic(plan.intrinsic, values, { line: position.line + 1, column: position.character });
-  if (args.length === plan.arity) return emit(args);
-  if (args.length) return args.reduce((a, b) => emit([a, b]));
-  return host.builder.emitConst(
-    { kind: "f64", value: plan.intrinsic === "math.min" ? Infinity : -Infinity },
-    irVal({ kind: "f64" }),
+  const emit = (operands: IrValueId[]) =>
+    host.builder.emitIntrinsic(plan.intrinsic, operands, { line: position.line + 1, column: position.character });
+  const f64 = (value: number) => host.builder.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }));
+  const toNumber = (v: IrValueId, i: number) => realmToNumber(v, call.arguments[i]!, host);
+  if (!mathPlanIsVariadic(plan)) {
+    return emit(mathParameters(plan, values.slice(0, plan.arity).map(toNumber), () => f64(NaN)));
+  }
+  const { empty } = mathExtremaPlan(plan.intrinsic === "math.min" ? "min" : "max");
+  return foldMathExtrema(
+    values.map(toNumber),
+    (a, b) => emit([a, b]),
+    () => f64(empty),
   );
 }
 
@@ -234,7 +268,8 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
  * (`PropertyDescriptor`'s `enumerable: boolean` does not bind a test262 `enumerable: 1`); (#7354 G1) so is an argument
  * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
- * argument of a pristine `Math` method call, which converts it, or a direct Date or Array constructor argument.
+ * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp or (#7732)
+ * BigInt constructor argument. RegExp reads ordinary pattern and flags object fields through runtime ToString.
  * Array distinguishes a single numeric length from element values using their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
@@ -249,7 +284,12 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     globals.isPristineGlobal(call.expression)
   ) {
     const family = realmConstructorId(call.expression.text)?.family;
-    if (family === "error" || (depth === 0 && (family === "date" || family === "array"))) return true;
+    if (
+      family === "error" ||
+      (family === "regexp" && depth <= 1) ||
+      (depth === 0 && (family === "date" || family === "array" || family === "bigint"))
+    )
+      return true;
   }
   if (!ts.isCallExpression(call)) return false;
   const name = nativeObjectStaticCall(call, globals.foldsBuiltinMember)?.name;
@@ -265,7 +305,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     globals.isPristineGlobal(call.expression.expression)
   )
     return true;
-  return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name][index] ?? 0);
+  return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name]?.[index] ?? 0);
 }
 
 /**
@@ -275,6 +315,12 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
 function constantOwnKeys(name: NativeObjectStatic, keys: ts.Expression): readonly string[] {
   switch (name) {
     case "create":
+    case "freeze":
+    case "isExtensible":
+    case "isFrozen":
+    case "isSealed":
+    case "preventExtensions":
+    case "seal":
       return [];
     case "defineProperties":
       return ts.isObjectLiteralExpression(keys)

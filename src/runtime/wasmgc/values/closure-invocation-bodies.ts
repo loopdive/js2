@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { TypeDef } from "../../../wasm/model/module-records.js";
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { CLOSURE_ARITY_FIELD_IDX } from "./closure-layouts.js";
+import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
 
 /**
@@ -255,16 +256,64 @@ export function buildClosureMethodArgumentState(
   return [...setupInstrs, ...publishExtras(state, closureArity + 2, Math.max(0, arity - closureArity))];
 }
 
+/** A new array of the `count` (> 0) parameters from `firstLocal`. */
+function fixedArray(state: ClosureArgumentState, firstLocal: number, count: number): Instr[] {
+  return [
+    ...Array.from({ length: count }, (_, index): Instr => ({ op: "local.get", index: firstLocal + index })),
+    { op: "array.new_fixed", typeIdx: state.extrasArrTypeIdx, length: count },
+  ];
+}
+
 function publishExtras(state: ClosureArgumentState, firstLocal: number, count: number): Instr[] {
   const vector: Instr[] = count
     ? [
         { op: "i32.const", value: count },
-        ...Array.from({ length: count }, (_, index): Instr => ({ op: "local.get", index: firstLocal + index })),
-        { op: "array.new_fixed", typeIdx: state.extrasArrTypeIdx, length: count },
+        ...fixedArray(state, firstLocal, count),
         { op: "struct.new", typeIdx: state.extrasVecTypeIdx },
       ]
     : [{ op: "ref.null", typeIdx: state.extrasVecTypeIdx }];
   return [...vector, { op: "global.set", index: state.extrasArgv }];
+}
+
+/**
+ * (#7927) `js.closure.vector:N(length, …N operands)`: the first `length` operands (all N where it is larger) as a new
+ * argument vector. Locals: the length as an i32, then the new array.
+ */
+export function buildVectorDefinition(
+  state: ClosureArgumentState,
+  count: number,
+): { readonly locals: LocalDef[]; readonly body: Instr[] } {
+  const [length, out] = [count + 1, count + 2];
+  const get = (index: number): Instr => ({ op: "local.get", index });
+  return {
+    locals: [
+      { name: "length", type: { kind: "i32" } },
+      { name: "out", type: { kind: "ref_null", typeIdx: state.extrasArrTypeIdx } },
+    ],
+    body: [
+      get(0),
+      { op: "i32.trunc_sat_f64_u" },
+      { op: "local.tee", index: length },
+      { op: "i32.const", value: count },
+      get(length),
+      { op: "i32.const", value: count },
+      { op: "i32.lt_u" },
+      { op: "select" },
+      { op: "local.tee", index: length },
+      { op: "array.new_default", typeIdx: state.extrasArrTypeIdx },
+      { op: "local.tee", index: out },
+      { op: "i32.const", value: 0 },
+      ...fixedArray(state, 1, count),
+      { op: "i32.const", value: 0 },
+      get(length),
+      { op: "array.copy", dstTypeIdx: state.extrasArrTypeIdx, srcTypeIdx: state.extrasArrTypeIdx },
+      get(length),
+      get(out),
+      { op: "ref.as_non_null" },
+      { op: "struct.new", typeIdx: state.extrasVecTypeIdx },
+      { op: "extern.convert_any" },
+    ],
+  };
 }
 
 export function buildPublishExtraArgumentsBody(state: ClosureArgumentState, count: number): Instr[] {
@@ -289,6 +338,11 @@ export function buildExtraArgumentBody(state: ClosureArgumentState, undefinedVal
     { op: "local.get", index: 0 },
     { op: "array.get", typeIdx: state.extrasArrTypeIdx },
   ];
+}
+
+/** (#7717) The entry-time extras whole (an argument vector, or null) before the length helper consumes the packet. */
+export function buildExtrasVectorBody(state: Pick<ClosureArgumentState, "extrasArgv">): Instr[] {
+  return [{ op: "global.get", index: state.extrasArgv }, { op: "extern.convert_any" }];
 }
 
 /**
@@ -343,6 +397,44 @@ export function buildPublishArgcBody(state: Omit<ClosureArgumentState, "extrasAr
     { op: "global.set", index: state.argc },
     { op: "ref.null", typeIdx: state.extrasVecTypeIdx },
     { op: "global.set", index: state.extrasArgv },
+  ];
+}
+
+const asEq = (local: number): Instr[] => [
+  { op: "local.get", index: local },
+  { op: "any.convert_extern" },
+  { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+];
+
+/** (#7844) The new.target protocol's globals: the record of [[Construct]]'s callee, and the realm's `undefined`. */
+export interface NewTargetState {
+  readonly constructCallee: number;
+  readonly undefinedGlobal: number;
+}
+
+/** (#7844) [[Construct]]'s half of the new.target protocol: record the callee (parameter 0) it dispatches to. */
+export function buildPublishConstructBody(state: NewTargetState): Instr[] {
+  return [...asEq(0), { op: "global.set", index: state.constructCallee }];
+}
+
+/**
+ * (#7844) An observer's entry half: the function object it is (parameter 0) where the record is that very object, else
+ * `undefined`; the record is cleared either way, so no other entry and no later [[Call]] can read it. A record and a
+ * function object compare by identity (`ref.eq`).
+ */
+export function buildTakeNewTargetBody(state: NewTargetState): Instr[] {
+  return [
+    { op: "global.get", index: state.constructCallee },
+    ...asEq(0),
+    { op: "ref.eq" },
+    { op: "ref.null.eq" },
+    { op: "global.set", index: state.constructCallee },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      then: [{ op: "local.get", index: 0 }],
+      else: [{ op: "global.get", index: state.undefinedGlobal }, { op: "extern.convert_any" }],
+    },
   ];
 }
 

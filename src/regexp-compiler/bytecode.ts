@@ -14,9 +14,11 @@
  * and lets the whole program live in one WasmGC `array i32`.
  */
 
-// The opcodes (`ReOp`) and `INSTR_WIDTH` are a contract with the Wasm VM bodies,
-// which sit below this compiler in the layering, so they are defined in
+// The opcodes (`ReOp`), `INSTR_WIDTH` and the flag bits are a contract with the
+// Wasm VM bodies and the run-time pattern compiler, which sit below this
+// compiler in the layering, so they are defined in
 // `src/runtime/contracts/regexp-bytecode.ts`.
+import { RE_FLAGS } from "../runtime/contracts/regexp-bytecode.js";
 
 /** A fully compiled regex program ready to embed in a `$NativeRegExp`. */
 export interface CompiledRegex {
@@ -47,49 +49,12 @@ export interface CompiledRegex {
   groupNames: Map<string, number>;
 }
 
-/** Flags bitfield bit positions (mirrors the spec flag order). */
-export const RE_FLAG_G = 1;
-export const RE_FLAG_I = 2;
-export const RE_FLAG_M = 4;
-export const RE_FLAG_S = 8;
-export const RE_FLAG_U = 16;
-export const RE_FLAG_Y = 32;
-export const RE_FLAG_D = 64;
-export const RE_FLAG_V = 128;
-
 /** Parse a JS flags string into the bitfield. Throws on duplicate/unknown. */
 export function parseFlags(flags: string): number {
   let bits = 0;
   for (const ch of flags) {
-    let bit: number;
-    switch (ch) {
-      case "g":
-        bit = RE_FLAG_G;
-        break;
-      case "i":
-        bit = RE_FLAG_I;
-        break;
-      case "m":
-        bit = RE_FLAG_M;
-        break;
-      case "s":
-        bit = RE_FLAG_S;
-        break;
-      case "u":
-        bit = RE_FLAG_U;
-        break;
-      case "y":
-        bit = RE_FLAG_Y;
-        break;
-      case "d":
-        bit = RE_FLAG_D;
-        break;
-      case "v":
-        bit = RE_FLAG_V;
-        break;
-      default:
-        throw new RegexUnsupportedError(`unknown flag '${ch}'`);
-    }
+    const bit = RE_FLAGS.find(([, char]) => char === ch)?.[2];
+    if (bit === undefined) throw new RegexUnsupportedError(`unknown flag '${ch}'`);
     if ((bits & bit) !== 0) throw new RegexUnsupportedError(`duplicate flag '${ch}'`);
     bits |= bit;
   }

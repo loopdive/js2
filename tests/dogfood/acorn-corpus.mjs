@@ -42,7 +42,7 @@ import { diffAst } from "./ast-diff.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
-const CORPUS_DIR = join(HERE, "corpus");
+export const CORPUS_DIR = join(HERE, "corpus");
 const REPORT_PATH = join(HERE, "report", "acorn-corpus.json");
 
 const MAX_DIVERGENCES = 100000; // UNCAPPED on purpose — see header.
@@ -113,11 +113,11 @@ function gapSignature(d) {
 // ---------------------------------------------------------------------------
 // Input assembly
 // ---------------------------------------------------------------------------
-function sourceTypeFor(name) {
+export function sourceTypeFor(name) {
   return /\.module\.js$/.test(name) ? "module" : "script";
 }
 
-function loadInputs({ includeAcornSelf, entryModulePath }) {
+export function loadInputs({ includeAcornSelf, entryModulePath }) {
   const inputs = [];
 
   // 1. focused per-feature snippets

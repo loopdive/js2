@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "./ts-api.js";
+import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -49,7 +50,7 @@ import {
 import { freezePreparedIrValue, PreparedIrProgramInvariantError, type PreparedIrBackendOptions } from "./ir/program.js";
 import type { IrWholeProgramPreparationInput } from "./ir/program-preparation.js";
 import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
-import { preparedCodeStrictness } from "./compiler/prepared-code-strictness.js";
+import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import { createJavaScriptAdapterManifest } from "./adapter-manifest.js";
@@ -84,7 +85,7 @@ import {
   rewriteEvalSuperCallWithMap,
   withEngineRejectedIrOutcomes,
 } from "./compiler/validation.js";
-import { emitBinary, emitBinaryWithSourceMap, emitSourceMappingURLSection } from "./emit/binary.js";
+import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
 import {
   extractRuntimeGroup,
   fingerprintRuntimeGroup,
@@ -92,8 +93,7 @@ import {
   verifyRuntimeRecGroupBinary,
   type RuntimeGroupFingerprint,
 } from "./emit/canonical-recgroup.js";
-import { WasmEncoder } from "./emit/encoder.js";
-import { generateSourceMap } from "./emit/sourcemap.js";
+import { appendSourceMapUrl, generateSourceMap } from "./emit/sourcemap.js";
 import { emitWat } from "./emit/wat.js";
 import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
 import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
@@ -1210,7 +1210,7 @@ export function runPreparedIrPipelinePresentation(
       checker: entryAst.checker,
       policy: preparedPresentationPolicy(backendOptions.backend, target),
       deferTopLevelInit: options.deferTopLevelInit === true,
-      codeStrictness: preparedCodeStrictness(options.inferModuleStrictArguments),
+      ...preparedSourceOptions(options, backendOptions),
       unlowerableBodies,
       literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
     },
@@ -1396,23 +1396,18 @@ function finalizePipelineModule(
 
   // Step 3: Emit binary (with source map collection if enabled).
   let binary: Uint8Array;
+  let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
+    if (input.preparedStartup && options.target === "standalone" && targetProfile.backend === "wasmgc")
+      encodingModule = finalizeInternalGcProgram(mod);
     if (emitSourceMap) {
-      const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(mod));
+      const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
       sourceMapJson = JSON.stringify(sourceMap);
-      // Append sourceMappingURL custom section to the binary.
-      const sourceMapUrl = options.sourceMapUrl ?? "module.wasm.map";
-      const urlSection = new WasmEncoder();
-      emitSourceMappingURLSection(urlSection, sourceMapUrl);
-      const urlSectionBytes = urlSection.finish();
-      const combined = new Uint8Array(emitResult.binary.length + urlSectionBytes.length);
-      combined.set(emitResult.binary);
-      combined.set(urlSectionBytes, emitResult.binary.length);
-      binary = combined;
+      binary = appendSourceMapUrl(emitResult.binary, options.sourceMapUrl ?? "module.wasm.map");
     } else {
-      binary = profilePhase("emit-binary", () => emitBinary(mod));
+      binary = profilePhase("emit-binary", () => emitBinary(encodingModule));
     }
   } catch (e) {
     if (isWasmException(e)) throw e;
@@ -1461,7 +1456,7 @@ function finalizePipelineModule(
     try {
       wat = profilePhase("emit-wat", () =>
         emitWat(
-          mod,
+          encodingModule,
           options.emitWatOnlyFunctions ? { onlyFunctions: new Set(options.emitWatOnlyFunctions) } : undefined,
         ),
       );
@@ -1599,7 +1594,6 @@ const TOLERATED_SYNTAX_CODES = new Set([
   8038, // "Decorators may not appear after 'export' or 'export default'" (#376)
   1184, // "Modifiers cannot appear here" — valid JS patterns in test262 (#537)
   1109, // "Expression expected" — valid JS patterns in test262 (#537)
-  1135, // "Argument expression expected" — valid JS patterns in test262 (#537)
   1262, // "Identifier expected. 'X' is a reserved word at the top-level of a module" — await as identifier (#537)
   1435, // "Unknown keyword or identifier. Did you mean 'X'?" — yield in nested generator contexts (#521)
   1503, // "This regular expression flag is only available when targeting 'es2024'" (#654)

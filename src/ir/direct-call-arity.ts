@@ -16,7 +16,8 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 
 /**
  * How a direct call supplies its argument count, or `null` when this lowering cannot build it. The exact callee
- * declaration must be known (plain formals, no default or rest), so the argc decision is the callee's, not a guess.
+ * declaration must be known (no rest; (#7926) a default is taken from the padded `undefined` in the callee's entry), so
+ * the argc decision is the callee's, not a guess.
  *
  * - Under arity (no spread argument): legacy pads each missing formal with the canonical `undefined` and publishes
  *   `__argc = actual` when the callee reads its own `arguments`. Admitted only when every missing formal is the dynamic
@@ -24,7 +25,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
  * - (#7562) Exact arity, unselected (Prepared): the call publishes too, as a dispatched caller's count is still
  *   installed.
  * - (#7354 L0b) Over arity (no spread argument), on the Prepared lane: the actual count is published. A callee
- *   that observes extra positions also receives the extra values.
+ *   that observes extra positions (by a literal or, #7717, a run-time key) also receives the extra values.
  */
 interface DirectCallArityPlan {
   readonly publishArgc: boolean;
@@ -52,13 +53,13 @@ export function directCallArityPlan(
     declaration === undefined ||
     !ts.isFunctionDeclaration(declaration) ||
     declaration.parameters.length !== params.length ||
-    declaration.parameters.some((parameter) => parameter.initializer || parameter.dotDotDotToken)
+    declaration.parameters.some((parameter) => parameter.dotDotDotToken)
   ) {
     return null;
   }
-  const { use, extras } = argumentsUsePlan(declaration);
+  const { use, extras, computedReads } = argumentsUsePlan(declaration);
   if (over && use === "other") return null;
-  const publishExtras = over && use === "indexed" && extras.size > 0;
+  const publishExtras = over && use === "indexed" && (extras.size > 0 || computedReads);
   if (publishExtras && !cx.unselected) return null;
   return { publishArgc: use !== "none", publishExtras };
 }

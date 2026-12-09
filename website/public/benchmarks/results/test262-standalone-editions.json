@@ -1508,8 +1508,8 @@
   {
     "edition": "ES2020",
     "pass": 1229,
-    "fail": 694,
-    "ce": 94,
+    "fail": 695,
+    "ce": 93,
     "skip": 18,
     "total": 2035,
     "pct": 60,
@@ -1643,8 +1643,8 @@
       {
         "name": "optional-chaining",
         "pass": 42,
-        "fail": 7,
-        "ce": 3,
+        "fail": 8,
+        "ce": 2,
         "skip": 0,
         "total": 52,
         "pct": 81
@@ -3571,18 +3571,18 @@
   },
   {
     "edition": "ES2026",
-    "pass": 4588,
+    "pass": 4589,
     "fail": 197,
-    "ce": 136,
+    "ce": 135,
     "skip": 0,
     "total": 4921,
     "pct": 93,
     "features": [
       {
         "name": "Temporal",
-        "pass": 4489,
+        "pass": 4490,
         "fail": 106,
-        "ce": 16,
+        "ce": 15,
         "skip": 0,
         "total": 4611,
         "pct": 97
