@@ -114,6 +114,19 @@ export function buildSourceObjectInheritsDefinition(d: {
   };
 }
 
+/**
+ * `js.object.get-prototype-of(object) -> externref`: [[GetPrototypeOf]] of an ordinary or function object, one step of
+ * the heterogeneous walk (`buildBuiltinFunctionParentStep`). A link the realm cannot name (an unmodelled carrier, an
+ * implicit parent) aborts rather than answer a wrong object.
+ */
+export function buildSourceObjectGetPrototypeOfDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
+  const unknown: Instr[] = [{ op: "unreachable" }];
+  return {
+    locals: [{ name: "next", type: { kind: "externref" } }],
+    body: [...buildBuiltinFunctionParentStep(d, 0, 1, unknown, unknown), { op: "local.get", index: 1 }],
+  };
+}
+
 /** Whether the projected prototype, an identity-only object, or a fixed write receiver
  * prevents resolving this key. An absent prototype argument asks only about the object marks.
  * No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */

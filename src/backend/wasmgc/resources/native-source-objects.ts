@@ -63,6 +63,7 @@ import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../
 import {
   buildSourceObjectCreateDefinition,
   buildSourceObjectCreateWithPrototypeDefinition,
+  buildSourceObjectGetPrototypeOfDefinition,
   buildSourceObjectInheritsDefinition,
   buildSourceObjectSetDefinition,
   buildSourceObjectHasDefinition,
@@ -935,6 +936,10 @@ const ROWS = {
         objectTypeIdx: layouts.object.typeIndex,
         sameValue: nativeBuiltinFunctionOperands(tx, kernel).sameValue,
       }),
+  },
+  "js.object.get-prototype-of": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.try-array-push-one": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
