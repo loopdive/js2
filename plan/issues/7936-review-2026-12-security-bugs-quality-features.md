@@ -28,6 +28,7 @@ Where a finding was already tracked, it is listed below instead of filed again.
 | Issue | Area | Priority |
 |---|---|---|
 | #7937 Pin third-party actions by SHA in workflows with publish or write credentials | security (CI) | high |
+| #7945 Dev dependencies: 5 critical / 59 high advisories (tooling only, not the published package) | security (supply chain) | high |
 | #7938 Playground dev server: path-containment checks, dead issue-patch fast path | security (dev only) | low |
 | #7939 `JSON.parse(s).a.b` throws TypeError when the chain starts on the call | bug | high |
 | #7940 JSON.stringify writes an undefined-valued property as `null` | bug | medium |
@@ -60,7 +61,7 @@ Where a finding was already tracked, it is listed below instead of filed again.
 
 ## Suggested order
 
-1. #7937 (small, closes the only credential-exposure path found).
+1. #7937 and #7945 (small; supply chain of CI and every dev machine).
 2. #7939, #7941, #7172, #7940: the WASI target is the advertised no-host
    target, and these break ordinary programs.
 3. #7943 items 3 and 4 (cheap, make the backlog trustworthy again), then 1–2.
