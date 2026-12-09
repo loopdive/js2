@@ -39,6 +39,10 @@ Target structure: the static joins its siblings; no new module.
   (function objects through the kernel's `getPrototypeOf`, ordinary objects through their link), so no second
   [[GetPrototypeOf]] is written. A link the realm cannot name aborts.
 
+- `tests/issue-7354-m-prototype-premise.test.ts`: the closed-world premise (no program obtains a built-in prototype
+  it could not obtain before) holds, so its `Object.getPrototypeOf(1)` row moves from "refuses" to "ends at the
+  run-time abort" (no wrapper prototype held).
+
 Acceptance:
 
 - the census files above pass or move to a later, named gap; no ES5 pass → not-pass on the measured subset;
@@ -51,3 +55,12 @@ on main a9df2da8 against the 2026-12-08/09 main census, local, standalone, hones
 failures now pass (some of the 9 may come from main's own progress between the two census heads), 2 compile errors
 now fail at a run-time abort (the global object's link: `Object.getPrototypeOf(this)`; JSON's), 0 pass → not-pass.
 `built-ins/Object/getPrototypeOf/15.2.3.2-2-28.js` stays a compile error (a function declared in a block).
+
+Named gap: a primitive whose wrapper prototype the program never obtains (`Object.getPrototypeOf(0).constructor`
+without `Number.prototype` or `new Number` in the source) is the run-time abort. Closing it means the requirement
+analysis holds that wrapper prototype for the call, which reopens the #7354 M1 premise: left for its own issue.
+
+Adversarial review (fresh context, 2026-12-09): FAIL on one blocker, the #7354 M1 premise test still expected the
+refusal; fixed by moving the row to the run-time abort group (plus its stale `globalThis` row, a value since #7608,
+replaced by `Object.getPrototypeOf(globalThis)`, which aborts). Coverage gap (primitive without a held wrapper
+prototype) recorded above; two naming/doc nits fixed. No duplicate walk, arm matches its siblings.

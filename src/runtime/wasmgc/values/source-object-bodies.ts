@@ -116,14 +116,14 @@ export function buildSourceObjectInheritsDefinition(d: {
 
 /**
  * `js.object.get-prototype-of(object) -> externref`: [[GetPrototypeOf]] of an ordinary or function object, one step of
- * the heterogeneous walk (`buildBuiltinFunctionParentStep`). A link the realm cannot name (an unmodelled carrier, an
- * implicit parent) aborts rather than answer a wrong object.
+ * the heterogeneous walk (`buildBuiltinFunctionParentStep`). A link the realm cannot name aborts rather than answer a
+ * wrong object: an unmodelled carrier, or a null link not marked as a known null (the global object's, JSON's).
  */
 export function buildSourceObjectGetPrototypeOfDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
-  const unknown: Instr[] = [{ op: "unreachable" }];
+  const abort: Instr[] = [{ op: "unreachable" }];
   return {
     locals: [{ name: "next", type: { kind: "externref" } }],
-    body: [...buildBuiltinFunctionParentStep(d, 0, 1, unknown, unknown), { op: "local.get", index: 1 }],
+    body: [...buildBuiltinFunctionParentStep(d, 0, 1, abort, abort), { op: "local.get", index: 1 }],
   };
 }
 
