@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { REGEXP_ORIGINAL_SOURCE_FIELD } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
 import { REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
 import { asOrdinaryObject } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { createOpenObjectSubtypeDeclaration } from "../../../runtime/wasmgc/values/object-layouts.js";
@@ -174,7 +175,7 @@ export function reserveNativeRealmRegExpResources(
     if (construction)
       tx.fillFunction(
         construction.construct,
-        constructBody(construction.compiler, dependencies.construction, realmObject),
+        constructBody(construction.compiler, dependencies.construction, carrier, realmObject),
       );
     tx.fillFunction(isRegExp, {
       locals: [],
@@ -194,13 +195,15 @@ export interface NativeRealmRegExpConstruction {
 }
 
 /**
- * (#7699) `__realm_regexp_construct(pattern, flags)` over two strings: the flag parse (a SyntaxError for an unknown or
+ * (#7699, #7808) Construct from a string or the private slots of a realm RegExp. A branded pattern and absent
+ * flags reuse the compiled matcher with a fresh wrapper. Otherwise use the flag parse (a SyntaxError for an unknown or
  * repeated flag), the run-time compile (its SyntaxError, or `null` outside the compiler), then the realm object. Where
  * the realm cannot build indices, a d flag answers undefined, so the caller can identify that specific refusal.
  */
 function constructBody(
   compiler: NativeRegExpPatternCompiler,
   d: NativeRealmRegExpConstruction,
+  wrapper: TypeReservation,
   realmObject: (matcher: readonly Instr[], local: number) => Instr[],
 ): { locals: LocalDef[]; body: Instr[] } {
   const [bits, pattern, matcher, regexp] = [2, 3, 4, 5];
@@ -214,6 +217,38 @@ function constructBody(
     ...cond,
     { op: "if", blockType: { kind: "empty" }, then: [...answer, { op: "return" }], else: [] },
   ];
+  // The matcher program is immutable after publication. Each wrapper owns its
+  // own observable lastIndex and properties, even when it shares that program.
+  const sourcePattern: Instr[] = [
+    { op: "local.get", index: 0 },
+    { op: "any.convert_extern" },
+    { op: "ref.test", typeIdx: wrapper.typeIndex },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [
+        { op: "local.get", index: 0 },
+        { op: "any.convert_extern" },
+        { op: "ref.cast", typeIdx: wrapper.typeIndex },
+        { op: "struct.get", typeIdx: wrapper.typeIndex, fieldIdx: REALM_REGEXP_MATCHER_FIELD },
+        { op: "local.set", index: matcher },
+        ...answerIf(
+          [
+            { op: "local.get", index: 1 },
+            { op: "any.convert_extern" },
+            { op: "ref.test", typeIdx: compiler.layout.anyStrTypeIdx },
+            { op: "i32.eqz" },
+          ],
+          realmObject([{ op: "local.get", index: matcher }, { op: "ref.as_non_null" }], regexp),
+        ),
+        { op: "local.get", index: matcher },
+        { op: "struct.get", typeIdx: compiler.carrier.typeIndex, fieldIdx: REGEXP_ORIGINAL_SOURCE_FIELD },
+        { op: "call", funcIdx: compiler.flatten.handle },
+        { op: "local.set", index: pattern },
+      ],
+      else: [...flat(0), { op: "local.set", index: pattern }],
+    },
+  ];
   return {
     locals: [
       { name: "bits", type: { kind: "i32" } },
@@ -222,14 +257,13 @@ function constructBody(
       { name: "regexp", type: { kind: "externref" } },
     ],
     body: [
+      ...sourcePattern,
       ...flat(1),
       { op: "call", funcIdx: compiler.flagBits.handle },
       { op: "local.tee", index: bits },
       { op: "i32.const", value: -1 },
       { op: "i32.eq" },
       { op: "if", blockType: { kind: "empty" }, then: d.throwSyntax(), else: [] },
-      ...flat(0),
-      { op: "local.set", index: pattern },
       ...(compiler.rejectIndices
         ? answerIf(
             [{ op: "local.get", index: bits }, { op: "i32.const", value: RE_FLAG_D }, { op: "i32.and" }],

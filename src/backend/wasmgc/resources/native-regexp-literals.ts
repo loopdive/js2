@@ -109,7 +109,10 @@ export function reserveNativeRegExpLiteralResources(
       emitNativeRegExpCreation(carrier.typeIndex, row.program, {
         emit: (...instructions) => arm.push(...instructions),
         words: (field) => arm.push({ op: "global.get", index: tx.physicalIndex(row[field]) }),
-        captureNames: () => regExpI32ArrayInstrs(words.typeIndex, row.program.captureNames ?? [0]),
+        preparedFields: () => [
+          ...regExpI32ArrayInstrs(words.typeIndex, row.program.captureNames ?? [0]),
+          ...emitSource(row.program.originalSource ?? row.program.source),
+        ],
         source: () => {
           for (const instruction of emitSource(row.program.source)) arm.push(instruction);
           return true;

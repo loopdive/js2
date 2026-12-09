@@ -54,6 +54,7 @@ export const REGEXP_I32_ARRAY_CHUNK = 8192;
 
 /** Data carried from the RegExp compiler to the selected native VM. */
 export interface NativeRegExpLiteralProgram {
+  readonly originalSource?: string;
   readonly source: string;
   readonly flags: number;
   readonly nGroups: number;

@@ -437,7 +437,10 @@ export function planNativeStringValuePhysical(
   if (invocation) literals.push({ value: "TypeError" }, { value: "Value is not callable" });
   if (outputRequirements.batchArities.length) literals.push({ value: "undefined" });
   if (realmLiterals) literals.push(...realmLiterals.literals);
-  if (regexpPrograms) for (const program of regexpPrograms) literals.push({ value: program.source });
+  for (const program of regexpPrograms ?? []) {
+    literals.push({ value: program.source });
+    if (program.originalSource !== undefined) literals.push({ value: program.originalSource });
+  }
   const literalRequirements = { key, utf8Storage: options.utf8Storage, literals };
   const values = numeric || realmLiterals ? declareNativeValueResources(entry.id) : undefined;
   const booleanType = values?.declarations.find((row) => row.role[0] === "values" && row.role[1] === "boolean");

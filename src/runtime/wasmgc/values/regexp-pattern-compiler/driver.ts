@@ -203,7 +203,7 @@ export function buildRegExpPatternCompilerDriverBody(
     { op: "ref.null.extern" },
     ...c(0),
     ...c(0),
-    ...(operands.captureNames ? replacementNameTable(E, L, field) : []),
+    ...(operands.captureNames ? [...replacementNameTable(E, L, field), ...get(PATTERN)] : []),
     { op: "struct.new", typeIdx: operands.regexpTypeIdx },
     ...operands.afterCreate,
   ];
