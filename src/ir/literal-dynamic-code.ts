@@ -22,6 +22,7 @@
  */
 import { constantStringValue } from "../shared/literal-string-value.js";
 import { ts } from "../ts-api.js";
+import { evalCallee } from "../eval-call-shape.js";
 import { foldedEvalDeclarationNames } from "../frontend/eval/declaration-names.js";
 import {
   bindsOrEvaluates,
@@ -286,7 +287,7 @@ export function literalDynamicCodeSiteRefusal(
   ] as const;
   for (const [kind, sites] of kinds)
     for (const site of sites)
-      if (!builtinIsPristine(site.expression as ts.Identifier, contracts)) return siteRefusal(NOT_PRISTINE[kind]);
+      if (!builtinIsPristine(calleeReference(site), contracts)) return siteRefusal(NOT_PRISTINE[kind]);
   if (
     code.publishingEvalSources?.size &&
     (!checker ||
@@ -313,7 +314,12 @@ export function literalDynamicCodeSiteRefusal(
  * runs no code the program's sources do not show.
  */
 export function literalDynamicCodeCallees(code: LiteralDynamicCodeSites): ReadonlySet<ts.Node> {
-  return new Set([...literalEvalSites(code), ...code.functionSites.keys()].map((site) => site.expression));
+  return new Set([...literalEvalSites(code), ...code.functionSites.keys()].map(calleeReference));
+}
+
+/** The `eval` or `Function` identifier a site names; an eval site may spell it `(eval)` or `(0, eval)`. */
+function calleeReference(site: ts.CallExpression | ts.NewExpression): ts.Identifier {
+  return ((ts.isCallExpression(site) && evalCallee(site)?.evalIdentifier) || site.expression) as ts.Identifier;
 }
 
 /** Every literal eval site: one that runs a called script and one that calls its caller's function. */
@@ -427,20 +433,17 @@ function qualifyingSites(
 
 /** A discarded global eval with a fresh lexical environment and proven declaration effects. */
 function globalDeclarationEvalText(site: ts.CallExpression, publishing = false): string | undefined {
-  const [argument] = site.arguments;
+  const evaluation = globalEvalOfConstantText(site);
   if (
-    site.arguments.length !== 1 ||
-    !argument ||
-    !ts.isStringLiteralLike(argument) ||
-    !calleeIsUnshadowedGlobal(site, "eval") ||
+    !evaluation ||
     !discardsValue(site) ||
     !runsInGlobalCode(site, true) ||
-    hasHtmlLikeComment(argument.text) ||
-    argument.text.startsWith("#!")
+    hasHtmlLikeComment(evaluation.text) ||
+    evaluation.text.startsWith("#!")
   )
     return;
-  const inherited = evalBodyHasUseStrictDirective(site.getSourceFile().statements);
-  const script = parseEvalSource(argument.text, inherited, inherited);
+  const { text, inheritedStrict: inherited } = evaluation;
+  const script = parseEvalSource(text, inherited, inherited);
   const names = foldedEvalDeclarationNames(script.sourceFile);
   if (
     (!publishing && (!names.blockFunctionNames.size || names.varNames.size > 0)) ||
@@ -451,7 +454,7 @@ function globalDeclarationEvalText(site: ts.CallExpression, publishing = false):
     (publishing ? script.evalIsStrict || !publishingEvalNames(script.sourceFile) : !hasOnlyLexicalEvalBindings(script))
   )
     return;
-  return (script.evalIsStrict ? '"use strict";\n' : "") + "{\n" + argument.text + "\n}";
+  return (script.evalIsStrict ? '"use strict";\n' : "") + "{\n" + text + "\n}";
 }
 
 /** EvalDeclarationInstantiation in an otherwise unobservable fresh sloppy function activation (#7363). */
@@ -495,19 +498,30 @@ function isolatedActivationEvalText(
 
 /** The text a qualifying eval site runs; undefined when the site does not qualify. */
 function literalEvalText(call: ts.CallExpression, allowCompletion: boolean): string | undefined {
-  const [argument] = call.arguments;
+  const evaluation = globalEvalOfConstantText(call);
   const needsCompletion = !discardsValue(call);
-  if (
-    !calleeIsUnshadowedGlobal(call, "eval") ||
-    call.arguments.length !== 1 ||
-    !ts.isStringLiteralLike(argument!) ||
-    (needsCompletion && !allowCompletion) ||
-    !runsInGlobalCode(call, needsCompletion)
-  )
+  if (!evaluation || (needsCompletion && !allowCompletion) || !runsInGlobalCode(call, needsCompletion))
     return undefined;
-  const inheritedStrict = evalBodyHasUseStrictDirective(call.getSourceFile().statements);
-  if (inheritedStrict && argument.text.startsWith("#!")) return undefined;
-  return evalScriptText(call, argument.text, needsCompletion, inheritedStrict);
+  const { text, inheritedStrict } = evaluation;
+  if (inheritedStrict && text.startsWith("#!")) return undefined;
+  return evalScriptText(call, text, needsCompletion, inheritedStrict);
+}
+
+/**
+ * The unshadowed global `eval` called on one constant string: its text, and whether the text inherits the calling
+ * Script's strictness. Only a direct eval does; `(0, eval)` runs its text as sloppy global code (PerformEval with
+ * strictCaller false), which in global code of a Script is otherwise what the direct call runs.
+ */
+function globalEvalOfConstantText(
+  call: ts.CallExpression,
+): { readonly text: string; readonly inheritedStrict: boolean } | undefined {
+  const callee = evalCallee(call);
+  const text = call.arguments.length === 1 ? constantStringValue(call.arguments[0]!) : undefined;
+  if (!callee || text === undefined || !isUnshadowedGlobal(callee.evalIdentifier)) return undefined;
+  return {
+    text,
+    inheritedStrict: callee.direct && evalBodyHasUseStrictDirective(call.getSourceFile().statements),
+  };
 }
 
 /**
@@ -529,9 +543,13 @@ function calleeIsUnshadowedGlobal(site: ts.CallExpression | ts.NewExpression, na
     !(ts.isCallExpression(site) && site.questionDotToken) &&
     ts.isIdentifier(site.expression) &&
     site.expression.text === name &&
-    !resolvesToSourceBinding(site.expression) &&
-    ts.findAncestor(site, ts.isWithStatement) === undefined
+    isUnshadowedGlobal(site.expression)
   );
+}
+
+/** No scope of the reference's source and no `with` around it binds its name. */
+function isUnshadowedGlobal(reference: ts.Identifier): boolean {
+  return !resolvesToSourceBinding(reference) && ts.findAncestor(reference, ts.isWithStatement) === undefined;
 }
 
 /**

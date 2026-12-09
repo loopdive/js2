@@ -37,17 +37,28 @@ function exactIndirectEvalIdentifier(call: ts.CallExpression): ts.Identifier | u
 }
 
 /**
- * Return the complete statement-position shape: the call result is directly
- * discarded by an expression statement and the one source argument is not
- * spread. A parenthesized `(eval)(source)` is still a direct eval (§13.3.6.1).
+ * The `eval` a call names as its callee: directly, through parentheses (`(eval)(source)` is still a direct eval,
+ * §13.3.6.1), or as exactly `(0, eval)`.
  */
-export function exactGlobalEvalStatement(call: ts.CallExpression): ExactGlobalEvalStatement | undefined {
-  if (call.questionDotToken || !ts.isExpressionStatement(call.parent) || call.parent.expression !== call)
-    return undefined;
+export function evalCallee(
+  call: ts.CallExpression,
+): Pick<ExactGlobalEvalStatement, "evalIdentifier" | "direct"> | undefined {
+  if (call.questionDotToken) return undefined;
   const callee = stripParentheses(call.expression);
   const direct = ts.isIdentifier(callee) && callee.text === "eval" ? callee : undefined;
   const evalIdentifier = direct ?? exactIndirectEvalIdentifier(call);
+  return evalIdentifier && { evalIdentifier, direct: direct !== undefined };
+}
+
+/**
+ * Return the complete statement-position shape: the call result is directly
+ * discarded by an expression statement and the one source argument is not
+ * spread.
+ */
+export function exactGlobalEvalStatement(call: ts.CallExpression): ExactGlobalEvalStatement | undefined {
+  if (!ts.isExpressionStatement(call.parent) || call.parent.expression !== call) return undefined;
+  const callee = evalCallee(call);
   const source = call.arguments.length === 1 ? call.arguments[0] : undefined;
-  if (!evalIdentifier || !source || ts.isSpreadElement(source)) return undefined;
-  return { evalIdentifier, source, direct: direct !== undefined };
+  if (!callee || !source || ts.isSpreadElement(source)) return undefined;
+  return { ...callee, source };
 }
