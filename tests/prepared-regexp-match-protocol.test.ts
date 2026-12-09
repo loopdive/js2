@@ -113,8 +113,11 @@ it("reads source then flags from an inherited matcher before conversion", async 
   );
 }, 300_000);
 
-it("refuses an observable Symbol.match override on a RegExp constructor argument before emission", async () => {
-  const source = `var r=/a/; r[Symbol.match]=false; var out=String(RegExp(r)===r);`;
-  expect(freshRealmOut(source)).toBe("false");
-  expect(await refusal(source, runnerOptions())).toMatch(/Symbol/);
+// A program that names Symbol could override @@match, which the realm does not model. Main already refused
+// such a program at the pattern's ToPrimitive; the construction now names the @@match reason first.
+it("refuses an object RegExp pattern in a program that names Symbol before emission", async () => {
+  const source = `var Symbol = 1; var y = Symbol + 1; function f(x) { return new RegExp(x).test("a"); }
+    var out = String(f("a")) + f({toString: function () { return "a"; }}) + y;`;
+  expect(freshRealmOut(source)).toBe("truetrue2");
+  expect(await refusal(source, runnerOptions())).toContain("RegExp construction with a possible Symbol.match override");
 }, 300_000);

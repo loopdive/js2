@@ -41,6 +41,12 @@ observable symbol lookup before this case can be admitted.
 - Acceptance: `tests/issue-7699-prepared-regexp-constructor.test.ts` and
   `tests/prepared-regexp-match-protocol.test.ts` agree with Node; no ES5
   pass→fail on the IR path; JS-host output byte-identical.
+- Quality acceptance: the construction stays one arm in its own module
+  beside `dynamic-regexp-test.ts`, IsRegExp reuses that module's two
+  predicates instead of a new one, the prepared matcher tail is one hook
+  (`preparedFields`) for literals, and a program naming `Symbol` is refused
+  with the same `gap` as its siblings (`dynamic-string-split.ts`); main already
+  refused it at the pattern's ToPrimitive, so no admitted program is lost.
 
 ## Measurements
 
