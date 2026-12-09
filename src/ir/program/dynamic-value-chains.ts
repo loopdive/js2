@@ -21,6 +21,7 @@ import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
+import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
 import {
   ADD_ROLE,
   IS_OBJECT,
@@ -88,7 +89,7 @@ export type KnownKinds = ReturnType<typeof knownKinds>;
 export type Arm = (result: IrValueId) => IrInstr[];
 
 /** (#7486) The program-wide id of a run-time abort site with `reason`, where the build records its sites. */
-export type AbortSite = (reason: string) => number | undefined;
+export type AbortSite = (reason: string, shared?: boolean) => number | undefined;
 
 /**
  * The instruction builders of one function's legalization: fresh values after the function's own, intrinsic calls,
@@ -168,6 +169,7 @@ export function chainBuilders(
         { kind: "unary", op: "i32.eqz", rand: other, result, resultType },
       ];
     }
+    if (typeof test === "object") return [realmCall(test.realm, [value], result)];
     return [
       test === "ref.is_null"
         ? { kind: "unary", op: "ref.is_null", rand: value, result, resultType }
@@ -217,6 +219,11 @@ export function chainBuilders(
     alloc: allocations.fresh("string", STRING),
     concatMode: "immutable",
   });
+  /** The native string `before + value + after` (`value` a native string) into `result`: an error's message. */
+  const framed = (before: string, value: IrValueId, after: string, result: IrValueId): IrInstr[] => {
+    const [open, named, close] = [fresh(), fresh(), fresh()];
+    return [text(before, open), concat(open, value, named), text(after, close), concat(named, close, result)];
+  };
   const i32 = (value: number, result: IrValueId): IrInstr => ({
     kind: "const",
     value: { kind: "i32", value },
@@ -225,10 +232,11 @@ export function chainBuilders(
   });
   /**
    * (#7354 C2) The run-time abort into `result`, a string. (#7486) Where the build records its sites, the abort names
-   * its site's id (`js.value.unsupported_at`), so a trap there maps to `reason`.
+   * its site's id (`js.value.unsupported_at`), so a trap there maps to `reason`; (#7732) `shared`: the program's one
+   * site with `reason`.
    */
-  const abortText = (instr: IrInstr, reason: string, result: IrValueId): IrInstr[] => {
-    const site = abortSite(reason);
+  const abortText = (instr: IrInstr, reason: string, result: IrValueId, shared = false): IrInstr[] => {
+    const site = abortSite(reason, shared);
     if (site === undefined) return [intrinsic(instr, "js.value.unsupported", [], result)];
     const id = fresh();
     return [i32(site, id), intrinsic(instr, "js.value.unsupported_at", [id], result)];
@@ -237,9 +245,9 @@ export function chainBuilders(
    * (#7354 C2) The run-time abort as a carrier answer into `result`: its text is the answer, as an intrinsic is pure and
    * an abort whose result nothing used would be dropped as dead code.
    */
-  const abort = (instr: IrInstr, reason: string, result: IrValueId): IrInstr[] => {
+  const abort = (instr: IrInstr, reason: string, result: IrValueId, shared = false): IrInstr[] => {
     const text = fresh();
-    return [...abortText(instr, reason, text), carried(text, result)];
+    return [...abortText(instr, reason, text, shared), carried(text, result)];
   };
   /** The realm's `feature` on `args` and, last, the constant `selector`, into `result`. */
   const selectorCall = (
@@ -294,6 +302,7 @@ export function chainBuilders(
     text,
     branch,
     concat,
+    framed,
     abortText,
     abort,
     selectorCall,
@@ -362,7 +371,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
-          : program.objects.deletes || holdsRealmObject(program)
+          : program.objects.deletes || program.objects.argumentsObjects || holdsRealmObject(program)
             ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`).
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
@@ -424,6 +433,8 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       }
       case "name":
         return [text(kind, result)];
+      case "bigint-format":
+        return bigintText(builders, instr, value, result);
       case "to-primitive": {
         const primitive = fresh();
         const variant = toPrimitiveVariant(kind, "string");
@@ -438,16 +449,25 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     result: IrValueId,
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): IrInstr[] => kindChain(instr, value, result, (kind, r) => toStringArm(instr, kind, value, r), held);
-  // ToNumber of the once-evaluated `value`: the primitive unboxer, of the value or of an object's or a function's
-  // ToPrimitive.
-  const toNumber = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] => {
-    const held = kinds.kindsOf(value);
+  // ToNumber of the once-evaluated `value`: the primitive unboxer, or an object's or a function's ToPrimitive (any text
+  // a built-in method answers is read as a number).
+  const toNumber = (
+    instr: IrInstr,
+    value: IrValueId,
+    result: IrValueId,
+    held: readonly CarrierKind[] = kinds.kindsOf(value),
+  ): IrInstr[] => {
     const unbox = (v: IrValueId, r: IrValueId): IrInstr[] => [intrinsic(instr, "js.number.unbox", [v], r)];
     const converted = held.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
     if (converted.length === 0) return unbox(value, result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
       const primitive = fresh();
-      return [...toPrimitive(instr, value, toPrimitiveVariant(kind, "number"), primitive), ...unbox(primitive, r)];
+      if (TO_NUMBER_ARM[kind] === "abort")
+        return [...builders.abort(instr, BIGINT_ABORT.toNumber, primitive, true), ...unbox(primitive, r)];
+      return [
+        ...toPrimitive(instr, value, toPrimitiveVariant(kind, "number"), primitive),
+        ...toNumber(instr, primitive, r, answers),
+      ];
     };
     const convert = (r: IrValueId) => kindChain(instr, value, r, arm, converted, F64);
     if (converted.length === held.length) return convert(result);
@@ -502,6 +522,14 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
  */
 export function additionBuilder(builders: ChainBuilders, conversions: ReturnType<typeof conversionBuilders>) {
   const { kinds, intrinsic, fresh, kindTest, branch, disjunction } = builders;
+  /** The tests of the kinds of `operands` whose `+` role is `role`, each answering into its own value. */
+  const roleTests = (instr: IrInstr, operands: readonly IrValueId[], role: (typeof ADD_ROLE)[CarrierKind]) =>
+    operands.flatMap((value) =>
+      kinds
+        .kindsOf(value)
+        .filter((kind) => ADD_ROLE[kind] === role)
+        .map((kind) => (r: IrValueId) => kindTest(instr, kind, value, r, TEST_RESULT)),
+    );
   const { stringOf, primitivesOf } = conversions;
   const concat = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
     const [left, right, text] = [fresh(), fresh(), fresh()];
@@ -512,13 +540,29 @@ export function additionBuilder(builders: ChainBuilders, conversions: ReturnType
       carried(text, r),
     ];
   };
-  const sum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
+  const numberSum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
     const [left, right, total] = [fresh(), fresh(), fresh()];
     return [
       intrinsic(instr, "js.number.unbox", [operands[0]!], left),
       intrinsic(instr, "js.number.unbox", [operands[1]!], right),
       { kind: "binary", op: "f64.add", lhs: left, rhs: right, result: total, resultType: F64 },
       intrinsic(instr, "js.number.box", [total], r),
+    ];
+  };
+  // (#7732) A BigInt operand's numeric `+` is the run-time abort.
+  const sum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
+    const aborts = roleTests(instr, operands, "abort");
+    if (aborts.length === 0) return numberSum(instr, operands, r);
+    const { instrs, cond } = disjunction(aborts);
+    return [
+      ...instrs,
+      branch(
+        cond,
+        (s) => builders.abort(instr, BIGINT_ABORT.sum, s, true),
+        (s) => numberSum(instr, operands, s),
+        r,
+        CARRIER,
+      ),
     ];
   };
   return (instr: IrInstr, values: readonly IrValueId[], result: IrValueId): IrInstr[] => {
@@ -532,12 +576,7 @@ export function additionBuilder(builders: ChainBuilders, conversions: ReturnType
     }
     // Only a side that may hold a string is tested. (#7354 L0b) Since the Prepared lane boxes a known primitive (a
     // `null`, a Boolean) into the `+`, neither side may: then the addition is the sum.
-    const tests = operands.flatMap((value) =>
-      kinds
-        .kindsOf(value)
-        .filter((kind) => ADD_ROLE[kind] === "concat")
-        .map((kind) => (r: IrValueId) => kindTest(instr, kind, value, r, TEST_RESULT)),
-    );
+    const tests = roleTests(instr, operands, "concat");
     if (tests.length === 0) return [...prelude, ...sum(instr, operands, result)];
     const { instrs, cond } = disjunction(tests);
     return [

@@ -87,7 +87,7 @@ function suppliedPosition(
   unmapped: () => IrValueId,
   rhs?: IrValueId,
 ): IrValueId {
-  if (args.strict || index >= args.incoming.length) return unmapped();
+  if (args.unmapped || index >= args.incoming.length) return unmapped();
   const name = args.owner.parameters[index]!.name as ts.Identifier;
   const symbol = checker?.getSymbolAtLocation(name);
   if (!symbol || checker?.resolveName(name.text, expr, ts.SymbolFlags.Value, false) !== symbol)
@@ -104,7 +104,7 @@ export function indexedArgumentAccess(
 ): IrValueId | undefined {
   const { argumentsFrame: frame, builder, funcName } = scope;
   if (operation === undefined) {
-    const length = argumentsLengthRead(expr, frame?.count, funcName);
+    const length = argumentsLengthRead(expr, frame, funcName);
     if (length !== undefined) return length;
   }
   const args = frame?.indexed;

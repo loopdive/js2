@@ -98,7 +98,7 @@ export function prepareIrProgramAbiEntries(
         ref,
         params,
         results,
-        ...(fn.asyncPlan ? { promise: fn.asyncPlan.abi } : {}),
+        ...(fn.asyncPlan?.kind === "async-function" ? { promise: fn.asyncPlan.abi } : {}),
       },
     });
   }
@@ -160,8 +160,10 @@ export function prepareIrProgramAbiEntries(
     const exports = new Map<string, IrBindingId>();
     for (const item of input.startup.find((plan) => plan.sourceId === entrySource.id)?.exports ?? [])
       if (item.targetBindingId) exports.set(item.externalName, item.targetBindingId);
+    // (#7829) The entry's own plan resolves its local exports, a function exported as its value to its home; an alias
+    // adds only the targets that plan cannot name (a re-export).
     for (const alias of input.callables)
-      if (alias.sourceId === entrySource.id && alias.kind === "export-alias")
+      if (alias.sourceId === entrySource.id && alias.kind === "export-alias" && !exports.has(alias.localName))
         exports.set(alias.localName, alias.canonicalBindingId);
     for (const [externalName, targetId] of exports) {
       entries.push({

@@ -91,11 +91,12 @@ export function buildNativeRegExpType(i32ArrayTypeIdx: TypeHandle, anyStringType
   );
 }
 
+export const REGEXP_PREPARED_NAMES_FIELD = 10;
+
 export function declareNativeRegExpType(i32ArrayTypeKey: string, anyStringTypeKey: string) {
-  return nativeRegExpShape(
-    { kind: "ref" as const, typeKey: i32ArrayTypeKey },
-    { kind: "ref" as const, typeKey: anyStringTypeKey },
-  );
+  const words = { kind: "ref" as const, typeKey: i32ArrayTypeKey };
+  const shape = nativeRegExpShape(words, { kind: "ref" as const, typeKey: anyStringTypeKey });
+  return { ...shape, fields: [...shape.fields, { name: "captureNames", type: words, mutable: false }] };
 }
 
 /** Leave a new matcher on the stack. The caller owns the source string and program arrays. */
@@ -106,6 +107,7 @@ export function emitNativeRegExpCreation(
     emit(...instructions: Instr[]): void;
     words(field: "prog" | "class_table"): void;
     source(): boolean;
+    captureNames?(): readonly Instr[];
   },
 ): boolean {
   output.emit({ op: "i32.const", value: compiled.flags }, { op: "i32.const", value: compiled.nGroups });
@@ -118,6 +120,7 @@ export function emitNativeRegExpCreation(
     { op: "ref.null.extern" },
     { op: "i32.const", value: 0 },
     { op: "i32.const", value: 0 },
+    ...(output.captureNames?.() ?? []),
     { op: "struct.new", typeIdx },
   );
   return true;

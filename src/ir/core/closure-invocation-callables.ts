@@ -17,7 +17,20 @@ export const IR_CLOSURE_ARGUMENTS_LENGTH = "js.closure.arguments-length";
 export const IR_CLOSURE_PUBLISH_ARGC = "js.closure.publish-argc";
 export const IR_CLOSURE_ARGUMENT_EXTRA = "js.closure.argument-extra";
 export const IR_CLOSURE_EXTRAS_VECTOR = "js.closure.extras-vector";
+/**
+ * (#7844) The new.target protocol: [[Construct]] records the callee it dispatches to (`publish-construct`, the callee),
+ * and the entry of a callable that observes new.target takes the record (`take-new-target`, its own function object):
+ * the callee where the record is that function object, else `undefined`; the take always clears the record.
+ */
+export const IR_CLOSURE_PUBLISH_CONSTRUCT = "js.closure.publish-construct";
+export const IR_CLOSURE_TAKE_NEW_TARGET = "js.closure.take-new-target";
 const PUBLISH_EXTRAS_PREFIX = "js.closure.publish-extras:";
+/**
+ * (#7927) A new argument vector of the first `length` of N carriers (`js.closure.vector:N(length, …)`, all N where
+ * `length` is larger): a site's own arguments, or (#7929) an entry's formals, as the vector the caller's callables read
+ * and splice.
+ */
+const VECTOR_PREFIX = "js.closure.vector:";
 /**
  * (#7557) The realm's built-in caller: module-init installs the program's caller closure (`realm-builtin-caller.ts`),
  * which the dispatcher's built-in arm calls with the built-in, its `this` and its arguments (an argument vector); the
@@ -47,6 +60,8 @@ const FIXED_KINDS = {
   [IR_CLOSURE_PUBLISH_ARGC]: "publish-argc",
   [IR_CLOSURE_ARGUMENT_EXTRA]: "argument-extra",
   [IR_CLOSURE_EXTRAS_VECTOR]: "extras-vector",
+  [IR_CLOSURE_PUBLISH_CONSTRUCT]: "publish-construct",
+  [IR_CLOSURE_TAKE_NEW_TARGET]: "take-new-target",
   [IR_CLOSURE_INSTALL_BUILTIN_CALLER]: "install-builtin-caller",
   [IR_CLOSURE_ARGUMENT]: "argument",
   [IR_CLOSURE_ARGUMENT_COUNT]: "argument-count",
@@ -56,7 +71,11 @@ const FIXED_KINDS = {
   [IR_CLOSURE_BOUND]: "bound",
   [IR_CLOSURE_ARGUMENT_LIST]: "argument-list",
 } as const;
-export type ClosureInvocationKind = "method" | "publish-extras" | (typeof FIXED_KINDS)[keyof typeof FIXED_KINDS];
+export type ClosureInvocationKind =
+  | "method"
+  | "publish-extras"
+  | "vector"
+  | (typeof FIXED_KINDS)[keyof typeof FIXED_KINDS];
 export function irClosureMethodReference(arity: number) {
   if (!Number.isSafeInteger(arity) || arity < 0) throw new Error("invalid closure method arity");
   return irIntrinsicFuncRef(`${IR_CLOSURE_METHOD_PREFIX}${arity}`);
@@ -65,6 +84,7 @@ export function irClosureMethodReference(arity: number) {
 export function closureInvocationKind(symbol: string): ClosureInvocationKind | undefined {
   if (closureMethodArity(symbol) !== undefined) return "method";
   if (publishExtrasArity(symbol) !== undefined) return "publish-extras";
+  if (closureVectorArity(symbol) !== undefined) return "vector";
   return Object.hasOwn(FIXED_KINDS, symbol) ? FIXED_KINDS[symbol as keyof typeof FIXED_KINDS] : undefined;
 }
 export function closureMethodArity(symbol: string): number | undefined {
@@ -78,6 +98,16 @@ export function irPublishExtrasReference(arity: number) {
 
 export function publishExtrasArity(symbol: string): number | undefined {
   const arity = taggedArity(symbol, PUBLISH_EXTRAS_PREFIX);
+  return arity === 0 ? undefined : arity;
+}
+
+export function irClosureVectorReference(arity: number) {
+  if (!Number.isSafeInteger(arity) || arity <= 0) throw new Error("invalid argument vector arity");
+  return irIntrinsicFuncRef(`${VECTOR_PREFIX}${arity}`);
+}
+
+export function closureVectorArity(symbol: string): number | undefined {
+  const arity = taggedArity(symbol, VECTOR_PREFIX);
   return arity === 0 ? undefined : arity;
 }
 

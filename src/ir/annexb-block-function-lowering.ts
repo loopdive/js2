@@ -11,7 +11,11 @@
 import { ts } from "../ts-api.js";
 import type { BlockFunctionHomeRefs } from "./annexb-block-function-values.js";
 import type { IrFunctionBuilder } from "./builder.js";
-import type { IrValueId } from "./nodes.js";
+import { irDynamic, type IrValueId } from "./nodes.js";
+import type { ScopeBinding, IrFromAstResolver } from "./from-ast.js";
+import { blockFunctionScope } from "./function-hoisting.js";
+import { demoteToLegacy } from "./outcomes.js";
+import { setEvalGlobalVar } from "./literal-dynamic-code-lowering.js";
 
 export type { BlockFunctionHomeRefs };
 
@@ -69,4 +73,35 @@ function instantiate(
   host: BlockFunctionLoweringHost,
 ): void {
   if (homes) host.builder.emitGlobalSet(homes.block.globalRef, host.functionValue(declaration));
+}
+
+/**
+ * (#7354 L0c) Evaluating a block function declaration, which its block bound at entry: an Annex B one copies its block
+ * cell into its function's var binding (B.3.3.1 b.ii); any other does nothing. A function statement its block did not
+ * bind (a constructor body, global code) refuses.
+ */
+export function evaluateBlockFunctionCell(
+  declaration: ts.FunctionDeclaration,
+  cx: {
+    readonly builder: IrFunctionBuilder;
+    readonly scope: ReadonlyMap<string, ScopeBinding>;
+    readonly funcName: string;
+    readonly resolver?: Pick<IrFromAstResolver, "ownsEvalVar">;
+  },
+): void {
+  const binding = cx.scope.get(declaration.name!.text);
+  if (binding?.kind !== "local" || binding.blockFunction?.scope !== blockFunctionScope(declaration))
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: unsupported body statement FunctionDeclaration in ${cx.funcName}`,
+    );
+  if (cx.resolver?.ownsEvalVar?.(declaration)) {
+    setEvalGlobalVar(cx.builder, declaration.name!.text, cx.builder.emitRefCellGet(binding.value, irDynamic()));
+    return;
+  }
+  const target = binding.blockFunction.varBinding;
+  if (target === undefined) return;
+  const value = cx.builder.emitRefCellGet(binding.value, irDynamic());
+  if (target.kind === "slot") cx.builder.emitSlotWrite(target.slotIndex, value);
+  else cx.builder.emitRefCellSet(target.value, value);
 }

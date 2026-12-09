@@ -8,11 +8,13 @@ import {
   closureInvocationKind,
   closureMethodArity,
   publishExtrasArity,
+  closureVectorArity,
 } from "../core/closure-invocation-callables.js";
 import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables.js";
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import { indexNativeStringValueOwners, type NativeStringValueOwner } from "./native-string-value-demands.js";
 import { collectNativePromiseSourceCensus, type NativePromiseSourceCensus } from "./native-promise-inventory.js";
+import { objectResultIsBoolean } from "./native-object-result-values.js";
 import { freezePreparedIrValue } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
 import {
@@ -73,6 +75,12 @@ export interface NativeInvocationRequirements {
   readonly argumentExtra: boolean;
   readonly extrasVector: boolean;
   readonly publishExtrasArities: readonly number[];
+  /** (#7927) The arities of the argument vectors some site packs (`js.closure.vector:N`). */
+  readonly vectorArities: readonly number[];
+  /** (#7844) Some [[Construct]] records its callee (`js.closure.publish-construct`). */
+  readonly publishConstruct: boolean;
+  /** (#7844) Some entry takes that record (`js.closure.take-new-target`). */
+  readonly takeNewTarget: boolean;
   /**
    * (#7354 O2) The realm may call a source closure stored as an accessor half (`definesAccessors`): through method 0
    * (a getter) and method 1 (a setter), whose arms are the dispatchable source closures. A closure that is not
@@ -93,6 +101,14 @@ export interface NativeInvocationRequirements {
   /** This owner cannot certify other compiler-created callable producers. */
   readonly completionScope: "selected-source-invocation";
 }
+/** The first getter use whose lifted body returns a Boolean: it needs the native Boolean box. */
+export function booleanGetterUse(invocation: NativeInvocationRequirements): NativeGetterInvocationUse | undefined {
+  const index = indexNativeStringValueOwners(invocation.source.demands);
+  return invocation.getterUses.find((use) =>
+    objectResultIsBoolean(index.owners.get(use.liftedUnitId)?.projectedFunction.closureSubtype?.signature.returnType),
+  );
+}
+
 /** (#7557) The caller's arity: the built-in, its `this` and its argument vector. */
 export const BUILTIN_CALLER_ARITY = 3;
 const invocationPacks = issuedPacks<NativeInvocationRequirements>(() =>
@@ -278,6 +294,7 @@ function calculate(
         kind,
         ...(kind === "apply-arguments" ? { dynamicCallee: true } : {}),
         ...(kind === "publish-extras" ? { arity: publishExtrasArity(binding.symbol)! } : {}),
+        ...(kind === "vector" ? { arity: closureVectorArity(binding.symbol)! } : {}),
       });
       continue;
     }
@@ -382,9 +399,10 @@ function calculate(
     publishArgc: uses.some((use) => use.kind === "publish-argc"),
     argumentExtra: uses.some((use) => use.kind === "argument-extra"),
     extrasVector: uses.some((use) => use.kind === "extras-vector"),
-    publishExtrasArities: [...new Set(uses.flatMap((use) => (use.kind === "publish-extras" ? [use.arity!] : [])))].sort(
-      (a, b) => a - b,
-    ),
+    publishConstruct: uses.some((use) => use.kind === "publish-construct"),
+    takeNewTarget: uses.some((use) => use.kind === "take-new-target"),
+    publishExtrasArities: aritiesOf(uses, "publish-extras"),
+    vectorArities: aritiesOf(uses, "vector"),
     builtinCaller,
     callerCallables: BUILTIN_CALLER_CALLABLES.filter((kind) => uses.some((use) => use.kind === kind)).map((kind) => ({
       kind,
@@ -457,3 +475,7 @@ function needsObjectResultProof(source: NativeSourceClosureRequirements): boolea
 
 /** A use checks only that the planner issued the pack (`issued-packs.ts`). */
 export const assertNativeInvocationRequirementsIssued = invocationPacks.assertIssued;
+
+/** The distinct arities of the `kind` uses, ascending. */
+const aritiesOf = (uses: readonly NativeInvocationUse[], kind: NativeInvocationUse["kind"]): readonly number[] =>
+  [...new Set(uses.flatMap((use) => (use.kind === kind ? [use.arity!] : [])))].sort((a, b) => a - b);

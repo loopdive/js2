@@ -243,6 +243,38 @@ describe("executed issued storage with controlled descriptor dependencies", () =
     expect(r.entry(o, b)[2]).toBe(22);
     expect(r.entry(o, r.key(3))[2]).toBe(33);
   });
+  it("probes past a deleted bucket for updates and reuses it for a new key", () => {
+    const r = objectWriteRuntime().runtime;
+    const o = r.createNull();
+    // Symbol ids 0, 8 and 16 share bucket zero in the initial eight-slot table.
+    const first = r.symbol(0),
+      second = r.symbol(8),
+      third = r.symbol(16);
+    r.insert(o, first, 11, 7, 0);
+    r.insert(o, second, 22, 7, 1);
+    r.tombstone(o, first);
+    r.insert(o, second, 33, 7, 2);
+    expect(r.stats(o).slice(0, 2)).toEqual([1, 1]);
+    expect(r.entry(o, second).slice(0, 3)).toEqual([7, 1, 33]);
+    r.insert(o, third, 44, 7, 3);
+    expect(r.stats(o).slice(0, 2)).toEqual([2, 0]);
+    expect(r.has(o, first)).toBe(0);
+    expect(r.entry(o, third)).toEqual([7, 3, 44, null, null]);
+    expect(r.entry(o, second).slice(0, 3)).toEqual([7, 1, 33]);
+  });
+  it("keeps a deleted bucket available when a non-extensible receiver refuses a new key", () => {
+    const r = objectWriteRuntime().runtime;
+    const o = r.createNull(),
+      first = r.symbol(0),
+      second = r.symbol(8);
+    r.insert(o, first, 1, 7, 0);
+    r.tombstone(o, first);
+    r.flags(o, 129);
+    r.insert(o, second, 2, 7, 1);
+    expect(r.stats(o).slice(0, 2)).toEqual([0, 1]);
+    expect(r.has(o, first)).toBe(0);
+    expect(r.has(o, second)).toBe(0);
+  });
   it("grows actual tables, removes tombstones and preserves every live sequence", () => {
     const r = objectWriteRuntime().runtime,
       o = r.createNull();

@@ -568,6 +568,14 @@ export function annexBReadIsUnbound(sites: readonly AnnexBCancelSite[], id: ts.I
   return false;
 }
 
+/** A cancelled Annex B declaration explains the conservative scope walk's apparent binding.
+ * Check every outer lexical record as well: cancelling one declaration must never hide an outer binding. */
+export function cancelledAnnexBReadHasNoEnclosingBinding(id: ts.Identifier): boolean {
+  return (
+    annexBReadIsUnbound(collectAnnexBCancelSites(id.getSourceFile()), id) && !boundByInterveningScope(id, id.text, -1)
+  );
+}
+
 /**
  * Annex B's synthetic var binding belongs to the function activation that
  * contains the statement-position declaration. TypeScript resolves some
@@ -657,6 +665,11 @@ export function annexBBlockFunctions(varScope: ts.Node): readonly AnnexBBlockFun
   ts.forEachChild(varScope, visit);
   BLOCK_FUNCTIONS_CACHE.set(varScope, found);
   return found;
+}
+
+/** Whether a script-level declaration contributes a name to its var scope. */
+export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.FunctionDeclaration): boolean {
+  return annexBDeclaringRange(declaration) === null || writesVar(declaration, source);
 }
 
 function writesVar(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {

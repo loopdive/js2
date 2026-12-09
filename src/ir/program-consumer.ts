@@ -52,12 +52,13 @@ import {
   nativeInvocationFunctions,
   fillNativeInvocationResources,
 } from "../backend/wasmgc/resources/native-invocation.js";
-import { nativeSourceClosureCallableBindings } from "./program-native-invocation.js";
+import { bindRealmReads, nativeSourceClosureCallableBindings } from "./program-native-invocation.js";
 import {
   reservePreparedAsyncFrame,
   fillPreparedAsyncFrame,
   type PreparedAsyncFrameReservations,
 } from "../backend/wasmgc/resources/prepared-async-frame.js";
+import { FRAME_AUXILIARIES } from "../shared/contracts/frame-auxiliaries.js";
 import { sameValTypes } from "../wasm/physical/function-types.js";
 import { fillF64Leaves } from "./program-f64-leaves.js";
 import {
@@ -748,7 +749,7 @@ function recordEmissionObservation(
   sourceFunctions: readonly FunctionReservation[],
   supportFunctions: readonly FunctionReservation[],
   realm: EmittedNativeRealmSlots | undefined,
-): void {
+): EmittedPreparedIrProgram {
   const bindings: (readonly [IrBindingId, ProgramAbiFinalIndex])[] = [];
   for (const entry of abi.entries()) {
     const index = abi.resolveFinalIndex(entry.id);
@@ -776,6 +777,7 @@ function recordEmissionObservation(
       ...(realm ? { realm } : {}),
     }),
   );
+  return result;
 }
 
 function physicalSignatureConverter(
@@ -1352,7 +1354,7 @@ function materializePhysicalProgram(
     asyncReservations.set(frame.owner, pack);
     resourcesByBinding.set(frame.frame.entry.id, pack.frame);
     typesByKey.set(irTypeBindingKey(frame.frame.reference.binding), pack.frame);
-    for (const role of ["resume", "fulfillStep", "rejectStep"] as const) {
+    for (const { key: role } of FRAME_AUXILIARIES["async-function"]) {
       const row = frame.auxiliaries[role];
       const token = pack[role];
       resourcesByBinding.set(row.bindingId, token);
@@ -1391,15 +1393,15 @@ function materializePhysicalProgram(
     abi.sealPlan();
   }
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelper });
-  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory?.closures.root);
+  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
-  if (realm) fillNativeRealmResources(reservations, realm);
+  const realmValues = realm && fillNativeRealmResources(reservations, realm);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
   if (vectorHelper) fillNativeVectorHelper(reservations, vectorHelper);
   if (invocationPack) {
     if (!sourceClosures || !exceptionTag || !record.nativeInvocation)
       emissionFailed("native invocation lost its source or exception owner");
-    fillNativeInvocationResources(
+    module.invocationContext = fillNativeInvocationResources(
       reservations,
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
@@ -1410,6 +1412,7 @@ function materializePhysicalProgram(
 
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures);
+  resolver.constantRealmIntrinsic = bindRealmReads(plan.nativeSourceObjects, record.nativeRealm, realmValues);
   const bodies = new Map<IrUnitId, IrFunction>(runtime.prepared.functions.map((fn) => [fn.unitId, fn] as const));
   if (formatterPack) {
     if (!record.nativeNumberFormat) emissionFailed("formatter support authority vanished");
@@ -1484,9 +1487,8 @@ function materializePhysicalProgram(
   if (emittedUnitIds.some((unitId, index) => unitId !== plan.functions[index]!.unitId)) {
     emissionFailed("module function ownership order contradicts the reserved program projection");
   }
-  const result: EmittedPreparedIrProgram = Object.freeze({ module, emittedUnitIds: Object.freeze(emittedUnitIds) });
-  recordEmissionObservation(
-    result,
+  return recordEmissionObservation(
+    Object.freeze({ module, emittedUnitIds: Object.freeze(emittedUnitIds) }),
     plan,
     abi,
     reservations,
@@ -1495,5 +1497,4 @@ function materializePhysicalProgram(
     [...supportFunctions.values()],
     realmSlots,
   );
-  return result;
 }

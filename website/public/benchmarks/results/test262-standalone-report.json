@@ -4,17 +4,17 @@
   "executionCompilerPath": "unknown",
   "configuredCompilerPath": "hybrid",
   "measurementState": "measured",
-  "attemptedCases": 57700,
+  "attemptedCases": 57697,
   "completedCases": 48735,
   "skippedCases": 114,
-  "compileErrorCases": 1357,
-  "compileTimeoutCases": 22,
+  "compileErrorCases": 1356,
+  "compileTimeoutCases": 19,
   "verifiedExecutionCases": 0,
   "verifiedFrontendCases": 0,
   "unverifiedExecutionCases": 48621,
-  "timestamp": "2026-12-05T03:20:03.517Z",
-  "baseline_generated_at": "2026-12-05T03:20:03.517Z",
-  "baseline_sha": "44db78b5899b6dc9d3500b2ba4f898399d12bee5",
+  "timestamp": "2026-12-08T07:32:15.835Z",
+  "baseline_generated_at": "2026-12-08T07:32:15.835Z",
+  "baseline_sha": "140027bd42e5d1c24ef04e37cbc5c923d97f0ae2",
   "oracle_version": 18,
   "mode": {
     "target": "standalone",
@@ -24,29 +24,29 @@
   },
   "summary": {
     "total": 48232,
-    "pass": 42477,
-    "fail": 4513,
-    "compile_error": 1202,
-    "compile_timeout": 22,
+    "pass": 42480,
+    "fail": 4514,
+    "compile_error": 1201,
+    "compile_timeout": 19,
     "skip": 18,
-    "compilable": 46990,
-    "host_free_pass": 42477,
+    "compilable": 46994,
+    "host_free_pass": 42480,
     "ir_only_pass": 2529,
-    "ir_measured": 39004,
+    "ir_measured": 38985,
     "ir_only_pass_pct": 5.2,
     "stale": 0,
     "by_category": {
       "standard": {
         "total": 47146,
-        "pass": 41434,
-        "fail": 4484,
-        "compile_error": 1188,
-        "compile_timeout": 22,
+        "pass": 41437,
+        "fail": 4485,
+        "compile_error": 1187,
+        "compile_timeout": 19,
         "skip": 18,
-        "compilable": 45918,
-        "host_free_pass": 41434,
+        "compilable": 45922,
+        "host_free_pass": 41437,
         "ir_only_pass": 2505,
-        "ir_measured": 37925,
+        "ir_measured": 37906,
         "ir_only_pass_pct": 5.3,
         "stale": 0,
         "label": "ECMAScript current standard"
@@ -83,30 +83,30 @@
       },
       "official": {
         "total": 48232,
-        "pass": 42477,
-        "fail": 4513,
-        "compile_error": 1202,
-        "compile_timeout": 22,
+        "pass": 42480,
+        "fail": 4514,
+        "compile_error": 1201,
+        "compile_timeout": 19,
         "skip": 18,
-        "compilable": 46990,
-        "host_free_pass": 42477,
+        "compilable": 46994,
+        "host_free_pass": 42480,
         "ir_only_pass": 2529,
-        "ir_measured": 39004,
+        "ir_measured": 38985,
         "ir_only_pass_pct": 5.2,
         "stale": 0,
         "label": "standard + annex_b (default)"
       },
       "full": {
         "total": 48735,
-        "pass": 42713,
-        "fail": 4529,
-        "compile_error": 1357,
-        "compile_timeout": 22,
+        "pass": 42716,
+        "fail": 4530,
+        "compile_error": 1356,
+        "compile_timeout": 19,
         "skip": 114,
-        "compilable": 47242,
-        "host_free_pass": 42713,
+        "compilable": 47246,
+        "host_free_pass": 42716,
         "ir_only_pass": 2529,
-        "ir_measured": 39013,
+        "ir_measured": 38994,
         "ir_only_pass_pct": 5.2,
         "stale": 0,
         "label": "standard + annex_b + proposals"
@@ -115,58 +115,58 @@
   },
   "official_summary": {
     "total": 48232,
-    "pass": 42477,
-    "fail": 4513,
-    "compile_error": 1202,
-    "compile_timeout": 22,
+    "pass": 42480,
+    "fail": 4514,
+    "compile_error": 1201,
+    "compile_timeout": 19,
     "skip": 18,
-    "compilable": 46990,
-    "host_free_pass": 42477,
+    "compilable": 46994,
+    "host_free_pass": 42480,
     "ir_only_pass": 2529,
-    "ir_measured": 39004,
+    "ir_measured": 38985,
     "ir_only_pass_pct": 5.2,
     "stale": 0
   },
   "full_summary": {
     "total": 48735,
-    "pass": 42713,
-    "fail": 4529,
-    "compile_error": 1357,
-    "compile_timeout": 22,
+    "pass": 42716,
+    "fail": 4530,
+    "compile_error": 1356,
+    "compile_timeout": 19,
     "skip": 114,
-    "compilable": 47242,
-    "host_free_pass": 42713,
+    "compilable": 47246,
+    "host_free_pass": 42716,
     "ir_only_pass": 2529,
-    "ir_measured": 39013,
+    "ir_measured": 38994,
     "ir_only_pass_pct": 5.2,
     "stale": 0
   },
   "strict_summary": {
     "total": 45721,
-    "pass": 40105,
-    "fail": 4421,
-    "compile_error": 1155,
-    "compile_timeout": 22,
+    "pass": 40108,
+    "fail": 4422,
+    "compile_error": 1154,
+    "compile_timeout": 19,
     "skip": 18,
-    "compilable": 44526,
-    "host_free_pass": 40105,
+    "compilable": 44530,
+    "host_free_pass": 40108,
     "ir_only_pass": 2507,
-    "ir_measured": 36589,
+    "ir_measured": 36570,
     "ir_only_pass_pct": 5.5,
     "stale": 0
   },
   "ir_fallback_codes": [
     {
       "code": "unsupported:select:body-shape-rejected",
-      "tests": 32163,
-      "units": 54291,
-      "passing_tests": 27051
+      "tests": 32039,
+      "units": 53485,
+      "passing_tests": 26930
     },
     {
       "code": "unsupported:select:param-type-not-resolvable",
-      "tests": 12429,
-      "units": 29969,
-      "passing_tests": 9451
+      "tests": 12411,
+      "units": 29951,
+      "passing_tests": 9433
     },
     {
       "code": "unsupported:select:logical-value-unsupported",
@@ -182,15 +182,15 @@
     },
     {
       "code": "unsupported:select:class-member-unsupported",
-      "tests": 4407,
-      "units": 8052,
-      "passing_tests": 3631
+      "tests": 4406,
+      "units": 8051,
+      "passing_tests": 3630
     },
     {
       "code": "unsupported:select:call-graph-closure",
-      "tests": 3335,
-      "units": 4159,
-      "passing_tests": 2961
+      "tests": 3331,
+      "units": 4155,
+      "passing_tests": 2957
     },
     {
       "code": "unsupported:select:array-method-unsupported",
@@ -200,15 +200,15 @@
     },
     {
       "code": "unsupported:select:return-type-not-resolvable",
-      "tests": 1904,
-      "units": 2387,
-      "passing_tests": 1332
+      "tests": 1885,
+      "units": 2368,
+      "passing_tests": 1313
     },
     {
       "code": "unsupported:select:deferred-feature",
-      "tests": 1614,
-      "units": 3882,
-      "passing_tests": 1041
+      "tests": 1595,
+      "units": 3844,
+      "passing_tests": 1022
     },
     {
       "code": "unsupported:select:constructor-resolution-unsupported",
@@ -221,6 +221,12 @@
       "tests": 992,
       "units": 998,
       "passing_tests": 598
+    },
+    {
+      "code": "unsupported:select:generator-function",
+      "tests": 955,
+      "units": 980,
+      "passing_tests": 877
     },
     {
       "code": "unsupported:select:class-method",
@@ -236,9 +242,9 @@
     },
     {
       "code": "unsupported:select:template-substitution-unsupported",
-      "tests": 636,
-      "units": 1808,
-      "passing_tests": 615
+      "tests": 635,
+      "units": 1807,
+      "passing_tests": 614
     },
     {
       "code": "unsupported:select:external-call",
@@ -260,27 +266,21 @@
     },
     {
       "code": "unsupported:select:param-shape-rejected",
-      "tests": 397,
-      "units": 704,
-      "passing_tests": 274
+      "tests": 278,
+      "units": 582,
+      "passing_tests": 156
     },
     {
       "code": "unsupported:select:error-constructor-unsupported",
-      "tests": 263,
-      "units": 529,
-      "passing_tests": 108
+      "tests": 257,
+      "units": 523,
+      "passing_tests": 102
     },
     {
       "code": "unsupported:resolve:late-preparation-unsupported",
       "tests": 249,
       "units": 1035,
       "passing_tests": 221
-    },
-    {
-      "code": "unsupported:select:destructuring-param-complex",
-      "tests": 153,
-      "units": 172,
-      "passing_tests": 153
     },
     {
       "code": "unsupported:select:call-resolution-unsupported",
@@ -296,9 +296,9 @@
     },
     {
       "code": "unsupported:select:string-method-unsupported",
-      "tests": 130,
-      "units": 130,
-      "passing_tests": 119
+      "tests": 129,
+      "units": 129,
+      "passing_tests": 118
     },
     {
       "code": "unsupported:select:closure-signature-mismatch",
@@ -311,6 +311,12 @@
       "tests": 105,
       "units": 105,
       "passing_tests": 71
+    },
+    {
+      "code": "unsupported:select:destructuring-param-complex",
+      "tests": 84,
+      "units": 103,
+      "passing_tests": 84
     },
     {
       "code": "unsupported:select:date-constructor-unsupported",
@@ -347,12 +353,6 @@
       "tests": 47,
       "units": 47,
       "passing_tests": 47
-    },
-    {
-      "code": "unsupported:build:imported-call-planning-unsupported",
-      "tests": 30,
-      "units": 31,
-      "passing_tests": 25
     },
     {
       "code": "unsupported:build:array-representation-unsupported",
@@ -409,6 +409,12 @@
       "passing_tests": 2
     },
     {
+      "code": "unsupported:build:throw-value-unsupported",
+      "tests": 5,
+      "units": 5,
+      "passing_tests": 5
+    },
+    {
       "code": "unsupported:select:non-export-modifier",
       "tests": 5,
       "units": 5,
@@ -419,12 +425,6 @@
       "tests": 4,
       "units": 4,
       "passing_tests": 4
-    },
-    {
-      "code": "unsupported:build:throw-value-unsupported",
-      "tests": 3,
-      "units": 3,
-      "passing_tests": 3
     },
     {
       "code": "unsupported:build:string-evidence-unsupported",
@@ -461,6 +461,12 @@
       "tests": 1,
       "units": 1,
       "passing_tests": 1
+    },
+    {
+      "code": "unsupported:build:void-call-expression",
+      "tests": 1,
+      "units": 1,
+      "passing_tests": 1
     }
   ],
   "scope_summaries": {
@@ -494,15 +500,15 @@
     },
     "standard": {
       "total": 47146,
-      "pass": 41434,
-      "fail": 4484,
-      "compile_error": 1188,
-      "compile_timeout": 22,
+      "pass": 41437,
+      "fail": 4485,
+      "compile_error": 1187,
+      "compile_timeout": 19,
       "skip": 18,
-      "compilable": 45918,
-      "host_free_pass": 41434,
+      "compilable": 45922,
+      "host_free_pass": 41437,
       "ir_only_pass": 2505,
-      "ir_measured": 37925,
+      "ir_measured": 37906,
       "ir_only_pass_pct": 5.3,
       "stale": 0
     }
@@ -1252,13 +1258,13 @@
     {
       "name": "built-ins/Temporal",
       "path": "built-ins/Temporal",
-      "pass": 4484,
+      "pass": 4487,
       "fail": 101,
       "compile_error": 0,
-      "compile_timeout": 18,
+      "compile_timeout": 15,
       "skip": 0,
       "total": 4603,
-      "host_free_pass": 4484,
+      "host_free_pass": 4487,
       "ir_only_pass": 0,
       "ir_measured": 0
     },
@@ -1403,7 +1409,7 @@
       "total": 102,
       "host_free_pass": 102,
       "ir_only_pass": 46,
-      "ir_measured": 76
+      "ir_measured": 70
     },
     {
       "name": "language/block-scope",
@@ -1500,14 +1506,14 @@
       "name": "language/expressions",
       "path": "language/expressions",
       "pass": 9600,
-      "fail": 1128,
-      "compile_error": 356,
+      "fail": 1129,
+      "compile_error": 355,
       "compile_timeout": 0,
       "skip": 18,
       "total": 11102,
       "host_free_pass": 9600,
       "ir_only_pass": 550,
-      "ir_measured": 8910
+      "ir_measured": 8906
     },
     {
       "name": "language/function-code",
@@ -1598,7 +1604,7 @@
       "total": 25,
       "host_free_pass": 25,
       "ir_only_pass": 0,
-      "ir_measured": 5
+      "ir_measured": 0
     },
     {
       "name": "language/line-terminators",
@@ -1715,7 +1721,7 @@
       "total": 9347,
       "host_free_pass": 8246,
       "ir_only_pass": 203,
-      "ir_measured": 7819
+      "ir_measured": 7815
     },
     {
       "name": "language/types",
@@ -1745,15 +1751,15 @@
     }
   ],
   "error_categories": {
-    "assertion_fail": 2656,
-    "host_import_leak": 335,
+    "assertion_fail": 2657,
+    "host_import_leak": 330,
     "illegal_cast": 211,
     "missing_builtin": 50,
     "negative_test_fail": 15,
     "null_deref": 3,
     "oob": 7,
     "other": 1453,
-    "promise_error": 56,
+    "promise_error": 60,
     "range_error": 29,
     "runtime_error": 335,
     "syntax_error": 14,
@@ -1768,8 +1774,8 @@
   },
   "root_cause_map": {
     "target": "standalone",
-    "total_non_pass_non_skip": 5908,
-    "classified": 5908,
+    "total_non_pass_non_skip": 5905,
+    "classified": 5905,
     "unclassified_threshold": null,
     "has_edition_breakdown": true,
     "buckets": [
@@ -1821,14 +1827,14 @@
           "#661"
         ],
         "label": "Temporal proposal/polyfill gap",
-        "count": 119,
+        "count": 116,
         "statuses": {
           "pass": 0,
           "fail": 101,
           "compile_error": 0,
-          "compile_timeout": 18,
+          "compile_timeout": 15,
           "skip": 0,
-          "total": 119,
+          "total": 116,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
@@ -1841,7 +1847,7 @@
           "illegal_cast": 1
         },
         "by_edition": {
-          "ES2026": 119
+          "ES2026": 116
         },
         "sample_files": [
           "test/built-ins/Temporal/Duration/prototype/round/roundingincrement-days-large.js",
@@ -1935,15 +1941,15 @@
           "test/language/expressions/dynamic-import/namespace/promise-then-ns-has-property-str-found-init.js",
           "test/language/expressions/dynamic-import/import-attributes/2nd-param-yield-expr.js",
           "test/language/module-code/top-level-await/dynamic-import-resolution.js",
-          "test/language/expressions/dynamic-import/import-attributes/2nd-param-with-undefined.js",
-          "test/language/expressions/dynamic-import/catch/nested-arrow-import-catch-specifier-tostring-abrupt-rejects.js"
+          "test/language/expressions/dynamic-import/catch/nested-arrow-import-catch-specifier-tostring-abrupt-rejects.js",
+          "test/language/expressions/dynamic-import/import-attributes/2nd-param-with-undefined.js"
         ],
         "sample_signatures": [
           "runtime_error:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: Cannot find module './module-code_FIXTURE.js' in the standalone module graph",
           "other:L#:## generator-no-host-free-lowering: this generator has no host-free lowering yet (##). Neither the native generator state machine (##) nor the nested-yield planner accepts its body shape, and the eager host buffer (__gen_*) is not availa",
           "runtime_error:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: Cannot find module './module-import-resolution_FIXTURE.js' in the standalone module graph",
-          "other:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: import options are not supported by the standalone module graph",
-          "runtime_error:Test262:AsyncTestFailure:Test262Error: Test262Error: Expected SameValue(«TypeError: import() failed: a non-literal specifier cannot be resolved in the standalone module graph», «\"custom error\"») to be true"
+          "runtime_error:Test262:AsyncTestFailure:Test262Error: Test262Error: Expected SameValue(«TypeError: import() failed: a non-literal specifier cannot be resolved in the standalone module graph», «\"custom error\"») to be true",
+          "other:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: import options are not supported by the standalone module graph"
         ]
       },
       {
@@ -2169,7 +2175,7 @@
           "assertion_fail:Test262Error: RegExp.rightContext getter throws for cross-realm receiver Expected a TypeError to be thrown but no exception was thrown at all",
           "assertion_fail:Test262Error: Expected SameValue(«null», «[object Object]») to be true",
           "assertion_fail:Test262Error: RegExp.input getter throws for cross-realm receiver Expected a TypeError to be thrown but no exception was thrown at all",
-          "other:L#:## Codegen error: '__get_builtin' (dynamic-shape object/property operation) is not yet supported in --target standalone (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/struct"
+          "other:L#:## Codegen error: '__get_builtin' (dynamic-shape object/property operation) has no native lowering yet (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/struct.set with no JS h"
         ]
       },
       {
@@ -2261,8 +2267,8 @@
           "assertion_fail:Test262Error: Expected a but got a TypeError",
           "assertion_fail:Test262Error: Expected true but got false",
           "assertion_fail:Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true",
-          "other:L#:## Codegen error: '__object_groupBy' (dynamic-shape object/property operation) is not yet supported in --target standalone (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/str",
-          "other:L#:## Codegen error: '__get_builtin' (dynamic-shape object/property operation) is not yet supported in --target standalone (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/struct"
+          "other:L#:## Codegen error: '__object_groupBy' (dynamic-shape object/property operation) has no native lowering yet (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/struct.set with no J",
+          "other:L#:## Codegen error: '__get_builtin' (dynamic-shape object/property operation) has no native lowering yet (## Phase B). Use a typed object literal or class instance for fast-path codegen, which compiles to struct.get/struct.set with no JS h"
         ]
       },
       {
@@ -2352,15 +2358,15 @@
         "sample_files": [
           "test/language/expressions/class/async-gen-method/yield-promise-reject-next-yield-star-sync-iterator.js",
           "test/language/statements/class/elements/new-no-sc-line-method-rs-static-generator-method-privatename-identifier.js",
-          "test/built-ins/Iterator/prototype/forEach/next-method-returns-throwing-value.js",
           "test/built-ins/Iterator/prototype/forEach/argument-validation-failure-closes-underlying.js",
+          "test/built-ins/Iterator/prototype/forEach/next-method-returns-throwing-value.js",
           "test/built-ins/Iterator/prototype/take/next-method-returns-throwing-value.js"
         ],
         "sample_signatures": [
           "type_error:TypeError: Cannot read properties of undefined (reading a class field)",
           "type_error:TypeError: Invalid iterator protocol",
-          "assertion_fail:Test262Error: Expected a Test262Error but got a TypeError",
           "assertion_fail:Test262Error: Expected SameValue(«false», «true») to be true",
+          "assertion_fail:Test262Error: Expected a Test262Error but got a TypeError",
           "assertion_fail:Test262Error: Expected a ReturnCalledError but got a Error"
         ]
       },
@@ -3093,8 +3099,8 @@
         "count": 278,
         "statuses": {
           "pass": 0,
-          "fail": 273,
-          "compile_error": 5,
+          "fail": 274,
+          "compile_error": 4,
           "compile_timeout": 0,
           "skip": 0,
           "total": 278,
@@ -3104,10 +3110,9 @@
         },
         "error_categories": {
           "promise_error": 10,
-          "assertion_fail": 154,
+          "assertion_fail": 155,
           "other": 106,
           "runtime_error": 4,
-          "host_import_leak": 1,
           "type_error": 1,
           "negative_test_fail": 1,
           "wasm_compile": 1
@@ -3302,9 +3307,9 @@
         },
         "error_categories": {
           "assertion_fail": 11,
-          "promise_error": 13,
+          "promise_error": 17,
           "other": 35,
-          "host_import_leak": 61,
+          "host_import_leak": 57,
           "missing_builtin": 32,
           "type_error": 30,
           "runtime_error": 3,

@@ -11,15 +11,10 @@ import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/c
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import {
-  argumentOf,
-  functionMethodRungs,
-  type CallerCall,
-  type FunctionMethodBuilders,
-} from "./dynamic-function-methods.js";
+import { functionMethodRungs, type CallerCall, type FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { argumentCount, realmCall } from "./dynamic-realm-calls.js";
+import { argumentCount, argumentOf, realmCall } from "./dynamic-realm-calls.js";
 import { forEachArgument } from "./dynamic-index-loop.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 

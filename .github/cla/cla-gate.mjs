@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // cla-gate.mjs — self-hosted CLA-acceptance gate (issue #1660).
 //
-// SECURITY (pull_request_target): the workflow that calls this runs on the
-// `pull_request_target` trigger, which executes with a WRITE token in the
-// context of the BASE repo even for fork PRs. We therefore NEVER check out or
-// execute PR head code. This script only:
+// SECURITY (#7917): the workflow that calls this runs on `pull_request` for
+// same-repository PRs and on `issue_comment` (base-repo context, WRITE token)
+// for any PR, including forks. It checks out only the default branch and NEVER
+// checks out or executes PR head code. This script only:
 //   - reads PR / comment metadata that the workflow passes in via env vars,
 //   - reads/writes the in-repo signature store (.github/cla/signatures.json),
 //   - makes read-only GitHub API calls for org-membership / PR author.
