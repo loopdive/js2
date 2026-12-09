@@ -44,6 +44,11 @@ it.each([
     "%Array.prototype%",
   ],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
+  [
+    "an unmodelled Date.prototype key with a data property of the same name on its parent",
+    "var f = Date.prototype.toString;",
+    "%Date.prototype%",
+  ],
   ["an unmodelled Date.prototype key", "var f = new Date(0).toISOString;", "%Date.prototype%"],
   ["an unmodelled global object key", "var g = this.foo;", "%GlobalObject%"],
   [
@@ -55,6 +60,15 @@ it.each([
   ["ToString of a constructor", "var s = String(Number);", "%Number%"],
   ["ToString of Array", "var s = String(Array);", "%Array%"],
   ["a write to a fixed static", "Object.keys = function () { return []; };", "%Object%"],
+  // The integrity walk needs every own key, Symbols included, and the attributes of each. (An extensible receiver
+  // answers isFrozen and isSealed false before any walk.)
+  ["Object.freeze of the fixed Object", "Object.freeze(Object);", "%Object%"],
+  ["Object.seal of the partial realm root", "Object.seal(Object.prototype);", "%Object.prototype%"],
+  [
+    "Object.isSealed of a non-extensible partial Array prototype",
+    "Object.preventExtensions(Array.prototype); var f = Object.isSealed(Array.prototype);",
+    "%Array.prototype%",
+  ],
 ])(
   "%s ends at the named abort of its row",
   async (_, source, row) =>

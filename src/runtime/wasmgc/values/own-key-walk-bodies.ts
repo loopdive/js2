@@ -67,6 +67,33 @@ export function eachOwnKey(
   ];
 }
 
+/** (#7739) A held receiver whose own keys the realm does not hold all of, with its catalog row's named abort. */
+export interface PartialOwnKeyReceiver {
+  readonly receiver: readonly Instr[];
+  readonly abort: FuncHandle;
+}
+
+/**
+ * The refusal before a walk that must see every own key: the named abort where the object `object` leaves is one of
+ * `receivers`.
+ */
+export function abortAtPartialReceivers(
+  sameValue: FuncHandle,
+  receivers: readonly PartialOwnKeyReceiver[],
+  object: readonly Instr[],
+): Instr[] {
+  return receivers.flatMap(({ receiver, abort }): Instr[] => [
+    ...object,
+    ...receiver,
+    { op: "call", funcIdx: sameValue },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [{ op: "call", funcIdx: abort }, { op: "unreachable" }],
+    },
+  ]);
+}
+
 /** What the for-in snapshot reads beyond the walk: the kernel's carriers, chain and SameValue, and the string type. */
 export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, OwnKeyWalkOperands {
   readonly anyStrTypeIdx: number;

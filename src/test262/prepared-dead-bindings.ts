@@ -73,8 +73,11 @@ export function elideDeadBindings(
   const scriptKind = multiFileScriptKind(normalizeMultiFileName(file));
   const pinned = frontendErrorOffsets(source, scriptKind, analysis, options);
   if (!pinned) return files;
+  const goal = preparedEntrySourceGoal(options);
+  const observeScriptVars =
+    profile.target === "standalone" && (goal === "script" || (goal !== "module" && !ts.isExternalModule(source)));
   const evalText = foldsLiteralEvalAdditions(profile, options) ? constantStringValue : undefined;
-  const elided = elideDeadTopLevelBindings(files[file]!, scriptKind, pinned, evalText);
+  const elided = elideDeadTopLevelBindings(files[file]!, scriptKind, pinned, observeScriptVars, evalText);
   return elided.elided.length === 0 ? files : { [file]: elided.source };
 }
 

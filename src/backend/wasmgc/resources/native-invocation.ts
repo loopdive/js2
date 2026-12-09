@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -12,6 +13,7 @@ import type { BuiltinCallerCallable } from "../../../ir/runtime/closure-invocati
 import type { NativeInvocationRequirements } from "../../../ir/program/native-invocation-requirements.js";
 import {
   assertNativeInvocationRequirementsIssued,
+  booleanGetterUse,
   BUILTIN_CALLER_ARITY,
 } from "../../../ir/program/native-invocation-requirements.js";
 import type { NativeObjectAccessRequirements } from "../../../ir/program/native-object-access-requirements.js";
@@ -72,6 +74,7 @@ import {
   buildPublishConstructBody,
   buildTakeNewTargetBody,
   buildPublishExtraArgumentsBody,
+  buildVectorDefinition,
 } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import type { ClosureInvocationLayout } from "../../../runtime/wasmgc/values/closure-invocation-types.js";
 import {
@@ -80,7 +83,6 @@ import {
   type NativeBooleanBoxReservations,
 } from "./native-booleans.js";
 import { objectResultIsBoolean } from "../../../ir/program/native-object-result-values.js";
-import { booleanGetterUse } from "../../../ir/program/native-getter-invocation-requirements.js";
 
 export interface NativeInvocationDependencies {
   readonly source: NativeSourceClosureTypes;
@@ -111,6 +113,8 @@ export interface NativeInvocationReservations {
   readonly argumentExtra?: FunctionReservation;
   readonly extrasVector?: FunctionReservation;
   readonly publishExtras: readonly { readonly arity: number; readonly function: FunctionReservation }[];
+  /** (#7927) `js.closure.vector:N`, one per arity some site packs. */
+  readonly vectors: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   /** (#7844) The new.target protocol: `__construct_callee`, and the record's publication and take. */
   readonly newTarget?: {
     readonly constructCallee: GlobalReservation;
@@ -256,6 +260,7 @@ export function reserveNativeInvocationResources(
     ...(requirements.argumentExtra ? [key("argument-extra")] : []),
     ...(requirements.extrasVector ? [key("extras-vector")] : []),
     ...requirements.publishExtrasArities.map((arity) => key(`publish-extras:${arity}`)),
+    ...requirements.vectorArities.map((arity) => key(`vector:${arity}`)),
     ...(requirements.publishConstruct || requirements.takeNewTarget ? [key("construct-callee")] : []),
     ...(requirements.publishConstruct ? [key("publish-construct")] : []),
     ...(requirements.takeNewTarget ? [key("take-new-target")] : []),
@@ -324,6 +329,17 @@ export function reserveNativeInvocationResources(
       }),
     ),
   );
+  const vectors = Object.freeze(
+    requirements.vectorArities.map((arity) =>
+      Object.freeze({
+        arity,
+        function: tx.reserveFunction(key(`vector:${arity}`), `__closure_vector_${arity}`, {
+          params: [{ kind: "f64" }, ...Array.from({ length: arity }, () => ({ kind: "externref" as const }))],
+          results: [{ kind: "externref" }],
+        }),
+      }),
+    ),
+  );
   const isUndefined = tx.reserveFunction(key("is-undefined"), "__closure_is_undefined", {
     params: [{ kind: "externref" }],
     results: [{ kind: "i32" }],
@@ -379,6 +395,7 @@ export function reserveNativeInvocationResources(
     ...(argumentExtra ? { argumentExtra } : {}),
     ...(extrasVector ? { extrasVector } : {}),
     publishExtras,
+    vectors,
     ...(newTarget ? { newTarget } : {}),
     isUndefined,
     methods,
@@ -406,6 +423,7 @@ export function reserveNativeInvocationResources(
       ...(argumentExtra ? [argumentExtra] : []),
       ...(extrasVector ? [extrasVector] : []),
       ...publishExtras.map((row) => row.function),
+      ...vectors.map((row) => row.function),
       ...(newTarget?.publish ? [newTarget.publish] : []),
       ...(newTarget?.take ? [newTarget.take] : []),
       isUndefined,
@@ -601,7 +619,7 @@ export function fillNativeInvocationResources(
   callables: NativeSourceClosureCallables,
   exception: TagReservation | TagImportReservation,
   builtinMethods = false,
-): void {
+): InvocationContextSlots {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate fill");
   requireNativeSourceClosureCallables(tx, callables, owner.dependencies.source);
@@ -674,6 +692,7 @@ export function fillNativeInvocationResources(
   if (pack.extrasVector) tx.fillFunction(pack.extrasVector, { locals: [], body: buildExtrasVectorBody(state) });
   for (const row of pack.publishExtras)
     tx.fillFunction(row.function, { locals: [], body: buildPublishExtraArgumentsBody(state, row.arity) });
+  for (const row of pack.vectors) tx.fillFunction(row.function, buildVectorDefinition(state, row.arity));
   if (pack.publishArgc) tx.fillFunction(pack.publishArgc, { locals: [], body: buildPublishArgcBody(state) });
   if (pack.newTarget) fillNewTarget(tx, pack.newTarget, state);
   tx.fillFunction(pack.isUndefined, {
@@ -695,6 +714,34 @@ export function fillNativeInvocationResources(
   }
   owner.callables = callables;
   owner.filled = true;
+  return {
+    globals: [state.currentThis, state.argc, state.extrasArgv],
+    sourceMethods: {
+      undefinedGlobal: state.undefinedGlobal,
+      dispatchers: pack.methods.map((row) => ({ handle: row.function.handle, arity: row.arity })),
+      targets: callables.entries
+        .filter(
+          (row) =>
+            row.signature.info.returnType?.kind === "externref" &&
+            row.signature.info.paramTypes.every((t) => t.kind === "externref"),
+        )
+        .map((row) => ({
+          handle: row.slot.handle,
+          allocation: row.shape.type.typeIndex,
+          self: row.signature.liftedSelfTypeIndex,
+          arity: row.signature.info.paramTypes.length,
+        })),
+    },
+    argumentHelpers: [
+      ...(pack.argumentsLength ? [pack.argumentsLength.handle] : []),
+      ...pack.callerCallables.map((c) => c.function.handle),
+    ],
+    adapters: [
+      ...pack.methods.map((method) => method.function.handle),
+      ...(pack.applyVector ? [pack.applyVector.handle] : []),
+      ...pack.callerCallables.filter((c) => c.kind === "apply-arguments").map((c) => c.function.handle),
+    ],
+  };
 }
 
 function fillNewTarget(

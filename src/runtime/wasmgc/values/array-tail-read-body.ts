@@ -1,0 +1,253 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
+import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
+import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
+import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { tombstoneOwnEntry } from "./builtin-function-property-bodies.js";
+import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import {
+  maskOwnDataEntryFlags,
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+} from "./ordinary-object-descriptor-common.js";
+
+const get = (index: number): Instr => ({ op: "local.get", index });
+const set = (index: number): Instr => ({ op: "local.set", index });
+const tee = (index: number): Instr => ({ op: "local.tee", index });
+const n = (value: number): Instr => ({ op: "i32.const", value });
+const miss: Instr = { op: "br_if", depth: 0 };
+
+type Operands = Pick<
+  BuiltinFunctionPrototypeOperands,
+  "state" | "objectTypeIdx" | "entryTypeIdx" | "mapTypeIdx" | "findOrdinary" | "lengthKey"
+>;
+
+type Push = { kind: "push"; arrayPrototype: number; objectPrototype: number; defineData: FuncHandle };
+type TailMode = { kind: "read" | "pop" } | Push;
+
+/** Read or mutate the tail after proving the live Array descriptors. */
+export function buildArrayTail(
+  d: Operands,
+  indexKey: FuncHandle,
+  mode: TailMode,
+): { locals: LocalDef[]; body: Instr[] } {
+  const popping = mode.kind === "pop";
+  const pushing = mode.kind === "push";
+  const reading = mode.kind === "read";
+  const first = popping ? 1 : 2;
+  const [value, object, entry, length, lengthEntry, prototype, map, key] = [
+    first,
+    first + 1,
+    first + 2,
+    first + 3,
+    first + 4,
+    first + 5,
+    first + 6,
+    first + 7,
+  ];
+  const index = [get(length), n(1), { op: "i32.sub" }] satisfies Instr[];
+  const objectField = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx });
+  const entryField = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx });
+  const objectGuard: Instr[] = [
+    tee(value),
+    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "i32.eqz" },
+    miss,
+    get(value),
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    tee(object),
+    objectField(OBJECT_FIELD.flags),
+  ];
+  const find = (owner: number, property: readonly Instr[]): Instr[] => [
+    get(owner),
+    { op: "ref.as_non_null" },
+    ...property,
+    { op: "call", funcIdx: d.findOrdinary },
+  ];
+  const ownData = (property: readonly Instr[], writable = false): Instr[] => [
+    ...find(object, property),
+    tee(entry),
+    { op: "ref.is_null" },
+    miss,
+    ...maskOwnDataEntryFlags(d.entryTypeIdx, entry, writable),
+    ...(writable ? [n(flags.writable), { op: "i32.ne" } as const] : []),
+    miss,
+    get(entry),
+    entryField(PROP_ENTRY_FIELD.value),
+  ];
+  const finishPop: Instr[] = popping
+    ? [
+        tee(value),
+        { op: "ref.is_null" },
+        miss,
+        get(entry),
+        entryField(PROP_ENTRY_FIELD.flags),
+        n(flags.configurable),
+        { op: "i32.and" },
+        { op: "i32.eqz" },
+        miss,
+        // The old length already bounds every live index. Deleting its last entry
+        // leaves no other index that shrinking by one has to visit.
+        ...tombstoneOwnEntry(d, object, entry),
+        get(lengthEntry),
+        ...index,
+        { op: "ref.i31" },
+        { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
+        get(value),
+      ]
+    : [];
+  return {
+    locals: [
+      { name: "value", type: { kind: "anyref" } },
+      { name: "object", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
+      { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      { name: "length", type: { kind: "i32" } },
+      ...(!reading ? [{ name: "lengthEntry", type: { kind: "ref_null" as const, typeIdx: d.entryTypeIdx } }] : []),
+      ...(pushing
+        ? [
+            { name: "prototype", type: { kind: "ref_null" as const, typeIdx: d.objectTypeIdx } },
+            { name: "map", type: { kind: "ref_null" as const, typeIdx: d.mapTypeIdx } },
+            { name: "indexKey", type: { kind: "externref" as const } },
+          ]
+        : []),
+    ],
+    body: [
+      {
+        op: "block",
+        blockType: { kind: "empty" },
+        body: [
+          { op: "global.get", index: d.state },
+          n(BUILTIN_REALM_INITIALIZED),
+          { op: "i32.ne" },
+          miss,
+          get(0),
+          { op: "any.convert_extern" },
+          ...objectGuard,
+          ...(reading
+            ? [miss, ...ownData([get(1)]), ...objectGuard]
+            : [
+                n(flags.sealed | BUILTIN_FIXED_FLAG | BUILTIN_IDENTITY_ONLY_FLAG | (pushing ? flags.nonExtensible : 0)),
+                { op: "i32.and" } as const,
+                miss,
+                get(object),
+                objectField(OBJECT_FIELD.flags),
+              ]),
+          n(flags.arrayExotic),
+          { op: "i32.and" },
+          { op: "i32.eqz" },
+          miss,
+          ...ownData(d.lengthKey, !reading),
+          ...(!reading ? [get(entry), set(lengthEntry)] : []),
+          tee(value),
+          { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+          { op: "i32.eqz" },
+          miss,
+          get(value),
+          { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
+          { op: "i31.get_s" },
+          tee(length),
+          n(pushing ? 0x3fffffff : 0),
+          { op: pushing ? "i32.ge_u" : "i32.le_s" },
+          miss,
+          ...(pushing
+            ? buildPushTail(
+                d,
+                mode,
+                indexKey,
+                { value, object, length, lengthEntry, prototype, map, key },
+                objectField,
+                find,
+              )
+            : [...ownData([...index, { op: "call", funcIdx: indexKey }]), ...finishPop]),
+          // A null value signals a miss; the pop arm checks it before mutating.
+          { op: "extern.convert_any" },
+          { op: "return" },
+        ],
+      },
+      { op: "ref.null.extern" },
+    ],
+  };
+}
+
+function buildPushTail(
+  d: Operands,
+  mode: Push,
+  indexKey: FuncHandle,
+  {
+    value,
+    object,
+    length,
+    lengthEntry,
+    prototype,
+    map,
+    key,
+  }: {
+    value: number;
+    object: number;
+    length: number;
+    lengthEntry: number;
+    prototype: number;
+    map: number;
+    key: number;
+  },
+  objectField: (field: number) => Instr,
+  find: (owner: number, property: readonly Instr[]) => Instr[],
+): Instr[] {
+  const verifyParent = (child: number, prototypeGlobal: number): Instr[] => [
+    get(child),
+    objectField(OBJECT_FIELD.proto),
+    { op: "global.get", index: prototypeGlobal },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    tee(prototype),
+    { op: "ref.eq" },
+    { op: "i32.eqz" },
+    miss,
+    ...find(prototype, [get(key)]),
+    { op: "ref.is_null" },
+    { op: "i32.eqz" },
+    miss,
+  ];
+  return [
+    get(length),
+    { op: "call", funcIdx: indexKey },
+    set(key),
+    ...verifyParent(object, mode.arrayPrototype),
+    ...verifyParent(prototype, mode.objectPrototype),
+    get(prototype),
+    objectField(OBJECT_FIELD.proto),
+    { op: "ref.is_null" },
+    { op: "i32.eqz" },
+    miss,
+    // Existing Array indices are strictly below its length. With the
+    // live prototype chain checked, this Set creates an own data entry.
+    get(object),
+    objectField(OBJECT_FIELD.props),
+    set(map),
+    get(object),
+    { op: "extern.convert_any" },
+    get(key),
+    get(1),
+    { op: "f64.const", value: FULL_DATA_DESCRIPTOR },
+    { op: "call", funcIdx: mode.defineData },
+    { op: "drop" },
+    get(object),
+    objectField(OBJECT_FIELD.props),
+    get(map),
+    { op: "ref.eq" },
+    { op: "i32.eqz" },
+    // Rehashing re-creates entries. The old length still exists and
+    // remains writable, since neither the insert nor the grow runs JS.
+    { op: "if", blockType: { kind: "empty" }, then: [...find(object, d.lengthKey), set(lengthEntry)] },
+    get(lengthEntry),
+    get(length),
+    n(1),
+    { op: "i32.add" },
+    { op: "ref.i31" },
+    tee(value),
+    { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
+    get(value),
+  ];
+}

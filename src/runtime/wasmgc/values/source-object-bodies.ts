@@ -4,17 +4,21 @@
  * of the realm kernel's own algorithm, so no object algorithm is written twice.
  */
 import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import { UNHELD_ACCESS, type UnheldKeys } from "../../contracts/native-realm-catalog.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   ifArrayBrand,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
+import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   abortWhereFixed,
   abortWhereMarked,
   buildAccessorCall,
   findInStorage,
+  ifSameValue,
+  testEachKey,
   type AccessorCallOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
@@ -175,6 +179,10 @@ export const CREATE_DATA_PROPERTY =
 type SourceObjectSetOperands = Pick<
   BuiltinFunctionPrototypeOperands,
   | "lookup"
+  | "state"
+  | "stringWrapperType"
+  | "mapTypeIdx"
+  | "hashedStringType"
   | "findOrdinary"
   | "findOwn"
   | "objects"
@@ -182,6 +190,8 @@ type SourceObjectSetOperands = Pick<
   | "bag"
   | "entryTypeIdx"
   | "objectTypeIdx"
+  | "isExtensible"
+  | "nonExtensibleObjects"
   | "unmodelled"
 > &
   AccessorCallOperands;
@@ -195,8 +205,8 @@ type SourceObjectSetOperands = Pick<
  * read-only data property (a function's own `length` or `name`, a property `Object.defineProperty` made read only)
  * or a setter-less accessor answers `false`; (#7354 O2) an accessor's setter is called with the receiver and the
  * value (`buildAccessorCall`, the getter's call too), answering `true`. (#7580) A write about to take effect on a
- * fixed bag aborts (`abortWhereFixed`). A non-extensible receiver is unreachable: no
- * Prepared program can make one yet (`Object.preventExtensions`, slice O3).
+ * fixed bag aborts (`abortWhereFixed`). Creating a property on a non-extensible receiver answers false; the check is
+ * emitted only where the program can make an object non-extensible (`nonExtensibleObjects`).
  */
 export function buildSourceObjectSetDefinition(
   d: SourceObjectSetOperands,
@@ -287,6 +297,26 @@ export function buildSourceObjectSetDefinition(
     { op: "any.convert_extern" },
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
   ];
+  const inherited = inheritedSetCheck(d, stringWrapperType ?? d.stringWrapperType, storage, entry, vector + 1, [
+    { op: "local.get", index: 0 },
+    { op: "local.get", index: 1 },
+    { op: "call", funcIdx: d.lookup },
+    { op: "local.set", index: entry },
+    { op: "local.tee", index: status },
+    { op: "i32.const", value: 1 },
+    { op: "i32.eq" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: requireWritable,
+      else: [
+        { op: "local.get", index: status },
+        { op: "i32.const", value: 2 },
+        { op: "i32.gt_u" },
+        { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+      ],
+    },
+  ]);
   return {
     locals: [
       { name: "status", type: { kind: "i32" } },
@@ -294,6 +324,7 @@ export function buildSourceObjectSetDefinition(
       { name: "storage", type: { kind: "externref" } },
       { name: "setter", type: { kind: "externref" } },
       { name: "vector", type: { kind: "externref" } },
+      ...inherited.locals,
     ],
     body: [
       // A function's own properties live in its bag; (#7354 O1) an ordinary object is its own.
@@ -314,24 +345,15 @@ export function buildSourceObjectSetDefinition(
           { op: "return" },
         ],
       },
-      { op: "local.get", index: 0 },
-      { op: "local.get", index: 1 },
-      { op: "call", funcIdx: d.lookup },
-      { op: "local.set", index: entry },
-      { op: "local.tee", index: status },
-      { op: "i32.const", value: 1 },
-      { op: "i32.eq" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: requireWritable,
-        else: [
-          { op: "local.get", index: status },
-          { op: "i32.const", value: 2 },
-          { op: "i32.gt_u" },
-          { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-        ],
-      },
+      ...inherited.body,
+      ...(d.nonExtensibleObjects
+        ? ([
+            { op: "local.get", index: 3 },
+            { op: "call", funcIdx: d.isExtensible },
+            { op: "i32.eqz" },
+            { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+          ] as Instr[])
+        : []),
       ...define(CREATE_DATA_PROPERTY),
     ],
   };
@@ -357,6 +379,83 @@ export function buildSourceObjectHasDefinition(d: {
       { op: "local.get", index: 2 },
       { op: "i32.const", value: status.present },
       { op: "i32.eq" },
+    ],
+  };
+}
+
+/**
+ * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
+ * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: one of V8's
+ * error keys on any object, else one of a held object's keys on the chain walked with the kernel's [[GetPrototypeOf]]
+ * step, met before an object that owns `key` (which answers the access exactly, so a property behind a left-out
+ * member never stands in for it). Every key of the object counts at `object` itself and, for a read, past it; past it
+ * a write counts only those that stop it creating `object`'s own property (each object's first `blocking`), and a
+ * delete none. A link the kernel cannot follow aborts.
+ */
+export function buildSourceObjectUnheldDefinition(
+  d: BuiltinFunctionPrototypeOperands & { readonly findOwn: FuncHandle },
+  unheld: UnheldKeys<readonly Instr[], readonly Instr[]>,
+): SourceObjectDefinition {
+  const [selector, cursor, next, allKeys] = [2, 3, 4, 5];
+  const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
+  const tests = (keys: readonly (readonly Instr[])[]): Instr[] =>
+    testEachKey(d.sameValue, 1, keys, [{ op: "if", blockType: { kind: "empty" }, then: answer(1) }]);
+  /** The tests of `keys` where every key counts (`allKeys`: at `object`, or for a read). */
+  const allKeysTests = (keys: readonly (readonly Instr[])[]): Instr[] =>
+    keys.length === 0
+      ? []
+      : [
+          { op: "local.get", index: allKeys },
+          { op: "if", blockType: { kind: "empty" }, then: tests(keys) },
+        ];
+  const isAccess = (access: number): Instr[] => [
+    { op: "local.get", index: selector },
+    { op: "i32.const", value: access },
+    { op: "i32.eq" },
+  ];
+  const abort: Instr[] = [{ op: "unreachable" }];
+  return {
+    locals: [
+      { name: "cursor", type: { kind: "externref" } },
+      { name: "next", type: { kind: "externref" } },
+      { name: "allKeys", type: { kind: "i32" } },
+    ],
+    body: [
+      ...tests(unheld.anyReceiver),
+      { op: "local.get", index: 0 },
+      { op: "local.set", index: cursor },
+      { op: "i32.const", value: 1 },
+      { op: "local.set", index: allKeys },
+      {
+        op: "loop",
+        blockType: { kind: "empty" },
+        body: [
+          { op: "local.get", index: cursor },
+          { op: "local.get", index: 1 },
+          { op: "call", funcIdx: d.findOwn },
+          { op: "ref.is_null" },
+          { op: "i32.eqz" },
+          { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          ...unheld.objects.flatMap(({ object, keys, blocking }) =>
+            ifSameValue(d.sameValue, cursor, object, [
+              ...tests(keys.slice(0, blocking)),
+              ...allKeysTests(keys.slice(blocking)),
+            ]),
+          ),
+          ...isAccess(UNHELD_ACCESS.delete),
+          { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          ...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort),
+          { op: "local.get", index: next },
+          { op: "ref.is_null" },
+          { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          { op: "local.get", index: next },
+          { op: "local.set", index: cursor },
+          ...isAccess(UNHELD_ACCESS.read),
+          { op: "local.set", index: allKeys },
+          { op: "br", depth: 0 },
+        ],
+      },
+      { op: "unreachable" },
     ],
   };
 }

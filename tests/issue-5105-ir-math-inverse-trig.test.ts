@@ -121,7 +121,7 @@ describe("#5105 exact ambient Math.asin/Math.acos IR ownership", () => {
       expect(result.irCompiledFuncs ?? []).toContain(method);
       expect(result.wat).toContain(`$Math_${method}`);
     }
-    expect(result.wat).toContain("$Math_atan");
+    expect(result.wat).toContain("$__math_asin_rational");
     expect(result.irPostClaimErrors ?? []).toEqual([]);
 
     const exports = await instantiate(result);
@@ -136,7 +136,7 @@ describe("#5105 exact ambient Math.asin/Math.acos IR ownership", () => {
     }
   });
 
-  it("attaches both existing providers to one deduplicated Math_atan dependency", () => {
+  it("attaches both providers, with no manifest dependency (#7895: the library callees carry it)", () => {
     const analysis = analyzeSource(`
       export function inverse(value: number): number {
         return Math.asin(value) + Math.acos(value);
@@ -161,18 +161,14 @@ describe("#5105 exact ambient Math.asin/Math.acos IR ownership", () => {
     if (!prepared) throw new Error("expected a non-empty runtime manifest");
 
     expect(prepared.manifest.intrinsicUses.map((use) => use.id).sort()).toEqual(["math.acos", "math.asin"]);
-    expect(prepared.manifest.features).toEqual(["math.acos", "math.asin", "math.atan"]);
+    expect(prepared.manifest.features).toEqual(["math.acos", "math.asin"]);
     expect(prepared.manifest.hostCapabilities).toEqual([]);
     const dependencies = Object.fromEntries(
       prepared.manifest.providers.map((provider) => [provider.feature, provider.dependencies]),
     );
-    expect(dependencies).toMatchObject({
-      "math.acos": ["math.atan"],
-      "math.asin": ["math.atan"],
-      "math.atan": [],
-    });
+    expect(dependencies).toEqual({ "math.acos": [], "math.asin": [] });
     expect(new Set(prepared.manifest.providers.map((provider) => provider.id))).toEqual(
-      new Set(["selfhost.math.acos", "selfhost.math.asin", "selfhost.math.atan"]),
+      new Set(["selfhost.math.acos", "selfhost.math.asin"]),
     );
 
     for (const instr of intrinsicInstructions(prepared.functions[0]!)) {

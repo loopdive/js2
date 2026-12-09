@@ -1,55 +1,36 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { absoluteFuncIndex } from "./resolve-layout.js";
-import type { Instr, TypeDef, ValType, WasmModule } from "../ir/types.js";
-import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
+import { canonicalTypes } from "./canonical-gc-types.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { liftInvocationContext } from "./invocation-context.js";
+import { fusePropertyReads } from "./fused-property-read.js";
+
+/** Complete the backend-only projection before the compiler encodes its standalone module. */
+export function finalizeInternalGcProgram<
+  M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+>(mod: M): M {
+  const closed = internalGcCarriers(mod);
+  return closed === mod ? mod : fusePropertyReads(mod, liftInvocationContext(closed));
+}
 
 const ANY: ValType = { kind: "anyref" };
 const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
-
-/**
- * Intern physical rec groups structurally. A reference within the group is relative to its start;
- * a reference to an earlier group uses that member's canonical identity. Field names, scalar brands
- * and other producer metadata have no bearing on the Wasm type. Use the same interner for both models.
- */
-function canonicalTypes(types: TypeDef[], groups: Map<string, number[]>, next: { id: number }): number[] {
-  const table = indexPhysicalTypes(types);
-  const ids: number[] = [];
-  for (const { start, end } of planPhysicalTypeSection(table).groups) {
-    const ref = (index: number) => (index >= start ? `r${index - start}` : ids[index]);
-    const value = (type: ValType) =>
-      type.kind === "ref" || type.kind === "ref_null" ? [type.kind, ref(type.typeIdx)] : type.kind;
-    const members = table.entries.slice(start, end + 1).map(({ definition: d }) => {
-      const t = d.kind === "sub" ? d.type : d;
-      const parent = d.kind === "sub" ? d.superType : d.kind === "struct" ? d.superTypeIdx : null;
-      const final = d.kind === "sub" ? d.final : d.kind === "struct" && d.superTypeIdx !== undefined ? !!d.final : true;
-      const shape =
-        t.kind === "func"
-          ? [t.params.map(value), t.results.map(value)]
-          : t.kind === "struct"
-            ? t.fields.map((f) => [value(f.type), f.mutable])
-            : [value(t.element), t.mutable];
-      return [final, parent == null || parent < 0 ? null : ref(parent), t.kind, shape];
-    });
-    const key = JSON.stringify(members);
-    let canonical = groups.get(key);
-    if (!canonical) groups.set(key, (canonical = members.map(() => next.id++)));
-    ids.push(...canonical);
-  }
-  return ids;
-}
 
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
  * The embedding only handles numbers or memory. An internal, unexported exception tag cannot be
  * supplied to Exception.getArg outside the module. Imported/exported tags and reference boundaries
  * keep the original model. Preserve producer-owned instructions and sharing between nested bodies.
  */
-export function internalGcCarriers(mod: WasmModule): WasmModule {
+export function internalGcCarriers<M extends PhysicalModuleStorage>(mod: M): M {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref"))
     return mod;
   const flat = indexPhysicalTypes(mod.types).entries;
   const publicTypes = new Set<number>();
   const addressTaken = new Set<number>();
-  const addr = (index: number) => addressTaken.add(mod.functions[absoluteFuncIndex(mod, index)]!.typeIdx);
+  const addr = (index: number) => addressTaken.add(mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx);
   for (const { desc } of mod.exports) {
     switch (desc.kind) {
       case "memory":
@@ -58,7 +39,7 @@ export function internalGcCarriers(mod: WasmModule): WasmModule {
         if (!scalar(mod.globals[desc.index]!.type)) return mod;
         break;
       case "func": {
-        const index = mod.functions[absoluteFuncIndex(mod, desc.index)]!.typeIdx;
+        const index = mod.functions[physicalFunctionIndex(mod, desc.index)]!.typeIdx;
         const d = flat[index]!.definition,
           t = d.kind === "sub" ? d.type : d;
         if (t.kind !== "func" || !t.params.every(scalar) || !t.results.every(scalar)) return mod;

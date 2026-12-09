@@ -45,9 +45,12 @@ import {
 } from "./numeric-slot-coercion.js";
 import { lowerNativeConsoleLine } from "./console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
+import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
 import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./script-property-reference.js";
 import * as functionObjects from "./function-object-lowering.js";
-import { planAsciiPrefix, planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
+import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
+import { emitAsciiPrefixPlan, emitAsciiTerminatedFor, emitAsciiTokenRegionAt } from "./ascii-prefix-lowering.js";
+import { lowerArrayTailRead } from "./array-tail-lowering.js";
 import { carrierOperand } from "./function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./abort-bodies.js";
@@ -211,13 +214,21 @@ import {
 } from "./analysis/i32-slots.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { lowerDelete, lowerDeleteStatement } from "./delete-lowering.js";
+import { lowerDynamicBindingPattern } from "./dynamic-binding-pattern.js";
+import {
+  isDynamicClosureSignature,
+  lowerDynamicDefault,
+  bindsInEntry,
+  type PendingParameterBinding,
+  refuseParameterTdzReads,
+} from "./parameter-entry-bindings.js";
 import {
   denseArrayReductionPlan,
   denseFillPlanForLiteral,
   denseFillPlanForLoop,
   isNestedBitwiseResult,
 } from "./dense-array-plans.js";
-import { forEachInstrDeep, type IrSiteId } from "./core/nodes.js";
+import type { IrSiteId } from "./core/nodes.js";
 import type { IrSourceId } from "../shared/contracts/ir-identity.js";
 import type {
   IrSourceMapOrigin,
@@ -251,6 +262,7 @@ import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from 
 import {
   boxVecToDynamic,
   carrierReceiver,
+  dynamicIndexRead,
   dynamicNamedPropertyRead,
   emitIteratorKey,
   isRawExternrefReceiver,
@@ -1735,28 +1747,49 @@ function refuseIrGenerator(name: string): never {
   );
 }
 
-function lowerClosureDefaultBinding(
-  pending: { name: string; rawValue: IrValueId; type: IrType; initializer: ts.Expression },
-  builder: IrFunctionBuilder,
-  innerCx: LowerCtx,
-  scope: Map<string, ScopeBinding>,
-  liftedName: string,
-): void {
-  if (asVal(pending.type)?.kind !== "f64") {
+/** A parameter's value once its default is taken: the dynamic carrier's conditional, or the f64 sentinel's select. */
+function lowerParameterDefault(initializer: ts.Expression, raw: IrValueId, type: IrType, cx: LowerCtx): IrValueId {
+  const { builder } = cx;
+  if (type.kind === "dynamic")
+    return lowerDynamicDefault(builder, raw, () => lowerDynamicStoreOperand(initializer, cx));
+  if (asVal(type)?.kind !== "f64") {
     demoteToLegacy(
       "body-shape-rejected",
-      `ir/from-ast: closure default parameter must use the f64 carrier (${liftedName})`,
+      `ir/from-ast: closure default parameter must use the f64 carrier (${cx.funcName})`,
     );
   }
-  const rawBits = builder.emitUnary("i64.reinterpret_f64", pending.rawValue, IR_I64);
+  const rawBits = builder.emitUnary("i64.reinterpret_f64", raw, IR_I64);
   const sentinelBits = builder.emitConst({ kind: "i64", value: F64_UNDEFINED_BITS }, IR_I64);
   const missing = builder.emitBinary("i64.eq", rawBits, sentinelBits, IR_I32);
-  const fallback = lowerExpr(pending.initializer, innerCx, pending.type);
-  if (!irTypeAssignable(builder.typeOf(fallback), pending.type)) {
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: closure default initializer type mismatch (${liftedName})`);
+  const fallback = lowerExpr(initializer, cx, type);
+  if (!irTypeAssignable(builder.typeOf(fallback), type)) {
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: closure default initializer type mismatch (${cx.funcName})`);
   }
-  const resolved = builder.emitSelect(missing, fallback, pending.rawValue, pending.type);
-  scope.set(pending.name, { kind: "local", value: resolved, type: pending.type });
+  return builder.emitSelect(missing, fallback, raw, type);
+}
+
+/**
+ * (#7926, #7928) The parameters a function binds in its entry (`bindsInEntry`), left to right: the default is taken,
+ * then a name is bound (`storeMutable` seeds a reassigned one's slot) or a pattern destructures the value. Shared by
+ * declarations and closures.
+ */
+function lowerEntryParameterBindings(
+  pendingBindings: readonly PendingParameterBinding[],
+  cx: LowerCtx,
+  sourceScope: FrontendSourceScope | undefined,
+  storeMutable: (bound: { parameter: ts.ParameterDeclaration; name: string; type: IrType; value: IrValueId }) => void,
+): void {
+  for (const { parameter, rawValue, type } of pendingBindings) {
+    const emit = () => {
+      const { name, initializer } = parameter;
+      const value = initializer ? lowerParameterDefault(initializer, rawValue, type, cx) : rawValue;
+      if (!ts.isIdentifier(name)) return lowerBindingPattern(name, value, false, cx);
+      cx.scope.set(name.text, { kind: "local", value, type });
+      storeMutable({ parameter, name: name.text, type, value });
+    };
+    if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", parameter, emit);
+    else emit();
+  }
 }
 
 function terminateImplicitSourceReturn(scope: FrontendSourceScope, values: readonly IrValueId[]): void {
@@ -1933,20 +1966,19 @@ export function lowerFunctionAstToIr(
     // lowered through this path demote cleanly to legacy rather than
     // miscompiling. (No-op for top-level claimed functions — the selector has
     // already filtered these out.)
-    if (p.questionToken || p.dotDotDotToken || p.initializer) {
+    const type = resolveIrType(
+      annotationUnder(override, p, effectiveIrParamTypeNode(p)),
+      override,
+      `param ${p.name.text} of ${name}`,
+    );
+    // (#7926) A dynamic parameter's default is taken in the body's entry (`lowerEntryParameterBindings`).
+    if (p.questionToken || p.dotDotDotToken || (p.initializer && type.kind !== "dynamic")) {
       demoteToLegacy(
         "param-shape-rejected",
         `ir/from-ast: rest/default/optional param not in Phase 1 IR scope (${name})`,
       );
     }
-    return {
-      name: p.name.text,
-      type: resolveIrType(
-        annotationUnder(override, p, effectiveIrParamTypeNode(p)),
-        override,
-        `param ${p.name.text} of ${name}`,
-      ),
-    };
+    return { name: p.name.text, type };
   });
 
   const sourceMapState: FrontendSourceMapState | undefined = options.sourceMap
@@ -2001,11 +2033,19 @@ export function lowerFunctionAstToIr(
   const parameterValues: IrValueId[] = [];
   const pendingDestructures: { pattern: ts.BindingPattern; value: IrValueId }[] = [];
   const pendingMutableParams: { name: string; type: IrType; value: IrValueId }[] = [];
+  const pendingBindings: PendingParameterBinding[] = [];
+  refuseParameterTdzReads(fn.parameters, name);
   for (let i = 0; i < params.length; i++) {
     const p = params[i]!;
     const astParam = fn.parameters[i]!;
     const v = builder.addParam(p.name, p.type);
     parameterValues.push(v);
+    if (bindsInEntry(astParam, p.type)) {
+      // The `_init` ABI's constructor body does not run the entry bindings.
+      if (isCtor) demoteToLegacy("param-shape-rejected", `ir/from-ast: constructor entry parameter binding (${name})`);
+      pendingBindings.push({ parameter: astParam, rawValue: v, type: p.type });
+      continue;
+    }
     if (ts.isObjectBindingPattern(astParam.name) || ts.isArrayBindingPattern(astParam.name)) {
       // Don't bind the synthesized __pattern_param_N name in user-visible
       // scope — leaf names will be bound below by lowerBindingPattern.
@@ -2167,6 +2207,9 @@ export function lowerFunctionAstToIr(
   if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   if (options.ambientThisStrict !== undefined) bindEntryThis(scope, builder, options.ambientThisStrict);
+  lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
+    if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
+  });
   if (isGenerator) builder.emitGenStart(); // (#7850) GeneratorStart: the body runs on the first `next`
   if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
@@ -2254,15 +2297,10 @@ function thenArmTerminates(stmt: ts.Statement): boolean {
  * non-primitive trapped — 8 ES5 harness self-tests.
  */
 function terminateTailFallOut(cx: LowerCtx): void {
-  if (cx.returnType === null) {
-    cx.builder.terminate({ kind: "return", values: [] });
-    return;
-  }
-  if (cx.returnType.kind === "dynamic") {
-    cx.builder.terminate({ kind: "return", values: [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] });
-    return;
-  }
-  cx.builder.terminate({ kind: "unreachable" });
+  if (cx.returnType === null || cx.returnType.kind === "dynamic") {
+    const values = cx.returnType ? [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] : [];
+    cx.builder.terminate({ kind: "return", values });
+  } else cx.builder.terminate({ kind: "unreachable" });
 }
 
 function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): void {
@@ -2321,6 +2359,7 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
     return;
   }
   for (let i = 0; i < stmts.length - 1; i++) {
+    emitAsciiTokenRegionAt(stmts[i]!, cx, () => functionObjectLoweringHost(cx));
     const done = cx.sourceMap
       ? withNodeSourceSite(cx, stmts[i]!, () => lowerStatementListPrefix(stmts, i, cx))
       : lowerStatementListPrefix(stmts, i, cx);
@@ -4131,6 +4170,16 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
     withNodeSourceSite(cx, pattern, () => lowerBindingPattern(pattern, source, isConst, cx));
     return;
   }
+  // (#7928) A dynamic source reads each element by an ordinary [[Get]], at any depth.
+  if (cx.builder.typeOf(source).kind === "dynamic") {
+    lowerDynamicBindingPattern(pattern, source, {
+      builder: cx.builder,
+      funcName: cx.funcName,
+      bind: localLeafBinder(isConst, cx),
+      lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx),
+    });
+    return;
+  }
   if (ts.isObjectBindingPattern(pattern)) {
     const plan = admittedReads(planPropertyReads(pattern));
     lowerPatternPlan(plan, patternLoweringHost(cx, fieldReader(source, cx), localLeafBinder(isConst, cx)));
@@ -4319,7 +4368,12 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
     lowerPatternPlan(literalPlan, patternLoweringHost(cx, readsNoSource, localLeafBinder(isConst, cx)));
     return;
   }
-  lowerBindingPattern(pattern, lowerExpr(d.initializer, cx, irVal({ kind: "externref" })), isConst, cx);
+  // (#7928) A pattern the typed readers do not read (nested, defaults, computed keys) reads a dynamic value.
+  const typedReads = ts.isObjectBindingPattern(pattern) ? planPropertyReads(pattern) : planElementReads(pattern);
+  const source = typedReads
+    ? lowerExpr(d.initializer, cx, irVal({ kind: "externref" }))
+    : lowerDynamicStoreOperand(d.initializer, cx);
+  lowerBindingPattern(pattern, source, isConst, cx);
 }
 
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */
@@ -5126,9 +5180,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     }
     return closure;
   }
-  if (ts.isElementAccessExpression(expr)) {
-    return lowerElementAccess(expr, cx, hint);
-  }
+  if (ts.isElementAccessExpression(expr)) return lowerArrayTailRead(expr, cx, () => lowerElementAccess(expr, cx, hint));
   if (ts.isArrayLiteralExpression(expr)) return lowerArrayLiteral(expr, cx, hint);
   const environment = environmentRead(expr, cx);
   if (environment !== undefined) return environment;
@@ -7905,7 +7957,10 @@ function lowerClosureCall(
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
   }
   const expandedArgExprs = expandStaticSpreadArgs(argExprs, cx.funcName);
-  const defaultParamStart = signature.defaultParamStart ?? signature.params.length;
+  // (#7926) The all-dynamic contract pads a missing argument with `undefined`, from which the callee's entry takes
+  // its default; only a typed signature's f64 default suffix bounds the count from below.
+  const dynamicContract = isDynamicClosureSignature(signature);
+  const defaultParamStart = dynamicContract ? 0 : (signature.defaultParamStart ?? signature.params.length);
   if (expandedArgExprs.length < defaultParamStart || expandedArgExprs.length > signature.params.length) {
     demoteToLegacy("call-arity-unsupported", `ir/from-ast: closure call arity mismatch in ${cx.funcName}`);
   }
@@ -7913,8 +7968,14 @@ function lowerClosureCall(
   for (let i = 0; i < signature.params.length; i++) {
     const expected = signature.params[i]!;
     const argument = expandedArgExprs[i];
+    if (dynamicContract && argument === undefined) {
+      args.push(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined));
+      continue;
+    }
     let argVal =
-      i >= defaultParamStart && (argument === undefined || isUnshadowedGlobalExpression(argument, "undefined", cx))
+      !dynamicContract &&
+      i >= defaultParamStart &&
+      (argument === undefined || isUnshadowedGlobalExpression(argument, "undefined", cx))
         ? emitExpressionDefaultMissingF64(expected, cx)
         : lowerExpr(argument!, cx, expected);
     // (#7354 Fa) A parameter of a function value's all-dynamic signature boxes its argument as a direct call's does.
@@ -11233,53 +11294,7 @@ function emitAsciiPrefixBeforeLoop(
   body: readonly IrInstr[],
 ): IrValueId | undefined {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
-  const receiver = cx.scope.get("this");
-  if (receiver?.kind !== "local") return;
-  const plan = planAsciiPrefix(stmt);
-  if (
-    !plan ||
-    cx.scope.has(plan.predicate) ||
-    plan.passiveArguments.some((name) => {
-      const binding = cx.scope.get(name);
-      return binding?.kind !== "local" && binding?.kind !== "slot";
-    })
-  )
-    return;
-  const flag = plan.lastFlag ? cx.scope.get(plan.lastFlag) : undefined;
-  if (plan.lastFlag && (flag?.kind !== "slot" || flag.type.kind !== "val" || flag.type.val.kind !== "i32")) return;
-  let callsLexicalPredicate = false;
-  for (const root of body)
-    forEachInstrDeep(root, (instruction) => {
-      if (
-        instruction.kind === "call" &&
-        instruction.target.binding.kind === "unit" &&
-        instruction.target.name === plan.predicate
-      )
-        callsLexicalPredicate = true;
-    });
-  if (!callsLexicalPredicate) return;
-  const b = cx.builder;
-  const literals = [plan.position, plan.input, plan.forward, plan.forwardSource, plan.reader, plan.readerSource];
-  const count = b.emitCall(
-    irIntrinsicFuncRef("js.object.advance-ascii-prefix"),
-    [
-      b.emitCoerceToExternref(receiver.value),
-      ...literals.map((value) => b.emitCoerceToExternref(b.emitStringConst(value))),
-      ...[...plan.bitmap, ...plan.exit].map((value) => b.emitConst({ kind: "i32", value }, IR_I32)),
-    ],
-    IR_I32,
-  )!;
-  const number = (value: number) => b.emitConst({ kind: "i32", value }, IR_I32);
-  // The low result bit marks completion. The remaining bits count consumed code units.
-  const complete = b.emitBinary("i32.and", count, number(1), IR_BOOL);
-  if (flag?.kind === "slot") {
-    const consumed = b.emitBinary("i32.ge_u", count, number(2), IR_BOOL);
-    const clear = b.collectBodyInstrs(() =>
-      b.emitSlotWrite(flag.slotIndex, b.emitConst({ kind: "bool", value: false }, IR_BOOL)),
-    );
-    b.emitIfStmt({ cond: consumed, then: clear, else: [] });
-  }
-  return complete;
+  return emitAsciiPrefixPlan(cx.builder, stmt, cx.scope, cx.noEarlyReturn ? null : cx.returnType, body);
 }
 
 /** On a proved switch exit the cursor already holds the pending source position. */
@@ -11888,7 +11903,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
     return;
   }
 
-  loopCx.builder.emitForLoop({
+  emitAsciiTerminatedFor(stmt, loopCx, {
     cond: condInstrs,
     condValue: condResult,
     body: bodyInstrs,
@@ -12015,9 +12030,8 @@ function lowerForOfDynamic(
     cond,
     condValue,
     step: (bodyCx) => {
-      const key = cx.builder.emitBox(cx.builder.emitSlotRead(indexSlot), irDynamic(JS_TAG_IDS.NumberF64));
       // Each step binds a fresh element, as a body-level `let` is bound: a closure captures this iteration's value.
-      const element = cx.builder.emitDynMemberGet(array, key);
+      const element = dynamicIndexRead(cx.builder, array, cx.builder.emitSlotRead(indexSlot));
       bindLocalName(decl, name.text, element, (flags & ts.NodeFlags.Const) !== 0, bodyCx);
       lowerStmt(stmt.statement, bodyCx);
     },
@@ -13715,11 +13729,11 @@ function lowerConditionalBranches(
       : resultType(ttype, ftype);
   if (joined.kind === "dynamic")
     [whenTrue, whenFalse] = [
-      [thenBody, whenTrue, expr.whenTrue, thenCx] as const,
-      [elseBody, whenFalse, expr.whenFalse, elseCx] as const,
+      [thenBody, whenTrue, expr.whenTrue, functionObjectLoweringHost(thenCx)] as const,
+      [elseBody, whenFalse, expr.whenFalse, functionObjectLoweringHost(elseCx)] as const,
     ].map(
-      ([body, value, arm, armCx]) =>
-        armOnCarrier(cx.builder, { body, value, box: (v, t) => boxConcreteToDynamic(v, t, arm, armCx) }) ??
+      ([body, value, arm, host]) =>
+        armOnCarrier(cx.builder, { body, value, box: (v) => carrierOperand(v, arm, host) }) ??
         demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: conditional arm has no carrier in ${cx.funcName}`),
     ) as [IrValueId, IrValueId];
   joinScopeStringEncodingFacts(cx.scope, [thenCx.scope, elseCx.scope]);
@@ -16102,8 +16116,11 @@ function lowerClosureExpressionWithSignature(
     return withNodeSourceSite(cx, expr, () =>
       lowerClosureExpressionWithSignature(expr, signature, expectedReadonlyCaptures, cx, exact),
     );
-  const defaultParamStart = closureDefaultParamStart(expr.parameters, cx.funcName, cx);
-  if ((signature.defaultParamStart ?? signature.params.length) !== defaultParamStart) {
+  if (
+    !isDynamicClosureSignature(signature) &&
+    (signature.defaultParamStart ?? signature.params.length) !==
+      closureDefaultParamStart(expr.parameters, cx.funcName, cx)
+  ) {
     // invariant (producer-promise): the prepared plan and the lowering disagree — a plan<->builder desync — #4502.
     throw new Error(`ir/from-ast: exact closure default-parameter plan diverged (${cx.funcName})`);
   }
@@ -16186,6 +16203,7 @@ function lowerClosureExpressionWithSignature(
   recordSourceMapDerived(cx, liftedIdentity, expr);
 
   const closure = cx.builder.emitClosureNew(liftedTarget, signature, captureFieldTypes, captureArgs, {
+    ...(functionObjects.onPreparedDynamicLane(cx.resolver) && { prototypeMethod: prototypeMethodCandidate(expr) }),
     ...(exact?.hostOneShot === true ? { hostOneShot: true } : {}),
     ...(exact?.domCallbackAuthority ? { domCallbackAuthority: exact.domCallbackAuthority } : {}),
   });
@@ -16408,13 +16426,8 @@ function liftClosureBody(
   }
 
   const pendingDestructures: { pattern: ts.BindingPattern; value: IrValueId }[] = [];
-  const pendingDefaults: {
-    name: string;
-    rawValue: IrValueId;
-    type: IrType;
-    initializer: ts.Expression;
-  }[] = [];
-  const defaultParamStart = signature.defaultParamStart ?? signature.params.length;
+  const pendingBindings: PendingParameterBinding[] = [];
+  refuseParameterTdzReads(expr.parameters, liftedName);
   const parameterValues: IrValueId[] = [];
   for (let i = 0; i < expr.parameters.length; i++) {
     const p = expr.parameters[i]!;
@@ -16422,9 +16435,8 @@ function liftClosureBody(
     const name = ts.isIdentifier(p.name) ? p.name.text : `__pattern_param_${i}`;
     const v = builder.addParam(name, t);
     parameterValues.push(v);
-    if (ts.isIdentifier(p.name) && i >= defaultParamStart && p.initializer) {
-      pendingDefaults.push({ name, rawValue: v, type: t, initializer: p.initializer });
-    } else if (ts.isIdentifier(p.name)) scope.set(name, { kind: "local", value: v, type: t });
+    if (bindsInEntry(p, t)) pendingBindings.push({ parameter: p, rawValue: v, type: t });
+    else if (ts.isIdentifier(p.name)) scope.set(name, { kind: "local", value: v, type: t });
     else pendingDestructures.push({ pattern: p.name, value: v });
   }
   const closureSubtype: NonNullable<IrFunction["closureSubtype"]> = {
@@ -16463,21 +16475,23 @@ function liftClosureBody(
     }
   }
   enterClosure(expr, selfV, thisStrict, cx.resolver, scope, builder, (emit) => scaffold(expr, emit));
-  // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '` in assert.js's `sameValue`,
-  // `if (a === undefined) a = 3` in a function value) reads through mutable storage, seeded from its entry value:
-  // the slot a top-level function's reassigned parameter gets. Any other closure keeps its parameters immutable.
-  const mutatedLets = hoisting.collectMutatedLetNames(body, cx.unselected);
-  if (functionMemberClosure || writtenParameterSlots) {
-    for (const parameter of expr.parameters) {
-      if (!ts.isIdentifier(parameter.name) || !mutatedLets.has(parameter.name.text)) continue;
-      const binding = scope.get(parameter.name.text);
-      if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "function-member closure parameter binding");
-      const param = { name: parameter.name.text, type: binding.type, value: binding.value };
-      scaffold(parameter, () =>
-        lowerMutableParameterStorage(param, { resolver: cx.resolver }, liftedName, scope, builder),
-      );
-    }
-  }
+  // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '`, `if (a === undefined) a = 3`) reads through the
+  // slot a top-level function's reassigned parameter gets, seeded from its entry value, or (#7909) the body entry's
+  // cell when a function inside shares it (`functionMutations`). Any other closure keeps its parameters immutable.
+  const { mutatedLets, mutableParameter } = hoisting.functionMutations(expr, { ...cx, functionCodeStrict });
+  /** A reassigned parameter's slot, seeded from its value once (#7926) its entry binding has run. */
+  const storeMutableParameter = (parameter: ts.ParameterDeclaration): void => {
+    if (!(functionMemberClosure || writtenParameterSlots)) return;
+    if (!ts.isIdentifier(parameter.name) || !mutableParameter(parameter, parameter.name.text)) return;
+    const binding = scope.get(parameter.name.text);
+    if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "function-member closure parameter binding");
+    const param = { name: parameter.name.text, type: binding.type, value: binding.value };
+    scaffold(parameter, () =>
+      lowerMutableParameterStorage(param, { resolver: cx.resolver }, liftedName, scope, builder),
+    );
+  };
+  const entryBound = new Set(pendingBindings.map((pending) => pending.parameter));
+  for (const parameter of expr.parameters) if (!entryBound.has(parameter)) storeMutableParameter(parameter);
 
   // Read each capture out of __self (captureFieldTypes is parallel to captures, at index 0..N-1).
   scaffold(expr, () => lowerClosureCaptureBindings(captures, captureFieldTypes, selfV, builder, scope));
@@ -16485,7 +16499,7 @@ function liftClosureBody(
   // (#7106 S1e, #7717) As a declaration's entry: the frame takes the extras before the count consumes them.
   const objectFrame =
     cx.unselected && writtenParameterSlots
-      ? argumentObject.closureArgumentsObject(expr, functionCodeStrict, selfV, signature, builder)
+      ? argumentObject.closureArgumentsObject(expr, functionCodeStrict, selfV, signature, parameterValues, builder)
       : undefined;
   if (objectFrame?.object)
     scope.set("arguments", { kind: "local", value: objectFrame.object.value, type: irDynamic() });
@@ -16495,7 +16509,7 @@ function liftClosureBody(
     (readsArgumentsEntry
       ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
       : undefined);
-  if (argumentsFrame) argumentsFrame.count = builder.emitDynArgumentsLength(expr.parameters.length);
+  if (argumentsFrame) argumentsFrame.count ??= builder.emitDynArgumentsLength(expr.parameters.length);
   const innerCx: LowerCtx = {
     ...sourceScope,
     builder,
@@ -16545,8 +16559,9 @@ function liftClosureBody(
     allocRegistry: cx.allocRegistry,
   };
 
-  for (const pending of pendingDefaults)
-    scaffold(pending.initializer, () => lowerClosureDefaultBinding(pending, builder, innerCx, scope, liftedName));
+  lowerEntryParameterBindings(pendingBindings, innerCx, sourceScope, ({ parameter }) =>
+    storeMutableParameter(parameter),
+  );
 
   for (const pending of pendingDestructures) {
     lowerBindingPattern(pending.pattern, pending.value, false, innerCx);

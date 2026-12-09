@@ -110,7 +110,7 @@ export function buildClosureInvocationBoundary(
     { op: "local.set", index: slots.previousExtras },
     buildStandardTryTable(
       { kind: "empty" },
-      [...structuredClone([...body]), { op: "local.set", index: slots.result }],
+      [...structuredClone([...body]), { op: "local.set", index: slots.result, nativeInvocationResult: true }],
       [
         {
           kind: "catch",

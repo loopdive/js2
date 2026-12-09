@@ -3,8 +3,7 @@
  * (#7715) RegExpBuiltinExec's result (§22.2.7.2 steps 20 onward) from the match `emitRegExpBuiltinExec` leaves:
  * `null` on a miss, else a realm Array whose element i is capture i's substring, or `undefined` where the group did not
  * participate, with `index`, `input` and `groups`. A substring is a view over the flat subject's code units (its
- * length, offset and data), so no unit is copied. `groups` is `undefined` and there is no `indices`: a program whose
- * literals may name a group or carry the `d` flag holds no `exec` (`ProgramObjects.regexpUnbuiltMatchParts`).
+ * length, offset and data). A named result has a fresh null-prototype groups object, and an unnamed one has undefined.
  */
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import {
@@ -15,7 +14,8 @@ import {
   localTee as tee,
 } from "./emit-idioms.js";
 import { createArrayDataProperty } from "./realm-array-bodies.js";
-import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
+import { REGEXP_PREPARED_NAMES_FIELD, RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
+import { namedRegExpCaptures } from "./regexp-named-captures.js";
 import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-test-body.js";
 
 export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "search"> {
@@ -28,6 +28,9 @@ export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "s
   readonly createArray: FuncHandle;
   readonly defineArray: FuncHandle;
   readonly indexKey: FuncHandle;
+  readonly createNull: FuncHandle;
+  readonly defineData: FuncHandle;
+  readonly units: number;
 }
 
 const EXTERNREF = { kind: "externref" } as const;
@@ -76,6 +79,7 @@ export function regExpExecResult(
       ],
     },
   ];
+  const names = namedRegExpCaptures(d, group, capture, local);
   const groups = (): Instr[] => [get(d.regexp), { op: "struct.get", typeIdx: d.carrier, fieldIdx: RE_FIELD_NGROUPS }];
   return [
     get(matched),
@@ -102,7 +106,7 @@ export function regExpExecResult(
           { op: "call", funcIdx: d.boxNumber },
         ]),
         ...define(d.key("input"), d.input),
-        ...define(d.key("groups"), d.undefinedValue),
+        ...define(d.key("groups"), names),
         get(array),
       ],
       else: [{ op: "ref.null.extern" }],

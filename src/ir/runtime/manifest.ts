@@ -1078,13 +1078,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-op",
     opcode: "f64.abs",
   }),
-  "math.acos": provider(
-    "selfhost.math.acos",
-    "math.acos",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_acos" },
-    ["math.atan"],
-  ),
+  "math.acos": provider("selfhost.math.acos", "math.acos", F64_UNARY_INTRINSIC_SIGNATURE, {
+    kind: "self-hosted",
+    symbol: "Math_acos",
+  }),
   "math.acosh": provider(
     "selfhost.math.acosh",
     "math.acosh",
@@ -1092,13 +1089,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     { kind: "self-hosted", symbol: "Math_acosh" },
     ["math.log"],
   ),
-  "math.asin": provider(
-    "selfhost.math.asin",
-    "math.asin",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_asin" },
-    ["math.atan"],
-  ),
+  "math.asin": provider("selfhost.math.asin", "math.asin", F64_UNARY_INTRINSIC_SIGNATURE, {
+    kind: "self-hosted",
+    symbol: "Math_asin",
+  }),
   "math.asinh": provider(
     "selfhost.math.asinh",
     "math.asinh",
@@ -1110,13 +1104,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "self-hosted",
     symbol: "Math_atan",
   }),
-  "math.atan2": provider(
-    "selfhost.math.atan2",
-    "math.atan2",
-    F64_BINARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_atan2" },
-    ["math.atan"],
-  ),
+  "math.atan2": provider("selfhost.math.atan2", "math.atan2", F64_BINARY_INTRINSIC_SIGNATURE, {
+    kind: "self-hosted",
+    symbol: "Math_atan2",
+  }),
   "math.atanh": provider(
     "selfhost.math.atanh",
     "math.atanh",

@@ -17,11 +17,25 @@ import { irBool } from "./boolean-brand.js";
 import { irDynamic, irVal, type IrClosureSignature, type IrValueId } from "./nodes.js";
 import type { AstToIrOptions } from "./from-ast.js";
 import type { IrFunctionBuilder } from "./builder.js";
-import { IR_CLOSURE_ARGUMENT_EXTRA, IR_CLOSURE_EXTRAS_VECTOR } from "./core/closure-invocation-callables.js";
+import {
+  IR_CLOSURE_ARGUMENT_EXTRA,
+  IR_CLOSURE_ARGUMENTS,
+  IR_CLOSURE_EXTRAS_VECTOR,
+  irClosureVectorReference,
+} from "./core/closure-invocation-callables.js";
 import { irIntrinsicFuncRef } from "./core/callable-bindings.js";
 import { demoteToLegacy } from "./outcomes.js";
+import { isSimpleParameterList } from "../shared/is-strict-function.js";
 
-/** Per-invocation storage for a written index independent of its parameter (strict or originally omitted). */
+/**
+ * (#7926) §10.2.11 steps 18-22: only sloppy code with a simple parameter list maps its arguments object onto its
+ * formals; strict code's and a list with a default, a rest element or a pattern's is unmapped.
+ */
+function argumentsUnmapped(fn: ts.SignatureDeclaration, strict: boolean): boolean {
+  return strict || !isSimpleParameterList(fn.parameters);
+}
+
+/** Per-invocation storage for a written index independent of its parameter (unmapped or originally omitted). */
 interface MutablePosition {
   readonly value: number;
   readonly state: number;
@@ -31,6 +45,7 @@ interface ComputedReads {
   readonly extrasVector: IrValueId;
 }
 export interface ArgumentsFrame {
+  /** The entry count: an object frame takes it itself (after the extras), the caller takes every other frame's. */
   count?: IrValueId;
   readonly object?: { owner: ts.FunctionExpression; value: IrValueId };
   readonly indexed?: {
@@ -39,31 +54,62 @@ export interface ArgumentsFrame {
     extras: ReadonlyMap<number, IrValueId>;
     /** Present exactly when some read's key is computed; every formal is then the dynamic carrier. */
     computed?: ComputedReads;
-    strict: boolean;
+    /** No index aliases its formal (`argumentsUnmapped`). */
+    unmapped: boolean;
     slots: ReadonlyMap<number, MutablePosition>;
   };
 }
 
-/** Install the invocation's own ordinary arguments object before evaluating the function body. */
+/**
+ * Install the invocation's own ordinary arguments object before evaluating the function body, from its arguments as a
+ * vector: (#7929) the first `count` formals' incoming values, then the extras, taken before the count consumes them.
+ */
 export function closureArgumentsObject(
   owner: ts.FunctionLikeDeclaration,
   strict: boolean | undefined,
   self: IrValueId,
   signature: IrClosureSignature,
+  incoming: readonly IrValueId[],
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
   if (strict === undefined || !materializesStableArguments(owner)) return;
+  requireDynamicIncoming(incoming, builder);
   const callee = builder.emitCoerceToExternref(builder.emitCallablePack(self, signature));
-  const argv = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
-  const strictValue = builder.emitConst({ kind: "bool", value: strict }, irBool());
+  const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
+  const count = builder.emitDynArgumentsLength(incoming.length);
+  const argv = incoming.length ? entryVector(incoming, count, extras, builder) : extras;
+  const strictValue = builder.emitConst({ kind: "bool", value: argumentsUnmapped(owner, strict) }, irBool());
   const value = builder.emitCall(
     irIntrinsicFuncRef("js.object.create-arguments"),
     [argv, callee, strictValue],
     irDynamic(),
   )!;
-  return { object: { owner, value } };
+  return { count, object: { owner, value } };
+}
+
+/** The invocation's arguments: the first `count` of its formals' incoming values, followed by `extras`. */
+function entryVector(
+  incoming: readonly IrValueId[],
+  count: IrValueId,
+  extras: IrValueId,
+  builder: IrFunctionBuilder,
+): IrValueId {
+  const externref = irVal({ kind: "externref" });
+  const formals = builder.emitCall(
+    irClosureVectorReference(incoming.length),
+    [count, ...incoming.map((value) => builder.emitCoerceToExternref(value))],
+    externref,
+  )!;
+  const start = builder.emitConst({ kind: "f64", value: 0 }, irVal({ kind: "f64" }));
+  return builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENTS), [formals, start, extras], externref)!;
 }
 export const ENTRY_REQUIRED = "indexed argument requires a dynamic parameter and its entry count";
+
+/** A frame that reads the incoming values back as arguments needs them as passed: a specialised formal may not be. */
+function requireDynamicIncoming(incoming: readonly IrValueId[], builder: IrFunctionBuilder): void {
+  if (incoming.some((value) => builder.typeOf(value).kind !== "dynamic"))
+    demoteToLegacy("body-shape-rejected", ENTRY_REQUIRED);
+}
 
 /**
  * Everything an indexed read takes at entry, before a nested call can replace it. (#7717) A function expression's
@@ -96,8 +142,7 @@ export function functionArgumentsFrame(
       const offset = builder.emitConst({ kind: "i32", value: (index - incoming.length) | 0 }, irVal({ kind: "i32" }));
       extraValues.set(index, builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_EXTRA), [offset], irDynamic())!);
     }
-    if (computedReads && incoming.some((value) => builder.typeOf(value).kind !== "dynamic"))
-      demoteToLegacy("body-shape-rejected", ENTRY_REQUIRED);
+    if (computedReads) requireDynamicIncoming(incoming, builder);
     const computed = computedReads && {
       extrasVector: builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!,
     };
@@ -107,7 +152,7 @@ export function functionArgumentsFrame(
         incoming,
         extras: extraValues,
         ...(computed ? { computed } : {}),
-        strict: options.functionCodeStrict,
+        unmapped: argumentsUnmapped(fn, options.functionCodeStrict),
         slots,
       },
     };

@@ -46,6 +46,7 @@ import { createAbruptExitLowering, type ControlFrame } from "./lowering/abrupt-e
 import { denseI32SwitchRange } from "./core/switch-table.js";
 import type { BackendEmitter, BackendI32BitwiseOp } from "./backend/emitter.js";
 import type { IrLowerResolver, IrLoweredBody, IrLoweredSignature } from "./backend/lower-contracts.js";
+import { emitResolvedCall } from "./lowering/resolved-call.js";
 import { emitStringOperation, type StringOperationContext } from "./lowering/string-operations.js";
 import {
   createStringBuilderLowering,
@@ -1342,17 +1343,7 @@ export function lowerIrFunctionBody<S, Slot>(
           wasmOut.push({ op: "f64.convert_i64_s" });
           return;
         }
-        // (a1) call family (#1584 §2a): route through the typed emitCall
-        // primitive — byte-identical {op:"call"} on WasmGC, OP.CALL on bytecode.
-        for (const a of instr.args) emitValue(a, out);
-        emitter.emitCall(resolver.resolveFunc(instr.target), out);
-        if (resolver.callResultAdapter?.(instr.target) === "native-string-from-externref") {
-          const stringCarrier = resolver.resolveString?.();
-          if (!stringCarrier || (stringCarrier.kind !== "ref" && stringCarrier.kind !== "ref_null")) {
-            throw new Error(`ir/lower: native string call adapter has no reference carrier (${func.name})`);
-          }
-          emitter.emitFromExternref({ typeIdx: stringCarrier.typeIdx }, out);
-        }
+        emitResolvedCall(instr, out, emitter, resolver, emitValue, func.name);
         return;
       }
       case "intrinsic": {
@@ -2228,7 +2219,7 @@ export function lowerIrFunctionBody<S, Slot>(
         emitter.emitFuncRef(liftedIdx, out);
         emitter.emitClosureArityOperand?.(instr.signature.defaultParamStart ?? instr.signature.params.length, out);
         for (const cap of instr.captures) emitValue(cap, out);
-        emitter.emitClosureNew(sub, instr.captures.length, out);
+        emitter.emitClosureNew(sub, instr.captures.length, out, instr.prototypeMethod, liftedIdx);
         return;
       }
       case "closure.cap": {

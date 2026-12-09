@@ -4,17 +4,17 @@
   "executionCompilerPath": "unknown",
   "configuredCompilerPath": "hybrid",
   "measurementState": "measured",
-  "attemptedCases": 57699,
+  "attemptedCases": 57697,
   "completedCases": 48735,
   "skippedCases": 114,
   "compileErrorCases": 1356,
-  "compileTimeoutCases": 21,
+  "compileTimeoutCases": 19,
   "verifiedExecutionCases": 0,
   "verifiedFrontendCases": 0,
   "unverifiedExecutionCases": 48621,
-  "timestamp": "2026-12-07T03:10:00.684Z",
-  "baseline_generated_at": "2026-12-07T03:10:00.684Z",
-  "baseline_sha": "ae433d4c2ec7d193d617d912086a5b6d39126781",
+  "timestamp": "2026-12-08T07:32:15.835Z",
+  "baseline_generated_at": "2026-12-08T07:32:15.835Z",
+  "baseline_sha": "140027bd42e5d1c24ef04e37cbc5c923d97f0ae2",
   "oracle_version": 18,
   "mode": {
     "target": "standalone",
@@ -24,29 +24,29 @@
   },
   "summary": {
     "total": 48232,
-    "pass": 42478,
+    "pass": 42480,
     "fail": 4514,
     "compile_error": 1201,
-    "compile_timeout": 21,
+    "compile_timeout": 19,
     "skip": 18,
-    "compilable": 46992,
-    "host_free_pass": 42478,
+    "compilable": 46994,
+    "host_free_pass": 42480,
     "ir_only_pass": 2529,
-    "ir_measured": 39004,
+    "ir_measured": 38985,
     "ir_only_pass_pct": 5.2,
     "stale": 0,
     "by_category": {
       "standard": {
         "total": 47146,
-        "pass": 41435,
+        "pass": 41437,
         "fail": 4485,
         "compile_error": 1187,
-        "compile_timeout": 21,
+        "compile_timeout": 19,
         "skip": 18,
-        "compilable": 45920,
-        "host_free_pass": 41435,
+        "compilable": 45922,
+        "host_free_pass": 41437,
         "ir_only_pass": 2505,
-        "ir_measured": 37925,
+        "ir_measured": 37906,
         "ir_only_pass_pct": 5.3,
         "stale": 0,
         "label": "ECMAScript current standard"
@@ -83,30 +83,30 @@
       },
       "official": {
         "total": 48232,
-        "pass": 42478,
+        "pass": 42480,
         "fail": 4514,
         "compile_error": 1201,
-        "compile_timeout": 21,
+        "compile_timeout": 19,
         "skip": 18,
-        "compilable": 46992,
-        "host_free_pass": 42478,
+        "compilable": 46994,
+        "host_free_pass": 42480,
         "ir_only_pass": 2529,
-        "ir_measured": 39004,
+        "ir_measured": 38985,
         "ir_only_pass_pct": 5.2,
         "stale": 0,
         "label": "standard + annex_b (default)"
       },
       "full": {
         "total": 48735,
-        "pass": 42714,
+        "pass": 42716,
         "fail": 4530,
         "compile_error": 1356,
-        "compile_timeout": 21,
+        "compile_timeout": 19,
         "skip": 114,
-        "compilable": 47244,
-        "host_free_pass": 42714,
+        "compilable": 47246,
+        "host_free_pass": 42716,
         "ir_only_pass": 2529,
-        "ir_measured": 39013,
+        "ir_measured": 38994,
         "ir_only_pass_pct": 5.2,
         "stale": 0,
         "label": "standard + annex_b + proposals"
@@ -115,52 +115,52 @@
   },
   "official_summary": {
     "total": 48232,
-    "pass": 42478,
+    "pass": 42480,
     "fail": 4514,
     "compile_error": 1201,
-    "compile_timeout": 21,
+    "compile_timeout": 19,
     "skip": 18,
-    "compilable": 46992,
-    "host_free_pass": 42478,
+    "compilable": 46994,
+    "host_free_pass": 42480,
     "ir_only_pass": 2529,
-    "ir_measured": 39004,
+    "ir_measured": 38985,
     "ir_only_pass_pct": 5.2,
     "stale": 0
   },
   "full_summary": {
     "total": 48735,
-    "pass": 42714,
+    "pass": 42716,
     "fail": 4530,
     "compile_error": 1356,
-    "compile_timeout": 21,
+    "compile_timeout": 19,
     "skip": 114,
-    "compilable": 47244,
-    "host_free_pass": 42714,
+    "compilable": 47246,
+    "host_free_pass": 42716,
     "ir_only_pass": 2529,
-    "ir_measured": 39013,
+    "ir_measured": 38994,
     "ir_only_pass_pct": 5.2,
     "stale": 0
   },
   "strict_summary": {
     "total": 45721,
-    "pass": 40106,
+    "pass": 40108,
     "fail": 4422,
     "compile_error": 1154,
-    "compile_timeout": 21,
+    "compile_timeout": 19,
     "skip": 18,
-    "compilable": 44528,
-    "host_free_pass": 40106,
+    "compilable": 44530,
+    "host_free_pass": 40108,
     "ir_only_pass": 2507,
-    "ir_measured": 36589,
+    "ir_measured": 36570,
     "ir_only_pass_pct": 5.5,
     "stale": 0
   },
   "ir_fallback_codes": [
     {
       "code": "unsupported:select:body-shape-rejected",
-      "tests": 32061,
-      "units": 53558,
-      "passing_tests": 26952
+      "tests": 32039,
+      "units": 53485,
+      "passing_tests": 26930
     },
     {
       "code": "unsupported:select:param-type-not-resolvable",
@@ -182,15 +182,15 @@
     },
     {
       "code": "unsupported:select:class-member-unsupported",
-      "tests": 4407,
-      "units": 8052,
-      "passing_tests": 3631
+      "tests": 4406,
+      "units": 8051,
+      "passing_tests": 3630
     },
     {
       "code": "unsupported:select:call-graph-closure",
-      "tests": 3335,
-      "units": 4159,
-      "passing_tests": 2961
+      "tests": 3331,
+      "units": 4155,
+      "passing_tests": 2957
     },
     {
       "code": "unsupported:select:array-method-unsupported",
@@ -200,15 +200,15 @@
     },
     {
       "code": "unsupported:select:return-type-not-resolvable",
-      "tests": 1904,
-      "units": 2387,
-      "passing_tests": 1332
+      "tests": 1885,
+      "units": 2368,
+      "passing_tests": 1313
     },
     {
       "code": "unsupported:select:deferred-feature",
-      "tests": 1614,
-      "units": 3882,
-      "passing_tests": 1041
+      "tests": 1595,
+      "units": 3844,
+      "passing_tests": 1022
     },
     {
       "code": "unsupported:select:constructor-resolution-unsupported",
@@ -224,9 +224,9 @@
     },
     {
       "code": "unsupported:select:generator-function",
-      "tests": 956,
-      "units": 981,
-      "passing_tests": 878
+      "tests": 955,
+      "units": 980,
+      "passing_tests": 877
     },
     {
       "code": "unsupported:select:class-method",
@@ -409,6 +409,12 @@
       "passing_tests": 2
     },
     {
+      "code": "unsupported:build:throw-value-unsupported",
+      "tests": 5,
+      "units": 5,
+      "passing_tests": 5
+    },
+    {
       "code": "unsupported:select:non-export-modifier",
       "tests": 5,
       "units": 5,
@@ -419,12 +425,6 @@
       "tests": 4,
       "units": 4,
       "passing_tests": 4
-    },
-    {
-      "code": "unsupported:build:throw-value-unsupported",
-      "tests": 3,
-      "units": 3,
-      "passing_tests": 3
     },
     {
       "code": "unsupported:build:string-evidence-unsupported",
@@ -461,6 +461,12 @@
       "tests": 1,
       "units": 1,
       "passing_tests": 1
+    },
+    {
+      "code": "unsupported:build:void-call-expression",
+      "tests": 1,
+      "units": 1,
+      "passing_tests": 1
     }
   ],
   "scope_summaries": {
@@ -494,15 +500,15 @@
     },
     "standard": {
       "total": 47146,
-      "pass": 41435,
+      "pass": 41437,
       "fail": 4485,
       "compile_error": 1187,
-      "compile_timeout": 21,
+      "compile_timeout": 19,
       "skip": 18,
-      "compilable": 45920,
-      "host_free_pass": 41435,
+      "compilable": 45922,
+      "host_free_pass": 41437,
       "ir_only_pass": 2505,
-      "ir_measured": 37925,
+      "ir_measured": 37906,
       "ir_only_pass_pct": 5.3,
       "stale": 0
     }
@@ -1252,13 +1258,13 @@
     {
       "name": "built-ins/Temporal",
       "path": "built-ins/Temporal",
-      "pass": 4485,
+      "pass": 4487,
       "fail": 101,
       "compile_error": 0,
-      "compile_timeout": 17,
+      "compile_timeout": 15,
       "skip": 0,
       "total": 4603,
-      "host_free_pass": 4485,
+      "host_free_pass": 4487,
       "ir_only_pass": 0,
       "ir_measured": 0
     },
@@ -1403,7 +1409,7 @@
       "total": 102,
       "host_free_pass": 102,
       "ir_only_pass": 46,
-      "ir_measured": 76
+      "ir_measured": 70
     },
     {
       "name": "language/block-scope",
@@ -1507,7 +1513,7 @@
       "total": 11102,
       "host_free_pass": 9600,
       "ir_only_pass": 550,
-      "ir_measured": 8910
+      "ir_measured": 8906
     },
     {
       "name": "language/function-code",
@@ -1598,7 +1604,7 @@
       "total": 25,
       "host_free_pass": 25,
       "ir_only_pass": 0,
-      "ir_measured": 5
+      "ir_measured": 0
     },
     {
       "name": "language/line-terminators",
@@ -1715,7 +1721,7 @@
       "total": 9347,
       "host_free_pass": 8246,
       "ir_only_pass": 203,
-      "ir_measured": 7819
+      "ir_measured": 7815
     },
     {
       "name": "language/types",
@@ -1768,8 +1774,8 @@
   },
   "root_cause_map": {
     "target": "standalone",
-    "total_non_pass_non_skip": 5907,
-    "classified": 5907,
+    "total_non_pass_non_skip": 5905,
+    "classified": 5905,
     "unclassified_threshold": null,
     "has_edition_breakdown": true,
     "buckets": [
@@ -1821,14 +1827,14 @@
           "#661"
         ],
         "label": "Temporal proposal/polyfill gap",
-        "count": 118,
+        "count": 116,
         "statuses": {
           "pass": 0,
           "fail": 101,
           "compile_error": 0,
-          "compile_timeout": 17,
+          "compile_timeout": 15,
           "skip": 0,
-          "total": 118,
+          "total": 116,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
@@ -1841,21 +1847,21 @@
           "illegal_cast": 1
         },
         "by_edition": {
-          "ES2026": 118
+          "ES2026": 116
         },
         "sample_files": [
           "test/built-ins/Temporal/Duration/prototype/round/roundingincrement-days-large.js",
           "test/built-ins/Temporal/PlainMonthDay/from/argument-string-calendar-case-insensitive.js",
+          "test/built-ins/Temporal/Duration/prototype/round/valid-increments.js",
           "test/built-ins/Temporal/Duration/prototype/subtract/precision-no-floating-point-loss.js",
-          "test/built-ins/Temporal/PlainDate/prototype/toLocaleString/return-string.js",
-          "test/built-ins/Temporal/PlainYearMonth/from/argument-string-calendar-case-insensitive.js"
+          "test/built-ins/Temporal/PlainDate/prototype/toLocaleString/return-string.js"
         ],
         "sample_signatures": [
           "assertion_fail:Test262Error: round to 1e8-# days with plain relativeTo: days result: Expected SameValue(«#», «#») to be true",
           "range_error:RangeError: MM-DD format is only valid with iso8601 calendar",
+          "compile_timeout:timeout (10s)",
           "assertion_fail:Test262Error: duration1.subtract(duration2): days result: Expected SameValue(«#», «#») to be true",
-          "range_error:RangeError: Intl.DateTimeFormat is unavailable under --target standalone (no ICU data in pure Wasm) (option dateStyle)",
-          "range_error:RangeError: YYYY-MM format is only valid with iso8601 calendar"
+          "range_error:RangeError: Intl.DateTimeFormat is unavailable under --target standalone (no ICU data in pure Wasm) (option dateStyle)"
         ]
       },
       {
@@ -1935,15 +1941,15 @@
           "test/language/expressions/dynamic-import/namespace/promise-then-ns-has-property-str-found-init.js",
           "test/language/expressions/dynamic-import/import-attributes/2nd-param-yield-expr.js",
           "test/language/module-code/top-level-await/dynamic-import-resolution.js",
-          "test/language/expressions/dynamic-import/import-attributes/2nd-param-with-undefined.js",
-          "test/language/expressions/dynamic-import/catch/nested-arrow-import-catch-specifier-tostring-abrupt-rejects.js"
+          "test/language/expressions/dynamic-import/catch/nested-arrow-import-catch-specifier-tostring-abrupt-rejects.js",
+          "test/language/expressions/dynamic-import/import-attributes/2nd-param-with-undefined.js"
         ],
         "sample_signatures": [
           "runtime_error:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: Cannot find module './module-code_FIXTURE.js' in the standalone module graph",
           "other:L#:## generator-no-host-free-lowering: this generator has no host-free lowering yet (##). Neither the native generator state machine (##) nor the nested-yield planner accepts its body shape, and the eager host buffer (__gen_*) is not availa",
           "runtime_error:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: Cannot find module './module-import-resolution_FIXTURE.js' in the standalone module graph",
-          "other:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: import options are not supported by the standalone module graph",
-          "runtime_error:Test262:AsyncTestFailure:Test262Error: Test262Error: Expected SameValue(«TypeError: import() failed: a non-literal specifier cannot be resolved in the standalone module graph», «\"custom error\"») to be true"
+          "runtime_error:Test262:AsyncTestFailure:Test262Error: Test262Error: Expected SameValue(«TypeError: import() failed: a non-literal specifier cannot be resolved in the standalone module graph», «\"custom error\"») to be true",
+          "other:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: import options are not supported by the standalone module graph"
         ]
       },
       {
@@ -2352,15 +2358,15 @@
         "sample_files": [
           "test/language/expressions/class/async-gen-method/yield-promise-reject-next-yield-star-sync-iterator.js",
           "test/language/statements/class/elements/new-no-sc-line-method-rs-static-generator-method-privatename-identifier.js",
-          "test/built-ins/Iterator/prototype/forEach/next-method-returns-throwing-value.js",
           "test/built-ins/Iterator/prototype/forEach/argument-validation-failure-closes-underlying.js",
+          "test/built-ins/Iterator/prototype/forEach/next-method-returns-throwing-value.js",
           "test/built-ins/Iterator/prototype/take/next-method-returns-throwing-value.js"
         ],
         "sample_signatures": [
           "type_error:TypeError: Cannot read properties of undefined (reading a class field)",
           "type_error:TypeError: Invalid iterator protocol",
-          "assertion_fail:Test262Error: Expected a Test262Error but got a TypeError",
           "assertion_fail:Test262Error: Expected SameValue(«false», «true») to be true",
+          "assertion_fail:Test262Error: Expected a Test262Error but got a TypeError",
           "assertion_fail:Test262Error: Expected a ReturnCalledError but got a Error"
         ]
       },
@@ -2571,8 +2577,8 @@
           "ES2017": 2
         },
         "sample_files": [
-          "test/built-ins/TypedArray/prototype/findIndex/BigInt/return-abrupt-from-this-out-of-bounds.js",
           "test/built-ins/TypedArray/prototype/forEach/BigInt/return-abrupt-from-this-out-of-bounds.js",
+          "test/built-ins/TypedArray/prototype/findIndex/BigInt/return-abrupt-from-this-out-of-bounds.js",
           "test/built-ins/TypedArray/prototype/findLastIndex/BigInt/get-length-ignores-length-prop.js",
           "test/built-ins/TypedArray/prototype/includes/detached-buffer-during-fromIndex-returns-true-for-undefined.js",
           "test/built-ins/TypedArray/prototype/lastIndexOf/resizable-buffer-special-float-values.js"

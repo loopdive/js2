@@ -87,7 +87,7 @@ function suppliedPosition(
   unmapped: () => IrValueId,
   rhs?: IrValueId,
 ): IrValueId {
-  if (args.strict || index >= args.incoming.length) return unmapped();
+  if (args.unmapped || index >= args.incoming.length) return unmapped();
   const name = args.owner.parameters[index]!.name as ts.Identifier;
   const symbol = checker?.getSymbolAtLocation(name);
   if (!symbol || checker?.resolveName(name.text, expr, ts.SymbolFlags.Value, false) !== symbol)

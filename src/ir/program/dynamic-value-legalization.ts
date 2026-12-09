@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { MATH_ID, MATH_OWN_PROPERTIES_SELECTOR } from "../../runtime/contracts/native-realm-catalog.js";
 import { dynamicDateConstruction } from "./dynamic-date.js";
 import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
@@ -25,6 +26,8 @@ import { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import {
+  collectTerminatorUses,
+  directUses,
   forEachInstrDeep,
   mapNestedBuffers,
   type IrFunction,
@@ -127,6 +130,17 @@ function unadmittedValue(
   return `a value of type ${type?.kind === "val" ? type.val.kind : type?.kind}`;
 }
 
+/** How often each value is read, by instructions at any depth and by block terminators. */
+function valueUseCounts(fn: IrFunction): ReadonlyMap<IrValueId, number> {
+  const useCounts = new Map<IrValueId, number>();
+  const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
+  for (const block of fn.blocks) {
+    for (const root of block.instrs) forEachInstrDeep(root, (instr) => directUses(instr).forEach(countUse));
+    collectTerminatorUses(block).forEach(countUse);
+  }
+  return useCounts;
+}
+
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
  * registry: (#7354 Str2) ToString's literal arms are string allocation sites. (#7486) `abortSite` mints the id of each
@@ -171,7 +185,6 @@ export function legalizeDynamicValues(
     errors,
     objects: program.objects,
     stringOf,
-    toNumber,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
     iteratorPrototypes: [
@@ -219,7 +232,8 @@ export function legalizeDynamicValues(
     }
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const typeofs = typeofComparisons(fn);
+  const useCounts = valueUseCounts(fn);
+  const typeofs = typeofComparisons(fn, useCounts);
   // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
   const withSense = (instr: IrInstr, negate: boolean, positive: (result: IrValueId) => IrInstr[]): IrInstr[] => {
     if (!negate) return positive(instr.result!);
@@ -406,11 +420,12 @@ export function legalizeDynamicValues(
         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
     }
   };
+  const lower = (instr: IrInstr): IrInstr[] => expand(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
+  // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
+  const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
+    program.ownDataGroups ? lowerOwnDataGroups(run, memberAccess, lower, useCounts) : run.flatMap(lower);
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, (instr) => {
-      const nested = mapNestedBuffers(instr, mapBuffer);
-      return expand(nested).map(inCarrierForm);
-    });
+    legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);
   const legalized: IrFunction = {
     ...fn,
     params: fn.params.map((param) => ({ ...param, type: carrierOf(param.type) })),

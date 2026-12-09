@@ -32,7 +32,7 @@ import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import { primitiveRealmMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
 import { NATIVE_WRAPPER_CONSTRUCTORS } from "../runtime/contracts/native-realm-catalog.js";
-import type { IrType } from "./core/types.js";
+import type { IrClosureSignature, IrType } from "./core/types.js";
 import type { IrFunction } from "./core/nodes.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "./core/callable-bindings.js";
 import { buildSharedPropertyReadBase } from "./property-read-base-helper.js";
@@ -258,8 +258,9 @@ function sourceBooleanResult(
  * (#7354 Fa) A function expression or arrow whose parameters and result carry no TypeScript annotation is a function value
  * with P's all-dynamic signature on the native lane: every parameter and the result are the dynamic value. Its
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
- * unannotated declaration's parameters, no call site types it. A parameter list with a default, a rest element or
- * a pattern, and a generator or async literal, have no such contract. (#7354 O2) Object methods and accessors use
+ * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
+ * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest element
+ * or a pattern, and a generator or async literal, have no such contract. (#7354 O2) Object methods and accessors use
  * the realm's receiver-aware dispatcher. They and function expressions in descriptor literals follow the lane
  * of their enclosing declaration. In an exported function they keep the checker's signature
  * ({@link ownedByDescriptorLiteral}).
@@ -267,7 +268,7 @@ function sourceBooleanResult(
 function sourceDynamicClosureSignature(
   policy: LanePolicy,
   expression: ts.FunctionLikeDeclaration,
-): { readonly params: readonly IrType[]; readonly returnType: IrType } | undefined {
+): IrClosureSignature | undefined {
   const method = isObjectLiteralMethod(expression);
   const objectMember = method || ts.isAccessor(expression);
   const objectClosure = objectMember || ownedByDescriptorLiteral(expression);
@@ -285,17 +286,18 @@ function sourceDynamicClosureSignature(
     hasModifier(expression, ts.SyntaxKind.AsyncKeyword) ||
     expression.parameters.some(
       (parameter) =>
-        parameter.type !== undefined ||
-        parameter.initializer !== undefined ||
-        parameter.dotDotDotToken !== undefined ||
-        parameter.questionToken !== undefined ||
-        !ts.isIdentifier(parameter.name),
+        parameter.type !== undefined || parameter.dotDotDotToken !== undefined || parameter.questionToken !== undefined,
     )
   )
     return undefined;
   if (method && referencesSuper(expression))
     throw new IrUnsupportedError("body-shape-rejected", "build", "object literal super needs a home-object plan");
-  return { params: expression.parameters.map(() => DYNAMIC), returnType: DYNAMIC };
+  const defaultParamStart = expression.parameters.findIndex((parameter) => parameter.initializer !== undefined);
+  return {
+    params: expression.parameters.map(() => DYNAMIC),
+    returnType: DYNAMIC,
+    ...(defaultParamStart < 0 ? {} : { defaultParamStart }),
+  };
 }
 
 /**
@@ -567,7 +569,16 @@ export function programDynamicContracts(
     sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
   const propertyVars =
     nativeDynamicLane(policy) && startupSources.length === 1 && onlyEntryAndGlobalEval
-      ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
+      ? scriptVarProperties(
+          checker,
+          startupSources[0]!,
+          sourceFiles,
+          (node) => topLevelThis(node) === "script",
+          (callee) =>
+            ts.isIdentifier(callee) &&
+            (callee.text === "String" || callee.text === "Number") &&
+            globals.isPristineGlobal(callee),
+        )
       : undefined;
   const source = programObjects(
     sourceFiles,
@@ -586,7 +597,6 @@ export function programDynamicContracts(
     propertyReadBase && nativeDynamicLane(policy)
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
-
   const receiverFree = literalCode.isolatedEvalOwners;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
@@ -714,7 +724,11 @@ export function programDynamicContracts(
         allocations,
         // The selector's demand is read off the source units' lowering, before a derived helper is legalized
         // (`legalizeDerived`): only this legalization may call it.
-        { ...legalizationProgram(), ...(readBase ? { propertyReadBase: readBase } : {}) },
+        {
+          ...legalizationProgram(),
+          ownDataGroups: nativeDynamicLane(policy),
+          ...(readBase ? { propertyReadBase: readBase } : {}),
+        },
         owners,
         converts,
       ),
@@ -940,6 +954,28 @@ function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carri
  * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
  * For a return, use its lowered source signature to check where the value lands.
  */
+/**
+ * (#7928) A value a binding pattern reads by [[Get]]s (`lowerDynamicBindingPattern`) as a dynamic value: a pattern's
+ * initializer, a pattern element's default, or a property or element of a literal in one, whose contextual type is
+ * the pattern's implied type.
+ */
+function destructuredValue(value: ts.Expression): boolean {
+  let node: ts.Node = value;
+  while (
+    ts.isPropertyAssignment(node.parent) ||
+    ts.isObjectLiteralExpression(node.parent) ||
+    ts.isArrayLiteralExpression(node.parent)
+  )
+    node = node.parent;
+  const { parent } = node;
+  if (ts.isBindingElement(parent)) return parent.initializer === node;
+  return (
+    (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
+    parent.initializer === node &&
+    !ts.isIdentifier(parent.name)
+  );
+}
+
 function landsInCarrier(
   value: ts.Expression,
   checker: ts.TypeChecker,
@@ -950,6 +986,7 @@ function landsInCarrier(
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
+  if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
     return owner !== undefined && carrierReturns.has(owner);

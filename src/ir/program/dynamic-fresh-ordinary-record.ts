@@ -90,14 +90,18 @@ function selectWriteGroup(
   return undefined;
 }
 
-/** The guard can run once every pure operand is ready. On a miss, run the original ordered writes. */
+/**
+ * The guard can run once every pure operand is ready. On a miss, run the original ordered writes. `lowerRun` lowers a
+ * run of instructions between groups, so a caller's own multi-instruction groups never straddle a record initializer.
+ */
 export function legalizeFreshOrdinaryRecordWrites(
   buffer: readonly IrInstr[],
   definitions: Definitions,
   fresh: () => IrValueId,
-  lower: (instr: IrInstr) => IrInstr[],
+  lowerRun: (run: readonly IrInstr[]) => IrInstr[],
 ): IrInstr[] {
   const out: IrInstr[] = [];
+  let runStart = 0;
   for (let i = 0; i < buffer.length; ) {
     const first = buffer[i]!;
     const group =
@@ -106,14 +110,14 @@ export function legalizeFreshOrdinaryRecordWrites(
           selectWriteGroup(buffer, i, first, definitions, DISTINCT_RECORD_INITIALIZER))
         : undefined;
     if (group === undefined || first.kind !== "dyn.member_set") {
-      out.push(...lower(first));
       i++;
       continue;
     }
     const slots = fresh();
     const succeeded = fresh();
     out.push(
-      ...group.prelude.flatMap(lower),
+      ...lowerRun(buffer.slice(runStart, i)),
+      ...lowerRun(group.prelude),
       {
         kind: "const",
         value: { kind: "i32", value: group.slots },
@@ -132,9 +136,10 @@ export function legalizeFreshOrdinaryRecordWrites(
         ],
         succeeded,
       ),
-      statementIf(succeeded, [], group.writes.flatMap(lower)),
+      statementIf(succeeded, [], lowerRun(group.writes)),
     );
-    i = group.end;
+    i = runStart = group.end;
   }
+  out.push(...lowerRun(buffer.slice(runStart)));
   return out;
 }

@@ -25,6 +25,8 @@ import {
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
   provesConstructorOwnMiss,
+  UNHELD_ACCESS,
+  V8_ERROR_KEYS,
   primitivePrototypeName,
   primitivePrototypeMethod,
 } from "./builtin-prototype-keys.js";
@@ -75,9 +77,8 @@ export interface MemberAccessBuilders
    * may hold a String object.
    */
   readonly objects: ProgramObjects;
-  /** (#7579) The program's ToString and ToNumber, and the kinds a computed key's arm narrows. */
+  /** (#7579) The program's ToString, and the kinds a computed key's arm narrows. */
   readonly stringOf: Conversion;
-  readonly toNumber: Conversion;
   readonly kinds: Pick<KnownKinds, "learn">;
   readonly concat: (lhs: IrValueId, rhs: IrValueId, result: IrValueId) => IrInstr;
   /** (#7574) The program can obtain the realm's root, `Object.prototype` (it holds the Object family). */
@@ -260,19 +261,6 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
   };
   return b.kindChain(site.instr, site.recv, result, arm, kinds, access.resultType);
 }
-
-/**
- * (#7354 G1) The keys V8 gives an error or an Error constructor that the specification does not: `stack` (an own
- * accessor of every error), `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`. Where a value may be an
- * error a read of one refuses by name: the realm answers the specification (absent), the engine the test runs
- * beside answers V8's, and neither answer may pass for the other.
- */
-const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
-  "stack",
-  "captureStackTrace",
-  "stackTraceLimit",
-  "prepareStackTrace",
-]);
 
 /** The read of the instruction's key off its once-evaluated receiver into `result`. */
 export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, result: IrValueId): IrInstr[] {
@@ -551,15 +539,19 @@ function ordinaryMemberDelete(
  *
  * The realm holds a built-in object member by member (#7561's pin rule over constant keys), so a string key no use
  * spells may name a member it did not materialise (a method, an accessor, an own member of a built-in prototype the
- * key is written to): a string key the receiver's chain lacks needs a proof of absence, but for a canonical numeric
- * string (ToString(ToNumber(key)) is key), which no built-in member is named, and which a read answers as absent and
- * a write creates. A key the chain holds is answered exactly, and a primitive's string is never a member's name.
+ * key is written to). (#7692) So the realm first answers whether such a member would answer the access of a string
+ * key before any property the receiver's chain holds (`js.object.unheld`, by the access: `UNHELD_ACCESS`): then the
+ * access is the run-time abort; this also where the chain holds the key further on (a property written to
+ * Object.prototype must not stand in for the Array.prototype method the realm left out). Else a key the chain holds
+ * is answered exactly and any other is absent (a read answers `undefined`, a write creates it, a delete answers
+ * `true`). A primitive's string is never a member's name.
  */
 function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?: boolean): Access {
   const { instr, recv } = site;
   const deleting = strictDelete !== undefined;
   const resultType = deleting ? BOOLEAN : b.carrier;
   const write = instr.kind === "dyn.member_set" ? instr : undefined;
+  const mode = deleting ? "delete" : write === undefined ? "read" : "write";
   const definition = b.definitions.get(site.key);
   const iterator =
     definition?.kind === "call" &&
@@ -573,7 +565,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     b.kinds.learn(key, [kind]);
     return [carried(site.key, key), key];
   };
-  const operation = `member ${deleting ? "delete" : write === undefined ? "read" : "write"} with a computed key`;
+  const operation = `member ${mode} with a computed key`;
   const keyed = (
     receiver: "object" | "function",
     r: IrValueId,
@@ -595,18 +587,13 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         : putValue(b, write, key, `Cannot assign to read only property of ${receiver}`, s, throwTypeError);
     };
     if (iterator) return accessIteratorKey(b, site, r, resultType, (s) => access(site.key, s), abort);
-    /** A string key with a known lookup, or a canonical numeric miss. */
+    /**
+     * A string key: the abort where a member the realm left out would answer it before any property the chain holds,
+     * else answered where the chain holds it, else absent.
+     */
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
-      const known = b.fresh();
-      const absent = (t: IrValueId) =>
-        canonicalNumeric(
-          b,
-          instr,
-          key,
-          (u) => (deleting || write !== undefined ? access(key, u) : [unread(u)]),
-          t,
-          resultType,
-        );
+      const [found, unheld] = [b.fresh(), b.fresh()];
+      const absent = (t: IrValueId) => (deleting || write !== undefined ? access(key, t) : [unread(t)]);
       const readOrWrite = (t: IrValueId) => {
         if (receiver !== "function") return access(key, t);
         const [text, argumentsKey, same] = [b.fresh(), b.fresh(), b.fresh()];
@@ -627,9 +614,13 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
           ),
         ];
       };
+      const held = (t: IrValueId) => [
+        realmCall("js.object.has", [recv, key], found),
+        b.branch(found, readOrWrite, absent, t, resultType),
+      ];
       return [
-        realmCall("js.object.computed-known", [recv, key], known),
-        b.branch(known, readOrWrite, absent, s, resultType),
+        ...b.selectorCall("js.object.unheld", [recv, key], UNHELD_ACCESS[mode], unheld),
+        b.branch(unheld, (t) => abort(UNPINNED_KEY, t), held, s, resultType),
       ];
     };
     const withKey = (key: IrValueId, lookup: (out: IrValueId) => IrInstr[]): IrInstr[] =>
@@ -809,36 +800,6 @@ export function keyPathReaches(
   };
 }
 
-/** The (#7486) reason of {@link canonicalNumeric}'s run-time abort. */
+/** The (#7486) reason of a computed key's run-time abort where it names a member the realm left out (#7692). */
 const UNPINNED_KEY =
   "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold";
-
-/** `then` where the string `key` is a canonical numeric string (ToString(ToNumber(key)) is key), else the abort. */
-function canonicalNumeric(
-  b: MemberAccessBuilders,
-  instr: IrInstr,
-  key: IrValueId,
-  then: Arm,
-  result: IrValueId,
-  resultType: IrType,
-): IrInstr[] {
-  const [number, boxed, text, round, same] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-  b.kinds.learn(boxed, ["number"]);
-  return [
-    ...b.toNumber(instr, key, number),
-    b.intrinsic(instr, "js.number.box", [number], boxed),
-    ...b.stringOf(instr, boxed, text),
-    carried(text, round),
-    b.intrinsic(instr, "js.value.strict_eq", [round, key], same),
-    b.branch(
-      same,
-      then,
-      (s) =>
-        resultType === BOOLEAN
-          ? [...b.abort(instr, UNPINNED_KEY, b.fresh()), booleanConst(false, s)]
-          : b.abort(instr, UNPINNED_KEY, s),
-      result,
-      resultType,
-    ),
-  ];
-}

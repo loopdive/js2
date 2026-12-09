@@ -264,6 +264,43 @@ function objectStatic(
           }),
         result,
       );
+    case "freeze":
+    case "seal":
+    case "preventExtensions": {
+      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`.
+      // ES2015+: a primitive argument is returned as is, never a TypeError.
+      const set = (r: IrValueId) =>
+        name === "preventExtensions"
+          ? [realmCall("js.object.prevent-extensions", [first], r)]
+          : b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
+      return byKind(
+        first,
+        (r) => [...set(b.fresh()), carried(first, r)],
+        (_kind, r) => [carried(first, r)],
+        result,
+      );
+    }
+    case "isExtensible":
+    case "isFrozen":
+    case "isSealed": {
+      const predicate = b.fresh();
+      const extensible = name === "isExtensible";
+      const test = (r: IrValueId) =>
+        extensible
+          ? [realmCall("js.object.is-extensible", [first], r)]
+          : b.selectorCall("js.object.test-integrity", [first], Number(name === "isFrozen"), r);
+      return [
+        ...b.kindChain(
+          instr,
+          first,
+          predicate,
+          (kind, r) => (served(kind) ? test(r) : [booleanConst(!extensible, r)]),
+          b.kinds.kindsOf(first),
+          BOOLEAN,
+        ),
+        b.intrinsic(instr, "js.boolean.box", [predicate], result),
+      ];
+    }
     case "create":
       // The prototype must be an object or null: an ordinary object links (a function is no ordinary object, which the
       // realm's creation takes: the abort), `null` ends the chain.

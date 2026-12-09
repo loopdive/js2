@@ -50,7 +50,8 @@ export function fixedClosureParameters(
   if (
     node.parameters.length !== signature.params.length ||
     node.parameters.some(
-      (p) => p.dotDotDotToken || p.questionToken || !ts.isIdentifier(p.name) || p.name.text === "this",
+      // (#7928) A binding pattern is one fixed parameter, destructured in the entry.
+      (p) => p.dotDotDotToken || p.questionToken || (ts.isIdentifier(p.name) && p.name.text === "this"),
     )
   )
     return {};

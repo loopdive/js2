@@ -5,8 +5,6 @@
  *
  * - {@link buildRegExpFlagParseBody}: RegExpInitialize's flag parse (§22.2.3.1 step 5), the `RE_FLAG_*` bits, or -1
  *   for an unknown or repeated flag (the caller's SyntaxError).
- * - {@link buildRegExpMayNameGroupBody}: whether the pattern may declare a named group, by the test a literal's
- *   pattern takes (`(?<` not followed by `=` or `!`): a realm whose `exec` builds no `groups` refuses such a RegExp.
  */
 import { RE_FLAGS } from "../../../contracts/regexp-bytecode.js";
 import type { TypeHandle } from "../../../../wasm/model/instructions.js";
@@ -15,7 +13,6 @@ import {
   I32,
   Locals,
   add,
-  allOf,
   and,
   c,
   eq,
@@ -77,20 +74,5 @@ export function buildRegExpFlagParseBody(types: RegExpFlatStringTypes): RegExpVm
     ]),
     ...get(BITS),
   ];
-  return { locals: L.defs, body: resolveLabels(body) };
-}
-
-/** 1 where the pattern holds `(?<` followed by a unit other than `=` and `!`, else 0. */
-export function buildRegExpMayNameGroupBody(types: RegExpFlatStringTypes): RegExpVmBody {
-  const L = new Locals(1);
-  const namesGroup = (unitAt: (offset: number) => X): X =>
-    allOf(
-      eq(unitAt(0), c(0x28)),
-      eq(unitAt(1), c(0x3f)),
-      eq(unitAt(2), c(0x3c)),
-      ne(unitAt(3), c(0x3d)),
-      ne(unitAt(3), c(0x21)),
-    );
-  const body = [...scanUnits(types, L, (unitAt) => if_(namesGroup(unitAt), ret(c(1))), 3), ...c(0)];
   return { locals: L.defs, body: resolveLabels(body) };
 }

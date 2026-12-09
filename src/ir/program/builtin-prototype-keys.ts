@@ -9,6 +9,7 @@
  * (#7354 M1, C3) Object.prototype's keys, and (#7561) the wrapper prototypes', are the realm catalog's
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
+import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
   BIGINT_PROTOTYPE_ID,
@@ -28,6 +29,7 @@ import {
   REALM_BRAND,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   NATIVE_STRING_PROTOTYPE_ALGORITHMS,
+  UNHELD_ACCESS,
   NUMBER_DECIMAL_FORMAT_METHODS,
   NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   WRAPPER_DATA,
@@ -99,6 +101,18 @@ export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_ST
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
 export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");
+/**
+ * (#7354 G1) The keys V8 gives an error or an Error constructor that the specification does not: `stack` (an own
+ * accessor of every error), `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`. Where a value may be an
+ * error an access of one refuses by name or (#7692) aborts at run time: the realm answers the specification (absent),
+ * the engine the test runs beside answers V8's, and neither answer may pass for the other.
+ */
+export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
+  "stack",
+  "captureStackTrace",
+  "stackTraceLimit",
+  "prepareStackTrace",
+]);
 /** (#7609) The catalog id of the global object. */
 export { BIGINT_ID, GLOBAL_OBJECT_ID, provesConstructorOwnMiss } from "../../runtime/contracts/native-realm-catalog.js";
 
@@ -272,10 +286,10 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * (#7561) The selectors of `js.object.wrapper-data`, (#7352) `js.object.has-brand`, and (#7574) the catalog id of the
- * realm's root, for every IR reader.
+ * (#7561) The selectors of `js.object.wrapper-data`, (#7352) `js.object.has-brand`, (#7692) `js.object.unheld`, and
+ * (#7574) the catalog id of the realm's root, for every IR reader.
  */
-export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
+export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
 
 /**
  * (#7732) The prototype of a primitive kind that comes with its realm family rather than as a wrapper's: the kind is
@@ -373,6 +387,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
   bigint: "BigInt",
+  dateNow: DATE_NOW_METHOD,
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
