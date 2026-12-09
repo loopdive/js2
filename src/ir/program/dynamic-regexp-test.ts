@@ -13,7 +13,7 @@
 import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { argumentText, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorThen, unlessUndefined } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { IS_OBJECT, holdsFamily, holdsRegExpExec } from "./dynamic-value-kinds.js";
@@ -21,6 +21,7 @@ import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js
 import { type Arm, I32, booleanConst } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { globalMatch, hasFlag } from "./regexp-global-match.js";
+import { stringReplace } from "./dynamic-string-replace.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
 
@@ -84,7 +85,10 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
     args: [search, replacement],
   } = call;
   const unsupported = methodAbort(b, instr, "String.prototype.replace");
-  const notRegExp = unsupported("with a search value that is not a RegExp");
+  // (#7931) Where the program names Symbol, any search object may hold its own @@replace.
+  const notRegExp: Arm = b.program.objects.namesSymbol
+    ? unsupported("with a search value that is not a RegExp, in a program that names Symbol")
+    : (r) => stringReplace(b, call, unsupported, r);
   if (search === undefined || !holdsFamily(b.program, "regexp")) return notRegExp(result);
   const [subject, template] = [b.fresh(), b.fresh()];
   const contract = "js.object.regexp-replace";
@@ -110,7 +114,28 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
       b.branch(callable, unsupported("with a function replacement"), replaced, r, CARRIER),
     ];
   };
-  return requireRegExp(b, instr, search, strings, notRegExp, result);
+  const prototype = identityTest(
+    b,
+    instr,
+    REGEXP_PROTOTYPE_ID,
+    search,
+    unsupported("with RegExp.prototype as the search"),
+  );
+  const unbranded: Arm = (r) => {
+    const object = b.holds(instr, search, ["object"]);
+    const heir: Arm = (s) => [
+      ...prototype.instrs,
+      b.branch(
+        prototype.cond,
+        prototype.answer,
+        unlessRegExpHeir(b, search, unsupported, "replace", notRegExp),
+        s,
+        CARRIER,
+      ),
+    ];
+    return [...object.instrs, b.branch(object.cond, heir, notRegExp, r, CARRIER)];
+  };
+  return requireRegExp(b, instr, search, strings, unbranded, result);
 }
 
 /** An abort of the calling method, `detail` naming the unsupported case. */
@@ -187,10 +212,34 @@ function stringArgument(
   result: IrValueId,
 ): IrInstr[] {
   const text = b.fresh();
-  return [
-    ...(value === undefined ? [b.text("undefined", text)] : b.stringOf(instr, value, text)),
-    carried(text, result),
-  ];
+  return [...argumentText(b, instr, value, text), carried(text, result)];
+}
+
+/**
+ * `plain` where `value`, an object that is no realm RegExp, does not inherit %RegExp.prototype%; an heir's
+ * @@`protocol` is the realm's, which needs a RegExp `this`: the abort.
+ */
+export function unlessRegExpHeir(
+  b: ObjectStaticBuilders,
+  value: IrValueId,
+  unsupported: Unsupported,
+  protocol: string,
+  plain: Arm,
+): Arm {
+  return (r) => {
+    const [prototype, inherits] = [b.fresh(), b.fresh()];
+    return [
+      ...b.realmIntrinsic(REGEXP_PROTOTYPE_ID, prototype),
+      realmCall("js.object.inherits", [value, prototype], inherits),
+      b.branch(
+        inherits,
+        unsupported(`with an object that inherits RegExp.prototype's @@${protocol}`),
+        plain,
+        r,
+        CARRIER,
+      ),
+    ];
+  };
 }
 
 /**
