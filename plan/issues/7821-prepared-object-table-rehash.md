@@ -1,9 +1,11 @@
 ---
 id: 7821
 title: "Reuse live descriptors when growing Prepared ordinary property tables"
-status: in-progress
+status: done
+sprint: current
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-09
+completed: 2026-12-09
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -29,7 +31,8 @@ probe for a free slot, then store the original descriptor reference. In
 `src/backend/wasmgc/resources/native-object-storage.ts`, reuse the issued lookup hash.
 The Prepared grow body should contain one hash call site and no insertion, lookup or
 descriptor-allocation site. The direct grow body must emit its original instruction sequence. Keep insertion, lookup
-and relocation on one wrapped-probe instruction builder in `object-key-bodies.ts`.
+and relocation on one wrapped-probe instruction builder in `object-key-bodies.ts`
+(`startObjectPropertyProbe` and `advanceObjectPropertyProbe`).
 
 Publish the fresh table after relocation. Preserve live count, insertion sequence, property
 attributes and both accessor closures. Numeric hints on interned keys may point at a

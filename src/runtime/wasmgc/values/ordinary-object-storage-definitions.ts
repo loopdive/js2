@@ -8,7 +8,7 @@ import {
   type OrdinaryObjectInsertResources,
   type OrdinaryObjectGrowResources,
 } from "./ordinary-object-storage-bodies.js";
-import { advanceObjectPropertyProbe } from "./object-key-bodies.js";
+import { advanceObjectPropertyProbe, startObjectPropertyProbe } from "./object-key-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
 
@@ -86,10 +86,7 @@ export function buildOrdinaryObjectGrowDefinition(d: RehashResources): {
     { op: "ref.as_non_null" },
     { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
     { op: "extern.convert_any" },
-    { op: "call", funcIdx: d.objHashIdx },
-    get(mask),
-    { op: "i32.and" },
-    set(slot),
+    ...startObjectPropertyProbe(d.objHashIdx, mask, slot),
     {
       op: "block",
       blockType: { kind: "empty" },

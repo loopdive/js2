@@ -445,6 +445,16 @@ export function buildExactObjectKeyMatch(entryType: TypeHandle, entry: number, k
   ];
 }
 
+/** The first bucket an ordinary-table probe visits for the key on the stack. */
+export function startObjectPropertyProbe(hash: FuncHandle, mask: number, slot: number): Instr[] {
+  return [
+    { op: "call", funcIdx: hash },
+    { op: "local.get", index: mask },
+    { op: "i32.and" },
+    { op: "local.set", index: slot },
+  ];
+}
+
 /** All ordinary-table probes resolve collisions in the same wrapped order. */
 export function advanceObjectPropertyProbe(slot: number, mask: number): Instr[] {
   return [

@@ -3,6 +3,7 @@ import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instruct
 import {
   advanceObjectPropertyProbe,
   buildObjectKeyClassification,
+  startObjectPropertyProbe,
   buildObjectKeyMatch,
   type ObjectFindResources,
 } from "./object-key-bodies.js";
@@ -142,10 +143,7 @@ export function buildOrdinaryObjectInsertBody(
     { op: "local.set", index: 7 },
     // i = hash(key) & mask
     { op: "local.get", index: 1 },
-    { op: "call", funcIdx: objHashIdx },
-    { op: "local.get", index: 7 },
-    { op: "i32.and" },
-    { op: "local.set", index: 8 },
+    ...startObjectPropertyProbe(objHashIdx, 7, 8),
     {
       op: "block",
       blockType: { kind: "empty" },
@@ -164,15 +162,11 @@ export function buildOrdinaryObjectInsertBody(
             // sealed/preventExtensions/frozen object refuses NEW keys per ES
             // §10.4.7 [[DefineOwnProperty]] extensibility check — sloppy no-op
             // (strict throw deferred to #1473). Updates of existing keys are
-            // unaffected (they take the update-in-place branch below). A
-            // frozen object never reaches __obj_insert via __extern_set (the
-            // FROZEN gate there returns first), but __obj_insert is also
-            // called during __obj_grow rehash — where the table is rebuilt
-            // from existing live entries, all of which take the empty-slot
-            // branch. We must NOT refuse those, so the gate is keyed on the
-            // OBJECT's NON_EXTENSIBLE bit, which during a grow only matters
-            // when a non-extensible object grows (it can't — no new key was
-            // accepted, so load never rises to force a grow). Safe.
+            // unaffected (they take the update-in-place branch below). The
+            // direct backend's __obj_grow still replays live entries through
+            // here, so on a non-extensible receiver that grow would refuse
+            // them; the Prepared grow relocates entries without this gate
+            // (#7821).
             { op: "ref.is_null" },
             {
               op: "if",
