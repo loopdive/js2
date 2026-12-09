@@ -1,17 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { reserveFrameResolutionKernel } from "./native-frame-resolution-kernel.js";
-import { createEmptyModule, type StructTypeDef } from "../../src/ir/types.js";
-import type { IrBindingId, IrUnitId } from "../../src/ir/identity.js";
+import { ext, frameFixedFields, frameKernelLedger, get, i32, preparedFrameAllocator } from "./frame-kernel-ledger.js";
+import type { IrUnitId } from "../../src/ir/identity.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
-import {
-  PhysicalModuleReservations,
-  type PhysicalReservation,
-  type FunctionReservation,
-  type TypeReservation,
-} from "../../src/wasm/physical/module-reservations.js";
+import type { FunctionReservation } from "../../src/wasm/physical/module-reservations.js";
 import { createNativePromiseShape } from "../../src/runtime/wasmgc/promise/promise-layout.js";
 import { emitPreparedFrame } from "../../src/runtime/wasmgc/async/prepared-async-frame-engine.js";
 import type {
+  PreparedFrameFunction,
+  PreparedFrameOutput,
   PreparedFramePlan,
   PreparedFrameResources,
 } from "../../src/runtime/wasmgc/async/prepared-async-frame-types.js";
@@ -33,10 +30,8 @@ import {
   fillPreparedNativeAsyncFrame,
   type NativeFrameDependencies,
 } from "../../src/backend/wasmgc/resources/prepared-native-async-frame.js";
-import {
-  planPreparedNativeAsyncFrame,
-  type PreparedNativeAsyncFrameInput,
-} from "../../src/ir/program/prepared-native-async-frame-plan.js";
+import { planPreparedNativeAsyncFrame } from "../../src/ir/program/prepared-native-async-frame-plan.js";
+import type { PreparedNativeFrameInput } from "../../src/ir/program/prepared-async-frame-contracts.js";
 import {
   buildBoxNumberBody,
   buildBoxNumberLocals,
@@ -44,19 +39,27 @@ import {
   buildUnboxNumberLocals,
 } from "../../src/runtime/wasmgc/values/number-bodies.js";
 
-const ext = { kind: "externref" } as const;
-const i32 = { kind: "i32" } as const;
-const get = (index: number): Instr => ({ op: "local.get", index });
+/** A synthetic frame: the entry parameters, the fields between the fixed prefix and the result, and its callees. */
+export interface SyntheticFrameLayout {
+  readonly params: readonly ValType[];
+  readonly fields: readonly { readonly name: string; readonly type: ValType; readonly mutable: boolean }[];
+  readonly callees: Readonly<
+    Record<
+      string,
+      { readonly params: readonly ValType[]; readonly results: readonly ValType[]; readonly body: Instr[] }
+    >
+  >;
+}
 
 /** Runtime-kernel harness: actual builders and ledger, no source-admission claim or substitute helpers. */
 export function nativePreparedFrameKernel(
   promiseShape = createNativePromiseShape(),
-  source?: PreparedNativeAsyncFrameInput,
+  source?: PreparedNativeFrameInput,
   completion: "await" | "return" = "await",
   rejectionTracking = false,
+  layout?: SyntheticFrameLayout,
 ) {
-  const module = createEmptyModule(),
-    tx = new PhysicalModuleReservations(module);
+  const { module, tx, fn } = frameKernelLedger();
   const promise = tx.reserveType("promise", promiseShape);
   const reaction = tx.reserveType("reaction", {
     kind: "struct",
@@ -77,8 +80,6 @@ export function nativePreparedFrameKernel(
     mutable: true,
   });
   const promiseRef: ValType = { kind: "ref", typeIdx: promise.typeIndex };
-  const fn = (name: string, params: readonly ValType[], results: readonly ValType[]) =>
-    tx.reserveFunction(name, name, { params, results });
   const sourcePlan = source ? planPreparedNativeAsyncFrame(source) : undefined;
   if (sourcePlan && sourcePlan.kind !== "planned") throw Error(sourcePlan.detail);
   const sourceEntry = sourcePlan
@@ -92,12 +93,8 @@ export function nativePreparedFrameKernel(
       kind: "struct",
       name: "frame",
       fields: [
-        ...["state", "sent", "mode", "abrupt", "error"].map((name, index) => ({
-          name,
-          type: index === 0 || index === 2 ? i32 : ext,
-          mutable: true,
-        })),
-        { name: "seed", type: ext, mutable: false },
+        ...frameFixedFields(),
+        ...(layout?.fields ?? [{ name: "seed", type: ext, mutable: false }]),
         { name: "result", type: promiseRef, mutable: true },
       ],
     });
@@ -106,7 +103,7 @@ export function nativePreparedFrameKernel(
     drain = fn("drain", [], []);
   const fulfill = fn("fulfill", [promiseRef, ext], [ext]),
     reject = fn("reject", [promiseRef, ext], [ext]);
-  const entry = sourceFrame?.entry ?? fn("run", [ext], [ext]),
+  const entry = sourceFrame?.entry ?? fn("run", layout?.params ?? [ext], [ext]),
     resume = sourceFrame?.resume ?? fn("resume", [{ kind: "ref", typeIdx: frame.typeIndex }], []);
   const fulfillStep = sourceFrame?.fulfillStep ?? fn("fulfillStep", [ext, ext], [ext]),
     rejectStep = sourceFrame?.rejectStep ?? fn("rejectStep", [ext, ext], [ext]);
@@ -133,22 +130,15 @@ export function nativePreparedFrameKernel(
     reject: fn("settleReject", [ext, ext], [ext]),
   };
   const markHandled = rejectionTracking ? fn("markHandled", [promiseRef], []) : undefined;
-  const tokens = new Map<object, PhysicalReservation>();
-  const handle = <T extends PhysicalReservation & { object: object }>(
-    token: T,
-  ): { bindingId: IrBindingId; target: T["object"] } => {
-    tokens.set(token.object, token);
-    return { bindingId: token.key as IrBindingId, target: token.object };
-  };
-  const struct = (token: TypeReservation) => {
-    if (token.object.kind !== "struct") throw Error("expected struct");
-    return handle(token) as { bindingId: IrBindingId; target: StructTypeDef };
-  };
+  const callees = Object.entries(layout?.callees ?? {}).map(
+    ([name, callee]) => [fn(name, callee.params, callee.results), callee.body] as const,
+  );
+  const { handle, struct, allocator, assertCurrent } = preparedFrameAllocator(tx);
   const owner = "native-frame-kernel" as IrUnitId;
   const resources: PreparedFrameResources = {
     owner,
     frame: struct(frame),
-    resultField: 6,
+    resultField: 5 + (layout?.fields.length ?? 1),
     entry: handle(entry),
     resume: handle(resume),
     fulfillStep: handle(fulfillStep),
@@ -166,28 +156,8 @@ export function nativePreparedFrameKernel(
     operations: [],
     conversions: [],
     undefinedSource: { kind: "not-required" },
-    allocator: {
-      function(h) {
-        const t = tokens.get(h.target);
-        if (!t || t.kind !== "function") throw Error("foreign function");
-        tx.physicalIndex(t);
-        return { index: t.handle, target: h.target };
-      },
-      type(h) {
-        const t = tokens.get(h.target);
-        if (!t || t.kind !== "type") throw Error("foreign type");
-        return { index: tx.physicalIndex(t), target: h.target };
-      },
-      tag(h) {
-        const t = tokens.get(h.target);
-        if (!t || t.kind !== "tag") throw Error("foreign tag");
-        return { index: tx.physicalIndex(t), target: h.target };
-      },
-    },
-    assertCurrent() {
-      if (tx.state !== "filling") throw Error("wrong transaction phase");
-      tx.physicalIndices([...tokens.values()]);
-    },
+    allocator,
+    assertCurrent,
   };
   const plan: PreparedFramePlan = {
     owner,
@@ -258,6 +228,9 @@ export function nativePreparedFrameKernel(
         unbox: fn("unbox", [ext], [{ kind: "f64" }]),
       }
     : undefined;
+  const undefinedBridge = sourcePlan?.plan.bridges.some((row) => row.role === "async.value.undefined")
+    ? fn("undefined", [], [ext])
+    : undefined;
   const dependencies: NativeFrameDependencies = {
     promise,
     reaction,
@@ -271,6 +244,7 @@ export function nativePreparedFrameKernel(
         ? [
             ["number.box", number.box],
             ["number.unbox", number.unbox],
+            ...(undefinedBridge ? [["async.value.undefined", undefinedBridge] as const] : []),
           ]
         : [],
     ),
@@ -321,6 +295,8 @@ export function nativePreparedFrameKernel(
       });
       tx.defineExport("export:number", "number", number.unbox);
     }
+    if (undefinedBridge) tx.fillFunction(undefinedBridge, { locals: [], body: [{ op: "ref.null.extern" }] });
+    for (const [token, body] of callees) tx.fillFunction(token, { locals: [], body });
     tx.fillFunction(grow, { locals: buildGrowLocals(queue), body: buildGrowBody(queue) });
     tx.fillFunction(enqueue, { locals: [], body: buildEnqueueBody(queue) });
     tx.fillFunction(drain, { locals: buildDrainLocals(), body: buildDrainBody(queue) });
@@ -384,11 +360,16 @@ export function nativePreparedFrameKernel(
     resources,
     sourceFrame,
     dependencies,
-    publish(framePlan?: PreparedFramePlan) {
-      if (sourceFrame && framePlan) throw Error("a source frame emits its own plan");
+    callees: Object.fromEntries(callees.map(([token]) => [token.key, handle(token)])) as Record<
+      string,
+      PreparedFrameFunction
+    >,
+    /** `output`: bodies already emitted against `resources` (by the IR adapter), instead of emitting `framePlan`. */
+    publish(framePlan?: PreparedFramePlan, output?: PreparedFrameOutput) {
+      if (sourceFrame && (framePlan || output)) throw Error("a source frame emits its own plan");
       if (sourceFrame) fillPreparedNativeAsyncFrame(tx, sourceFrame, dependencies);
       else {
-        const out = emitPreparedFrame(framePlan ?? plan, resources);
+        const out = output ?? emitPreparedFrame(framePlan ?? plan, resources);
         for (const [name, token] of Object.entries({ entry, resume, fulfillStep, rejectStep }))
           tx.fillFunction(token, out[name as keyof typeof out]);
       }

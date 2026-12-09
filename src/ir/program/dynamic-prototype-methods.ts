@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
-import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
+import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
  * the callee's identity with the realm's function object: the Object.prototype methods held by name, the conversion
@@ -37,7 +38,9 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
+  jsonParse,
   mathPow,
+  mathExtrema,
   ownProperty,
   prototypeOf,
   type BuiltinCall,
@@ -54,17 +57,21 @@ import {
 import { bigintOf } from "./dynamic-bigint.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
+import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
+import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -80,11 +87,17 @@ export interface BuiltinRung {
 }
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
- * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow` and (#7709) the console's
- * output methods. A method without one has no rung: a call of it is the run-time abort.
+ * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
+ * (#7771) `JSON.parse` and (#7709) the console's output methods. A method without one has no rung: a call of it is the
+ * run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   [realmMethodId("Math", "pow"), mathPow],
+  ...MATH_EXTREMA_NAMES.map((name): [string, Algorithm] => [
+    realmMethodId("Math", name),
+    (b, call, r) => mathExtrema(b, call, name, r),
+  ]),
+  [realmMethodId("JSON", "parse"), jsonParse],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
 ]);
 
@@ -117,7 +130,16 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
+const ARRAY_ALGORITHMS = {
+  concat: arrayConcat,
+  pop: arrayPop,
+  push: arrayPush,
+  indexOf: arrayIndexOf,
+  join: arrayJoin,
+  forEach: arrayCallback("forEach"),
+  every: arrayCallback("every"),
+  filter: arrayCallback("filter"),
+};
 
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
@@ -145,6 +167,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "date")
       ? [
+          identityRung(DATE_NOW_ID, dateNow, { name: BUILTIN_RUNG_NAMES.dateNow, thisless: true }),
           identityRung(DATE_UTC_ID, dateUTC, { name: BUILTIN_RUNG_NAMES.dateUTC, thisless: true }),
           ...BUILTIN_RUNG_NAMES.dateTime.map((name) =>
             identityRung(realmMethodId("Date.prototype", name), (b, call, r) => dateTimeMethod(b, call, name, r), {
@@ -169,6 +192,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           }),
         ]
       : []),
+    ...(objects.wrappers.has("Number")
+      ? BUILTIN_RUNG_NAMES.number
+          .filter((name) => objects.prototypeMethodNames.has(name))
+          .map((name) =>
+            identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), {
+              name,
+            }),
+          )
+      : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
         ({ ids, test }): BuiltinRung => ({
@@ -182,9 +214,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "array")
       ? [
           identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
-          ...BUILTIN_RUNG_NAMES.array.map((name) =>
-            identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name }),
-          ),
+          ...BUILTIN_RUNG_NAMES.array
+            .filter((name) => name !== "concat" || !objects.namesSymbol)
+            .map((name) => identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name })),
         ]
       : []),
     ...(holdsFamily(program, "regexp")

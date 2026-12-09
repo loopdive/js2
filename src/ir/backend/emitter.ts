@@ -234,7 +234,7 @@ export interface BackendEmitter<S = Instr[]> extends StringBackendEmitter<S> {
   // read. Function materialization and narrowing route through their own
   // representation hooks; these hooks own closure allocation and field reads.
   /** lifted function ref + captureCount captures on the stack -> closure value. */
-  emitClosureNew(layout: IrClosureLowering, captureCount: number, out: S): void;
+  emitClosureNew(layout: IrClosureLowering, captureCount: number, out: S, method?: string, target?: number): void;
   /** (#3673/#4241) Optional: push the closure HEADER operands — declared arity
    *  and the `$bag` expando slot — between the lifted-func reference and the
    *  capture values. Only backends whose closure layout carries that header
@@ -252,7 +252,7 @@ export interface BackendEmitter<S = Instr[]> extends StringBackendEmitter<S> {
   // `{op:"call_ref"}`; Bytecode realizes `OP.CALL` / `OP.CALL_REF`. Generic
   // over the sink `S` (the a0-tail seam) so both backends drive the same arms.
   /** Direct call to compiled function `funcIdx`. Args already on the stack. */
-  emitCall(funcIdx: number, out: S): void;
+  emitCall(funcIdx: number, out: S, prototypeMethod?: string): void;
   /** Indirect call through a typed funcref already on the stack. */
   emitCallRef(funcTypeIdx: number, out: S): void;
 

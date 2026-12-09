@@ -7,21 +7,25 @@ import {
   sourceMayWriteGlobalObject,
   sourceMayWriteUnspelledMember,
 } from "../shared/intrinsic-prototype-writes.js";
-import { outermostTransparent } from "../shared/transparent-expressions.js";
+import { isStrictContext } from "../shared/is-strict-function.js";
 import { REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
 
-/** Only this caller's direct eval can observe its activation. Its result and the caller's result are discarded. */
-export function isolatedEvalOwner(site: ts.CallExpression): ts.FunctionExpression | undefined {
+/** The eval statement discards its result. The ordinary caller returns undefined after it. */
+export function isolatedEvalOwner(site: ts.CallExpression): ts.FunctionExpression | ts.FunctionDeclaration | undefined {
   const stmt = site.parent;
   if (!ts.isExpressionStatement(stmt) || !ts.isBlock(stmt.parent) || stmt.parent.statements.length !== 1) return;
   const fn = stmt.parent.parent;
-  if (!ts.isFunctionExpression(fn) || fn.name || fn.parameters.length || fn.modifiers?.length || fn.asteriskToken)
+  if (
+    !(ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn)) ||
+    fn.asteriskToken ||
+    fn.modifiers?.length ||
+    isStrictContext(stmt) ||
+    ts.isExternalModule(site.getSourceFile())
+  )
     return;
-  const expr = outermostTransparent(fn);
-  const call = expr.parent;
-  if (!ts.isCallExpression(call) || call.expression !== expr || call.arguments.length || call.questionDotToken) return;
-  const parent = outermostTransparent(call).parent;
-  if (!ts.isExpressionStatement(parent) || !ts.isSourceFile(parent.parent) || ts.isExternalModule(parent.parent))
+  if (
+    !fn.parameters.every((p) => ts.isIdentifier(p.name) && safeName(p.name.text) && !p.initializer && !p.dotDotDotToken)
+  )
     return;
   return fn;
 }
@@ -40,54 +44,133 @@ function constant(node: ts.Expression): boolean {
   );
 }
 
-/** Declarations, copying binding values and literal branches invoke no user code during this activation.
- * Function values may escape, but their bodies close over no environment and cannot observe their caller. */
-function isolatedStatements(script: ts.SourceFile, names: ReadonlySet<string>): boolean {
-  const value = (node: ts.Expression) => constant(node) || (ts.isIdentifier(node) && names.has(node.text));
-  const statement = (stmt: ts.Statement): boolean => {
-    if (ts.isBlock(stmt)) return stmt.statements.every(statement);
-    if (ts.isEmptyStatement(stmt)) return true;
-    if (ts.isIfStatement(stmt))
-      return (
-        (stmt.expression.kind === ts.SyntaxKind.TrueKeyword || stmt.expression.kind === ts.SyntaxKind.FalseKeyword) &&
-        statement(stmt.thenStatement) &&
-        (!stmt.elseStatement || statement(stmt.elseStatement))
-      );
-    if (ts.isFunctionDeclaration(stmt)) {
-      if (
-        !stmt.name ||
-        !safeName(stmt.name.text) ||
-        stmt.modifiers?.length ||
-        stmt.asteriskToken ||
-        stmt.parameters.length ||
-        !stmt.body
-      )
-        return false;
-      const body = stmt.body.statements;
-      return (
-        !body.length ||
-        (body.length === 1 && ts.isReturnStatement(body[0]!) && (!body[0].expression || constant(body[0].expression)))
-      );
+/**
+ * A call is transparent to this activation when every value that could reach its callee comes from inside
+ * it. Follow binding copies to a fixed point across branches and function bodies. A primitive candidate can
+ * still throw an ordinary TypeError. Reads of external vars and incoming parameters may carry user callables.
+ */
+function internalCallees(
+  script: ts.SourceFile,
+  locals: ReadonlySet<string>,
+  incoming: ReadonlySet<string>,
+): Set<string> {
+  const unknown = new Set(incoming);
+  const copies = new Map<string, Set<string>>();
+  const copy = (target: ts.Node, value: ts.Expression | undefined) => {
+    if (!ts.isIdentifier(target) || !value || constant(value)) return;
+    if (!ts.isIdentifier(value) || !locals.has(value.text)) {
+      unknown.add(target.text);
+      return;
     }
-    if (ts.isVariableStatement(stmt))
-      return (
-        !(stmt.declarationList.flags & ts.NodeFlags.BlockScoped) &&
-        stmt.declarationList.declarations.every(
-          (d) => ts.isIdentifier(d.name) && safeName(d.name.text) && (!d.initializer || value(d.initializer)),
-        )
-      );
-    if (!ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression)) return false;
-    const { left, operatorToken, right } = stmt.expression;
-    return (
-      operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(left) && names.has(left.text) && value(right)
-    );
+    const targets = copies.get(value.text) ?? new Set<string>();
+    targets.add(target.text);
+    copies.set(value.text, targets);
   };
-  return script.statements.every(statement);
+  const walk = (node: ts.Node): void => {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+      copy(node.left, node.right);
+    if (ts.isVariableDeclaration(node)) copy(node.name, node.initializer);
+    ts.forEachChild(node, walk);
+  };
+  walk(script);
+  for (const name of unknown) for (const target of copies.get(name) ?? []) unknown.add(target);
+  return new Set([...locals].filter((name) => !unknown.has(name)));
+}
+
+/** The bindings an admitted text may read or write, and the callees proven internal to its evaluation. */
+interface IsolatedScope {
+  readonly names: ReadonlySet<string>;
+  readonly incoming: ReadonlySet<string>;
+  readonly callees: ReadonlySet<string>;
+}
+
+/** Only side-effect-free reads and ordinary binding writes can run unless the callee is proven internal.
+ * The check walks escaping function bodies too, since they retain this environment after eval returns. */
+function isolatedScript(
+  script: ts.SourceFile,
+  names: ReadonlySet<string>,
+  locals: ReadonlySet<string>,
+  incoming: ReadonlySet<string>,
+): boolean {
+  const scope: IsolatedScope = { names, incoming, callees: internalCallees(script, locals, incoming) };
+  return isolatedStatements(script.statements, scope);
+}
+
+function isolatedValue(node: ts.Expression, scope: IsolatedScope): boolean {
+  if (constant(node) || (ts.isIdentifier(node) && scope.names.has(node.text))) return true;
+  if (ts.isParenthesizedExpression(node) || ts.isTypeOfExpression(node) || ts.isVoidExpression(node))
+    return isolatedValue(node.expression, scope);
+  // Deleting a parameter binding is an observable `false`, never a deletion.
+  if (ts.isDeleteExpression(node)) return ts.isIdentifier(node.expression) && scope.incoming.has(node.expression.text);
+  return (
+    ts.isCallExpression(node) &&
+    !node.questionDotToken &&
+    ts.isIdentifier(node.expression) &&
+    scope.callees.has(node.expression.text) &&
+    node.arguments.every((arg) => isolatedValue(arg, scope))
+  );
+}
+
+function isolatedStatements(list: readonly ts.Statement[], scope: IsolatedScope): boolean {
+  return list.every((stmt) => isolatedStatement(stmt, scope));
+}
+
+function isolatedStatement(stmt: ts.Statement, scope: IsolatedScope): boolean {
+  if (ts.isBlock(stmt)) return isolatedStatements(stmt.statements, scope);
+  if (ts.isEmptyStatement(stmt)) return true;
+  if (ts.isReturnStatement(stmt)) return !stmt.expression || isolatedValue(stmt.expression, scope);
+  if (ts.isBreakStatement(stmt)) return !stmt.label && !!ts.findAncestor(stmt, ts.isSwitchStatement);
+  if (ts.isSwitchStatement(stmt))
+    return (
+      isolatedValue(stmt.expression, scope) &&
+      stmt.caseBlock.clauses.every(
+        (clause) =>
+          (!ts.isCaseClause(clause) || isolatedValue(clause.expression, scope)) &&
+          isolatedStatements(clause.statements, scope),
+      )
+    );
+  if (ts.isIfStatement(stmt))
+    return (
+      isolatedValue(stmt.expression, scope) &&
+      isolatedStatement(stmt.thenStatement, scope) &&
+      (!stmt.elseStatement || isolatedStatement(stmt.elseStatement, scope))
+    );
+  if (ts.isFunctionDeclaration(stmt) || ts.isVariableStatement(stmt)) return isolatedDeclaration(stmt, scope);
+  if (!ts.isExpressionStatement(stmt)) return false;
+  const expr = stmt.expression;
+  if (!ts.isBinaryExpression(expr)) return isolatedValue(expr, scope);
+  return (
+    expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isIdentifier(expr.left) &&
+    scope.names.has(expr.left.text) &&
+    isolatedValue(expr.right, scope)
+  );
+}
+
+/** A parameterless plain function whose body is admitted, or `var`s of plain names with admitted initializers. */
+function isolatedDeclaration(stmt: ts.FunctionDeclaration | ts.VariableStatement, scope: IsolatedScope): boolean {
+  if (ts.isFunctionDeclaration(stmt))
+    return (
+      !!stmt.name &&
+      safeName(stmt.name.text) &&
+      !stmt.modifiers?.length &&
+      !stmt.asteriskToken &&
+      !stmt.parameters.length &&
+      !!stmt.body &&
+      isolatedStatements(stmt.body.statements, scope)
+    );
+  return (
+    !(stmt.declarationList.flags & ts.NodeFlags.BlockScoped) &&
+    stmt.declarationList.declarations.every(
+      (d) =>
+        ts.isIdentifier(d.name) && safeName(d.name.text) && (!d.initializer || isolatedValue(d.initializer, scope)),
+    )
+  );
 }
 
 /** Refuse typed or competing homes: a second declaration with an initializer or a function of the same name can
  * participate in file-local value proofs that cannot see the called source's writes. */
-function uninitializedGlobals(entry: ts.SourceFile, closedSites: Set<ts.Node>): ReadonlySet<string> {
+function uninitializedGlobals(entry: ts.SourceFile, closedSites: ReadonlySet<ts.Node>): ReadonlySet<string> {
   const unique = new Map<string, ts.Identifier>();
   const repeated = new Set<string>();
   const visit = (node: ts.Node): void => {
@@ -125,22 +208,25 @@ function uninitializedGlobals(entry: ts.SourceFile, closedSites: Set<ts.Node>): 
 }
 
 /** Eval's fresh deletable var bindings can be represented by ordinary function locals only if neither
- * deletion nor inspection of either activation is reachable. Outer reads/writes require an ordinary script-var home. */
+ * their deletion nor inspection of either activation is reachable. Outer reads/writes require an ordinary script-var home. */
 export function hasIsolatedEvalBindings(
   site: ts.CallExpression,
   sourceFile: ts.SourceFile,
   declaredNames: Iterable<string>,
+  inputNames: readonly string[],
+  closedSites: ReadonlySet<ts.Node>,
 ): boolean {
   const entry = site.getSourceFile();
-  const closedSites = new Set([site.expression]);
   if (
     sourceMayWriteGlobalObject(entry) ||
     sourceMayWriteUnspelledMember(entry) ||
     sourceMayWriteBindingUnseen(entry, "eval", { closedSites })
   )
     return false;
-  const names = new Set(declaredNames);
+  const locals = new Set(declaredNames);
+  const incoming = new Set(inputNames);
+  const names = new Set([...locals, ...incoming]);
   if (![...names].every(safeName)) return false;
   for (const name of uninitializedGlobals(entry, closedSites)) names.add(name);
-  return isolatedStatements(sourceFile, names);
+  return isolatedScript(sourceFile, names, locals, incoming);
 }

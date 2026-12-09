@@ -5,7 +5,7 @@ import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prog
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { nativePreparedFrameKernel } from "./helpers/native-prepared-frame-kernel.js";
 import { emitBinary } from "../src/emit/binary.js";
-import type { PreparedNativeAsyncFrameInput } from "../src/ir/program/prepared-native-async-frame-plan.js";
+import type { PreparedNativeFrameInput } from "../src/ir/program/prepared-async-frame-contracts.js";
 import { fillPreparedNativeAsyncFrame } from "../src/backend/wasmgc/resources/prepared-native-async-frame.js";
 
 const policy = {
@@ -29,7 +29,7 @@ beforeAll(() => {
     vi.unstubAllEnvs();
   }
 });
-function input(name = "two", replay = false): PreparedNativeAsyncFrameInput {
+function input(name = "two", replay = false): PreparedNativeFrameInput {
   const original = programs.get(name)!;
   const program = replay ? decodePreparedIrProgram(encodePreparedIrProgram(original)) : original;
   return {

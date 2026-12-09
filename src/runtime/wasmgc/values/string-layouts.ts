@@ -118,9 +118,9 @@ export function createNativeStringShape<R, P>(data: R, parent: P): StringStructS
 }
 
 /** `$NativeString` field indices, in `createNativeStringShape`'s order. */
-const NATIVE_STR_FIELD_LEN = 0;
-const NATIVE_STR_FIELD_OFF = 1;
-const NATIVE_STR_FIELD_DATA = 2;
+export const NATIVE_STR_FIELD_LEN = 0;
+export const NATIVE_STR_FIELD_OFF = 1;
+export const NATIVE_STR_FIELD_DATA = 2;
 
 /** `data = flat.data; start = flat.off; end = flat.off + flat.len`: the code units of the flat string in `flat`. */
 export function nativeStringBoundsInstrs(

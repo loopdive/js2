@@ -26,7 +26,7 @@ import type {
   WasmExport,
 } from "../model/module-records.js";
 import { appendDefinedFunc, commitDefinedFuncOrdinal, mintDefinedFunc, STABLE_FUNC_BASE } from "./function-handles.js";
-import { indexPhysicalTypes } from "./type-layout.js";
+import { indexPhysicalTypes, runtimeTypeKeys } from "./type-layout.js";
 import {
   assertDeclaredFunctionReferences,
   assertPhysicalFinalParents,
@@ -266,6 +266,7 @@ export class PhysicalModuleReservations {
   #canonicalGroupRegistered = false;
   #importsClosed = false;
   #checkingSelfDefinition = false;
+  #runtimeTypeKeys: readonly string[] | undefined;
 
   constructor(module: PhysicalModuleStorage) {
     this.#module = module;
@@ -801,6 +802,20 @@ export class PhysicalModuleReservations {
       default:
         return position;
     }
+  }
+
+  /**
+   * The token's `runtimeTypeKeys` key at this frozen layout. Types are reserved only before it freezes, and later
+   * types cannot join an earlier group, so the keys are computed once.
+   */
+  runtimeTypeKey(token: TypeReservation): string {
+    const index = this.physicalIndex(token);
+    const group = this.#module.canonicalRuntimeRecGroup;
+    this.#runtimeTypeKeys ??= runtimeTypeKeys(
+      indexPhysicalTypes(this.#module.types),
+      group ? [[group.start, group.end]] : [],
+    );
+    return this.#runtimeTypeKeys[index]!;
   }
 
   /** Indices for a dense own-data list; never invoke its getters or iterator. */

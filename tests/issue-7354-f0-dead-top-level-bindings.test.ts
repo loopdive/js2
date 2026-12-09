@@ -79,26 +79,26 @@ async function refusal(source: string, target: "standalone" | "gc" = "standalone
   return messages(result).join("\n");
 }
 
-// A dead binding whose initializer refuses when it is kept: the closure reads `new.target` ((#7354 C2) it read `this`,
-// which binds now). (#7354 F1) A function expression is a value now, so the closure's body, not its shape, is what
-// refuses.
-const DEAD = "var o = { m: function () { return new.target; } };";
-const CLOSURE = "unsupported expression kind MetaProperty";
+// A dead binding whose initializer refuses when it is kept: the closure's body is a `debugger` statement ((#7354 C2) it
+// read `this`, which binds now; then `new.target`, which lowers now). (#7354 F1) A function expression is a value now,
+// so the closure's body, not its shape, is what refuses.
+const DEAD = "var o = { m: function () { debugger; } };";
+const CLOSURE = "unsupported tail statement LastStatement";
 const SHIM = readFileSync(new URL("../scripts/test262-fyi-runtime.js", import.meta.url), "utf8");
 
 // Programs beside a dropped binding; `@` is the asserted value (1 right, 2 wrong). (#7354 F1) Each dropped closure
-// reads `new.target`, so the unelided program (the verdict test below) still refuses fast instead of lowering a realm.
+// holds a `debugger` statement, so the unelided program (the verdict test below) still refuses fast instead of lowering a realm.
 const RUNS = [
   ["an unused object with a function-valued property", `${DEAD} var r = 1; if (r !== @) throw 1;`],
-  ["an unused function expression", "var g = function (v) { return new.target; }; var r = 1; if (r !== @) throw 1;"],
+  ["an unused function expression", "var g = function (v) { debugger; }; var r = 1; if (r !== @) throw 1;"],
   ["the test262 runtime shim", `${SHIM}var r = 1; if (r !== @) throw 1;`],
   [
     "two unused bindings that name each other",
-    "var a = { f: function () { return (b, new.target); } }; var b = { g: function () { return (a, new.target); } }; var r = 1; if (r !== @) throw 1;",
+    "var a = { f: function () { b; debugger; } }; var b = { g: function () { a; debugger; } }; var r = 1; if (r !== @) throw 1;",
   ],
   [
     "a statement whose declarators are all unused",
-    `var o = { m: function () { return new.target; } }, k = 2; var r = 1; if (r !== @) throw 1;`,
+    `var o = { m: function () { debugger; } }, k = 2; var r = 1; if (r !== @) throw 1;`,
   ],
   ["a hoisted function used before its declaration", `if (f() !== @) throw 1; function f() { return 1; } ${DEAD}`],
   ["a unary operator on a primitive literal", `var x = +"3"; ${DEAD} var r = 1; if (r !== @) throw 1;`],
@@ -122,30 +122,23 @@ const KEPT = [
   [
     "only an unused function names it",
     `${DEAD} function unused() { return o.m(); } var r = 1;`,
-    CLOSURE, // (#7354 F2) the method call lowers; the kept closure reads `new.target`
+    CLOSURE, // (#7354 F2) the method call lowers; the kept closure refuses at `debugger`
   ],
   [
     "a sibling declarator has an effect (`var a = …, b = f();`)",
-    "function boom(v) { if (v) throw 7; return 0; } var a = { m: function () { return new.target; } }, b = boom(1);",
+    "function boom(v) { if (v) throw 7; return 0; } var a = { m: function () { debugger; } }, b = boom(1);",
     CLOSURE,
   ],
   // (#7579) An array literal is the realm's array; one with a spread element still refuses.
   ["its `+` converts an array", `var x = +[...[]]; var r = 1;`, "array literal with a spread element"],
-  [
-    "its `+` converts an arrow function",
-    "var x = +(() => 1); var r = 1;",
-    "closure must have a return type annotation",
-  ],
   // (#7689) `+/a/` builds now and traps, unnamed, in the realm's `unavailable` RegExp.prototype rows (its ToPrimitive
   // has no provider yet); a literal the in-module engine does not compile still reaches the named refusal.
   ["its `+` converts a RegExp", `var x = +${ENGINE_REFUSED_REGEXP}; var r = 1;`, "RegExp literal has no provider"],
-  // A script `var valueOf = …` would make it a call.
-  ["its `+` converts the global object", "var x = +globalThis; var r = 1;", 'identifier "globalThis"'],
   ["literal eval source names it", `${DEAD} eval("o");`, CLOSURE],
   ['a string literal spells it (`globalThis["o"]`)', `${DEAD} var s = "o"; if (s !== "o") throw 1;`, CLOSURE],
   [
     "a property name spells it",
-    "var m = { f: function () { return new.target; } }; var p = { m: 1 }; if (p.m !== 1) throw 1;",
+    "var m = { f: function () { debugger; } }; var p = { m: 1 }; if (p.m !== 1) throw 1;",
     CLOSURE,
   ],
 ] as const;
@@ -158,13 +151,15 @@ const KEPT_RUNS = [
     "var n = 0; var x = -({ valueOf: function () { n = 1; return 2; } }); if (n !== @) throw 1;",
   ],
   ["its `-` converts a function", "var x = -function () { return 1; }; var r = 1; if (r !== @) throw 1;"],
+  ["its `+` converts an arrow function", "var x = +(() => 1); var r = 1; if (r !== @) throw 1;"],
 ] as const;
 const KEPT_THROW = "var x = -({ valueOf: function () { throw 1; } });";
 
-// Global-object reflection the pass cannot see; the Prepared path refuses each, or never answers.
+const COERCE_GLOBAL = "var x = +globalThis; var r = 1;";
+// An unknown global property can observe the Script var, so its original closure reaches its named refusal.
 const REFLECTS = [
-  ["a computed global key", `${DEAD} var k = "p" + "q"; var v = globalThis[k];`, 'identifier "globalThis"'],
-  ["Object.keys of the global object", `${DEAD} var c = Object.keys(globalThis).length;`, 'identifier "globalThis"'],
+  ["a computed global key", `${DEAD} var k = "p" + "q"; var v = globalThis[k];`, CLOSURE],
+  ["Object.keys of the global object", `${DEAD} var c = Object.keys(globalThis).length;`, CLOSURE],
 ] as const;
 // (#7609) Script-level `this` is the realm's sealed global object: enumerating it ends at the run-time abort.
 const REFLECT_ABORT = `${DEAD} var c = 0; for (var k in this) { c = c + 1; }`;
@@ -249,8 +244,58 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     expect(await run(KEPT_THROW)).toBe("threw");
   });
 
-  // The pass sees names, not computed lookups on the global object: these programs could observe a dropped `var`
-  // through enumeration or a computed key. The Prepared path refuses each of them or aborts, so no answer is wrong.
+  it("keeps the conversion of the Script global and reaches its sealed receiver in Wasm", async () => {
+    const source = COERCE_GLOBAL + " if (x === x) throw 1;";
+    expect(node(source)).toBe("returned");
+    expect(elideDeadTopLevelBindings(COERCE_GLOBAL, ts.ScriptKind.JS).elided).toEqual(["r"]);
+    const frame = await abortsAtRunTime(source, options(), undefined, (body) => vm.runInNewContext(body, {}));
+    expect(frame).toContain("unmodelled:%GlobalObject%");
+  });
+
+  it("distinguishes an ordinary receiver test from an observable Symbol.hasInstance hook", async () => {
+    const ordinary = DEAD + " function C() { if (this instanceof C) this.answer = 7; } var obj = new C(); ";
+    for (const [expected, verdict] of [
+      [7, "returned"],
+      [8, "threw"],
+    ] as const) {
+      const source = ordinary + `if (obj.answer !== ${expected}) throw 1;`;
+      expect(node(source)).toBe(verdict);
+      expect(await run(source)).toBe(verdict);
+    }
+    const custom = `var hidden = 17; var seen = 0;
+      function C() { return this instanceof C; }
+      Object.defineProperty(C, Symbol.hasInstance, { value: function (v) { seen = v["hid" + "den"]; return true; } });
+      if (!C() || seen !== 17) throw 1;`;
+    const retained = elideDeadTopLevelBindings(custom, ts.ScriptKind.JS, [], true);
+    expect(retained.elided).not.toContain("hidden");
+    expect(node(retained.source)).toBe("returned");
+    expect(node(custom.replace("seen !== 17", "seen !== 18"))).toBe("threw");
+    // (#7737) A sloppy direct call's receiver is the global object now, so the hook reaches the instanceof refusal.
+    expect(await refusal(custom)).toContain(
+      "dynamic operation instanceof in a program that names 'Symbol' has no Prepared intrinsic",
+    );
+    const explicitReceiver = custom.replace("!C()", "!(globalThis instanceof C)");
+    expect(node(explicitReceiver)).toBe("returned");
+    expect(await refusal(explicitReceiver)).toContain(
+      "dynamic operation instanceof in a program that names 'Symbol' has no Prepared intrinsic",
+    );
+    const indirect = `var hidden=17; function C(){return this instanceof C}
+      var symbolsOf=Object["getOwnProperty"+"Symbols"]; var key=symbolsOf(Object.getPrototypeOf(C))[0];
+      Object.defineProperty(C,key,{value:function(v){return v["hid"+"den"]===17}});
+      if(!C())throw 1;`;
+    const shadowed = `var hidden=17; function C(C){return this instanceof C}
+      var rhs={ [Symbol.hasInstance](v){return v["hid"+"den"]===17} };
+      if(!C(rhs))throw 1;`;
+    for (const source of [indirect, shadowed]) {
+      const result = elideDeadTopLevelBindings(source, ts.ScriptKind.JS, [], true);
+      expect(result.elided).not.toContain("hidden");
+      expect(node(source)).toBe("returned");
+      expect(node(result.source)).toBe("returned");
+      expect(node(source.replace("===17", "===18"))).toBe("threw");
+    }
+  });
+
+  // Even a lookup which misses can coexist with an unsupported retained initializer.
   it.each(REFLECTS)("refuses %s", async (_name, source, message) => {
     expect(await refusal(source)).toContain(message);
   });
@@ -344,10 +389,10 @@ it("#7354 F0 keeps a goal-dependent early error when the goal is unstated", asyn
 // compiles; an illegal one is kept (and refused where it lowers) in every option set whose goal could be the one
 // that rejects it. `await 0` in a plain function is rejected under both goals.
 const SCRIPT_ONLY = "var g = function () { return import.meta; };";
-// (#7763) A trailing `var` lowers now, so the kept body also reads `new.target`, which refuses as LEGAL's would.
-const MODULE_ONLY = "var g = function () { var await; return new.target; };";
+// (#7763) A trailing `var` lowers now, so the kept body also holds `debugger`, which refuses as LEGAL's would.
+const MODULE_ONLY = "var g = function () { var await; debugger; };";
 const BOTH = "var g = function () { await 0; };";
-const LEGAL = "var g = function () { return new.target; };";
+const LEGAL = "var g = function () { debugger; };";
 /** The runner's options with the goal flags replaced (`undefined` leaves one unstated). */
 const goalOptions = (scriptGoal: boolean | undefined, inferModule: boolean | undefined) => {
   const { scriptGoal: _s, inferModuleStrictArguments: _m, ...rest } = options() as Record<string, unknown>;
@@ -421,6 +466,7 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
     ...KEPT_RUNS.map(([, template]) => template.replace("@", "1")),
     `${SHIM}print("x");`,
     KEPT_THROW,
+    COERCE_GLOBAL,
     ...REFLECTS.map(([, source]) => source),
     REFLECT_ABORT,
     ...THROWS.map(([, source]) => source),
@@ -482,6 +528,53 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
 // The shared pass's own rules (both callers), moved here from tests/issue-3418.test.ts.
 describe("#7354 F0 — elideDeadTopLevelBindings purity and declaration rules", () => {
   const elide = (src: string) => elideDeadTopLevelBindings(src, ts.ScriptKind.JS).elided;
+
+  it("preserves reflected Script var properties and dependencies through live aliases", () => {
+    for (const expression of [
+      'globalThis["p" + "q"]',
+      'globalThis.valueOf`x`["p" + "q"]',
+      'this["p" + "q"]',
+      'Object.keys(globalThis).includes("p" + "q") ? 7 : 0',
+      'alias()["p" + "q"]',
+    ]) {
+      const prefix = expression.startsWith("alias") ? "var alias = () => this;" : "";
+      const source = prefix + "var pq = 7; let unused = 11; if ((" + expression + ") !== 7) throw 1;";
+      const result = elideDeadTopLevelBindings(source, ts.ScriptKind.JS, [], true);
+      expect(result.elided).toEqual(["unused"]);
+      expect(node(source)).toBe("returned");
+      expect(node(result.source)).toBe("returned");
+    }
+    const viaGetter = `Object.defineProperty(Object.prototype, "alias", {get:Object.prototype.valueOf});
+      var hidden = 17; if (globalThis.alias["hid"+"den"] !== 17) throw 1;`;
+    const retained = elideDeadTopLevelBindings(viaGetter, ts.ScriptKind.JS, [], true);
+    expect(retained.elided).not.toContain("hidden");
+    expect(node(viaGetter)).toBe("returned");
+    expect(node(retained.source)).toBe("returned");
+    const members = "var unused = 11; function f() { return this.x; } class C { m() { return this.x; } }";
+    expect(elideDeadTopLevelBindings(members, ts.ScriptKind.JS, [], true).elided).toEqual(["unused"]);
+    const dead = "var pq = 7; var unused = () => Object.keys(globalThis);";
+    const scriptVars = (source: string) => elideDeadTopLevelBindings(source, ts.ScriptKind.JS, [], true).elided;
+    expect(scriptVars(dead)).toEqual(["pq", "unused"]);
+    expect(scriptVars("var pq = 7; var other = 1; if (globalThis.pq !== 7) throw 1;")).toEqual(["other"]);
+    expect(elide("var pq = 7; export function keys() { return Object.keys(globalThis); }")).toEqual(["pq"]);
+  });
+
+  it("reads one named own key of the global object or installs an accessor on a fresh literal without pinning", () => {
+    const scriptVars = (source: string) => elideDeadTopLevelBindings(source, ts.ScriptKind.JS, [], true).elided;
+    const named = `var unused = 1; function f() { k = 1; } f();
+      if (Object.getOwnPropertyDescriptor(this, "k").value !== 1) throw 1;`;
+    const fresh = `var unused = 1; var obj = {}; Object.defineProperty(obj, "p", { get: function () { return 1; } });
+      if (obj.p !== 1 || this.x !== undefined) throw 1;`;
+    for (const source of [named, fresh]) {
+      const result = elideDeadTopLevelBindings(source, ts.ScriptKind.JS, [], true);
+      expect(result.elided).toEqual(["unused"]);
+      expect(node(source)).toBe("returned");
+      expect(node(result.source)).toBe("returned");
+    }
+    // The key `globalThis` holds the global object itself; `__proto__` may link the literal into its chain.
+    expect(scriptVars(named.replace('"k"', '"globalThis"'))).toEqual([]);
+    expect(scriptVars(fresh + " var linked = { __proto__: obj }; linked;")).toEqual([]);
+  });
 
   // ToNumeric of an object runs its valueOf/toString and `+` of a BigInt throws; `!` and `void` never run code.
   it("treats `-`/`+`/`~` as pure only on a primitive operand, and `+` not on a BigInt", () => {

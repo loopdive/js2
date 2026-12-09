@@ -3,7 +3,12 @@
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrType } from "../core/types.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import { closureInvocationKind, closureMethodArity, publishExtrasArity } from "../core/closure-invocation-callables.js";
+import {
+  closureInvocationKind,
+  closureMethodArity,
+  closureVectorArity,
+  publishExtrasArity,
+} from "../core/closure-invocation-callables.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 
 type ValueType = Extract<IrType, { kind: "val" }>;
@@ -74,7 +79,12 @@ export function irClosureInvocationCallableDeclaration(ref: IrFuncRef): IrRuntim
             params: [scalar("i32"), ...Array.from({ length: publishExtrasArity(symbol)! }, () => EXTERNAL)],
             results: [],
           }
-        : FIXED[kind];
+        : kind === "vector"
+          ? {
+              params: [scalar("f64"), ...Array.from({ length: closureVectorArity(symbol)! }, () => EXTERNAL)],
+              results: [EXTERNAL],
+            }
+          : FIXED[kind];
   return Object.freeze({
     feature: `js.closure.${kind}` as const,
     ref: irIntrinsicFuncRef(symbol),

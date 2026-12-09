@@ -189,16 +189,6 @@ if (r === 7) throw 1;
 
   it.each([
     ["a static method", "class C { static m() {} }\nnew C();", "has a static method (#7841)"],
-    [
-      "new.target",
-      "class C { constructor() { if (new.target === undefined) throw 1; } }\nnew C();",
-      "class C reads `new.target` in a member, which needs the new.target protocol (#7844)",
-    ],
-    [
-      "new.target in an arrow",
-      "class C { m() { return () => new.target; } }\nnew C();",
-      "class C reads `new.target` in a member",
-    ],
     ["an accessor", "class C { get x() { return 1; } }\nnew C();", "has an accessor (#7841)"],
     ["a literal computed key", "class C { ['m']() {} }\nnew C();", "has a computed key (#7842)"],
     ["a generator method", "class C { *g() {} }\nnew C();", "has a generator method"],

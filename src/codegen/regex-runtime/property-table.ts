@@ -10,21 +10,8 @@
  */
 import type * as ts from "typescript";
 import type { CodegenContext } from "../context/types.js";
-import { enumerateClassRanges } from "../../regexp-compiler/unicode.js";
+import { generalCategorySpans } from "../../shared/contracts/regexp-unicode-ranges.js";
 import { GENERAL_CATEGORY_LEAF_NAMES } from "../../runtime/wasmgc/values/regexp-pattern-compiler/unicode.js";
-
-let spanTable: number[] | null = null;
-/** The General_Category partition as `start << 5 | category`, sorted. */
-function generalCategorySpans(): number[] {
-  if (spanTable !== null) return spanTable;
-  const spans: Array<[number, number]> = [];
-  GENERAL_CATEGORY_LEAF_NAMES.forEach((short, index) => {
-    for (const [lo] of enumerateClassRanges(`\\p{${short}}`, "u")) spans.push([lo, index]);
-  });
-  spans.sort((a, b) => a[0] - b[0]);
-  spanTable = spans.map(([lo, cat]) => (lo << 5) | cat);
-  return spanTable;
-}
 
 const propertySourceCtx = new WeakMap<CodegenContext, boolean>();
 /**
@@ -39,5 +26,5 @@ export function noteRegexPropertySource(ctx: CodegenContext, sf: ts.SourceFile):
 
 /** The span table this compile links, or `null` when no source can spell `\p{`. */
 export function regexPropertySpans(ctx: CodegenContext): readonly number[] | null {
-  return propertySourceCtx.get(ctx) === true ? generalCategorySpans() : null;
+  return propertySourceCtx.get(ctx) === true ? generalCategorySpans(GENERAL_CATEGORY_LEAF_NAMES) : null;
 }

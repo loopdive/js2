@@ -15,7 +15,8 @@ import { ts } from "../ts-api.js";
 import { DESCRIPTOR_WORD, FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 import { propertyKeyFunctionName } from "../shared/named-evaluation.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
-import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
+import type { IrDirectCallSignature, ModuleBindingGlobal } from "./ast-lowering-plans.js";
+import { newTargetContract } from "./this-binding.js";
 import {
   emitSourceCallableObject,
   type FunctionValueHost,
@@ -49,15 +50,13 @@ export function isClassMemberDeclaration(node: ts.Node | undefined): node is Cla
 /**
  * A member unit's contract: each parameter the dynamic value, and the result too where the body returns a value
  * (a constructor's object result replaces the new object, `dynamicConstruct`), else none: the trampoline answers
- * `undefined`.
+ * `undefined`. (#7844) A constructor that reads `new.target` leads with it (`newTargetContract`).
  */
-export function classMemberContract(member: ClassMemberDeclaration): {
-  readonly params: readonly IrType[];
-  readonly returnType: IrType | null;
-} {
+export function classMemberContract(member: ClassMemberDeclaration, lane: boolean): IrDirectCallSignature {
   return {
     params: member.parameters.map(() => DYNAMIC),
     returnType: irFunctionBodyReturnsValue(member.body!) ? DYNAMIC : null,
+    ...newTargetContract(member, lane),
   };
 }
 

@@ -17,7 +17,13 @@ import { BOOLEAN, CARRIER, booleanConst, carried, type Arm, type ChainBuilders }
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
-import { MEMBER_ACCESS_ARM, article, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  article,
+  holdsFamily,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 
 const HELPER_PREFIX = "__ir_object_static:";
 /** The front end's helper symbol for `Object.<name>`. */
@@ -71,6 +77,7 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
       literal?.kind === "const" && literal.value.kind === "f64"
         ? String(literal.value.value)
         : constantArgumentOf(b.definitions, operand);
+    const resolved = known === "valueOf" && holdsFamily(b.program, "object");
     const safeMiss =
       known !== undefined &&
       !isRealmCatalogKey(known) &&
@@ -79,9 +86,13 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
     const query = [
       ...(known === undefined ? toPropertyKey(b, instr, operand, text) : [b.text(known, text)]),
       carried(text, key),
-      realmCall("js.object.has", [receiver, key], safeMiss ? r : found),
+      realmCall(
+        resolved ? "js.object.has-resolved" : "js.object.has",
+        [receiver, key],
+        resolved || safeMiss ? r : found,
+      ),
     ];
-    if (safeMiss) return query;
+    if (resolved || safeMiss) return query;
     return [
       ...query,
       b.branch(
@@ -253,6 +264,43 @@ function objectStatic(
           }),
         result,
       );
+    case "freeze":
+    case "seal":
+    case "preventExtensions": {
+      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`.
+      // ES2015+: a primitive argument is returned as is, never a TypeError.
+      const set = (r: IrValueId) =>
+        name === "preventExtensions"
+          ? [realmCall("js.object.prevent-extensions", [first], r)]
+          : b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
+      return byKind(
+        first,
+        (r) => [...set(b.fresh()), carried(first, r)],
+        (_kind, r) => [carried(first, r)],
+        result,
+      );
+    }
+    case "isExtensible":
+    case "isFrozen":
+    case "isSealed": {
+      const predicate = b.fresh();
+      const extensible = name === "isExtensible";
+      const test = (r: IrValueId) =>
+        extensible
+          ? [realmCall("js.object.is-extensible", [first], r)]
+          : b.selectorCall("js.object.test-integrity", [first], Number(name === "isFrozen"), r);
+      return [
+        ...b.kindChain(
+          instr,
+          first,
+          predicate,
+          (kind, r) => (served(kind) ? test(r) : [booleanConst(!extensible, r)]),
+          b.kinds.kindsOf(first),
+          BOOLEAN,
+        ),
+        b.intrinsic(instr, "js.boolean.box", [predicate], result),
+      ];
+    }
     case "create":
       // The prototype must be an object or null: an ordinary object links (a function is no ordinary object, which the
       // realm's creation takes: the abort), `null` ends the chain.

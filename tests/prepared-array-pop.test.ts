@@ -19,6 +19,7 @@ it("uses the same function for native arrays and borrowed receivers without Wasm
   await agrees(source);
   const result = await compile(source, runnerOptions(), undefined, "refuse");
   expect(requiredPreparedEmission(result)).toBeDefined();
+  expect(Buffer.from(result.binary).includes("js.object.try-array-pop")).toBe(true);
   expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
 });
 
@@ -103,4 +104,46 @@ it("boxes primitive receivers when the Array family comes from RegExp.prototype.
     var list = /x/.exec("x");
     var pop = list.pop, push = list.push;
     var out = String(pop.call(true)) + ":" + String(push.call(2, "x"));
+  `));
+
+it("reuses native tail storage while preserving deletion before a failing length write", () =>
+  agrees(`
+    var array = [1, 2, 3];
+    var out = String(array.pop()) + ":" + String(array.pop());
+    array.push(4);
+    out += ":" + Object.keys(array).join(",") + ":" + String(array.pop()) + ":" + String(array.length);
+
+    var readOnly = [11];
+    Object.defineProperty(readOnly, "length", { writable: false });
+    try { readOnly.pop(); } catch (e) { out += ":" + String(e instanceof TypeError); }
+    out += ":" + String(readOnly.length) + ":" + String(readOnly.hasOwnProperty("0"));
+
+    var fixed = [13];
+    Object.defineProperty(fixed, "0", { configurable: false });
+    try { fixed.pop(); } catch (e) { out += ":" + String(e instanceof TypeError); }
+    out += ":" + String(fixed.length) + ":" + String(fixed[0]);
+
+    var accessor = [0];
+    Object.defineProperty(accessor, "0", {
+      get: function () { out += ":" + String(this.length); return 17; }, configurable: true
+    });
+    out += ":" + String(accessor.pop()) + ":" + String(accessor.length);
+
+    var hole = [];
+    hole.length = 1;
+    Object.defineProperty(Array.prototype, "0", {
+      get: function () { out += ":" + String(this.length); return 19; }, configurable: true
+    });
+    var inherited = hole.pop();
+    delete Array.prototype["0"];
+    out += ":" + String(inherited) + ":" + String(hole.length);
+
+    var overridden = [23];
+    overridden.pop = function () { return 29; };
+    out += ":" + String(overridden.pop()) + ":" + String(overridden.length);
+
+    var nullable = [0, 0];
+    nullable[0] = undefined;
+    nullable[1] = null;
+    out += ":" + String(nullable.pop()) + ":" + String(nullable.pop()) + ":" + String(nullable.length);
   `));

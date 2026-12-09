@@ -15,6 +15,7 @@ import {
 import { buildSourceObjectSetDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import {
   emitRegExpBuiltinExec,
+  indexedBooleanCaptureArray,
   type RegExpBuiltinExecOperands,
   type RegExpBuiltinMatch,
 } from "../../../runtime/wasmgc/values/regexp-test-body.js";
@@ -195,8 +196,7 @@ export interface NativeRealmRegExpConstruction {
 /**
  * (#7699) `__realm_regexp_construct(pattern, flags)` over two strings: the flag parse (a SyntaxError for an unknown or
  * repeated flag), the run-time compile (its SyntaxError, or `null` outside the compiler), then the realm object. Where
- * the realm's `exec` builds no `groups` or `indices` (the compiler's `mayNameGroup`), a `d` flag or a pattern that may
- * name a group answers `undefined`, so the caller's abort names that cause apart from the compiler's `null`.
+ * the realm cannot build indices, a d flag answers undefined, so the caller can identify that specific refusal.
  */
 function constructBody(
   compiler: NativeRegExpPatternCompiler,
@@ -230,16 +230,9 @@ function constructBody(
       { op: "if", blockType: { kind: "empty" }, then: d.throwSyntax(), else: [] },
       ...flat(0),
       { op: "local.set", index: pattern },
-      ...(compiler.mayNameGroup
+      ...(compiler.rejectIndices
         ? answerIf(
-            [
-              { op: "local.get", index: bits },
-              { op: "i32.const", value: RE_FLAG_D },
-              { op: "i32.and" },
-              { op: "local.get", index: pattern },
-              { op: "call", funcIdx: compiler.mayNameGroup.handle },
-              { op: "i32.or" },
-            ],
+            [{ op: "local.get", index: bits }, { op: "i32.const", value: RE_FLAG_D }, { op: "i32.and" }],
             d.undefinedValue(),
           )
         : []),
@@ -304,12 +297,16 @@ export function reserveNativeRealmRegExpMatch(
   function fill(dependencies: {
     readonly defineData?: FuncHandle;
     readonly kernel: Parameters<typeof buildSourceObjectSetDefinition>[0] &
-      Pick<BuiltinFunctionBodyOperands, "text" | "boxNumber" | "typeError" | "exceptionTag" | "undefinedGlobal">;
+      Pick<
+        BuiltinFunctionBodyOperands,
+        "text" | "boxNumber" | "typeError" | "exceptionTag" | "undefinedGlobal" | "createNull"
+      >;
     readonly arrays?: NativeRealmArrays;
     readonly stepCapThrow: readonly Instr[];
   }): void {
     const { kernel, arrays, stepCapThrow } = dependencies;
-    vm.fill(stepCapThrow);
+    const indexedWords = regexp.construct !== undefined;
+    vm.fill(stepCapThrow, indexedWords);
     if (split) {
       if (!arrays?.indexKey || dependencies.defineData === undefined)
         throw new Error("native RegExp split requires realm arrays");
@@ -338,10 +335,12 @@ export function reserveNativeRealmRegExpMatch(
     if (match)
       tx.fillFunction(
         match,
-        builtinExecBody(kernel, params.length, ({ core, match: { matched } }) => [
-          ...core,
-          { op: "local.get", index: matched },
-        ]),
+        builtinExecBody(
+          kernel,
+          params.length,
+          ({ core, match: { matched } }) => [...core, { op: "local.get", index: matched }],
+          indexedWords,
+        ),
       );
     if (exec) {
       if (!arrays?.indexKey) throw new Error("native RegExp exec requires the realm's arrays");
@@ -360,6 +359,9 @@ export function reserveNativeRealmRegExpMatch(
               createArray: create.handle,
               defineArray: define.handle,
               indexKey: indexKey.handle,
+              createNull: kernel.createNull,
+              defineData: kernel.defineData,
+              units: layout.nativeStrDataTypeIdx,
             },
             match,
             allocate,
@@ -414,6 +416,7 @@ export function reserveNativeRealmRegExpMatch(
       operands: Omit<RegExpBuiltinExecOperands, "search">,
       allocate: (name: string, type: ValType) => number,
     ) => Instr[],
+    allowEmptyIndexedCaptures = false,
   ): { locals: LocalDef[]; body: Instr[] } {
     const locals: LocalDef[] = [];
     const core: Instr[] = [];
@@ -443,12 +446,20 @@ export function reserveNativeRealmRegExpMatch(
         local: allocate,
         acquireCaptures: (slots) => {
           const captures = allocate("captures", { kind: "ref", typeIdx: words.typeIndex });
-          core.push(
+          const ordinary: Instr[] = [
             { op: "i32.const", value: -1 },
             { op: "local.get", index: slots },
             { op: "array.new", typeIdx: words.typeIndex },
-            { op: "local.set", index: captures },
-          );
+          ];
+          const captureArray = allowEmptyIndexedCaptures
+            ? indexedBooleanCaptureArray(
+                operands,
+                allocate("indexedProgram", { kind: "ref", typeIdx: words.typeIndex }),
+                tx.physicalIndex(vm.emptyCaptures),
+                ordinary,
+              )
+            : ordinary;
+          core.push(...captureArray, { op: "local.set", index: captures });
           return captures;
         },
         lastIndex: {

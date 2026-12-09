@@ -208,6 +208,7 @@ export function nativeCallAbiBindings(
 export interface NativeSourceObjectPhysicalSetup {
   readonly key: string;
   readonly bindings: readonly NativeCallAbiBinding[];
+  readonly constantRealmReads: readonly { readonly occurrence: number; readonly selector: number }[];
 }
 
 /** The rows for every object use the realm selected, or a gap per contract with no native source provider. */
@@ -230,5 +231,8 @@ export function planNativeSourceObjectSetup(
     return [{ occurrence: use.occurrence, ownerUnitId: use.ownerUnitId, resourceKey }];
   });
   const bindings = nativeCallAbiBindings(realm.access.demands, served, declarationOrder, "native source object ABI");
-  return { setup: { key: realm.description.key, bindings }, gaps };
+  const constantRealmReads = uses.flatMap(({ feature, selector, occurrence }) =>
+    feature === "js.object.intrinsic" && selector !== undefined ? [{ occurrence, selector }] : [],
+  );
+  return { setup: { key: realm.description.key, bindings, constantRealmReads }, gaps };
 }

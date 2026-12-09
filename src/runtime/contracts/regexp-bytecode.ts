@@ -58,6 +58,7 @@ export interface NativeRegExpLiteralProgram {
   readonly flags: number;
   readonly nGroups: number;
   readonly nScratch: number;
+  readonly captureNames?: readonly number[];
   readonly prog: readonly number[];
   readonly classTable: readonly number[];
 }
@@ -147,6 +148,8 @@ export const INSTR_WIDTH = 3;
  * optimization only; every other pattern retains the normal bytecode ABI.
  */
 export const REGEX_ANCHORED_LITERAL_ALTS_MARKER = -0x40000000;
+/** Indexed sibling with a (start, length, hash) record for each alternative. */
+export const REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER = -0x3fffffff;
 
 /** Base step budget of one search, the same in the reference VM and the Wasm VM. */
 export const REGEX_STEP_CAP = 1_000_000;

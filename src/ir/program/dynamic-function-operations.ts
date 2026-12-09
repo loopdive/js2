@@ -16,10 +16,12 @@ import {
   IR_CLOSURE_PUBLISH_CONSTRUCT,
   IR_CLOSURE_RECEIVER,
   irClosureMethodReference,
+  irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
-import { closureCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { argumentOf, callSpliced, closureCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { BOOLEAN, CARRIER, I32, booleanConst, carried, type ChainBuilders } from "./dynamic-value-chains.js";
+import { numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
   IS_OBJECT,
   article,
@@ -28,8 +30,10 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { ERROR_ID, FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import { ERROR_ID, FUNCTION_PROTOTYPE_ID, GLOBAL_OBJECT_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { bindsFunctions, boundFunctionTest, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+
+import { toObjectOf } from "./dynamic-object-constructors.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
@@ -57,11 +61,8 @@ function getPrototype(b: Builders, callee: IrValueId, prototype: IrValueId): IrI
   return [b.text("prototype", name), carried(name, key), realmCall("js.object.get", [callee, key, callee], prototype)];
 }
 
-/**
- * OrdinaryCallBindThis (§10.2.1.2) over the receiver the dispatcher installed: strict code takes it as is, sloppy
- * code takes an object as is (ToObject of an object). (C2-D3) Sloppy code with `undefined`, `null` or a primitive
- * would take the global object or a wrapper, which the realm does not have: the run-time abort, never a stand-in (a
- * stand-in global object would let `this.x = 1` miss the global `x`).
+/** OrdinaryCallBindThis: strict code keeps the supplied receiver. Sloppy code uses the realm
+ * global object for a nullish receiver and ToObject for the other receivers.
  */
 export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
   const receiver = instr.strict ? instr.result! : b.fresh();
@@ -75,7 +76,21 @@ export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
     b.branch(
       cond,
       (r) => [carried(receiver, r)],
-      (r) => b.abort(instr, "a sloppy-mode this that is not an object: needs the global object or a wrapper", r),
+      (r) =>
+        b.kindChain(
+          instr,
+          receiver,
+          r,
+          (kind, out) => {
+            if (kind === "null" || kind === "undefined") return b.realmIntrinsic(GLOBAL_OBJECT_ID, out);
+            return (
+              toObjectOf(b, receiver, kind, out)?.instrs ??
+              b.abort(instr, "a sloppy-mode this primitive has no wrapper", out)
+            );
+          },
+          b.kinds.kindsOf(receiver).filter((kind) => !b.objects.includes(kind)),
+          CARRIER,
+        ),
       instr.result!,
       CARRIER,
     ),
@@ -117,12 +132,48 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
   const { callee, args } = instr;
   const result = instr.result!;
   b.kinds.learn(result, b.objects);
-  const notConstructor = throwing(b, "Value is not a constructor", (r) =>
-    b.intrinsic(instr, "js.value.undefined", [], r),
-  );
   // A callee that holds no function value is always the TypeError, and needs no dispatcher.
-  if (!b.kinds.kindsOf(callee).includes("function")) return notConstructor(result);
+  if (!b.kinds.kindsOf(callee).includes("function")) return notConstructor(b, instr)(result);
   const isFunction = b.holds(instr, callee, ["function"]);
+  const direct: Invoke = (fn, object, answer) => [
+    {
+      kind: "call",
+      target: irClosureMethodReference(args.length),
+      args: [object, fn, ...args],
+      result: answer,
+      resultType: CARRIER,
+    },
+  ];
+  return [
+    ...isFunction.instrs,
+    b.branch(
+      isFunction.cond,
+      constructChain(b, instr, callee, direct, (record) => boundConstruct(b, instr, record)),
+      notConstructor(b, instr),
+      result,
+      CARRIER,
+    ),
+  ];
+}
+
+/** [[Construct]]'s call of `fn` with the new `object` as `this`, its result into `answer`. */
+type Invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => IrInstr[];
+
+const notConstructor = (b: Builders, instr: Construct) =>
+  throwing(b, "Value is not a constructor", (r) => b.intrinsic(instr, "js.value.undefined", [], r));
+
+/**
+ * The [[Construct]] of the function value `callee` (`invoke` calls it), or its TypeError where it has none; a bound
+ * function's is `bound`'s over its record.
+ */
+function constructChain(
+  b: Builders,
+  instr: Construct,
+  callee: IrValueId,
+  invoke: Invoke,
+  bound: (record: IrValueId) => Arm,
+): Arm {
+  const typeError = notConstructor(b, instr);
   // (#7354 G1) Without a source function no dispatcher exists, and a function value is a built-in the realm holds,
   // whose [[Construct]] through a value is the run-time abort (the dispatcher's own answer for a built-in).
   const builtin = (r: IrValueId): IrInstr[] => b.abort(instr, "new on a built-in function the realm holds", r);
@@ -139,13 +190,7 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
       ...getPrototype(b, callee, prototype),
       ...b.kindChain(instr, prototype, object, link, b.admitted, CARRIER),
       ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee], null)] : []),
-      {
-        kind: "call",
-        target: irClosureMethodReference(args.length),
-        args: [object, callee, ...args],
-        result: answer,
-        resultType: CARRIER,
-      },
+      ...invoke(callee, object, answer),
       ...isObject.instrs,
       b.branch(
         isObject.cond,
@@ -158,20 +203,14 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
   };
   const source = (r: IrValueId): IrInstr[] => {
     const test = b.fresh();
-    return [
-      realmCall("js.object.is-constructor", [callee], test),
-      b.branch(test, construct, notConstructor, r, CARRIER),
-    ];
+    return [realmCall("js.object.is-constructor", [callee], test), b.branch(test, construct, typeError, r, CARRIER)];
   };
   // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
-  // its target's (§10.4.1.2), which the dispatcher's call of it is not: the run-time abort.
+  // its target's (§10.4.1.2), which the dispatcher's call of it is not.
   // The held builtin identity checks also work in programs that declare no source function objects.
   const methods =
-    b.program.objects.functions && bindsFunctions(b.program)
-      ? [() => boundFunctionTest(b, callee, () => (r) => b.abort(instr, "new on a bound function", r))]
-      : [];
-  const identities = (answer: typeof notConstructor) =>
-    b.nonConstructors.map((id) => () => identityTest(b, instr, id, callee, answer));
+    b.program.objects.functions && bindsFunctions(b.program) ? [() => boundFunctionTest(b, callee, bound)] : [];
+  const identities = (answer: Arm) => b.nonConstructors.map((id) => () => identityTest(b, instr, id, callee, answer));
   if (b.program.objects.functions && b.nonConstructors.length > 1) {
     // After the bound-function test, a source closure cannot equal any realm builtin. Its own
     // IsConstructor bit still distinguishes constructors from accessors and arrow functions.
@@ -185,21 +224,60 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
           b.branch(layout, no, builtinMethodChain(b, identities(yes), no, BOOLEAN), cond, BOOLEAN),
         ],
         cond,
-        answer: notConstructor,
+        answer: typeError,
       };
     });
   } else {
-    methods.push(...identities(notConstructor));
+    methods.push(...identities(typeError));
   }
+  return builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER);
+}
+
+/**
+ * (#7927) A bound function's [[Construct]] (§10.4.1.2): its target's, over the bound arguments followed by the site's,
+ * with the target as new.target (the record `[target, boundThis, ...boundArgs]`; the bound `this` is unused). The
+ * splice calls a held built-in as [[Call]], so a built-in target is the run-time abort, as is a target that is itself
+ * bound.
+ */
+function boundConstruct(b: Builders, instr: Construct, record: IrValueId): Arm {
+  return (r) => {
+    const target = argumentOf(b, record, 0);
+    const site = b.fresh();
+    const spliced: Invoke = (fn, object, answer) => {
+      const layout = b.fresh();
+      return [
+        realmCall("js.object.has-source-closure-layout", [fn], layout),
+        b.branch(
+          layout,
+          (s) => callSpliced(b, fn, object, record, 2, site, s),
+          (s) => b.abort(instr, "new on a bound built-in function", s),
+          answer,
+          CARRIER,
+        ),
+      ];
+    };
+    const nested = () => (s: IrValueId) => b.abort(instr, "new on a bound function whose target is bound", s);
+    return [
+      ...target.instrs,
+      ...siteVector(b, instr.args, site),
+      ...constructChain(b, instr, target.value, spliced, nested)(r),
+    ];
+  };
+}
+
+/** A site's arguments as an argument vector (`js.closure.vector:N`), or null (none) where it passes none. */
+function siteVector(b: Builders, args: readonly IrValueId[], result: IrValueId): IrInstr[] {
+  if (!args.length) return [{ kind: "const", value: { kind: "null", ty: CARRIER }, result, resultType: CARRIER }];
+  const length = b.fresh();
   return [
-    ...isFunction.instrs,
-    b.branch(
-      isFunction.cond,
-      builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER),
-      notConstructor,
+    numberConst(args.length, length),
+    {
+      kind: "call",
+      target: irClosureVectorReference(args.length),
+      args: [length, ...args],
       result,
-      CARRIER,
-    ),
+      resultType: CARRIER,
+    },
   ];
 }
 

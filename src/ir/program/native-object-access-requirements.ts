@@ -88,7 +88,8 @@ function original(value: IrValueId, definitions: ReadonlyMap<IrValueId, Definiti
 function createFeature(row: Definition | undefined): OrdinaryObjectRuntimeFeature | undefined {
   if (row?.instruction.kind !== "call") return undefined;
   const feature = irOrdinaryObjectCallableDeclaration(row.instruction.target)?.feature;
-  return feature === "js.object.create-default" ||
+  return feature === "js.object.create-arguments" ||
+    feature === "js.object.create-default" ||
     feature === "js.object.create-null" ||
     feature === "js.object.create-with-prototype"
     ? feature
@@ -199,6 +200,16 @@ function pairOperations(
     same(row.region, original.region, "property operation region changed across projection");
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
     same(row.call.site, original.call.site, "property source site changed across projection");
+    if (row.feature === "js.object.has-resolved") {
+      const hasValueOfKey = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): boolean => {
+        const key = nativeValueOriginal(call.args[1]!, definitions, () =>
+          fail("cyclic resolved presence key"),
+        )?.instruction;
+        return key?.kind === "string.const" && key.value === "valueOf";
+      };
+      if (!hasValueOfKey(original.call, semanticDefs) || !hasValueOfKey(row.call, projectedDefs))
+        fail("resolved HasProperty needs its exact valueOf key");
+    }
     if (row.feature === SHARED_RECORD_INITIALIZER || row.feature === DISTINCT_RECORD_INITIALIZER) {
       same(
         requireFreshRecordKeys(original.call, semanticDefs, row.feature),
@@ -334,7 +345,9 @@ function calculate(demands: NativeStringValueDemands) {
     }
     let constantKey: string | undefined;
     if (!feature.startsWith("js.object.create-")) {
-      const key = original(call.args[1]!, definitions)?.instruction;
+      const binding = feature === "js.object.global-binding-object";
+      const key = original(call.args[binding ? 0 : 1]!, definitions)?.instruction;
+      if (binding && key?.kind !== "string.const") fail("global binding key requires a literal name");
       if (key?.kind === "string.const") constantKey = key.value;
       const keyType = key?.resultType;
       if (
