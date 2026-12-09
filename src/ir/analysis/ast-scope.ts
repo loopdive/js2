@@ -400,15 +400,19 @@ interface ArgumentsUsePlan {
   computedReads: boolean;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
-const stableArguments = new WeakMap<ts.FunctionExpression, boolean>();
+/** A function with code whose own arguments object the lowering can build at entry. */
+export type ArgumentsObjectOwner = ts.FunctionExpression | (ts.FunctionDeclaration & { readonly body: ts.Block });
+const ownsCode = (fn: ts.Node): fn is ArgumentsObjectOwner =>
+  ts.isFunctionExpression(fn) || (ts.isFunctionDeclaration(fn) && fn.body !== undefined);
+const stableArguments = new WeakMap<ArgumentsObjectOwner, boolean>();
 /**
- * A function expression whose own arguments object the lowering builds at entry as an ordinary object. Its formals
- * are plain identifiers that its body never names: a sloppy function's parameter map (§10.4.4) then aliases nothing
- * the program can observe, so the ordinary object is the mapped one's equal.
+ * A function expression or declaration whose own arguments object the lowering builds at entry as an ordinary
+ * object. Its formals are plain identifiers that its body never names: a sloppy function's parameter map (§10.4.4)
+ * then aliases nothing the program can observe, so the ordinary object is the mapped one's equal.
  */
-export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpression {
+export function materializesStableArguments(fn: ts.Node): fn is ArgumentsObjectOwner {
   if (
-    !ts.isFunctionExpression(fn) ||
+    !ownsCode(fn) ||
     !fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken && !p.initializer) ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
@@ -442,7 +446,7 @@ export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpre
  * Whether `fn`'s body, nested functions included, may reach one of its own formals: a reference, a `var` or (sloppy
  * §10.2.11 step 36) a top-level function declaration of its name, or a direct `eval`, which can name any.
  */
-function namesOwnFormal(fn: ts.FunctionExpression): boolean {
+function namesOwnFormal(fn: ArgumentsObjectOwner): boolean {
   const formals = new Set(fn.parameters.map((p) => (p.name as ts.Identifier).text));
   const declaresTopLevel = (node: ts.Identifier) =>
     ts.isFunctionDeclaration(node.parent) && node.parent.name === node && node.parent.parent === fn.body;

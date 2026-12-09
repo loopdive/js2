@@ -87,11 +87,10 @@ describe("#7717 — run-time arguments keys", () => {
     SLOW,
   );
 
+  // (#7929, #7952) `s`, `p`, `l`, `o`'s `n` and `e` name no formal: each builds its arguments object instead.
   it(
     "uses the entry frame does not serve keep their abort reason",
     async () => {
-      const beyond = (row: string, name = row) =>
-        `${row}: ir/from-ast: arguments object beyond arguments.length (${name})`;
       expect(
         await abortBodies(
           "function w(a) { var i = 0; arguments[i] = 3; return a; }" +
@@ -105,11 +104,9 @@ describe("#7717 — run-time arguments keys", () => {
             " var keep = [w, d, s, p, r, l, o, e];",
           runnerOptions(),
         ),
-      ).toEqual([
-        ...["w", "d", "s", "p", "r", "l"].map((name) => beyond(name)),
-        beyond("o", "o__closure_0"),
-        beyond("<module-init>__closure_8"),
-      ]);
+      ).toEqual(
+        ["w", "d", "r"].map((name) => `${name}: ir/from-ast: arguments object beyond arguments.length (${name})`),
+      );
     },
     SLOW,
   );
@@ -134,7 +131,6 @@ describe("#7717 — run-time arguments keys", () => {
         ),
       ).toEqual([
         ...["k", "b", "n"].map(key),
-        "o: ir/from-ast: arguments object beyond arguments.length (o__closure_0)",
         'p: ir/from-ast: identifier "arguments" is not in scope in p__closure_0',
       ]);
     },
@@ -169,7 +165,7 @@ describe("#7717 — run-time arguments keys", () => {
     ["a computed read beside a literal write", "function f(k) { arguments[0] = 1; return arguments[k]; }", "other"],
     ["a literal write in a function expression", "var f = function (a) { arguments[0] = 1; };", "other"],
     ["a computed callee", "function f(k) { return arguments[k](); }", "other"],
-    ["a computed read with a default formal", "function f(k = 0) { return arguments[k]; }", "other"],
+    ["a computed read with a default formal", "function f(k = 0) { return arguments[k]; }", "indexed"],
     ["a computed read in a nested declaration", "function g() { function f(k) { return arguments[k]; } }", "other"],
   ])("`arguments[k]` in %s", (_label, source, use) => {
     expect(useOf(source)).toBe(use);

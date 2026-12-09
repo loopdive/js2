@@ -2065,9 +2065,9 @@ export function lowerFunctionAstToIr(
     scope.set("this", { kind: "local", value: constructorInitSelf, type: selfType });
   }
   if (options.resolver?.abortedBody?.(fn)) return { main: abortBody(builder), lifted: [], liftedUnitProvenance: [] };
-  argumentObject.refuseArgumentsObjectUse(fn, options.unselected, name);
 
   builder.openBlock();
+  const argumentsFrame = argumentObject.declarationArgumentsFrame(fn, options, name, parameterValues, scope, builder);
 
   // Parameters enter the function as SSA values, but a parameter that is
   // reassigned must subsequently read through mutable storage just like a
@@ -2116,9 +2116,7 @@ export function lowerFunctionAstToIr(
   const cx: LowerCtx = {
     ...sourceScope,
     builder,
-    argumentsFrame: options.moduleInitUnit
-      ? undefined
-      : argumentObject.functionArgumentsFrame(fn, parameterValues, options, builder),
+    argumentsFrame,
     booleanReturnBuilder: options.booleanReturnBoundary === fn ? builder : undefined,
     ...(options.functionCodeStrict === undefined ? {} : { functionCodeStrict: options.functionCodeStrict }),
     scope,
@@ -2204,7 +2202,7 @@ export function lowerFunctionAstToIr(
   }
 
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
-  if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
+  if (cx.argumentsFrame) cx.argumentsFrame.count ??= builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   if (options.ambientThisStrict !== undefined) bindEntryThis(scope, builder, options.ambientThisStrict);
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
@@ -16497,18 +16495,16 @@ function liftClosureBody(
   scaffold(expr, () => lowerClosureCaptureBindings(captures, captureFieldTypes, selfV, builder, scope));
 
   // (#7106 S1e, #7717) As a declaration's entry: the frame takes the extras before the count consumes them.
-  const objectFrame =
-    cx.unselected && writtenParameterSlots
-      ? argumentObject.closureArgumentsObject(expr, functionCodeStrict, selfV, signature, parameterValues, builder)
-      : undefined;
-  if (objectFrame?.object)
-    scope.set("arguments", { kind: "local", value: objectFrame.object.value, type: irDynamic() });
-  else argumentObject.refuseArgumentsObjectUse(expr, cx.unselected, liftedName);
-  const argumentsFrame =
-    objectFrame ??
-    (readsArgumentsEntry
-      ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
-      : undefined);
+  const argumentsFrame = argumentObject.entryArgumentsFrame(
+    expr,
+    { ...cx, functionCodeStrict },
+    liftedName,
+    parameterValues,
+    scope,
+    builder,
+    writtenParameterSlots ? () => builder.emitCallablePack(selfV, signature) : undefined,
+    readsArgumentsEntry,
+  );
   if (argumentsFrame) argumentsFrame.count ??= builder.emitDynArgumentsLength(expr.parameters.length);
   const innerCx: LowerCtx = {
     ...sourceScope,

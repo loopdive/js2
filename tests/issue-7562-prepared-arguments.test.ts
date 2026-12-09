@@ -138,11 +138,19 @@ describe("#7562 — arguments.length", () => {
       "function f(a) { return { n: arguments.length }.n + ',' + String(arguments.length) + ',' + (arguments.length + 1)" +
         " + ',' + -arguments.length + ',' + typeof arguments.length; } var g = f; var out = g(1, 2);",
     ],
+    [
+      "(#7952) a declaration's arguments object: its type, and a direct call with more arguments than formals",
+      "function f(a) { return typeof arguments; } function h(a) { return arguments; } var g = f;" +
+        " var out = g(1) + h(1, 2).length;",
+    ],
+    [
+      "a destructured formal named `arguments`",
+      "function p({ arguments }) { return arguments; } var g = p; var out = String(g({ arguments: 7 }));",
+    ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
   it.each([
     ["an arrow's inherited arguments", "function f(a) { return (() => arguments.length)(); } var g = f; g(1, 2);"],
-    ["typeof arguments", "function f(a) { return typeof arguments; } var g = f; g(1);"],
     [
       "an absent index with an inherited property",
       "function f(a) { return arguments[0]; } var g = f; Object.prototype[0] = 42;" +
@@ -178,11 +186,7 @@ describe("#7562 — arguments.length", () => {
     ],
   ])("%s ends at the run-time abort", (_label, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
 
-  it.each([
-    ["a direct call needing the full arguments object", "function f(a) { return arguments; } var g = f; f(1, 2);"],
-    ["a getter's arguments", "var o = { get x() { return arguments.length; } }; o.x;"],
-    ["a destructured formal named `arguments`", "function p({ arguments }) { return arguments; } var g = p; g({});"],
-  ])(
+  it.each([["a getter's arguments", "var o = { get x() { return arguments.length; } }; o.x;"]])(
     "%s refuses",
     async (_label, source) => {
       expect(await refusal(source, runnerOptions())).not.toBe("");

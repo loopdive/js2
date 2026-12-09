@@ -21,6 +21,7 @@ import { identifierValueSymbol } from "../shared/binding-writes.js";
 import { isValueReference } from "../shared/intrinsic-prototype-writes.js";
 import { isLeafModule } from "./module-init-vars.js";
 import { ts } from "../ts-api.js";
+import { materializesStableArguments } from "./analysis/ast-scope.js";
 import { IR_DYN_CALL_BOX_FN } from "../shared/contracts/dynamic-call-helpers.js";
 import { irModuleGlobalBindingId, irSourceGlobalRef } from "./abi-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "./ast-lowering-plans.js";
@@ -120,7 +121,8 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
  * (`declarationValues`), not by its export's join. (#7737) A Script's declaration that reads its own receiver and is
  * called by name, in the Script or in a certified dynamic source, needs its value too: the dispatcher binds `this`
- * for that call (OrdinaryCallBindThis), which a direct call does not.
+ * for that call (OrdinaryCallBindThis), which a direct call does not. So does one that builds its own arguments
+ * object, as that object's `callee`.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -171,6 +173,7 @@ export function declarationsReadAsValues(
           (!multiple || supportsModuleHome(statement)) &&
           ((statement.name !== undefined &&
             (read.has(statement) ||
+              materializesStableArguments(statement) ||
               (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)) ||
               annexBWritesScriptBinding(source, statement.name.text))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
@@ -398,6 +401,21 @@ export function emitFunctionDeclarationValues(
   values: readonly FunctionDeclarationValue[],
 ): void {
   for (const value of values) cx.builder.emitGlobalSet(value.home.globalRef, emitSourceCallableObject(cx, value));
+}
+
+/**
+ * The function object of the declaration whose unit is running, its arguments object's `callee`: its home's value.
+ * A declaration without a home, or with one an identifier writes (it may hold another value), refuses.
+ */
+export function emitOwnDeclarationValue(
+  declaration: ts.FunctionDeclaration,
+  resolver: { resolveModuleBinding?(node: ts.Identifier): ModuleBindingGlobal | undefined } | undefined,
+  builder: IrFunctionBuilder,
+): IrValueId {
+  const home = declaration.name && resolver?.resolveModuleBinding?.(declaration.name);
+  if (home?.type.kind !== "dynamic" || home.type.tag !== JS_TAG_IDS.Function)
+    refuse(declaration, "by its own arguments object needs a home no assignment writes");
+  return builder.emitGlobalGet(home.globalRef, home.type);
 }
 
 /**

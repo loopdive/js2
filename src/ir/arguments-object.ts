@@ -12,10 +12,12 @@ import {
   argumentsUsePlan,
   ownArgumentsObjectUse,
   materializesStableArguments,
+  type ArgumentsObjectOwner,
 } from "./analysis/ast-scope.js";
 import { irBool } from "./boolean-brand.js";
-import { irDynamic, irVal, type IrClosureSignature, type IrValueId } from "./nodes.js";
-import type { AstToIrOptions } from "./from-ast.js";
+import { irDynamic, irVal, type IrValueId } from "./nodes.js";
+import type { AstToIrOptions, ScopeBinding } from "./from-ast.js";
+import { emitOwnDeclarationValue } from "./function-declaration-values.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import {
   IR_CLOSURE_ARGUMENT_EXTRA,
@@ -47,7 +49,7 @@ interface ComputedReads {
 export interface ArgumentsFrame {
   /** The entry count: an object frame takes it itself (after the extras), the caller takes every other frame's. */
   count?: IrValueId;
-  readonly object?: { owner: ts.FunctionExpression; value: IrValueId };
+  readonly object?: { owner: ArgumentsObjectOwner; value: IrValueId };
   readonly indexed?: {
     owner: ts.SignatureDeclaration;
     incoming: readonly IrValueId[];
@@ -60,28 +62,74 @@ export interface ArgumentsFrame {
   };
 }
 
+type EntryOptions = Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "resolver">;
+
 /**
- * Install the invocation's own ordinary arguments object before evaluating the function body, from its arguments as a
- * vector: (#7929) the first `count` formals' incoming values, then the extras, taken before the count consumes them.
+ * The frame a declaration's unit takes at entry. Its function object is its home's value; module-init code owns
+ * neither an arguments object nor a frame.
  */
-export function closureArgumentsObject(
-  owner: ts.FunctionLikeDeclaration,
-  strict: boolean | undefined,
-  self: IrValueId,
-  signature: IrClosureSignature,
+export function declarationArgumentsFrame(
+  fn: ts.SignatureDeclaration,
+  options: EntryOptions & Pick<AstToIrOptions, "moduleInitUnit">,
+  funcName: string,
   incoming: readonly IrValueId[],
+  scope: Map<string, ScopeBinding>,
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
-  if (strict === undefined || !materializesStableArguments(owner)) return;
+  const callee =
+    !options.moduleInitUnit && ts.isFunctionDeclaration(fn)
+      ? () => emitOwnDeclarationValue(fn, options.resolver, builder)
+      : undefined;
+  return entryArgumentsFrame(fn, options, funcName, incoming, scope, builder, callee, !options.moduleInitUnit);
+}
+
+/**
+ * The frame an entry takes before evaluating its body: the function's own arguments object, bound as `arguments`,
+ * else, where the entry serves them (`indexed`), what its indexed reads take.
+ */
+export function entryArgumentsFrame(
+  owner: ts.SignatureDeclaration,
+  options: EntryOptions,
+  funcName: string,
+  incoming: readonly IrValueId[],
+  scope: Map<string, ScopeBinding>,
+  builder: IrFunctionBuilder,
+  callee: (() => IrValueId) | undefined,
+  indexed: boolean | undefined,
+): ArgumentsFrame | undefined {
+  const frame = argumentsObjectFrame(owner, options, funcName, incoming, builder, callee);
+  if (!frame) return indexed ? functionArgumentsFrame(owner, incoming, options, builder) : undefined;
+  scope.set("arguments", { kind: "local", value: frame.object.value, type: irDynamic() });
+  return frame;
+}
+
+/**
+ * The invocation's own ordinary arguments object, from its arguments as a vector: (#7929) the first `count` formals'
+ * incoming values, then the extras, taken before the count consumes them. `callee` emits the invocation's function
+ * object. A use the entry cannot serve this way stays on the Prepared run-time abort path.
+ */
+function argumentsObjectFrame(
+  owner: ts.SignatureDeclaration,
+  { unselected, functionCodeStrict: strict }: EntryOptions,
+  funcName: string,
+  incoming: readonly IrValueId[],
+  builder: IrFunctionBuilder,
+  callee: (() => IrValueId) | undefined,
+): (ArgumentsFrame & Required<Pick<ArgumentsFrame, "object">>) | undefined {
+  if (!unselected) return;
+  if (strict === undefined || !callee || !materializesStableArguments(owner)) {
+    if (ownArgumentsObjectUse(owner) === "other")
+      demoteToLegacy("body-shape-rejected", `ir/from-ast: arguments object beyond arguments.length (${funcName})`);
+    return;
+  }
   requireDynamicIncoming(incoming, builder);
-  const callee = builder.emitCoerceToExternref(builder.emitCallablePack(self, signature));
   const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
   const count = builder.emitDynArgumentsLength(incoming.length);
   const argv = incoming.length ? entryVector(incoming, count, extras, builder) : extras;
   const strictValue = builder.emitConst({ kind: "bool", value: argumentsUnmapped(owner, strict) }, irBool());
   const value = builder.emitCall(
     irIntrinsicFuncRef("js.object.create-arguments"),
-    [argv, callee, strictValue],
+    [argv, builder.emitCoerceToExternref(callee()), strictValue],
     irDynamic(),
   )!;
   return { count, object: { owner, value } };
@@ -119,10 +167,10 @@ function requireDynamicIncoming(incoming: readonly IrValueId[], builder: IrFunct
  * published extras (`__extra_args`) this frame takes. The count stays the caller's because a declaration reads it only
  * once its parameter preamble has run, and a constructor takes no count.
  */
-export function functionArgumentsFrame(
+function functionArgumentsFrame(
   fn: ts.SignatureDeclaration,
   incoming: readonly IrValueId[],
-  options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "resolver">,
+  options: EntryOptions,
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
   if (!ts.isFunctionDeclaration(fn) && !ts.isFunctionExpression(fn)) return undefined;
@@ -187,10 +235,4 @@ export function argumentsLengthRead(
       `ir/from-ast: arguments.length outside its function's entry prologue (${funcName})`,
     );
   return entry;
-}
-
-/** A body needing a materialized arguments object stays on the Prepared run-time abort path. */
-export function refuseArgumentsObjectUse(fn: ts.SignatureDeclaration, unselected: true | undefined, funcName: string) {
-  if (unselected && ownArgumentsObjectUse(fn) === "other")
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: arguments object beyond arguments.length (${funcName})`);
 }
