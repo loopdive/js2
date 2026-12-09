@@ -98,16 +98,26 @@ it("refuses a possible own Symbol.match while the realm does not expose that sym
   expect(await refusal(source, runnerOptions())).toContain('identifier "Symbol" is not in scope');
 }, 300_000);
 
-it("refuses the unimplemented RegExp constructor copy before stringifying an inherited matcher", async () => {
-  await abortsAtRunTime(
-    `
-      var p=Object.create(RegExp.prototype);
-      Object.defineProperty(p, "source", {value:"b"}); Object.defineProperty(p,"flags",{value:""});
-      Object.defineProperty(p, "toString", {value:function () { throw 7; }});
-      var out=(new RegExp(p)).source;
-    `,
+it("reads source then flags from an inherited matcher before conversion", async () => {
+  await agreesWithNode(
+    `var p=Object.create(RegExp.prototype), log = {value:""};
+    function val(tag, result) { return {toString: function () {log.value+=tag; return result;}}; }
+    Object.defineProperty(p, "source", {get: function () {log.value+="s"; return val("S","b");}});
+    Object.defineProperty(p, "flags", {get: function () {log.value+="f"; return val("F","i");}});
+    Object.defineProperty(p, "toString", {value:function () {throw 7;}});
+    var out = String(RegExp(p) === p) + ":" + new RegExp(p).test("B") + ":" + log.value;
+    out += ":" + new RegExp(p, "").test("B") + ":" + log.value;`,
+    true,
     runnerOptions(),
-    "RegExp construction from a RegExp",
     freshRealmOut,
   );
+}, 300_000);
+
+// A program that names Symbol could override @@match, which the realm does not model. Main already refused
+// such a program at the pattern's ToPrimitive; the construction now names the @@match reason first.
+it("refuses an object RegExp pattern in a program that names Symbol before emission", async () => {
+  const source = `var Symbol = 1; var y = Symbol + 1; function f(x) { return new RegExp(x).test("a"); }
+    var out = String(f("a")) + f({toString: function () { return "a"; }}) + y;`;
+  expect(freshRealmOut(source)).toBe("truetrue2");
+  expect(await refusal(source, runnerOptions())).toContain("RegExp construction with a possible Symbol.match override");
 }, 300_000);
