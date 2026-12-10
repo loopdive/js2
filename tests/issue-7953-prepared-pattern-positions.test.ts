@@ -1,0 +1,107 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #7953 — on the Prepared path a binding pattern over a dynamic value (#7928) binds in every declaration position:
+// a top-level `var`/`let`/`const` (its leaves are script globals), a for-of head and a catch parameter. An array
+// pattern's rest element collects the remaining iterator steps into a new array. Each compile takes seconds, so the
+// sub-checks are batched.
+import { afterEach, expect, it, vi } from "vitest";
+import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const SLOW = 240_000;
+
+it(
+  "a top-level pattern binds script globals: var leaves are hoisted and repeatable, let leaves have a TDZ",
+  async () =>
+    agreesWithNode(
+      `var s = typeof d + d;
+function early() { return late; }
+try { early(); } catch (e) { s += e.constructor.name; }
+var o = { a: 1, b: [2, 3] };
+var a = 0;
+var { a, b: [c, d = 9] } = o;
+var [d, ...e] = [4, 5, 6];
+let [late, { k: other = 7 }] = [8, {}];
+const { cc } = { cc: 5 };
+function read() { return a + ":" + c + ":" + d + ":" + e.join("") + ":" + late + other + cc; }
+var out = s + "|" + read() + "|" + early();`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "an array rest element collects the remaining steps, nested and after elisions, as own data properties",
+  async () =>
+    agreesWithNode(
+      `var log = "";
+function f() {
+  var [a, ...r] = [1, 2, 3];
+  var [x, y, ...none] = [1];
+  let [, ...[p, q = 7, ...deep]] = [0, 1, undefined, 3, 4];
+  return a + "|" + r.length + r[0] + r[1] + "|" + none.length + Array.isArray(none) + "|" + p + q + deep.join("-");
+}
+function setter() {
+  Object.defineProperty(Array.prototype, "0", { set: function () { log += "S"; }, get: function () { return "G"; }, configurable: true });
+  var [...r] = [1, 2];
+  delete Array.prototype[0];
+  return r.join();
+}
+var out = f() + "|" + setter() + "|" + log;`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  SLOW,
+);
+
+it(
+  "a for-of head and a catch parameter take a pattern; a per-iteration leaf is captured per iteration",
+  async () =>
+    agreesWithNode(`function loop() {
+  var s = "";
+  for (const [a, b = 9] of [[1, 2], [3]]) s += a + ":" + b + ";";
+  for (let { x, y: [z, ...rest] } of [{ x: 1, y: [2, 3] }]) s += x + z + rest.length;
+  var fs = [];
+  for (const [k] of [[1], [2]]) fs.push(function () { return k; });
+  return s + fs[0]() + fs[1]();
+}
+var n = 0;
+function tail() { for (const { a } of [{ a: 1 }, { a: 2 }]) n += a; }
+function caught() {
+  try { throw { message: "m", list: [1, 2] }; }
+  catch ({ message, list: [a, b = 5, ...r], z = 9 }) { return message + a + b + z + r.length; }
+}
+function nullish() { try { throw null; } catch ({ a }) { return "no"; } }
+function head() { for (let { a } of [null]) n++; }
+function kind(f) { try { f(); return "ok"; } catch (e) { return e.constructor.name; } }
+tail();
+var out = loop() + "|" + n + "|" + caught() + "|" + kind(nullish) + kind(head);`),
+  SLOW,
+);
+
+it(
+  "a pattern over a null or undefined literal throws the realm's TypeError, also as a function's last statement",
+  async () =>
+    agreesWithNode(`function obj() { var { a } = null; return 1; }
+function arr() { var [a] = undefined; return 1; }
+function last() { let { a } = null; }
+function kind(f) { try { f(); return "ok"; } catch (e) { return e.constructor.name + (e instanceof TypeError); } }
+var out = kind(obj) + kind(arr) + kind(last);`),
+  SLOW,
+);
+
+it(
+  "an object rest element and a var head over a dynamic value are refused by name",
+  async () => {
+    expect(await refusal(`function f(o) { var { a, ...r } = o; return a; } var out = f({ a: 1 });`)).toContain(
+      "object rest element in a dynamic binding pattern",
+    );
+    expect(await refusal(`function f(o) { for (var [a] of o) return a; } var out = f([[1]]);`)).toContain(
+      "for-of over a dynamic value with a var head",
+    );
+  },
+  SLOW,
+);

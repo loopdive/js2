@@ -409,6 +409,7 @@ import * as argumentObject from "./arguments-object.js";
 import * as argumentElement from "./arguments-element-read.js";
 import {
   isPatternDeclaration,
+  patternLeaves,
   planElementReads,
   planPropertyReads,
   type BindingLeaf,
@@ -417,6 +418,7 @@ import {
 } from "./binding-pattern-plan.js";
 import { lowerPatternPlan, readsNoSource, type PatternLoweringHost } from "./binding-pattern-lowering.js";
 import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "./literal-pattern-plan.js";
+import { listBindsModuleInitGlobals } from "./module-init-vars.js";
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
@@ -4172,12 +4174,7 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
   }
   // (#7928) A dynamic source reads each element by an ordinary [[Get]], at any depth.
   if (cx.builder.typeOf(source).kind === "dynamic") {
-    lowerDynamicBindingPattern(pattern, source, {
-      builder: cx.builder,
-      funcName: cx.funcName,
-      bind: localLeafBinder(isConst, cx),
-      lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx),
-    });
+    lowerDynamicPattern(pattern, source, localLeafBinder(isConst, cx), cx);
     return;
   }
   if (ts.isObjectBindingPattern(pattern)) {
@@ -4187,6 +4184,16 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
     const plan = admittedReads(planElementReads(pattern));
     lowerPatternPlan(plan, patternLoweringHost(cx, elementReader(source, cx), localLeafBinder(isConst, cx)));
   }
+}
+
+/** (#7928) Bind `pattern`'s leaves through `bind` from the dynamic `source`. */
+function lowerDynamicPattern(pattern: ts.BindingPattern, source: IrValueId, bind: LeafBinder, cx: LowerCtx): void {
+  lowerDynamicBindingPattern(pattern, source, {
+    builder: cx.builder,
+    funcName: cx.funcName,
+    bind,
+    lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx),
+  });
 }
 
 /** The plan of a pattern selection admitted through `isPhase1BindingPattern`. */
@@ -4210,6 +4217,8 @@ function patternLoweringHost<Read>(
     lowerValue: (expression) => lowerExpr(expression, cx, irVal({ kind: "externref" })),
     read,
     bind,
+    // (#7844) The realm's TypeError is the one a source `catch` reads on the Prepared dynamic lane.
+    typeError: functionObjects.onPreparedDynamicLane(cx.resolver) ? "js.object.create-type-error" : "__new_TypeError",
   };
 }
 
@@ -4347,12 +4356,9 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
   }
   const literalPlan = planLiteralPattern(pattern, d.initializer);
   // (#7106 S5) A module-init `var` pattern writes its leaves' module globals.
-  if (cx.moduleBindings && isModuleInitVarList(d.parent, moduleInitScriptVarModel(cx))) {
-    if (!literalPlan) {
-      // invariant (producer-promise): selection admits a `var` pattern over a fresh literal only.
-      throw new IrInvariantError("selection-preparation-mismatch", "build", "ir/from-ast: module-init var pattern");
-    }
-    lowerPatternPlan(literalPlan, patternLoweringHost(cx, readsNoSource, moduleLeafBinder(cx)));
+  if (cx.moduleBindings && listBindsModuleInitGlobals(d.parent, moduleInitScriptVarModel(cx))) {
+    if (literalPlan) lowerPatternPlan(literalPlan, patternLoweringHost(cx, readsNoSource, moduleLeafBinder(cx)));
+    else lowerDynamicPattern(pattern, lowerDynamicStoreOperand(d.initializer, cx), moduleLeafBinder(cx), cx);
     return;
   }
   // (#3142 Slice 2) Any other top-level destructuring in the module-init
@@ -10915,6 +10921,11 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: for-of init shape unexpected (${cx.funcName})`);
   }
   const decl = init.declarations[0]!;
+  // (#7839, #7953) A dynamic value iterates as the realm array it must be; its head is a name or any pattern.
+  if (iterableT.kind === "dynamic" && functionObjects.onPreparedDynamicLane(cx.resolver)) {
+    lowerForOfDynamic(stmt, decl, cx, iterableV);
+    return;
+  }
   // (#4470 via #5166) The selector claims an ARRAY binding-pattern head
   // (`for (const [a, b] of m)`) alongside the identifier head. Object patterns
   // and wider array patterns still reject at select, so anything that reaches
@@ -10967,10 +10978,6 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
       `ir/from-ast: for-of array-pattern head needs an indexable vec element, got ` +
         `${describeIrType(iterableT)} (${cx.funcName})`,
     );
-  }
-  if (iterableT.kind === "dynamic" && functionObjects.onPreparedDynamicLane(cx.resolver)) {
-    lowerForOfDynamic(stmt, decl, cx, iterableV);
-    return;
   }
   if (iterableT.kind === "string") {
     // (#2955 slice 5) The strategy selection is resolver-owned; from-ast
@@ -12005,12 +12012,15 @@ function lowerForOfDynamic(
   iterableV: IrValueId,
 ): void {
   const flags = stmt.initializer.flags;
-  const name = decl.name as ts.Identifier;
+  const head = decl.name;
+  const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   // A `var` head is the function's binding, written on each step, not a per-iteration one. A head name the iterable
   // reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not raise.
-  const readsHead = ts.isIdentifier(stmt.expression)
-    ? stmt.expression.text === name.text
-    : referencesNamed(name, stmt.expression).some((id) => !isNonReferenceName(id));
+  const readsHead = names.some((name) =>
+    ts.isIdentifier(stmt.expression)
+      ? stmt.expression.text === name.text
+      : referencesNamed(name, stmt.expression).some((id) => !isNonReferenceName(id)),
+  );
   if ((flags & ts.NodeFlags.BlockScoped) === 0 || readsHead)
     throw new IrUnsupportedError(
       "body-shape-rejected",
@@ -12032,7 +12042,9 @@ function lowerForOfDynamic(
     step: (bodyCx) => {
       // Each step binds a fresh element, as a body-level `let` is bound: a closure captures this iteration's value.
       const element = dynamicIndexRead(cx.builder, array, cx.builder.emitSlotRead(indexSlot));
-      bindLocalName(decl, name.text, element, (flags & ts.NodeFlags.Const) !== 0, bodyCx);
+      const isConst = (flags & ts.NodeFlags.Const) !== 0;
+      if (ts.isIdentifier(head)) bindLocalName(decl, head.text, element, isConst, bodyCx);
+      else lowerBindingPattern(head, element, isConst, bodyCx);
       lowerStmt(stmt.statement, bodyCx);
     },
     update: () => {
@@ -16738,11 +16750,13 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
   if (stmt.catchClause) {
     let payloadSlot = -1;
     const catchScope = new Map(tryMayWriteScope);
-    if (stmt.catchClause.variableDeclaration && ts.isIdentifier(stmt.catchClause.variableDeclaration.name)) {
+    const parameter = stmt.catchClause.variableDeclaration?.name;
+    const catchIsCarrier = cx.resolver?.dynamicCarrierIsExternref?.() === true;
+    if (parameter && ts.isIdentifier(parameter)) {
       // Allocate an externref slot to receive the caught exception. The
       // lowerer prepends a `local.set` at handler entry to pop the
       // payload off the Wasm stack into this slot.
-      const varName = stmt.catchClause.variableDeclaration.name.text;
+      const varName = parameter.text;
       payloadSlot = cx.builder.declareSlot(`__catch_${varName}`, { kind: "externref" });
       // Bind the catch variable as a slot read so identifier reads
       // inside the handler emit `local.get` against the slot.
@@ -16751,21 +16765,24 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
       // binding as dynamic. Read it as one, as the for-in head is read, so
       // `"…" + e` and `e instanceof TypeError` take the dynamic operations the
       // selector admitted.
-      const catchIsCarrier = cx.resolver?.dynamicCarrierIsExternref?.() === true;
       catchScope.set(varName, {
         kind: "slot",
         slotIndex: payloadSlot,
         type: irVal({ kind: "externref" }),
         ...(catchIsCarrier ? { asType: irDynamic() } : {}),
       });
-    } else if (stmt.catchClause.variableDeclaration) {
-      // Destructuring catch — selector should have rejected this.
-      demoteToLegacy("body-shape-rejected", `ir/from-ast: destructuring catch param not in slice 9 (${cx.funcName})`);
+    } else if (parameter) {
+      // (#7953) A pattern parameter reads the payload as the dynamic value it is on the carrier lane.
+      if (!catchIsCarrier)
+        demoteToLegacy("body-shape-rejected", `ir/from-ast: destructuring catch param not in slice 9 (${cx.funcName})`);
+      payloadSlot = cx.builder.declareSlot("__catch_pattern", { kind: "externref" });
     }
     const catchCx: LowerCtx = { ...cx, scope: catchScope };
-    const catchBody = cx.builder.collectBodyInstrs(() =>
-      lowerBlockStatements(stmt.catchClause!.block.statements, catchCx),
-    );
+    const catchBody = cx.builder.collectBodyInstrs(() => {
+      if (parameter && !ts.isIdentifier(parameter))
+        lowerBindingPattern(parameter, cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), false, catchCx);
+      lowerBlockStatements(stmt.catchClause!.block.statements, catchCx);
+    });
     // Include writes on catch paths that throw before normal completion;
     // those paths still enter `finally` and must not retain narrower facts.
     catchScopeOut = conservativeStringEncodingScope(stmt.catchClause.block, {
