@@ -9,7 +9,7 @@ import type {
 import type { IrPreparationFailure } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrClassShape, IrType, IrTypeRef } from "../core/types.js";
 import type { IrFuncRef, IrGlobalRef } from "../core/value-references.js";
-import type { IrCanonicalPromiseAbi } from "../core/async-plan.js";
+import type { IrCanonicalPromiseAbi, IrGeneratorAbi } from "../core/async-plan.js";
 import type { PreparedIrModule as IrModule, PreparedIrRuntimeManifest } from "../runtime/contracts/prepared.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { AllocRegistrySnapshot } from "../analysis/contracts/allocations.js";
@@ -26,6 +26,7 @@ export type PreparedIrAbiContract =
       readonly params: readonly IrType[];
       readonly results: readonly IrType[];
       readonly promise?: IrCanonicalPromiseAbi;
+      readonly generator?: IrGeneratorAbi;
     }
   | { readonly kind: "global"; readonly ref: IrGlobalRef; readonly type: IrType; readonly mutable: boolean }
   | { readonly kind: "type"; readonly ref: IrTypeRef; readonly type: IrType }

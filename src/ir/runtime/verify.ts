@@ -47,6 +47,7 @@ import type { TagDomain } from "../core/tag-domain.js";
 import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
+import { PLAN_FUNC_KIND } from "../core/async-plan.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -410,9 +411,8 @@ export function verifyIrFunction(
   const defs = new Set<IrValueId>();
 
   if (func.asyncPlan) {
-    if (func.funcKind !== "async") {
-      errors.push({ message: "asyncPlan requires funcKind=async", func: func.name });
-    }
+    const kind = PLAN_FUNC_KIND[func.asyncPlan.kind];
+    if (func.funcKind !== kind) errors.push({ message: `asyncPlan requires funcKind=${kind}`, func: func.name });
     if (func.asyncPlan.ownerUnitId !== func.unitId) {
       errors.push({ message: "asyncPlan ownerUnitId does not match its IrFunction", func: func.name });
     }

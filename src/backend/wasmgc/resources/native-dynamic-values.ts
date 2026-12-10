@@ -74,13 +74,14 @@ export interface NativeDynamicValueSelection {
 }
 
 /**
- * What the program's realm asks of the dynamic value: (#7739) ToBoolean, which its descriptor conversion and a held
- * RegExp `flags` getter call, and (#7732) whether its BigInts can reach the carrier, so strict equality and that one
- * ToBoolean take their BigInt arms.
+ * What the program's realm and its frames ask of the dynamic value: (#7739) ToBoolean, which its descriptor
+ * conversion and a held RegExp `flags` getter call, (#7732) whether its BigInts can reach the carrier, so strict
+ * equality and that one ToBoolean take their BigInt arms, and (#7874) `undefined`, which a generator frame hands out.
  */
 export interface NativeRealmValueDemand {
   readonly toBoolean: boolean;
   readonly bigInts: boolean;
+  readonly undefinedValue: boolean;
 }
 
 /**
@@ -100,7 +101,7 @@ export function selectNativeDynamicValues(
     strictEqStrings: stringsCarried && has("js.value.strict_eq"),
     stringCompare: has("js.value.string_compare"),
     toBoolean,
-    undefinedValue: has("js.value.undefined"),
+    undefinedValue: realm.undefinedValue || has("js.value.undefined"),
     isUndefined: intrinsics.some(
       (instruction) =>
         instruction.id === "js.extern.is_undefined" &&

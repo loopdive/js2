@@ -98,7 +98,7 @@ import {
   type NativeValueStringRepresentation,
 } from "./program/native-value-resources.js";
 
-import { planAsyncFrameSetup, type AsyncFrameSetup } from "./program/async-frame-setup.js";
+import { holdsFrames, planAsyncFrameSetup, type AsyncFrameSetup } from "./program/async-frame-setup.js";
 import { nativeRefCellScalarInner } from "./program/native-ref-cell-requirements.js";
 import { planNativePromiseInventoryPreflight } from "./program-native-async-resources.js";
 import {
@@ -999,6 +999,25 @@ function appendPhysicalImports(
   }
 }
 
+/**
+ * The planned frame setup, or its gap. (#7874) A generator frame's re-entrancy TypeError is the invocation
+ * substrate's, the realm's when the program has one (`typeErrorOwner`).
+ */
+function acceptedFrameSetup(
+  outcome: ReturnType<typeof planAsyncFrameSetup>,
+  typeErrorOwner: boolean,
+  gaps: Gaps,
+): AsyncFrameSetup | undefined {
+  if (outcome.kind !== "planned") {
+    gaps.add(outcome.detail, outcome.unitId);
+    return undefined;
+  }
+  const generator = outcome.setup.generators[0];
+  if (generator && !typeErrorOwner)
+    gaps.add("generator frames need the native invocation errors", generator.plan.owner);
+  return outcome.setup;
+}
+
 /** Join planned adapter imports and callback exports without discovering resources. */
 function appendAsyncPhysicalResources(
   asyncFrames: AsyncFrameSetup | undefined,
@@ -1233,8 +1252,7 @@ export function planPhysicalSetup(
     [...nativeBindings.map((row) => row.entry), ...(hostNumberBoundary?.entries ?? [])],
     preparedIrRuntimeAbiAnchor(program.inventory),
   );
-  const asyncFrames = asyncOutcome.kind === "planned" ? asyncOutcome.setup : undefined;
-  if (asyncOutcome.kind !== "planned") gaps.add(asyncOutcome.detail, asyncOutcome.unitId);
+  const asyncFrames = acceptedFrameSetup(asyncOutcome, Boolean(nativeInvocation || native?.realmRequirements), gaps);
   const nativeIds = new Set(nativeBindings.map((row) => row.entry.id));
   const dynamic = planHostAsyncDynamicUnits(program, projection, asyncFrames);
   for (const gap of dynamic.gaps) gaps.add(gap.detail, gap.unitId);
@@ -1355,7 +1373,7 @@ export function planPhysicalSetup(
     ...nativeBindings.filter((row) => row.reference.kind === "global").map((row) => nativeReferenceKey(row.reference)),
   ]);
   let exceptionRequired =
-    vectors.exceptionRequired || Boolean(asyncFrames?.frames.length || nativeInvocation || native?.realmRequirements);
+    vectors.exceptionRequired || holdsFrames(asyncFrames) || Boolean(nativeInvocation || native?.realmRequirements);
   for (const fn of [...physical, ...(formatter ? formatter.support.functions : [])]) {
     const diagnosticUnit =
       formatter && fn === formatter.support.functions[0]
@@ -1446,7 +1464,7 @@ export function planPhysicalSetup(
     ...(nativeInvocation ? { nativeInvocation } : {}),
     ...(sourceObjects.setup ? { nativeSourceObjects: sourceObjects.setup } : {}),
     ...(native?.realmRequirements ? { nativeRealm: native.realmRequirements.description } : {}),
-    ...(asyncFrames?.frames.length ? { asyncFrames } : {}),
+    ...(holdsFrames(asyncFrames) ? { asyncFrames } : {}),
     ...(hostNumberBoundary?.imports.length ? { hostNumberBoundary } : {}),
     ...(nativeStrings ? { nativeStrings } : {}),
     ...(nativeNumberFormat ? { nativeNumberFormat } : {}),

@@ -1,10 +1,11 @@
 ---
 id: 7874
 title: "Admit native generators into the standalone Prepared program"
-status: ready
+status: done
 sprint: current
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-09
+completed: 2026-12-09
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -12,11 +13,19 @@ task_type: feature
 area: ir
 language_feature: generators
 goal: ir-full-coverage
-assignee: "ttraenkler/L7704"
+assignee: "ttraenkler/claude-es2015-generators"
 parent: 7848
 depends_on: [7886]
 # #7852 (retire the IR eager buffer) lands first; it has no issue file yet, so it is listed here, not in depends_on.
-related: [7850, 7852, 7858, 7873, 7886]
+related: [7850, 7851, 7852, 7858, 7873, 7886]
+# 2026-12-09: src/ir/from-ast.ts +2: a void generator's trailing `yield` in lowerTail's expression-statement arm (one
+# branch beside the existing one; lowerYield is reused). src/ir/program-physical-plan.ts +18: `acceptedFrameSetup`,
+# the one place a frame setup's refusal and a generator frame's TypeError-owner gap are decided, lifted out of
+# planPhysicalSetup to keep that function inside its budget. program-consumer.ts shrinks: its frame reservation and
+# fill moved to the new src/ir/program-frames.ts.
+loc-budget-allow:
+  - src/ir/from-ast.ts
+  - src/ir/program-physical-plan.ts
 ---
 
 # Admit native generators into the standalone Prepared program
@@ -111,3 +120,54 @@ list.
 - **The generator ABI.** #7886's planner input uses a synthetic ABI: an async `run` entry with `promise` dropped. B2d
   supplies `generatorAbi` through the callable contract, and `primary` authenticates it (first item of the corrections
   above).
+
+## Implementation Plan (2026-12-09, head `a9df2da8d`)
+
+Probed on this head with a Prepared program per step (`.tmp`-style probe, deleted): the first refusal of
+`export function* g(a) { ran = 1; yield a; return a; } g(1);` after each step. **M** = measured by that probe.
+
+| # | Refusal met (M) | Where it is lifted | Reuse |
+|---|---|---|---|
+| 1 | `needs host-only env.__gen_create_buffer` | `program-source-units.ts`: `generatorLoweringOption(nativeDynamicLane(policy))` | #7850's option; gc and linear stay off |
+| 2 | generator compiled as a regular function | `runtime-program-producers.ts`: a generator owner goes to `prepareLinearSuspendingIrFunction(fn, GENERATOR_SUSPENSION)`; a body it cannot split is `body-shape-rejected` | #7850's profile |
+| 3 | `asyncPlan requires funcKind=async` (verifier, attachment, manifest) | `runtime/verify.ts`, `runtime/intrinsic-preparation.ts`, `program/runtime-manifest.ts` read `PLAN_FUNC_KIND` | #7886's table |
+| 4 | `contradictory Promise contract` | the callable contract gains `generator?: IrGeneratorAbi`; `callablePlanAbi` builds it and `callablePlanAbiMismatch` authenticates it in `program/validation.ts` and in `primary()` (which replaces #7886's absence check) | one helper pair in `program/callable-results.ts`, three users |
+| 5 | call result `f64` contradicts the declared `externref` | `sourceCallSignature` takes the callee's function kind: a generator call answers its generator object, a dynamic value | `preparedIrProgramCallableResults` |
+| 6 | `async frames do not support wasmgc:standalone` | `program/async-frame-setup.ts` plans `planPreparedNativeGeneratorFrame` for a generator owner and keeps its input beside the plan (the backend resource re-plans from it) | #7886's planner |
+| 7 | 6 native Promise inventory gaps | `program/native-promise-inventory.ts`: a generator plan and its number bridge are no Promise demand | — |
+| 8 | `async ABI resource was not reserved` | `program-consumer.ts`: one `bindFrame` registers the struct and the auxiliaries of either frame kind; the generator arm reserves and fills through #7886's resource | `FRAME_AUXILIARIES` |
+| 9 | bridges and the re-entrancy TypeError | new `backend/wasmgc/program/native-generator-frames.ts`: the lane demand (`demandsGeneratorFrames`) and the binding of the lane's `__box_number`, `__unbox_number`, `__js_undefined`, the substrate's `newTypeError` and the literal | `nativeStringLiteralInstrs`, the invocation substrate's errors |
+| 10 | 3 presentation gaps (runtime, async, widening demand) | new `compiler/prepared-generator-frame-census.ts`: the frames' native-managed providers, resume functions and structs join the provider census | `physicalCallableMatches`, `canonicalProvider` |
+| 11 | abort body of a generator contradicts its callers' signature | `abort-bodies.ts`: a generator is never a refusal owner | the header's own rule for arrows |
+| 12 | `function* g() { yield 1; }` refused: a void generator's trailing `yield` | `from-ast.ts` `lowerTail`: the expression-statement arm calls `lowerYield` | `lowerYield` |
+
+**Quality criterion.** No generator-only copy of a frame mechanism: the consumer registers both frame kinds through
+one function, the plan-kind checks read `PLAN_FUNC_KIND`, the callable contract's plan ABI has one builder and one
+comparison, and each new module holds one concern (what a generator frame binds from the lane; the frames' census
+rows). Nothing changes for a program without a generator: the gc lane keeps `refuseIrGenerator`.
+
+## Decisions (2026-12-09, lead away, no blocking questions)
+
+1. **The generator object is the frame, as #7848 designs it, and it has no operations yet.** A generator call's
+   result is typed `dynamic`, so a program can hold it; `typeof` answers `"object"` (M). A property read or call on
+   it (`it.next`) is a Wasm trap (`unreachable`, M): the realm has no arm for the frame until #7851. That is the same
+   end as the abort body such a call had before, one step later. Typing the result as an opaque `externref` instead
+   was tried and makes every program with a generator refuse (`box of a non-primitive value`, M), so nothing could be
+   tested end to end.
+2. **Only an exported generator declaration reaches the frame.** A declaration that is not an export keeps the
+   presentation refusal (step (a) of #7848, after #7851), so no test262 row changes verdict (measured below).
+3. **The TypeError owner.** The frame takes the realm's substrate errors, or the invocation pack's without a realm; a
+   program with neither is a physical-plan gap by name, not an emission failure.
+4. **Deferred to #7851:** the end-to-end test that a frame-yielded number reaches `typeof … === "number"` (#7886
+   finding 8) needs compiled code that resumes a frame. The binding it protects is by construction here: the frame's
+   three bridges are the lane's own reservations (`nativeGeneratorFrameDependencies`), and the lane demand reserves
+   them for a body that uses none (test 2 of the issue test compiles such a body).
+5. **The 150-row sample of #7848** (`.claude/worktrees/wtgen/.tmp/gen-sample.txt`) was not committed and is not on
+   this box. The same question is answered on a 300-file ES2015 generator subset drawn here (below).
+
+## Tests
+
+`tests/issue-7874-prepared-generator-admission.test.ts`: end-to-end Prepared programs (laziness through a direct
+call and through a function value, a number-yielding generator, the named refusals, the abort policy, the
+presentation refusals) and the contract helper pair. `tests/issue-7886-native-generator-frame.test.ts` and its helper
+now carry the generator ABI on the owner's contract and check that a contract without it is refused.

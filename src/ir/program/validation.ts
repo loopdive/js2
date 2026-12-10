@@ -18,7 +18,7 @@ import { forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
 import type { IrDeclaredSignature } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { ProgramAbiMap } from "./abi.js";
-import { preparedIrProgramCallableResults } from "./callable-results.js";
+import { callablePlanAbiMismatch, preparedIrProgramCallableResults } from "./callable-results.js";
 import {
   preparedIrCallableSignature,
   preparedIrClassLayoutKey,
@@ -372,11 +372,8 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
       )
     )
       invalid(`body ${fn.unitId} lacks its exact declared ABI`);
-    if (
-      (fn.asyncPlan === undefined) !== (own.contract.promise === undefined) ||
-      (fn.asyncPlan && preparedIrDataKey(fn.asyncPlan.abi) !== preparedIrDataKey(own.contract.promise))
-    )
-      invalid(`body ${fn.unitId} has a contradictory Promise contract`);
+    if (callablePlanAbiMismatch(own.contract, fn.asyncPlan))
+      invalid(`body ${fn.unitId} has a contradictory Promise or generator contract`);
     const buffers = [
       ...fn.blocks.map((block) => block.instrs),
       ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),

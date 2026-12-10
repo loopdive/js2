@@ -30,6 +30,7 @@ import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/program-phy
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import { runsAtStartup } from "../ir/program/startup.js";
 import type { WasmModule } from "../ir/types.js";
+import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
 import { runIrProgramDriver } from "./ir-program-driver.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
@@ -672,6 +673,9 @@ function captureWitExport(
   if (result === "promise") return;
   exports.push(Object.freeze({ externalName, params: Object.freeze(params), result: result ?? null, ...association }));
 }
+/** (#7874) A generator owner's plan and runtime are censused with its native frame; any other is async demand. */
+const asyncDemand = (fn: Pick<IrFunction, "asyncPlan" | "asyncRuntime">): boolean =>
+  fn.asyncPlan?.kind !== "generator" && Boolean(fn.asyncPlan || fn.asyncRuntime);
 /**
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
  * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens a data copy and
@@ -696,15 +700,11 @@ function checkResourceDemand(
       manifest.hostCapabilities.length ||
       manifest.hostCapabilityRecords.length ||
       !census ||
-      runtime[0]!.prepared.functions.some((fn) => fn.asyncPlan || fn.asyncRuntime)
+      runtime[0]!.prepared.functions.some(asyncDemand)
     )
       gap("runtime", "runtime-demand", "host provider or async demand is outside this numeric presentation contract");
   }
-  if (
-    program.ir.functions.some((fn) => fn.asyncPlan || fn.asyncRuntime) ||
-    unjoinedSupport(program, native) ||
-    mod.asyncFunctions.size
-  )
+  if (program.ir.functions.some(asyncDemand) || unjoinedSupport(program, native) || mod.asyncFunctions.size)
     gap("async", "async-demand", "source and prepared runtime must independently prove no async/support demand");
   if (
     mod.imports.length ||

@@ -447,7 +447,7 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
       },
     }) as unknown as IrInstrIntrinsic;
 
-  const NO_REALM_DEMAND = { toBoolean: false, bigInts: false };
+  const NO_REALM_DEMAND = { toBoolean: false, bigInts: false, undefinedValue: false };
   it("reserves the `undefined` probe only when the manifest bound it to the native function", () => {
     // (#7354 Str) A carried string selects strict equality's string arm only together with strict equality.
     expect(selectNativeDynamicValues([probe("host")], true, NO_REALM_DEMAND)).toBeUndefined();

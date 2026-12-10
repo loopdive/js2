@@ -101,7 +101,7 @@ import {
   type NativeBooleanReservations,
   type NativeBooleanBoxReservations,
 } from "../resources/native-booleans.js";
-
+import { demandsGeneratorFrames, GENERATOR_RUNNING_MESSAGE } from "./native-generator-frames.js";
 import {
   declareNativeDynamicValueResources,
   reserveNativeDynamicValueResources,
@@ -345,10 +345,12 @@ export function planNativeStringValuePhysical(
         closureInvocationKind(instruction.target.binding.symbol) !== undefined
       );
     });
+  const generatorFrames = demandsGeneratorFrames(demands);
   const dynamicValues = selectNativeDynamicValues(
     demands.intrinsics.filter((row) => executable(row.occurrence)).map((row) => row.instruction),
     nativeStringsReachCarrier(demands),
     {
+      undefinedValue: generatorFrames,
       toBoolean: nativeRealmNeedsToBoolean(
         realmRequirements?.description.intrinsics ?? [],
         objectUses.map(({ feature }) => feature),
@@ -435,6 +437,7 @@ export function planNativeStringValuePhysical(
   // Flattening needs the canonical empty literal.
   if (numeric || realmLiterals || output || equality) literals.push({ value: "", encoding: "wtf16" });
   if (invocation) literals.push({ value: "TypeError" }, { value: "Value is not callable" });
+  if (generatorFrames) literals.push({ value: GENERATOR_RUNNING_MESSAGE });
   if (outputRequirements.batchArities.length) literals.push({ value: "undefined" });
   if (realmLiterals) literals.push(...realmLiterals.literals);
   if (regexpPrograms) for (const program of regexpPrograms) literals.push({ value: program.source });

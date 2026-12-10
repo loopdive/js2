@@ -8,6 +8,7 @@ export {
   preparedIrCallableSignature,
 } from "./program/abi-signatures.js";
 import { createIrBindingId } from "./identity-values.js";
+import { callablePlanAbi } from "./program/callable-results.js";
 import { preparedIrProgramCallableResults } from "./program-callable-contract.js";
 import type { IrBindingId, IrSourceId, IrUnitId } from "../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
@@ -98,7 +99,7 @@ export function prepareIrProgramAbiEntries(
         ref,
         params,
         results,
-        ...(fn.asyncPlan?.kind === "async-function" ? { promise: fn.asyncPlan.abi } : {}),
+        ...callablePlanAbi(fn.asyncPlan),
       },
     });
   }
