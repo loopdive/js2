@@ -11,6 +11,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
+  BUFFER_CONSTRUCTORS,
   FAMILY_PROTOTYPE_OF_PRIMITIVE,
   GLOBAL_OBJECT_ID,
   REALM_BRAND,
@@ -24,14 +25,17 @@ import { gap } from "./dynamic-value-gap.js";
 import { OBJECT_TAG, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
-/** The builtinTag of each realm brand (§20.1.3.6 steps 5 and 9). */
+/**
+ * The builtinTag of each realm brand that has one (§20.1.3.6 steps 5-13); (#7932) a buffer's tag is its prototype's
+ * `@@toStringTag` ({@link objectTag}).
+ */
 const BRAND_TAG = {
   array: "Array",
   error: "Error",
   regexp: "RegExp",
   date: "Date",
   arguments: "Arguments",
-} as const satisfies Record<keyof typeof REALM_BRAND, string>;
+} as const satisfies Partial<Record<keyof typeof REALM_BRAND, string>>;
 
 /** The tag of `value` (Object.prototype.toString's algorithm, called with `value` as `this`) into `result`. */
 export function objectTagOf(
@@ -85,6 +89,10 @@ function objectTag(
       id: FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint,
       answer: (r) => [b.text(`[object ${OBJECT_TAG.bigint}]`, r)],
     });
+  // (#7932) §25.1.6.7, §25.3.4.25: a buffer prototype's own @@toStringTag, which every object inheriting from it reads.
+  if (holdsFamily(program, "buffer"))
+    for (const name of BUFFER_CONSTRUCTORS)
+      tagged.push({ id: `%${name}.prototype%`, inherited: true, answer: (r) => [b.text(`[object ${name}]`, r)] });
   const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
     (otherwise, { id, inherited, answer }) =>
@@ -110,7 +118,7 @@ function ownTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const brands: (keyof typeof REALM_BRAND)[] = (["array", "error", "regexp", "date"] as const).filter((family) =>
+  const brands: (keyof typeof BRAND_TAG)[] = (["array", "error", "regexp", "date"] as const).filter((family) =>
     holdsFamily(program, family),
   );
   if (program.objects.argumentsObjects) brands.push("arguments");

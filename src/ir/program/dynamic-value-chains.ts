@@ -254,7 +254,7 @@ export function chainBuilders(
     feature: OrdinaryObjectRuntimeFeature,
     args: readonly IrValueId[],
     selector: number,
-    result: IrValueId,
+    result: IrValueId | null,
   ): IrInstr[] => {
     const value = fresh();
     return [i32(selector, value), realmCall(feature, [...args, value], result)];
@@ -371,8 +371,12 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
-          : program.objects.deletes || program.objects.argumentsObjects || holdsRealmObject(program)
-            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`).
+          : program.objects.deletes ||
+              program.objects.argumentsObjects ||
+              holdsRealmObject(program) ||
+              holdsFamily(program, "buffer")
+            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7932) a
+              // buffer's tag is its prototype's.
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),

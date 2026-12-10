@@ -14,6 +14,8 @@ import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
+  BUFFER_CONSTRUCTORS,
+  DATA_VIEW_METHODS,
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
@@ -36,6 +38,7 @@ import {
   modelledRow,
   realmMethodId,
   intrinsicId,
+  type BufferConstructor,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
@@ -126,6 +129,7 @@ interface RealmFamilyNames {
   readonly object: "Object";
   readonly function: "Function";
   readonly bigint: "BigInt";
+  readonly buffer: BufferConstructor;
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
@@ -185,6 +189,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
   ...constructors("bigint", ["BigInt"]),
+  ...constructors("buffer", BUFFER_CONSTRUCTORS),
 ]);
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
@@ -290,6 +295,13 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
  * (#7574) the catalog id of the realm's root, for every IR reader.
  */
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
+/** (#7932) The buffer family's constructors, and a DataView accessor's element types in selector order. */
+export { BUFFER_CONSTRUCTORS };
+export {
+  DATA_VIEW_ELEMENTS,
+  type DataViewElement,
+  type DataViewMethod,
+} from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * (#7732) The prototype of a primitive kind that comes with its realm family rather than as a wrapper's: the kind is
@@ -386,6 +398,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
+  dataView: DATA_VIEW_METHODS,
   bigint: "BigInt",
   dateNow: DATE_NOW_METHOD,
   dateUTC: DATE_UTC_METHOD,

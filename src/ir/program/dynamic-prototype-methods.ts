@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { dataViewMethod } from "./dynamic-buffer.js";
 import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
@@ -175,6 +176,13 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             }),
           ),
         ]
+      : []),
+    ...(holdsFamily(program, "buffer")
+      ? BUILTIN_RUNG_NAMES.dataView.map((name) =>
+          identityRung(realmMethodId("DataView.prototype", name), (b, call, r) => dataViewMethod(b, call, name, r), {
+            name,
+          }),
+        )
       : []),
     ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
       object.methods.flatMap((name) => {

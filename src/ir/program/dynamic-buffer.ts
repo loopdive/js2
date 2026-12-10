@@ -1,0 +1,153 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#7932) The buffer family on the dynamic-value legalization, beside Date (`dynamic-date.ts`): `new ArrayBuffer(…)`
+ * and `new DataView(…)` with the realm's constructor as callee (§25.1.4.1, §25.3.2.1), and DataView.prototype's
+ * accessors by the callee's identity (GetViewValue and SetViewValue, §25.3.1.5-6).
+ *
+ * This module writes the steps that can run the program's code, in the specification's order (ToNumber of an index, a
+ * length or a value, ToBoolean of `littleEndian`); the realm's bodies own every step on the internal slots, the
+ * RangeErrors included (`realm-buffer-bodies.ts`).
+ */
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import {
+  DATA_VIEW_ELEMENTS,
+  REALM_BRAND,
+  type DataViewElement,
+  type DataViewMethod,
+  type RealmConstructor,
+} from "./builtin-prototype-keys.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { receiverKinds } from "./dynamic-builtin-methods.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+
+type Arm = (result: IrValueId) => IrInstr[];
+
+/** ToIndex(`value`) into the f64 `result` (§7.1.22): an absent value is 0, as `undefined` is. */
+function toIndex(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId | undefined, result: IrValueId): IrInstr[] {
+  if (value === undefined) return [numberConst(0, result)];
+  const number = b.fresh();
+  return [...b.toNumber(instr, value, number), realmCall("js.object.to-index", [number], result)];
+}
+
+/**
+ * `whole` where `value` (of `kinds`) is an object carrying `brand`, else the TypeError `message`: RequireInternalSlot
+ * (§10.1.15), into `result`.
+ */
+function requireBrand(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  kinds: readonly CarrierKind[],
+  brand: number,
+  message: string,
+  whole: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const mismatch: Arm = (r) => typeErrorAnswer(b, instr, message, r);
+  return b.kindChain(
+    instr,
+    value,
+    result,
+    (kind, r) => {
+      if (!isOrdinaryObject(kind)) return mismatch(r);
+      const branded = b.fresh();
+      return [
+        ...b.selectorCall("js.object.has-brand", [value], brand, branded),
+        b.branch(branded, whole, mismatch, r, CARRIER),
+      ];
+    },
+    kinds,
+    CARRIER,
+  );
+}
+
+/** `new ArrayBuffer(length)`: a resizable buffer's options argument is not modelled. */
+function arrayBuffer(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValueId[], result: IrValueId) {
+  if (args.length > 1) return b.abort(instr, "ArrayBuffer options (a resizable buffer)", result);
+  const length = b.fresh();
+  return [...toIndex(b, instr, args[0], length), realmCall("js.object.create-array-buffer", [length], result)];
+}
+
+/**
+ * `new DataView(buffer, byteOffset, byteLength)`: the view to the buffer's end from the offset, then narrowed where a
+ * length is given, each a RangeError past the buffer.
+ */
+function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValueId[], result: IrValueId) {
+  const message = "First argument to DataView constructor must be an ArrayBuffer";
+  const [buffer, byteOffset, byteLength] = args;
+  if (buffer === undefined) return typeErrorAnswer(b, instr, message, result);
+  const narrowed = (view: IrValueId): IrInstr[] => {
+    if (byteLength === undefined) return [];
+    const [length, absent] = [b.fresh(), b.fresh()];
+    const narrow = [...toIndex(b, instr, byteLength, length), realmCall("js.object.data-view-length", [view, length])];
+    return b.kinds.kindsOf(byteLength).includes("undefined")
+      ? [...b.anyKind(instr, ["undefined"], byteLength, absent), statementIf(absent, [], narrow)]
+      : narrow;
+  };
+  const create: Arm = (r) => {
+    const [offset, view] = [b.fresh(), b.fresh()];
+    return [
+      ...toIndex(b, instr, byteOffset, offset),
+      realmCall("js.object.create-data-view", [buffer, offset], view),
+      ...narrowed(view),
+      carried(view, r),
+    ];
+  };
+  return requireBrand(b, instr, buffer, b.kinds.kindsOf(buffer), REALM_BRAND.arrayBuffer, message, create, result);
+}
+
+/** `new` of the realm's buffer constructor `ctor`; its call without `new` is the TypeError. */
+export function dynamicBufferConstruction(
+  b: ObjectStaticBuilders,
+  instr: RealmConstruction,
+  ctor: RealmConstructor<"buffer">,
+  args: readonly IrValueId[],
+): IrInstr[] {
+  const result = instr.result!;
+  if (instr.kind !== "dyn.construct")
+    return typeErrorAnswer(b, instr, `Constructor ${ctor.name} requires 'new'`, result);
+  return ctor.name === "ArrayBuffer" ? arrayBuffer(b, instr, args, result) : dataView(b, instr, args, result);
+}
+
+/**
+ * DataView.prototype's `get<Element>(byteOffset, littleEndian)` or `set<Element>(byteOffset, value, littleEndian)` on
+ * the call's receiver: RequireInternalSlot, ToIndex of the offset, ToNumber of a set's value, ToBoolean, then the
+ * realm's read or write, whose bounds check follows every conversion.
+ */
+export function dataViewMethod(
+  b: ObjectStaticBuilders,
+  { instr, receiver, args, detached }: BuiltinCall,
+  name: DataViewMethod,
+  result: IrValueId,
+): IrInstr[] {
+  const stores = name.startsWith("set");
+  const element = DATA_VIEW_ELEMENTS.indexOf(name.slice(3) as DataViewElement);
+  const [byteOffset, value, littleEndian] = stores ? args : [args[0], undefined, args[1]];
+  const access: Arm = (r) => {
+    const [index, number, little, answer] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    const flag = littleEndian ?? b.fresh();
+    const converted = [
+      ...toIndex(b, instr, byteOffset, index),
+      ...(!stores ? [] : value === undefined ? [numberConst(NaN, number)] : b.toNumber(instr, value, number)),
+      ...(littleEndian === undefined ? [b.intrinsic(instr, "js.value.undefined", [], flag)] : []),
+      b.intrinsic(instr, "js.value.to_boolean", [flag], little),
+    ];
+    return stores
+      ? [
+          ...converted,
+          ...b.selectorCall("js.object.data-view-set", [receiver, index, number, little], element, null),
+          b.intrinsic(instr, "js.value.undefined", [], r),
+        ]
+      : [
+          ...converted,
+          ...b.selectorCall("js.object.data-view-get", [receiver, index, little], element, answer),
+          b.intrinsic(instr, "js.number.box", [answer], r),
+        ];
+  };
+  const message = `Method DataView.prototype.${name} called on incompatible receiver`;
+  const kinds = receiverKinds(b, receiver, detached);
+  return requireBrand(b, instr, receiver, kinds, REALM_BRAND.dataView, message, access, result);
+}
