@@ -595,6 +595,7 @@ export function programDynamicContracts(
     topLevelThis,
     isolatedSymbolBinding,
     propertyVars?.resolves,
+    input.codeStrictness,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
@@ -824,7 +825,8 @@ function receiverBindings(
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node) || materializesStableArguments(node);
+      closuresReadArgumentsEntry ||=
+        readsOwnArgumentsEntry(node) || materializesStableArguments(node, functionCodeStrict !== undefined);
       coercesReceiver ||= ambientThisStrict === false;
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
