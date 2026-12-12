@@ -113,6 +113,9 @@ export function prepareSourceDirectCalls(
   /** `inClosure`: the node lies in a closure of the unit, whose calls the call graph does not plan. */
   const visit = (ownerUnitId: IrUnitId, node: ts.Node, inClosure: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.parent.kind === ts.SyntaxKind.SourceFile) return;
+    // (#7961) A class member that is a unit is planned under that unit (below), not the code its class is defined in.
+    const memberUnitId = isClassMemberDeclaration(node) ? identity.unitIdByDeclaration.get(node) : undefined;
+    if (memberUnitId !== undefined && identity.terminalByUnitId.has(memberUnitId)) return;
     const closure = inClosure || ts.isFunctionLike(node);
     if (closure && ts.isCallExpression(node)) plan(ownerUnitId, node);
     ts.forEachChild(node, (child) => visit(ownerUnitId, child, closure));

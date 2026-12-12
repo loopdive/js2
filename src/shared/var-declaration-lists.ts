@@ -18,6 +18,11 @@ export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean 
   return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing)) === 0;
 }
 
+/** A `let` or `const` list: neither a `var` list nor a resource (`using`, `await using`) list. */
+export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
+}
+
 /**
  * (#7377) Which `var` lists a pipeline's module initializer models as script vars:
  *
@@ -237,7 +242,7 @@ export function moduleInitContainsNestedVar(statements: readonly ts.Statement[],
     ) {
       return false;
     }
-    if (ts.isVariableDeclarationList(node) && (node.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0) {
+    if (ts.isVariableDeclarationList(node) && !isLetOrConstDeclarationList(node)) {
       return true;
     }
     return ts.forEachChild(node, findVarDecl) === true;

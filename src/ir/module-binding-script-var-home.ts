@@ -27,7 +27,8 @@
  * allocation chose (including legacy's own zero for an unwritten typed slot),
  * so a common core would either change legacy's answer or inherit its zero.
  */
-import { isLeafModule } from "./module-init-vars.js";
+import type { BindingLeaf } from "./binding-pattern-plan.js";
+import { isLeafModule, moduleBindingLexicalFlags } from "./module-init-vars.js";
 import { GLOBAL_CONSTANTS } from "../shared/ambient-intrinsics.js";
 import { withVarDeclarationSymbol } from "../shared/var-declaration-lists.js";
 import { isJsPropertyDeclarationTarget } from "../shared/binding-writes.js";
@@ -74,7 +75,7 @@ export function irOwnedScriptVarHome(
       : undefined;
   // (#7715) A leaf's initializer runs before any importer can call back into it. Internal importers read the same
   // source-owned slot, including for exported bindings. A public forwarding boundary still uses the existing ABI.
-  const ownsStartup = (declaration: NamedVariableDeclaration): boolean => {
+  const ownsStartup = (declaration: NamedVariableDeclaration | BindingLeaf): boolean => {
     const source = declaration.getSourceFile();
     const binding = checker.getSymbolAtLocation(declaration.name);
     return (
@@ -85,13 +86,14 @@ export function irOwnedScriptVarHome(
     );
   };
   return (declaration) => {
-    if (!isNamedVariableDeclaration(declaration)) return undefined;
+    if (!isNamedBinding(declaration)) return undefined;
+    const leaf = ts.isBindingElement(declaration);
     // (#7831) A `let`/`const` stores no hoisted `undefined` and has one declarator: only the startup and value rules.
-    if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0)
+    // (#7953) A pattern leaf holds what a [[Get]] answered, whatever the checker types it.
+    if (moduleBindingLexicalFlags(declaration) !== 0)
       return storesDynamic &&
-        declaration.type === undefined &&
         ownsStartup(declaration) &&
-        holdsUntypedValue(checker, declaration)
+        (leaf || (declaration.type === undefined && holdsUntypedValue(checker, declaration)))
         ? "dynamic"
         : undefined;
     // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
@@ -116,6 +118,7 @@ export function irOwnedScriptVarHome(
     const own = (other: ts.Declaration) =>
       !other.getSourceFile().isDeclarationFile && !isJsPropertyDeclarationTarget(other);
     if (declarators[0] !== declaration || declarations.filter(own).length !== declarators.length) return undefined;
+    if (leaf) return storesDynamic ? "dynamic" : undefined;
     const type = checker.getTypeAtLocation(declaration.name);
     // A TypeScript annotation other than `any` is the binding's contract: the binding gets the typed home or none,
     // never the dynamic one. A store of a value the checker types `any` into it is then refused by the resolver's
@@ -164,6 +167,8 @@ function holdsUntypedValue(checker: ts.TypeChecker, declaration: NamedVariableDe
   return (type.isUnion() ? type.types : [type]).every((part) => (part.flags & excluded) === 0);
 }
 
-function isNamedVariableDeclaration(declaration: IrModuleBindingDeclaration): declaration is NamedVariableDeclaration {
-  return ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name);
+function isNamedBinding(
+  declaration: IrModuleBindingDeclaration,
+): declaration is NamedVariableDeclaration | BindingLeaf {
+  return ts.isIdentifier(declaration.name);
 }

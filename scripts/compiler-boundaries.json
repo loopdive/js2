@@ -2280,6 +2280,14 @@
       "nextBoundary": "Frontend `delete` lowering (a dynamic member, an operand that is no property reference, the dropped statement form) moved out of from-ast (#7609); moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/define-data-property.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7953",
+      "nextBoundary": "Frontend emit helper for the realm's own-data-property define (object literal members, eval globals, array rest); separate the realm contract binding from the pure IR call when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/dynamic-binding-pattern.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18465,6 +18473,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-buffer-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/ir/program/dynamic-number-steps.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18541,6 +18554,11 @@
     },
     {
       "path": "src/ir/program/dynamic-date.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-buffer.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -18645,6 +18663,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-arrays.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-buffers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

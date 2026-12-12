@@ -15,7 +15,12 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 depends_on: [7732]
-related: [7713, 7928]
+related: [7713, 7928, 7976]
+loc-budget-allow:
+  - src/runtime/contracts/native-realm-catalog.ts
+# 2026-12-13: the catalog was 1,473 lines on main after #7932 added the buffer family the same day; the Symbol family
+# adds 57 (its rows share one builder with BigInt's, which removed the twin). Splitting the catalog's family rows into
+# their own modules restructures a module every realm lane edits, so it is its own change: #7976.
 ---
 
 # #7934 — Symbol as a value on the Prepared path
@@ -80,7 +85,8 @@ Acceptance:
   is the run-time abort.
 - No ES5 or ES2015 pass is lost.
 - Code quality: no BigInt/Symbol twin code (one family-primitive table, one method rung, one ToPropertyKey, one
-  Symbol-key access, one protocol guard); no growth of `src/ir/from-ast.ts`; no budget grant.
+  Symbol-key access, one protocol guard, one catalog row builder); no growth of `src/ir/from-ast.ts`. One size grant,
+  for `native-realm-catalog.ts` (see the frontmatter; the split is #7976).
 
 Decisions taken without the lead (he asked for no blocking questions):
 

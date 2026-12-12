@@ -12,6 +12,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
+  BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
   GLOBAL_OBJECT_ID,
@@ -20,21 +21,24 @@ import {
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
-import type { ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { OBJECT_TAG, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER, STRING } from "./dynamic-value-types.js";
 import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 
-/** The builtinTag of each realm brand (§20.1.3.6 steps 5 and 9). */
+/**
+ * The builtinTag of each realm brand that has one (§20.1.3.6 steps 5-13); (#7932) a buffer's tag is its prototype's
+ * `@@toStringTag` ({@link objectTag}).
+ */
 const BRAND_TAG = {
   array: "Array",
   error: "Error",
   regexp: "RegExp",
   date: "Date",
   arguments: "Arguments",
-} as const satisfies Record<keyof typeof REALM_BRAND, string>;
+} as const satisfies Partial<Record<keyof typeof REALM_BRAND, string>>;
 
 /** The tag of `value` (Object.prototype.toString's algorithm, called with `value` as `this`) into `result`. */
 export function objectTagOf(
@@ -69,10 +73,7 @@ function objectTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  // An heir of a tagged object answers its tag too, unless the program can name the key: then the heir may have its
-  // own, and step 15's Get below decides.
-  const heirs = !b.admitted.includes("symbol");
-  const tagged: { id: string; inherited?: boolean; answer: (r: IrValueId) => IrInstr[] }[] = [];
+  const tagged: { id: string; inherited?: boolean; answer: Arm }[] = [];
   if (program.objects.globalObject)
     tagged.push({
       id: GLOBAL_OBJECT_ID,
@@ -82,7 +83,7 @@ function objectTag(
     if (holdsFamily(program, family))
       tagged.push({
         id,
-        inherited: heirs && family === "math" && program.objects.mathOwnProperties,
+        inherited: family === "math" && program.objects.mathOwnProperties,
         answer: (r) => [b.text(`[object ${name}]`, r)],
       });
   // (#7732, #7934) §21.2.3.5, §20.4.3.6: a family primitive's prototype has its own @@toStringTag.
@@ -90,26 +91,42 @@ function objectTag(
     if (holdsFamily(program, kind))
       tagged.push({
         id: FAMILY_PRIMITIVES[kind].prototype,
-        inherited: heirs,
+        inherited: true,
         answer: (r) => [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
       });
-  const builtin = (r: IrValueId) => ownTag(b, program, instr, value, r);
-  // (#7934) Step 15's Get(O, @@toStringTag), where the program can name the key: the realm's own tagged objects
-  // are answered above.
-  const ordinary = (r: IrValueId) =>
+  // (#7932) §25.1.6.7, §25.3.4.25: a buffer prototype's own @@toStringTag.
+  if (holdsFamily(program, "buffer"))
+    for (const name of BUFFER_CONSTRUCTORS)
+      tagged.push({ id: `%${name}.prototype%`, inherited: true, answer: (r) => [b.text(`[object ${name}]`, r)] });
+  /**
+   * `answer`, unless (#7934) the program can name the key and step 15's Get(O, @@toStringTag) finds a tag, which
+   * decides: the run-time abort. A tagged object itself is answered before this; its heir, or any other object, may
+   * have a tag of its own.
+   */
+  const unlessTagged = (answer: Arm): Arm =>
     b.admitted.includes("symbol")
-      ? unlessSymbolProtocol(b, instr, value, "toStringTag", builtin, r, STRING, (s) => [b.text("", s)])
-      : builtin(r);
+      ? (r) => unlessSymbolProtocol(b, instr, value, "toStringTag", answer, r, STRING, (s) => [b.text("", s)])
+      : answer;
   return tagged.reduceRight(
     (otherwise, { id, inherited, answer }) =>
       (r) => {
-        const object = b.fresh();
-        const matches = [(r: IrValueId) => [b.intrinsic(instr, "js.value.strict_eq", [value, object], r)]];
-        if (inherited) matches.push((r) => [realmCall("js.object.inherits", [value, object], r)]);
-        const { instrs, cond } = b.disjunction(matches);
-        return [...b.realmIntrinsic(id, object), ...instrs, b.branch(cond, answer, otherwise, r)];
+        const [object, same] = [b.fresh(), b.fresh()];
+        const heir: Arm = inherited
+          ? (s) => {
+              const inherits = b.fresh();
+              return [
+                realmCall("js.object.inherits", [value, object], inherits),
+                b.branch(inherits, unlessTagged(answer), otherwise, s),
+              ];
+            }
+          : otherwise;
+        return [
+          ...b.realmIntrinsic(id, object),
+          b.intrinsic(instr, "js.value.strict_eq", [value, object], same),
+          b.branch(same, answer, heir, r),
+        ];
       },
-    ordinary,
+    unlessTagged((r) => ownTag(b, program, instr, value, r)),
   )(result);
 }
 
@@ -124,7 +141,7 @@ function ownTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const brands: (keyof typeof REALM_BRAND)[] = (["array", "error", "regexp", "date"] as const).filter((family) =>
+  const brands: (keyof typeof BRAND_TAG)[] = (["array", "error", "regexp", "date"] as const).filter((family) =>
     holdsFamily(program, family),
   );
   if (program.objects.argumentsObjects) brands.push("arguments");

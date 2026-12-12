@@ -1317,12 +1317,12 @@ function sourceInventoryOptions(
   input: IrProgramSourceInput,
   siteDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>,
 ): BuildIrUnitInventoryOptions {
-  const resolved = input.inventoryOptions?.resolvedDependencies ?? [];
   return {
     ...input.inventoryOptions,
     entrySource: input.entrySource,
     checker: input.checker,
-    resolvedDependencies: new Map([...resolved, ...siteDependencies]),
+    nestedClassMemberUnits: createsFunctionObjects(input.policy),
+    resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
   };
 }
 

@@ -234,6 +234,7 @@ export interface RealmErrorBuilders {
 type RealmErrorContract = RealmTypeErrorContract | "js.object.create-range-error" | RealmConstructor<"error">;
 /** (#7844) The realm contract that builds a TypeError, which the front end also throws (`throw-type-error.ts`). */
 export type RealmTypeErrorContract = "js.object.create-type-error";
+export const REALM_TYPE_ERROR: RealmTypeErrorContract = "js.object.create-type-error";
 
 /**
  * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one
@@ -266,7 +267,7 @@ function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message
 
 /** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
 export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
-  realmErrorOf(b, "js.object.create-type-error", text);
+  realmErrorOf(b, REALM_TYPE_ERROR, text);
 
 /** (#7732) A RangeError and a SyntaxError whose message is the string `text` ({@link realmErrorOf}). */
 export const rangeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
@@ -286,11 +287,11 @@ export function realmErrorThen(
 
 /** A TypeError with `message` ({@link realmError}). */
 export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
-  realmError(b, "js.object.create-type-error", message);
+  realmError(b, REALM_TYPE_ERROR, message);
 
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
-  realmErrorThen(b, "js.object.create-type-error", message, answer);
+  realmErrorThen(b, REALM_TYPE_ERROR, message, answer);
 
 /** ToObject's TypeError message for `undefined` or `null`. */
 export const TO_OBJECT = "Cannot convert undefined or null to object";

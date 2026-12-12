@@ -35,6 +35,24 @@ export function matchingVarBinding(
  */
 export type HoistedStorage = "cell" | "slot";
 
+/** Every name a list of parameters (or declarators) binds. */
+export function parameterNames(formals: readonly { readonly name: ts.BindingName }[]): Set<string> {
+  return new Set(formals.flatMap((formal) => [...collectPatternBindingNames(formal.name)]));
+}
+
+/**
+ * Whether one of a body's function `declarations` has the name of a formal of a list that is not simple: its binding
+ * is then the body's own, apart from the parameter's (§10.2.11 steps 27-28), which no entry makes.
+ */
+export function declaresOverNonSimpleParameters(
+  formals: readonly ts.ParameterDeclaration[],
+  declarations: readonly ts.FunctionDeclaration[],
+): boolean {
+  if (isSimpleParameterList(formals)) return false;
+  const names = parameterNames(formals);
+  return declarations.some((declaration) => names.has(declaration.name!.text));
+}
+
 /** Parameter bindings and admitted function declarations established at the body's entry. */
 export function functionEntry(
   body: ts.Block,
@@ -46,10 +64,8 @@ export function functionEntry(
       isFunctionLocalDeclaration(statement) && resolver?.dynamicClosureSignature?.(statement) !== undefined,
   );
   const formals = (body.parent as ts.FunctionLikeDeclaration).parameters;
-  const parameters = new Set<string>();
-  for (const parameter of formals) for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
-  const overlapsNonSimpleParameters =
-    declarations.some((declaration) => parameters.has(declaration.name!.text)) && !isSimpleParameterList(formals);
+  const parameters = parameterNames(formals);
+  const overlapsNonSimpleParameters = declaresOverNonSimpleParameters(formals, declarations);
   const names = new Map(hoistedBodyNames(body, checker));
   // A var retains the incoming binding. A hoisted function initializes that name before the body runs.
   for (const name of parameters) names.delete(name);

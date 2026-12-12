@@ -285,7 +285,15 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
  * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
  * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
  */
-export const REALM_BRAND = { error: 0x800, array: 0x1000, regexp: 0x4000, date: 0x8000, arguments: 0x40000 } as const;
+export const REALM_BRAND = {
+  error: 0x800,
+  array: 0x1000,
+  arrayBuffer: 0x2000,
+  regexp: 0x4000,
+  date: 0x8000,
+  dataView: 0x10000,
+  arguments: 0x40000,
+} as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
@@ -356,6 +364,55 @@ export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
 export const SYMBOL_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 /** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, native (`native-realm-symbols.ts`). */
 export const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
+/**
+ * (#7932) §25.1 and §25.3: the buffer family, `ArrayBuffer` and `DataView`. A DataView accessor is `get` or `set` of
+ * one element type; an element type's position here is the selector the realm's view bodies read.
+ */
+export const BUFFER_CONSTRUCTORS = Object.freeze(["ArrayBuffer", "DataView"] as const);
+export type BufferConstructor = (typeof BUFFER_CONSTRUCTORS)[number];
+/** A realm holds the family whole: where it holds this prototype, it holds both constructors' rows. */
+export const ARRAY_BUFFER_PROTOTYPE_ID = "%ArrayBuffer.prototype%";
+export const DATA_VIEW_ELEMENTS = Object.freeze([
+  "Int8",
+  "Uint8",
+  "Int16",
+  "Uint16",
+  "Int32",
+  "Uint32",
+  "Float32",
+  "Float64",
+] as const);
+export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
+export type DataViewMethod = `${"get" | "set"}${DataViewElement}`;
+/** What each accessor does: its element type's selector, and whether it stores. */
+export const DATA_VIEW_ACCESSES = Object.freeze(
+  Object.fromEntries(
+    DATA_VIEW_ELEMENTS.flatMap((element, selector) => [
+      [`get${element}`, { selector, stores: false }],
+      [`set${element}`, { selector, stores: true }],
+    ]),
+  ),
+) as Readonly<Record<DataViewMethod, { readonly selector: number; readonly stores: boolean }>>;
+export const DATA_VIEW_METHODS = Object.freeze(Object.keys(DATA_VIEW_ACCESSES) as DataViewMethod[]);
+/** The realm contracts the family's functions serve. Kept here for the IR and the backend, as the RegExp list is. */
+export const BUFFER_CONTRACTS = Object.freeze([
+  "js.object.to-index",
+  "js.object.create-array-buffer",
+  "js.object.create-data-view",
+  "js.object.data-view-length",
+  "js.object.data-view-get",
+  "js.object.data-view-set",
+] as const);
+export type BufferContract = (typeof BUFFER_CONTRACTS)[number];
+/** The getter-only accessors of each buffer prototype the realm answers from the object's internal slots. */
+export const BUFFER_ACCESSORS = Object.freeze({
+  ArrayBuffer: Object.freeze(["byteLength"] as const),
+  DataView: Object.freeze(["buffer", "byteLength", "byteOffset"] as const),
+});
+export const bufferGetterId = (owner: BufferConstructor, name: string) => `%get ${owner}.prototype.${name}%`;
+export const BUFFER_GETTER_IDS: readonly string[] = BUFFER_CONSTRUCTORS.flatMap((owner) =>
+  BUFFER_ACCESSORS[owner].map((name) => bufferGetterId(owner, name)),
+);
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
 const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
 /**
@@ -379,6 +436,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
+  "DataView.prototype": DATA_VIEW_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -841,6 +899,9 @@ const originalValueIntrinsics: readonly string[] = [
   SYMBOL_PROTOTYPE_ID,
   ...SYMBOL_PROTOTYPE_METHODS.map((name) => realmMethodId("Symbol.prototype", name)),
   SYMBOL_DESCRIPTION_GETTER_ID,
+  ...BUFFER_CONSTRUCTORS.flatMap((name) => [intrinsicId(name), `%${name}.prototype%`]),
+  ...BUFFER_GETTER_IDS,
+  ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -1061,96 +1122,83 @@ function dateRows(): NativeRealmIntrinsic[] {
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /**
- * (#7732) §21.2.1-3, in `dateRows`' shape: the BigInt constructor (length 1, identity-only: `length`, `name` and
- * `prototype`; NewTarget defined is its TypeError), %BigInt.prototype% (an ordinary object, no [[BigIntData]]; its
- * `@@toStringTag` is a symbol key the catalog does not model) and one row per static and method.
+ * A family primitive's rows, in `dateRows`' shape: its constructor (identity-only: `length`, `name` and `prototype`;
+ * NewTarget defined is its TypeError), its prototype (an ordinary object without the primitive's data, with its
+ * `@@toStringTag`), one row per static and method, and the prototype's native `getters`.
  */
-function bigintRows(): NativeRealmIntrinsic[] {
-  const statics: readonly Method[] = [
-    ["asIntN", 2, ["ToIndex", "ToBigInt"]],
-    ["asUintN", 2, ["ToIndex", "ToBigInt"]],
-  ];
-  const methods: readonly Method[] = [
-    ["toLocaleString", 0, ["ThisBigIntValue"]],
-    ["toString", 0, ["ThisBigIntValue", "ToIntegerOrInfinity", "RangeError", "BigInt::toString"]],
-    ["valueOf", 0, ["ThisBigIntValue"]],
-  ];
+function familyPrimitiveRows(
+  name: "BigInt" | "Symbol",
+  length: number,
+  requires: readonly string[],
+  statics: readonly Method[],
+  methods: readonly Method[],
+  getters: readonly (readonly [name: string, id: string, requires: readonly string[]])[] = [],
+): NativeRealmIntrinsic[] {
+  const [id, prototype] = [`%${name}%`, `${name}.prototype`];
   return [
     {
       ...callable(
-        BIGINT_ID,
-        "BigInt",
-        1,
-        "BigInt",
-        ["ToPrimitive", "NumberToBigInt", "ToBigInt"],
-        [reference("prototype", BIGINT_PROTOTYPE_ID, false, false), ...methodProperties("BigInt", statics)],
+        id,
+        name,
+        length,
+        name,
+        requires,
+        [reference("prototype", `%${prototype}%`, false, false), ...methodProperties(name, statics)],
         true,
         "native",
       ),
-      aliases: [BIGINT_ID, "BigInt"],
+      aliases: [id, name],
       identityOnly: ["length", "name", "prototype"],
     },
-    familyPrototype("BigInt", {}, [
-      reference("constructor", BIGINT_ID),
-      ...methodProperties("BigInt.prototype", methods),
-      toStringTag("BigInt"),
+    familyPrototype(name, {}, [
+      reference("constructor", id),
+      ...methodProperties(prototype, methods),
+      ...getters.map(([getter, getterId]) => accessor(getter, getterId)),
+      toStringTag(name),
     ]),
-    ...members("BigInt", statics),
-    ...members("BigInt.prototype", methods),
-  ].map((row) => ({ ...row, heldWith: row.id }));
-}
-
-/**
- * (#7934) §20.4.1-3, in `bigintRows`' shape: the Symbol constructor (length 0, identity-only: `length`, `name` and
- * `prototype`; NewTarget defined is its TypeError; its well-known symbols are symbol values, which the catalog's
- * property values do not model: a read of one off the unchanged `Symbol` is the legalization's constant), and
- * %Symbol.prototype% (an ordinary object, no [[SymbolData]]) with its `@@toStringTag`; its `@@toPrimitive` is a symbol
- * key the catalog does not model.
- */
-function symbolRows(): NativeRealmIntrinsic[] {
-  const statics: readonly Method[] = [
-    ["for", 1, ["ToString", "GlobalSymbolRegistry"]],
-    ["keyFor", 1, ["GlobalSymbolRegistry"]],
-  ];
-  const methods: readonly Method[] = [
-    ["toString", 0, ["ThisSymbolValue", "SymbolDescriptiveString"]],
-    ["valueOf", 0, ["ThisSymbolValue"]],
-  ];
-  return [
-    {
-      ...callable(
-        SYMBOL_ID,
-        "Symbol",
-        0,
-        "Symbol",
-        ["ToString"],
-        [reference("prototype", SYMBOL_PROTOTYPE_ID, false, false), ...methodProperties("Symbol", statics)],
-        true,
-        "native",
-      ),
-      aliases: [SYMBOL_ID, "Symbol"],
-      identityOnly: ["length", "name", "prototype"],
-    },
-    familyPrototype("Symbol", {}, [
-      reference("constructor", SYMBOL_ID),
-      ...methodProperties("Symbol.prototype", methods),
-      accessor("description", SYMBOL_DESCRIPTION_GETTER_ID),
-      toStringTag("Symbol"),
-    ]),
-    ...members("Symbol", statics),
-    ...members("Symbol.prototype", methods),
-    callable(
-      SYMBOL_DESCRIPTION_GETTER_ID,
-      "get description",
-      0,
-      "get Symbol.prototype.description",
-      ["ThisSymbolValue"],
-      [],
-      false,
-      "native",
+    ...members(name, statics),
+    ...members(prototype, methods),
+    ...getters.map(([getter, getterId, needs]) =>
+      callable(getterId, `get ${getter}`, 0, `get ${prototype}.${getter}`, needs, [], false, "native"),
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+/** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
+const bigintRows = (): NativeRealmIntrinsic[] =>
+  familyPrimitiveRows(
+    "BigInt",
+    1,
+    ["ToPrimitive", "NumberToBigInt", "ToBigInt"],
+    [
+      ["asIntN", 2, ["ToIndex", "ToBigInt"]],
+      ["asUintN", 2, ["ToIndex", "ToBigInt"]],
+    ],
+    [
+      ["toLocaleString", 0, ["ThisBigIntValue"]],
+      ["toString", 0, ["ThisBigIntValue", "ToIntegerOrInfinity", "RangeError", "BigInt::toString"]],
+      ["valueOf", 0, ["ThisBigIntValue"]],
+    ],
+  );
+/**
+ * (#7934) §20.4.1-3: Symbol (length 0) and %Symbol.prototype%. The well-known symbols are symbol values, which the
+ * catalog's property values do not model (a read of one off the unchanged `Symbol` is the legalization's constant),
+ * and the prototype's `@@toPrimitive` is a symbol key it does not model.
+ */
+const symbolRows = (): NativeRealmIntrinsic[] =>
+  familyPrimitiveRows(
+    "Symbol",
+    0,
+    ["ToString"],
+    [
+      ["for", 1, ["ToString", "GlobalSymbolRegistry"]],
+      ["keyFor", 1, ["GlobalSymbolRegistry"]],
+    ],
+    [
+      ["toString", 0, ["ThisSymbolValue", "SymbolDescriptiveString"]],
+      ["valueOf", 0, ["ThisSymbolValue"]],
+    ],
+    [["description", SYMBOL_DESCRIPTION_GETTER_ID, ["ThisSymbolValue"]]],
+  );
 
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
@@ -1195,6 +1243,56 @@ function regexpRows(): NativeRealmIntrinsic[] {
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+
+/** The members of each buffer prototype beyond the modelled ones: catalog data a realm holds no value of. */
+const BUFFER_UNMODELLED: Readonly<Record<BufferConstructor, readonly string[]>> = {
+  ArrayBuffer: ["slice", "resize", "transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
+  DataView: ["getBigInt64", "getBigUint64", "getFloat16", "setBigInt64", "setBigUint64", "setFloat16"],
+};
+/**
+ * (#7932) §25.1.4-6 and §25.3.2-4, in `regexpRows`' shape: a buffer constructor (length 1, identity-only: `length`,
+ * `name` and `prototype`), its prototype (`constructor`, the getters of {@link BUFFER_ACCESSORS} and `methods`; any
+ * other string key of the specification is in `initialStringKeys` alone, so a read of it aborts instead of missing)
+ * and one row per getter and method.
+ */
+function bufferRows(name: BufferConstructor, requires: readonly string[], methods: readonly Method[]) {
+  const [id, prototype, accessors] = [intrinsicId(name), `%${name}.prototype%`, BUFFER_ACCESSORS[name]];
+  const modelled = [...accessors, ...methods.map(([method]) => method)];
+  return [
+    {
+      ...callable(id, name, 1, name, requires, [reference("prototype", prototype, false, false)], true, "native"),
+      aliases: [id, name],
+      identityOnly: ["length", "name", "prototype"],
+    },
+    {
+      ...familyPrototype(name, {}, [
+        reference("constructor", id),
+        ...accessors.map((accessorName) => accessor(accessorName, bufferGetterId(name, accessorName))),
+        ...methodProperties(`${name}.prototype`, methods),
+      ]),
+      identityOnly: ["constructor", ...modelled],
+      initialStringKeys: ["constructor", ...modelled, ...BUFFER_UNMODELLED[name]],
+    },
+    ...accessors.map((accessorName) =>
+      callable(
+        bufferGetterId(name, accessorName),
+        `get ${accessorName}`,
+        0,
+        `get ${name}.prototype.${accessorName}`,
+        ["RequireInternalSlot"],
+        [],
+        false,
+        "native",
+      ),
+    ),
+    ...members(`${name}.prototype`, methods),
+  ].map((row): NativeRealmIntrinsic => ({ ...row, heldWith: row.id }));
+}
+const dataViewMethods: readonly Method[] = DATA_VIEW_METHODS.map((name) => [
+  name,
+  name.startsWith("set") ? 2 : 1,
+  ["ToIndex", "ToNumber", "ToBoolean", name.startsWith("set") ? "SetViewValue" : "GetViewValue"],
+]);
 
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows: NativeRealmIntrinsic[] = [
@@ -1317,6 +1415,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bigintRows(),
     ...symbolRows(),
     ...regexpRows(),
+    ...bufferRows("ArrayBuffer", ["ToIndex", "AllocateArrayBuffer"], []),
+    ...bufferRows("DataView", ["RequireInternalSlot", "ToIndex", "OrdinaryCreateFromConstructor"], dataViewMethods),
   ];
   return rows.map((row) => ({
     ...row,

@@ -15,6 +15,8 @@ import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
+  BUFFER_CONSTRUCTORS,
+  DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
   SYMBOL_PROTOTYPE_METHODS,
   DATE_TIME_METHODS,
@@ -39,6 +41,7 @@ import {
   modelledRow,
   realmMethodId,
   intrinsicId,
+  type BufferConstructor,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
@@ -134,6 +137,7 @@ interface RealmFamilyNames {
   readonly object: "Object";
   readonly function: "Function";
   readonly bigint: "BigInt";
+  readonly buffer: BufferConstructor;
   readonly symbol: "Symbol";
 }
 /**
@@ -194,6 +198,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
   ...constructors("bigint", ["BigInt"]),
+  ...constructors("buffer", BUFFER_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
 ]);
 
@@ -300,6 +305,9 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
  * (#7574) the catalog id of the realm's root, for every IR reader.
  */
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
+/** (#7932) The buffer family's constructors, and what each DataView accessor does. */
+export { BUFFER_CONSTRUCTORS };
+export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * (#7732, #7934) The primitive kinds whose prototype comes with their realm family rather than as a wrapper's: the kind
@@ -400,6 +408,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
+  dataView: DATA_VIEW_METHODS,
   bigint: "BigInt",
   symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,
