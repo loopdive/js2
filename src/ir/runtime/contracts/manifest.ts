@@ -440,6 +440,9 @@ export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PR
 export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-default",
   "js.object.create-arguments",
+  "js.object.bind-argument",
+  "js.object.read-parameter",
+  "js.object.write-parameter",
   "js.object.create-null",
   "js.object.create-with-prototype",
   "js.object.define-data",
@@ -553,6 +556,9 @@ export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OrdinaryObjectRuntimeFeature> =
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
   "native.js.object.create-arguments",
+  "native.js.object.bind-argument",
+  "native.js.object.read-parameter",
+  "native.js.object.write-parameter",
   "native.js.object.create-null",
   "native.js.object.create-with-prototype",
   "native.js.object.define-data",

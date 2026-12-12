@@ -56,6 +56,11 @@ const ARRAY_UNSCOPABLES = new Set([
   "values",
 ]);
 
+/** Names for which a native object-environment lookup can use HasProperty alone. */
+export function preparedWithBindingName(name: string): boolean {
+  return !ARRAY_UNSCOPABLES.has(name);
+}
+
 /** TypeScript suppresses symbol-at-location in a with body. A var declaration still
  * belongs to its lexical variable environment, irrespective of where its write lands. */
 export function withVarDeclarationSymbol(
@@ -92,7 +97,7 @@ export function preparedWithVarInitializers(body: ts.Statement): readonly WithVa
     for (const { name, initializer } of statement.declarationList.declarations) {
       if (!ts.isIdentifier(name)) return false;
       if (!initializer) continue;
-      if (ARRAY_UNSCOPABLES.has(name.text) || !isLiteralVarInitializer(initializer)) return false;
+      if (!preparedWithBindingName(name.text) || !isLiteralVarInitializer(initializer)) return false;
       writes.push({ name, initializer });
     }
     return true;

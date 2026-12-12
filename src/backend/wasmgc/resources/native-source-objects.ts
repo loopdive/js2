@@ -17,6 +17,10 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import {
+  bindArgumentDefinition,
+  argumentCellAccessDefinition,
+} from "../../../runtime/wasmgc/values/mapped-argument-bodies.js";
+import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
@@ -818,6 +822,23 @@ const ROWS = {
         powerResources: { arrayTypeIndex: powerArray.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) },
       });
     },
+  },
+  "js.object.bind-argument": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, layouts }, tx) =>
+      bindArgumentDefinition(
+        layouts.object.typeIndex,
+        layouts.propEntry.typeIndex,
+        nativeBuiltinFunctionOperands(tx, kernel).findOrdinary,
+      ),
+  },
+  "js.object.read-parameter": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ layouts }) => argumentCellAccessDefinition(layouts.propEntry.typeIndex, false),
+  },
+  "js.object.write-parameter": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
+    body: ({ layouts }) => argumentCellAccessDefinition(layouts.propEntry.typeIndex, true),
   },
   "js.object.create-arguments": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
