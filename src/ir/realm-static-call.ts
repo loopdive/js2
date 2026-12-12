@@ -12,6 +12,7 @@
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697) and those of `parseInt` / `parseFloat`.
  */
+import { outermostParenthesized } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import { coerceIrNumeric } from "./numeric-slot-coercion.js";
@@ -40,17 +41,17 @@ import {
 } from "./program/builtin-prototype-keys.js";
 
 /**
- * The catalog's native `Object` static `call` names, with its `length`, when the receiver is the unchanged global
- * `Object` whose writable members fold (`foldsBuiltinMember`, the member rule of `builtin-global-binding.ts`).
+ * The catalog entry named by an Object static call whose receiver meets the supplied binding check.
+ * Call lowering requires the writable member to fold. A property demand may include calls through a mutable member.
  */
 export function nativeObjectStaticCall(
   call: ts.CallExpression,
-  foldsBuiltinMember: (identifier: ts.Identifier) => boolean,
+  acceptsReceiver: (identifier: ts.Identifier) => boolean,
 ): ReturnType<typeof nativeObjectStatic> {
   const callee = call.expression;
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
   if (callee.expression.text !== "Object" || callee.questionDotToken || call.questionDotToken) return undefined;
-  return foldsBuiltinMember(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
+  return acceptsReceiver(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
 }
 
 /**
@@ -219,6 +220,25 @@ const DESCRIPTOR_DEPTH: Readonly<Partial<Record<NativeObjectStatic, readonly num
   defineProperties: [0, 2],
   create: [0, 2],
 };
+
+/** Whether an Object static may convert this operand with ToPropertyDescriptor. The actual call still dispatches normally. */
+export function mayReadDescriptorOperand(value: ts.Expression, globals: RealmGlobals): boolean {
+  let argument = outermostParenthesized(value);
+  let depth = 1;
+  const property = argument.parent;
+  if (
+    ts.isPropertyAssignment(property) &&
+    property.initializer === argument &&
+    ts.isObjectLiteralExpression(property.parent)
+  ) {
+    argument = outermostParenthesized(property.parent);
+    depth++;
+  }
+  const call = argument.parent;
+  if (!ts.isCallExpression(call) || call.arguments.some(ts.isSpreadElement)) return false;
+  const name = nativeObjectStaticCall(call, globals.isPristineGlobal)?.name;
+  return !!name && DESCRIPTOR_DEPTH[name]?.[call.arguments.indexOf(argument)] === depth;
+}
 
 /**
  * (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber).

@@ -4,6 +4,9 @@ import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import { isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
+import { readsGlobalThisObject } from "./builtin-global-binding.js";
+import { PROPERTY_DESCRIPTOR_FIELDS } from "./descriptor-literal.js";
+import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "./fnctor-field-writes.js";
 import { moduleInitBindings } from "./module-init-vars.js";
 import { BUILTIN_RUNG_NAMES, OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
@@ -15,7 +18,7 @@ export function scriptVarProperties(
   script: ts.SourceFile,
   sources: readonly ts.SourceFile[],
   isGlobalObject: (node: ts.Expression) => boolean,
-  coercesArgument: (callee: ts.Expression) => boolean,
+  globals: RealmGlobals,
   scriptReceiverWrites: boolean,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
@@ -31,11 +34,21 @@ export function scriptVarProperties(
     const otherMemberUses = new Set<string>();
     let dynamicScope = false;
     let dynamicCode = false;
+    let globalDescriptor = false;
     const keyOf = (expression: ts.Expression | undefined) => {
       const key = expression && skipOuterExpressions(expression);
       if (key && ts.isStringLiteralLike(key)) observed.add(key.text);
     };
     const visit = (node: ts.Node): void => {
+      if (
+        scriptReceiverWrites &&
+        !globalDescriptor &&
+        ((ts.isExpression(node) && isGlobalObject(node)) || readsGlobalThisObject(node, globals.isPristineGlobal)) &&
+        mayReadDescriptorOperand(node, globals)
+      ) {
+        globalDescriptor = true;
+        for (const key of PROPERTY_DESCRIPTOR_FIELDS) observed.add(key);
+      }
       if (ts.isIdentifier(node) && node.text === "eval") dynamicCode = true;
       if (ts.isWithStatement(node)) dynamicScope = true;
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
@@ -76,7 +89,7 @@ export function scriptVarProperties(
         (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
         node.arguments?.length &&
         isGlobalObject(skipOuterExpressions(node.arguments[0]!)) &&
-        coercesArgument(skipOuterExpressions(node.expression))
+        coercesArgument(skipOuterExpressions(node.expression), globals)
       ) {
         // OrdinaryToPrimitive reads both methods from the live receiver.
         for (const name of BUILTIN_RUNG_NAMES.conversions) {
@@ -144,6 +157,18 @@ export function scriptVarProperties(
     for (const name of unavailable) names.delete(name);
     for (const declaration of declarations)
       if (!names.has((declaration.name as ts.Identifier).text)) declarations.delete(declaration);
+    // ToPropertyDescriptor consults the live object, including fields absent until a write creates them.
+    // These are property keys only. A reference to eval still prevents claiming bare identifiers.
+    if (globalDescriptor && !dynamicScope) {
+      for (const key of PROPERTY_DESCRIPTOR_FIELDS)
+        if (
+          !names.has(key) &&
+          !unavailable.has(key) &&
+          !moduleDeclares(script, key, true) &&
+          !annexBWritesScriptBinding(script, key)
+        )
+          receiverProperties.set(key, true);
+    }
     // An ordinary write on a function receiver can reach the same global object a Script reads.
     // Grant the key while absent; the runtime checks the actual receiver on every access.
     if (!dynamicScope) {
@@ -211,5 +236,13 @@ function excludedGlobalKey(name: string): boolean {
     OBJECT_PROTOTYPE_KEYS.has(name) ||
     name === "arguments" ||
     !name.length
+  );
+}
+
+function coercesArgument(callee: ts.Expression, globals: RealmGlobals): boolean {
+  return (
+    ts.isIdentifier(callee) &&
+    (callee.text === "String" || callee.text === "Number") &&
+    globals.isPristineGlobal(callee)
   );
 }
