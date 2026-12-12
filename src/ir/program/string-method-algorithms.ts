@@ -16,7 +16,7 @@ import { stringConcat } from "./dynamic-string-concat.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { regexpMatch, regexpReplace } from "./dynamic-regexp-test.js";
+import { regexpMatchOrSearch, regexpReplace } from "./dynamic-regexp-test.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
@@ -87,7 +87,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
     },
   },
   // §22.1.3.13 through the realm's default @@match (`dynamic-regexp-test.ts`).
-  match: { algorithm: regexpMatch },
+  match: { algorithm: (b, call, result) => regexpMatchOrSearch(b, call, "match", result) },
+  search: { algorithm: (b, call, result) => regexpMatchOrSearch(b, call, "search", result) },
   // §22.1.3.19 with a RegExp search value and a string replacement (`dynamic-regexp-test.ts`).
   replace: { algorithm: regexpReplace },
   // §22.1.3.23 (`dynamic-string-split.ts`).
