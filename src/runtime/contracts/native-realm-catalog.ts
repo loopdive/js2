@@ -285,7 +285,15 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
  * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
  * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
  */
-export const REALM_BRAND = { error: 0x800, array: 0x1000, regexp: 0x4000, date: 0x8000, arguments: 0x40000 } as const;
+export const REALM_BRAND = {
+  error: 0x800,
+  array: 0x1000,
+  arrayBuffer: 0x2000,
+  regexp: 0x4000,
+  date: 0x8000,
+  dataView: 0x10000,
+  arguments: 0x40000,
+} as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
@@ -327,6 +335,10 @@ export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
+  "toLowerCase",
+  "toUpperCase",
+  "toLocaleLowerCase",
+  "toLocaleUpperCase",
   "trim",
   "indexOf",
   "lastIndexOf",
@@ -346,6 +358,55 @@ export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALG
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
 export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
+/**
+ * (#7932) §25.1 and §25.3: the buffer family, `ArrayBuffer` and `DataView`. A DataView accessor is `get` or `set` of
+ * one element type; an element type's position here is the selector the realm's view bodies read.
+ */
+export const BUFFER_CONSTRUCTORS = Object.freeze(["ArrayBuffer", "DataView"] as const);
+export type BufferConstructor = (typeof BUFFER_CONSTRUCTORS)[number];
+/** A realm holds the family whole: where it holds this prototype, it holds both constructors' rows. */
+export const ARRAY_BUFFER_PROTOTYPE_ID = "%ArrayBuffer.prototype%";
+export const DATA_VIEW_ELEMENTS = Object.freeze([
+  "Int8",
+  "Uint8",
+  "Int16",
+  "Uint16",
+  "Int32",
+  "Uint32",
+  "Float32",
+  "Float64",
+] as const);
+export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
+export type DataViewMethod = `${"get" | "set"}${DataViewElement}`;
+/** What each accessor does: its element type's selector, and whether it stores. */
+export const DATA_VIEW_ACCESSES = Object.freeze(
+  Object.fromEntries(
+    DATA_VIEW_ELEMENTS.flatMap((element, selector) => [
+      [`get${element}`, { selector, stores: false }],
+      [`set${element}`, { selector, stores: true }],
+    ]),
+  ),
+) as Readonly<Record<DataViewMethod, { readonly selector: number; readonly stores: boolean }>>;
+export const DATA_VIEW_METHODS = Object.freeze(Object.keys(DATA_VIEW_ACCESSES) as DataViewMethod[]);
+/** The realm contracts the family's functions serve. Kept here for the IR and the backend, as the RegExp list is. */
+export const BUFFER_CONTRACTS = Object.freeze([
+  "js.object.to-index",
+  "js.object.create-array-buffer",
+  "js.object.create-data-view",
+  "js.object.data-view-length",
+  "js.object.data-view-get",
+  "js.object.data-view-set",
+] as const);
+export type BufferContract = (typeof BUFFER_CONTRACTS)[number];
+/** The getter-only accessors of each buffer prototype the realm answers from the object's internal slots. */
+export const BUFFER_ACCESSORS = Object.freeze({
+  ArrayBuffer: Object.freeze(["byteLength"] as const),
+  DataView: Object.freeze(["buffer", "byteLength", "byteOffset"] as const),
+});
+export const bufferGetterId = (owner: BufferConstructor, name: string) => `%get ${owner}.prototype.${name}%`;
+export const BUFFER_GETTER_IDS: readonly string[] = BUFFER_CONSTRUCTORS.flatMap((owner) =>
+  BUFFER_ACCESSORS[owner].map((name) => bufferGetterId(owner, name)),
+);
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
 const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
 /**
@@ -368,6 +429,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Date.prototype": DATE_TIME_METHODS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
+  "DataView.prototype": DATA_VIEW_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -821,6 +883,9 @@ const originalValueIntrinsics: readonly string[] = [
   REGEXP_EXEC_ID,
   ...plainObjectIds(CONSOLE),
   ...REGEXP_GETTER_IDS,
+  ...BUFFER_CONSTRUCTORS.flatMap((name) => [intrinsicId(name), `%${name}.prototype%`]),
+  ...BUFFER_GETTER_IDS,
+  ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -1123,6 +1188,56 @@ function regexpRows(): NativeRealmIntrinsic[] {
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 
+/** The members of each buffer prototype beyond the modelled ones: catalog data a realm holds no value of. */
+const BUFFER_UNMODELLED: Readonly<Record<BufferConstructor, readonly string[]>> = {
+  ArrayBuffer: ["slice", "resize", "transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
+  DataView: ["getBigInt64", "getBigUint64", "getFloat16", "setBigInt64", "setBigUint64", "setFloat16"],
+};
+/**
+ * (#7932) §25.1.4-6 and §25.3.2-4, in `regexpRows`' shape: a buffer constructor (length 1, identity-only: `length`,
+ * `name` and `prototype`), its prototype (`constructor`, the getters of {@link BUFFER_ACCESSORS} and `methods`; any
+ * other string key of the specification is in `initialStringKeys` alone, so a read of it aborts instead of missing)
+ * and one row per getter and method.
+ */
+function bufferRows(name: BufferConstructor, requires: readonly string[], methods: readonly Method[]) {
+  const [id, prototype, accessors] = [intrinsicId(name), `%${name}.prototype%`, BUFFER_ACCESSORS[name]];
+  const modelled = [...accessors, ...methods.map(([method]) => method)];
+  return [
+    {
+      ...callable(id, name, 1, name, requires, [reference("prototype", prototype, false, false)], true, "native"),
+      aliases: [id, name],
+      identityOnly: ["length", "name", "prototype"],
+    },
+    {
+      ...familyPrototype(name, {}, [
+        reference("constructor", id),
+        ...accessors.map((accessorName) => accessor(accessorName, bufferGetterId(name, accessorName))),
+        ...methodProperties(`${name}.prototype`, methods),
+      ]),
+      identityOnly: ["constructor", ...modelled],
+      initialStringKeys: ["constructor", ...modelled, ...BUFFER_UNMODELLED[name]],
+    },
+    ...accessors.map((accessorName) =>
+      callable(
+        bufferGetterId(name, accessorName),
+        `get ${accessorName}`,
+        0,
+        `get ${name}.prototype.${accessorName}`,
+        ["RequireInternalSlot"],
+        [],
+        false,
+        "native",
+      ),
+    ),
+    ...members(`${name}.prototype`, methods),
+  ].map((row): NativeRealmIntrinsic => ({ ...row, heldWith: row.id }));
+}
+const dataViewMethods: readonly Method[] = DATA_VIEW_METHODS.map((name) => [
+  name,
+  name.startsWith("set") ? 2 : 1,
+  ["ToIndex", "ToNumber", "ToBoolean", name.startsWith("set") ? "SetViewValue" : "GetViewValue"],
+]);
+
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows: NativeRealmIntrinsic[] = [
     {
@@ -1243,6 +1358,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...plainObjectRows(JSON_OBJECT),
     ...bigintRows(),
     ...regexpRows(),
+    ...bufferRows("ArrayBuffer", ["ToIndex", "AllocateArrayBuffer"], []),
+    ...bufferRows("DataView", ["RequireInternalSlot", "ToIndex", "OrdinaryCreateFromConstructor"], dataViewMethods),
   ];
   return rows.map((row) => ({
     ...row,

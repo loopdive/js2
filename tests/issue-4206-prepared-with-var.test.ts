@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  agreesWithNode,
+  freshRealmOut,
+  refusal,
+  runPrepared,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -117,4 +123,75 @@ describe("Prepared with update references", () => {
   it("keeps masked array names outside HasProperty-only resolution", async () => {
     expect(await refusal("var values=1; with([]){values++;}", runnerOptions())).toContain("with target/body outside");
   });
+});
+
+describe("Prepared with literal assignments and abrupt completions", () => {
+  it.each([
+    [
+      "calls an inherited setter on the selected object and stops after the thrown getter",
+      "var calls='',proto={set x(v){calls+=v;this.seen=v;},get y(){calls+='g';throw 42;}};" +
+        "var o=Object.create(proto),caught;try{with(o){x=1;x=2;throw y;x=7;}}catch(e){caught=e;}" +
+        "var out=calls+':'+o.seen+':'+caught;",
+    ],
+    [
+      "resolves each nested receiver once and throws from the innermost binding",
+      "var n=0,x=11,child={x:3},o={get child(){n++;return child;}};var caught;" +
+        "try{with(o){with(child){x=5;throw x;}}}catch(e){caught=e;}var out=n+':'+caught+':'+child.x+':'+x;",
+    ],
+    [
+      "runs finally when a labelled continue crosses the object environment",
+      "var o={x:1},n=0;outer:for(var i=0;i<2;++i){try{with(o){x=3;continue outer;x=7;}}finally{n++;}}" +
+        "var out=n+':'+o.x;",
+    ],
+    [
+      "restores Script lookup after a break",
+      "this.x=12;var o={x:1},n=0;outer:while(true){try{with(o){x=3;break outer;x=7;}}finally{n++;}}" +
+        "var out=x+':'+o.x+':'+n;",
+    ],
+    [
+      "uses the catch parameter and block-local let when the object lacks the key",
+      "this.x=10;var a,b,o={};try{throw 1;}catch(x){with(o){x=4;}a=x;}" +
+        "{let x=2;with(o){x=9;}b=x;}var out=x+':'+a+':'+b;",
+    ],
+    [
+      "keeps function parameters separate from the Script property",
+      "this.x=17;function f(x,o){with(o){x=5;}return x;}with({x:3}){x=7;}var out=f(1,{})+':'+f(2,{x:3})+':'+x;",
+    ],
+    [
+      "keeps the outer Script lookup when a nested activation has an eval-named property",
+      "this.x=7;function read(){return ({eval:3}).eval;}with({x:1}){x=2;}var out=x+':'+read();",
+    ],
+    [
+      "creates a writable configurable enumerable global for a sloppy unresolvable assignment",
+      "with({}){fresh=7;}var d=Object.getOwnPropertyDescriptor(this,'fresh');" +
+        "var out=d.value+':'+d.writable+':'+d.enumerable+':'+d.configurable;",
+    ],
+    [
+      "retains an existing nonwritable global on silent assignment",
+      "Object.defineProperty(this,'x',{value:19});with({}){x=2;}var out=String(this.x);",
+    ],
+    [
+      "throws ReferenceError when neither the target nor its outer environments supply the thrown name",
+      "var caught;try{with({}){throw missing;}}catch(e){caught=e.name;}var out=caught;",
+    ],
+  ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), 180_000);
+
+  it("keeps the existing outer lookup refusal when only a nested function has a with environment", async () => {
+    const source = "this.x=17;function f(x,o){with(o){x=5;}return x;}var out=f(1,{})+':'+x;";
+    expect(await refusal(source, runnerOptions())).toContain('identifier "x" is not in scope in <module-init>');
+  });
+
+  it("preserves the declaration guard for direct eval in the Script environment", async () => {
+    const source = "this.x=7;eval('var x=6;');with({x:4}){x=8;}if(x!==6)throw 1;";
+    expect(await refusal(source, runnerOptions())).toContain("global eval declarations");
+  });
+
+  it.each([
+    "var o={x:1};with(o){x=o.x;}",
+    "var o={};with(o){throw 1;let x=2;}",
+    "var values=1;with([]){values=3;}",
+    "var values=1;with([]){throw values;}",
+  ])("retains refusal outside the proven reference shapes", async (source) =>
+    expect(await refusal(source, runnerOptions())).toContain("with target/body outside"),
+  );
 });

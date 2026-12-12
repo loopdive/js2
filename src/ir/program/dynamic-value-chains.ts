@@ -49,6 +49,13 @@ export function boxedBoolean(
 
 const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
 export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
+/** The constant i32 `value` into `result`: a selector, or a flag a realm contract takes as one. */
+export const i32Const = (value: number, result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "i32", value },
+  result,
+  resultType: I32,
+});
 
 /**
  * (#7354 Str2-c) The kind each value of `fn` is proven to hold: a box to the dynamic value proves its operand's, (F1)
@@ -224,12 +231,6 @@ export function chainBuilders(
     const [open, named, close] = [fresh(), fresh(), fresh()];
     return [text(before, open), concat(open, value, named), text(after, close), concat(named, close, result)];
   };
-  const i32 = (value: number, result: IrValueId): IrInstr => ({
-    kind: "const",
-    value: { kind: "i32", value },
-    result,
-    resultType: I32,
-  });
   /**
    * (#7354 C2) The run-time abort into `result`, a string. (#7486) Where the build records its sites, the abort names
    * its site's id (`js.value.unsupported_at`), so a trap there maps to `reason`; (#7732) `shared`: the program's one
@@ -239,7 +240,7 @@ export function chainBuilders(
     const site = abortSite(reason, shared);
     if (site === undefined) return [intrinsic(instr, "js.value.unsupported", [], result)];
     const id = fresh();
-    return [i32(site, id), intrinsic(instr, "js.value.unsupported_at", [id], result)];
+    return [i32Const(site, id), intrinsic(instr, "js.value.unsupported_at", [id], result)];
   };
   /**
    * (#7354 C2) The run-time abort as a carrier answer into `result`: its text is the answer, as an intrinsic is pure and
@@ -254,10 +255,10 @@ export function chainBuilders(
     feature: OrdinaryObjectRuntimeFeature,
     args: readonly IrValueId[],
     selector: number,
-    result: IrValueId,
+    result: IrValueId | null,
   ): IrInstr[] => {
     const value = fresh();
-    return [i32(selector, value), realmCall(feature, [...args, value], result)];
+    return [i32Const(selector, value), realmCall(feature, [...args, value], result)];
   };
   /**
    * (#7354 P1, G1) The realm's value `id` (`NATIVE_VALUE_INTRINSICS`) into `result`: a built-in function object, or
@@ -371,8 +372,12 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
-          : program.objects.deletes || program.objects.argumentsObjects || holdsRealmObject(program)
-            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`).
+          : program.objects.deletes ||
+              program.objects.argumentsObjects ||
+              holdsRealmObject(program) ||
+              holdsFamily(program, "buffer")
+            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7932) a
+              // buffer's tag is its prototype's.
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),

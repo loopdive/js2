@@ -42,6 +42,7 @@ import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annex
 import { primitiveSignature } from "../frontend/function-export-signature.js";
 import { findConstructorImplementation, isClassDefinition } from "../shared/class-syntax.js";
 import { functionInstanceName } from "../shared/named-evaluation.js";
+import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "./throw-type-error.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
@@ -236,7 +237,11 @@ export function declarationValueBindings(
  * `undefined`. (#7844) A unit whose contract leads with `new.target` (`leadingNewTarget`) gets the trampoline's take.
  */
 export interface SourceCallableUnit {
-  readonly declaration: ts.FunctionDeclaration | ts.MethodDeclaration | ts.ClassLikeDeclaration;
+  readonly declaration:
+    | ts.FunctionDeclaration
+    | ts.MethodDeclaration
+    | ts.AccessorDeclaration
+    | ts.ClassLikeDeclaration;
   readonly unit: { readonly id: IrUnitId; readonly name: string } | undefined;
   readonly contract: UnitContract;
   readonly label: string;
@@ -440,12 +445,7 @@ function liftTrampoline(cx: FunctionValueHost, value: SourceCallableUnit, signat
  */
 function throwUnlessConstructed(builder: IrFunctionBuilder, newTarget: IrValueId, node: ts.ClassLikeDeclaration): void {
   const message = `Class constructor ${functionInstanceName(node) ?? ""} cannot be invoked without 'new'`;
-  emitThrowTypeErrorIf(
-    builder,
-    builder.emitTagTest(newTarget, JS_TAG_IDS.Undefined),
-    message,
-    "js.object.create-type-error",
-  );
+  emitThrowTypeErrorIf(builder, builder.emitTagTest(newTarget, JS_TAG_IDS.Undefined), message, REALM_TYPE_ERROR);
 }
 
 /**

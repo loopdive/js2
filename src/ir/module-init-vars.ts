@@ -24,6 +24,7 @@ import {
 } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 import { bindingDeclarationList, patternLeaves, type BindingLeaf } from "./binding-pattern-plan.js";
+import type { IrModuleBindingDeclaration } from "./module-bindings.js";
 
 /** An ES module that imports and re-exports nothing: its initializer runs before every module that imports it. */
 export function isLeafModule(
@@ -64,7 +65,7 @@ export type ModuleInitBinding =
 export function moduleInitBindings(statement: ts.Statement, model: ScriptVarModel): ModuleInitBinding[] {
   const lists = ts.isVariableStatement(statement) ? [statement.declarationList] : moduleInitVarLists(statement, model);
   return lists.flatMap((list) => {
-    const leavesBind = isModuleInitVarList(list, model);
+    const leavesBind = listBindsModuleInitGlobals(list, model);
     return list.declarations.flatMap((declaration): ModuleInitBinding[] => {
       if (ts.isIdentifier(declaration.name)) return [{ name: declaration.name, declaration }];
       if (!leavesBind) return [{ unmapped: declaration }];
@@ -74,13 +75,21 @@ export function moduleInitBindings(statement: ts.Statement, model: ScriptVarMode
 }
 
 /**
- * The `let`/`const` flag of a module binding declaration. A leaf has none: it
- * binds as a module global only from a modelled `var` list.
+ * Whether the pattern leaves of `list` bind module-init globals: a modelled `var` list's, and (#7953) under the
+ * Prepared producer's model a top-level `let`/`const` statement's (its IR owns the storage; the ordinary pipeline
+ * shares legacy's slots, which has none for them).
  */
+export function listBindsModuleInitGlobals(
+  list: ts.VariableDeclarationList | undefined,
+  model: ScriptVarModel,
+): boolean {
+  if (isModuleInitVarList(list, model)) return true;
+  return model === "with-for-in-heads" && list !== undefined && isTopLevelStatementDeclaration(list.declarations[0]!);
+}
+
+/** The `let`/`const` flag of a module binding declaration; a leaf's is its declaration list's. */
 export function moduleBindingLexicalFlags(declaration: ts.VariableDeclaration | ts.BindingElement): ts.NodeFlags {
-  return ts.isVariableDeclaration(declaration)
-    ? declaration.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)
-    : ts.NodeFlags.None;
+  return (bindingDeclarationList(declaration)?.flags ?? ts.NodeFlags.None) & (ts.NodeFlags.Let | ts.NodeFlags.Const);
 }
 
 type VarBinding = ts.VariableDeclaration | BindingLeaf;
@@ -113,8 +122,11 @@ function moduleInitVarBindings(sourceFile: ts.SourceFile, model: ScriptVarModel)
  * other module-init binding ({@link moduleInitVarBindings}). Appending them moves no statement declaration's
  * binding id.
  */
-export function moduleBindingDeclarationOrder(sourceFile: ts.SourceFile, model: ScriptVarModel): readonly ts.Node[] {
-  const declarations = sourceFile.statements.flatMap((statement): readonly ts.Node[] =>
+export function moduleBindingDeclarationOrder(
+  sourceFile: ts.SourceFile,
+  model: ScriptVarModel,
+): readonly IrModuleBindingDeclaration[] {
+  const declarations = sourceFile.statements.flatMap((statement): readonly ts.VariableDeclaration[] =>
     ts.isVariableStatement(statement) ? statement.declarationList.declarations : [],
   );
   return [...declarations, ...moduleInitVarBindings(sourceFile, model)];
@@ -182,6 +194,6 @@ export function isModuleInitGlobalDeclaration(
   if (isTopLevelStatementDeclaration(declaration)) return true;
   return (
     (model === "with-for-in-heads" || !ts.isExternalModule(declaration.getSourceFile())) &&
-    isModuleInitVarList(bindingDeclarationList(declaration), model)
+    listBindsModuleInitGlobals(bindingDeclarationList(declaration), model)
   );
 }

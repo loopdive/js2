@@ -16,6 +16,7 @@ import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
+import { emitDefineDataProperty } from "./define-data-property.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import { lowerUnresolvableRead } from "./function-object-lowering.js";
 
@@ -108,8 +109,7 @@ function hasOwn(builder: IrFunctionBuilder, target: IrValueId, key: IrValueId) {
 /** Eval-owned properties are either absent or writable, enumerable and configurable
  * data properties of an earlier closed eval. Admission proves this before lowering. */
 function defineEvalGlobal(builder: IrFunctionBuilder, target: IrValueId, key: IrValueId, value: IrValueId): void {
-  const flags = builder.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, irVal({ kind: "f64" }));
-  builder.emitCall(irIntrinsicFuncRef("js.object.define-data"), [target, key, value, flags], null);
+  emitDefineDataProperty(builder, target, key, value, FULL_DATA_DESCRIPTOR);
 }
 /** CreateGlobalVarBinding(name, true) preserves a binding created by an earlier call. */
 function declareEvalGlobalVar(builder: IrFunctionBuilder, name: string): void {
