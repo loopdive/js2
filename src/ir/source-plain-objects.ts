@@ -108,8 +108,8 @@ export function programObjects(
   let deletes = false;
   let createsFromPrototype = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
-  let namesMatch = false;
-  let namesMatchResult = false;
+  let namesRegExpStringMethod = false;
+  let needsMatchArray = false;
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
   let mathOwnProperties = false;
@@ -246,8 +246,8 @@ export function programObjects(
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
-      namesMatch ||= node.text === STRING_MATCH_METHOD;
-      namesMatchResult ||= namesMatch || node.text === REGEXP_EXEC_METHOD;
+      namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
+      needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
         const owners = realmObjectsOfMethod(node.text);
         if (owners.length === 0) methodValues.add(node.text);
@@ -281,11 +281,10 @@ export function programObjects(
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
-  // A string `match` argument makes a RegExp, so a program that can call String.prototype.match holds that family.
-  if (namesMatch && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
-  // (#7715) The realm's `exec`, and (#7920) String.prototype.match through it, answer an Array, so a program that can
-  // call either holds the Array family.
-  if (namesMatchResult && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+  // Both match and search construct a RegExp when the argument has no corresponding symbol method.
+  if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
+  // RegExpBuiltinExec creates an Array for a successful exec, match or search.
+  if (needsMatchArray && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
   // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
   // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
   // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The

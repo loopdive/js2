@@ -995,6 +995,17 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [I32] },
     body: ({ kernel }, tx) => buildSourceFunctionIsConstructorDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
+  "js.object.same-value": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "local.get", index: 1 },
+        { op: "call", funcIdx: nativeBuiltinFunctionOperands(tx, kernel).sameValue },
+      ],
+    }),
+  },
   "js.object.inherits": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ layouts, kernel }, tx) =>
