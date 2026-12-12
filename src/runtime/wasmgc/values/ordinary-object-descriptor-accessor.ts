@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import { buildDescriptorCurrentLookup } from "./string-exotic-define-body.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import {
@@ -146,6 +147,7 @@ function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): 
         },
       ],
     },
+    ...(d.mappedArguments ? detachMappedArgument(propEntryTypeIdx, 12) : []),
     // merge flags: spec = (hf >> 3) & 6 (E/C only — accessors carry no W)
     // nf = (efl & ~0x0F) | ((efl & 6 & ~spec) | (hf & spec)) | FLAG_ACCESSOR
     // (locals 7/8 are scratch here; this path returns before grow uses them)

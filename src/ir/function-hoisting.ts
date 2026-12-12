@@ -18,12 +18,12 @@ import { onPreparedDynamicLane } from "./function-object-lowering.js";
 export function matchingVarBinding(
   declaration: ts.VariableDeclaration,
   scope: ReadonlyMap<string, ScopeBinding>,
-): Extract<ScopeBinding, { kind: "local" | "slot" }> | undefined {
+): Extract<ScopeBinding, { kind: "local" | "slot" | "mappedParameter" }> | undefined {
   const { name, parent } = declaration;
   if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
     return undefined;
   const binding = scope.get(name.text);
-  return (binding?.kind === "local" || binding?.kind === "slot") &&
+  return (binding?.kind === "local" || binding?.kind === "slot" || binding?.kind === "mappedParameter") &&
     binding.bodyVar === enclosingFunctionBody(declaration)
     ? binding
     : undefined;

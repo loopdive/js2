@@ -924,11 +924,17 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   if (capture.backend.target === "standalone") {
     const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
     const normalize = normalizer && emittedProgramBindingIndex(emission, irUnitCallableBindingId(normalizer.id));
-    const slots = emittedNativeRealmSlots(emission)?.sourceObjects;
+    const runtime = emittedNativeRealmSlots(emission);
+    const slots = runtime?.sourceObjects;
     const get = slots?.find((row) => row.feature === "js.object.get");
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
     if (get && guard && normalize?.space === "function")
-      registerPropertyReadSlots(mod.types, { get: get.index, guard: guard.index, normalize: normalize.index });
+      registerPropertyReadSlots(mod.types, {
+        get: get.index,
+        guard: guard.index,
+        normalize: normalize.index,
+        numbers: runtime?.numericCarriers,
+      });
   }
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,

@@ -72,6 +72,25 @@ describe("#7609 A1 — script-level this is the global object", () => {
   );
 
   it.each([
+    [
+      "a declared Script var supplies the descriptor value",
+      "var value = 17; var obj = {}; Object.defineProperty(obj, 'x', (this)); var out = String(obj.x);",
+    ],
+    [
+      "a descriptor map reads the current value on each conversion",
+      "this.value = 2; var a = Object.create(null, {x: (this)}); this.value = 9; var b = {}; Object.defineProperties(b, {y: globalThis}); var out = String(a.x) + ',' + String(b.y);",
+    ],
+    [
+      "reads inherited descriptor fields through the live prototype",
+      "var obj = {}; Object.defineProperty(Object.prototype, 'enumerable', {get: function(){ return true; }, configurable: true}); Object.defineProperty(obj, 'x', this); delete Object.prototype.enumerable; var out = String(Object.getOwnPropertyDescriptor(obj, 'x').enumerable);",
+    ],
+    [
+      "an empty global descriptor creates a property with default attributes",
+      "var obj = Object.create(null, {x: this}); var d = Object.getOwnPropertyDescriptor(obj, 'x'); var out = String(d.value) + String(d.writable) + String(d.enumerable) + String(d.configurable);",
+    ],
+  ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
+
+  it.each([
     ["a read through a var holding it", "var o = {}; var g = this; var v = g.x;"],
     ["a read through a closure's capture", "var g = this; var f = function(){ return g.x; }; var v = f();"],
     ["a for-in over it", "var o = {}; var n = 0; for (var k in this) n++;"],

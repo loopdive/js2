@@ -31,7 +31,7 @@ export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): 
  * element's key or default) that names a binding not yet initialized, its own included, reads it in its TDZ: a
  * ReferenceError the entry does not raise.
  */
-function readsParameterInTdz(parameters: readonly ts.ParameterDeclaration[]): boolean {
+function readsParameterInTdz(parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[]): boolean {
   let reads = false;
   const uninitialized = new Set(parameters.flatMap((parameter) => [...collectPatternBindingNames(parameter.name)]));
   const readsUninitialized = (node: ts.Node): boolean =>
@@ -57,7 +57,10 @@ function readsParameterInTdz(parameters: readonly ts.ParameterDeclaration[]): bo
 }
 
 /** A list with a TDZ read (`readsParameterInTdz`) is refused. */
-export function refuseParameterTdzReads(parameters: readonly ts.ParameterDeclaration[], funcName: string): void {
+export function refuseParameterTdzReads(
+  parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[],
+  funcName: string,
+): void {
   if (readsParameterInTdz(parameters))
     demoteToLegacy("param-shape-rejected", `ir/from-ast: a parameter reads a binding in its TDZ (${funcName})`);
 }
