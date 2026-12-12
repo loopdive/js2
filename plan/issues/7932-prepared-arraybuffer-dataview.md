@@ -145,9 +145,9 @@ ready after finding 1.
 | 6 | Nit: a comment line over 120 columns in `realm-static-call.ts`. | Fixed. |
 | 7 | Nit: `throw new Error` where siblings use `fail(...)`. | Rebutted. `fail` is a private function of two other modules; the nearest sibling, `native-realm-arrays.ts`, throws the same way. |
 
-Also in this pass: `tests/issue-3518-native-realm-requirements.test.ts` gained the row `%String.prototype.search%`.
-Main's #7969 added it to the catalog without the row, so the test fails on main b3af88fca; this PR changes that file,
-and the pre-push hook runs it.
+Also in this pass: `tests/issue-3518-native-realm-requirements.test.ts` gained the rows main added to the catalog
+without updating it (`%String.prototype.search%` from #7969, the four case-conversion methods from #7972), so the
+test fails on main b3af88fca and ecc7e2a6e; this PR changes that file, and the pre-push hook runs it.
 
 ## Result
 
@@ -158,12 +158,14 @@ sets, on a shared box under load (1-minute load 15-30).
 | Set | Files | Base pass | Branch pass | Pass → not pass |
 | --- | --- | --- | --- | --- |
 | Lane subset: every ES2015 file naming `ArrayBuffer` or `DataView`, 300 of 466 evenly spaced | 300 | 0 | 133 | 0 |
-| ES5 sample (`es5-700.txt`) | 700 | 574 | 601 | 0 |
+| ES5 sample (`es5-700.txt`) | 700 | 607 | 607 | 0 |
 
-The ES5 difference is load, not this change: all 27 files that pass only on the branch are compile timeouts in the
-base run (33 timeouts on base, 6 on the branch). No file passes on base and fails on the branch. In the lane subset
-14 branch files timed out the same way, so 133 is a lower bound. The 1,000-file ES2015 sample was not re-run in this
-pass.
+The ES5 numbers include one re-run of the files that hit the compile timeout under load: 33 on base (first run 574,
+all 33 pass alone) and 6 on the branch (first run 601, all 6 pass alone). The same 607 files pass on both. The six
+branch re-runs ran after main ecc7e2a6e was merged in (it merged cleanly; the merge commit also shortens this
+PR's rows in `native-source-objects.ts`, which main had brought to its size limit, and adds main's new String
+rows to `tests/issue-3518`). In the lane subset 14 branch files timed out and were not re-run, so 133 is a lower
+bound. The 1,000-file ES2015 sample was not re-run in this pass.
 
 What the subset's 167 other files need (branch run): `Symbol` as a value (45), detaching through
 `structuredClone` (41), a TypedArray constructor (15), `Reflect` in the harness's `isConstructor` (16), an
