@@ -24,19 +24,7 @@ import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
-import { COLLECTION_BRAND, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
-import {
-  buildCollectionClear,
-  buildCollectionCreate,
-  buildCollectionEntry,
-  buildCollectionFind,
-  buildCollectionNext,
-  buildCollectionPut,
-  buildCollectionRemove,
-  createRealmCollection,
-  type CollectionOperands,
-} from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
-import { KEYED_COLLECTIONS } from "../../../shared/contracts/keyed-collections.js";
+import { GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -175,6 +163,7 @@ import {
   type NativeObjectDescriptorReservations,
 } from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { COLLECTION_STORAGE_ROWS } from "./native-realm-collections.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
@@ -211,7 +200,7 @@ export interface NativeSourceObjectDependencies {
   /** (#7692) Where the program asks for them: the keys the realm left out of the built-in objects it holds. */
   readonly unheld?: UnheldKeys;
   readonly asciiMethodBag?: TypeReservation;
-  /** (#7933) Where the realm creates keyed collections: their carrier. */
+  /** (#7933) Where the realm stores keyed collections: their carrier. */
   readonly collections?: TypeReservation;
   /** (#7732) The realm's BigInt carriers, which its BigInt rows build and read. */
   readonly bigints: NativeBigIntReservations;
@@ -284,24 +273,6 @@ function parseNumberBindings(
     nativeStrTypeIdx: layout.nativeStrTypeIdx,
     nativeStrDataTypeIdx: layout.nativeStrDataTypeIdx,
     flatString: () => flat,
-  };
-}
-/** (#7933) The operands of the keyed collections' storage bodies. */
-function collectionOperands(
-  { collections, layouts, kernel }: NativeSourceObjectDependencies,
-  tx: PhysicalModuleReservations,
-): CollectionOperands {
-  if (!collections) fail("missing collection storage");
-  const d = nativeBuiltinFunctionOperands(tx, kernel);
-  return {
-    collectionTypeIdx: tx.physicalIndex(collections),
-    objectTypeIdx: layouts.object.typeIndex,
-    mapTypeIdx: layouts.propMap.typeIndex,
-    vectorTypeIdx: d.vectorTypeIdx,
-    vectorArrayTypeIdx: d.vectorArrayTypeIdx,
-    newVector: d.newVector,
-    push: d.push,
-    sameValue: d.sameValue,
   };
 }
 type Signature = { readonly params: readonly ValType[]; readonly results: readonly ValType[] };
@@ -665,49 +636,7 @@ const ROWS = {
       return writeRealmDateTime(tx.physicalIndex(date));
     },
   },
-  // (#7933) The keyed collections' storage (`realm-collection-bodies.ts`).
-  "js.object.create-collection": {
-    signature: { params: [I32], results: [EXTERNREF] },
-    body: (dependencies, tx) => {
-      const d = collectionOperands(dependencies, tx);
-      const { objects, initializer } = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-      return buildCollectionCreate(
-        KEYED_COLLECTIONS.flatMap(({ name }, selector) => {
-          const prototype = objects.find(({ id }) => id === `%${name}.prototype%`);
-          if (!prototype) return [];
-          const held: Instr[] = [
-            { op: "call", funcIdx: initializer },
-            { op: "global.get", index: prototype.global },
-          ];
-          return [{ selector, create: createRealmCollection(d, held, COLLECTION_BRAND[name]) }];
-        }),
-      );
-    },
-  },
-  "js.object.collection-find": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [F64] },
-    body: (dependencies, tx) => buildCollectionFind(collectionOperands(dependencies, tx)),
-  },
-  "js.object.collection-next": {
-    signature: { params: [EXTERNREF, F64], results: [F64] },
-    body: (dependencies, tx) => buildCollectionNext(collectionOperands(dependencies, tx)),
-  },
-  "js.object.collection-entry": {
-    signature: { params: [EXTERNREF, F64, I32], results: [EXTERNREF] },
-    body: (dependencies, tx) => buildCollectionEntry(collectionOperands(dependencies, tx)),
-  },
-  "js.object.collection-put": {
-    signature: { params: [EXTERNREF, F64, EXTERNREF, EXTERNREF], results: [] },
-    body: (dependencies, tx) => buildCollectionPut(collectionOperands(dependencies, tx)),
-  },
-  "js.object.collection-remove": {
-    signature: { params: [EXTERNREF, F64], results: [] },
-    body: (dependencies, tx) => buildCollectionRemove(collectionOperands(dependencies, tx)),
-  },
-  "js.object.collection-clear": {
-    signature: { params: [EXTERNREF], results: [] },
-    body: (dependencies, tx) => buildCollectionClear(collectionOperands(dependencies, tx)),
-  },
+  ...COLLECTION_STORAGE_ROWS,
   "js.object.try-ascii-token-region": {
     signature: {
       params: [
