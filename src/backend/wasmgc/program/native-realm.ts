@@ -637,6 +637,11 @@ function reserveKernelResources(
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const unheld = unheldKeysOf(pack.requirements.description);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
+    intrinsicSelectors: new Set(
+      pack.requirements.description.objectUses.flatMap(({ feature, selector }) =>
+        feature === "js.object.intrinsic" && selector !== undefined ? [selector] : [],
+      ),
+    ),
     ...(features.some((feature) => feature === "js.object.create-arguments" || feature === "js.object.symbol-iterator")
       ? { symbolBox: symbols.functions.box }
       : {}),

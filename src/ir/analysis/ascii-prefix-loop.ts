@@ -2,6 +2,7 @@
 
 import { ts } from "../../ts-api.js";
 import { namesBeforeScript, resolvesToSourceBinding } from "./ast-scope.js";
+import { proveTriviaShape } from "./ascii-trivia-shape.js";
 import { hasDynamicScope, isBindingSiteName, identifierWritesOf, stripParens } from "../../shared/binding-writes.js";
 
 export interface PrefixPlan {
@@ -894,6 +895,11 @@ export function asciiPrefixMethodIdentity(node: ts.Node): string | undefined {
           found.add(plan.forwardSource);
           found.add(plan.readerSource);
         }
+        const trivia = planAsciiSwitch(item)?.trivia;
+        if (trivia) {
+          found.add(trivia.lineSource);
+          found.add(trivia.blockSource);
+        }
       }
       if (ts.isBlock(item) && ts.isFunctionExpression(item.parent) && item.statements.length === 6) {
         const plan = planAsciiTokenRegion(item);
@@ -1019,5 +1025,34 @@ export function planAsciiSwitch(loop: ts.WhileStatement) {
     const mask = effect === "consume" ? consume : exit;
     mask[char >>> 5]! |= 1 << (char & 31);
   }
-  if (consume.some(Boolean) && exit.some(Boolean)) return { position, input, consume, exit };
+  if (!consume.some(Boolean) || !exit.some(Boolean)) return;
+  const shape =
+    switchStep(dispatch, local.name, 160, position, label.label.text) === "consume"
+      ? proveTriviaShape(dispatch, position, input, label.label.text, facts(source))
+      : undefined;
+  const lineSource = shape && sourceMethodIdentity(shape.line);
+  const blockSource = shape && sourceMethodIdentity(shape.block);
+  const lineTarget = shape?.line.parent;
+  const blockTarget = shape?.block.parent;
+  const trivia =
+    shape &&
+    lineSource &&
+    blockSource &&
+    lineTarget &&
+    blockTarget &&
+    ts.isBinaryExpression(lineTarget) &&
+    ts.isPropertyAccessExpression(lineTarget.left) &&
+    ts.isBinaryExpression(blockTarget) &&
+    ts.isPropertyAccessExpression(blockTarget.left)
+      ? {
+          options: shape.options,
+          locations: shape.locations,
+          callback: shape.callback,
+          lineMethod: lineTarget.left.name.text,
+          lineSource,
+          blockMethod: blockTarget.left.name.text,
+          blockSource,
+        }
+      : undefined;
+  return { position, input, consume, exit, trivia };
 }

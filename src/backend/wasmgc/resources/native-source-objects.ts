@@ -63,6 +63,7 @@ import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../
 import {
   buildSourceObjectCreateDefinition,
   buildSourceObjectCreateWithPrototypeDefinition,
+  buildSourceObjectGetPrototypeOfDefinition,
   buildSourceObjectInheritsDefinition,
   buildSourceObjectSetDefinition,
   buildSourceObjectHasDefinition,
@@ -122,8 +123,8 @@ import {
   DATE_PROTOTYPE_ID,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
-  MATH_ID,
-  MATH_OWN_PROPERTIES_SELECTOR,
+  realmIntrinsicSelector,
+  NATIVE_INTRINSIC_SELECTORS,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_ID,
@@ -173,6 +174,7 @@ import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
+  readonly intrinsicSelectors: ReadonlySet<number>;
   readonly symbolBox?: FunctionReservation;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
@@ -371,31 +373,33 @@ function arrayTailBody(kind: "read" | "pop" | "push"): Body {
   };
 }
 
-function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "terminator"): Body {
+function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "terminator" | "trivia"): Body {
   return (dependencies, tx) => {
     const { kernel, flatten, asciiMethodBag, toBoolean } = dependencies;
     const source = nativeBuiltinFunctionOperands(tx, kernel);
     const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
     const id = realmMethodId("String.prototype", "charCodeAt");
     const methodBag = asciiMethodBag && tx.physicalIndex(asciiMethodBag);
-    const sliceId = realmMethodId("String.prototype", "slice");
-    const mode =
-      kind === "switch" || kind === "terminator"
-        ? ({ kind } as const)
-        : methodBag === undefined
-          ? undefined
-          : kind === "methods"
-            ? ({ kind, methodBag } as const)
-            : kind === "dispatch"
-              ? toBoolean && ({ kind, methodBag, toBoolean: toBoolean.handle } as const)
-              : kernel.entries.some((entry) => entry.id === sliceId)
-                ? ({
-                    kind,
-                    methodBag,
-                    slice: nativeBuiltinFunctionSingletonBinding(tx, kernel, sliceId).getter.handle,
-                    sliceKey: literalKey(tx, dependencies)("slice"),
-                  } as const)
-                : undefined;
+    const mode = (() => {
+      if (kind === "switch" || kind === "terminator") return { kind } as const;
+      if (methodBag === undefined) return;
+      if (kind === "methods") return { kind, methodBag } as const;
+      if (kind === "dispatch") return toBoolean && ({ kind, methodBag, toBoolean: toBoolean.handle } as const);
+      const name = kind === "word" ? "slice" : "indexOf";
+      const method = realmMethodId("String.prototype", name);
+      if (!kernel.entries.some((entry) => entry.id === method)) return;
+      const getter = nativeBuiltinFunctionSingletonBinding(tx, kernel, method).getter.handle;
+      const key = literalKey(tx, dependencies)(name);
+      return kind === "word"
+        ? { kind, methodBag, slice: getter, sliceKey: key }
+        : {
+            kind,
+            methodBag,
+            boxedBoolean: dependencies.values.types.boxedBoolean.typeIndex,
+            indexOf: getter,
+            indexOfKey: key,
+          };
+    })();
     if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
       return {
         locals: [],
@@ -673,6 +677,33 @@ const ROWS = {
     literals: ["charCodeAt"],
     body: asciiCursorBody("switch"),
   },
+  "js.object.scan-proven-trivia": {
+    signature: {
+      params: [
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+      ],
+      results: [I32],
+    },
+    literals: ["charCodeAt", "indexOf"],
+    body: asciiCursorBody("trivia"),
+  },
   "js.object.scan-ascii-word": {
     signature: {
       params: [
@@ -936,6 +967,10 @@ const ROWS = {
         sameValue: nativeBuiltinFunctionOperands(tx, kernel).sameValue,
       }),
   },
+  "js.object.get-prototype-of": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
+  },
   "js.object.try-array-push-one": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: arrayTailBody("push"),
@@ -1012,7 +1047,7 @@ const ROWS = {
   },
   "js.object.intrinsic": {
     signature: { params: [I32], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => {
+    body: ({ kernel, intrinsicSelectors }, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, kernel);
       // (#7561, #7609) A held object (a prototype, the global object), (#7574) and the realm's root where the program
       // can obtain it. (#7557) Function.prototype, the bootstrap entry (named by its behavior, aliased by its id), is a
@@ -1041,14 +1076,14 @@ const ROWS = {
           ]
         );
       };
-      const intrinsicValues = NATIVE_VALUE_INTRINSICS.flatMap((id, selector) => {
+      const intrinsicValues = NATIVE_VALUE_INTRINSICS.flatMap((id) => {
         const instrs = value(id);
         if (!instrs) return [];
-        const identity = { selector, value: instrs };
-        return id === MATH_ID &&
-          kernel.requests.requirements.objects?.some((row) => row.id === id && row.ordinaryProperties)
-          ? [identity, { selector: MATH_OWN_PROPERTIES_SELECTOR, value: instrs }]
-          : [identity];
+        const identity = { selector: realmIntrinsicSelector(id), value: instrs };
+        const aliases = [...intrinsicSelectors].filter(
+          (selector) => selector !== identity.selector && NATIVE_INTRINSIC_SELECTORS[selector] === id,
+        );
+        return [identity, ...aliases.map((selector) => ({ selector, value: instrs }))];
       });
       return { ...buildSourceObjectIntrinsicDefinition({ values: intrinsicValues }), intrinsicValues };
     },

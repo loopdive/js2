@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7609 A1 — `this` at script level through the strict Prepared entry: the realm's global object, in sloppy and strict
-// scripts alike. Its identity, `typeof` and truthiness answer as node's; it is sealed, so a read or write of its
-// properties, and its enumeration, end at the run-time abort (the script's bindings stay in their homes). Node runs
-// each program as a script in a fresh realm, where `var` and `this` are the script's own; each agreement also runs
-// with a wrong answer, which must throw.
+// scripts alike. Node supplies the values and descriptors in a fresh Script realm. The kernel also has tests here for
+// the runtime refusal on global keys it cannot resolve. Each agreement run checks that a wrong answer throws.
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -29,6 +27,23 @@ describe("#7609 A1 — script-level this is the global object", () => {
     SLOW,
   );
 
+  it.each([
+    ["NaN", "d.value !== d.value"],
+    ["Infinity", "d.value === 1 / 0"],
+    ["undefined", "d.value === void 0"],
+  ])(
+    "exposes the immutable global %s through its own descriptor",
+    (key, valueCheck) =>
+      agreesWithNode(
+        `var g = this, d = Object.getOwnPropertyDescriptor(g, "${key}");
+         var out = String(${valueCheck}) + String(d.writable) + String(d.enumerable) + String(d.configurable);`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
   it(
     "leaves `this` in a method, a constructor, a nested closure and strict code without a receiver as it was",
     () =>
@@ -44,8 +59,19 @@ describe("#7609 A1 — script-level this is the global object", () => {
     SLOW,
   );
 
+  it(
+    "creates an ordinary property on a direct write through the script receiver",
+    () =>
+      agreesWithNode(
+        'this.a1Probe = 1; var d = Object.getOwnPropertyDescriptor(this, "a1Probe"); var out = [d.value,d.writable,d.enumerable,d.configurable].join(",");',
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
   it.each([
-    ["a write through this", "var o = {}; this.a1Probe = 1;"],
     ["a read through a var holding it", "var o = {}; var g = this; var v = g.x;"],
     ["a read through a closure's capture", "var g = this; var f = function(){ return g.x; }; var v = f();"],
     ["a for-in over it", "var o = {}; var n = 0; for (var k in this) n++;"],

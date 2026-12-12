@@ -289,7 +289,14 @@ export function dynamicPrototypeMethodCall(
       ]),
     );
   }
-  if (tests.length === 0) return undefined;
+  // With no source dispatcher, a held static may still be a callable with an unavailable algorithm.
+  // The same fallback distinguishes that function from a non-callable value.
+  if (
+    tests.length === 0 &&
+    (b.program.objects.functions ||
+      ![...b.program.objects.staticValues].some((value) => nativeObjectStatic(value) === undefined))
+  )
+    return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
     const callable = b.fresh();

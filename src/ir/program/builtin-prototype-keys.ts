@@ -320,7 +320,7 @@ export const WRAPPER_OF_PRIMITIVE = {
 } as const satisfies Readonly<Record<string, NativeWrapperConstructor>>;
 
 /** (#7354 P1, G1) The realm's selector of the built-in function object `id` (`js.object.intrinsic`). */
-export const realmIntrinsicSelector = (id: string): number => NATIVE_VALUE_INTRINSICS.indexOf(id);
+export { realmIntrinsicSelector } from "../../runtime/contracts/native-realm-catalog.js";
 
 /** The string keys the catalog gives the named intrinsics (Annex B members included). */
 export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet<string> {

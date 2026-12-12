@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
-import { isNonReferenceName, skipOuterExpressions } from "../shared/binding-writes.js";
+import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import { isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
+import { literalFieldName } from "./fnctor-field-writes.js";
 import { moduleInitBindings } from "./module-init-vars.js";
 import { BUILTIN_RUNG_NAMES, OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
 import { moduleDeclares } from "./select-planned-closure-operands.js";
@@ -15,27 +16,56 @@ export function scriptVarProperties(
   sources: readonly ts.SourceFile[],
   isGlobalObject: (node: ts.Expression) => boolean,
   coercesArgument: (callee: ts.Expression) => boolean,
+  scriptReceiverWrites: boolean,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
   // The conversion methods OrdinaryToPrimitive reads from the global object when a call coerces it.
   const conversions = new Set<string>();
-  let implicit: ReadonlySet<string> = new Set();
+  const implicit = new Set<string>();
+  const receiverSymbols = new Set<ts.Symbol>();
+  const receiverProperties = new Map<string, boolean>();
   if (!script.isDeclarationFile) {
     const observed = new Set<string>();
+    const receiverWrites = new Map<string, Set<ts.Node>>();
+    const otherMemberUses = new Set<string>();
     let dynamicScope = false;
+    let dynamicCode = false;
     const keyOf = (expression: ts.Expression | undefined) => {
       const key = expression && skipOuterExpressions(expression);
       if (key && ts.isStringLiteralLike(key)) observed.add(key.text);
     };
     const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && node.text === "eval") dynamicCode = true;
       if (ts.isWithStatement(node)) dynamicScope = true;
-      if (
-        (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
-        isGlobalObject(skipOuterExpressions(node.expression))
-      ) {
-        if (ts.isPropertyAccessExpression(node)) observed.add(node.name.text);
-        else keyOf(node.argumentExpression);
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const receiver = skipOuterExpressions(node.expression);
+        const key = literalFieldName(node);
+        if (key !== undefined) {
+          if (isGlobalObject(receiver)) observed.add(key);
+          const target = outermostParenthesized(node);
+          const site = target.parent;
+          if (
+            scriptReceiverWrites &&
+            receiver.kind === ts.SyntaxKind.ThisKeyword &&
+            ts.isBinaryExpression(site) &&
+            site.left === target &&
+            site.operatorToken.kind === ts.SyntaxKind.EqualsToken
+          ) {
+            const sites = receiverWrites.get(key);
+            if (sites) sites.add(site);
+            else receiverWrites.set(key, new Set([site]));
+          } else if (scriptReceiverWrites) otherMemberUses.add(key);
+        }
+      } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const name = skipOuterExpressions(node.left);
+        if (
+          ts.isIdentifier(name) &&
+          !excludedGlobalKey(name.text) &&
+          name.getSourceFile() === script &&
+          checker.getSymbolAtLocation(name) === undefined
+        )
+          implicit.add(name.text);
       } else if (
         ts.isBinaryExpression(node) &&
         node.operatorToken.kind === ts.SyntaxKind.InKeyword &&
@@ -69,8 +99,17 @@ export function scriptVarProperties(
       }
       ts.forEachChild(node, visit);
     };
+    // A sloppy assignment to an unbound name creates a property even if the script never spells `this`.
+    visit(script);
+    if (dynamicScope || dynamicCode) implicit.clear();
     for (const source of sources)
-      if (source.text.includes("this") || source.text.includes("globalThis") || source.text.includes("\\"))
+      if (
+        source !== script &&
+        (source.text.includes("this") ||
+          source.text.includes("globalThis") ||
+          source.text.includes("\\") ||
+          (scriptReceiverWrites && (source.text.includes("eval") || source.text.includes("with"))))
+      )
         visit(source);
     const unavailable = new Set<string>();
     for (const statement of script.statements) {
@@ -105,10 +144,36 @@ export function scriptVarProperties(
     for (const name of unavailable) names.delete(name);
     for (const declaration of declarations)
       if (!names.has((declaration.name as ts.Identifier).text)) declarations.delete(declaration);
-    implicit = implicitScriptGlobals(checker, script);
+    // An ordinary write on a function receiver can reach the same global object a Script reads.
+    // Grant the key while absent; the runtime checks the actual receiver on every access.
+    if (!dynamicScope) {
+      for (const [key, sites] of receiverWrites) {
+        if (
+          (!observed.has(key) && !otherMemberUses.has(key)) ||
+          excludedGlobalKey(key) ||
+          unavailable.has(key) ||
+          names.has(key) ||
+          annexBWritesScriptBinding(script, key)
+        )
+          continue;
+        // TypeScript can bind a top-level property assignment as if the assignment declared a variable.
+        const symbol = checker.resolveName(key, script, ts.SymbolFlags.Value, false);
+        if (symbol) {
+          if (!symbol.declarations?.length || !symbol.declarations.every((d) => sites.has(d))) continue;
+          if (!dynamicCode && observed.has(key)) receiverSymbols.add(symbol);
+        }
+        // An ordinary object access consults the live descriptor. A bare name also needs
+        // proof that dynamic code cannot have introduced an intervening binding.
+        receiverProperties.set(key, observed.has(key));
+        if (!dynamicCode && observed.has(key)) implicit.add(key);
+      }
+    }
   }
-  const resolvesImplicit = (node: ts.Identifier) =>
-    implicit.has(node.text) && !isNonReferenceName(node) && checker.getSymbolAtLocation(node) === undefined;
+  const resolvesImplicit = (node: ts.Identifier) => {
+    if (!implicit.has(node.text) || isNonReferenceName(node)) return false;
+    const symbol = checker.getSymbolAtLocation(node);
+    return symbol === undefined || receiverSymbols.has(symbol);
+  };
   return {
     source: script,
     names,
@@ -128,47 +193,23 @@ export function scriptVarProperties(
     },
     /** The property exists only once a sloppy write created it: a read before that is a ReferenceError. */
     mayBeAbsent: resolvesImplicit,
-    /** The names of `implicit` the startup of `file` hands the realm as keys only a write creates. */
-    createdIn: (file: ts.SourceFile) => (file === script && implicit.size ? [...implicit].sort() : undefined),
+    /** A property read through an alias can reach a sloppy function's global receiver after it escapes. */
+    createdIn: (file: ts.SourceFile, receiverMayEscape: boolean) => {
+      if (file !== script) return undefined;
+      const keys = new Set(implicit);
+      for (const [key, observedOnGlobal] of receiverProperties)
+        if (observedOnGlobal || receiverMayEscape) keys.add(key);
+      return keys.size ? [...keys].sort() : undefined;
+    },
   };
 }
 
-/**
- * (#7372 slice 3) The names an assignment writes as properties of the global object (§6.2.5.6 PutValue on an
- * unresolvable reference: sloppy code creates the property, strict code throws while it is absent): the checker binds
- * them to nothing, the realm serves no global of that name, and the global object's prototype chain cannot answer
- * them. A standard global the realm does not model (`escape`, `WeakRef`) is kept out by the first rule: the program's
- * lib declares it. None when the script spells `eval` (code the graph does not hold may declare one) or has a `with`
- * (an object may bind one).
- */
-function implicitScriptGlobals(checker: ts.TypeChecker, script: ts.SourceFile): ReadonlySet<string> {
-  const created = new Set<string>();
-  const excluded = new Set<string>();
-  let dynamicCode = false;
-  const visit = (node: ts.Node): void => {
-    if (ts.isWithStatement(node) || (ts.isIdentifier(node) && node.text === "eval")) dynamicCode = true;
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-    ) {
-      const target = skipOuterExpressions(node.left);
-      if (ts.isIdentifier(target) && checker.getSymbolAtLocation(target) === undefined) {
-        const name = target.text;
-        if (
-          isProvidedGlobalName(name) ||
-          REALM_GLOBAL_NAMES.has(name) ||
-          OBJECT_PROTOTYPE_KEYS.has(name) ||
-          name === "arguments"
-        )
-          excluded.add(name);
-        else if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken) created.add(name);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(script);
-  if (dynamicCode) return new Set();
-  for (const name of excluded) created.delete(name);
-  return created;
+function excludedGlobalKey(name: string): boolean {
+  return (
+    isProvidedGlobalName(name) ||
+    REALM_GLOBAL_NAMES.has(name) ||
+    OBJECT_PROTOTYPE_KEYS.has(name) ||
+    name === "arguments" ||
+    !name.length
+  );
 }
