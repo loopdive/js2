@@ -77,7 +77,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "./ordinary-obje
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
-import { scriptVarProperties } from "./script-var-properties.js";
+import { excludedGlobalKey, scriptVarProperties } from "./script-var-properties.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { isClassMemberDeclaration } from "./class-values.js";
 import {
@@ -385,6 +385,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
     readonly localNeedsDynamicCarrier?: (declaration: ts.VariableDeclaration) => boolean;
+    readonly withFallbackIsGlobalProperty?: (id: ts.Identifier, outer: ts.WithStatement) => boolean;
     readonly unresolvedNameIsAbsent?: (node: ts.Identifier) => boolean;
     /** (#7354 Fa) The all-dynamic signature of an unannotated function expression, if the lane admits one. */
     readonly dynamicClosureSignature?: (expression: ts.FunctionLikeDeclaration) => Signature | undefined;
@@ -595,6 +596,7 @@ export function programDynamicContracts(
     topLevelThis,
     isolatedSymbolBinding,
     propertyVars?.resolves,
+    input.codeStrictness,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
@@ -666,6 +668,28 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
+          withFallbackIsGlobalProperty: (id, outer) => {
+            if (
+              !scriptReceiverWrites ||
+              startupSources.length !== 1 ||
+              id.getSourceFile() !== entry ||
+              excludedGlobalKey(id.text)
+            )
+              return false;
+            const symbol = checker.resolveName(id.text, outer, ts.SymbolFlags.Value, false);
+            return (
+              !symbol ||
+              (!!symbol.declarations?.length &&
+                symbol.declarations.every(
+                  (d) =>
+                    ts.isBinaryExpression(d) &&
+                    d.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+                    ts.isPropertyAccessExpression(d.left) &&
+                    d.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+                    d.left.name.text === id.text,
+                ))
+            );
+          },
           unresolvedNameIsAbsent: absentProgramGlobal(
             checker,
             sourceFiles,
@@ -824,7 +848,8 @@ function receiverBindings(
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node) || materializesStableArguments(node);
+      closuresReadArgumentsEntry ||=
+        readsOwnArgumentsEntry(node) || materializesStableArguments(node, functionCodeStrict !== undefined);
       coercesReceiver ||= ambientThisStrict === false;
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;

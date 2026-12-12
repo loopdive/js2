@@ -16,8 +16,8 @@ goal: ir-full-coverage
 sprint: current
 depends_on: [7928]
 related: [7839, 7844, 7831]
-# 2026-12-12: src/ir/from-ast.ts +18: the wiring of three positions into the one pattern walker (a module-global
-# binder for a top-level pattern, the pattern head of the dynamic for-of, the catch parameter). The walker itself is
+# 2026-12-12: src/ir/from-ast.ts +13: the wiring of two positions into the one pattern walker (a module-global
+# binder for a top-level pattern, the pattern head of the dynamic for-of). The walker itself is
 # src/ir/dynamic-binding-pattern.ts. src/ir/module-bindings.ts +2: one rule in `scriptVarHomeOf` (a lexical pattern
 # leaf asks the lexical home classifier), which belongs to the resolver that already asks it.
 loc-budget-allow:
@@ -70,7 +70,9 @@ Target structure: every position reuses the one walker for dynamic sources (`low
   element is ES2018 and stays refused by name.
 - **For-of head**: `lowerForOfDynamic` binds a pattern head per iteration through `lowerBindingPattern`. The dynamic
   arm is chosen before the vec-only head checks. A `var` head stays refused.
-- **Catch parameter**: the payload slot read as the dynamic value, then `lowerBindingPattern`.
+- **Catch parameter**: planned here as the payload slot read through `lowerBindingPattern`. #7965 landed the object
+  pattern case on main on 2026-12-12 while this branch was open; the merge takes main's mechanism unchanged, and an
+  array pattern in a catch parameter stays refused by its rule.
 - **TypeError of a literal `null`/`undefined` source**: `PatternLoweringHost.typeError` names the maker;
   `emitThrowTypeErrorAlways` takes it like its siblings. On the Prepared dynamic lane it is the realm's contract.
 - **Tails**: `isPreparedFallthroughTail` admits a for-of and a `let`/`const` statement, which already lower through
@@ -80,7 +82,7 @@ Acceptance:
 
 - Correctness: `tests/issue-7953-prepared-pattern-positions.test.ts` agrees with Node on top-level `var`/`let`/`const`
   patterns (hoisting, repeated `var`, TDZ, a closure reading a leaf), array rest (nested, after elisions, with a
-  setter on `Array.prototype`), for-of heads (per-iteration capture), catch parameters and literal nullish sources;
+  setter on `Array.prototype`), for-of heads (per-iteration capture) and literal nullish sources;
   it checks that an object rest element and a `var` for-of head are refused by name.
 - No ES5 or ES2015 pass is lost.
 - Code quality: no second pattern walker; one rule for which leaves are globals; no flag parameters; the ordinary
@@ -99,9 +101,9 @@ the run-time abort.
 | --- | --- |
 | Array rest: holes, a fresh array (`r !== v`, `Array.isArray`, prototype), writes to the rest array, defaults nested in a rest pattern | agree with Node |
 | Top-level patterns: a closure writing a `let` leaf, TDZ read before the pattern, `var` pattern inside `try`, block-level `let` pattern with a closure, arithmetic on leaves, `for (var [i, j] = …;;)`, nested and computed keys, getter and default evaluation order, hoisted `typeof` of a later leaf | agree with Node |
-| Catch parameter: thrown object, array (with elision and rest), string, number, a caught `TypeError`/`ReferenceError`/`RangeError`, nested `try`, `finally`, at top level | agree with Node |
+| Catch parameter (this branch's own lowering, probed before #7965 merged; the merge then took main's mechanism and dropped it): thrown object, array, string, number, caught errors, nested `try`, `finally` | agreed with Node |
 | For-of head: `break`/`continue` with labels, a leaf written in the body, `return` in the body, a `null` element (TypeError), at top level, a `let`/`const` pattern as a function's last statement with a closure | agree with Node |
-| Refused by name at compile time: a write to a `const` leaf, a `let` leaf shadowed in a block, a closure capturing a top-level `for (let [i] …)` leaf, a `var` for-of head, a `var` leaf sharing its name with a function declaration, a repeated `var` whose first declarator is typed, a `this.leaf = …` write, a catch leaf shadowing a function `var` | no wrong value |
+| Refused by name at compile time: a write to a `const` leaf, a `let` leaf shadowed in a block, a closure capturing a top-level `for (let [i] …)` leaf, a `var` for-of head, a `var` leaf sharing its name with a function declaration, a repeated `var` whose first declarator is typed, a `this.leaf = …` write | no wrong value |
 | Run-time abort (the Prepared path's designated trap, a test fails and never passes wrongly): an array pattern over a string or a `Map` (the walker's precondition is a realm array, as in #7928), a leaf read through the global object (`this.leaf`, `"leaf" in this`: the realm's "unmodelled %GlobalObject%" abort, the same as for a plain `let` today), a method read from a thrown number | no wrong value |
 
 Findings and resolution:
@@ -112,10 +114,14 @@ Findings and resolution:
 2. No probe found a wrong value. The refusals and aborts above are recorded as what remains.
 3. Code quality, checked against the plan: one pattern walker (`lowerDynamicBindingPattern`) for all positions; one
    rule for which leaves are globals (`listBindsModuleInitGlobals`); no new module was needed; no flag parameter was
-   added; `src/ir/from-ast.ts` grows by 18 lines of wiring, `src/ir/module-bindings.ts` by 2.
+   added; `src/ir/from-ast.ts` grows by 13 lines of wiring, `src/ir/module-bindings.ts` by 2.
 
-Four of the probe groups are now cases of the root test (evaluation order, computed keys, a top-level for-of and
-catch pattern, labelled exits, a caught error, and the two new refusals).
+Three of the probe groups are now cases of the root test (evaluation order, computed keys, a top-level for-of
+pattern, labelled exits, and the two new refusals).
+
+3. Merge with main on 2026-12-12: #7965 (PR #8030) had landed catch object patterns in the same lines of
+   `lowerTryStatement`. Resolved by taking main's side whole; the catch cases left this issue's test, which #7965's
+   test covers.
 
 ## Result
 

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7953 — on the Prepared path a binding pattern over a dynamic value (#7928) binds in every declaration position:
-// a top-level `var`/`let`/`const` (its leaves are script globals), a for-of head and a catch parameter. An array
-// pattern's rest element collects the remaining iterator steps into a new array. Each compile takes seconds, so the
-// sub-checks are batched.
+// a top-level `var`/`let`/`const` (its leaves are script globals) and a for-of head (the catch parameter is #7965's).
+// An array pattern's rest element collects the remaining iterator steps into a new array. Each compile takes seconds,
+// so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -58,7 +58,7 @@ var out = f() + "|" + setter() + "|" + log;`,
 );
 
 it(
-  "a for-of head and a catch parameter take a pattern; a per-iteration leaf is captured per iteration",
+  "a for-of head takes a pattern; a per-iteration leaf is captured per iteration",
   async () =>
     agreesWithNode(`function loop() {
   var s = "";
@@ -70,15 +70,10 @@ it(
 }
 var n = 0;
 function tail() { for (const { a } of [{ a: 1 }, { a: 2 }]) n += a; }
-function caught() {
-  try { throw { message: "m", list: [1, 2] }; }
-  catch ({ message, list: [a, b = 5, ...r], z = 9 }) { return message + a + b + z + r.length; }
-}
-function nullish() { try { throw null; } catch ({ a }) { return "no"; } }
 function head() { for (let { a } of [null]) n++; }
 function kind(f) { try { f(); return "ok"; } catch (e) { return e.constructor.name; } }
 tail();
-var out = loop() + "|" + n + "|" + caught() + "|" + kind(nullish) + kind(head);`),
+var out = loop() + "|" + n + "|" + kind(head);`),
   SLOW,
 );
 
@@ -94,7 +89,7 @@ var out = kind(obj) + kind(arr) + kind(last);`),
 );
 
 it(
-  "review cases: evaluation order, computed keys, a top-level for-of and catch pattern, labelled exits, a caught error",
+  "review cases: evaluation order, computed keys, a top-level for-of pattern, labelled exits",
   async () =>
     agreesWithNode(
       `var log = "";
@@ -104,8 +99,6 @@ var k = "x";
 var { [k]: v, [k + "y"]: w = 2 } = { x: 1 };
 var s = "";
 for (const { p, q: [c] } of [{ p: 1, q: [2] }, { p: 3, q: [4] }]) s += p + c;
-try { throw { m: 1, n: [2] }; } catch ({ m, n: [t] }) { s += m + t; }
-function caught() { try { null.x; } catch ({ message, constructor }) { return typeof message + (constructor === TypeError); } }
 function labelled(l) {
   var r = "";
   outer: for (const [x, y] of l) {
@@ -114,7 +107,7 @@ function labelled(l) {
   }
   return r;
 }
-var out = log + a + b + "|" + v + w + "|" + s + "|" + caught() + "|" + labelled([[1, [{ c: 1 }]], [2, []], [3, [{ c: 2 }, { c: 9 }]], [4, []]]);`,
+var out = log + a + b + "|" + v + w + "|" + s + "|" + labelled([[1, [{ c: 1 }]], [2, []], [3, [{ c: 2 }, { c: 9 }]], [4, []]]);`,
       true,
       runnerOptions(),
     ),
