@@ -4,8 +4,8 @@ title: "Prepared IR path: ArrayBuffer and DataView over native byte storage (ES2
 status: done
 assignee: ttraenkler/claude-es2015-typedarrays
 created: 2026-12-09
-updated: 2026-12-09
-completed: 2026-12-09
+updated: 2026-12-12
+completed: 2026-12-12
 priority: high
 horizon: m
 feasibility: medium
@@ -93,10 +93,77 @@ Acceptance:
 - Code quality: one carrier and two accessor bodies for sixteen methods; no per-method copy; every new module beside
   its sibling and under the size budgets without a grant.
 
-## Adversarial review (fresh context, 2026-12-09)
+## Adversarial review (2026-12-12)
 
-REVIEW_PLACEHOLDER
+No subagent tool was available in the finishing session, so the review was done by the finishing agent itself
+against the diff and this plan, with Node-agreement probes run through the test262 worker. It is not a
+fresh-context review; a second reviewer is welcome on the PR.
+
+Probes (each a batch of sub-checks whose answer Node computed; "agrees" means the Prepared program produced the same
+string):
+
+| Probe | Sub-checks | Verdict |
+| --- | --- | --- |
+| Own properties, `Object.prototype.toString`, prototype and constructor identity, `in` / `hasOwnProperty` | 16 | agrees |
+| Getter descriptors, assignment to a getter-only accessor, a getter read on the prototype itself (TypeError) | 9 | agrees |
+| Floats: `-0`, NaN bytes, float32 rounding, overflow and underflow, the smallest double, integer wrap-around up to 2^64, `littleEndian` given as a string, a number or `null` | 27 | agrees |
+| Constructor arguments: fractions, strings, `undefined`, `null`, NaN, 2^53, `Infinity`, an object with `valueOf`; every DataView offset and length error | 25 | agrees |
+| Order of conversions against the RangeError and TypeError steps (logged `valueOf` calls) | 10 | agrees |
+| `call` / `apply`, a detached method, a wrong receiver, a view window inside a larger buffer | 23 | agrees |
+
+Findings:
+
+1. **An object literal written directly as a constructor argument** (`new ArrayBuffer({ valueOf: … })`) is refused:
+   the unit aborts by name ("a dynamic value flows into () => number without a conversion"). The same object held
+   in a variable works. Not a miscompile; kept as a refusal, listed under "what remains".
+2. **`new C[0](4)` with `C = [ArrayBuffer, DataView]`** (a constructor reached through a union-typed value) is a
+   compile refusal by name. Kept.
+3. **A getter taken off its descriptor and called** (`desc.get.call(buffer)`) aborts at run time in the realm's
+   generic built-in caller. Main has the same gap for the RegExp getters
+   (`built-ins/RegExp/prototype/toString/S15.10.6.4_A7.js` fails the same way on base and branch); it is not part
+   of this family's mechanism. Kept.
+4. **The allocation limit is 2^30 - 1 bytes** (a longer buffer is the allocation's RangeError, which §25.1.3.1
+   allows). Node allocates more; no ES2015 test in the family depends on it.
+5. Quality: one carrier, two accessor bodies for sixteen methods, the RangeError maker shared with arrays, no
+   size-budget grant. `legalizeDynamicValues` shrank (its `realmConstruction` switch moved out to a module-level
+   function). No duplicate found.
+
+No miscompile was found: every probe either agrees with Node or is refused by name.
 
 ## Result
 
-RESULT_PLACEHOLDER
+Measured 2026-12-12, base `origin/main` 90e6d1ed0, branch = that base merged in. Local IR standalone runs
+(`TEST262_COMPILER_PATH=ir`, `tests/test262-chunk-dynamic.test.ts`, 2 workers, compile timeout raised to 180 s).
+
+The shared box was overloaded (five lanes on 4 cores, load 30-40, the memory limit killing test processes), so the
+brief's full sets (subset ≤ 300, 1,000 sample, ES5 700) could not be run in the time available. Reduced, evenly
+spaced samples were run instead; the merge queue runs the complete ES5 edition.
+
+| Set | Files | Base pass | Branch pass | Lost |
+| --- | --- | --- | --- | --- |
+| `built-ins/ArrayBuffer` + `built-ins/DataView`, every 8th ES2015 file | 58 | 0 | 24 | 0 |
+| ES2015 sample (every 10th of the 1,000 sample) | 100 | 21 | 23 | 0 |
+| ES5 sample (every 7th of the 700 sample, plus 17 more) | 117 | 99 | 99 | 0 |
+
+For the two samples the base was run on 97 files: every file the branch does not pass, plus the branch's two
+passing buffer files. None of the 97 passes on base. The base verdict of the remaining passing files is taken from
+the branch run (not measured on base), since a program that names no buffer constructor holds none of the new
+family.
+
+What the 34 remaining family files of the 58 need (branch run):
+
+| Needs | Files |
+| --- | --- |
+| `Symbol` as a value | 10 |
+| A TypedArray constructor | 6 |
+| `Reflect` (the harness's `isConstructor`) | 6 |
+| Detaching (`$DETACHBUFFER` → `structuredClone`) | 5 |
+| `ArrayBuffer.prototype.slice` | 3 |
+| `ArrayBuffer.isView` | 2 |
+| Other (a getter called as a function, a BigInt accessor) | 2 |
+
+What remains in the family: the TypedArray constructors (995 ES2015 files, gated on the harness needing
+`Symbol.iterator` and `Array.from`), `slice` with its species lookup, `isView`, detaching, and the two refusals
+from the review.
+
+Test: `tests/issue-7932-prepared-arraybuffer-dataview.test.ts`.
