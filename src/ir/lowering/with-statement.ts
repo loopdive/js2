@@ -9,6 +9,9 @@ import {
 import { PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { globalBindingProperty } from "../literal-dynamic-code-lowering.js";
+import { lowerUnresolvableRead } from "../function-object-lowering.js";
+import { irBool } from "../boolean-brand.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { demoteToLegacy, refuseUnselected } from "../outcomes.js";
 import { emitPreparedHasProperty } from "../native-in.js";
@@ -46,32 +49,92 @@ export function closedWithEnvironment(
 type Mutation = NonNullable<ReturnType<typeof withMutation>>;
 type WithWrite = WithVarInitializer | Mutation;
 
-export function preparedWithWrites(body: ts.Statement, allowVar: boolean): readonly WithWrite[] | undefined {
-  const mutation = withMutation(body);
-  return mutation ? [mutation] : allowVar ? preparedWithVarInitializers(body) : undefined;
+interface WithWrites {
+  readonly inner: readonly ts.Identifier[];
+  readonly writes: readonly WithWrite[];
 }
 
+export function preparedWithWrites(body: ts.Statement, allowVar: boolean): WithWrites | undefined {
+  const inner: ts.Identifier[] = [];
+  for (;;) {
+    while (ts.isBlock(body) && body.statements.length === 1) body = body.statements[0]!;
+    if (!ts.isWithStatement(body)) break;
+    if (!ts.isIdentifier(body.expression) || !preparedWithBindingName(body.expression.text)) return;
+    inner.push(body.expression);
+    body = body.statement;
+  }
+  const mutation = withMutation(body);
+  const writes = mutation ? [mutation] : allowVar && !inner.length ? preparedWithVarInitializers(body) : undefined;
+  return writes && { inner, writes };
+}
+
+/** Resolve from innermost to outermost. An absent binding reaches lexical lookup at the caller. */
+function resolveWithBinding(
+  targets: readonly IrValueId[],
+  key: IrValueId,
+  b: IrFunctionBuilder,
+  global: string | undefined,
+) {
+  if (targets.length === 1 && !global)
+    return { target: targets[0]!, found: emitPreparedHasProperty(b, targets[0]!, key) };
+  const lookup = (i: number): IrValueId => {
+    if (i < 0 && !global) return b.emitDynUndefined();
+    const target = i < 0 ? globalBindingProperty(b, global!, irDynamic()).target : targets[i]!;
+    return b.emitIfElseValue(
+      emitPreparedHasProperty(b, target, key),
+      () => target,
+      () => (i < 0 ? b.emitDynUndefined() : lookup(i - 1)),
+      irDynamic(),
+    );
+  };
+  const target = lookup(targets.length - 1);
+  return { target, found: b.emitUnary("i32.eqz", b.emitTagTest(target, JS_TAG_IDS.Undefined), irBool()) };
+}
 /** Resolve each reference before reading the property or evaluating an initializer.
  * A getter may delete its property; PutValue still uses the original receiver. */
 export function emitPreparedWithWrites(
   receiverValue: IrValueId,
-  writes: readonly WithWrite[],
+  plan: WithWrites,
   builder: IrFunctionBuilder,
   lowerValue: (expr: ts.Expression) => IrValueId,
   mutateMember: (write: Mutation, member: { target: IrValueId; key: IrValueId; sloppy: boolean }) => void,
   writeOuter: (write: WithWrite) => void,
+  hasGlobalFallback: (name: ts.Identifier) => boolean,
 ): void {
-  const target = builder.emitCall(irRuntimeFuncRef(PREPARED_WITH_OBJECT), [receiverValue], irDynamic());
-  if (target === null) throw new Error("Prepared with ToObject has no result");
-  for (const write of writes) {
-    const key = builder.emitBox(builder.emitStringConst(write.name.text), irDynamic(JS_TAG_IDS.String));
+  const toObject = (value: IrValueId) => {
+    const object = builder.emitCall(irRuntimeFuncRef(PREPARED_WITH_OBJECT), [value], irDynamic());
+    if (object === null) throw new Error("Prepared with ToObject has no result");
+    return object;
+  };
+  const keyOf = (name: ts.Identifier) =>
+    builder.emitBox(builder.emitStringConst(name.text), irDynamic(JS_TAG_IDS.String));
+  const targets = [toObject(receiverValue)];
+  for (const name of plan.inner) {
+    const key = keyOf(name);
+    const global = hasGlobalFallback(name);
+    const { target, found } = resolveWithBinding(targets, key, builder, global ? name.text : undefined);
+    const value = builder.emitIfElseValue(
+      found,
+      () => builder.emitDynMemberGet(target, key),
+      () => (global ? lowerUnresolvableRead(name.text, builder) : lowerValue(name)),
+      irDynamic(),
+    );
+    targets.push(toObject(value));
+  }
+  for (const write of plan.writes) {
+    const key = keyOf(write.name);
+    const global = plan.inner.length > 0 && hasGlobalFallback(write.name);
+    const { target, found } = resolveWithBinding(targets, key, builder, global ? write.name.text : undefined);
     builder.emitIfStmt({
-      cond: emitPreparedHasProperty(builder, target, key),
+      cond: found,
       then: builder.collectBodyInstrs(() => {
         if ("expr" in write) mutateMember(write, { target, key, sloppy: true });
         else builder.emitDynMemberSet(target, key, lowerValue(write.initializer), true);
       }),
-      else: builder.collectBodyInstrs(() => writeOuter(write)),
+      else: builder.collectBodyInstrs(() => {
+        if (global) lowerUnresolvableRead(write.name.text, builder);
+        else writeOuter(write);
+      }),
     });
   }
 }

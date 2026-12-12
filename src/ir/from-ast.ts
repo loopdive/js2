@@ -1095,6 +1095,7 @@ export interface IrFromAstResolver
   /** (#7118) Every declaration of the identifier's symbol is a lib one. */
   isLibOnlyBinding?(node: ts.Identifier): boolean;
   /** (#7354 Ty) Closed world: a name the program does not declare is absent from its global environment. */
+  withFallbackIsGlobalProperty?(id: ts.Identifier, outer: ts.WithStatement): boolean;
   unresolvedNameIsAbsent?(node: ts.Identifier): boolean;
   /** (#7127) The module's builtin-prototype brand companion is seeded. */
   builtinProtoCompanionSeeded?(): boolean;
@@ -12575,6 +12576,11 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
         else lowerIdentifierAssignment(write.name, write.initializer, outer);
         joinScopeStringEncodingFacts(cx.scope, [cx.scope, outer.scope]);
       },
+      (name) =>
+        cx.moduleBindings !== undefined &&
+        !cx.scope.has(name.text) &&
+        !resolvesToSourceBinding(name) &&
+        cx.resolver?.withFallbackIsGlobalProperty?.(name, stmt) === true,
     );
     return;
   }
