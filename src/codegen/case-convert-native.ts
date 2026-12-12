@@ -11,7 +11,7 @@
 //    ever touching a Unicode table. Only a code unit >= 0x80 bails out to the
 //    full path below. This is safe because ASCII has NO length-changing and NO
 //    context-sensitive case mappings — verified against the generated tables:
-//    the only ASCII entries in LOWER_CASE_RUNS/UPPER_CASE_RUNS are exactly the
+//    the only ASCII entries in tables.LOWER_CASE_RUNS/tables.UPPER_CASE_RUNS are exactly the
 //    `A-Z`/`a-z` +-32 runs, and the lowest source code point in either special
 //    (1:N) table is U+00DF (`ß`, upper) / U+03A3 (`Σ`, lower — Final_Sigma), so
 //    no ASCII input can reach a special or conditional rule.
@@ -33,16 +33,8 @@
 import type { ArrayTypeDef, Instr, ValType, WasmFunction } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
-import {
-  CASED_RANGES,
-  CASE_IGNORABLE_RANGES,
-  ASTRAL_LOWER_CASE_RUNS,
-  ASTRAL_UPPER_CASE_RUNS,
-  LOWER_CASE_RUNS,
-  LOWER_CASE_SPECIAL,
-  UPPER_CASE_RUNS,
-  UPPER_CASE_SPECIAL,
-} from "./case-tables.js";
+import * as hostedCaseTables from "../shared/contracts/hosted-case-tables.js";
+import * as standaloneCaseTables from "../shared/contracts/standalone-case-tables.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
 
 const i32: ValType = { kind: "i32" };
@@ -378,6 +370,7 @@ export function emitNativeCaseConversion(
 ): void {
   if (ctx.funcMap.has("__str_toUpperCase_uni")) return;
 
+  const tables = ctx.targetProfile.environment === "javascript" ? hostedCaseTables : standaloneCaseTables;
   const strRef: ValType = { kind: "ref", typeIdx: anyStrTypeIdx };
   // Immutable i32 array type for the case tables. Reuse if already registered.
   let i32ArrTypeIdx = ctx.caseTableArrTypeIdx;
@@ -707,18 +700,13 @@ export function emitNativeCaseConversion(
     // (#5152) Supplementary-plane simple case mappings. The scan below walks
     // UTF-16 code UNITS, so a surrogate pair never matched the BMP runs and
     // astral letters (Deseret, Adlam, Warang Citi, …) passed through unmapped.
-    const astralGlobal = caseTableGlobal(
-      ctx,
-      tableGlobals,
-      `__case_${tag}_astral`,
-      finalSigma ? ASTRAL_LOWER_CASE_RUNS : ASTRAL_UPPER_CASE_RUNS,
-      i32ArrTypeIdx,
-    );
+    const astralRuns = finalSigma ? tables.ASTRAL_LOWER_CASE_RUNS : tables.ASTRAL_UPPER_CASE_RUNS;
+    const astralGlobal = caseTableGlobal(ctx, tableGlobals, `__case_${tag}_astral`, astralRuns, i32ArrTypeIdx);
     const casedGlobal = finalSigma
-      ? caseTableGlobal(ctx, tableGlobals, "__case_cased", CASED_RANGES, i32ArrTypeIdx)
+      ? caseTableGlobal(ctx, tableGlobals, "__case_cased", tables.CASED_RANGES, i32ArrTypeIdx)
       : undefined;
     const ignorableGlobal = finalSigma
-      ? caseTableGlobal(ctx, tableGlobals, "__case_ignorable", CASE_IGNORABLE_RANGES, i32ArrTypeIdx)
+      ? caseTableGlobal(ctx, tableGlobals, "__case_ignorable", tables.CASE_IGNORABLE_RANGES, i32ArrTypeIdx)
       : undefined;
     // params: s(0)
     // locals: len(1) srcData(2) sOff(3) runs(4) spec(5) specN(6), source/
@@ -1201,8 +1189,8 @@ export function emitNativeCaseConversion(
     } as unknown as WasmFunction);
   };
 
-  makeStr("__str_toUpperCase_uni", "__case_simple_upper", UPPER_CASE_RUNS, UPPER_CASE_SPECIAL);
-  makeStr("__str_toLowerCase_uni", "__case_simple_lower", LOWER_CASE_RUNS, LOWER_CASE_SPECIAL);
+  makeStr("__str_toUpperCase_uni", "__case_simple_upper", tables.UPPER_CASE_RUNS, tables.UPPER_CASE_SPECIAL);
+  makeStr("__str_toLowerCase_uni", "__case_simple_lower", tables.LOWER_CASE_RUNS, tables.LOWER_CASE_SPECIAL);
 
   // (#40 / #2191) Re-point the PUBLIC `__str_toUpperCase` / `__str_toLowerCase`
   // helper names directly at the Unicode `_uni` funcIdx in BOTH resolution maps
