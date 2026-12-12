@@ -220,7 +220,7 @@ import {
 } from "./analysis/i32-slots.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { lowerDelete, lowerDeleteStatement } from "./delete-lowering.js";
-import { lowerDynamicBindingPattern } from "./dynamic-binding-pattern.js";
+import { isObjectCatchPattern, lowerDynamicBindingPattern } from "./dynamic-binding-pattern.js";
 import {
   isDynamicClosureSignature,
   lowerDynamicDefault,
@@ -16713,39 +16713,34 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
   let catchClause: { payloadSlot: number; body: readonly IrInstr[] } | undefined;
   let catchScopeOut: Map<string, ScopeBinding> | undefined;
   if (stmt.catchClause) {
-    let payloadSlot = -1;
-    const catchScope = new Map(tryMayWriteScope);
-    if (stmt.catchClause.variableDeclaration && ts.isIdentifier(stmt.catchClause.variableDeclaration.name)) {
-      // Allocate an externref slot to receive the caught exception. The
-      // lowerer prepends a `local.set` at handler entry to pop the
-      // payload off the Wasm stack into this slot.
-      const varName = stmt.catchClause.variableDeclaration.name.text;
-      payloadSlot = cx.builder.declareSlot(`__catch_${varName}`, { kind: "externref" });
-      // Bind the catch variable as a slot read so identifier reads
-      // inside the handler emit `local.get` against the slot.
-      // (#7106) Where the dynamic carrier is an externref the thrown payload
-      // already IS that carrier, and the selector's move-only scan treats the
-      // binding as dynamic. Read it as one, as the for-in head is read, so
-      // `"…" + e` and `e instanceof TypeError` take the dynamic operations the
-      // selector admitted.
-      const catchIsCarrier = cx.resolver?.dynamicCarrierIsExternref?.() === true;
-      catchScope.set(varName, {
-        kind: "slot",
-        slotIndex: payloadSlot,
-        type: irVal({ kind: "externref" }),
-        ...(catchIsCarrier ? { asType: irDynamic() } : {}),
-      });
-    } else if (stmt.catchClause.variableDeclaration) {
-      // Destructuring catch — selector should have rejected this.
+    const declaration = stmt.catchClause.variableDeclaration;
+    const name = declaration?.name;
+    const catchIsCarrier = cx.resolver?.dynamicCarrierIsExternref?.() === true;
+    const pattern = name && !ts.isIdentifier(name) ? name : undefined;
+    if (pattern && !(cx.unselected && catchIsCarrier && isObjectCatchPattern(pattern)))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: destructuring catch param not in slice 9 (${cx.funcName})`);
-    }
+    const slotName = name && ts.isIdentifier(name) ? name.text : "pattern";
+    const payloadSlot = name ? cx.builder.declareSlot(`__catch_${slotName}`, { kind: "externref" }) : -1;
+    const catchScope = new Map(tryMayWriteScope);
     const catchCx: LowerCtx = { ...cx, scope: catchScope };
-    const catchBody = cx.builder.collectBodyInstrs(() =>
-      lowerBlockStatements(stmt.catchClause!.block.statements, catchCx),
-    );
+    const catchBody = cx.builder.collectBodyInstrs(() => {
+      if (pattern) {
+        refuseParameterTdzReads([declaration!], cx.funcName);
+        for (const bound of collectPatternBindingNames(pattern)) catchScope.delete(bound);
+        lowerBindingPattern(pattern, cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), false, catchCx);
+      } else if (name && ts.isIdentifier(name)) {
+        catchScope.set(name.text, {
+          kind: "slot",
+          slotIndex: payloadSlot,
+          type: irVal({ kind: "externref" }),
+          ...(catchIsCarrier ? { asType: irDynamic() } : {}),
+        });
+      }
+      lowerBlockStatements(stmt.catchClause!.block.statements, catchCx);
+    });
     // Include writes on catch paths that throw before normal completion;
     // those paths still enter `finally` and must not retain narrower facts.
-    catchScopeOut = conservativeStringEncodingScope(stmt.catchClause.block, {
+    catchScopeOut = conservativeStringEncodingScope(pattern ? stmt.catchClause : stmt.catchClause.block, {
       ...catchCx,
       scope: new Map(tryMayWriteScope),
     });
