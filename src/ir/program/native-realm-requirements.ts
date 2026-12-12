@@ -5,6 +5,7 @@ import { REALM_GLOBAL_NAMES, OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-k
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   BUFFER_CONSTRUCTORS,
+  BUFFER_CONTRACTS,
   BUFFER_GETTER_IDS,
   DATE_ID,
   DATE_PROTOTYPE_ID,
@@ -435,14 +436,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // accessors as pinned. ToIndex and a view past its buffer throw the realm's RangeError.
   {
     members: [...familyIntrinsics(BUFFER_CONSTRUCTORS), ...BUFFER_GETTER_IDS],
-    contracts: new Set([
-      "js.object.to-index",
-      "js.object.create-array-buffer",
-      "js.object.create-data-view",
-      "js.object.data-view-length",
-      "js.object.data-view-get",
-      "js.object.data-view-set",
-    ]),
+    contracts: new Set(BUFFER_CONTRACTS),
     base: [...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]), ...BUFFER_GETTER_IDS],
     pinned: pinnedMembers([
       { name: "DataView", creates: (use) => use.feature === "js.object.create-data-view", always: [] },

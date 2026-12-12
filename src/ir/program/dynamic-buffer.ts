@@ -10,9 +10,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
-  DATA_VIEW_ELEMENTS,
+  DATA_VIEW_ACCESSES,
   REALM_BRAND,
-  type DataViewElement,
   type DataViewMethod,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
@@ -20,6 +19,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { i32Const } from "./dynamic-value-chains.js";
 import { isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -123,27 +123,26 @@ export function dataViewMethod(
   name: DataViewMethod,
   result: IrValueId,
 ): IrInstr[] {
-  const stores = name.startsWith("set");
-  const element = DATA_VIEW_ELEMENTS.indexOf(name.slice(3) as DataViewElement);
+  const { selector, stores } = DATA_VIEW_ACCESSES[name];
   const [byteOffset, value, littleEndian] = stores ? args : [args[0], undefined, args[1]];
   const access: Arm = (r) => {
     const [index, number, little, answer] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-    const flag = littleEndian ?? b.fresh();
     const converted = [
       ...toIndex(b, instr, byteOffset, index),
       ...(!stores ? [] : value === undefined ? [numberConst(NaN, number)] : b.toNumber(instr, value, number)),
-      ...(littleEndian === undefined ? [b.intrinsic(instr, "js.value.undefined", [], flag)] : []),
-      b.intrinsic(instr, "js.value.to_boolean", [flag], little),
+      littleEndian === undefined
+        ? i32Const(0, little)
+        : b.intrinsic(instr, "js.value.to_boolean", [littleEndian], little),
     ];
     return stores
       ? [
           ...converted,
-          ...b.selectorCall("js.object.data-view-set", [receiver, index, number, little], element, null),
+          ...b.selectorCall("js.object.data-view-set", [receiver, index, number, little], selector, null),
           b.intrinsic(instr, "js.value.undefined", [], r),
         ]
       : [
           ...converted,
-          ...b.selectorCall("js.object.data-view-get", [receiver, index, little], element, answer),
+          ...b.selectorCall("js.object.data-view-get", [receiver, index, little], selector, answer),
           b.intrinsic(instr, "js.number.box", [answer], r),
         ];
   };

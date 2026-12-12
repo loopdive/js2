@@ -25,7 +25,10 @@ export const BUFFER_FIELD = Object.freeze({
   byteLength: OBJECT_FIELD.nextSeq + 4,
 } as const);
 
-/** The messages these bodies throw (V8's), which the realm's literal plan reserves where it holds the family. */
+/**
+ * The messages these bodies throw, which the realm's literal plan reserves where it holds the family: V8's, but for
+ * `index` and `receiver`, whose V8 text names the argument or the method.
+ */
 export const REALM_BUFFER_LITERALS = Object.freeze({
   index: "Invalid index",
   allocation: "Array buffer allocation failed",

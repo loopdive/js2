@@ -5,11 +5,16 @@
  * the kernel's entries call (`NativeBuiltinFunctionDependencies.algorithms`). Reserved before the kernel, which
  * admits the subtype, and filled once the kernel they read exists. The bodies are `realm-buffer-bodies.ts`.
  */
+import { irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
+import { asVal, type IrType } from "../../../ir/core/types.js";
+import { irOrdinaryObjectCallableDeclaration } from "../../../ir/runtime/ordinary-object-callables.js";
 import {
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
+  BUFFER_CONTRACTS,
   REALM_BRAND,
   bufferGetterId,
+  type BufferContract,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -33,20 +38,18 @@ import { realmRangeError } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 
 const EXT: ValType = { kind: "externref" };
-const F64: ValType = { kind: "f64" };
 const I32: ValType = { kind: "i32" };
 
-/** The family's contracts, each with its body and signature (`ordinary-object-callables.ts` declares the same). */
-const CONTRACTS = {
-  "js.object.to-index": { params: [F64], results: [F64], body: buildToIndexDefinition },
-  "js.object.create-array-buffer": { params: [F64], results: [EXT], body: buildArrayBufferCreateDefinition },
-  "js.object.create-data-view": { params: [EXT, F64], results: [EXT], body: buildDataViewCreateDefinition },
-  "js.object.data-view-length": { params: [EXT, F64], results: [], body: buildDataViewLengthDefinition },
-  "js.object.data-view-get": { params: [EXT, F64, I32, I32], results: [F64], body: buildDataViewGetDefinition },
-  "js.object.data-view-set": { params: [EXT, F64, F64, I32, I32], results: [], body: buildDataViewSetDefinition },
-} as const;
-export type NativeRealmBufferContract = keyof typeof CONTRACTS;
-export const NATIVE_REALM_BUFFER_CONTRACTS = Object.keys(CONTRACTS) as NativeRealmBufferContract[];
+/** The body of each of the family's contracts; its signature is the one the IR declares for it. */
+const BODIES: Readonly<Record<BufferContract, typeof buildToIndexDefinition>> = {
+  "js.object.to-index": buildToIndexDefinition,
+  "js.object.create-array-buffer": buildArrayBufferCreateDefinition,
+  "js.object.create-data-view": buildDataViewCreateDefinition,
+  "js.object.data-view-length": buildDataViewLengthDefinition,
+  "js.object.data-view-get": buildDataViewGetDefinition,
+  "js.object.data-view-set": buildDataViewSetDefinition,
+};
+const declared = (types: readonly IrType[]): ValType[] => types.map((type) => asVal(type)!);
 
 /** Each prototype getter: its catalog id, the brand its receiver carries and the slot it answers. */
 const GETTERS = BUFFER_CONSTRUCTORS.flatMap((owner) =>
@@ -61,7 +64,7 @@ const GETTERS = BUFFER_CONSTRUCTORS.flatMap((owner) =>
 export interface NativeRealmBuffers {
   readonly carrier: TypeReservation;
   readonly bytes: TypeReservation;
-  readonly contracts: Readonly<Record<NativeRealmBufferContract, FunctionReservation>>;
+  readonly contracts: Readonly<Record<BufferContract, FunctionReservation>>;
   /** The getters' functions by catalog id: the kernel's `algorithms`. */
   readonly algorithms: Readonly<Record<string, FunctionReservation>>;
 }
@@ -103,11 +106,11 @@ export function reserveNativeRealmBuffers(
     bytes,
     contracts: Object.freeze(
       Object.fromEntries(
-        NATIVE_REALM_BUFFER_CONTRACTS.map((name) => [
-          name,
-          reserve(name, CONTRACTS[name].params, CONTRACTS[name].results),
-        ]),
-      ) as Record<NativeRealmBufferContract, FunctionReservation>,
+        BUFFER_CONTRACTS.map((name) => {
+          const { params, results } = irOrdinaryObjectCallableDeclaration(irIntrinsicFuncRef(name))!;
+          return [name, reserve(name, declared(params), declared(results))];
+        }),
+      ) as Record<BufferContract, FunctionReservation>,
     ),
     algorithms: Object.freeze(Object.fromEntries(GETTERS.map(({ id, name }) => [id, reserve(name, [EXT], [EXT])]))),
   });
@@ -137,8 +140,7 @@ export function fillNativeRealmBuffers(
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmRangeError(d, kernel),
   };
-  for (const name of NATIVE_REALM_BUFFER_CONTRACTS)
-    tx.fillFunction(buffers.contracts[name], CONTRACTS[name].body(operands));
+  for (const name of BUFFER_CONTRACTS) tx.fillFunction(buffers.contracts[name], BODIES[name](operands));
   for (const { id, brand, slot } of GETTERS)
     tx.fillFunction(buffers.algorithms[id]!, buildBufferGetterDefinition(operands, brand, slot));
 }

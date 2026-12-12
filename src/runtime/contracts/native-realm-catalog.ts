@@ -374,9 +374,26 @@ export const DATA_VIEW_ELEMENTS = Object.freeze([
 ] as const);
 export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
 export type DataViewMethod = `${"get" | "set"}${DataViewElement}`;
-export const DATA_VIEW_METHODS: readonly DataViewMethod[] = Object.freeze(
-  DATA_VIEW_ELEMENTS.flatMap((element): DataViewMethod[] => [`get${element}`, `set${element}`]),
-);
+/** What each accessor does: its element type's selector, and whether it stores. */
+export const DATA_VIEW_ACCESSES = Object.freeze(
+  Object.fromEntries(
+    DATA_VIEW_ELEMENTS.flatMap((element, selector) => [
+      [`get${element}`, { selector, stores: false }],
+      [`set${element}`, { selector, stores: true }],
+    ]),
+  ),
+) as Readonly<Record<DataViewMethod, { readonly selector: number; readonly stores: boolean }>>;
+export const DATA_VIEW_METHODS = Object.freeze(Object.keys(DATA_VIEW_ACCESSES) as DataViewMethod[]);
+/** The realm contracts the family's functions serve. Kept here for the IR and the backend, as the RegExp list is. */
+export const BUFFER_CONTRACTS = Object.freeze([
+  "js.object.to-index",
+  "js.object.create-array-buffer",
+  "js.object.create-data-view",
+  "js.object.data-view-length",
+  "js.object.data-view-get",
+  "js.object.data-view-set",
+] as const);
+export type BufferContract = (typeof BUFFER_CONTRACTS)[number];
 /** The getter-only accessors of each buffer prototype the realm answers from the object's internal slots. */
 export const BUFFER_ACCESSORS = Object.freeze({
   ArrayBuffer: Object.freeze(["byteLength"] as const),

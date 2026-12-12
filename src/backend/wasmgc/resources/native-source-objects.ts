@@ -124,6 +124,7 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import {
+  BUFFER_CONTRACTS,
   DATE_PROTOTYPE_ID,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
@@ -137,6 +138,7 @@ import {
   REGEXP_TEST_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   realmMethodId,
+  type BufferContract,
   type UnheldKeys,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
@@ -173,11 +175,7 @@ import {
   type reserveNativeRealmRegExpResources,
 } from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
-import {
-  NATIVE_REALM_BUFFER_CONTRACTS,
-  type NativeRealmBufferContract,
-  type NativeRealmBuffers,
-} from "./native-realm-buffers.js";
+import { type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
@@ -470,11 +468,11 @@ const STRING_INDEX_OF = {
   },
 } as const satisfies Pick<OwnHelper, "signature" | "body">;
 const BUFFER_ROWS = Object.fromEntries(
-  NATIVE_REALM_BUFFER_CONTRACTS.map((contract) => [
+  BUFFER_CONTRACTS.map((contract) => [
     contract,
     { binds: ({ buffers }: NativeSourceObjectDependencies) => buffers?.contracts[contract] ?? fail("missing buffers") },
   ]),
-) as Record<NativeRealmBufferContract, Extract<Row, { binds: unknown }>>;
+) as Record<BufferContract, Extract<Row, { binds: unknown }>>;
 /** The contracts the realm serves. A new realm-served contract is one row. */
 function freshRecordRow(initializer: FreshRecordInitializer): Extract<Row, { body: Body }> {
   return {

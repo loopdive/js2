@@ -295,13 +295,9 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
  * (#7574) the catalog id of the realm's root, for every IR reader.
  */
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
-/** (#7932) The buffer family's constructors, and a DataView accessor's element types in selector order. */
+/** (#7932) The buffer family's constructors, and what each DataView accessor does. */
 export { BUFFER_CONSTRUCTORS };
-export {
-  DATA_VIEW_ELEMENTS,
-  type DataViewElement,
-  type DataViewMethod,
-} from "../../runtime/contracts/native-realm-catalog.js";
+export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * (#7732) The prototype of a primitive kind that comes with its realm family rather than as a wrapper's: the kind is
