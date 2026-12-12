@@ -86,8 +86,56 @@ Acceptance:
 
 ## Adversarial review
 
-See "Review" below.
+**Not done: the PR stays a draft until it is.** The session that finished this lane had no way to start a
+fresh-context review agent. What stands in for it until then is the author's own probe pass (Prepared standalone
+node-agreement harness, 2026-12-12), which is not a substitute. It found three defects, all fixed in this PR:
+
+1. **Compile failure.** A program that names a collection but creates none (`Map.name`, a method called on a foreign
+   receiver) failed with "missing collection storage": the carrier was reserved only where the realm creates a
+   collection. **Fixed:** `usesCollectionStorage` reserves it for any collection contract.
+2. **Abort instead of a TypeError.** `Map.prototype.size` aborted in a program that creates no collection, because the
+   getter had no algorithm without the carrier. **Fixed:** a held `size` getter reserves the carrier too.
+3. **Wrong answer.** `String(new Map())` and `"" + new Map()` gave `"[object Object]"` where the program does not
+   name `Object`: the implicit root `toString` assumed every object's tag is "Object". **Fixed:** a program that holds
+   the collection family answers through `tagAnswer`, as `Object.prototype.toString.call` already did
+   (`dynamic-value-chains.ts`).
+
+Open points for the reviewer:
+
+- `KeyedCollection.native` (the table) and `ALGORITHMS` (`dynamic-collections.ts`) must name the same methods; nothing
+  checks it at compile time.
+- `familiesOfMethodValue` gives the ungated rung names precedence. Today only `forEach` is in both sets (measured:
+  no realm plain object method overlaps a rung name), so no existing program changes.
+- A `size` getter called as a function value (`descriptor.get.call(map)`) stops at the realm's named abort ("call
+  through a value of a built-in the realm cannot call"), as RegExp's getters do.
 
 ## Result
 
-See "Measurements" below.
+Local IR standalone runs (`tests/test262-chunk-dynamic.test.ts`, 2026-12-12), base = main 90e6d1ed0, branch = that
+main merged with this change. The box was shared by several lanes at load 35-60 with processes killed for memory, so
+the runs used long timeouts and were smaller than the brief asks for. "Lost" = passes on base, not on the branch;
+base was run on every file the branch does not pass.
+
+| Set | Base | Branch | Lost |
+| --- | --- | --- | --- |
+| 300 of the 537 `built-ins/{Map,Set,WeakMap,WeakSet}` files (`sub300`) | 0 | 181 | 0 |
+| 315 of the 700 random ES5 files (the run stopped at its time limit) | ≥ 268 (not run on the 268 the branch passes) | 268 | 0 |
+| 1,000 random ES2015 files | not run | not run | not measured |
+
+Per constructor on `sub300`: Map 45 / 86, Set 65 / 106, WeakMap 39 / 60, WeakSet 32 / 48.
+
+Not measured: the other 237 family files, 385 of the ES5 sample, the 1,000 sample, and anything after the final
+merge of main (728024f9f). The merge queue's ES5 gate is the complete check.
+
+What remains in the family (the 119 `sub300` files that do not pass), by cause:
+
+- Symbol, another lane's (59): `Symbol` not in scope, Symbol keys, `@@toStringTag`, `@@species`, `@@iterator`.
+- Iterator-returning members and built-ins called as values the realm cannot call (34): `entries`, `keys`,
+  `values`, and a `size` getter called through `.call`.
+- `Reflect` (15): `isConstructor`, cross-realm prototypes.
+- A constructor's own property descriptors (`verifyProperty(Map, "length", …)`): the constructor row is
+  identity-only (6).
+- The rest (5): global-object descriptors, a flow rule on `WeakKey` arguments, one iterable failure.
+
+Follow-ups, not filed as issues yet: a hash index for the storage (lookup is linear), compaction of removed entries,
+the iterator members once Symbol lands.
