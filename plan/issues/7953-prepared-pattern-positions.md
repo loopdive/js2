@@ -4,8 +4,8 @@ title: "Prepared IR path: binding patterns in every declaration position, array 
 status: done
 assignee: ttraenkler/claude-es2015-patterns
 created: 2026-12-09
-updated: 2026-12-09
-completed: 2026-12-09
+updated: 2026-12-12
+completed: 2026-12-12
 priority: high
 horizon: m
 feasibility: medium
@@ -16,7 +16,7 @@ goal: ir-full-coverage
 sprint: current
 depends_on: [7928]
 related: [7839, 7844, 7831]
-# 2026-12-09: src/ir/from-ast.ts +17: the wiring of three positions into the one pattern walker (a module-global
+# 2026-12-12: src/ir/from-ast.ts +18: the wiring of three positions into the one pattern walker (a module-global
 # binder for a top-level pattern, the pattern head of the dynamic for-of, the catch parameter). The walker itself is
 # src/ir/dynamic-binding-pattern.ts. src/ir/module-bindings.ts +2: one rule in `scriptVarHomeOf` (a lexical pattern
 # leaf asks the lexical home classifier), which belongs to the resolver that already asks it.
@@ -31,7 +31,7 @@ loc-budget-allow:
 
 #7928 lowered binding patterns over dynamic values, but only inside functions and only where the pattern is a
 `var`/`let`/`const` declaration or a parameter. The remaining refusals, measured 2026-12-09 on main a9df2da8d (local IR
-standalone run of `/home/user/es6/dstr-400.txt`, 400 random files of the 4,271 ES2015 `dstr` files; 92 pass):
+standalone run of 400 random files of the 4,271 ES2015 `dstr` files; 92 pass):
 
 | Refusal | Files of 400 |
 | --- | --- |
@@ -43,7 +43,7 @@ standalone run of `/home/user/es6/dstr-400.txt`, 400 random files of the 4,271 E
 | a `let`/`const` declaration as a function's last statement | 4 |
 
 Assignment patterns (`[a] = v`, 24 files with the for-of heads that are assignment targets) are a separate
-mechanism: #7955.
+mechanism and not part of this issue (id #7955 is reserved for it; no issue file exists yet).
 
 ## Implementation Plan
 
@@ -88,8 +88,61 @@ Acceptance:
 
 ## Adversarial review
 
-PENDING
+Done on 2026-12-12 by the finishing agent itself with about 50 new Node-agreement probes, not by a fresh-context review
+agent (the session had no tool to spawn one). **The fresh-context review that CLAUDE.md requires is still open**, so
+the PR stays a draft until it has run.
+
+What the probes looked for: a wrong value where Node gives another (a miscompile), as opposed to a refusal by name or
+the run-time abort.
+
+| Probe group | Result |
+| --- | --- |
+| Array rest: holes, a fresh array (`r !== v`, `Array.isArray`, prototype), writes to the rest array, defaults nested in a rest pattern | agree with Node |
+| Top-level patterns: a closure writing a `let` leaf, TDZ read before the pattern, `var` pattern inside `try`, block-level `let` pattern with a closure, arithmetic on leaves, `for (var [i, j] = …;;)`, nested and computed keys, getter and default evaluation order, hoisted `typeof` of a later leaf | agree with Node |
+| Catch parameter: thrown object, array (with elision and rest), string, number, a caught `TypeError`/`ReferenceError`/`RangeError`, nested `try`, `finally`, at top level | agree with Node |
+| For-of head: `break`/`continue` with labels, a leaf written in the body, `return` in the body, a `null` element (TypeError), at top level, a `let`/`const` pattern as a function's last statement with a closure | agree with Node |
+| Refused by name at compile time: a write to a `const` leaf, a `let` leaf shadowed in a block, a closure capturing a top-level `for (let [i] …)` leaf, a `var` for-of head, a `var` leaf sharing its name with a function declaration, a repeated `var` whose first declarator is typed, a `this.leaf = …` write, a catch leaf shadowing a function `var` | no wrong value |
+| Run-time abort (the Prepared path's designated trap, a test fails and never passes wrongly): an array pattern over a string or a `Map` (the walker's precondition is a realm array, as in #7928), a leaf read through the global object (`this.leaf`, `"leaf" in this`: the realm's "unmodelled %GlobalObject%" abort, the same as for a plain `let` today), a method read from a thrown number | no wrong value |
+
+Findings and resolution:
+
+1. `lowerDeclarationPattern` passed `d.parent` (a catch clause is also a declaration's parent) to
+   `listBindsModuleInitGlobals`: a type error. Fixed: it asks `bindingDeclarationList(d)`, the existing answer for
+   "the list of this declaration".
+2. No probe found a wrong value. The refusals and aborts above are recorded as what remains.
+3. Code quality, checked against the plan: one pattern walker (`lowerDynamicBindingPattern`) for all positions; one
+   rule for which leaves are globals (`listBindsModuleInitGlobals`); no new module was needed; no flag parameter was
+   added; `src/ir/from-ast.ts` grows by 18 lines of wiring, `src/ir/module-bindings.ts` by 2.
+
+Four of the probe groups are now cases of the root test (evaluation order, computed keys, a top-level for-of and
+catch pattern, labelled exits, a caught error, and the two new refusals).
 
 ## Result
 
-PENDING
+Local IR standalone runs (`TEST262_COMPILER_PATH=ir`, `--target standalone`), 2026-12-12, base = main 90e6d1ed0,
+branch = this branch with that main merged. The box was shared by seven lanes and heavily overloaded, so runs were
+resumed until every file had a verdict other than a load timeout.
+
+| Set | Base pass | Branch pass | Gained | Lost |
+| --- | --- | --- | --- | --- |
+| 400 random ES2015 `dstr` files | 93 | 142 | 49 | 0 |
+| 121 files of the 700-file ES5 sample | not run on the branch's passes | 100 | not measured | 0 |
+| 1,000-file ES2015 sample | not measured | not measured | | |
+
+The ES5 and 1,000-file runs could not be completed: under the load most compiles ended in the runner's timeout and
+workers were killed for lack of memory. Of the ES5 sample, 121 files got a real verdict on the branch (100 pass, 14
+compile errors, 7 fail); base was then run on those 21: none passes there either, so nothing is lost among the 121.
+The full ES5 gate is the merge queue's.
+
+Where the 49 gains come from (base refusal of the gained file): top-level pattern 18, for-of pattern head 7,
+`let`/`const` or for-of as a function's last statement 7, rest element 6, catch parameter 6, literal
+`null`/`undefined` source 5.
+
+Projected on all 4,271 ES2015 `dstr` files this is about +520 passes (an estimate: 49/400 scaled, not a measurement).
+
+What remains in the family (branch refusals in the 400, by size): class methods with patterns (static, generator and
+non-simple parameter lists: 118), arrow and function expressions in the non-Prepared closure subset (68), names not
+in scope at top level such as `Symbol` (30), assignment patterns (`[a] = v`, also as for-of heads: 24), a `var` head
+in a dynamic for-of, object rest (ES2018), and array patterns over iterables that are not realm arrays.
+
+Test: `tests/issue-7953-prepared-pattern-positions.test.ts`.

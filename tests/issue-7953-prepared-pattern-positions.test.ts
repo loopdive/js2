@@ -94,13 +94,45 @@ var out = kind(obj) + kind(arr) + kind(last);`),
 );
 
 it(
-  "an object rest element and a var head over a dynamic value are refused by name",
+  "review cases: evaluation order, computed keys, a top-level for-of and catch pattern, labelled exits, a caught error",
+  async () =>
+    agreesWithNode(
+      `var log = "";
+var src = { get a() { log += "a"; return 1; }, get b() { log += "b"; return undefined; } };
+var { b = (log += "d", 2), a } = src;
+var k = "x";
+var { [k]: v, [k + "y"]: w = 2 } = { x: 1 };
+var s = "";
+for (const { p, q: [c] } of [{ p: 1, q: [2] }, { p: 3, q: [4] }]) s += p + c;
+try { throw { m: 1, n: [2] }; } catch ({ m, n: [t] }) { s += m + t; }
+function caught() { try { null.x; } catch ({ message, constructor }) { return typeof message + (constructor === TypeError); } }
+function labelled(l) {
+  var r = "";
+  outer: for (const [x, y] of l) {
+    if (x === 2) continue;
+    for (const { c } of y) { if (c > 5) break outer; r += x + ":" + c + ";"; }
+  }
+  return r;
+}
+var out = log + a + b + "|" + v + w + "|" + s + "|" + caught() + "|" + labelled([[1, [{ c: 1 }]], [2, []], [3, [{ c: 2 }, { c: 9 }]], [4, []]]);`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "an object rest element, a var for-of head, a write to a const leaf and a leaf sharing a function's name are refused by name",
   async () => {
     expect(await refusal(`function f(o) { var { a, ...r } = o; return a; } var out = f({ a: 1 });`)).toContain(
       "object rest element in a dynamic binding pattern",
     );
     expect(await refusal(`function f(o) { for (var [a] of o) return a; } var out = f([[1]]);`)).toContain(
       "for-of over a dynamic value with a var head",
+    );
+    expect(await refusal(`const [c] = [1]; c = 2; var out = c;`, runnerOptions())).toContain("const-write");
+    expect(await refusal(`var [f] = [1]; function f() {} var out = typeof f;`, runnerOptions())).toContain(
+      "shares its binding with a function declaration",
     );
   },
   SLOW,
