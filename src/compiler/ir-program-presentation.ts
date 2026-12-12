@@ -30,7 +30,7 @@ import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/program-phy
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import { runsAtStartup } from "../ir/program/startup.js";
 import type { WasmModule } from "../ir/types.js";
-import type { IrFunction } from "../ir/core/nodes.js";
+import type { PreparedIrFunction } from "../ir/runtime/contracts/prepared.js";
 import type { IrType } from "../ir/core/types.js";
 import { runIrProgramDriver } from "./ir-program-driver.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
@@ -674,7 +674,7 @@ function captureWitExport(
   exports.push(Object.freeze({ externalName, params: Object.freeze(params), result: result ?? null, ...association }));
 }
 /** (#7874) A generator owner's plan and runtime are censused with its native frame; any other is async demand. */
-const asyncDemand = (fn: Pick<IrFunction, "asyncPlan" | "asyncRuntime">): boolean =>
+const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">): boolean =>
   fn.asyncPlan?.kind !== "generator" && Boolean(fn.asyncPlan || fn.asyncRuntime);
 /**
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
