@@ -2,10 +2,11 @@
   "id": "7915",
   "slice": "s1",
   "assignee": "ttraenkler/codex",
-  "requested_by": "ttraenkler/codex",
-  "status": "in-progress",
+  "requested_by": "git@thomas.traenkler.com",
+  "status": "done",
   "branch": "codex/7915-s1-intrinsic-descriptors",
   "claimed_at": "2026-12-12T13:03:48Z",
-  "updated_at": "2026-12-12T13:03:48Z",
-  "write_id": "54726-fx2zj6wj"
+  "updated_at": "2026-12-12T14:09:00Z",
+  "write_id": "87727-qej35zp2",
+  "released_at": "2026-12-12T14:09:00Z"
 }
