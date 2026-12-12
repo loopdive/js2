@@ -27,6 +27,28 @@ describe("global EvalDeclarationInstantiation", () => {
       "eval('if(false){function f(){}}');if(f!==undefined)throw 1;",
     ],
     ["preserves a previous value at a second eval site", "eval('var f=19');eval('var f');if(f!==19)throw 2;"],
+    [
+      "instantiates a direct function before statements and copies the block binding only when reached",
+      "(0,eval)('if(f()!==1)throw 1;switch(1){case 1:if(f()!==2||this.f()!==1)throw 2;" +
+        "function f(){return 2;}}function f(){return 1;}');if(f()!==2)throw 3;",
+    ],
+    [
+      "retains the outer function across a skipped block",
+      "eval('if(false){function f(){return 2;}}function f(){return 1;}');if(f()!==1)throw 1;",
+    ],
+    [
+      "allocates a fresh function each time a declarations-only eval runs",
+      "var prev;for(var i=0;i<2;i++){eval('var x;function f(){}');if(f===prev)throw 1;prev=f;}",
+    ],
+    [
+      "keeps the last direct function and its decoded name and descriptor",
+      String.raw`eval('function f(){} function \\u0066(x){return x;}');var d=Object.getOwnPropertyDescriptor(this,'f');` +
+        "if(f(3)!==3||f.name!=='f'||f.length!==1||!d.configurable||!d.enumerable||!d.writable||d.value!==f)throw 1;",
+    ],
+    [
+      "reads a replaced global through a saved function from the same eval",
+      "eval('var saved=f;{function f(){return 2;}}function f(){return f;}');if(saved()!==f)throw 1;",
+    ],
     ["reads the same value through the global object", "eval('var f=7');if(this.f!==7)throw 1;"],
     [
       "creates a configurable, enumerable, writable own data property",
@@ -89,6 +111,18 @@ describe("global EvalDeclarationInstantiation", () => {
       "a mutation of the function used to inspect the global object",
       "Object.getOwnPropertyDescriptor=function(o,k){o.f=19;};eval('var f=7');Object.getOwnPropertyDescriptor(this,'f');if(f!==19)throw 1;",
       "global eval is not pristine",
+    ],
+    [
+      "a pre-existing nonconfigurable function target",
+      "Object.defineProperty(this,'f',{value:42});try{eval('function f(){}');throw 1}" +
+        "catch(e){if(!(e instanceof TypeError)||f!==42)throw 2;}",
+      "unmodelled binding",
+    ],
+    [
+      "a configurable accessor as a function declaration target",
+      "Object.defineProperty(this,'f',{set:function(){throw 1;},configurable:true});" +
+        "eval('function f(){}');if(typeof f!=='function')throw 2;",
+      "unmodelled binding",
     ],
     [
       "an inherited property",

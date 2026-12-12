@@ -590,7 +590,11 @@ export function programDynamicContracts(
     sourceFiles,
     declarationValues.length > 0 ||
       blockFunctions.length > 0 ||
-      (functionObjects && literalCode.functionSites.size > 0),
+      (functionObjects &&
+        (literalCode.functionSites.size > 0 ||
+          [...(literalCode.publishingEvalSources?.keys() ?? [])].some((file) =>
+            file.statements.some(ts.isFunctionDeclaration),
+          ))),
     globals,
     topLevelThis,
     isolatedSymbolBinding,
