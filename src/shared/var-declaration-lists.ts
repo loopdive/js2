@@ -105,7 +105,7 @@ export function preparedWithVarInitializers(body: ts.Statement): readonly WithVa
   return collect(body) ? writes : undefined;
 }
 
-function isLiteralVarInitializer(value: ts.Expression): boolean {
+export function isLiteralVarInitializer(value: ts.Expression): boolean {
   return (
     ts.isStringLiteralLike(value) ||
     ts.isNumericLiteral(value) ||
