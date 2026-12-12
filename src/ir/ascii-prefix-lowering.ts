@@ -9,6 +9,7 @@ import {
 import { ts } from "../ts-api.js";
 import {
   planAsciiPrefix,
+  type planAsciiSwitch,
   planAsciiTerminatedLoop,
   planAsciiTokenRegion,
   planAsciiWordEnd,
@@ -298,4 +299,36 @@ export function emitAsciiTerminatedFor(
     IR_BOOL,
   )!;
   b.emitIfStmt({ cond: finished, then: [], else: b.collectBodyInstrs(ordinary) });
+}
+
+/** A proved exit bypasses the original condition after the runtime publishes the cursor. */
+export function lowerAsciiSwitchPlan(
+  b: IrFunctionBuilder,
+  receiver: IrValueId,
+  plan: NonNullable<ReturnType<typeof planAsciiSwitch>>,
+  original: () => IrValueId,
+): IrValueId {
+  const { trivia } = plan;
+  const keys = [plan.position, plan.input];
+  if (trivia)
+    keys.push(
+      trivia.options,
+      trivia.locations,
+      trivia.callback,
+      trivia.lineMethod,
+      trivia.lineSource,
+      trivia.blockMethod,
+      trivia.blockSource,
+    );
+  const exit = b.emitCall(
+    irIntrinsicFuncRef(trivia ? "js.object.scan-proven-trivia" : "js.object.ascii-switch-exit"),
+    [
+      b.emitCoerceToExternref(receiver),
+      ...keys.map((value) => b.emitCoerceToExternref(b.emitStringConst(value))),
+      ...ints(b, [...plan.consume, ...plan.exit]),
+    ],
+    IR_I32,
+  )!;
+  const known = b.emitBinary("i32.ne", exit, zero(b), IR_BOOL);
+  return b.emitIfElseValue(known, () => b.emitConst({ kind: "bool", value: false }, IR_BOOL), original, IR_BOOL);
 }

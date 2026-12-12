@@ -437,6 +437,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
+        "src/runtime/wasmgc/values/scan-proven-trivia.ts",
         "src/runtime/wasmgc/values/string-whitespace.ts",
         "src/runtime/wasmgc/values/string-flatten-bodies.ts",
         "src/runtime/wasmgc/values/string-utf8-decode-bodies.ts",
@@ -16036,6 +16037,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/scan-proven-trivia.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-string-equality.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -17644,6 +17650,14 @@
       "nextBoundary": "AST-only loop proof reuses the shared binding-write inventory. Certify the clean frontend boundary after that inventory and the TypeScript facade complete migration."
     },
     {
+      "path": "src/ir/analysis/ascii-trivia-shape.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7754",
+      "nextBoundary": "Move the AST-only trivia region proof with the loop planner when its TypeScript facade and binding checks cross the frontend boundary."
+    },
+    {
       "path": "src/frontend/boolean-return-boundary.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18351,6 +18365,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-replace.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-operands.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-prototype-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18511,6 +18535,11 @@
     {
       "path": "src/shared/contracts/regexp-unicode-ranges.ts",
       "path": "src/shared/contracts/math-extrema.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/math-methods.ts",
       "state": "clean",
       "layer": "foundation"
     },

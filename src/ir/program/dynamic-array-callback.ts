@@ -69,10 +69,11 @@ function visitor(
     present: (index, key, has) => [...indexKey(b, index, key), realmCall("js.object.has", [object, key], has)],
     apply: (index, key, value, truth) => {
       const [boxedIndex, answer] = [b.fresh(), b.fresh()];
+      const invoke = callbackCall(b, instr, "Array", callback, receiver, [value, boxedIndex, object], answer);
       return [
         realmCall("js.object.get", [object, key, object], value),
         b.intrinsic(instr, "js.number.box", [index], boxedIndex),
-        ...callbackCall(b, instr, "Array callback", callback, receiver, [value, boxedIndex, object], answer),
+        ...invoke,
         ...(truth === undefined ? [] : [b.intrinsic(instr, "js.value.to_boolean", [answer], truth)]),
       ];
     },

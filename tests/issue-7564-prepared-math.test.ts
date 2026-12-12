@@ -133,8 +133,17 @@ add(max(arg("a", 1), arg("b", NaN), arg("c", 3), arg("d", 4)));`,
     );
   });
 
-  it("still withholds an unmodelled Math member", { timeout: SLOW }, () =>
-    abortsAtRunTime("var keep = Math.max; var out = typeof Math.sin;", runnerOptions()),
+  it.each([
+    ["sin", "1"],
+    ["exp", "0"],
+  ])(
+    "holds Math.%s and traps when its unavailable algorithm is called",
+    { timeout: SLOW },
+    async (method, argument) => {
+      expect(await abortsAtRunTime(`var keep = Math.${method}; var out = keep(${argument});`, runnerOptions())).toBe(
+        "__js_value_unsupported_at",
+      );
+    },
   );
 });
 
@@ -174,16 +183,11 @@ describe("ordinary properties on the partial Math object", () => {
   it.each([
     ["assignment", (name: string) => `m.${name}=function(){return 19};`],
     ["definition", (name: string) => `Object.defineProperty(m,"${name}",{value:function(){return 19}});`],
-  ] as const)(
-    "reads a replaced function after %s or refuses before emission",
-    { timeout: SLOW },
-    async (_name, replace) => {
-      const source = (method: string, arg: string) =>
-        `var m=Math; ${replace(method)} var out=""+Math.${method}(${arg});`;
-      await agreesWithNode(source("pow", "2,3"), true, runnerOptions(), freshRealmOut);
-      expect(await refusal(source("abs", "-2"), runnerOptions())).toContain("Math.abs has no materialized function");
-    },
-  );
+  ] as const)("reads the current function after %s", { timeout: SLOW }, async (_name, replace) => {
+    const source = (method: string, arg: string) => `var m=Math; ${replace(method)} var out=""+Math.${method}(${arg});`;
+    await agreesWithNode(source("pow", "2,3"), true, runnerOptions(), freshRealmOut);
+    await agreesWithNode(source("abs", "-2"), true, runnerOptions(), freshRealmOut);
+  });
   it("inherits the Math string tag through ordinary prototypes", { timeout: SLOW }, async () => {
     await agreesWithNode(
       `var child = Object.create(Math), grandchild = Object.create(child);
@@ -195,16 +199,24 @@ describe("ordinary properties on the partial Math object", () => {
     );
   });
   it.each(["('abs')", "'a'+'bs'", "`a${'bs'}`"])(
-    "refuses a dynamic call for the known key %s",
+    "calls the replacement for the computed key %s",
     { timeout: SLOW },
     async (key) => {
-      expect(
-        await refusal(`var m=Math; m.abs=function(){return 19}; var out=Math[${key}](-2);`, runnerOptions()),
-      ).toContain("Math.abs has no materialized function");
+      await agreesWithNode(
+        `var m=Math; m.abs=function(){return 19}; var out=""+Math[${key}](-2);`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      );
     },
   );
-  it("rejects incomplete own-name enumeration", { timeout: SLOW }, async () => {
-    await abortsAtRunTime("var ns = Object.getOwnPropertyNames(Math);", runnerOptions());
+  it("enumerates functions and constants, including a replacement's original key", { timeout: SLOW }, async () => {
+    await agreesWithNode(
+      'var m = Math; m.sin = 1; var ns = Object.getOwnPropertyNames(m); var out = "" + (ns.indexOf("sin") >= 0) + (ns.indexOf("PI") >= 0) + (ns.indexOf("max") >= 0) + (ns.indexOf("toString") < 0);',
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
   });
   it("preserves a lexical binding named Math", { timeout: SLOW }, async () => {
     await agreesWithNode(
@@ -213,14 +225,12 @@ describe("ordinary properties on the partial Math object", () => {
       runnerOptions(),
     );
   });
-  it(
-    "refuses an omitted standard method through an alias even when a missing custom key is observable",
-    { timeout: SLOW },
-    async () => {
-      await abortsAtRunTime(
-        'var m = Math; var missing = m.custom; var info = Object.getOwnPropertyDescriptor(m, "sin");',
-        runnerOptions(),
-      );
-    },
-  );
+  it("reads a method descriptor through an alias alongside an absent custom key", { timeout: SLOW }, async () => {
+    await agreesWithNode(
+      'var m = Math; var missing = m.custom; var info = Object.getOwnPropertyDescriptor(m, "sin"); var out = typeof missing + typeof info.value + info.value.name + info.value.length + (info.value === m.sin) + info.writable + info.enumerable + info.configurable;',
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  });
 });

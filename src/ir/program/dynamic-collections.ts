@@ -136,9 +136,6 @@ const clear: Algorithm = (b, _collection, { instr, receiver }, result) => [
   b.intrinsic(instr, "js.value.undefined", [], result),
 ];
 
-/** The algorithm a run-time abort names where a callback or a replaced adder has no dispatcher to go through. */
-const CALLBACK_SITE = "a collection's callback";
-
 /** `index + 1` into `result`. */
 function successor(b: ObjectStaticBuilders, index: IrValueId, result: IrValueId): IrInstr[] {
   const one = b.fresh();
@@ -170,7 +167,15 @@ const forEach: Algorithm = (b, collection, { instr, receiver, args }, result) =>
           return [
             ...b.selectorCall("js.object.collection-entry", [receiver, index], COLLECTION_ENTRY.key, key),
             ...b.selectorCall("js.object.collection-entry", [receiver, index], COLLECTION_ENTRY.value, value),
-            ...callbackCall(b, instr, CALLBACK_SITE, callback.value, thisArg.value, [value, key, receiver], b.fresh()),
+            ...callbackCall(
+              b,
+              instr,
+              collection.name,
+              callback.value,
+              thisArg.value,
+              [value, key, receiver],
+              b.fresh(),
+            ),
             ...successor(b, index, after),
             nextFrom(after, next),
           ];
@@ -250,7 +255,7 @@ function addEntries(
     b.branch(
       pristine,
       (r) => put(b, collection, { instr, receiver: target, args }, r),
-      (r) => callbackCall(b, instr, CALLBACK_SITE, adder, target, args, r),
+      (r) => callbackCall(b, instr, collection.name, adder, target, args, r),
       b.fresh(),
       CARRIER,
     ),

@@ -37,12 +37,14 @@ export function compileRegExpLiteralTable(
     )
       return { kind: "unsupported", occurrence, detail: "RegExp literal exceeds constant-array storage" };
     const selector = rows.length;
+    const source = escapeRegExpPattern(pattern);
     rows.push(
       Object.freeze({
         pattern,
         flags,
         program: Object.freeze({
-          source: escapeRegExpPattern(pattern),
+          source,
+          ...(source !== pattern ? { originalSource: pattern } : {}),
           flags: bits,
           prog: Object.freeze(prog),
           classTable: Object.freeze(classTable),

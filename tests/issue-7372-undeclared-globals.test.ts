@@ -25,6 +25,37 @@ const cases = [
     `function f() { w = 5; } f(); if (this.w !== 5) throw 1;`,
     `w !== 5`,
   ],
+  [
+    "a generated function writes the script property only when the receiver is global",
+    `var f = Function("v", "this.field = v"); var other = {}; f.call(other, 1);
+     if ("field" in this || typeof field !== "undefined" || other.field !== 1) throw 1;
+     f.apply(null, [2]); if (field !== 2 || this.field !== 2) throw 1;
+     delete this.field;`,
+    `"field" in this`,
+  ],
+  [
+    "the generated function's parameter stays local and strict calls keep a null receiver",
+    `var f = Function("note", "'use strict'; this['note'] = note");
+     var threw = false; try { f.call(null, 5); } catch (e) { threw = e instanceof TypeError; }
+     if (!threw || "note" in this) throw 1;
+     f.call(this, 7); var other = {}; f.call(other, 9);`,
+    `other.note !== 9 || this.note !== 7`,
+  ],
+  [
+    "a sloppy function can return either the global receiver or a borrowed receiver",
+    `var put = function (n) { this.touched = n; return this; };
+     var globalResult = put.call(void 0, 1); var other = {}; var objectResult = put.call(other, 2);`,
+    `globalResult["touched"] !== 1 || objectResult !== other || other.touched !== 2`,
+  ],
+  [
+    "a generated receiver write respects an inherited setter",
+    `var stored = 0;
+     Object.defineProperty(Object.prototype, "q", {
+       get: function () { return stored + 1; }, set: function (n) { stored = n; }
+     });
+     var set = Function("this.q = 3"); set.call(null);`,
+    `stored !== 3 || this.q !== 4 || Object.prototype.hasOwnProperty.call(this, "q")`,
+  ],
   ["updates read the property first", `c = 1; c++; c += 2; ${referenceError("d++")}`, `c !== 4`],
   [
     "the created property is a configurable, enumerable, writable data property",

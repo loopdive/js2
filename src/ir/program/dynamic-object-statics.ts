@@ -15,6 +15,7 @@ import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId 
 import { TO_OBJECT, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { heldPrototype } from "./dynamic-member-reads.js";
 import { ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
 import {
@@ -250,6 +251,20 @@ function objectStatic(
         result,
       );
     }
+    case "getPrototypeOf":
+      // §20.1.2.12: ToObject(O).[[GetPrototypeOf]](); a primitive's wrapper links to the realm's wrapper prototype.
+      return byKind(
+        first,
+        (r) => [realmCall("js.object.get-prototype-of", [first], r)],
+        (kind, r) => {
+          if (nullish(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
+          const prototype = heldPrototype(b.program, kind);
+          return prototype
+            ? b.realmIntrinsic(prototype, r)
+            : b.abort(instr, `Object.getPrototypeOf of ${article(kind)}: the realm lacks its wrapper prototype`, r);
+        },
+        result,
+      );
     case "hasOwn":
       // §20.1.2.13: ToObject(O) throws for `undefined` and `null` before ToPropertyKey(P) converts the key.
       return splitKinds(
