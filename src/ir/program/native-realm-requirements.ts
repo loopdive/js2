@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { KEYED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { REALM_GLOBAL_NAMES, OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-keys.js";
@@ -260,6 +261,12 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
   creates: (use) => use.feature === "js.object.create-wrapper" && use.selector === selector,
   always: ["valueOf", "toString"],
 }));
+const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = KEYED_COLLECTIONS.map(({ name }, selector) => ({
+  name,
+  creates: (use) => use.feature === "js.object.create-collection" && use.selector === selector,
+  always: [],
+}));
+const SIZED_COLLECTIONS = KEYED_COLLECTIONS.filter(({ weak }) => !weak);
 /** (#7699) The contracts that create a RegExp: a literal's, and a constructed one. */
 const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp", "js.object.construct-regexp"]);
 /** Uses that create an array or need its prototype (arguments objects hold the intrinsic Array.prototype.values). */
@@ -425,6 +432,21 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     ]),
     base: familyIntrinsics(["BigInt"]),
     throws: ["%SyntaxError%"],
+  },
+  // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and
+  // methods as pinned, with the prototype's `size` getter.
+  {
+    members: [
+      ...familyIntrinsics(KEYED_COLLECTIONS.map(({ name }) => name)),
+      ...SIZED_COLLECTIONS.map(({ name }) => collectionSizeGetterId(name)),
+    ],
+    contracts: new Set(["js.object.create-collection"]),
+    base: [],
+    pinned: (uses, named) => {
+      const held = pinnedMembers(COLLECTION_PROTOTYPES)(uses, named);
+      const sized = SIZED_COLLECTIONS.filter(({ name }) => held.includes(`%${name}.prototype%`));
+      return [...held, ...sized.map(({ name }) => collectionSizeGetterId(name))];
+    },
   },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.

@@ -107,6 +107,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.is-ordinary-carrier": declaration("js.object.is-ordinary-carrier", [EXTERNAL], [BOOLEAN]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
+  // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
+  // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
+  // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
+  // the removal of one entry or of all.
+  "js.object.create-collection": declaration("js.object.create-collection", [I32], [EXTERNAL]),
+  "js.object.collection-find": declaration("js.object.collection-find", [EXTERNAL, EXTERNAL], [FLAGS]),
+  "js.object.collection-next": declaration("js.object.collection-next", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.collection-entry": declaration("js.object.collection-entry", [EXTERNAL, FLAGS, I32], [EXTERNAL]),
+  "js.object.collection-put": declaration("js.object.collection-put", [EXTERNAL, FLAGS, EXTERNAL, EXTERNAL], []),
+  "js.object.collection-remove": declaration("js.object.collection-remove", [EXTERNAL, FLAGS], []),
+  "js.object.collection-clear": declaration("js.object.collection-clear", [EXTERNAL], []),
   "js.object.create-date": declaration("js.object.create-date", [FLAGS], [EXTERNAL]),
   "js.object.date-time": declaration("js.object.date-time", [EXTERNAL], [FLAGS]),
   "js.object.set-date-time": declaration("js.object.set-date-time", [EXTERNAL, FLAGS], [FLAGS]),

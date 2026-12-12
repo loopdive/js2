@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { MATH_ID, MATH_OWN_PROPERTIES_SELECTOR } from "../../runtime/contracts/native-realm-catalog.js";
-import { dynamicDateConstruction } from "./dynamic-date.js";
-import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
-import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
 
 /**
  * (#7354 D1) Dynamic-value legalization for the Prepared standalone WasmGC source program.
@@ -62,10 +59,9 @@ import { dynamicHasProperty, dynamicObjectStatic, objectStaticOfHelper } from ".
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
-import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
-import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
-import { dynamicObjectConstruction, dynamicWithObject } from "./dynamic-object-constructors.js";
-import { dynamicArrayConstruction, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+import { dynamicWithObject } from "./dynamic-object-constructors.js";
+import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
   REALM_BUILTIN_CALL_HELPER,
@@ -210,27 +206,8 @@ export function legalizeDynamicValues(
     return index;
   };
   const objectStatics = { ...builders, stringOf, toNumber, program, definitions, slot };
-  const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
-    switch (ctor.family) {
-      case "error":
-        return dynamicErrorConstruction(objectStatics, instr, ctor, args);
-      case "wrapper":
-        return dynamicWrapperConstruction(objectStatics, instr, ctor, args);
-      case "date":
-        return dynamicDateConstruction(objectStatics, instr, args);
-      case "regexp":
-        return dynamicRegExpConstruction(objectStatics, instr, args);
-      case "array":
-        return dynamicArrayConstruction(objectStatics, instr, args);
-      case "object":
-        return dynamicObjectConstruction(objectStatics, instr, args);
-      // (#7557) CreateDynamicFunction parses source text: the eval lane's.
-      case "function":
-        return gap("Function(…) (dynamic code)");
-      case "bigint":
-        return dynamicBigIntConstruction(objectStatics, instr, args);
-    }
-  };
+  const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) =>
+    dynamicRealmConstruction(objectStatics, instr, ctor, args);
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
   const useCounts = valueUseCounts(fn);
   const typeofs = typeofComparisons(fn, useCounts);

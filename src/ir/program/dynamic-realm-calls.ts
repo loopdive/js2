@@ -7,6 +7,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
+  irClosureMethodReference,
   IR_CLOSURE_APPLY_ARGUMENTS,
   IR_CLOSURE_ARGUMENT,
   IR_CLOSURE_ARGUMENT_COUNT,
@@ -24,6 +25,7 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
@@ -86,6 +88,32 @@ export function callSpliced(
     numberConst(from, start),
     closureCall(IR_CLOSURE_ARGUMENTS, [head, start, tail], list),
     closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [callee, thisArg, list], result),
+  ];
+}
+
+/**
+ * Call(`callee`, `thisArg`, `args`) of a callback a built-in's algorithm runs, into `result`: the dispatcher's call,
+ * which only a program that creates function values has; `site` names the algorithm in the run-time abort of any
+ * other program.
+ */
+export function callbackCall(
+  b: { readonly program: LegalizationProgram; readonly abort: ChainBuilders["abort"] },
+  instr: IrInstr,
+  site: string,
+  callee: IrValueId,
+  thisArg: IrValueId,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  if (!b.program.objects.functions) return b.abort(instr, `${site} requires the realm's function dispatcher`, result);
+  return [
+    {
+      kind: "call",
+      target: irClosureMethodReference(args.length),
+      args: [thisArg, callee, ...args],
+      result,
+      resultType: CARRIER,
+    },
   ];
 }
 

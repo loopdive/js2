@@ -19179,6 +19179,31 @@
       "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/shared/contracts/keyed-collections.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-realm-construction.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-collections.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-collection-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-collections.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     }
   ]
 }

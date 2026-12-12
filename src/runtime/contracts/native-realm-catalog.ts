@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import {
+  KEYED_COLLECTIONS,
+  collectionSizeGetterId,
+  type KeyedCollection,
+} from "../../shared/contracts/keyed-collections.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
@@ -282,6 +287,8 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
  * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
  */
 export const REALM_BRAND = { error: 0x800, array: 0x1000, regexp: 0x4000, date: 0x8000, arguments: 0x40000 } as const;
+/** (#7933) The brand of each keyed collection's internal slot ([[MapData]], …), further bits of the same flags. */
+export const COLLECTION_BRAND = { Map: 0x100000, Set: 0x200000, WeakMap: 0x400000, WeakSet: 0x800000 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
@@ -363,6 +370,8 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Date.prototype": DATE_TIME_METHODS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
+  // (#7933) One key per collection of the table, whose names are distinct.
+  ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -820,6 +829,12 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   REGEXP_EXEC_ID,
   ...plainObjectIds(CONSOLE),
   ...REGEXP_GETTER_IDS,
+  ...KEYED_COLLECTIONS.flatMap(({ name, weak, members }) => [
+    `%${name}%`,
+    `%${name}.prototype%`,
+    ...members.map(([member]) => realmMethodId(`${name}.prototype`, member)),
+    ...(weak ? [] : [collectionSizeGetterId(name)]),
+  ]),
 ]);
 /** A read of the same Math singleton with its ordinary property contract. Identity-only reads keep their selector. */
 export const MATH_OWN_PROPERTIES_SELECTOR = NATIVE_VALUE_INTRINSICS.length;
@@ -1123,6 +1138,41 @@ function regexpRows(): NativeRealmIntrinsic[] {
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 
+/**
+ * (#7933) §24.1-24.4, in `regexpRows`' shape: a keyed collection's constructor (length 0, identity-only), its
+ * prototype (every string key: `constructor`, the members and, unless weak, the `size` getter; its symbol keys are not
+ * modelled) and one row per member and getter. A member without an algorithm stays `unavailable`.
+ */
+function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollection): NativeRealmIntrinsic[] {
+  const [id, prototype, parent] = [`%${name}%`, `%${name}.prototype%`, `${name}.prototype`];
+  const methods = list.map(([member, length]): Method => [member, length, [`RequireInternalSlot:${name}Data`]]);
+  const size = weak ? [] : [collectionSizeGetterId(name)];
+  return [
+    {
+      ...callable(
+        id,
+        name,
+        0,
+        name,
+        ["OrdinaryCreateFromConstructor", "GetIterator", "Call"],
+        [reference("prototype", prototype, false, false)],
+        true,
+        "native",
+      ),
+      aliases: [id, name],
+      identityOnly: ["length", "name", "prototype"],
+    },
+    familyPrototype(name, {}, [
+      reference("constructor", id),
+      ...methodProperties(parent, methods),
+      ...aliases.map(([alias, target]) => reference(alias, realmMethodId(parent, target))),
+      ...size.map((getter) => accessor("size", getter)),
+    ]),
+    ...members(parent, methods),
+    ...size.map((getter) => callable(getter, "get size", 0, `get ${parent}.size`, [], [], false, "native")),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows: NativeRealmIntrinsic[] = [
     {
@@ -1244,6 +1294,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...plainObjectRows(JSON_OBJECT),
     ...bigintRows(),
     ...regexpRows(),
+    ...KEYED_COLLECTIONS.flatMap(collectionRows),
   ];
   return rows.map((row) => ({
     ...row,

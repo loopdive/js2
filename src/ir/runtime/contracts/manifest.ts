@@ -525,6 +525,13 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.bigint-to-string",
   "js.object.is-bigint",
   "js.object.has-resolved",
+  "js.object.create-collection",
+  "js.object.collection-find",
+  "js.object.collection-next",
+  "js.object.collection-entry",
+  "js.object.collection-put",
+  "js.object.collection-remove",
+  "js.object.collection-clear",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -630,6 +637,13 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.bigint-to-string",
   "native.js.object.is-bigint",
   "native.js.object.has-resolved",
+  "native.js.object.create-collection",
+  "native.js.object.collection-find",
+  "native.js.object.collection-next",
+  "native.js.object.collection-entry",
+  "native.js.object.collection-put",
+  "native.js.object.collection-remove",
+  "native.js.object.collection-clear",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

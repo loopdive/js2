@@ -24,8 +24,16 @@ import { CARRIER, carried } from "./dynamic-value-types.js";
 type Call = Extract<IrInstr, { kind: "call" }>;
 
 /** `IR_DYN_FOR_OF_ARRAY(value)`: `value` where its iterator is the realm array's default one. */
-export function dynamicForOfArray(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const value = instr.args[0]!;
+export const dynamicForOfArray = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  defaultIteratedArray(b, instr, instr.args[0]!, instr.result!);
+
+/** GetIterator's precondition (the module doc) of `value` at `instr`: `value` itself into `result`, where it passes. */
+export function defaultIteratedArray(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
   const abort = (r: IrValueId) => b.abort(instr, "for-of over a value whose iterator the realm does not run", r);
   // No identity-only object on the chain (its keys are unknown), then no `@@iterator` up to %Array.prototype%.
   const defaultIterator = (r: IrValueId): IrInstr[] => {
@@ -53,7 +61,7 @@ export function dynamicForOfArray(b: ObjectStaticBuilders, instr: Call): IrInstr
     if (kind === "undefined" || kind === "null") return typeErrorAnswer(b, instr, `${kind} is not iterable`, r);
     return holdsArrays && isOrdinaryObject(kind) ? array(r) : abort(r);
   };
-  return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
+  return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
 /** `IR_DYN_LENGTH_OF_ARRAY_LIKE(array)`: the Number LengthOfArrayLike of an array the precondition passed. */

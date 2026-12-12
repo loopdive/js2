@@ -334,6 +334,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "date") ||
         holdsRealmObject(program) ||
         holdsFamily(program, "regexp") ||
+        holdsFamily(program, "collection") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&

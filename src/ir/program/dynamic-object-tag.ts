@@ -18,6 +18,7 @@ import {
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
+import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
@@ -85,6 +86,10 @@ function objectTag(
       id: FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint,
       answer: (r) => [b.text(`[object ${OBJECT_TAG.bigint}]`, r)],
     });
+  // (#7933) §24.1.3.13 and its siblings: a collection prototype's own @@toStringTag, which its instances inherit.
+  if (holdsFamily(program, "collection"))
+    for (const { name } of KEYED_COLLECTIONS)
+      tagged.push({ id: `%${name}.prototype%`, inherited: true, answer: (r) => [b.text(`[object ${name}]`, r)] });
   const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
     (otherwise, { id, inherited, answer }) =>

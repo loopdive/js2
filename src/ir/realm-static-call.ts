@@ -263,16 +263,35 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
 }
 
 /**
+ * (#7933) The argument of `new` of a keyed collection constructor, or an element at any depth of an array literal
+ * passed as it: the constructor reads the iterable's values, and a Map's entries, by [[Get]], whatever the lib's
+ * `Iterable<readonly [K, V]>` types them.
+ */
+function collectionIterableOperand(node: ts.Expression, globals: RealmGlobals): boolean {
+  let operand = node;
+  while (ts.isArrayLiteralExpression(operand.parent)) operand = operand.parent;
+  const site = operand.parent;
+  return (
+    ts.isNewExpression(site) &&
+    site.arguments?.includes(operand) === true &&
+    ts.isIdentifier(site.expression) &&
+    realmConstructorId(site.expression.text)?.family === "collection" &&
+    globals.isPristineGlobal(site.expression)
+  );
+}
+
+/**
  * (#7354 O1) The flow rule's exemption: an argument of a native `Object` static, or a descriptor field (name or value)
  * of a literal descriptor or descriptor map passed as one, is taken as a carrier whatever the lib's signature types it
  * (`PropertyDescriptor`'s `enumerable: boolean` does not bind a test262 `enumerable: 1`); (#7354 G1) so is an argument
  * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
  * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp or (#7732)
- * BigInt constructor argument. RegExp reads ordinary pattern and flags object fields through runtime ToString.
+ * BigInt constructor argument, or (#7933) a keyed collection's iterable ({@link collectionIterableOperand}). RegExp reads ordinary pattern and flags object fields through runtime ToString.
  * Array distinguishes a single numeric length from element values using their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
+  if (collectionIterableOperand(node, globals)) return true;
   let operand: ts.Expression = node;
   let depth = 0;
   for (; ts.isPropertyAssignment(operand.parent); depth++) operand = operand.parent.parent;
