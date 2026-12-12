@@ -1,12 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { literalDynamicCodeTexts } from "../src/ir/literal-dynamic-code.js";
 import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 describe("global EvalDeclarationInstantiation", () => {
   it.each([
     ["creates an uninitialized eval var at the call", "eval('var f');f;"],
     ["assigns an ordinary var initializer", "eval('var f=37');if(f!==37)throw 1;"],
+    ["joins constant source strings before parsing", "eval('var f=' + ('3' + '7'));if(f!==37)throw 1;"],
+    [
+      "publishes indirect eval's var and block function on the global object",
+      "(0,eval)('var f;{function f(){return 37;}}');if(f()!==37 || this.f!==f)throw 1;",
+    ],
+
     [
       "publishes the lexical function when its declaration runs",
       "eval('{function f(){ return 37; }}');if(f()!==37)throw 1;",
@@ -42,6 +49,22 @@ describe("global EvalDeclarationInstantiation", () => {
     30000,
   );
   it.each([
+    ["a shadowing Script binding", "var eval=function(){};(0,eval)('var f=1');"],
+    ["a caller activation", "function caller(){(0,eval)('var f=1');}"],
+    ["a side effect in the comma receiver", "var n=0;(n++,eval)('var f=1');"],
+    ["a computed source", "var s='1';(0,eval)('var f='+s);"],
+    ["a strict caller whose mode indirect eval must not inherit", "'use strict';(0,eval)('var f=1');"],
+    ["an indirect eval with an observed completion", "var out=(0,eval)('var f=1;37');"],
+  ])("keeps %s outside global declaration lowering", (_label, source) => {
+    expect(literalDynamicCodeTexts("test.js", source, true)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "replaced indirect eval",
+      "Object.defineProperty(this,'eval',{value:function(){}});(0,eval)('var f=1');",
+      "global eval is not pristine",
+    ],
     [
       "a nonextensible global",
       "Object.preventExtensions(this);try{eval('var f');throw 1}catch(e){if(!(e instanceof TypeError))throw 2;}",

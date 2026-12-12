@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
-import { MATH_ID, MATH_OWN_PROPERTIES_SELECTOR } from "../../runtime/contracts/native-realm-catalog.js";
 import { dynamicDateConstruction } from "./dynamic-date.js";
 import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
 import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
@@ -71,7 +70,7 @@ import {
   REALM_BUILTIN_CALL_HELPER,
   isArrayLiteralCall,
   realmConstructorOf,
-  realmIntrinsicOfHelper,
+  sourceRealmSelector,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.js";
@@ -383,10 +382,8 @@ export function legalizeDynamicValues(
         const toPrimitive = symbol === undefined ? undefined : toPrimitiveVariantOfHelper(symbol);
         if (toPrimitive !== undefined)
           return conversions.toPrimitiveBody(instr, instr.args[0]!, toPrimitive, instr.result!);
-        const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
-        if (realmIntrinsic === MATH_ID && program.objects.mathOwnProperties)
-          return builders.selectorCall("js.object.intrinsic", [], MATH_OWN_PROPERTIES_SELECTOR, instr.result!);
-        if (realmIntrinsic !== undefined) return builders.realmIntrinsic(realmIntrinsic, instr.result!);
+        const selector = symbol === undefined ? undefined : sourceRealmSelector(symbol, program.objects);
+        if (selector !== undefined) return builders.selectorCall("js.object.intrinsic", [], selector, instr.result!);
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;

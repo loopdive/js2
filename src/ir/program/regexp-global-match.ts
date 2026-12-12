@@ -8,19 +8,7 @@ import { readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { indexKey } from "./dynamic-array-like.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { positions, stringLength } from "./string-positions.js";
-
-/** Append the search and answer whether the flags contain a given ASCII letter. */
-export function hasFlag(b: ObjectStaticBuilders, body: IrInstr[], flags: IrValueId, letter: string): IrValueId {
-  const [text, needle, index] = Array.from({ length: 3 }, b.fresh);
-  const p = positions(b.fresh, body),
-    zero = p.constant(0);
-  body.push(
-    b.text(letter, text),
-    carried(text, needle),
-    realmCall("js.object.string-index-of", [flags, needle, zero], index),
-  );
-  return p.below(p.constant(-1), index);
-}
+import { holdsLiteral } from "./string-operands.js";
 
 function setIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
   const ok = b.fresh();
@@ -91,8 +79,8 @@ export function globalMatch(
   result: IrValueId,
 ): IrInstr[] {
   const body: IrInstr[] = [];
-  const u = hasFlag(b, body, flags, "u"),
-    v = hasFlag(b, body, flags, "v");
+  const u = holdsLiteral(b, body, flags, "u"),
+    v = holdsLiteral(b, body, flags, "v");
   const [
     unicode,
     zero,

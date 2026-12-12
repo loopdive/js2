@@ -6,8 +6,10 @@
 // "primitive"). Each route to a prototype refuses by its exact text here, or (#7354 C2, C2-D1) where a kind beside it
 // answers, ends at the run-time abort before any prototype is a value.
 //
-// The slice that makes any of these routes compile (`Object.getPrototypeOf`, a wrapper or Object as a value, ...) must
-// reintroduce a program-wide gate on the primitive arm, or populate the realm's prototypes and read through them.
+// The slice that makes any of these routes compile (a wrapper or Object as a value, ...) must reintroduce a
+// program-wide gate on the primitive arm, or populate the realm's prototypes and read through them. (#7930)
+// `Object.getPrototypeOf` keeps the premise: a primitive answers only a wrapper prototype the program obtains anyway
+// (`heldPrototype`), else the run-time abort; an object's link is one the program could already reach.
 // (#7354 G1) The Error family is a value now, and no route from it reaches one of these prototypes (the rows below).
 // (#7350 B3a) So are `String`, `Number` and `Boolean`, whose `prototype` refuses by name (a static read) or aborts.
 import { describe, expect, it } from "vitest";
@@ -34,13 +36,7 @@ const notInScope = (name: string) => `ir/from-ast: identifier "${name}" is not i
 // (tests/issue-7557-function-call.test.ts). Every other built-in prototype is not.
 describe("#7354 M1 — no Prepared program obtains a built-in prototype", () => {
   it.each([
-    [
-      "Object.getPrototypeOf",
-      "function f(){ return Object.getPrototypeOf(1); } f();",
-      "dynamic operation Object.getPrototypeOf is not reachable on this path yet (#7350 B3bc) has no Prepared intrinsic",
-    ],
     ["Reflect.getPrototypeOf", "function f(){ return Reflect.getPrototypeOf({}); } f();", notInScope("Reflect")],
-    ["globalThis", "function f(){ return globalThis; } f();", notInScope("globalThis")],
     [
       "a number literal's constructor",
       "function f(){ return (1).constructor; } f();",
@@ -79,5 +75,9 @@ describe("#7354 M1 — no Prepared program obtains a built-in prototype", () => 
       `the Error family's ${route}`,
       `var fv = function(){ return 1; }; fv(); function f(){ return ${route}; } f();`,
     ]),
+    // (#7930) Object.getPrototypeOf answers a primitive only through a wrapper prototype the program already obtains.
+    ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],
+    // (#7608) globalThis is a value; its [[Prototype]] is a link the realm does not name.
+    ["the global object's prototype", "function f(){ return Object.getPrototypeOf(globalThis); } f();"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
 });

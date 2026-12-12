@@ -472,6 +472,13 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     const convert = (r: IrValueId) => kindChain(instr, value, r, arm, converted, F64);
     if (converted.length === held.length) return convert(result);
     const cond = fresh();
+    if (converted.includes("object")) {
+      // A Number, Boolean, String, null or undefined goes directly to the primitive unboxer.
+      // Test that arm once. Testing for Object would first test the complement of all named
+      // kinds, including Function and BigInt, only to test those exceptional kinds again.
+      const primitives = held.filter((kind) => TO_NUMBER_ARM[kind] === "unbox");
+      return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), convert, result, F64)];
+    }
     return [...anyKind(instr, converted, value, cond), branch(cond, convert, (r) => unbox(value, r), result, F64)];
   };
   /**

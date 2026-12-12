@@ -12,10 +12,9 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
+import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "../shared/annexb-block-functions.js";
 import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import { ts } from "../ts-api.js";
-import { enclosingVarScope, isScriptVarFunction } from "../shared/annexb-block-functions.js";
-import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import {
   sourceMayWriteBindingUnseen,
@@ -135,19 +134,24 @@ function declaredBinding(name: ts.Identifier): NameBinding | undefined {
 }
 
 /** A declared name can still affect value analysis without introducing a global binding. A declaration inside a
- * function never does; a function declaration's own name is bound in its parent, so the walk starts there. */
+ * function never does; a function declaration's own name is bound in its parent, so the walk starts there. In a
+ * Script, a block-scoped declaration has a lexical home in its block, loop head or catch, a function or class
+ * expression binds its name only inside itself, and an Annex B block function enters the variable environment only
+ * through an effective var copy. */
 function mayIntroduceGlobal(name: ts.Identifier): boolean {
   const declaration = name.parent;
   if (ts.findAncestor(declaration.parent, ts.isFunctionLike)) return false;
-  if (ts.isFunctionDeclaration(declaration)) {
-    const scope = enclosingVarScope(declaration);
-    return scope === null || !ts.isSourceFile(scope) || isScriptVarFunction(scope, declaration);
-  }
-  if (!ts.isVariableDeclaration(declaration)) return true;
-  const list = declaration.parent;
+  if (ts.isFunctionExpression(declaration) || ts.isClassExpression(declaration)) return false;
+  if (ts.isFunctionDeclaration(declaration))
+    return !annexBBlockFunctions(name.getSourceFile()).some((fn) => fn.declaration === declaration && !fn.writesVar);
+  let binding: ts.Node = declaration;
+  while (ts.isBindingElement(binding) || ts.isArrayBindingPattern(binding) || ts.isObjectBindingPattern(binding))
+    binding = binding.parent;
+  if (!ts.isVariableDeclaration(binding)) return true;
+  if (ts.isCatchClause(binding.parent)) return false;
+  const list = binding.parent;
   return (
-    !ts.isVariableDeclarationList(list) ||
-    isVarDeclarationList(list) ||
+    !(list.flags & ts.NodeFlags.BlockScoped) ||
     (ts.isVariableStatement(list.parent) && ts.isSourceFile(list.parent.parent))
   );
 }
@@ -316,6 +320,23 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true, closedSites }),
     );
   let globalsMayEscape: boolean | undefined;
+  // The TS binder can expose a cancelled block function as a global in another Script.
+  // Its declaration still belongs to that other Script's block, never this read's scope.
+  const hasBinding = (id: ts.Identifier): boolean => {
+    const symbol = checker.getSymbolAtLocation(id);
+    if (!symbol) return false;
+    return (
+      !symbol.declarations?.length ||
+      !symbol.declarations.every(
+        (d) =>
+          ts.isFunctionDeclaration(d) &&
+          !!d.name &&
+          d.getSourceFile() !== id.getSourceFile() &&
+          sourceFiles.includes(d.getSourceFile()) &&
+          !mayIntroduceGlobal(d.name),
+      )
+    );
+  };
   const facts: BuiltinGlobalFacts = {
     pristine,
     mayWriteKey,
@@ -331,14 +352,14 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         return (
           writtenKeys?.has("__proto__") === false &&
           !visible.has(name) &&
-          !resolvesToSourceBinding(identifier) &&
+          (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
           !isProvidedGlobalName(name) &&
           !REALM_GLOBAL_NAMES.has(name) &&
           !OBJECT_PROTOTYPE_KEYS.has(name) &&
           !Object.hasOwn(Object.prototype, name) &&
           sourceFiles.includes(file) &&
-          checker.getSymbolAtLocation(identifier) === undefined &&
+          !hasBinding(identifier) &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
           !mayWriteKey(name, closedSites)
         );
