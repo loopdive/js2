@@ -130,37 +130,47 @@ Findings:
 
 No miscompile was found: every probe either agrees with Node or is refused by name.
 
+### Fresh-context review (2026-12-12, second pass)
+
+A reviewer with fresh context read the diff and the plan and ran 100+ Node-agreement probes. Verdict: no miscompile;
+ready after finding 1.
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | Quality: the six contracts' signatures were written in the backend (`native-realm-buffers.ts`) and in the IR declarations, and their names a third time in `native-realm-requirements.ts`. | Fixed. `BUFFER_CONTRACTS` in the realm catalog is the one list (beside `REGEXP_MATCH_CONTRACTS`); the requirements row and the backend read it. The backend reserves each function with the signature the IR declares (`irOrdinaryObjectCallableDeclaration`) and keeps only a body per contract. |
+| 2 | Nit: `dataViewMethod` recovered the element by slicing the method name, with an unchecked cast. | Fixed. The catalog exports `DATA_VIEW_ACCESSES` (method → selector and whether it stores); `DATA_VIEW_METHODS` is its keys. |
+| 3 | Nit: an absent `littleEndian` built `undefined`, then ToBoolean. | Fixed: a constant i32 0 (`i32Const`, moved out of the chain builders' closure, where `selectorCall` used it). |
+| 4 | Nit: the getter body tests the carrier type, then casts it. | Rebutted. A single test needs `br_on_cast_fail`, which the `Instr` union does not have; adding an opcode for one getter is outside this change. |
+| 5 | Nit: the comment on `REALM_BUFFER_LITERALS` claimed V8's messages for all. | Fixed: the comment names the two that are not V8's text (`index`, `receiver`). |
+| 6 | Nit: a comment line over 120 columns in `realm-static-call.ts`. | Fixed. |
+| 7 | Nit: `throw new Error` where siblings use `fail(...)`. | Rebutted. `fail` is a private function of two other modules; the nearest sibling, `native-realm-arrays.ts`, throws the same way. |
+
+Also in this pass: `tests/issue-3518-native-realm-requirements.test.ts` gained the row `%String.prototype.search%`.
+Main's #7969 added it to the catalog without the row, so the test fails on main b3af88fca; this PR changes that file,
+and the pre-push hook runs it.
+
 ## Result
 
-Measured 2026-12-12, base `origin/main` 90e6d1ed0, branch = that base merged in. Local IR standalone runs
-(`TEST262_COMPILER_PATH=ir`, `tests/test262-chunk-dynamic.test.ts`, 2 workers, compile timeout raised to 180 s).
+Measured 2026-12-12 after the review fixes, base `origin/main` b3af88fca (clean worktree), branch 0b9c4c916 = that
+base merged in. Local IR standalone runs (`TEST262_COMPILER_PATH=ir`, `tests/test262-chunk-dynamic.test.ts`), full
+sets, on a shared box under load (1-minute load 15-30).
 
-The shared box was overloaded (five lanes on 4 cores, load 30-40, the memory limit killing test processes), so the
-brief's full sets (subset ≤ 300, 1,000 sample, ES5 700) could not be run in the time available. Reduced, evenly
-spaced samples were run instead; the merge queue runs the complete ES5 edition.
-
-| Set | Files | Base pass | Branch pass | Lost |
+| Set | Files | Base pass | Branch pass | Pass → not pass |
 | --- | --- | --- | --- | --- |
-| `built-ins/ArrayBuffer` + `built-ins/DataView`, every 8th ES2015 file | 58 | 0 | 24 | 0 |
-| ES2015 sample (every 10th of the 1,000 sample) | 100 | 21 | 23 | 0 |
-| ES5 sample (every 7th of the 700 sample, plus 17 more) | 117 | 99 | 99 | 0 |
+| Lane subset: every ES2015 file naming `ArrayBuffer` or `DataView`, 300 of 466 evenly spaced | 300 | 0 | 133 | 0 |
+| ES5 sample (`es5-700.txt`) | 700 | 574 | 601 | 0 |
 
-For the two samples the base was run on 97 files: every file the branch does not pass, plus the branch's two
-passing buffer files. None of the 97 passes on base. The base verdict of the remaining passing files is taken from
-the branch run (not measured on base), since a program that names no buffer constructor holds none of the new
-family.
+The ES5 difference is load, not this change: all 27 files that pass only on the branch are compile timeouts in the
+base run (33 timeouts on base, 6 on the branch). No file passes on base and fails on the branch. In the lane subset
+14 branch files timed out the same way, so 133 is a lower bound. The 1,000-file ES2015 sample was not re-run in this
+pass.
 
-What the 34 remaining family files of the 58 need (branch run):
+What the subset's 167 other files need (branch run): `Symbol` as a value (45), detaching through
+`structuredClone` (41), a TypedArray constructor (15), `Reflect` in the harness's `isConstructor` (16), an
+unmodelled member such as `slice` (15), `ArrayBuffer.isView` (6), a compile timeout under load (14), other (15).
 
-| Needs | Files |
-| --- | --- |
-| `Symbol` as a value | 10 |
-| A TypedArray constructor | 6 |
-| `Reflect` (the harness's `isConstructor`) | 6 |
-| Detaching (`$DETACHBUFFER` → `structuredClone`) | 5 |
-| `ArrayBuffer.prototype.slice` | 3 |
-| `ArrayBuffer.isView` | 2 |
-| Other (a getter called as a function, a BigInt accessor) | 2 |
+The first measurement (before the review, base 90e6d1ed0, reduced samples because of load): 24 of 58 family files,
+0 lost on 100 ES2015 and 117 ES5 sample files.
 
 What remains in the family: the TypedArray constructors (995 ES2015 files, gated on the harness needing
 `Symbol.iterator` and `Array.from`), `slice` with its species lookup, `isView`, detaching, and the two refusals
