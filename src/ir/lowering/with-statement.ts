@@ -2,6 +2,7 @@
 import { isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
 import { ts } from "../../ts-api.js";
 import {
+  isLiteralVarInitializer,
   preparedWithBindingName,
   preparedWithVarInitializers,
   type WithVarInitializer,
@@ -52,6 +53,7 @@ type WithWrite = WithVarInitializer | Mutation;
 interface WithWrites {
   readonly inner: readonly ts.Identifier[];
   readonly writes: readonly WithWrite[];
+  readonly exit?: ts.ThrowStatement | ts.BreakOrContinueStatement;
 }
 
 export function preparedWithWrites(body: ts.Statement, allowVar: boolean): WithWrites | undefined {
@@ -64,8 +66,41 @@ export function preparedWithWrites(body: ts.Statement, allowVar: boolean): WithW
     body = body.statement;
   }
   const mutation = withMutation(body);
-  const writes = mutation ? [mutation] : allowVar && !inner.length ? preparedWithVarInitializers(body) : undefined;
-  return writes && { inner, writes };
+  if (mutation) return { inner, writes: [mutation] };
+  if (allowVar && !inner.length) {
+    const writes = preparedWithVarInitializers(body);
+    if (writes) return { inner, writes };
+  }
+  const writes: WithVarInitializer[] = [];
+  let exit: WithWrites["exit"];
+  for (const statement of ts.isBlock(body) ? body.statements : [body]) {
+    const expr = ts.isExpressionStatement(statement) && statement.expression;
+    if (
+      expr &&
+      ts.isBinaryExpression(expr) &&
+      expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(expr.left) &&
+      preparedWithBindingName(expr.left.text) &&
+      isLiteralVarInitializer(expr.right)
+    ) {
+      if (!exit) writes.push({ name: expr.left, initializer: expr.right });
+      continue;
+    }
+    // Even an unreachable declaration can bind a name at block entry. Validate the
+    // complete body before accepting, and emit only the writes before its exit.
+    if (exit || !isWithExit(statement)) return;
+    exit = statement;
+  }
+  return { inner, writes, exit };
+}
+
+function isWithExit(statement: ts.Statement): statement is NonNullable<WithWrites["exit"]> {
+  if (ts.isBreakOrContinueStatement(statement)) return true;
+  if (!ts.isThrowStatement(statement)) return false;
+  const { expression } = statement;
+  return (
+    isLiteralVarInitializer(expression) || (ts.isIdentifier(expression) && preparedWithBindingName(expression.text))
+  );
 }
 
 /** Resolve from innermost to outermost. An absent binding reaches lexical lookup at the caller. */
@@ -109,22 +144,23 @@ export function emitPreparedWithWrites(
   const keyOf = (name: ts.Identifier) =>
     builder.emitBox(builder.emitStringConst(name.text), irDynamic(JS_TAG_IDS.String));
   const targets = [toObject(receiverValue)];
-  for (const name of plan.inner) {
+  const readName = (name: ts.Identifier) => {
     const key = keyOf(name);
     const global = hasGlobalFallback(name);
     const { target, found } = resolveWithBinding(targets, key, builder, global ? name.text : undefined);
-    const value = builder.emitIfElseValue(
+    return builder.emitIfElseValue(
       found,
       () => builder.emitDynMemberGet(target, key),
       () => (global ? lowerUnresolvableRead(name.text, builder) : lowerValue(name)),
       irDynamic(),
     );
-    targets.push(toObject(value));
-  }
+  };
+  for (const name of plan.inner) targets.push(toObject(readName(name)));
   for (const write of plan.writes) {
     const key = keyOf(write.name);
-    const global = plan.inner.length > 0 && hasGlobalFallback(write.name);
-    const { target, found } = resolveWithBinding(targets, key, builder, global ? write.name.text : undefined);
+    const globalRead =
+      "expr" in write && plan.inner.length > 0 && hasGlobalFallback(write.name) ? write.name.text : undefined;
+    const { target, found } = resolveWithBinding(targets, key, builder, globalRead);
     builder.emitIfStmt({
       cond: found,
       then: builder.collectBodyInstrs(() => {
@@ -132,10 +168,21 @@ export function emitPreparedWithWrites(
         else builder.emitDynMemberSet(target, key, lowerValue(write.initializer), true);
       }),
       else: builder.collectBodyInstrs(() => {
-        if (global) lowerUnresolvableRead(write.name.text, builder);
-        else writeOuter(write);
+        if (globalRead) {
+          lowerUnresolvableRead(globalRead, builder);
+        } else if (!("expr" in write) && ts.isBinaryExpression(write.name.parent) && hasGlobalFallback(write.name)) {
+          // A sloppy assignment to an unresolvable reference uses the global object.
+          // A var initializer instead retains its declared outer binding.
+          const global = globalBindingProperty(builder, write.name.text, irDynamic());
+          builder.emitDynMemberSet(global.target, key, lowerValue(write.initializer), true);
+        } else writeOuter(write);
       }),
     });
+  }
+  if (plan.exit && ts.isThrowStatement(plan.exit)) {
+    const expr = plan.exit.expression;
+    const value = ts.isIdentifier(expr) ? readName(expr) : lowerValue(expr);
+    builder.emitThrow(builder.emitCoerceToExternref(value));
   }
 }
 
