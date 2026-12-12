@@ -193,6 +193,8 @@ export interface ProgramObjects {
   readonly functions: boolean;
   readonly namesSymbol: boolean;
   readonly mathOwnProperties?: boolean;
+  /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
+  readonly mutableObjectStatics?: boolean;
   readonly globalObject: boolean;
   readonly argumentsObjects?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;

@@ -5,8 +5,16 @@
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
  * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}).
  */
+import {
+  MATH_ID,
+  MATH_OWN_PROPERTIES_SELECTOR,
+  MUTABLE_OBJECT_SELECTOR,
+  realmIntrinsicSelector,
+} from "../../runtime/contracts/native-realm-catalog.js";
+import type { ProgramObjects } from "./dynamic-value-kinds.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
+  irClosureMethodReference,
   IR_CLOSURE_APPLY_ARGUMENTS,
   IR_CLOSURE_ARGUMENT,
   IR_CLOSURE_ARGUMENT_COUNT,
@@ -24,6 +32,7 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
@@ -57,6 +66,25 @@ export const closureCall = (
   result,
   resultType,
 });
+
+/**
+ * (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result`. A program without function
+ * values has no closure dispatcher, so the callback can only be a built-in: `method`'s abort.
+ */
+export function callbackCall(
+  b: Pick<ObjectStaticBuilders, "program" | "abort">,
+  instr: IrInstr,
+  method: string,
+  callee: IrValueId,
+  self: IrValueId,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  if (!b.program.objects.functions)
+    return b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
+  const target = irClosureMethodReference(args.length);
+  return [{ kind: "call", target, args: [self, callee, ...args], result, resultType: CARRIER }];
+}
 
 /** The number of arguments in a caller vector as an f64. */
 export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
@@ -120,6 +148,14 @@ export const realmIntrinsicHelper = (id: string): string => INTRINSIC_HELPER_PRE
 /** The intrinsic id a helper symbol reads, if it is one. */
 export const realmIntrinsicOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(INTRINSIC_HELPER_PREFIX) ? symbol.slice(INTRINSIC_HELPER_PREFIX.length) : undefined;
+
+/** Select the same singleton with the property access guarantees proved for this source program. */
+export function sourceRealmSelector(symbol: string, objects: ProgramObjects): number | undefined {
+  const id = realmIntrinsicOfHelper(symbol);
+  if (id === MATH_ID && objects.mathOwnProperties) return MATH_OWN_PROPERTIES_SELECTOR;
+  if (id === "%Object%" && objects.mutableObjectStatics) return MUTABLE_OBJECT_SELECTOR;
+  return id === undefined ? undefined : realmIntrinsicSelector(id);
+}
 
 /**
  * (#7354 G1, #7350 B3a) The realm constructor `value` is, when its definition (through its coercions) is the front

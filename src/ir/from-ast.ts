@@ -49,7 +49,12 @@ import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js
 import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./script-property-reference.js";
 import * as functionObjects from "./function-object-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
-import { emitAsciiPrefixPlan, emitAsciiTerminatedFor, emitAsciiTokenRegionAt } from "./ascii-prefix-lowering.js";
+import {
+  lowerAsciiSwitchPlan,
+  emitAsciiPrefixPlan,
+  emitAsciiTerminatedFor,
+  emitAsciiTokenRegionAt,
+} from "./ascii-prefix-lowering.js";
 import { lowerArrayTailRead } from "./array-tail-lowering.js";
 import { carrierOperand } from "./function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
@@ -11307,17 +11312,7 @@ function lowerAsciiSwitchCondition(stmt: ts.WhileStatement, cx: LowerCtx): IrVal
       ? planAsciiSwitch(stmt)
       : undefined;
   if (!plan || receiver?.kind !== "local") return original();
-  const exit = b.emitCall(
-    irIntrinsicFuncRef("js.object.ascii-switch-exit"),
-    [
-      b.emitCoerceToExternref(receiver.value),
-      ...[plan.position, plan.input].map((value) => b.emitCoerceToExternref(b.emitStringConst(value))),
-      ...[...plan.consume, ...plan.exit].map((value) => b.emitConst({ kind: "i32", value }, IR_I32)),
-    ],
-    IR_I32,
-  )!;
-  const known = b.emitBinary("i32.ne", exit, b.emitConst({ kind: "i32", value: 0 }, IR_I32), IR_BOOL);
-  return b.emitIfElseValue(known, () => b.emitConst({ kind: "bool", value: false }, IR_BOOL), original, IR_BOOL);
+  return lowerAsciiSwitchPlan(b, receiver.value, plan, original);
 }
 
 function lowerWhileStatement(stmt: ts.WhileStatement, cx: LowerCtx): void {

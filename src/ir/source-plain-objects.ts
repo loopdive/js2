@@ -10,13 +10,9 @@
  * (`wrappers`), (#7352, #7574) Array's or the root through its family (`realmFamilies`). A receiver the front end
  * folds (a native `Object` static's call, the intercepted `Object.prototype.toString.call(v)`) reaches none.
  *
- * (#7580) A call `Object.m(…)` is answered by the folded built-in without reading `Object.m`. The invariant that
- * makes this right is the kernel's, not this walk's: no run-time write reaches a static of `Object`, because the
- * kernel aborts every define, and every [[Set]] or delete that would take effect, on `%Object%`
- * (`NativeRealmIntrinsic.fixed`), whatever route obtained the object (an alias, the root's `constructor` under any
- * key, a descriptor's `value`). The walk decides only precision: which statics a call through a value may be
- * (`staticValues`), every held one where `Object` is handed on (`var O = Object`, `f(Object)`), else those a read
- * names.
+ * Folded Object statics bypass property lookup, so a realm containing any such call keeps its statics fixed.
+ * When Object escapes and every static call reads the current method, the realm can allow ordinary writes.
+ * Calls through a saved function value still dispatch by its intrinsic identity.
  */
 import { materializesStableArguments } from "./analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
@@ -51,13 +47,13 @@ import {
   type RealmObject,
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
-import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
+import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import {
+  OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
   REGEXP_EXEC_METHOD,
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
-  unmodelledMathMethod,
 } from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
@@ -116,6 +112,8 @@ export function programObjects(
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
   let mathOwnProperties = false;
+  let foldsObjectStatic = false;
+  let readsObjectValue = false;
   const memberNames = new Set<string>();
   let readsString = false;
   let namesFromCharCode = false;
@@ -133,6 +131,7 @@ export function programObjects(
     if ((ctor === undefined && object === undefined) || isNonReferenceName(node) || !globals.isPristineGlobal(node))
       return undefined;
     const { folded, member } = realmReceiverRead(node, globals);
+    if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
   };
   // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
@@ -187,8 +186,8 @@ export function programObjects(
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
-      // property is observed, or the direct pow member is replaced. A direct unimplemented method stays refused.
-      if (read.object.family === "math" && (read.member === undefined || !unmodelledMathMethod(read.member)))
+      // property is observed, or the direct pow member is replaced.
+      if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
     }
     // (#7579) An array literal makes an array, as `Array(…)` does.
@@ -206,8 +205,9 @@ export function programObjects(
       wrappers.add(ctor.name);
     bigintPrototype ||= ctor?.family === "bigint" && read?.member === "prototype";
     if (ctor?.family === "object") {
+      readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier);
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
-      if (read?.member !== undefined && HELD_OBJECT_STATICS.includes(read.member)) staticValues.add(read.member);
+      if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
     }
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
     present ||=
@@ -313,10 +313,11 @@ export function programObjects(
     globalObject,
     realmFamilies,
     mathOwnProperties,
+    mutableObjectStatics: readsObjectValue && !foldsObjectStatic,
     wrappers,
     bigintPrototype,
     mayHoldStringObjects,
-    staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
+    staticValues: escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues,
     deletes,
     createsFromPrototype,
     regexpUnbuiltMatchParts,

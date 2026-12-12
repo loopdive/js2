@@ -1407,11 +1407,11 @@ export function prepareIrProgramSources(
       },
       identity,
     );
+    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
-      code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.scriptVarProperties?.owns(node) === true;
+      code.publishingEvalSources.has(node.getSourceFile()) || scriptVarProperties?.owns(node) === true;
     for (const sourceFile of sourceFiles) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
-      const inSource = (node: ts.Node) => node.getSourceFile() === sourceFile;
       startup.push(
         buildIrModuleInitPlan({
           sourceFile,
@@ -1419,14 +1419,14 @@ export function prepareIrProgramSources(
           identityContext: identity,
           target: input.policy.target === "strict-no-host" ? "standalone" : input.policy.target,
           deferTopLevelInit: input.deferTopLevelInit,
-          declarationValues: dynamicContracts.declarationValues.filter(inSource),
+          declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
           called: code.calledSources.has(sourceFile),
           scriptVarModel: "with-for-in-heads",
-          scriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+          scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
-          createdProperties: dynamicContracts.scriptVarProperties?.createdIn(sourceFile),
-          blockFunctions: dynamicContracts.blockFunctions.filter((block) => inSource(block.declaration)),
+          createdProperties: scriptVarProperties?.createdIn(sourceFile, ambientThisMayBeGlobal),
+          blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
       );
     }

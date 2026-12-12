@@ -564,11 +564,19 @@ export function programDynamicContracts(
   // Every verified global eval text executes against the entry's global object. Only the
   // startup Script instantiates its properties; eval's own function activations stay separate.
   const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const literalFunctions = new Set(literalCode.functionSites.values());
+  const entry = startupSources[0];
+  const scriptReceiverWrites =
+    entry !== undefined &&
+    sourceGoal(entry) === "script" &&
+    !globalEvalSources.size &&
+    !literalCode.isolatedEvalOwners?.size &&
+    sourceFiles.every((source) => source === entry || literalFunctions.has(source));
   const onlyEntryAndGlobalEval =
     !literalCode.isolatedEvalOwners?.size &&
     sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
   const propertyVars =
-    nativeDynamicLane(policy) && startupSources.length === 1 && onlyEntryAndGlobalEval
+    nativeDynamicLane(policy) && startupSources.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites)
       ? scriptVarProperties(
           checker,
           startupSources[0]!,
@@ -578,6 +586,7 @@ export function programDynamicContracts(
             ts.isIdentifier(callee) &&
             (callee.text === "String" || callee.text === "Number") &&
             globals.isPristineGlobal(callee),
+          scriptReceiverWrites,
         )
       : undefined;
   const source = programObjects(
