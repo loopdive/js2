@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Shared source analysis of function returns. */
 import { ts } from "../ts-api.js";
-import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
+import { isLetOrConstDeclarationList, isVarDeclarationList } from "../shared/var-declaration-lists.js";
 
 /** True when some `return <expr>` of `body`, outside nested function-likes and classes, satisfies `predicate`. */
 export function someReturnedValue(body: ts.Block, predicate: (value: ts.Expression) => boolean): boolean {
@@ -35,7 +35,10 @@ function declaresBinding(node: ts.Node, alreadyBound?: (declaration: ts.Variable
   );
 }
 
-/** Prepared tails that already use the ordinary statement emitter before their implicit return. */
+/**
+ * Prepared tails that already use the ordinary statement emitter before their implicit return. A `var` tail only in a
+ * regular function; a `let`/`const` tail in any; a resource (`using`) tail in none: its disposal is not lowered.
+ */
 export function isPreparedFallthroughTail(stmt: ts.Statement, unselected: boolean, regular: boolean): boolean {
   return (
     ts.isFunctionDeclaration(stmt) ||
@@ -43,6 +46,10 @@ export function isPreparedFallthroughTail(stmt: ts.Statement, unselected: boolea
       (ts.isForInStatement(stmt) ||
         ts.isForOfStatement(stmt) ||
         ts.isLabeledStatement(stmt) ||
-        (ts.isVariableStatement(stmt) && (regular || !isVarDeclarationList(stmt.declarationList)))))
+        (ts.isVariableStatement(stmt) && isFallthroughTailList(stmt.declarationList, regular))))
   );
+}
+
+function isFallthroughTailList(list: ts.VariableDeclarationList, regular: boolean): boolean {
+  return isVarDeclarationList(list) ? regular : isLetOrConstDeclarationList(list);
 }

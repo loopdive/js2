@@ -24,6 +24,7 @@ import {
 } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 import { bindingDeclarationList, patternLeaves, type BindingLeaf } from "./binding-pattern-plan.js";
+import type { IrModuleBindingDeclaration } from "./module-bindings.js";
 
 /** An ES module that imports and re-exports nothing: its initializer runs before every module that imports it. */
 export function isLeafModule(
@@ -121,8 +122,11 @@ function moduleInitVarBindings(sourceFile: ts.SourceFile, model: ScriptVarModel)
  * other module-init binding ({@link moduleInitVarBindings}). Appending them moves no statement declaration's
  * binding id.
  */
-export function moduleBindingDeclarationOrder(sourceFile: ts.SourceFile, model: ScriptVarModel): readonly ts.Node[] {
-  const declarations = sourceFile.statements.flatMap((statement): readonly ts.Node[] =>
+export function moduleBindingDeclarationOrder(
+  sourceFile: ts.SourceFile,
+  model: ScriptVarModel,
+): readonly IrModuleBindingDeclaration[] {
+  const declarations = sourceFile.statements.flatMap((statement): readonly ts.VariableDeclaration[] =>
     ts.isVariableStatement(statement) ? statement.declarationList.declarations : [],
   );
   return [...declarations, ...moduleInitVarBindings(sourceFile, model)];

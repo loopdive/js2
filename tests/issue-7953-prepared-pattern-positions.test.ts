@@ -5,7 +5,13 @@
 // An array pattern's rest element collects the remaining iterator steps into a new array. Each compile takes seconds,
 // so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortBodies,
+  agreesWithNode,
+  freshRealmOut,
+  refusal,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -85,6 +91,27 @@ function arr() { var [a] = undefined; return 1; }
 function last() { let { a } = null; }
 function kind(f) { try { f(); return "ok"; } catch (e) { return e.constructor.name + (e instanceof TypeError); } }
 var out = kind(obj) + kind(arr) + kind(last);`),
+  SLOW,
+);
+
+it(
+  "a function's last statement: a let/const declaration runs, a resource declaration stays refused",
+  async () => {
+    await agreesWithNode(
+      `var n = 0;
+function plain() { let [a] = [n += 1]; }
+var expression = function () { const { k } = { k: (n += 10) }; };
+var arrow = () => { let x = (n += 100); };
+plain(); expression(); arrow();
+var out = String(n);`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+    expect(await abortBodies("function g(){using x=1;} g();", runnerOptions())).toEqual([
+      "g: ir/from-ast: unsupported tail statement FirstStatement in g",
+    ]);
+  },
   SLOW,
 );
 

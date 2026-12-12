@@ -220,7 +220,9 @@ import {
 } from "./analysis/i32-slots.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { lowerDelete, lowerDeleteStatement } from "./delete-lowering.js";
+import { emitDefineDataProperty } from "./define-data-property.js";
 import { isObjectCatchPattern, lowerDynamicBindingPattern } from "./dynamic-binding-pattern.js";
+import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import {
   isDynamicClosureSignature,
   lowerDynamicDefault,
@@ -4201,7 +4203,7 @@ function patternLoweringHost<Read>(
     read,
     bind,
     // (#7844) The realm's TypeError is the one a source `catch` reads on the Prepared dynamic lane.
-    typeError: functionObjects.onPreparedDynamicLane(cx.resolver) ? "js.object.create-type-error" : "__new_TypeError",
+    typeError: functionObjects.onPreparedDynamicLane(cx.resolver) ? REALM_TYPE_ERROR : "__new_TypeError",
   };
 }
 
@@ -6565,8 +6567,7 @@ function lowerOrdinaryObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerC
     else if (type.kind === "val" && type.val.kind !== "externref" && type.val.kind !== "ref_extern")
       demoteToLegacy("body-shape-rejected", "ordinary descriptor value has no exact boxing contract");
     value = cx.builder.emitCoerceToExternref(value);
-    const flags = cx.builder.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, IR_F64);
-    cx.builder.emitCall(irIntrinsicFuncRef("js.object.define-data"), [object, key, value, flags], null);
+    emitDefineDataProperty(cx.builder, object, key, value, FULL_DATA_DESCRIPTOR);
   }
   return object;
 }

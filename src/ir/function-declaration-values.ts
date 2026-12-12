@@ -42,6 +42,7 @@ import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annex
 import { primitiveSignature } from "../frontend/function-export-signature.js";
 import { findConstructorImplementation, isClassDefinition } from "../shared/class-syntax.js";
 import { functionInstanceName } from "../shared/named-evaluation.js";
+import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "./throw-type-error.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
@@ -440,12 +441,7 @@ function liftTrampoline(cx: FunctionValueHost, value: SourceCallableUnit, signat
  */
 function throwUnlessConstructed(builder: IrFunctionBuilder, newTarget: IrValueId, node: ts.ClassLikeDeclaration): void {
   const message = `Class constructor ${functionInstanceName(node) ?? ""} cannot be invoked without 'new'`;
-  emitThrowTypeErrorIf(
-    builder,
-    builder.emitTagTest(newTarget, JS_TAG_IDS.Undefined),
-    message,
-    "js.object.create-type-error",
-  );
+  emitThrowTypeErrorIf(builder, builder.emitTagTest(newTarget, JS_TAG_IDS.Undefined), message, REALM_TYPE_ERROR);
 }
 
 /**

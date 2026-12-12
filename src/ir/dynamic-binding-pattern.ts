@@ -11,19 +11,17 @@ import { ts } from "../ts-api.js";
 import { type BindingLeaf, isBindingLeaf } from "./binding-pattern-plan.js";
 import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
-import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
+import { irRuntimeFuncRef } from "./callable-bindings.js";
+import { emitDefineDataProperty } from "./define-data-property.js";
 import { dynamicIndexRead } from "./dynamic-member-keys.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
 import { irDynamic, irVal, type IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
 import { lowerDynamicDefault } from "./parameter-entry-bindings.js";
-import { ARRAY_LITERAL_HELPER } from "./program/dynamic-realm-calls.js";
+import { ARRAY_LITERAL_HELPER, REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIfNullish } from "./throw-type-error.js";
 
 const F64 = irVal({ kind: "f64" });
-
-/** (#7844) The realm's TypeError, which a source `catch` reads as a dynamic value. */
-const REALM_TYPE_ERROR = "js.object.create-type-error";
 
 export interface DynamicPatternHost {
   readonly builder: IrFunctionBuilder;
@@ -121,15 +119,12 @@ function arrayRest(array: IrValueId, done: number, from: number, builder: IrFunc
   const body = builder.collectBodyInstrs(() => {
     const key = builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64)));
     const value = dynamicIndexRead(builder, array, position());
-    builder.emitCall(
-      irIntrinsicFuncRef("js.object.define-data"),
-      [
-        builder.emitCoerceToExternref(rest),
-        builder.emitCoerceToExternref(key),
-        builder.emitCoerceToExternref(value),
-        builder.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, F64),
-      ],
-      null,
+    emitDefineDataProperty(
+      builder,
+      builder.emitCoerceToExternref(rest),
+      builder.emitCoerceToExternref(key),
+      builder.emitCoerceToExternref(value),
+      FULL_DATA_DESCRIPTOR,
     );
   });
   const update = builder.collectBodyInstrs(() => {
