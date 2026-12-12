@@ -96,6 +96,21 @@ var A = pass(class { static get s() { return 6; } m(a = 7) { return a; } });
 var l = new list[0](); l.v = 5;
 var out = new B(1).g + "|" + new o.C().m() + o.C.s() + "|" + l.w + "|" + A.s + new A().m();`,
   ],
+  [
+    "a BigInt literal key is its decimal value, as a property key and as the function's name",
+    `class C { 1n() { return 7; } static 0x10n() { return 8; } get 3n() { return 9; } }
+var c = new C();
+var out = c[1]() + "|" + C[16]() + c[3] + "|" + Object.getOwnPropertyNames(C.prototype).join() + "|" + c[1].name + C[16].name;`,
+  ],
+  [
+    "a closure in a member's parameters reads a parameter nothing writes, or shadows a written one",
+    `class C {
+  m(a, f = () => a) { return f(); }
+  static s({ b }, g = function () { return b; }) { return g(); }
+  n(a, f = (a) => a) { a = 2; return f(5) + a; }
+}
+var out = new C().m(1) + "|" + C.s({ b: 2 }) + "|" + new C().n(1);`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it.each([
@@ -114,6 +129,26 @@ it.each([
     "a TDZ read",
     "class C { m(a = b, b) { return a; } }\nnew C().m(1, 2);",
     "has a parameter that reads a binding in its TDZ",
+  ],
+  [
+    "a parameter closure reading a parameter the body writes",
+    "class C { m(a, f = () => a) { a = 2; return f(); } }\nnew C().m(1);",
+    "has a closure in its parameters that shares a written parameter",
+  ],
+  [
+    "a parameter closure writing a parameter",
+    "class C { m({ a }, { f = function () { a++; } } = {}) { f(); return a; } }\nnew C().m({ a: 1 });",
+    "has a closure in its parameters that shares a written parameter",
+  ],
+  [
+    "a parameter closure reading a parameter a body `var` initializes",
+    "class C { m(a, f = () => a) { var a = 2; return f() + a; } }\nnew C().m(1);",
+    "has a closure in its parameters that shares a written parameter",
+  ],
+  [
+    "a body function named as a defaulted parameter",
+    "class C { m(a = 1) { function a() {} return typeof a; } }\nnew C().m();",
+    "has a function declaration named as a parameter of a list that is not simple",
   ],
   ["`arguments.length`", "class C { m(a = 1) { return arguments.length; } }\nnew C().m();", "has an `arguments` use"],
   ["`static constructor`", "class C { static constructor() {} }\nnew C();", "has a static method named `constructor`"],

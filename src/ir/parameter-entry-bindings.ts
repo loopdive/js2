@@ -4,9 +4,11 @@
 // default, and a binding pattern over a dynamic argument, left to right; which lists the entry lowering takes; the
 // conditional that takes a default. from-ast owns the initializer's lowering, the pattern's and the scope.
 import { ts } from "../ts-api.js";
-import { isNonReferenceName } from "../shared/binding-writes.js";
-import { collectPatternBindingNames } from "./analysis/ast-scope.js";
+import { identifierWritesOf, isNonReferenceName } from "../shared/binding-writes.js";
+import { collectReferencedIdentifiers, isFunctionScopeBoundary } from "./analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "./builder.js";
+import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
+import { declaresOverNonSimpleParameters, parameterNames } from "./function-hoisting.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
 import type { IrClosureSignature, IrType, IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
@@ -33,7 +35,7 @@ export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): 
  */
 function readsParameterInTdz(parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[]): boolean {
   let reads = false;
-  const uninitialized = new Set(parameters.flatMap((parameter) => [...collectPatternBindingNames(parameter.name)]));
+  const uninitialized = parameterNames(parameters);
   const readsUninitialized = (node: ts.Node): boolean =>
     ts.isIdentifier(node)
       ? uninitialized.has(node.text) && !isNonReferenceName(node)
@@ -73,15 +75,42 @@ const holdsRestElement = (name: ts.BindingName): boolean =>
   );
 
 /**
+ * A closure in the parameter list that names a parameter the function writes. A written parameter a closure shares
+ * lives in a cell the body's entry makes (`sharesCell`), after the list is bound, so a closure made in the list has no
+ * binding to share with the body. By name, as the TDZ rule is: a write of a shadowing binding only costs a refusal.
+ */
+function listClosureSharesWrittenParameter(parameters: readonly ts.ParameterDeclaration[], body: ts.Block): boolean {
+  const captured = new Set<string>();
+  const capture = (node: ts.Node): void => {
+    if (isFunctionScopeBoundary(node)) collectReferencedIdentifiers(node, captured);
+    else ts.forEachChild(node, capture);
+  };
+  parameters.forEach(capture);
+  const shared = [...parameterNames(parameters)].filter((name) => captured.has(name));
+  const writes = (node: ts.Node): boolean =>
+    identifierWritesOf(node).some((write) => shared.includes(write.target.text)) ||
+    (ts.forEachChild(node, (child) => writes(child) || undefined) ?? false);
+  return shared.length > 0 && [...parameters, body].some(writes);
+}
+
+/**
  * (#7961) What the entry of an all-dynamic function does not bind of `parameters`, by name: for a function whose
  * refusal is the program's, not an abort body (a class member, `prepared-class-refusals.ts`), asked before its body
  * is lowered.
  */
-export function entryBindingRefusal(parameters: readonly ts.ParameterDeclaration[]): string | undefined {
+export function entryBindingRefusal(
+  parameters: readonly ts.ParameterDeclaration[],
+  body: ts.Block,
+): string | undefined {
   if (parameters.some((parameter) => parameter.dotDotDotToken || parameter.questionToken))
     return "a rest or optional parameter";
   if (parameters.some((parameter) => holdsRestElement(parameter.name))) return "a rest element in a parameter pattern";
-  return readsParameterInTdz(parameters) ? "a parameter that reads a binding in its TDZ" : undefined;
+  if (readsParameterInTdz(parameters)) return "a parameter that reads a binding in its TDZ";
+  if (listClosureSharesWrittenParameter(parameters, body))
+    return "a closure in its parameters that shares a written parameter";
+  return declaresOverNonSimpleParameters(parameters, body.statements.filter(isFunctionLocalDeclaration))
+    ? "a function declaration named as a parameter of a list that is not simple"
+    : undefined;
 }
 
 /**

@@ -60,9 +60,11 @@ Target structure (no new module; each change sits in the module that owns the co
   `arguments.length` failed at build time after select had claimed the unit.
 - **Contract: `classMemberContract`.** A setter has no result, whatever its body returns: its lowering discards the
   value, and a contract with a result made the unit invalid Wasm.
-- **Parameters: `src/ir/parameter-entry-bindings.ts`.** `entryBindingRefusal(parameters)` names what an all-dynamic
-  function's entry does not bind: a rest or optional parameter, a rest element, a TDZ read. The TDZ walk is shared
-  with `refuseParameterTdzReads` (one walk, `readsParameterInTdz`), not copied.
+- **Parameters: `src/ir/parameter-entry-bindings.ts`.** `entryBindingRefusal(parameters, body)` names what an
+  all-dynamic function's entry does not bind: a rest or optional parameter, a rest element, a TDZ read, a closure in
+  the list that shares a parameter the function writes, a body function declaration named as a parameter of a list
+  that is not simple. The TDZ walk is shared with `refuseParameterTdzReads` (one walk, `readsParameterInTdz`), the
+  overlap test with `functionEntry` (`declaresOverNonSimpleParameters`, `src/ir/function-hoisting.ts`), not copied.
 - **Units: `src/ir/identity.ts`.** Inventory option `nestedClassMemberUnits`: every constructor and method of a class
   directly inside a unit is a terminal unit, whatever the class's shape. Only the whole-program producer sets it, and
   only on the function-object lane (`createsFunctionObjects`), so every other inventory is unchanged.
@@ -118,6 +120,18 @@ a second review by another agent before the hold is released is welcome.
 | 5 | `src/ir/program-source.ts` grew one line over its budget. | A one-use local is folded; no grant. |
 | 6 | Five realm calls per element where a prototype method took one. | Rebutted: decision 1 and 2 (one arm, no realm change), paid once per class definition. |
 | 7 | `entryBindingRefusal` repeats what the entry lowering refuses. | Rebutted: decision 3; it shares the TDZ walk, and goes when member units get abort bodies (#7885). |
+
+### Fresh-context review (2026-12-12, second agent, verdict "not ready")
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | Bug: `class C { 1n() {} }` defined the method under the key "" (`propertyKeyFunctionName` answered "" for a BigInt key). | Fixed in the shared helper: a BigInt key is its decimal value (`0x10n` is "16"). The ordinary pipeline's one caller declines a BigInt key before asking, so its output is unchanged. Test: the BigInt agreement case (key and function name). |
+| 2 | Claim then build error: `class C { m(a, f = () => a) { a = 2; return f(); } }` passed select and failed at build. | Refused at select: "a closure in its parameters that shares a written parameter" (`listClosureSharesWrittenParameter`: a function in the list names a parameter, and an identifier write, `++`, a loop head or an initialized `var` stores into that name anywhere in the function). By name: a write of a shadowing binding only costs a refusal; a shadowing parameter of the closure itself is not a capture. Three refusal rows, and an agreement case for the forms that stay (no write; shadowed). A plain function with the same shape ends as its abort body (probed for a declaration and a function expression), an arrow as the program's refusal by name: no build failure. |
+| 2b | Found while probing 2: `class C { m(a = 1) { function a() {} } }` had the same defect ("function declaration overlaps a non-simple parameter list" at build). | Refused at select through the test `functionEntry` already made, now the shared `declaresOverNonSimpleParameters`. One refusal row. |
+| 3 | Quality: the constructor was coerced to a host reference for every class, also one without static elements. | Each home (constructor, prototype) is made once and only when an element is defined on it. |
+| 4 | Nit: a non-null assertion on a unit id that may be absent; the comment named class expressions only. | The id is read once and tested; the comment says "a class member that is a unit". |
+| 5 | Nit: `PARAMETER_PROPERTY`, a one-use constant declared after its user. | Inlined as a local predicate. |
+| 6 | Nit: the `questionToken` branch of `entryBindingRefusal` is not reached by a test (TypeScript only). | Left: the reviewer accepts it; a JavaScript test has no optional parameter. |
 
 Probes that agree with Node (not all kept as tests): a detached static method and accessor receivers; a setter's
 completion value and a getter-only write in strict code; `static ['prototype']` (TypeError at definition); statics

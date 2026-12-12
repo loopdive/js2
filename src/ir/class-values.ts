@@ -86,13 +86,21 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
   const unitOf = cx.resolver!.sourceCallableUnit!;
   const b = cx.builder;
   const classValue = emitSourceCallableObject(cx, unitOf(node));
-  const constructorObject = b.emitCoerceToExternref(classValue);
-  const prototype = b.emitCoerceToExternref(
-    b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
+  const elements = node.members.filter(
+    (member): member is Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration> =>
+      isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member),
   );
-  for (const member of node.members) {
-    if (!isClassMemberDeclaration(member) || ts.isConstructorDeclaration(member)) continue;
-    const home = ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static ? constructorObject : prototype;
+  const isStatic = (member: ts.ClassElement) => (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
+  const homes = {
+    constructor: elements.some(isStatic) ? b.emitCoerceToExternref(classValue) : undefined,
+    prototype: elements.every(isStatic)
+      ? undefined
+      : b.emitCoerceToExternref(
+          b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
+        ),
+  };
+  for (const member of elements) {
+    const home = homes[isStatic(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
     defineElement(b, home, propertyKeyFunctionName(member.name)!, field, emitSourceCallableObject(cx, unitOf(member)));
   }

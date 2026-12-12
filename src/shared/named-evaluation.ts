@@ -89,13 +89,15 @@ export function symbolComputedKeyFunctionName(key: ts.Expression): string | unde
 }
 
 /**
- * (#5149, #7354 F1b) §10.2.9 for a property key: an identifier, private name, string or number key's text; a
- * constant computed key's value (`['k']`, `[1]`); a decidable symbol's bracketed description
- * ({@link symbolComputedKeyFunctionName}); `undefined` for any other computed key; `""` for any other key.
+ * (#5149, #7354 F1b) §10.2.9 for a property key: an identifier, private name, string or number key's text; (#7961) a
+ * BigInt key's decimal value (§13.2.5.5: the key of `0x10n` is "16"); a constant computed key's value (`['k']`,
+ * `[1]`); a decidable symbol's bracketed description ({@link symbolComputedKeyFunctionName}); `undefined` for any
+ * other computed key; `""` for any other key.
  */
 export function propertyKeyFunctionName(key: ts.PropertyName): string | undefined {
   if (ts.isIdentifier(key) || ts.isPrivateIdentifier(key) || ts.isStringLiteral(key) || ts.isNumericLiteral(key))
     return key.text;
+  if (ts.isBigIntLiteral(key)) return BigInt(key.text.slice(0, -1)).toString();
   if (!ts.isComputedPropertyName(key)) return "";
   let expr = key.expression;
   while (ts.isParenthesizedExpression(expr)) expr = expr.expression;

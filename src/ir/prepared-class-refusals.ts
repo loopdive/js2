@@ -13,7 +13,7 @@
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
- *   home object, with the extends work), (#7961) has a parameter its entry does not bind (a rest, a TDZ read), reads
+ *   home object, with the extends work), (#7961) has a parameter its entry does not bind (`entryBindingRefusal`), reads
  *   `arguments`, or calls `eval` directly.
  */
 import { ts } from "../ts-api.js";
@@ -213,8 +213,9 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isConstructorDeclaration(member)) {
     // `static constructor() {}` is a static method whose key is "constructor", which has no name node to define by.
     if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) return "a static method named `constructor`";
-    if (member.parameters.some((parameter) => ts.getCombinedModifierFlags(parameter) & PARAMETER_PROPERTY))
-      return "a parameter property";
+    const isParameterProperty = (parameter: ts.ParameterDeclaration) =>
+      ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier;
+    if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
     if (ts.isMethodDeclaration(member) && member.asteriskToken) return "a generator method";
@@ -222,8 +223,6 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
   }
   return bodyRefusal(member);
 }
-
-const PARAMETER_PROPERTY = ts.ModifierFlags.ParameterPropertyModifier;
 
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
@@ -233,7 +232,7 @@ const PARAMETER_PROPERTY = ts.ModifierFlags.ParameterPropertyModifier;
  * eval site is refused above, so any other has no eval provider).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
-  const parameter = entryBindingRefusal(member.parameters);
+  const parameter = entryBindingRefusal(member.parameters, member.body!);
   if (parameter) return parameter;
   if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return "a `super` reference (#7488)";
   if (ownArgumentsObjectUse(member) !== "none") return "an `arguments` use";
