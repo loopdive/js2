@@ -4,8 +4,8 @@ title: "Admit native generators into the standalone Prepared program"
 status: done
 sprint: current
 created: 2026-12-06
-updated: 2026-12-09
-completed: 2026-12-09
+updated: 2026-12-12
+completed: 2026-12-12
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -138,7 +138,7 @@ Probed on this head with a Prepared program per step (`.tmp`-style probe, delete
 | 8 | `async ABI resource was not reserved` | `program-consumer.ts`: one `bindFrame` registers the struct and the auxiliaries of either frame kind; the generator arm reserves and fills through #7886's resource | `FRAME_AUXILIARIES` |
 | 9 | bridges and the re-entrancy TypeError | new `backend/wasmgc/program/native-generator-frames.ts`: the lane demand (`demandsGeneratorFrames`) and the binding of the lane's `__box_number`, `__unbox_number`, `__js_undefined`, the substrate's `newTypeError` and the literal | `nativeStringLiteralInstrs`, the invocation substrate's errors |
 | 10 | 3 presentation gaps (runtime, async, widening demand) | new `compiler/prepared-generator-frame-census.ts`: the frames' native-managed providers, resume functions and structs join the provider census | `physicalCallableMatches`, `canonicalProvider` |
-| 11 | abort body of a generator contradicts its callers' signature | `abort-bodies.ts`: a generator is never a refusal owner | the header's own rule for arrows |
+| 11 | abort body of a generator contradicts its callers' signature | `program-source-units.ts`: a generator that owns a refusal is lowered without the generator option, so its abort body is the plain function it was before this issue (decision 6) | `AbortBodies.has`, `generatorLoweringOption` |
 | 12 | `function* g() { yield 1; }` refused: a void generator's trailing `yield` | `from-ast.ts` `lowerTail`: the expression-statement arm calls `lowerYield` | `lowerYield` |
 
 **Quality criterion.** No generator-only copy of a frame mechanism: the consumer registers both frame kinds through
@@ -149,11 +149,28 @@ rows). Nothing changes for a program without a generator: the gc lane keeps `ref
 ## Decisions (2026-12-09, lead away, no blocking questions)
 
 1. **The generator object is the frame, as #7848 designs it, and it has no operations yet.** A generator call's
-   result is typed `dynamic`, so a program can hold it; `typeof` answers `"object"` (M). A property read or call on
-   it (`it.next`) is a Wasm trap (`unreachable`, M): the realm has no arm for the frame until #7851. That is the same
-   end as the abort body such a call had before, one step later. Typing the result as an opaque `externref` instead
-   was tried and makes every program with a generator refuse (`box of a non-primitive value`, M), so nothing could be
-   tested end to end.
+   result is typed `dynamic`, so a program can hold it, pass it, store it and compare it by identity (M). Typing the
+   result as an opaque `externref` instead was tried and makes every program with a generator refuse (`box of a
+   non-primitive value`, M), so nothing could be tested end to end. Until #7851 gives the realm an arm for the frame
+   and the generator function its `prototype`, these operations on an **exported** generator differ from the spec
+   (probed 2026-12-12 on this branch, one Prepared program each):
+
+   | Operation | Here | Spec |
+   |---|---|---|
+   | `it.next()`, any property read, `"" + it`, `it + 1`, `"k" in it`, `for (k in it)` | Wasm trap (`unreachable`) | defined |
+   | `Array.isArray(it)` | Wasm trap (`illegal cast`) | `false` |
+   | `it.x = 1`, `delete it.x`, `Object.keys(it)` | throws | defined |
+   | `g.prototype` | `undefined` | an object inheriting %GeneratorPrototype% |
+   | `it instanceof g` | throws (no `g.prototype`) | `true` |
+   | `Object.prototype.toString.call(it)` | `"[object Object]"` | `"[object Generator]"` |
+
+   Correct today (M): the call is lazy, `typeof it === "object"`, `typeof g === "function"`, `g.length`, `g.name`,
+   identity (`===`, storing in an array or object), truthiness, `it()` and `new it()` and `new g()` throw.
+
+   Before this change the generator was an abort body (a function whose body is the run-time abort, because its
+   lowering was refused: `needs host-only env.__gen_create_buffer`), so the program trapped at the call `g()` (M on
+   base `90e6d1ed0`). No program that ran to its end changes. The last three rows answer wrongly without a trap; they
+   are the reason the presentation step (decision 2) waits for #7851.
 2. **Only an exported generator declaration reaches the frame.** A declaration that is not an export keeps the
    presentation refusal (step (a) of #7848, after #7851), so no test262 row changes verdict (measured below).
 3. **The TypeError owner.** The frame takes the realm's substrate errors, or the invocation pack's without a realm; a
@@ -164,10 +181,70 @@ rows). Nothing changes for a program without a generator: the gc lane keeps `ref
    them for a body that uses none (test 2 of the issue test compiles such a body).
 5. **The 150-row sample of #7848** (`.claude/worktrees/wtgen/.tmp/gen-sample.txt`) was not committed and is not on
    this box. The same question is answered on a 300-file ES2015 generator subset drawn here (below).
+6. **A generator that owns a lowering refusal keeps its abort body at the call (2026-12-12).** The scope line above
+   ("an abort happens on the first resume, not at the call") was first implemented by taking generators out of
+   refusal ownership. Measured on the 12 runnable test262 rows that export a generator, that turned 4 passes into
+   compile errors: an empty body (`export function* g() {}`) is a lowering refusal (`Phase 1 expects at least 1
+   statement`), and without an owner it refused the whole module. An abort on the first resume needs a frame for a
+   body the producer cannot split (`prepareLinearSuspendingIrFunction` wants a `return` terminator and at least one
+   suspend; tried, M: `generator-plan producer cannot represent the complete body`). So such a generator gets no
+   frame: it is lowered as before this issue (no generator option), the abort is its whole body, and the program ends
+   at the call, one step before the resume that would have run the refused body. No row is lost (below). The abort
+   on the first resume is left to the producer work of #7851.
+7. **A body the producer or the frame plan refuses still refuses the program.** That is this issue's scope line
+   ("Shape refusals: `body-shape-rejected` in the Prepared producer"): a branch or a loop around `yield`, `yield*`, a
+   default parameter (producer), a yielded string or object (frame plan, `unsupported scalar/domain mapping`).
+   Before this change such an exported generator was an abort body and its module compiled. No test262 row is in
+   this class (the 16 files that export a generator have an empty or a `return`-only body), but a module that
+   exports such a generator and never calls it no longer compiles. Named for the lead: the producer's refusal runs
+   after lowering, so turning it into an abort body needs either a select-stage predicate that is exact for the
+   producer and the frame plan, or the structured splitter (#7848), which removes most of the class.
 
 ## Tests
 
 `tests/issue-7874-prepared-generator-admission.test.ts`: end-to-end Prepared programs (laziness through a direct
-call and through a function value, a number-yielding generator, the named refusals, the abort policy, the
-presentation refusals) and the contract helper pair. `tests/issue-7886-native-generator-frame.test.ts` and its helper
-now carry the generator ABI on the owner's contract and check that a contract without it is refused.
+call and through a function value, a number-yielding generator, the producer's named refusals, the abort body of a
+generator that owns a lowering refusal, an empty-bodied exported generator, the presentation refusals) and the
+contract helper pair. `tests/issue-7886-native-generator-frame.test.ts` and its helper now carry the generator ABI on
+the owner's contract and check that a contract without it is refused.
+
+## Review (2026-12-12)
+
+The agent that finished this issue had no tool to start a fresh-context reviewer, so the adversarial review that
+CLAUDE.md requires before release is **still open**: the PR stays a draft until it is done. What follows is the
+finishing agent's own review of the earlier agent's diff, by measurement and Node-agreement probes.
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | Taking generators out of refusal ownership lost 4 test262 passes (empty-bodied exported generators became whole-module compile errors), and the issue test asserted that behaviour ("refused at compile time under the abort policy too"). | Fixed: decision 6. The test now pins the abort body, the module that still runs, and the abort at the call. |
+| 2 | `src/compiler/ir-program-presentation.ts` did not typecheck after main moved `asyncRuntime` off the core `IrFunction`. | Fixed: the predicate names `PreparedIrFunction`. |
+| 3 | Decision 1 said every use of the generator object traps. Probes show three uses that answer wrongly without a trap (`g.prototype`, `instanceof`, `Object.prototype.toString.call`) and three that throw. | Documented in decision 1 with the probe table; not fixable before #7851. |
+| 4 | A producer or frame-plan refusal of an exported generator refuses a module that compiled before. | Documented in decision 7; it is the issue's scope line, with no test262 row in the class. |
+| 5 | `native-promise-inventory.ts` names `promise.number.bridge` inline as "no Promise demand". | Kept: the provider's rename belongs to #7852 (parent plan, child D); one use, one comment. |
+| 6 | `program-consumer.ts` builds the frame fill context for every body, not only frame owners. | Kept: one object literal per function; hoisting it needs `fn` for the acceptance check. |
+
+## Result (2026-12-12)
+
+Base `90e6d1ed0` (upstream main, 2026-12-12), branch = that base merged plus this issue. The box ran five lanes on
+four cores; test262 runs were killed for memory many times, so the samples are smaller than the brief asks and one
+is missing. `TEST262_COMPILE_TIMEOUT_MS=240000` on both sides, so load does not turn into verdicts.
+
+| Measurement | Base | Branch | Lost |
+|---|---|---|---|
+| Prepared byte identity, 805 proving programs (`scripts/prepared-byte-identity.mts`; 753 binaries, 51 refusals, 1 throw) | — | identical outcome on every row | 0 |
+| test262, every file that exports a generator (16 in the corpus, 12 runnable rows) | 7 pass, 5 compile_error | 7 pass, 3 compile_error, 2 fail | 0 |
+| test262, 300-file ES2015 generator subset (`language/**/generators`, `yield`, `GeneratorPrototype`, …) | 41 pass, 259 compile_error | not completed (killed for memory) | — |
+| test262 ES5 sample (700) and ES2015 sample (1,000) | not completed | not completed | — |
+
+- The byte identity run was made before the fix of finding 1. That fix changes only how a generator declaration is
+  lowered, and the corpus holds no `function*` (0 matches in `tests/fixtures/prepared-proving-programs.json`).
+- The 2 rows that move from compile_error to fail (`instn-named-bndng-gen.js`, `instn-named-bndng-dflt-gen-named.js`)
+  now compile and trap at `.next()` (decision 1).
+- No test262 row passes that did not pass before: nothing in compiled code can resume a frame until #7851, and a
+  generator declaration that is not an export keeps its presentation refusal (decision 2).
+- Why ES5 cannot move: every changed code path is reached only through a generator declaration
+  (`asteriskToken`, `funcKind === "generator"`, `asyncPlan.kind === "generator"`); the refactors beside them
+  (`program-frames.ts`, `callablePlanAbi`, `acceptedFrameSetup`, `asyncDemand`) are covered by the byte identity.
+  That is an argument plus the 805-program proof, not the ES5 sample the brief asks for.
+
+Gates: loc, func, coercion, oracle ratchet, dead exports, compiler boundaries, lint, typecheck.

@@ -255,7 +255,8 @@ function lowerUnitOnce(
     ...(lowering.nativeStringValues ? { stringNumericCoercion: "number-boundary" as const } : {}),
     numericThrow: "number-boundary",
     unselected: true,
-    ...generatorLoweringOption(nativeDynamicLane(input.policy)),
+    // (#7874) A generator that owns a refusal gets no frame: it is lowered as before, the abort its whole body.
+    ...generatorLoweringOption(nativeDynamicLane(input.policy) && !abortBodies?.has(declaration)),
     ...(lowering.promiseDelaysBySource ? { promiseDelays: lowering.promiseDelaysBySource.get(source) } : {}),
     ...(family ? { logicalVectorTypes: family.logicalVectorTypes } : {}),
     ...(moduleInit

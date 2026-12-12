@@ -15,9 +15,9 @@
 // declaration around the refused construct. A refusal inside an arrow, a method, an accessor or a nested declaration
 // belongs to the function around it: those are lowered with their enclosing function, and aborting the enclosing
 // function never runs them either. A refusal with no such owner (top-level code) stays the program's. (#7874) A
-// generator is never an owner: its call runs no body, so the refusal belongs to the function around it, like an
-// arrow's. Async functions refuse before any body is lowered (a declaration in signature planning, an expression in
-// its enclosing function), so none is an owner today; the slice that lowers one must exclude it here too.
+// generator declaration owns its refusal like any other: it gets no frame, so the program ends at its call, one step
+// before the resume that would have run the refused body. Async functions refuse before any body is lowered (a
+// declaration in signature planning, an expression in its enclosing function), so none is an owner today.
 
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -51,10 +51,7 @@ export interface AbortSiteRow {
 function ordinaryOwner(node: ts.Node): OrdinaryFunction | undefined {
   // A transform may hand the lowering a clone; ownership is the original node's, so a retry meets the same owner.
   for (let current: ts.Node | undefined = ts.getOriginalNode(node); current; current = current.parent)
-    if (
-      (ts.isFunctionExpression(current) || (ts.isFunctionDeclaration(current) && ts.isSourceFile(current.parent))) &&
-      !current.asteriskToken
-    )
+    if (ts.isFunctionExpression(current) || (ts.isFunctionDeclaration(current) && ts.isSourceFile(current.parent)))
       return current;
   return undefined;
 }

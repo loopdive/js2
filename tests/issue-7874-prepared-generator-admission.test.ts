@@ -5,8 +5,13 @@
 // before the first resume. The generator object has no `next` yet (#7851), so these programs observe the call only.
 // Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
+import {
+  abortBodies,
+  abortsAtRunTime,
+  preparedOptions,
+  refusal,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
 import { generatorAbi } from "../src/ir/analysis/generator-plan-abi.js";
 import { canonicalPromiseAbi } from "../src/ir/analysis/promise-plan-abi.js";
 import type { IrAsyncPlan } from "../src/ir/core/async-plan.js";
@@ -54,19 +59,38 @@ numbers();`,
   );
 
   it(
-    "a body the frame cannot hold is refused by name, at compile time under the abort policy too",
+    "a body the frame cannot hold is refused by name: by the producer, or as the generator's abort body at its call",
     async () => {
       const producer = "generator-plan producer cannot represent the complete body of g";
       expect(await refusal(`export function* g(a) { if (a) { yield 1; } } g(1);`)).toContain(producer);
       expect(await refusal(`export function* g(a) { yield* [1, 2]; } g(1);`)).toContain(producer);
       expect(await refusal(`export function* g(a = 1) { yield a; } g();`)).toContain(producer);
-      const sent = `export function* g() { var x = yield 1; return x; } g();`;
+      const sent = `export function* g() { var x = yield 1; return x; }`;
       const name = "ir/from-ast: unsupported expression kind YieldExpression in g";
-      expect(await refusal(sent)).toContain(name);
-      // A generator's call runs no body, so its refusal is not an abort body at the call.
-      const aborting = await compileAfterRpc(sent, preparedOptions());
-      expect(aborting.success).toBe(false);
-      expect(aborting.errors.map((error) => error.message).join("\n")).toContain(name);
+      expect(await refusal(`${sent} g();`)).toContain(name);
+      // A lowering refusal the generator owns leaves it without a frame, as before #7874: the program compiles, a
+      // program that never calls the generator runs to its end, and the call is the abort.
+      expect(await abortBodies(`${sent} g();`)).toEqual([`g: ${name}`]);
+      expect(await runPrepared(`var ran = 0; ${sent} ran = 1; if (ran !== 1) throw 1;`)).toBe("returned");
+      // node runs the declaration without its `export`, which a function body does not parse.
+      await abortsAtRunTime(`${sent} g();`, preparedOptions(), undefined, (body) =>
+        new Function(body.replace("export ", ""))(),
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "an exported generator with an empty body keeps its abort body, so its module still compiles and runs",
+    async () => {
+      const empty = "ir/from-ast: Phase 1 expects at least 1 statement in";
+      expect(await abortBodies(`var count = 0; export function* g() {} count += 1; if (count !== 1) throw 1;`)).toEqual(
+        [`g: ${empty} g`],
+      );
+      expect(
+        await runPrepared(`var count = 0; export default function* () {} if (true) { count += 1; }
+if (count !== 1) throw 1;`),
+      ).toBe("returned");
     },
     SLOW,
   );
