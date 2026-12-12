@@ -257,6 +257,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-last-index-of": declaration("js.object.string-last-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
   // (#7693) The substring between two positions, clamped to the string and ordered.
   "js.object.string-substring": declaration("js.object.string-substring", [EXTERNAL, I32, I32], [EXTERNAL]),
+  "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
+  "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
   "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),
   // (#7354 O2) IsConstructor (§7.2.4) of a function object: false for one `init-function` made without [[Construct]]

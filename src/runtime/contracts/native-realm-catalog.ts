@@ -335,6 +335,10 @@ export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
+  "toLowerCase",
+  "toUpperCase",
+  "toLocaleLowerCase",
+  "toLocaleUpperCase",
   "trim",
   "indexOf",
   "lastIndexOf",

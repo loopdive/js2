@@ -116,7 +116,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.slice%",
       "%String.prototype.split%",
       "%String.prototype.substring%",
+      "%String.prototype.toLocaleLowerCase%",
+      "%String.prototype.toLocaleUpperCase%",
+      "%String.prototype.toLowerCase%",
       "%String.prototype.toString%",
+      "%String.prototype.toUpperCase%",
       "%String.prototype.trim%",
       "%String.prototype.valueOf%",
       // (#7693) substr, Annex B, follows the §22.1.3 members
