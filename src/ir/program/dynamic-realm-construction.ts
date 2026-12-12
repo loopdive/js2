@@ -7,6 +7,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RealmConstructor } from "./builtin-prototype-keys.js";
 import { dynamicArrayConstruction } from "./dynamic-array-constructors.js";
 import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
+import { dynamicBufferConstruction } from "./dynamic-buffer.js";
 import { dynamicCollectionConstruction } from "./dynamic-collections.js";
 import { dynamicDateConstruction } from "./dynamic-date.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
@@ -42,6 +43,8 @@ export function dynamicRealmConstruction(
       return gap("Function(…) (dynamic code)");
     case "bigint":
       return dynamicBigIntConstruction(b, instr, args);
+    case "buffer":
+      return dynamicBufferConstruction(b, instr, ctor, args);
     case "collection":
       return dynamicCollectionConstruction(b, instr, ctor, args);
   }

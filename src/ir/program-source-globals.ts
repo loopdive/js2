@@ -4,7 +4,7 @@ import { irSourceGlobalRef } from "./abi-bindings.js";
 import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { IrType } from "./core/types.js";
 import type { makeIrIdentityModuleBindingResolver, IrModuleBindingIdentity } from "./module-bindings.js";
-import { isModuleInitGlobalDeclaration, moduleInitBindings } from "./module-init-vars.js";
+import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags, moduleInitBindings } from "./module-init-vars.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import {
   requireIrPlanningOwnerUnitId,
@@ -47,7 +47,7 @@ export function prepareSourceGlobals(
     for (const bound of source.statements.flatMap((statement) => moduleInitBindings(statement, "with-for-in-heads"))) {
       const declaration = "unmapped" in bound ? bound.unmapped : bound.declaration;
       diagnostic.active = requireIrPlanningOwnerUnitId(identity, declaration);
-      if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name))
+      if (!ts.isIdentifier(declaration.name))
         unsupported("whole-program binding pattern requires the existing destructuring producer");
       if (ownsScriptVarProperty?.(declaration)) continue;
       if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")) continue; // (#7372) a nested `var` binds only where the model says
@@ -56,7 +56,7 @@ export function prepareSourceGlobals(
         unsupported(`module binding ${declaration.name.text} has no exact typed storage: ${inspected.kind}`);
       const global = inspected.identity;
       diagnostic.active = global.storageOwnerUnitId;
-      const lexical = (declaration.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
+      const lexical = moduleBindingLexicalFlags(declaration) !== 0;
       const binding: ModuleBindingGlobal = {
         ownerUnitId: global.ownerUnitId,
         globalRef: irSourceGlobalRef(global.globalBindingId, declaration.name.text),

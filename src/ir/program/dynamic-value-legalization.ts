@@ -54,7 +54,12 @@ import {
   dynamicCurrentThis,
   dynamicInstanceOf,
 } from "./dynamic-function-operations.js";
-import { dynamicHasProperty, dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
+import {
+  dynamicHasProperty,
+  dynamicObjectStatic,
+  objectStaticOfHelper,
+  type ObjectStaticBuilders,
+} from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
@@ -205,8 +210,6 @@ export function legalizeDynamicValues(
     return index;
   };
   const objectStatics = { ...builders, stringOf, toNumber, program, definitions, slot };
-  const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) =>
-    dynamicRealmConstruction(objectStatics, instr, ctor, args);
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
   const useCounts = valueUseCounts(fn);
   const typeofs = typeofComparisons(fn, useCounts);
@@ -326,7 +329,7 @@ export function legalizeDynamicValues(
         const ctor = realmConstructorOf(instr.callee, definitions);
         return ctor === undefined
           ? dynamicConstruct(functionOperations, instr)
-          : realmConstruction(instr, ctor, instr.args);
+          : dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
       }
       case "dyn.instanceof":
         return dynamicInstanceOf(functionOperations, instr);
@@ -364,7 +367,7 @@ export function legalizeDynamicValues(
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
-        if (ctor !== undefined) return realmConstruction(instr, ctor, instr.args.slice(2));
+        if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
         const method = dynamicPrototypeMethodCall(objectStatics, instr, definitions);
         if (method !== undefined) return method;
         // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or

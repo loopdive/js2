@@ -129,6 +129,16 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     DATE_UTC_DEFAULTS.map(() => FLAGS),
     [FLAGS],
   ),
+  // (#7932) The buffer family. `to-index` is ToIndex of a Number (§7.1.22), the RangeError included. A view is created
+  // to its buffer's end from a checked offset, then narrowed by `data-view-length`; `data-view-get` / `-set` take the
+  // view, a checked index, (the value,) ToBoolean of littleEndian and the element type's position in
+  // `DATA_VIEW_ELEMENTS`.
+  "js.object.to-index": declaration("js.object.to-index", [FLAGS], [FLAGS]),
+  "js.object.create-array-buffer": declaration("js.object.create-array-buffer", [FLAGS], [EXTERNAL]),
+  "js.object.create-data-view": declaration("js.object.create-data-view", [EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.data-view-length": declaration("js.object.data-view-length", [EXTERNAL, FLAGS], []),
+  "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, I32, I32], [FLAGS]),
+  "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, I32, I32], []),
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.error-to-string": declaration("js.object.error-to-string", [EXTERNAL], [EXTERNAL]),
   // (#7354 F1b) A source function object's own properties, once, right after its closure is created: `length`,
@@ -258,6 +268,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-last-index-of": declaration("js.object.string-last-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
   // (#7693) The substring between two positions, clamped to the string and ordered.
   "js.object.string-substring": declaration("js.object.string-substring", [EXTERNAL, I32, I32], [EXTERNAL]),
+  "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
+  "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
   "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),
   // (#7354 O2) IsConstructor (§7.2.4) of a function object: false for one `init-function` made without [[Construct]]

@@ -431,6 +431,8 @@
         "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
         "src/runtime/wasmgc/values/bigint-to-string-bodies.ts",
         "src/runtime/wasmgc/values/bigint-realm-bodies.ts",
+        "src/runtime/wasmgc/values/string-case-body.ts",
+        "src/runtime/wasmgc/values/string-case-lookup.ts",
         "src/runtime/wasmgc/values/string-trim-body.ts",
         "src/runtime/wasmgc/values/string-char-code-bodies.ts",
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
@@ -2277,6 +2279,14 @@
       "nextBoundary": "Frontend `delete` lowering (a dynamic member, an operand that is no property reference, the dropped statement form) moved out of from-ast (#7609); moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/define-data-property.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7953",
+      "nextBoundary": "Frontend emit helper for the realm's own-data-property define (object literal members, eval globals, array rest); separate the realm contract binding from the pure IR call when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/dynamic-binding-pattern.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2384,6 +2394,11 @@
       "path": "src/ir/program/function-value-dependency.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-string-case.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     },
     {
       "path": "src/backend/wasmgc/resources/native-string-own-keys.ts",
@@ -2788,6 +2803,16 @@
       "path": "src/runtime/wasmgc/values/vector-grow-store.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/shared/contracts/hosted-case-tables.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/standalone-case-tables.ts",
+      "state": "clean",
+      "layer": "foundation"
     },
     {
       "path": "src/shared/contracts/runtime-eval-abi.ts",
@@ -4624,14 +4649,6 @@
     },
     {
       "path": "src/codegen/case-convert-native.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/case-tables.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
@@ -16017,6 +16034,16 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-case-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-case-lookup.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-trim-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18430,6 +18457,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-buffer-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/ir/program/dynamic-number-steps.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18506,6 +18538,11 @@
     },
     {
       "path": "src/ir/program/dynamic-date.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-buffer.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -18605,6 +18642,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-arrays.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-buffers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

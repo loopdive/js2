@@ -91,6 +91,7 @@ export type NativeRealmCollections = ReturnType<typeof reserveNativeRealmCollect
 
 /** What the storage rows read of the source objects' dependencies. */
 export interface CollectionStorageDependencies {
+  /** Where the realm stores keyed collections: their carrier. */
   readonly collections?: TypeReservation;
   readonly layouts: NativeObjectLayoutReservations;
   readonly kernel: NativeBuiltinFunctionReservations;

@@ -109,6 +109,8 @@ export interface NativeBuiltinFunctionDependencies {
   /** (#7933) The keyed collections' carrier. */
   readonly collection?: TypeReservation;
   readonly regexp?: TypeReservation;
+  /** (#7932) Where the realm holds the buffer family: the carrier of an ArrayBuffer and a DataView. */
+  readonly buffer?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
   readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
@@ -218,6 +220,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "date",
           "regexp",
           "collection",
+          "buffer",
           "algorithms",
         ].includes(key),
     )
@@ -279,8 +282,18 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     )
       fail("a keyed collection is not an ordinary carrier with its private entry slots");
   }
-  const subtypes = wrapperSubtypes || d.date || d.regexp || d.collection;
-  if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtypes))
+  if (d.buffer) {
+    const shape = d.buffer.object;
+    if (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true)
+      fail("the buffer carrier is not a final subtype of the ordinary carrier");
+  }
+  const subtyped =
+    wrapperSubtypes ||
+    d.date !== undefined ||
+    d.regexp !== undefined ||
+    d.collection !== undefined ||
+    d.buffer !== undefined;
+  if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
     dd.closures !== d.closures ||
@@ -355,6 +368,7 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.date) tx.assertTypeReservation(d.date);
   if (d.collection) tx.assertTypeReservation(d.collection);
   if (d.regexp) tx.assertTypeReservation(d.regexp);
+  if (d.buffer) tx.assertTypeReservation(d.buffer);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
   const keys = Object.freeze(resourceKeys(d.requests));

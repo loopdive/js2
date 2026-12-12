@@ -8,7 +8,12 @@ import {
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
-import { REGEXP_PROTOTYPE_SOURCE, regexpGetterId } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  ARRAY_BUFFER_PROTOTYPE_ID,
+  REGEXP_PROTOTYPE_SOURCE,
+  regexpGetterId,
+} from "../../../runtime/contracts/native-realm-catalog.js";
+import { REALM_BUFFER_LITERALS } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
 import { NATIVE_BUILTIN_FUNCTION_LITERALS } from "../resources/native-builtin-function-requests.js";
 import { NATIVE_OBJECT_DESCRIPTOR_LITERALS } from "../resources/native-object-descriptors.js";
 import { nativeSourceObjectLiterals } from "../resources/native-source-objects.js";
@@ -50,6 +55,8 @@ export function planNativeRealmLiterals(
       ...(unheld ? [...unheld.anyReceiver, ...unheld.objects.flatMap(({ keys }) => keys)] : []),
       // (#7354 A1) The array define's messages, where the realm holds arrays.
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
+      // (#7932) The buffer bodies' messages, where the realm holds the buffer family.
+      ...(heldRows.some((row) => row.id === ARRAY_BUFFER_PROTOTYPE_ID) ? Object.values(REALM_BUFFER_LITERALS) : []),
       // (#7739) The `source` getter's answer for %RegExp.prototype%.
       ...(heldRows.some((row) => row.id === regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
