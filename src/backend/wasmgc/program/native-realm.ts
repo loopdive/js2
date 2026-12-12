@@ -187,6 +187,7 @@ import {
   fillNativeSourceObjectResources,
   nativeSourceObjectReservationInventory,
   nativeSourceObjectTypes,
+  nativeSourceObjectGlobals,
   requireCompletedNativeSourceObjects,
   type NativeSourceObjectFeature,
 } from "../resources/native-source-objects.js";
@@ -804,6 +805,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...symbols.resources.flatMap((row) => (row.reservation.kind === "global" ? [row.reservation] : [])),
     ...(k.lastSymbolId ? [k.lastSymbolId] : []),
     ...kernel.globals,
+    ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(arrays?.globals ?? []),
     ...(k.regexpMatch?.globals ?? []),
   ];

@@ -174,6 +174,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
+import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import {
   REALM_REGEXP_MATCHER_FIELD,
@@ -464,6 +465,23 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, contract),
 });
+/** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
+const stringCaseRow: Row = {
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel }, tx, _helpers, [fn]) => ({
+    locals: [],
+    body: [
+      { op: "local.get", index: 0 },
+      { op: "any.convert_extern" },
+      {
+        op: "ref.cast",
+        typeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+      },
+      { op: "call", funcIdx: fn! },
+      { op: "extern.convert_any" },
+    ],
+  }),
+};
 /** String.prototype.indexOf's adapter, which String split calls too. */
 const STRING_INDEX_OF = {
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
@@ -785,6 +803,8 @@ const ROWS = {
       return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
+  "js.object.string-to-upper": stringCaseRow,
+  "js.object.string-to-lower": stringCaseRow,
   "js.object.string-trim": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) =>
@@ -1329,6 +1349,7 @@ interface Owner {
   readonly toPropertyDescriptor?: FunctionReservation;
   /** (#7771) The JSON parser pack (`native-json-parse.ts`), when the program calls `js.object.json-parse`. */
   readonly json?: ReturnType<typeof reserveJsonParser>;
+  readonly casing?: ReturnType<typeof reserveStringCase>;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -1390,12 +1411,15 @@ export function reserveNativeSourceObjectResources(
   // filled with the pack.
   const json = features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined;
   if (json) own.set("js.object.json-parse", [{ token: json.reviver.f.parse, filled: false }]);
+  const casing = reserveStringCase(tx, realmKey, dependencies, features);
+  for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [{ token: fn, filled: false }]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
     toPropertyDescriptor,
     own,
     json,
+    casing,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -1409,10 +1433,14 @@ const filledOwn = ({ own }: Owner): readonly FunctionReservation[] =>
 /** (#7771) The JSON parser pack's functions, which this pack inventories whole (`fillJsonParser` fills them). */
 const jsonFunctions = ({ json }: Owner): readonly FunctionReservation[] =>
   json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : [];
-/** (#7771) The types this pack owns: the JSON parser's cursor, decimal limbs and parse record. */
+/** Physical types allocated only by the requested JSON and String algorithms. */
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  const { json } = requireOwner(tx, pack);
-  return json ? [json.cursor, json.limbs, json.reviver.record] : [];
+  const { json, casing } = requireOwner(tx, pack);
+  return [...(json ? [json.cursor, json.limbs, json.reviver.record] : []), ...(casing ? [casing.array] : [])];
+}
+
+export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
+  return requireOwner(tx, pack).casing?.globals.map(({ token }) => token) ?? [];
 }
 
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
@@ -1425,6 +1453,7 @@ export function nativeSourceObjectReservationInventory(
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
     ...filledOwn(owner),
     ...jsonFunctions(owner),
+    ...(owner.casing?.functions ?? []),
     ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
   ];
 }
@@ -1444,6 +1473,7 @@ export function fillNativeSourceObjectResources(
         owner.dependencies.toBoolean!.handle,
       ),
     );
+  if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);
   if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
   for (const [feature, reserved] of owner.own)
     reserved.forEach(({ token, filled }, index) => {
@@ -1470,10 +1500,12 @@ export function requireCompletedNativeSourceObjects(
   const owner = requireOwner(tx, pack);
   if (!owner.filled) fail("missing canonical fill");
   for (const type of nativeSourceObjectTypes(tx, pack)) tx.physicalIndex(type);
+  for (const token of nativeSourceObjectGlobals(tx, pack)) tx.assertCompletedReservation(token);
   for (const token of [
     ...pack.served.map((row) => row.token),
     ...filledOwn(owner),
     ...jsonFunctions(owner),
+    ...(owner.casing?.functions ?? []),
     ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
   ])
     tx.assertCompletedReservation(token);

@@ -8,6 +8,7 @@ import { planRegExpLineTerminatorRange } from "./analysis/regexp-line-terminator
 import { lowerRegExpLineTerminatorRange } from "./regexp-range-test-lowering.js";
 import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
+import { isUnshadowedUndefined } from "../shared/ambient-intrinsics.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "./ast-lowering-plans.js";
@@ -262,6 +263,16 @@ export function primitiveRealmMethodCall(
     );
   }
   if (!NATIVE_STRING_METHOD_NAMES.has(method) || !checker) return false;
+  // The new primitive-receiver route can run only the realm's default Unicode mapping.
+  // Stored methods and dynamic receivers already use identity dispatch, whose runtime guard
+  // distinguishes the omitted locale from an explicit locale that needs Intl.
+  if ((method === "toLocaleLowerCase" || method === "toLocaleUpperCase") && ts.isCallExpression(access.parent)) {
+    const locale = access.parent.arguments[0];
+    if (locale && access.parent.expression === access) {
+      const first = skipOuterExpressions(locale);
+      if (!ts.isVoidExpression(first) && !isUnshadowedUndefined(first)) return false;
+    }
+  }
   const flags = checker.getTypeAtLocation(access.expression).flags;
   return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
 }

@@ -432,6 +432,8 @@
         "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
         "src/runtime/wasmgc/values/bigint-to-string-bodies.ts",
         "src/runtime/wasmgc/values/bigint-realm-bodies.ts",
+        "src/runtime/wasmgc/values/string-case-body.ts",
+        "src/runtime/wasmgc/values/string-case-lookup.ts",
         "src/runtime/wasmgc/values/string-trim-body.ts",
         "src/runtime/wasmgc/values/string-char-code-bodies.ts",
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
@@ -2387,6 +2389,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-string-case.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-string-own-keys.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2789,6 +2796,16 @@
       "path": "src/runtime/wasmgc/values/vector-grow-store.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/shared/contracts/hosted-case-tables.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/standalone-case-tables.ts",
+      "state": "clean",
+      "layer": "foundation"
     },
     {
       "path": "src/shared/contracts/runtime-eval-abi.ts",
@@ -4630,14 +4647,6 @@
     },
     {
       "path": "src/codegen/case-convert-native.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/case-tables.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
@@ -16024,6 +16033,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/string-whitespace.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-case-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-case-lookup.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
