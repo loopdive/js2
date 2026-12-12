@@ -133,6 +133,7 @@ export function fillNativeRealmArrays(
     unboxNumber: values.functions.unboxNumber.handle,
     isNumber: values.functions.isNumber.handle,
     anyValueTypeIdx: values.types.anyValue.typeIndex,
+    anyStringTypeIdx: d.propertyStringType,
     lengthKey: d.lengthKey,
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     // Where the realm holds the Error family it holds RangeError with Array (`native-realm-requirements.ts`); elsewhere
