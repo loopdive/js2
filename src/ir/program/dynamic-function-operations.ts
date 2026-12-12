@@ -34,6 +34,7 @@ import { ERROR_ID, FUNCTION_PROTOTYPE_ID, GLOBAL_OBJECT_ID, OBJECT_PROTOTYPE_ID 
 import { bindsFunctions, boundFunctionTest, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 
 import { toObjectOf } from "./dynamic-object-constructors.js";
+import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
@@ -282,15 +283,18 @@ function siteVector(b: Builders, args: readonly IrValueId[], result: IrValueId):
 }
 
 /**
- * `v instanceof C` (§13.10.2 InstanceofOperator) without `@@hasInstance`, which only a program that names `Symbol`
- * can reach: IsCallable(C), else a TypeError; then OrdinaryHasInstance (§7.3.21): a non-object `v` is not an
+ * `v instanceof C` (§13.10.2 InstanceofOperator). `@@hasInstance` is reachable only by naming `Symbol`: (#7934) where
+ * the realm holds `Symbol`, an object C with such a method ends at the run-time abort (`unlessSymbolProtocol`;
+ * Function.prototype's own is OrdinaryHasInstance, which the realm leaves out), and any other naming of `Symbol`
+ * refuses by name. Then IsCallable(C), else a TypeError; then OrdinaryHasInstance (§7.3.21): a non-object `v` is not an
  * instance (before `prototype` is read); C's `prototype` must be an object, else a TypeError; and an ordinary
  * object's chain is walked (`isOrdinaryObject`, (#7354 G1) an error's included): a function's holds built-in
  * prototypes alone, which no Prepared program obtains (M1, C1; tests/issue-7354-m-prototype-premise.test.ts), so no
  * `prototype` is on it, but (G1) %Error% (`functionChainAnswer`).
  */
 export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
-  if (b.program.objects.namesSymbol) gap("instanceof in a program that names 'Symbol'");
+  const symbols = b.admitted.includes("symbol");
+  if (b.program.objects.namesSymbol && !symbols) gap("instanceof in a program that names 'Symbol'");
   const { value, target } = instr;
   const result = instr.result!;
   const unread = (r: IrValueId) => booleanConst(false, r);
@@ -327,13 +331,22 @@ export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
           ]),
       ]
     : [];
-  const callable = b.holds(instr, target, ["function"]);
+  const notCallable = throwing(b, "Right-hand side of 'instanceof' is not callable", unread);
+  const withoutMethod: Arm = (r) => {
+    const callable = b.holds(instr, target, ["function"]);
+    return [
+      ...callable.instrs,
+      b.branch(callable.cond, builtinMethodChain(b, bound, hasInstance, BOOLEAN), notCallable, r, BOOLEAN),
+    ];
+  };
+  if (!symbols) return withoutMethod(result);
+  const object = b.holds(instr, target, b.objects);
   return [
-    ...callable.instrs,
+    ...object.instrs,
     b.branch(
-      callable.cond,
-      builtinMethodChain(b, bound, hasInstance, BOOLEAN),
-      throwing(b, "Right-hand side of 'instanceof' is not callable", unread),
+      object.cond,
+      (r) => unlessSymbolProtocol(b, instr, target, "hasInstance", withoutMethod, r, BOOLEAN, (s) => [unread(s)]),
+      throwing(b, "Right-hand side of 'instanceof' is not an object", unread),
       result,
       BOOLEAN,
     ),

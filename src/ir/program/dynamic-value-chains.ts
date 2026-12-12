@@ -22,7 +22,7 @@ import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
 import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
-import { SYMBOL_CONVERSION, unlessSymbolMethod } from "./dynamic-symbol.js";
+import { SYMBOL_CONVERSION, unlessSymbolProtocol } from "./dynamic-symbol.js";
 import {
   ADD_ROLE,
   IS_OBJECT,
@@ -399,7 +399,9 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     const ordinary: Arm = (r) => ordinaryToPrimitive(b, value, variant, r);
     // (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key.
     return admitted.includes("symbol")
-      ? unlessSymbolMethod(builders, instr, value, "toPrimitive", ordinary, result, CARRIER, (r) => [carried(value, r)])
+      ? unlessSymbolProtocol(builders, instr, value, "toPrimitive", ordinary, result, CARRIER, (r) => [
+          carried(value, r),
+        ])
       : ordinary(result);
   };
   /**

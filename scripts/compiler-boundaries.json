@@ -2830,6 +2830,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/dynamic-string-call-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/settled-verdict.ts",
       "state": "clean",
       "layer": "foundation"
@@ -15967,6 +15972,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/symbol-realm-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-equality-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18486,6 +18496,11 @@
     },
     {
       "path": "src/ir/program/dynamic-bigint.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-symbol.ts",
       "state": "clean",
       "layer": "ir-program"
     },

@@ -25,7 +25,7 @@ import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { OBJECT_TAG, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER, STRING } from "./dynamic-value-types.js";
-import { unlessSymbolMethod } from "./dynamic-symbol.js";
+import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 
 /** The builtinTag of each realm brand (§20.1.3.6 steps 5 and 9). */
 const BRAND_TAG = {
@@ -94,7 +94,7 @@ function objectTag(
   // are answered above.
   const ordinary = (r: IrValueId) =>
     b.admitted.includes("symbol")
-      ? unlessSymbolMethod(b, instr, value, "toStringTag", builtin, r, STRING, (s) => [b.text("", s)])
+      ? unlessSymbolProtocol(b, instr, value, "toStringTag", builtin, r, STRING, (s) => [b.text("", s)])
       : builtin(r);
   return tagged.reduceRight(
     (otherwise, { id, inherited, answer }) =>

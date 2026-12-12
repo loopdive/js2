@@ -1,0 +1,140 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #7934 — on the Prepared path a Symbol is a value of the dynamic carrier (§20.4): `Symbol(description)` makes one
+// with its own identity, the well-known ones are read off the realm's `Symbol`, `typeof` answers "symbol", a Symbol
+// is its own property key, an implicit conversion to a string or a number is the TypeError, and an object's protocol
+// property under a well-known symbol (which the realm does not honour) is the run-time abort. Each compile takes
+// seconds, so the sub-checks are batched. The programs pass Symbols where the lib's signatures admit none, so they
+// compile as the test262 runner compiles a script: without semantic diagnostics.
+import { afterEach, expect, it, vi } from "vitest";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const SLOW = 600_000;
+
+it(
+  "Symbol(description): identity, typeof, description, toString, valueOf and String()",
+  async () =>
+    agreesWithNode(
+      `var a = Symbol("x"), b = Symbol("x"), none = Symbol(), empty = Symbol(""), undef = Symbol(undefined);
+var out = [
+  typeof a, a === a, a === b, a == b, a !== b,
+  a.toString(), none.toString(), empty.toString(), String(a), String(none),
+  a.description, none.description === undefined, empty.description === "", undef.description === undefined,
+  a.valueOf() === a, Symbol(7).description, Symbol(null).description, Symbol.length, Symbol.name,
+  Object.prototype.toString.call(a), !a, a ? 1 : 2,
+].join("|");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "well-known symbols are the realm's interned ones, described by their name",
+  async () =>
+    agreesWithNode(
+      `var it = Symbol.iterator;
+var out = [
+  typeof Symbol.iterator, it === Symbol.iterator, Symbol.iterator === Symbol.toPrimitive,
+  Symbol.iterator.toString(), String(Symbol.toStringTag), Symbol.hasInstance.description,
+  Symbol.unscopables.description, Symbol.species.description, Symbol.isConcatSpreadable.toString(),
+].join("|");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "a Symbol is its own property key: read, write, delete, and no string key of its description",
+  async () =>
+    agreesWithNode(
+      `var k = Symbol("k"), other = Symbol("k"), o = { k: "name" };
+o[k] = 1;
+o[Symbol.toStringTag] = "T";
+var keys = "";
+for (var p in o) keys += p;
+var before = [o[k], o[other], o.k, o["Symbol(k)"], o[Symbol.toStringTag], keys].join(",");
+var deleted = delete o[k];
+var out = before + "|" + deleted + "," + o[k] + "," + Object.keys(o).join("");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "an implicit conversion of a Symbol is a TypeError; new Symbol is one too",
+  async () =>
+    agreesWithNode(
+      `var s = Symbol("s");
+function thrown(f) { try { f(); return "none"; } catch (e) { return e instanceof TypeError ? e.message : "other"; } }
+var out = [
+  thrown(function () { return "" + s; }),
+  thrown(function () { return s + ""; }),
+  thrown(function () { return \`\${s}\`; }),
+  thrown(function () { return +s; }),
+  thrown(function () { return s + 1; }),
+  thrown(function () { return s * 2; }),
+  thrown(function () { return s < 1; }),
+  thrown(function () { return Symbol(s); }),
+  thrown(function () { return new Symbol("n"); }),
+  thrown(function () { return Symbol.prototype.toString.call("s"); }),
+  thrown(function () { return Symbol.prototype.valueOf.call({}); }),
+  thrown(function () { return s == 1 || s == "Symbol(s)" || s == null; }),
+].join("|");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "instanceof reads @@hasInstance first: an ordinary function has none of its own",
+  async () =>
+    agreesWithNode(
+      `function F() {} function G() {}
+var f = new F(), plain = {}, s = Symbol("s");
+function thrown(g) { try { return String(g()); } catch (e) { return e instanceof TypeError ? e.message : "other"; } }
+var out = [
+  f instanceof F, f instanceof G, s instanceof F, 1 instanceof F, new TypeError("x") instanceof Error,
+  thrown(function () { return f instanceof plain; }),
+  thrown(function () { return f instanceof s; }),
+  thrown(function () { return f instanceof 1; }),
+].join("|");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "a protocol property the realm does not honour is the run-time abort, never the ordinary answer",
+  async () => {
+    const unread = (name: string) => `an object's @@${name}, which the realm does not honour`;
+    await abortsAtRunTime(
+      `var o = { valueOf: function () { return 1; } };
+o[Symbol.toPrimitive] = function () { return 2; };
+var n = o + 1;`,
+      runnerOptions(),
+      unread("toPrimitive"),
+    );
+    await abortsAtRunTime(
+      `var H = {};
+H[Symbol.hasInstance] = function () { return true; };
+var is = 1 instanceof H;`,
+      runnerOptions(),
+      unread("hasInstance"),
+    );
+    await abortsAtRunTime(
+      `var o = {};
+o[Symbol.toStringTag] = "T";
+var tag = Object.prototype.toString.call(o);`,
+      runnerOptions(),
+      unread("toStringTag"),
+    );
+  },
+  SLOW,
+);

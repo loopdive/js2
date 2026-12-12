@@ -2,7 +2,8 @@
 /**
  * (#7934) The Symbol family on the dynamic-value legalization: `Symbol(description)` (§20.4.1.1), the well-known
  * symbols read off the realm's `Symbol`, thisSymbolValue's two methods and `description` (§20.4.3), and the guard of
- * an operation whose protocol method (`@@toPrimitive`) the realm does not run. A Symbol's carrier is the realm's
+ * an operation whose protocol property (`@@toPrimitive`, `@@hasInstance`, `@@toStringTag`) the realm does not honour.
+ * A Symbol's carrier is the realm's
  * (`native-symbol-carrier.ts`): a well-known one is interned by its id, any other is made once with a fresh id, so
  * strict equality and a property key compare them by identity.
  */
@@ -246,10 +247,11 @@ export function symbolMethodAnswer(
 
 /**
  * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null`: then the run-time abort, since the
- * realm runs no protocol method. The Get is the operation's own first step, so a getter runs where the specification
+ * realm honours no protocol property of a program's object (it calls no `@@toPrimitive` or `@@hasInstance` method and
+ * reads no `@@toStringTag`). The Get is the operation's own first step, so a getter runs where the specification
  * runs it.
  */
-export function unlessSymbolMethod(
+export function unlessSymbolProtocol(
   b: ChainBuilders,
   instr: IrInstr,
   object: IrValueId,
@@ -267,10 +269,7 @@ export function unlessSymbolMethod(
     b.branch(
       absent,
       ordinary,
-      (r) => [
-        ...b.abort(instr, `an object's @@${name} method, which the realm does not call`, b.fresh()),
-        ...unread(r),
-      ],
+      (r) => [...b.abort(instr, `an object's @@${name}, which the realm does not honour`, b.fresh()), ...unread(r)],
       result,
       resultType,
     ),
