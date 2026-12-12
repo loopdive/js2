@@ -1,9 +1,10 @@
 ---
 id: 7966
 title: "Instantiate global eval functions before executing the eval body"
-status: in-review
+status: done
 created: 2026-12-12
 updated: 2026-12-12
+completed: 2026-12-12
 assignee: ttraenkler/codex-acorn
 priority: medium
 horizon: s
@@ -33,5 +34,7 @@ The closed-realm proof must establish that an affected property is absent or was
 Against the official ES5 ledger on `f40f3a1a793f`, the complete 469-file Annex B eval cohort moved from 195 to 227 passes. The 32 original compilation failures became passes. All 195 original passes, 218 other compilation failures and 24 runtime failures retained their verdicts. Four local timeouts under load passed individually in the one-worker rerun. The 32 named targets also passed in V8.
 
 In a separate paired 49-file control sample across edition buckets, all 15 passes, 30 compilation failures and four runtime failures retained their verdicts. All 64 validated JS-host binaries from the 32 target files with the host bridge enabled and disabled matched the base by byte length and SHA-256. All 32 focused Vitest cases passed.
+
+After integration with `2006d7d2e2e1`, both the unchanged base and candidate ran all 517 distinct files from the two cohorts using the original harness. Exactly the same 32 files moved from compilation failure to pass. All 209 existing passes, 248 other compilation failures and 28 runtime failures retained their verdicts. There were no timeouts. All 64 validated JS-host binaries again matched their paired base.
 
 Introspection retains the existing shared function-object limits. An ordinary sloppy function and the same function created through eval both return `null` for `caller`. Both report the existing named unsupported operation for the function's own `arguments` property. A read of `toString` still needs the unavailable Function prototype method. The ordinary statically resolved read refuses during compilation and the dynamic eval binding reports the corresponding runtime abort.

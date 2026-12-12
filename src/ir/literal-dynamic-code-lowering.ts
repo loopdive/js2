@@ -71,7 +71,7 @@ export function lowerLiteralDynamicCodeSite(
   if (evaluationSite) {
     const { init, completion } = evaluationSite;
     for (const { name, value } of evaluationSite.functions ?? []) {
-      const { key, target } = globalProperty(cx.builder, name);
+      const { key, target } = globalBindingProperty(cx.builder, name);
       defineEvalGlobal(cx.builder, target, key, emitSourceCallableObject(cx, value, name));
     }
     for (const name of evaluationSite.varNames ?? []) declareEvalGlobalVar(cx.builder, name);
@@ -92,9 +92,13 @@ function callObjectIntrinsic(
   if (value === null) throw Error(feature + " must return a value");
   return value;
 }
-function globalProperty(builder: IrFunctionBuilder, name: string) {
+export function globalBindingProperty(
+  builder: IrFunctionBuilder,
+  name: string,
+  type: IrType = irVal({ kind: "externref" }),
+) {
   const key = builder.emitCoerceToExternref(builder.emitStringConst(name));
-  const target = callObjectIntrinsic(builder, "js.object.global-binding-object", [key], irVal({ kind: "externref" }));
+  const target = callObjectIntrinsic(builder, "js.object.global-binding-object", [key], type);
   return { key, target };
 }
 function hasOwn(builder: IrFunctionBuilder, target: IrValueId, key: IrValueId) {
@@ -109,7 +113,7 @@ function defineEvalGlobal(builder: IrFunctionBuilder, target: IrValueId, key: Ir
 }
 /** CreateGlobalVarBinding(name, true) preserves a binding created by an earlier call. */
 function declareEvalGlobalVar(builder: IrFunctionBuilder, name: string): void {
-  const { key, target } = globalProperty(builder, name);
+  const { key, target } = globalBindingProperty(builder, name);
   const exists = hasOwn(builder, target, key);
   builder.emitIfStmt({
     cond: exists,
@@ -120,7 +124,7 @@ function declareEvalGlobalVar(builder: IrFunctionBuilder, name: string): void {
   });
 }
 export function readEvalGlobalVar(builder: IrFunctionBuilder, name: string, typeofRead: boolean): IrValueId {
-  const { key, target } = globalProperty(builder, name);
+  const { key, target } = globalBindingProperty(builder, name);
   const exists = hasOwn(builder, target, key);
   return builder.emitIfElseValue(
     exists,
@@ -130,6 +134,6 @@ export function readEvalGlobalVar(builder: IrFunctionBuilder, name: string, type
   );
 }
 export function setEvalGlobalVar(builder: IrFunctionBuilder, name: string, value: IrValueId): void {
-  const { key, target } = globalProperty(builder, name);
+  const { key, target } = globalBindingProperty(builder, name);
   callObjectIntrinsic(builder, "js.object.set", [target, key, value, target], irBool());
 }
