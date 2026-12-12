@@ -18,6 +18,9 @@ const DATA_DESCRIPTOR_FIELDS: ReadonlySet<string> = new Set(["value", "writable"
 /** An accessor descriptor's function fields (§6.2.5.5). */
 const ACCESSOR_FIELDS: ReadonlySet<string> = new Set(["get", "set"]);
 
+/** The names ToPropertyDescriptor queries on its input, including inherited properties. */
+export const PROPERTY_DESCRIPTOR_FIELDS: readonly string[] = [...DATA_DESCRIPTOR_FIELDS, ...ACCESSOR_FIELDS];
+
 /**
  * The ToPropertyDescriptor fields a descriptor literal may hold, by mode: a data descriptor's only, every value a
  * primitive literal (the JS environment's `Object.create`); or (#7338 S4a) any value of a data field, and `get` /
