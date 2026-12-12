@@ -413,6 +413,7 @@ import { collectPatternBindingNames, readsOwnArgumentsEntry, resolvesToSourceBin
 import * as argumentObject from "./arguments-object.js";
 import * as argumentElement from "./arguments-element-read.js";
 import {
+  bindingDeclarationList,
   isPatternDeclaration,
   patternLeaves,
   planElementReads,
@@ -4361,7 +4362,7 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
   }
   const literalPlan = planLiteralPattern(pattern, d.initializer);
   // (#7106 S5) A module-init `var` pattern writes its leaves' module globals.
-  if (cx.moduleBindings && listBindsModuleInitGlobals(d.parent, moduleInitScriptVarModel(cx))) {
+  if (cx.moduleBindings && listBindsModuleInitGlobals(bindingDeclarationList(d), moduleInitScriptVarModel(cx))) {
     if (literalPlan) lowerPatternPlan(literalPlan, patternLoweringHost(cx, readsNoSource, moduleLeafBinder(cx)));
     else lowerDynamicPattern(pattern, lowerDynamicStoreOperand(d.initializer, cx), moduleLeafBinder(cx), cx);
     return;
