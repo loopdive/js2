@@ -18,11 +18,15 @@ import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/
 
 const EXT = { kind: "externref" } as const;
 
+/** Whether a realm that uses `features` stores keyed collections: it creates one, or runs a method that reads one. */
+export const usesCollectionStorage = (features: readonly string[]): boolean =>
+  features.some((feature) => feature === "js.object.create-collection" || feature.startsWith("js.object.collection-"));
+
 /** The collections whose `size` getter a realm with the intrinsics `intrinsics` holds. */
 export const heldCollectionSizes = (intrinsics: readonly string[]): KeyedCollection[] =>
   KEYED_COLLECTIONS.filter(({ name, weak }) => !weak && intrinsics.includes(collectionSizeGetterId(name)));
 
-/** The collection carrier over the extensible ordinary `object` and the argument `vector`, and the getters of `sized`. */
+/** The collection carrier over the extensible ordinary `object` and the argument `vector`, and `sized`'s getters. */
 export function reserveNativeRealmCollections(
   tx: PhysicalModuleReservations,
   key: string,

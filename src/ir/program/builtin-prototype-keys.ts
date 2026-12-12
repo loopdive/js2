@@ -400,7 +400,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
 } as const);
 const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
 /** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
-export const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
+const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter(({ native }) => native.includes(name));
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

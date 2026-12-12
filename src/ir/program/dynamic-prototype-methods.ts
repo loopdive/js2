@@ -147,8 +147,8 @@ const ARRAY_ALGORITHMS = {
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
  * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
- * family, (#7933) the keyed collections' methods where it names a collection, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds the
- * Function family.
+ * family, (#7933) the keyed collections' methods where it names a collection, the statics it reads as values, and
+ * `Function.prototype` (whose call answers `undefined`) where it holds the Function family.
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;

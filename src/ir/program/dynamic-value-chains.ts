@@ -371,8 +371,12 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
-          : program.objects.deletes || program.objects.argumentsObjects || holdsRealmObject(program)
-            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`).
+          : program.objects.deletes ||
+              program.objects.argumentsObjects ||
+              holdsRealmObject(program) ||
+              holdsFamily(program, "collection")
+            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`). (#7933) A keyed
+              // collection's tag is its prototype's, not "Object".
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),

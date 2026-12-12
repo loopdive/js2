@@ -8,7 +8,11 @@ import { ASCII_METHOD_IDENTITY_FIELD } from "../../../runtime/wasmgc/values/sour
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
 import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
-import { heldCollectionSizes, reserveNativeRealmCollections } from "../resources/native-realm-collections.js";
+import {
+  heldCollectionSizes,
+  reserveNativeRealmCollections,
+  usesCollectionStorage,
+} from "../resources/native-realm-collections.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
 import { builtinThrow, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
@@ -510,7 +514,9 @@ function reserveKernelResources(
   const regexpLiterals = pack.strings.regexp?.literals;
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
   const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
-  const holdsCollections = features.includes("js.object.create-collection");
+  // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
+  const collectionSizes = heldCollectionSizes(pack.requirements.description.intrinsics);
+  const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
   // The descriptor pack delegates array definitions, including length changes, to this resource.
   const arrays = heldRows.some((row) => row.array)
     ? reserveNativeRealmArrays(tx, key, strings.layout.nativeStrTypeIdx)
@@ -569,7 +575,6 @@ function reserveKernelResources(
   const regexpAccessors = heldAccessors.length
     ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
     : undefined;
-  // (#7933) The keyed collections' carrier where the realm creates one, and the `size` getters it holds.
   const collections = holdsCollections
     ? reserveNativeRealmCollections(
         tx,
@@ -578,7 +583,7 @@ function reserveKernelResources(
           object: layouts.object,
           vector: nativeBuiltinFunctionRequestDependencies(tx, pack.requests).arguments.carrier,
         },
-        heldCollectionSizes(pack.requirements.description.intrinsics),
+        collectionSizes,
       )
     : undefined;
   const asciiMethodBag = holdsAsciiMethodBag ? reserveAsciiMethodBag(tx, key, layouts.object) : undefined;

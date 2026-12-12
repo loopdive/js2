@@ -146,7 +146,7 @@ export function createRealmCollection(d: CollectionOperands, prototype: readonly
   ];
 }
 
-/** `(kind) -> collection`: {@link createRealmCollection} of the first of `kinds` whose selector `kind` is, else the last. */
+/** `(kind) -> collection`: {@link createRealmCollection} of the one of `kinds` whose selector `kind` is, else the last. */
 export function buildCollectionCreate(
   kinds: readonly { readonly selector: number; readonly create: Instr[] }[],
 ): SourceObjectDefinition {
