@@ -236,7 +236,11 @@ export function declarationValueBindings(
  * `undefined`. (#7844) A unit whose contract leads with `new.target` (`leadingNewTarget`) gets the trampoline's take.
  */
 export interface SourceCallableUnit {
-  readonly declaration: ts.FunctionDeclaration | ts.MethodDeclaration | ts.ClassLikeDeclaration;
+  readonly declaration:
+    | ts.FunctionDeclaration
+    | ts.MethodDeclaration
+    | ts.AccessorDeclaration
+    | ts.ClassLikeDeclaration;
   readonly unit: { readonly id: IrUnitId; readonly name: string } | undefined;
   readonly contract: UnitContract;
   readonly label: string;

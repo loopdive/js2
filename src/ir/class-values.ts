@@ -6,13 +6,15 @@
  *
  * The class is a function object with an ordinary prototype, not the ordinary pipeline's class struct (`IrClassShape`,
  * `_new` / `_init`): its constructor is the function object of the class (`emitSourceCallableObject`, the class kind
- * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor unit, and each method is one over its
- * own unit, defined on that prototype (§10.2.8 DefineMethodProperty). Every member unit has the all-dynamic contract,
- * since only the dispatcher calls it, which also installs its receiver (`this`): no call is planned to a member unit
- * directly (`program-source-direct-calls.ts` plans calls of function declarations only).
+ * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor unit, and each method or (#7961)
+ * accessor is one over its own unit, defined on that prototype or, when static, on the constructor (§15.4.5
+ * MethodDefinitionEvaluation). Every member unit has the all-dynamic contract, since only the dispatcher calls it,
+ * which also installs its receiver (`this`): no call is planned to a member unit directly
+ * (`program-source-direct-calls.ts` plans calls of function declarations only).
  */
 import { ts } from "../ts-api.js";
-import { DESCRIPTOR_WORD, FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
+import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
+import type { IrFunctionBuilder } from "./builder.js";
 import { propertyKeyFunctionName } from "../shared/named-evaluation.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "./ast-lowering-plans.js";
@@ -28,20 +30,20 @@ import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { irFunctionBodyReturnsValue } from "./select.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
-
-/** §10.2.8 DefineMethodProperty's descriptor: writable and configurable, not enumerable. */
-const METHOD_DESCRIPTOR = FULL_DATA_DESCRIPTOR & ~DESCRIPTOR_WORD.enumerable;
+const EXTERNAL = irVal({ kind: "externref" });
+const NUMBER = irVal({ kind: "f64" });
+const BOOLEAN = irVal({ kind: "i32", boolean: true });
 
 /**
- * A class member whose code is a unit of its own here: a method or the constructor, with a body. The other members
- * with code (accessors, field initializers, static blocks) are refused at select until their own step.
+ * A class member whose code is a unit of its own here: a method, an accessor or the constructor, with a body. The
+ * other members with code (field initializers, static blocks) are refused at select until their own step.
  */
-export type ClassMemberDeclaration = ts.MethodDeclaration | ts.ConstructorDeclaration;
+export type ClassMemberDeclaration = ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration;
 
 export function isClassMemberDeclaration(node: ts.Node | undefined): node is ClassMemberDeclaration {
   return (
     node !== undefined &&
-    (ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node)) &&
+    (ts.isMethodDeclaration(node) || ts.isAccessor(node) || ts.isConstructorDeclaration(node)) &&
     node.body !== undefined &&
     ts.isClassLike(node.parent)
   );
@@ -50,12 +52,13 @@ export function isClassMemberDeclaration(node: ts.Node | undefined): node is Cla
 /**
  * A member unit's contract: each parameter the dynamic value, and the result too where the body returns a value
  * (a constructor's object result replaces the new object, `dynamicConstruct`), else none: the trampoline answers
- * `undefined`. (#7844) A constructor that reads `new.target` leads with it (`newTargetContract`).
+ * `undefined`. A setter has no result whatever it returns: its lowering discards the value ([[Set]] ignores it).
+ * (#7844) A constructor that reads `new.target` leads with it (`newTargetContract`).
  */
 export function classMemberContract(member: ClassMemberDeclaration, lane: boolean): IrDirectCallSignature {
   return {
     params: member.parameters.map(() => DYNAMIC),
-    returnType: irFunctionBodyReturnsValue(member.body!) ? DYNAMIC : null,
+    returnType: !ts.isSetAccessor(member) && irFunctionBodyReturnsValue(member.body!) ? DYNAMIC : null,
     ...newTargetContract(member, lane),
   };
 }
@@ -63,7 +66,7 @@ export function classMemberContract(member: ClassMemberDeclaration, lane: boolea
 /** The resolver's answers a class value is made from. */
 export interface ClassValueResolver {
   /** (#7840) What the function object of a class (its constructor) or of a class method calls. */
-  sourceCallableUnit?(declaration: ts.ClassLikeDeclaration | ts.MethodDeclaration): SourceCallableUnit;
+  sourceCallableUnit?(declaration: SourceCallableUnit["declaration"]): SourceCallableUnit;
 }
 
 /** The slice of the lowering context a class value is made in. */
@@ -76,31 +79,55 @@ export interface ClassValueHost extends FunctionValueHost {
 }
 
 /**
- * The class's value: its constructor's function object, whose `prototype` then gets each method in source order
- * (§15.7.14 step 29, ClassElementEvaluation of each element).
+ * The class's value: its constructor's function object, then each method and accessor in source order, on its
+ * `prototype` or, when static, on the constructor itself (§15.7.14 step 29, ClassElementEvaluation of each element).
  */
 export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration): IrValueId {
   const unitOf = cx.resolver!.sourceCallableUnit!;
   const b = cx.builder;
   const classValue = emitSourceCallableObject(cx, unitOf(node));
+  const constructorObject = b.emitCoerceToExternref(classValue);
   const prototype = b.emitCoerceToExternref(
     b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
   );
   for (const member of node.members) {
     if (!isClassMemberDeclaration(member) || ts.isConstructorDeclaration(member)) continue;
-    const method = emitSourceCallableObject(cx, unitOf(member));
-    b.emitCall(
-      irIntrinsicFuncRef("js.object.define-data"),
-      [
-        prototype,
-        b.emitCoerceToExternref(b.emitStringConst(propertyKeyFunctionName(member.name)!)),
-        b.emitCoerceToExternref(method),
-        b.emitConst({ kind: "f64", value: METHOD_DESCRIPTOR }, irVal({ kind: "f64" })),
-      ],
-      null,
-    );
+    const home = ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static ? constructorObject : prototype;
+    const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
+    defineElement(b, home, propertyKeyFunctionName(member.name)!, field, emitSourceCallableObject(cx, unitOf(member)));
   }
   return classValue;
+}
+
+/**
+ * DefinePropertyOrThrow(`home`, `key`, descriptor) of a class element (§10.2.8 DefineMethodProperty; §15.4.5 for an
+ * accessor): `callable` as the descriptor's `field`, configurable and not enumerable, a method writable. The realm's
+ * `define-data` / `define-accessor` take an ordinary object only, and a static element's home is a function object,
+ * so both homes go through `descriptor-define`, `Object.defineProperty`'s realm half, which takes either. Its
+ * attributes object has no prototype: ToPropertyDescriptor reads nothing the program can add.
+ */
+function defineElement(
+  b: IrFunctionBuilder,
+  home: IrValueId,
+  key: string,
+  field: "value" | "get" | "set",
+  callable: IrValueId,
+): void {
+  const text = (value: string) => b.emitCoerceToExternref(b.emitStringConst(value));
+  const flag = (value: boolean) =>
+    b.emitCoerceToExternref(b.emitBox(b.emitConst({ kind: "bool", value }, BOOLEAN), irDynamic(JS_TAG_IDS.Boolean)));
+  const attributes = b.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], EXTERNAL)!;
+  const attribute = (name: string, value: IrValueId) =>
+    b.emitCall(
+      irIntrinsicFuncRef("js.object.define-data"),
+      [attributes, text(name), value, b.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, NUMBER)],
+      null,
+    );
+  attribute(field, b.emitCoerceToExternref(callable));
+  attribute("enumerable", flag(false));
+  attribute("configurable", flag(true));
+  if (field === "value") attribute("writable", flag(true));
+  b.emitCall(irIntrinsicFuncRef("js.object.descriptor-define"), [home, text(key), attributes], null);
 }
 
 /**

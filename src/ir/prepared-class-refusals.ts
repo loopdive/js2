@@ -7,28 +7,28 @@
  *   class.
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or an expression in top-level code of a program's
- *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: an accessor or a
- *   static member (#7841), a computed key (#7842), a field, a static block, a private name, or a generator or async
- *   method. A read of its binding must follow the class statement (its TDZ, #7842), and nothing may write it.
+ *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: a field, a
+ *   static block, a private name, a generator or async method, or a static method named `constructor`. A read of its
+ *   binding must follow the class statement (its TDZ, #7842), and nothing may write it.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
- *   home object, with the extends work), has a parameter list that is not simple (§15.1.3), reads `arguments` beyond
- *   `arguments.length`, or calls `eval` directly.
+ *   home object, with the extends work), (#7961) has a parameter its entry does not bind (a rest, a TDZ read), reads
+ *   `arguments`, or calls `eval` directly.
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../shared/binding-writes.js";
 import { ownArgumentsObjectUse } from "./analysis/ast-scope.js";
-import { isSimpleParameterList } from "../shared/is-strict-function.js";
 import { isDirectEvalCall } from "../shared/body-references-own-this.js";
 import { isMetaPropertyName } from "../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
-import { isClassMemberDeclaration } from "./class-values.js";
+import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
 import type { IrClassId } from "./identity.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
+import { entryBindingRefusal } from "./parameter-entry-bindings.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 
 const EVALUATED = {
@@ -149,7 +149,7 @@ function classRefusal(
   if (placement) return unsupported(`is ${placement}, where the Prepared path makes no class value yet (#7842)`);
   if (reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
     return unsupported("is read in a script that runs no top-level code, which makes no class value");
-  const member = node.members.map((element) => memberRefusal(program.identity, element)).find(Boolean);
+  const member = node.members.map(memberRefusal).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
   if (reads.written) return unsupported("has a binding the program writes (#7842)");
   const early = ts.isClassDeclaration(node) ? reads.reads.find((read) => !readsAfterDefinition(read, node)) : undefined;
@@ -203,37 +203,40 @@ function misplaced(node: ts.ClassLikeDeclaration): string | undefined {
 }
 
 /** A member the value path does not define yet; a TypeScript signature or index signature defines nothing. */
-function memberRefusal(identity: IrPlanningIdentityContext, member: ts.ClassElement): string | undefined {
+function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) return undefined;
-  if (ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member)) return "an accessor (#7841)";
   if (ts.isPropertyDeclaration(member)) return "a field";
   if (ts.isClassStaticBlockDeclaration(member)) return "a static block";
-  if (!ts.isMethodDeclaration(member) && !ts.isConstructorDeclaration(member)) return `a ${ts.SyntaxKind[member.kind]}`;
+  if (!ts.isMethodDeclaration(member) && !ts.isAccessor(member) && !ts.isConstructorDeclaration(member))
+    return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
-  if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) return "a static method (#7841)";
-  if (ts.isConstructorDeclaration(member))
-    return member.parameters.some(
-      (parameter) => ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier,
-    )
-      ? "a parameter property"
-      : (bodyRefusal(member) ?? unitless(identity, member));
-  if (member.name && ts.isComputedPropertyName(member.name)) return "a computed key (#7842)";
-  if (ts.isPrivateIdentifier(member.name)) return "a private name";
-  if (member.asteriskToken) return "a generator method";
-  if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
-  return bodyRefusal(member) ?? unitless(identity, member);
+  if (ts.isConstructorDeclaration(member)) {
+    // `static constructor() {}` is a static method whose key is "constructor", which has no name node to define by.
+    if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) return "a static method named `constructor`";
+    if (member.parameters.some((parameter) => ts.getCombinedModifierFlags(parameter) & PARAMETER_PROPERTY))
+      return "a parameter property";
+  } else {
+    if (ts.isPrivateIdentifier(member.name)) return "a private name";
+    if (ts.isMethodDeclaration(member) && member.asteriskToken) return "a generator method";
+    if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
+  }
+  return bodyRefusal(member);
 }
+
+const PARAMETER_PROPERTY = ts.ModifierFlags.ParameterPropertyModifier;
 
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
- * claimed: a parameter list that is not simple (§15.1.3), a `super` reference (its [[HomeObject]] comes with the
- * extends work, #7488), an `arguments` use beyond `arguments.length` (`refuseArgumentsObjectUse`), and a direct `eval`
- * (a program with a literal eval site is refused above, so any other has no eval provider).
+ * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
+ * [[HomeObject]] comes with the extends work, #7488), an `arguments` use (a member's frame takes no entry count, so
+ * `arguments.length` is refused with the rest, `arguments-object.ts`), and a direct `eval` (a program with a literal
+ * eval site is refused above, so any other has no eval provider).
  */
-function bodyRefusal(member: ts.MethodDeclaration | ts.ConstructorDeclaration): string | undefined {
-  if (!isSimpleParameterList(member.parameters)) return "a parameter list that is not simple";
+function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
+  const parameter = entryBindingRefusal(member.parameters);
+  if (parameter) return parameter;
   if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return "a `super` reference (#7488)";
-  if (ownArgumentsObjectUse(member) === "other") return "an `arguments` use beyond `arguments.length`";
+  if (ownArgumentsObjectUse(member) !== "none") return "an `arguments` use";
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
 }
@@ -244,13 +247,6 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
     test(child) || (!ts.isClassLike(child) && (ts.forEachChild(child, visit) ?? false));
   return ts.forEachChild(member, visit) ?? false;
 }
-
-const unitless = (identity: IrPlanningIdentityContext, member: ts.ClassElement): string | undefined => {
-  const unitId = identity.unitIdByDeclaration.get(member);
-  return unitId && identity.terminalByUnitId.has(unitId)
-    ? undefined
-    : "a member the unit inventory gives no unit of its own (a nested class's members are units only in its bounded shape, `isBoundedPreparedNestedOrdinaryClass`; #7842)";
-};
 
 /**
  * A read that runs after the class statement: inside the class's own body (whose code runs only after the class

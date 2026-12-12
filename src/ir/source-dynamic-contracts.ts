@@ -940,17 +940,23 @@ function passedOn(node: ts.Expression): boolean {
  * lib types it: a method call on a dynamic receiver (`o.hasOwnProperty(k)`'s `PropertyKey`) or (#7580) a call through
  * a dynamic value (`var d = Object.defineProperty; d(o, k, { value: v })`), which a direct call of a source function is
  * not (its parameters keep their contracts); so is a field (name or value) of an object literal passed to one, a
- * property of the object the call receives.
+ * property of the object the call receives. (#7961) `new` of a dynamic value is the dispatcher's [[Construct]], and an
+ * element of an array literal passed to either is an element of the array the call receives (a pattern parameter's
+ * implied tuple type is the checker's, not a contract).
  */
 function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
   let argument = value;
-  while (ts.isPropertyAssignment(argument.parent) || ts.isShorthandPropertyAssignment(argument.parent))
-    argument = argument.parent.parent;
+  for (;;) {
+    const { parent } = argument;
+    if (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) argument = parent.parent;
+    else if (ts.isArrayLiteralExpression(parent)) argument = parent;
+    else break;
+  }
   const call = argument.parent;
-  if (!ts.isCallExpression(call) || !call.arguments.includes(argument)) return false;
+  if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(argument)) return false;
   const callee = call.expression;
   return (
-    (carries(callee) && sourceFunctionCallee(checker, call) === undefined) ||
+    (carries(callee) && (ts.isNewExpression(call) || sourceFunctionCallee(checker, call) === undefined)) ||
     ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && carries(callee.expression))
   );
 }

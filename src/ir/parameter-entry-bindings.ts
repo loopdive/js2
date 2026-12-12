@@ -29,17 +29,17 @@ export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): 
 /**
  * §10.2.11 step 26 binds the formals left to right, so an expression in a parameter (a default, or a pattern
  * element's key or default) that names a binding not yet initialized, its own included, reads it in its TDZ: a
- * ReferenceError the entry does not raise. Such a list is refused.
+ * ReferenceError the entry does not raise.
  */
-export function refuseParameterTdzReads(parameters: readonly ts.ParameterDeclaration[], funcName: string): void {
+function readsParameterInTdz(parameters: readonly ts.ParameterDeclaration[]): boolean {
+  let reads = false;
   const uninitialized = new Set(parameters.flatMap((parameter) => [...collectPatternBindingNames(parameter.name)]));
   const readsUninitialized = (node: ts.Node): boolean =>
     ts.isIdentifier(node)
       ? uninitialized.has(node.text) && !isNonReferenceName(node)
       : (ts.forEachChild(node, (child) => readsUninitialized(child) || undefined) ?? false);
   const evaluate = (expression: ts.Node | undefined): void => {
-    if (expression && readsUninitialized(expression))
-      demoteToLegacy("param-shape-rejected", `ir/from-ast: a parameter reads a binding in its TDZ (${funcName})`);
+    reads ||= expression !== undefined && readsUninitialized(expression);
   };
   const bind = (name: ts.BindingName, initializer: ts.Expression | undefined): void => {
     evaluate(initializer);
@@ -53,6 +53,32 @@ export function refuseParameterTdzReads(parameters: readonly ts.ParameterDeclara
       }
   };
   for (const parameter of parameters) bind(parameter.name, parameter.initializer);
+  return reads;
+}
+
+/** A list with a TDZ read (`readsParameterInTdz`) is refused. */
+export function refuseParameterTdzReads(parameters: readonly ts.ParameterDeclaration[], funcName: string): void {
+  if (readsParameterInTdz(parameters))
+    demoteToLegacy("param-shape-rejected", `ir/from-ast: a parameter reads a binding in its TDZ (${funcName})`);
+}
+
+const holdsRestElement = (name: ts.BindingName): boolean =>
+  !ts.isIdentifier(name) &&
+  name.elements.some(
+    (element) =>
+      ts.isBindingElement(element) && (element.dotDotDotToken !== undefined || holdsRestElement(element.name)),
+  );
+
+/**
+ * (#7961) What the entry of an all-dynamic function does not bind of `parameters`, by name: for a function whose
+ * refusal is the program's, not an abort body (a class member, `prepared-class-refusals.ts`), asked before its body
+ * is lowered.
+ */
+export function entryBindingRefusal(parameters: readonly ts.ParameterDeclaration[]): string | undefined {
+  if (parameters.some((parameter) => parameter.dotDotDotToken || parameter.questionToken))
+    return "a rest or optional parameter";
+  if (parameters.some((parameter) => holdsRestElement(parameter.name))) return "a rest element in a parameter pattern";
+  return readsParameterInTdz(parameters) ? "a parameter that reads a binding in its TDZ" : undefined;
 }
 
 /**

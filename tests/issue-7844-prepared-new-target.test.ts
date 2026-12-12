@@ -111,17 +111,9 @@ new A();
   // A member whose body lowering would refuse it at build time is refused at select: no unit is claimed and withdrawn.
   it.each([
     ["a `super` reference", "class C { m() { return super.toString; } }\nnew C().m();", "a `super` reference"],
-    ["a pattern parameter", "class C { m([a]) { return a; } }\nnew C().m([1]);", "a parameter list that is not simple"],
-    [
-      "a default parameter",
-      "class C { constructor(a = 1) { this.a = a; } }\nnew C();",
-      "a parameter list that is not simple",
-    ],
-    [
-      "an `arguments` use beyond its length",
-      "class C { constructor() { this.a = arguments; } }\nnew C();",
-      "an `arguments` use beyond `arguments.length`",
-    ],
+    ["a rest parameter", "class C { m(...a) { return a; } }\nnew C().m(1);", "a rest or optional parameter"],
+    ["an `arguments` use", "class C { constructor() { this.a = arguments; } }\nnew C();", "an `arguments` use"],
+    ["an `arguments.length` read", "class C { m() { return arguments.length; } }\nnew C().m();", "an `arguments` use"],
     ["a direct eval", "var s = 'x';\nclass C { f() { eval(s); } }\nnew C().f();", "a direct `eval` call"],
     [
       "a parenthesised direct eval",
