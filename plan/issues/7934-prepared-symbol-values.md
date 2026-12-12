@@ -86,10 +86,62 @@ Decisions taken without the lead (he asked for no blocking questions):
   `Object.defineProperty(Object, Symbol.hasInstance, …)` succeeds in the realm and the shortcut would then answer
   wrongly.
 
-## Adversarial review
+## Adversarial review (author's own; fresh-context review still owed)
 
-REVIEW_PLACEHOLDER
+No fresh-context reviewer agent could be spawned from this lane's session (it has no agent-spawn tool), so the
+review below is the author's own adversarial pass, 2026-12-12. **A fresh-context review is still owed before the PR's
+hold is released**; the PR stays a draft until then.
+
+Method: 60 Node-agreement probes in the Prepared standalone runner configuration (script goal, no semantic
+diagnostics), each a program whose `out` is compared with Node's; a mismatch that is neither a compile refusal nor a
+run-time abort would be a miscompile. None was found. Findings and their resolution:
+
+1. **Bug (found while writing the test).** `instanceof` refused every program that names `Symbol`, so
+   `e instanceof TypeError` in a test's own `catch` made the whole unit an abort. **Fixed:** `dynamicInstanceOf` reads
+   `@@hasInstance` first through `unlessSymbolProtocol` where the realm holds `Symbol`; a non-object right-hand side is
+   V8's "is not an object" TypeError.
+2. **Unsound shortcut, tried and dropped.** Skipping the `@@hasInstance` read for a realm constructor (`Object`,
+   `Function`) answers wrongly after `Object.defineProperty(Object, Symbol.hasInstance, …)`, which the realm accepts.
+   The read stays, and ends at the realm's own abort for a constructor it models only partly.
+3. **Quality.** The guard was named `unlessSymbolMethod` and its abort said "method", but `@@toStringTag` is no
+   method. **Fixed:** `unlessSymbolProtocol`, reason "an object's @@name, which the realm does not honour".
+4. **Quality.** `src/ir/from-ast.ts` had grown by 6 lines for `String(v)`. **Fixed:** the call is `realmStringCall`
+   in `realm-static-call.ts` (beside the other conversion calls); from-ast is one line shorter than on main.
+
+Agreeing with Node: identity and `==` (also against an object whose `valueOf` returns the Symbol), `switch`,
+`typeof`, `description` of made and well-known symbols, `String(sym)` against `new String(sym)` and template
+literals, every numeric operator's TypeError, `Number` / `parseInt` / `isNaN` / `Math.abs`, `new Error(sym)`,
+`throw sym`, string methods with a Symbol argument, `Object.defineProperty` / `getOwnPropertyDescriptor` /
+`freeze` / `keys` / `getOwnPropertyNames` and for-in over Symbol-keyed properties, `null[sym]`'s message.
+
+Aborted at run time or refused by name, never silent: `sym in obj`; `Object(sym)`; `JSON.stringify` of a Symbol;
+`Object.getOwnPropertySymbols`, `Object.assign` and `Array.prototype.indexOf` (built-ins the realm cannot call); a
+Symbol key known only at run time on a function or an array (the realm leaves out their prototypes' well-known-symbol
+properties, and the access cannot tell the key is none of those); `String([sym])`; `Symbol.for` / `Symbol.keyFor`.
 
 ## Result
 
-RESULT_PLACEHOLDER
+Local IR standalone runs, main 90e6d1ed0 against this branch (same merged main), 2026-12-12. The box was shared by
+five lanes and out of memory throughout (117 OOM kills of the shared cgroup in the first hour; an ES5 file compiled
+in minutes), so the runs below are partial and are stated as such. The PR body carries the later counts.
+
+| Set | Files compared | main | branch | Lost |
+| --- | --- | --- | --- | --- |
+| Symbol subset (`symbol-300.txt`), commit before the `instanceof` change | 216 | 0 | 15 | 0 |
+| Symbol subset, final commit (run still in progress) | 98 | 0 | 6 | 0 |
+| ES5 sample (first 100 of `es5-700.txt`, run still in progress) | 32 | 28 | 28 | 0 |
+
+Not measured: the 1,000-file ES2015 sample and the full 700-file ES5 sample. Two of the subset's base rows are
+compile timeouts that pass on the branch, so the proven gain on the 216 files is 13.
+
+Every branch failure in the subset is a compile refusal or a run-time abort with a named reason, none a wrong
+answer. What remains in the family, by measured size on the 216 files:
+
+- Built-ins the realm cannot call through a value or does not hold (Date and Array prototype methods reached with a
+  Symbol argument, typed arrays, `WeakSet`, `Proxy`, `Array.from`, `String.raw`): about 60 files.
+- A well-known-symbol property of a built-in the realm leaves out (`Array.prototype[Symbol.iterator]`,
+  `Date.prototype[Symbol.toPrimitive]`, `Symbol.species` getters, `RegExp.prototype[Symbol.match]` and friends): about
+  30 files. This is the next mechanism: the catalog models string keys only.
+- An object's own protocol method (`@@toPrimitive`, `@@hasInstance`, `@@toStringTag`) the realm does not call: about
+  15 files. It needs the realm to call a function value from these operations.
+- `Symbol.for` / `Symbol.keyFor`: 9 files. Symbol wrapper objects: a handful.
