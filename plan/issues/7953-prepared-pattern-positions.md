@@ -20,6 +20,8 @@ related: [7839, 7844, 7831]
 # binder for a top-level pattern, the pattern head of the dynamic for-of). The walker itself is
 # src/ir/dynamic-binding-pattern.ts. src/ir/module-bindings.ts +2: one rule in `scriptVarHomeOf` (a lexical pattern
 # leaf asks the lexical home classifier), which belongs to the resolver that already asks it.
+# 2026-12-12 (review fixes): src/ir/from-ast.ts +1 more (two import lines for the shared `emitDefineDataProperty`
+# and `REALM_TYPE_ERROR`, minus the call they replace).
 loc-budget-allow:
   - src/ir/from-ast.ts
   - src/ir/module-bindings.ts
@@ -76,7 +78,7 @@ Target structure: every position reuses the one walker for dynamic sources (`low
 - **TypeError of a literal `null`/`undefined` source**: `PatternLoweringHost.typeError` names the maker;
   `emitThrowTypeErrorAlways` takes it like its siblings. On the Prepared dynamic lane it is the realm's contract.
 - **Tails**: `isPreparedFallthroughTail` admits a for-of and a `let`/`const` statement, which already lower through
-  the ordinary statement emitter.
+  the ordinary statement emitter. A resource declaration (`using`) stays refused: its disposal is not lowered.
 
 Acceptance:
 
@@ -90,9 +92,25 @@ Acceptance:
 
 ## Adversarial review
 
-Done on 2026-12-12 by the finishing agent itself with about 50 new Node-agreement probes, not by a fresh-context review
-agent (the session had no tool to spawn one). **The fresh-context review that CLAUDE.md requires is still open**, so
-the PR stays a draft until it has run.
+### Fresh-context review, 2026-12-12: verdict NOT READY, all findings resolved the same day
+
+A review agent with fresh context got the diff and the plan. It found one bug and two quality defects:
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | **Bug.** `isPreparedFallthroughTail` admitted every list that is not a `var` list, so also a trailing `using`: `function g(){ using x = 1; }` compiled without disposal and returned normally where a TypeError is required. `tests/issue-7603-function-tail.test.ts` ("keeps resource declarations outside the ordinary var tail") failed on the branch. | Fixed. The tail admits a `var` list in a regular function and a `let`/`const` list in any (`isLetOrConstDeclarationList`, new in `src/shared/var-declaration-lists.ts` beside `isVarDeclarationList`); a resource list aborts by name again. The #7603 test passes; this issue's test has a new row (a trailing `let`/`const` in a declaration, a function expression and an arrow agrees with Node; a trailing `using` is the named abort). |
+| 2 | **Quality.** The realm call "define own data property" (`js.object.define-data` with target, key, value, descriptor word) was spelled a fourth time in `arrayRest`. | Fixed for three of the four sites: `emitDefineDataProperty` (new module `src/ir/define-data-property.ts`) is used by the object literal (`from-ast.ts`), the eval global (`literal-dynamic-code-lowering.ts`) and the array rest. The fourth, `class-values.ts`, is left alone on purpose: the open classes PR #8041 rewrites those exact lines (its `defineElement`), and an edit here would give that PR a `src/` merge conflict. It can adopt the helper when it merges. |
+| 3 | **Quality.** The realm TypeError contract name was written as a string in `from-ast.ts` and again as a local constant in `dynamic-binding-pattern.ts`. | Fixed. `REALM_TYPE_ERROR` is exported once beside `RealmTypeErrorContract` (`src/ir/program/dynamic-realm-calls.ts`) and used by both, by `function-declaration-values.ts` and by the legalization's own three uses. |
+| 4 | Nit. `module-init-plan.ts`: the "no gap under the Prepared model" condition checks the model inline; use `listBindsModuleInitGlobals`. | Rebutted. That rule also answers yes for a top-level `var` pattern under the ordinary pipeline's model, where main records the gap today. Asking it there would remove a gap the ordinary pipeline still reports, which breaks the plan's "ordinary pipeline's answers unchanged". The inline check keeps the change to the Prepared model only. |
+| 5 | Nit. `module-init-plan.ts`: a cast of the declaration order's element to a declaration type. | Fixed. `moduleBindingDeclarationOrder` returns `readonly IrModuleBindingDeclaration[]` (the existing type) instead of `ts.Node[]`; both casts are gone. |
+| 6 | Process: record the verdict. | This section and the PR body. |
+
+No second review was requested by the fixing agent: the project lead decides that.
+
+### Earlier self-review with probes
+
+Done on 2026-12-12 by the finishing agent itself with about 50 new Node-agreement probes, before the fresh-context
+review above.
 
 What the probes looked for: a wrong value where Node gives another (a miscompile), as opposed to a refusal by name or
 the run-time abort.
@@ -125,26 +143,26 @@ pattern, labelled exits, and the two new refusals).
 
 ## Result
 
-Local IR standalone runs (`TEST262_COMPILER_PATH=ir`, `--target standalone`), 2026-12-12, base = main 90e6d1ed0,
-branch = this branch with that main merged. The box was shared by seven lanes and heavily overloaded, so runs were
-resumed until every file had a verdict other than a load timeout.
+Local IR standalone runs (`TEST262_COMPILER_PATH=ir`, `--target standalone`), 2026-12-12, after the review fixes:
+base = main 14024d1ca in a clean worktree, branch = 17683b0f5 (this branch with that main merged). Both sides ran
+at the same time on the same box.
 
 | Set | Base pass | Branch pass | Gained | Lost |
 | --- | --- | --- | --- | --- |
-| 400 random ES2015 `dstr` files | 93 | 142 | 49 | 0 |
-| 121 files of the 700-file ES5 sample | not run on the branch's passes | 100 | not measured | 0 |
+| 300 ES2015 `dstr` files (the first 300 of the 400-file random list) | 77 | 112 | 35 | 0 |
+| 700-file ES5 sample | 611 | 611 | 0 | 0 |
 | 1,000-file ES2015 sample | not measured | not measured | | |
 
-The ES5 and 1,000-file runs could not be completed: under the load most compiles ended in the runner's timeout and
-workers were killed for lack of memory. Of the ES5 sample, 121 files got a real verdict on the branch (100 pass, 14
-compile errors, 7 fail); base was then run on those 21: none passes there either, so nothing is lost among the 121.
-The full ES5 gate is the merge queue's.
+The 1,000-file sample was not run (the box was shared by six lanes). No file ended in a load timeout in these runs.
+
+An earlier run on 2026-12-12 (base = main 90e6d1ed0, before #7965 landed, all 400 `dstr` files) gave 93 → 142, 49
+gained, 0 lost. The breakdown below is from that run.
 
 Where the 49 gains come from (base refusal of the gained file): top-level pattern 18, for-of pattern head 7,
 `let`/`const` or for-of as a function's last statement 7, rest element 6, catch parameter 6, literal
 `null`/`undefined` source 5.
 
-Projected on all 4,271 ES2015 `dstr` files this is about +520 passes (an estimate: 49/400 scaled, not a measurement).
+Projected on all 4,271 ES2015 `dstr` files this is about +500 passes (an estimate: 35/300 scaled, not a measurement).
 
 What remains in the family (branch refusals in the 400, by size): class methods with patterns (static, generator and
 non-simple parameter lists: 118), arrow and function expressions in the non-Prepared closure subset (68), names not
