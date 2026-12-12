@@ -477,6 +477,10 @@ function globalDeclarationEvalText(site: ts.CallExpression, publishing = false):
     (publishing ? script.evalIsStrict || !publishingEvalNames(script.sourceFile) : !hasOnlyLexicalEvalBindings(script))
   )
     return;
+  // Preserve the eval's var scope so its direct functions are inventory units. An empty
+  // block keeps a declarations-only text a called Script in the startup plan. Its
+  // completion is unobservable because this relation only admits discarded calls.
+  if (publishing && script.sourceFile.statements.some(ts.isFunctionDeclaration)) return text + "\n{}";
   return (script.evalIsStrict ? '"use strict";\n' : "") + "{\n" + text + "\n}";
 }
 
