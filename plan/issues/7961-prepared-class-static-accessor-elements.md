@@ -144,33 +144,39 @@ on unpopulated realm properties"); a read of `C.__proto__` is refused by name.
 
 ## Result
 
-Same-base runs, local IR standalone (`tests/test262-chunk-dynamic.test.ts`), base main `9fc113ab1`, 2026-12-12.
+Same-base runs, local IR standalone (`tests/test262-chunk-dynamic.test.ts` through `/home/user/es6/run.sh`),
+2026-12-12: base main `b3af88fca` (the merge point), branch `4c90da1a1`. All files of both lists ran on both sides.
 
-| List | Files compared | Base pass | Branch pass | Lost |
+| List | Files | Base pass | Branch pass | Lost (pass to not-pass) |
 | --- | --- | --- | --- | --- |
-| ES2015 class subset (300 random files, see Problem) | first 200 | 22 | 62 | 0 |
+| ES2015 class subset (300 random files, see Problem) | 300 | 39 | 117 | 0 |
+| ES5 sample (700 files) | 700 | 607 | 607 | 0 |
 
-The whole subset passes 39 of 300 on the base. The branch run covers its first 200 files and was made before review
-fixes 1 to 3, which only remove an invalid unit, a dead refusal and a build-time error.
+The class subset goes from 259 compile errors and 2 fails to 182 and 1. The one branch fail
+(`language/statements/class/definition/accessors.js`) is a compile error on the base: it now compiles and aborts at
+run time in the harness's descriptor check. The 1,000-file ES2015 sample was not run (the shared box had a queue of
+40-minute slots).
 
-**Not measured: the 1,000-file ES2015 sample and the ES5 700 sample.** The shared box ran five lanes at once and was
-out of memory and CPU for the whole session (load 40 to 55 on four cores, the runner killed by the OOM killer, ES5
-compiles over the 90 s ceiling). Paired runs did not finish. The merge queue's per-test ES5 gate is the check that
-stands in for them.
+Known gap, not this issue's: a member whose body the lowering refuses for a reason select does not ask (one file of
+the subset: a generator function expression as a pattern default, "closure must have a return type annotation
+(C_method)") still fails at build after select took the class. The class compiles to a refusal by name either way;
+[#7885](7885-prepared-class-member-units-abort.md) gives member units abort bodies and removes the case.
 
-Why no ES5 pass can be lost, by construction:
+Why no ES5 pass can be lost, by construction (the run above confirms it on the sample):
 
-- ES5 files and the harness hold no class syntax, and every change but one is reached only from a class: the class
+- ES5 files and the harness hold no class syntax, and every change but two is reached only from a class: the class
   value, its select refusals, the member contract, the inventory option (members of a class inside a unit) and the
   direct-call planner's skip of a member unit.
-- `entryBindingRefusal` is new and asked only for class members; `refuseParameterTdzReads` keeps its behaviour.
+- `entryBindingRefusal` is asked only for class members; `refuseParameterTdzReads` and `functionEntry` keep their
+  behaviour (their shared helpers compute what they computed inline).
+- `propertyKeyFunctionName` changes its answer for a BigInt literal key only, which is not ES5 syntax.
 - The remaining change, `dispatchedArgument`, has one caller chain (`landsInCarrier` in
   `refuseImplicitDynamicFlows`) and only answers true more often, which only withholds a refusal. A program the base
   compiled met no such refusal, so it compiles to the same module.
 
-What remains refused in the family (first refusal, branch run, 200 files): generator methods 81 (the generators
-lane), harness functions with a typed contract 10, a rest element in a parameter pattern 9, `Symbol` reads 9,
-computed keys that run code 12, `extends` 7, decorators 3, class declarations inside a block 2.
+What remains refused in the family (first refusal, earlier branch run, first 200 files): generator methods 81 (the
+generators lane), harness functions with a typed contract 10, a rest element in a parameter pattern 9, `Symbol`
+reads 9, computed keys that run code 12, `extends` 7, decorators 3, class declarations inside a block 2.
 
-Tests: `tests/issue-7961-prepared-class-elements.test.ts` (7 agreement cases, 9 refusals), with the rows this
+Tests: `tests/issue-7961-prepared-class-elements.test.ts` (9 agreement cases, 13 refusals), with the rows this
 issue changes in `tests/issue-7840-prepared-class-values.test.ts` and `tests/issue-7844-prepared-new-target.test.ts`.
