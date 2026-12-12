@@ -7,6 +7,18 @@ import { isReceiverBindingFunction } from "../shared/body-references-own-this.js
 import { GLOBAL_ALIASES } from "./builtin-global-binding.js";
 import { ts } from "../ts-api.js";
 
+/** Region where a read after the declaration is dominated by its initialization.
+ * A for-in/of right-hand side runs before the first binding exists. A switch
+ * can start in any clause and skip a declaration in an earlier clause. */
+function initializedRegion(list: ts.VariableDeclarationList): ts.Node | undefined {
+  const parent = list.parent;
+  if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.statement;
+  if (ts.isForStatement(parent)) return parent;
+  if (!ts.isVariableStatement(parent)) return;
+  const scope = parent.parent;
+  if (ts.isSourceFile(scope) || ts.isBlock(scope) || ts.isCaseOrDefaultClause(scope)) return scope;
+}
+
 /** B.3.2.3. The called Script may use ordinary block lowering only if eval creates no
  * var binding in its caller and every lexical name is read after its declaration. */
 export function hasOnlyLexicalEvalBindings(script: ParsedEvalScript): boolean {
@@ -24,27 +36,25 @@ export function hasOnlyLexicalEvalBindings(script: ParsedEvalScript): boolean {
   )
     return false;
   const functions = new Set<ts.FunctionDeclaration>(blocks.map(({ declaration }) => declaration));
-  const lexicals = new Map<string, ts.VariableDeclaration>();
+  const lexicals = new Map<string, { declaration: ts.VariableDeclaration; region: ts.Node }>();
   const references = new Map<string, ts.Identifier[]>();
   const unsupported = (node: ts.Node): true | undefined => {
+    const iterationDeclaration =
+      (ts.isForInStatement(node) || ts.isForOfStatement(node)) && ts.isVariableDeclarationList(node.initializer);
     if (
       (ts.isFunctionDeclaration(node) && !functions.has(node)) ||
       ts.isClassLike(node) ||
       ts.isWithStatement(node) ||
       (ts.isIdentifier(node) && node.text === "eval") ||
-      identifierWritesOf(node).length
+      (!iterationDeclaration && identifierWritesOf(node).length)
     )
       return true;
     if (ts.isVariableDeclarationList(node)) {
-      if (
-        !(node.flags & ts.NodeFlags.BlockScoped) ||
-        !ts.isVariableStatement(node.parent) ||
-        !(ts.isSourceFile(node.parent.parent) || ts.isBlock(node.parent.parent))
-      )
-        return true;
+      const region = initializedRegion(node);
+      if (!(node.flags & ts.NodeFlags.BlockScoped) || !region) return true;
       for (const declaration of node.declarations) {
         if (!ts.isIdentifier(declaration.name) || lexicals.has(declaration.name.text)) return true;
-        lexicals.set(declaration.name.text, declaration);
+        lexicals.set(declaration.name.text, { declaration, region });
       }
     }
     if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
@@ -57,14 +67,17 @@ export function hasOnlyLexicalEvalBindings(script: ParsedEvalScript): boolean {
   if (unsupported(source)) return false;
   // This lowering binds a lexical at its declaration. A closure may execute before then
   // or retain a different block entry. Defer those cases until the IR models its TDZ.
-  for (const [name, declaration] of lexicals)
+  for (const [name, { declaration, region }] of lexicals)
     if (
       references
         .get(name)
         ?.some(
           (id) =>
             id !== declaration.name &&
-            (id.pos < declaration.end || ts.findAncestor(id, ts.isFunctionLike) !== undefined),
+            (id.pos < declaration.end ||
+              id.pos < region.pos ||
+              id.end > region.end ||
+              ts.findAncestor(id, ts.isFunctionLike) !== undefined),
         )
     )
       return false;

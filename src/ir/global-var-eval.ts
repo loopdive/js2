@@ -9,19 +9,22 @@ import { mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
 /** EvalDeclarationInstantiation creates these bindings before the first statement. Annex B writes the function only on reaching its declaration. */
 export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> | undefined {
-  const functions = annexBBlockFunctions(source);
-  if (
-    functions.some(
-      ({ declaration, writesVar }) =>
-        !writesVar ||
-        declaration.asteriskToken ||
-        ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async ||
-        evalBodyHasUseStrictDirective(declaration.body!.statements),
+  const blocks = annexBBlockFunctions(source);
+  if (blocks.some((fn) => !fn.writesVar)) return;
+  const declarations = [...source.statements.filter(ts.isFunctionDeclaration), ...blocks.map((fn) => fn.declaration)];
+  const allowed = new Set<ts.Node>(declarations);
+  const names = new Set<string>();
+  for (const fn of declarations) {
+    if (
+      !fn.name ||
+      !fn.body ||
+      fn.asteriskToken ||
+      ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async ||
+      evalBodyHasUseStrictDirective(fn.body.statements)
     )
-  )
-    return;
-  const allowed = new Set<ts.Node>(functions.map((f) => f.declaration));
-  const names = new Set(functions.map((f) => f.declaration.name.text));
+      return;
+    names.add(fn.name.text);
+  }
   const unsupported = (n: ts.Node): true | undefined => {
     if (
       (ts.isFunctionLike(n) && !allowed.has(n)) ||
