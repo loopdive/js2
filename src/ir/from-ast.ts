@@ -72,6 +72,7 @@ import {
   type StringMethodResult,
 } from "./string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
+import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./for-in-lexical.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./function-member-closure-plan.js";
 import {
@@ -11019,18 +11020,16 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
     return;
   }
   const plan = cx.resolver?.dynamicForInPlan?.();
-  if (!plan) {
-    throw new IrUnsupportedError(
-      "body-shape-rejected",
-      "build",
-      `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`,
-    );
-  }
+  if (!plan)
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`);
   if (cx.unselected && hoisting.hasEmptyForInIteration(stmt, (id) => isGlobalUndefinedRead(id, cx))) return;
   const head = forInHead(stmt, cx);
-
+  const lexical = head.lexical;
+  if (lexical === "tdz") {
+    emitBindingReferenceError(cx.builder, head.name.text, true);
+    return;
+  }
   const receiver = forInReceiver(stmt.expression, cx);
-
   const externref = irVal({ kind: "externref" });
   const i32 = irVal({ kind: "i32" });
   const keys = cx.builder.emitCall(plan.keys, [receiver], externref);
@@ -11038,7 +11037,10 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
 
   const counterSlot = cx.builder.declareSlot("__forin_i", { kind: "i32" });
   // The loop keeps the key in a slot of its own only where the head names no binding (`forInHead`).
-  const keySlot = head.target ? undefined : cx.builder.declareSlot(`__forin_${head.name.text}`, { kind: "externref" });
+  const keySlot =
+    head.target || head.lexical
+      ? undefined
+      : cx.builder.declareSlot(`__forin_${head.name.text}`, { kind: "externref" });
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
 
   let condValue!: IrValueId;
@@ -11063,7 +11065,9 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const headIsDynamicCarrier = !headIsHostString && cx.resolver?.dynamicCarrierIsExternref?.() === true;
   // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
   // store refuses the externref by name.
-  const keyType = head.target && headIsDynamicCarrier ? irDynamic() : externref;
+  const keyType = (head.target || head.lexical) && headIsDynamicCarrier ? irDynamic() : externref;
+  if (head.lexical && !headIsDynamicCarrier)
+    demoteToLegacy("body-shape-rejected", "for-in lexical binding requires dynamic key representation");
   lowerCountedLoop(stmt, cx, {
     cond,
     condValue,
@@ -11084,7 +11088,9 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       if (keySlot !== undefined) cx.builder.emitSlotWrite(keySlot, key);
       const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
       const liveBody = cx.builder.collectBodyInstrs(() => {
-        if (head.target) storeIdentifierWrite(head.name, head.target, { source: head.name, lower: () => key }, bodyCx);
+        if (lexical) bindLexicalForInKey(lexical, head.name.text, key, cx.builder, bodyCx.scope);
+        else if (head.target)
+          storeIdentifierWrite(head.name, head.target, { source: head.name, lower: () => key }, bodyCx);
         lowerStmt(stmt.statement, bodyCx);
       });
       cx.builder.emitIfStmt({ cond: live, then: liveBody, else: [] });
@@ -11120,29 +11126,23 @@ function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
 function forInHead(
   stmt: ts.ForInStatement,
   cx: LowerCtx,
-): { readonly name: ts.Identifier; readonly target: IdentifierWriteTarget | undefined } {
+): {
+  readonly name: ts.Identifier;
+  readonly target: IdentifierWriteTarget | undefined;
+  readonly lexical?: LexicalForInHead;
+} {
   const init = stmt.initializer;
   if (ts.isVariableDeclarationList(init)) {
-    const declaration = init.declarations[0];
-    if (init.declarations.length !== 1 || !ts.isIdentifier(declaration!.name) || declaration!.initializer) {
-      if (cx.unselected)
-        throw new IrUnsupportedError(
-          "body-shape-rejected",
-          "build",
-          `ir/from-ast: for-in head is not a plain declaration (${cx.funcName})`,
-        );
-      // invariant (producer-promise): the prepared plan and the lowering disagree — a plan<->builder desync — #4502.
-      throw new Error(`ir/from-ast: for-in head shape drift in ${cx.funcName}`);
-    }
-    const name = declaration!.name;
-    if (bindUninitializedModuleVar(declaration!, name.text, cx))
+    const { declaration, name, lexical } = forInDeclaration(stmt, init, !!cx.unselected, cx.funcName);
+    if (lexical) return { name, target: undefined, lexical };
+    if (bindUninitializedModuleVar(declaration, name.text, cx))
       return { name, target: identifierWriteTarget(name, name, cx) };
     if (cx.unselected) {
       const binding = cx.scope.get(name.text);
       if (
         cx.moduleBindings === undefined &&
         cx.checker &&
-        hoisting.isHoistedVar(declaration!, cx.checker) &&
+        hoisting.isHoistedVar(declaration, cx.checker) &&
         binding &&
         hoisting.isDynamicForInBinding(binding)
       )
