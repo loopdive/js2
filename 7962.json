@@ -1,12 +1,11 @@
 {
   "id": "7962",
   "assignee": "ttraenkler/codex-acorn",
-  "requested_by": "ttraenkler/codex-acorn",
-  "status": "in-progress",
+  "requested_by": "git@thomas.traenkler.com",
+  "status": "done",
   "branch": "codex/literal-function-binding-dec12",
-  "reserved_at": "2026-12-12T15:51:13Z",
   "claimed_at": "2026-12-12T15:51:13Z",
-  "updated_at": "2026-12-12T15:51:13Z",
-  "write_id": "43971-h182ipx6",
-  "pr_scan": "ok"
+  "updated_at": "2026-12-12T17:02:11Z",
+  "write_id": "89246-4ct6s7bx",
+  "released_at": "2026-12-12T17:02:11Z"
 }
