@@ -1396,7 +1396,7 @@ function materializePhysicalProgram(
   if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
   const realmValues = realm && fillNativeRealmResources(reservations, realm);
-  if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
+  if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);
   if (vectorHelper) fillNativeVectorHelper(reservations, vectorHelper);
   if (invocationPack) {
     if (!sourceClosures || !exceptionTag || !record.nativeInvocation)

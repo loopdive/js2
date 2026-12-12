@@ -284,9 +284,11 @@ export function nativeNumberFormatReservationInventory(
 export function fillNativeNumberFormatResources(
   tx: PhysicalModuleReservations,
   pack: NativeNumberFormatReservations,
+  arrayIndexKey?: FunctionReservation,
 ): void {
   const owner = ownerFor(tx, pack);
   if (owner.fillStarted || tx.state !== "filling") fail("duplicate fill or invalid fill phase");
+  if (arrayIndexKey !== undefined) tx.assertPhysicalIndexToken(arrayIndexKey);
   requireCompletedNativeStringLiterals(tx, owner.strings);
   owner.fillStarted = true;
   const layout = owner.strings.layout;
@@ -319,6 +321,7 @@ export function fillNativeNumberFormatResources(
     functions["native-to-string"],
     buildNumberFormatNativeAdapterBody({
       toString: functions["to-string"].handle,
+      arrayIndexKey: arrayIndexKey?.handle,
       anyStringTypeIdx: types.anyStringTypeIdx,
     }),
   );

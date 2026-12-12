@@ -12577,6 +12577,7 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
         !resolvesToSourceBinding(name) &&
         cx.resolver?.withFallbackIsGlobalProperty?.(name, stmt) === true,
     );
+    if (writes.exit && ts.isBreakOrContinueStatement(writes.exit)) lowerBreakContinueStatement(writes.exit, cx);
     return;
   }
   const closed = closedWithEnvironment(stmt, cx.builder, cx.funcName, cx.unselected, (literal) =>

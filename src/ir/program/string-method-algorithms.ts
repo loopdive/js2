@@ -38,6 +38,7 @@ type Argument =
 
 interface NativeStringMethod {
   readonly args: readonly Argument[];
+  readonly defaultLocaleOnly?: boolean;
   readonly native: OrdinaryObjectRuntimeFeature;
   /** What the callable answers: a string, an index (an i32) or a code unit (a Number, NaN past the end). */
   readonly answer: "string" | "index" | "code-unit";
@@ -53,6 +54,10 @@ interface AlgorithmStringMethod {
 type StringMethod = NativeStringMethod | AlgorithmStringMethod;
 
 const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = {
+  toLowerCase: { args: [], native: "js.object.string-to-lower", answer: "string" },
+  toUpperCase: { args: [], native: "js.object.string-to-upper", answer: "string" },
+  toLocaleLowerCase: { defaultLocaleOnly: true, args: [], native: "js.object.string-to-lower", answer: "string" },
+  toLocaleUpperCase: { defaultLocaleOnly: true, args: [], native: "js.object.string-to-upper", answer: "string" },
   trim: { args: [], native: "js.object.string-trim", answer: "string" },
   indexOf: { args: ["string", "position"], native: "js.object.string-index-of", answer: "index" },
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
@@ -137,6 +142,20 @@ function requireObjectCoercible(
 function nativeRow(b: ObjectStaticBuilders, call: BuiltinCall, method: NativeStringMethod, r: IrValueId): IrInstr[] {
   const [text, ref] = [b.fresh(), b.fresh()];
   const body: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
+  if (method.defaultLocaleOnly && call.args[0] !== undefined) {
+    const absent = b.holds(call.instr, call.args[0], ["undefined"]);
+    return [
+      ...body,
+      ...absent.instrs,
+      b.branch(
+        absent.cond,
+        (answer) => [realmCall(method.native, [ref], answer)],
+        (answer) => b.abort(call.instr, "explicit locales require locale-specific String case mapping", answer),
+        r,
+        CARRIER,
+      ),
+    ];
+  }
   const p = positions(b.fresh, body);
   const args = method.args.map((kind, index) => argument(b, p, body, call.instr, kind, call.args[index]));
   // Only a row that combines positions reads the length; the other rows' callables bound the positions themselves.
