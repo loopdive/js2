@@ -115,6 +115,7 @@ it.each([
     "class C { m(a = b, b) { return a; } }\nnew C().m(1, 2);",
     "has a parameter that reads a binding in its TDZ",
   ],
+  ["`arguments.length`", "class C { m(a = 1) { return arguments.length; } }\nnew C().m();", "has an `arguments` use"],
   ["`static constructor`", "class C { static constructor() {} }\nnew C();", "has a static method named `constructor`"],
   ["a computed key that runs code", "var k = 'm';\nclass C { static [k]() {} }\nnew C();", "evaluates a computed key"],
   ["a static generator method", "class C { static *g() {} }\nnew C();", "has a generator method"],

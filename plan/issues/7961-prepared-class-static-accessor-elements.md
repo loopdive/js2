@@ -54,8 +54,12 @@ Target structure (no new module; each change sits in the module that owns the co
   element, the constructor; the descriptor field is `value`, `get` or `set`. The key is `propertyKeyFunctionName`
   (identifier, string, number, literal computed key), which the function object's name already uses.
 - **Refusals: `src/ir/prepared-class-refusals.ts`.** The static, accessor and literal-computed-key refusals are
-  deleted. The parameter refusal asks `entryBindingRefusal`. `static constructor() {}` (a static method without a
-  name node) is refused by name.
+  deleted, and so is the "no unit of its own" refusal, which the inventory option below makes unreachable. The
+  parameter refusal asks `entryBindingRefusal`. `static constructor() {}` (a static method without a name node) is
+  refused by name. Any `arguments` use in a member is refused: a member's frame takes no entry count, so
+  `arguments.length` failed at build time after select had claimed the unit.
+- **Contract: `classMemberContract`.** A setter has no result, whatever its body returns: its lowering discards the
+  value, and a contract with a result made the unit invalid Wasm.
 - **Parameters: `src/ir/parameter-entry-bindings.ts`.** `entryBindingRefusal(parameters)` names what an all-dynamic
   function's entry does not bind: a rest or optional parameter, a rest element, a TDZ read. The TDZ walk is shared
   with `refuseParameterTdzReads` (one walk, `readsParameterInTdz`), not copied.
@@ -101,8 +105,58 @@ Acceptance:
 
 ## Adversarial review
 
-(pending)
+No fresh-context reviewer agent could be spawned in the finishing session (it had no agent tool), so the review was a
+separate pass by the same session over the diff, with Node-agreement probes. That is weaker than the rule asks for;
+a second review by another agent before the hold is released is welcome.
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | Miscompile: `set x(v) { return 1; }` gave the unit a contract with a result while its lowering is void: invalid Wasm (`cpn-class-expr-accessors-computed-property-name-from-integer-separators.js`). | Fixed: a setter's contract has no result. Test: the accessor case returns from a setter. |
+| 2 | Dead branch: with `nestedClassMemberUnits` no class on the value path has a member without a unit (probed: a class expression in a block, an object literal, an array literal, an argument list, `try`, `for`). | Removed `unitless` and its test; the nested positions are an agreement case. |
+| 3 | Claim then build error: `arguments.length` in any member (constructor, method, static, accessor) passed select and failed at build ("outside its function's entry prologue"). Already so on main; default parameters make it more visible. | Refused at select ("an `arguments` use"); #7844's row updated, one row added. |
+| 4 | Test hole: the static-method case read the class from a hoisted function declaration, which select refuses (TDZ), so the case did not compile. | The check runs at top level. |
+| 5 | `src/ir/program-source.ts` grew one line over its budget. | A one-use local is folded; no grant. |
+| 6 | Five realm calls per element where a prototype method took one. | Rebutted: decision 1 and 2 (one arm, no realm change), paid once per class definition. |
+| 7 | `entryBindingRefusal` repeats what the entry lowering refuses. | Rebutted: decision 3; it shares the TDZ walk, and goes when member units get abort bodies (#7885). |
+
+Probes that agree with Node (not all kept as tests): a detached static method and accessor receivers; a setter's
+completion value and a getter-only write in strict code; `static ['prototype']` (TypeError at definition); statics
+named `call`, `apply`, `bind`, `toString`, `valueOf`; defaults that read `this`, earlier parameters and closures;
+`new.target` in statics and accessors; accessor names (`get a b`); `new` of a getter (TypeError); `new` of a dynamic
+value and array-literal arguments in class-free code; static and instance accessors under one key.
+
+Named gaps the probes met, outside this issue: `"prototype" in C.m` aborts at run time ("property presence can depend
+on unpopulated realm properties"); a read of `C.__proto__` is refused by name.
 
 ## Result
 
-(pending)
+Same-base runs, local IR standalone (`tests/test262-chunk-dynamic.test.ts`), base main `9fc113ab1`, 2026-12-12.
+
+| List | Files compared | Base pass | Branch pass | Lost |
+| --- | --- | --- | --- | --- |
+| ES2015 class subset (300 random files, see Problem) | first 200 | 22 | 62 | 0 |
+
+The whole subset passes 39 of 300 on the base. The branch run covers its first 200 files and was made before review
+fixes 1 to 3, which only remove an invalid unit, a dead refusal and a build-time error.
+
+**Not measured: the 1,000-file ES2015 sample and the ES5 700 sample.** The shared box ran five lanes at once and was
+out of memory and CPU for the whole session (load 40 to 55 on four cores, the runner killed by the OOM killer, ES5
+compiles over the 90 s ceiling). Paired runs did not finish. The merge queue's per-test ES5 gate is the check that
+stands in for them.
+
+Why no ES5 pass can be lost, by construction:
+
+- ES5 files and the harness hold no class syntax, and every change but one is reached only from a class: the class
+  value, its select refusals, the member contract, the inventory option (members of a class inside a unit) and the
+  direct-call planner's skip of a member unit.
+- `entryBindingRefusal` is new and asked only for class members; `refuseParameterTdzReads` keeps its behaviour.
+- The remaining change, `dispatchedArgument`, has one caller chain (`landsInCarrier` in
+  `refuseImplicitDynamicFlows`) and only answers true more often, which only withholds a refusal. A program the base
+  compiled met no such refusal, so it compiles to the same module.
+
+What remains refused in the family (first refusal, branch run, 200 files): generator methods 81 (the generators
+lane), harness functions with a typed contract 10, a rest element in a parameter pattern 9, `Symbol` reads 9,
+computed keys that run code 12, `extends` 7, decorators 3, class declarations inside a block 2.
+
+Tests: `tests/issue-7961-prepared-class-elements.test.ts` (7 agreement cases, 9 refusals), with the rows this
+issue changes in `tests/issue-7840-prepared-class-values.test.ts` and `tests/issue-7844-prepared-new-target.test.ts`.
