@@ -400,13 +400,10 @@ interface ArgumentsUsePlan {
   computedReads: boolean;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
-const stableArguments = new WeakMap<ts.FunctionExpression, boolean>();
-/**
- * A function expression whose own arguments object the lowering builds at entry as an ordinary object. Its formals
- * are plain identifiers. If none are observable while their arguments indices are mapped, an ordinary object
- * preserves every observable effect of the sloppy function's parameter map (§10.4.4).
- */
-export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpression {
+const argumentObjectShapes = new WeakMap<ts.FunctionExpression, false | ReadonlySet<string>>();
+
+/** The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage. */
+export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
     !ts.isFunctionExpression(fn) ||
     !fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken && !p.initializer) ||
@@ -415,34 +412,8 @@ export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpre
     ownArgumentsObjectUse(fn) !== "other"
   )
     return false;
-  const cached = stableArguments.get(fn);
+  const cached = argumentObjectShapes.get(fn);
   if (cached !== undefined) return cached;
-  const unsafe = (node: ts.Node): true | undefined => {
-    if (isFunctionScopeBoundary(node) && !ts.isArrowFunction(node)) return;
-    if (ts.isWithStatement(node)) return true;
-    if (isDirectEval(node)) return true;
-    if (ts.isIdentifier(node) && node.text === "arguments" && namesBinding(node) && argumentsObjectOwner(node) === fn) {
-      if (
-        occurrenceIsWriteTarget(node) ||
-        (ts.isVariableDeclaration(node.parent) && node.parent.name === node) ||
-        ts.isBindingElement(node.parent)
-      )
-        return true;
-      for (let ancestor = node.parent; ancestor !== fn; ancestor = ancestor.parent)
-        if (ts.isArrowFunction(ancestor)) return true;
-    }
-    return forEachChild(node, unsafe);
-  };
-  const stable = !unsafe(fn.body) && !namesMappedFormal(fn);
-  stableArguments.set(fn, stable);
-  return stable;
-}
-
-/**
- * Can the body reach any formal that is still mapped? This includes references in nested functions, a `var`,
- * a top-level function declaration of that name (§10.2.11), and direct `eval`, which can name any formal.
- */
-function namesMappedFormal(fn: ts.FunctionExpression): boolean {
   const formals = new Set(fn.parameters.map((p) => (p.name as ts.Identifier).text));
   // An unconditional deletion on entry severs this index's parameter mapping before it can be observed.
   for (const statement of fn.body.statements) {
@@ -461,16 +432,50 @@ function namesMappedFormal(fn: ts.FunctionExpression): boolean {
     const param = fn.parameters[index];
     if (param) formals.delete((param.name as ts.Identifier).text);
   }
-  const declaresTopLevel = (node: ts.Identifier) =>
-    ts.isFunctionDeclaration(node.parent) && node.parent.name === node && node.parent.parent === fn.body;
-  const names = (node: ts.Node): true | undefined =>
-    (ts.isIdentifier(node) &&
-      formals.has(node.text) &&
-      (declaresTopLevel(node) || (namesBinding(node) && bindingScope(node, false) === fn))) ||
-    isDirectEval(node)
-      ? true
-      : forEachChild(node, names);
-  return formals.size > 0 && names(fn.body) === true;
+  const observed = new Set<string>();
+  const visit = (node: ts.Node, nestedArguments: boolean): true | undefined => {
+    // Direct eval can refer to an outer formal by name, also from inside a nested function.
+    if (isDirectEval(node)) return true;
+    if (ts.isIdentifier(node) && formals.has(node.text)) {
+      const bodyFunction =
+        ts.isFunctionDeclaration(node.parent) && node.parent.name === node && node.parent.parent === fn.body;
+      if (bodyFunction || (namesBinding(node) && bindingScope(node, false) === fn)) observed.add(node.text);
+    }
+    if (!nestedArguments) {
+      if (ts.isWithStatement(node)) return true;
+      if (
+        ts.isIdentifier(node) &&
+        node.text === "arguments" &&
+        namesBinding(node) &&
+        argumentsObjectOwner(node) === fn
+      ) {
+        if (
+          occurrenceIsWriteTarget(node) ||
+          (ts.isVariableDeclaration(node.parent) && node.parent.name === node) ||
+          ts.isBindingElement(node.parent)
+        )
+          return true;
+        for (let ancestor = node.parent; ancestor !== fn; ancestor = ancestor.parent)
+          if (ts.isArrowFunction(ancestor)) return true;
+      }
+    }
+    const nested = nestedArguments || (isFunctionScopeBoundary(node) && !ts.isArrowFunction(node));
+    // With no formals, a nested function has neither the arguments object nor a parameter binding to inspect.
+    if (nested && !formals.size) return;
+    return forEachChild(node, (child) => visit(child, nested));
+  };
+  const names = visit(fn.body, false) ? false : observed;
+  argumentObjectShapes.set(fn, names);
+  return names;
+}
+
+/** The entry can build this simple-parameter function expression's own arguments object. */
+export function materializesStableArguments(
+  fn: ts.Node,
+  supportsParameterBindings = false,
+): fn is ts.FunctionExpression {
+  const names = mappedArgumentNames(fn);
+  return names !== false && (supportsParameterBindings || names.size === 0);
 }
 
 function isDirectEval(node: ts.Node): boolean {

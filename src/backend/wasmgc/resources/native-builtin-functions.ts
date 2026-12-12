@@ -752,7 +752,15 @@ export function fillNativeBuiltinFunctionResources(
   fill("defineData", buildBuiltinFunctionDefine(d, "data"));
   fill("defineAccessor", buildBuiltinFunctionDefine(d, "accessor"));
   fill("defineAttributes", buildBuiltinFunctionDefine(d, "attributes"));
-  fill("deleteOwn", buildBuiltinFunctionDeleteOwn(d));
+  fill(
+    "deleteOwn",
+    buildBuiltinFunctionDeleteOwn({
+      ...d,
+      mappedArguments: owner.dependencies.descriptorDependencies.access.uses.some(
+        (use) => use.feature === "js.object.bind-argument",
+      ),
+    }),
+  );
   fill("isExtensible", buildBuiltinFunctionExtensibility(d, false));
   fill("preventExtensions", buildBuiltinFunctionExtensibility(d, true));
   fill("writeOwn", buildBuiltinFunctionWriteOwn(d));

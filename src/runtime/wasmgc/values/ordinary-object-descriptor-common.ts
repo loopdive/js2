@@ -120,6 +120,7 @@ export interface OrdinaryDescriptorErrors {
   readonly rejectionGlobal?: number;
 }
 export interface OrdinaryDescriptorResources {
+  readonly mappedArguments?: boolean;
   readonly objectTypeIdx: TypeHandle;
   readonly propEntryTypeIdx: TypeHandle;
   readonly objFindIdx: FuncHandle;
