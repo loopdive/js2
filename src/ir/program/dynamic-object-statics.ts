@@ -13,7 +13,15 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { OWN_KEY_LIST_STATICS } from "../runtime/contracts/manifest.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  booleanConst,
+  carried,
+  type Arm,
+  type ChainBuilders,
+  type Conversion,
+} from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
@@ -40,7 +48,9 @@ export type ObjectStaticBuilders = ChainBuilders & {
   /** A fresh slot of the function being legalized, named `name`: a loop's index or accumulator. */
   readonly slot: (name: string, type: IrSlotDef["type"]) => number;
   /** `held`: the kinds `value` may hold, where fewer than its own (one arm of a kind chain). */
-  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
+  readonly stringOf: Conversion;
+  /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */
+  readonly keyTextOf: Conversion;
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
@@ -83,7 +93,7 @@ export function toPropertyKey(
     (r) => [carried(value, r)],
     (strings) => (r) => {
       const text = b.fresh();
-      return [...b.stringOf(instr, value, text, strings), carried(text, r)];
+      return [...b.keyTextOf(instr, value, text, strings), carried(text, r)];
     },
     key,
     CARRIER,
@@ -194,7 +204,7 @@ function objectStatic(
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
   /** (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`). */
   const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) =>
-    unlessUnheldOwnKey(b, instr, b.program, object, key && constantArgumentOf(b.definitions, key), then);
+    unlessUnheldOwnKey(b, instr, b.program, object, key && constantArgumentOf(b.definitions, key), then, key);
   const ownPropertiesOfString = `Object.${name} of a string: needs the String object's own properties`;
   /**
    * ObjectDefineProperties(object, properties) after ToObject(properties), answering `object`. A number or a Boolean

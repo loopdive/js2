@@ -1,13 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * IsArray and ArraySpeciesCreate(O, 0) for the Array.prototype algorithms that build a new array (concat, filter), in
- * the symbol-free Prepared realm.
+ * IsArray and ArraySpeciesCreate(O, 0) for the Array.prototype algorithms that build a new array (concat, filter).
+ * The realm constructs no species: (#7934) where the program can name `Symbol`, a constructor with a `@@species` ends
+ * at the run-time abort (`unlessSymbolProtocol`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
+import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
+import { unlessSymbolProtocol } from "./dynamic-symbol.js";
+import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+
+const ARRAY_ID = "%Array%";
 
 /** IsArray(`value`) into the Boolean `answer`. */
 export const isArrayValue = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId) =>
@@ -29,16 +34,34 @@ export function arraySpeciesCreate(
   const fromConstructor = (r: IrValueId): IrInstr[] => {
     const [ctor, valid] = [b.fresh(), b.fresh()];
     const read = getNamed(b, receiver, "constructor", ctor);
-    // In the symbol-free Prepared realm only %Array% has an intrinsic @@species, returning itself.
-    // Other functions have fixed intrinsic prototype chains, and ordinary object creation cannot link a function
-    // as [[Prototype]] (dynamic-object-statics.ts and dynamic-function-operations.ts). Their species is undefined.
+    // Without a Symbol only %Array% has an intrinsic @@species, returning itself. Other functions have fixed
+    // intrinsic prototype chains, and ordinary object creation cannot link a function as [[Prototype]]
+    // (dynamic-object-statics.ts and dynamic-function-operations.ts). Their species is undefined.
+    // (#7934) With one, a constructor's @@species decides, which the realm does not construct. %Array%'s own answers
+    // %Array%, and no program changes it (the realm aborts a write of it).
+    const species = builtinMethodChain(
+      b,
+      [() => identityTest(b, instr, ARRAY_ID, ctor, ordinary)],
+      (s) => unlessSymbolProtocol(b, instr, ctor, "species", ordinary, s, CARRIER, (t) => [carried(ctor, t)]),
+      CARRIER,
+    );
+    const constructed = (s: IrValueId): IrInstr[] =>
+      b.splitKinds(
+        instr,
+        ctor,
+        (kind) => kind === "undefined",
+        ordinary,
+        () => species,
+        s,
+        CARRIER,
+      );
     return [
       ...read.instrs,
       read.get,
       ...b.anyKind(instr, ["undefined", "object", "function"], ctor, valid),
       b.branch(
         valid,
-        ordinary,
+        b.admitted.includes("symbol") ? constructed : ordinary,
         (s) => typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", s),
         r,
         CARRIER,

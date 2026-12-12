@@ -61,7 +61,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { carried } from "./dynamic-value-types.js";
-import type { Arm, ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import { isStringOwnKey, STRING_OWN_KEYS, stringConstantRead, stringNumberRead } from "./string-own-properties.js";
 import {
   heldPrototype,
@@ -73,8 +73,6 @@ import {
 } from "./dynamic-member-reads.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
-type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
-
 /** The legalization builders a member access is written with. */
 export interface MemberAccessBuilders
   extends RealmErrorBuilders, Pick<ChainBuilders, "splitKinds" | "selectorCall" | "framed"> {
@@ -101,6 +99,8 @@ export interface MemberAccessBuilders
   readonly objects: ProgramObjects;
   /** (#7579) The program's ToString, and the kinds a computed key's arm narrows. */
   readonly stringOf: Conversion;
+  /** (#7934) The ToString half of a computed key's ToPropertyKey (`conversionBuilders`). */
+  readonly keyTextOf: Conversion;
   readonly kinds: Pick<KnownKinds, "learn">;
   readonly concat: (lhs: IrValueId, rhs: IrValueId, result: IrValueId) => IrInstr;
   /** (#7574) The program can obtain the realm's root, `Object.prototype` (it holds the Object family). */
@@ -662,7 +662,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       const isNamedKind = (kind: CarrierKind) =>
         kind === "string" || MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
       const [text, key] = [b.fresh(), b.fresh()];
-      const conversion = [...b.stringOf(instr, site.key, text, kinds), carried(text, key)];
+      const conversion = [...b.keyTextOf(instr, site.key, text, kinds), carried(text, key)];
       return [
         ...conversion,
         ...withKey(

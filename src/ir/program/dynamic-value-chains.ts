@@ -32,6 +32,7 @@ import {
   carrierKindOf,
   holdsFamily,
   holdsRealmObject,
+  isSymbolKind,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -335,6 +336,13 @@ export function chainBuilders(
   };
 }
 export type ChainBuilders = ReturnType<typeof chainBuilders>;
+/** A conversion of the once-evaluated `value` into `result`, over the kinds it may hold (`held`). */
+export type Conversion = (
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+  held?: readonly CarrierKind[],
+) => IrInstr[];
 
 /** (#7486) The reasons of the conversions' run-time aborts. */
 const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a program that creates no function value";
@@ -342,6 +350,7 @@ const SOURCE_TEXT = {
   string: "ToString of a function: its source text, which the closure does not carry",
   default: "+ of a function: its source text, which the closure does not carry",
 } as const;
+const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const ARRAY_TO_PRIMITIVE = "ToPrimitive of an array: Array.prototype's toString, which the realm lacks";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
@@ -439,7 +448,13 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     const site = instr.site === undefined ? {} : { site: instr.site };
     return [{ kind: "call" as const, target, args: [value], result, resultType: CARRIER, ...site }];
   };
-  const toStringArm = (instr: IrInstr, kind: CarrierKind, value: IrValueId, result: IrValueId): IrInstr[] => {
+  const toStringArm = (
+    instr: IrInstr,
+    kind: CarrierKind,
+    value: IrValueId,
+    result: IrValueId,
+    primitiveText: Conversion = stringOf,
+  ): IrInstr[] => {
     switch (TO_STRING_ARM[kind]) {
       case "as-string":
         return [intrinsic(instr, "js.value.as_string", [value], result)];
@@ -472,7 +487,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       case "to-primitive": {
         const primitive = fresh();
         const variant = toPrimitiveVariant(kind, "string");
-        return [...toPrimitive(instr, value, variant, primitive), ...stringOf(instr, primitive, result, answers)];
+        return [...toPrimitive(instr, value, variant, primitive), ...primitiveText(instr, primitive, result, answers)];
       }
     }
   };
@@ -483,6 +498,31 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     result: IrValueId,
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): IrInstr[] => kindChain(instr, value, result, (kind, r) => toStringArm(instr, kind, value, r), held);
+  /**
+   * (#7934) The ToString half of ToPropertyKey (§7.1.19) of `value`, which holds no Symbol: {@link stringOf}, but an
+   * object whose primitive is a Symbol is keyed by that Symbol, which a text cannot carry: the run-time abort, where
+   * ToString's own answer would be the TypeError.
+   */
+  const keyTextOf: Conversion = (instr, value, result, held = kinds.kindsOf(value)) =>
+    kindChain(
+      instr,
+      value,
+      result,
+      (kind, r) =>
+        toStringArm(instr, kind, value, r, (site, primitive, text, answered) =>
+          builders.splitKinds(
+            site,
+            primitive,
+            isSymbolKind,
+            (s) => builders.abortText(site, SYMBOL_KEY_PRIMITIVE, s),
+            (strings) => (s) => stringOf(site, primitive, s, strings),
+            text,
+            STRING,
+            answered,
+          ),
+        ),
+      held,
+    );
   // ToNumber of the once-evaluated `value`: the primitive unboxer, or an object's or a function's ToPrimitive (any text
   // a built-in method answers is read as a number).
   const toNumber = (
@@ -553,7 +593,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       values: converted.map((operand) => operand.value),
     };
   };
-  return { stringOf, toNumber, primitivesOf, toPrimitiveBody };
+  return { stringOf, keyTextOf, toNumber, primitivesOf, toPrimitiveBody };
 }
 
 /**

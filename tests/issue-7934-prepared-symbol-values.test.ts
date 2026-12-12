@@ -207,3 +207,67 @@ var out = seen.join("|") + Object.keys(o).join(",");`,
     ),
   SLOW,
 );
+
+it(
+  "a Symbol the realm cannot answer for is the run-time abort: an unheld own key, a key's Symbol primitive, a species",
+  async () => {
+    const unheld = (owner: string, name: string) => `the realm does not hold ${owner}[Symbol.${name}]`;
+    await abortsAtRunTime(
+      `var key = Symbol.unscopables, P = Array.prototype;
+var out = typeof Object.getOwnPropertyDescriptor(P, key);`,
+      runnerOptions(),
+      unheld("%Array.prototype%", "unscopables"),
+    );
+    await abortsAtRunTime(
+      `var out = String(Array.prototype.hasOwnProperty(Symbol.iterator));`,
+      runnerOptions(),
+      unheld("%Array.prototype%", "iterator"),
+    );
+    const keyPrimitive = "ToPropertyKey of an object whose primitive is a Symbol";
+    await abortsAtRunTime(
+      `var sym = Symbol(), obj = {}, key = { valueOf: function () { return sym; }, toString: null };
+obj[sym] = 0;
+var out = String(obj.hasOwnProperty(key));`,
+      runnerOptions(),
+      keyPrimitive,
+    );
+    await abortsAtRunTime(
+      `var sym = Symbol(), obj = {}, key = { toString: function () { return sym; } };
+obj[sym] = 7;
+var out = String(obj[key]);`,
+      runnerOptions(),
+      keyPrimitive,
+    );
+    await abortsAtRunTime(
+      `var a = [1, 2], C = {};
+a.constructor = C;
+C[Symbol.species] = function () { return [9]; };
+var out = a.filter(function () { return true; }).join();`,
+      runnerOptions(),
+      "an object's @@species, which the realm does not honour",
+    );
+  },
+  SLOW,
+);
+
+it(
+  "the guards leave the ordinary answers: own Symbol keys, a key object's string, filter of an array with a Symbol",
+  async () =>
+    agreesWithNode(
+      `var mine = Symbol("mine"), P = Array.prototype, o = { t: 1 }, key = { toString: function () { return "t"; } };
+o[Symbol.iterator] = 1;
+var a = [1, 2, 3], b = [4, 5], thrown;
+b.constructor = {};
+try { String({ toString: function () { return mine; } }); thrown = "none"; } catch (e) { thrown = e instanceof TypeError; }
+var out = [
+  typeof Object.getOwnPropertyDescriptor(P, mine), P.hasOwnProperty(mine), P.hasOwnProperty("concat"),
+  o.hasOwnProperty(Symbol.iterator), Object.hasOwn(o, Symbol.unscopables),
+  typeof Object.getOwnPropertyDescriptor(o, Symbol.iterator),
+  o[key], o.hasOwnProperty(key), key in o, thrown,
+  a.filter(function (v) { return v > 1; }).join(), b.filter(function () { return true; }).join(),
+].join("|");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);

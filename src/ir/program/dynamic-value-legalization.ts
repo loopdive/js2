@@ -163,7 +163,7 @@ export function legalizeDynamicValues(
   const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
   const errors = holdsFamily(program, "error");
   const conversions = conversionBuilders(builders, program);
-  const { stringOf, toNumber } = conversions;
+  const { stringOf, keyTextOf, toNumber } = conversions;
   const addition = additionBuilder(builders, conversions);
   const boxedNumber = (value: IrValueId): IrValueId | undefined => {
     const box = definitions.get(value);
@@ -187,6 +187,7 @@ export function legalizeDynamicValues(
     errors,
     objects: program.objects,
     stringOf,
+    keyTextOf,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
     unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
@@ -208,7 +209,7 @@ export function legalizeDynamicValues(
     slots.push({ index, name, type });
     return index;
   };
-  const objectStatics = { ...builders, stringOf, toNumber, program, definitions, slot };
+  const objectStatics = { ...builders, stringOf, keyTextOf, toNumber, program, definitions, slot };
   const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
     switch (ctor.family) {
       case "error":
