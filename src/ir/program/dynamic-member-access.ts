@@ -33,7 +33,13 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { callPropertyReadBase, propertyReadError } from "./dynamic-property-read-base.js";
-import { MEMBER_ACCESS_ARM, article, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  article,
+  isSymbolKind,
+  type CarrierKind,
+  type ProgramObjects,
+} from "./dynamic-value-kinds.js";
 import {
   symbolDescriptiveString,
   unheldSymbolKeyOwners,
@@ -71,7 +77,7 @@ type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId, held?: r
 
 /** The legalization builders a member access is written with. */
 export interface MemberAccessBuilders
-  extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall" | "framed"> {
+  extends RealmErrorBuilders, Pick<ChainBuilders, "splitKinds" | "selectorCall" | "framed"> {
   readonly propertyReadBase?: () => IrFuncRef;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
@@ -653,44 +659,39 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       if (kinds.length === 1 && kinds[0] === "string") return withKey(site.key, (out) => named(site.key, out), s);
 
       // Strings and object coercions can produce any name. Other primitives use the direct access path.
-      const namedKinds = kinds.filter(
-        (kind) => kind === "string" || MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function",
-      );
+      const isNamedKind = (kind: CarrierKind) =>
+        kind === "string" || MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
       const [text, key] = [b.fresh(), b.fresh()];
       const conversion = [...b.stringOf(instr, site.key, text, kinds), carried(text, key)];
       return [
         ...conversion,
         ...withKey(
           key,
-          (out) => {
-            if (namedKinds.length === kinds.length) return named(key, out);
-            if (namedKinds.length === 0) return access(key, out);
-            const lookup = b.fresh();
-            return [
-              ...b.anyKind(instr, namedKinds, site.key, lookup),
-              b.branch(
-                lookup,
-                (t) => named(key, t),
-                (t) => access(key, t),
-                out,
-                resultType,
-              ),
-            ];
-          },
+          (out) =>
+            b.splitKinds(
+              instr,
+              site.key,
+              isNamedKind,
+              (t) => named(key, t),
+              () => (t) => access(key, t),
+              out,
+              resultType,
+              kinds,
+            ),
           s,
         ),
       ];
     };
     // (#7934) ToPropertyKey: a Symbol is its own key, any other value its ToString.
-    const kinds = b.kindsOf(site.key);
-    const strings = kinds.filter((kind) => kind !== "symbol");
-    if (strings.length === kinds.length) return byString(kinds, r);
-    if (strings.length === 0) return bySymbol(undefined)(r);
-    const symbol = b.fresh();
-    return [
-      ...b.anyKind(instr, ["symbol"], site.key, symbol),
-      b.branch(symbol, bySymbol(undefined), (s) => byString(strings, s), r, resultType),
-    ];
+    return b.splitKinds(
+      instr,
+      site.key,
+      isSymbolKind,
+      bySymbol(undefined),
+      (strings) => (s) => byString(strings, s),
+      r,
+      resultType,
+    );
   };
   return {
     operation,

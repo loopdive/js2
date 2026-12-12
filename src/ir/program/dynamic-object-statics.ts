@@ -22,6 +22,7 @@ import {
   MEMBER_ACCESS_ARM,
   article,
   holdsFamily,
+  isSymbolKind,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -71,19 +72,22 @@ export function toPropertyKey(
   key: IrValueId,
   known: string | undefined = constantArgumentOf(b.definitions, value),
 ): IrInstr[] {
-  const named = (kinds: readonly CarrierKind[] | undefined) => (r: IrValueId) => {
+  if (known !== undefined) {
     const text = b.fresh();
-    return [...(known === undefined ? b.stringOf(instr, value, text, kinds) : [b.text(known, text)]), carried(text, r)];
-  };
-  const kinds = b.kinds.kindsOf(value);
-  const strings = kinds.filter((kind) => kind !== "symbol");
-  if (known !== undefined || strings.length === kinds.length) return named(undefined)(key);
-  if (strings.length === 0) return [carried(value, key)];
-  const symbol = b.fresh();
-  return [
-    ...b.anyKind(instr, ["symbol"], value, symbol),
-    b.branch(symbol, (r) => [carried(value, r)], named(strings), key, CARRIER),
-  ];
+    return [b.text(known, text), carried(text, key)];
+  }
+  return b.splitKinds(
+    instr,
+    value,
+    isSymbolKind,
+    (r) => [carried(value, r)],
+    (strings) => (r) => {
+      const text = b.fresh();
+      return [...b.stringOf(instr, value, text, strings), carried(text, r)];
+    },
+    key,
+    CARRIER,
+  );
 }
 
 /** The evaluated operands reach HasProperty without reading a property or converting a key on a primitive RHS. */
@@ -171,25 +175,17 @@ function objectStatic(
 ): IrInstr[] {
   const [first, second, third] = args as [IrValueId, IrValueId, IrValueId | undefined];
   const undefinedValue = (r: IrValueId) => b.intrinsic(instr, "js.value.undefined", [], r);
-  /** `inside` where `value` holds a kind `test` accepts, else `outside` over the kinds it rejects: one test, once. */
-  const splitKinds = (
-    value: IrValueId,
-    test: (kind: CarrierKind) => boolean,
-    inside: Arm,
-    outside: (kinds: readonly CarrierKind[]) => Arm,
-    r: IrValueId,
-  ) => {
-    const kinds = b.kinds.kindsOf(value);
-    const accepted = kinds.filter(test);
-    const rejected = kinds.filter((kind) => !test(kind));
-    if (rejected.length === 0) return inside(r);
-    if (accepted.length === 0) return outside(rejected)(r);
-    const is = b.fresh();
-    return [...b.anyKind(instr, accepted, value, is), b.branch(is, inside, outside(rejected), r, CARRIER)];
-  };
   /** The kernel uses one operation for objects and functions; emit that arm once. */
   const byKind = (value: IrValueId, object: Arm, other: (kind: CarrierKind, r: IrValueId) => IrInstr[], r: IrValueId) =>
-    splitKinds(value, served, object, (others) => (s) => b.kindChain(instr, value, s, other, others, CARRIER), r);
+    b.splitKinds(
+      instr,
+      value,
+      served,
+      object,
+      (others) => (s) => b.kindChain(instr, value, s, other, others, CARRIER),
+      r,
+      CARRIER,
+    );
   /** ToPropertyKey of `value`, then `then` with the key's carrier. */
   const withKey = (value: IrValueId, then: (key: IrValueId) => IrInstr[]): IrInstr[] => {
     const key = b.fresh();
@@ -286,7 +282,8 @@ function objectStatic(
       );
     case "hasOwn":
       // §20.1.2.13: ToObject(O) throws for `undefined` and `null` before ToPropertyKey(P) converts the key.
-      return splitKinds(
+      return b.splitKinds(
+        instr,
         first,
         nullish,
         (r) => typeErrorAnswer(b, instr, TO_OBJECT, r),
@@ -297,6 +294,7 @@ function objectStatic(
             return b.kindChain(instr, first, r, ownPropertyOfKind(b, instr, b.program, query), kinds, CARRIER);
           }),
         result,
+        CARRIER,
       );
     case "freeze":
     case "seal":

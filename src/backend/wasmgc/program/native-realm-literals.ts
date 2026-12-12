@@ -12,6 +12,8 @@ import { REGEXP_PROTOTYPE_SOURCE, regexpGetterId } from "../../../runtime/contra
 import { NATIVE_BUILTIN_FUNCTION_LITERALS } from "../resources/native-builtin-function-requests.js";
 import { NATIVE_OBJECT_DESCRIPTOR_LITERALS } from "../resources/native-object-descriptors.js";
 import { nativeSourceObjectLiterals } from "../resources/native-source-objects.js";
+import { holdsSymbolDescriptionGetter } from "../resources/native-realm-symbol-accessors.js";
+import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 
 export interface NativeRealmLiteralPlan {
   readonly requirements: NativeRealmRequirements;
@@ -52,6 +54,8 @@ export function planNativeRealmLiterals(
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7739) The `source` getter's answer for %RegExp.prototype%.
       ...(heldRows.some((row) => row.id === regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
+      // (#7934) The `description` getter's answers for the well-known symbols.
+      ...(holdsSymbolDescriptionGetter(requirements.description.intrinsics) ? WELL_KNOWN_SYMBOL_DESCRIPTIONS : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
       ...heldCatalogRowTexts(heldRows),
     ]),

@@ -138,3 +138,72 @@ var tag = Object.prototype.toString.call(o);`,
   },
   SLOW,
 );
+
+it(
+  "Symbol.prototype.description is the realm's native getter once the program holds the prototype",
+  async () => {
+    await agreesWithNode(
+      `var P = Symbol.prototype, d = Object.getOwnPropertyDescriptor(P, "description"), g = d.get;
+var onPrototype;
+try { onPrototype = "value:" + P.description; } catch (e) { onPrototype = e instanceof TypeError; }
+var out = [
+  Symbol("x").description, Symbol().description === undefined, Symbol("").description === "",
+  Symbol.iterator.description, onPrototype,
+  typeof g, g.name, g.length, d.set === undefined, d.enumerable, d.configurable,
+].join("|");`,
+      true,
+      runnerOptions(),
+    );
+    await abortsAtRunTime(
+      `var g = Object.getOwnPropertyDescriptor(Symbol.prototype, "description").get;
+var out = g.call(Symbol("q"));`,
+      runnerOptions(),
+      "call through a value of a built-in the realm cannot call",
+    );
+  },
+  SLOW,
+);
+
+it(
+  "a family primitive's prototype has its own @@toStringTag, which an heir answers or (naming Symbol) aborts on",
+  async () => {
+    await agreesWithNode(
+      `function tag(v) { return Object.prototype.toString.call(v); }
+var out = [tag(Object.create(BigInt.prototype)), tag(BigInt.prototype), tag({}), tag(BigInt(1))].join("|");`,
+      true,
+      runnerOptions(),
+    );
+    await agreesWithNode(
+      `function tag(v) { return Object.prototype.toString.call(v); }
+var out = [
+  BigInt.prototype[Symbol.toStringTag], Symbol.prototype[Symbol.toStringTag],
+  tag(Symbol.prototype), tag(BigInt.prototype), tag({}),
+].join("|");`,
+      true,
+      runnerOptions(),
+    );
+    await abortsAtRunTime(
+      `var s = Symbol(), heir = Object.create(BigInt.prototype);
+var out = Object.prototype.toString.call(heir);`,
+      runnerOptions(),
+      "an object's @@toStringTag, which the realm does not honour",
+    );
+  },
+  SLOW,
+);
+
+it(
+  "ToPropertyKey of a key that may be a Symbol or not: one split for member access, in, hasOwnProperty and hasOwn",
+  async () =>
+    agreesWithNode(
+      `var k = Symbol("k"), o = {}, keys = [k, "a", 1, { toString: function () { return "t"; } }], seen = [];
+for (var i = 0; i < keys.length; i++) {
+  o[keys[i]] = i;
+  seen.push(o[keys[i]], keys[i] in o, Object.prototype.hasOwnProperty.call(o, keys[i]), Object.hasOwn(o, keys[i]));
+}
+var out = seen.join("|") + Object.keys(o).join(",");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);

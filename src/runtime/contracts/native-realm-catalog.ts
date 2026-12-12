@@ -350,8 +350,8 @@ export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 export const SYMBOL_ID = "%Symbol%";
 export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
 export const SYMBOL_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
-/** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, which no realm holds as a value. */
-const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
+/** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, native (`native-realm-symbol-accessors.ts`). */
+export const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
 const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
 /**
@@ -503,6 +503,11 @@ const JSON_OBJECT: PlainObject = {
   nativeMethods: [],
 };
 const TO_STRING_TAG_KEY: NativeRealmPropertyKey = { kind: "symbol", value: "Symbol.toStringTag" };
+/** An object's own `@@toStringTag` (non-writable, configurable). */
+const toStringTag = (value: string): NativeRealmProperty => ({
+  ...data("", { kind: "string", value }, false),
+  key: TO_STRING_TAG_KEY,
+});
 /** A plain object's catalog ids: its own, then each method's. */
 const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
   intrinsicId(name),
@@ -526,7 +531,7 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
     properties: [
       ...methodProperties(name, methods, enumerable),
       ...(plain.constants ?? []),
-      ...(tagged ? [{ ...data("", { kind: "string", value: name }, false), key: TO_STRING_TAG_KEY }] : []),
+      ...(tagged ? [toStringTag(name)] : []),
     ],
   };
   const callables = methods.map(([method, length, requires], index): NativeRealmIntrinsic => {
@@ -831,6 +836,7 @@ const originalValueIntrinsics: readonly string[] = [
   SYMBOL_ID,
   SYMBOL_PROTOTYPE_ID,
   ...SYMBOL_PROTOTYPE_METHODS.map((name) => realmMethodId("Symbol.prototype", name)),
+  SYMBOL_DESCRIPTION_GETTER_ID,
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -1083,6 +1089,7 @@ function bigintRows(): NativeRealmIntrinsic[] {
     familyPrototype("BigInt", {}, [
       reference("constructor", BIGINT_ID),
       ...methodProperties("BigInt.prototype", methods),
+      toStringTag("BigInt"),
     ]),
     ...members("BigInt", statics),
     ...members("BigInt.prototype", methods),
@@ -1124,13 +1131,20 @@ function symbolRows(): NativeRealmIntrinsic[] {
       reference("constructor", SYMBOL_ID),
       ...methodProperties("Symbol.prototype", methods),
       accessor("description", SYMBOL_DESCRIPTION_GETTER_ID),
-      { ...data("", { kind: "string", value: "Symbol" }, false), key: TO_STRING_TAG_KEY },
+      toStringTag("Symbol"),
     ]),
     ...members("Symbol", statics),
     ...members("Symbol.prototype", methods),
-    callable(SYMBOL_DESCRIPTION_GETTER_ID, "get description", 0, "get Symbol.prototype.description", [
-      "ThisSymbolValue",
-    ]),
+    callable(
+      SYMBOL_DESCRIPTION_GETTER_ID,
+      "get description",
+      0,
+      "get Symbol.prototype.description",
+      ["ThisSymbolValue"],
+      [],
+      false,
+      "native",
+    ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 

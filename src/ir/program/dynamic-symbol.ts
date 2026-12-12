@@ -10,6 +10,7 @@
 import {
   WELL_KNOWN_SYMBOL_IDS,
   wellKnownSymbolId,
+  wellKnownSymbolName,
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
@@ -70,11 +71,7 @@ export function wellKnownSymbolOf(
   )
     return undefined;
   const id = definitions.get(definition.args[0]!);
-  if (id?.kind !== "const" || id.value.kind !== "i32") return undefined;
-  const selector = id.value.value;
-  return (Object.keys(WELL_KNOWN_SYMBOL_IDS) as WellKnownSymbolName[]).find(
-    (name) => WELL_KNOWN_SYMBOL_IDS[name] === selector,
-  );
+  return id?.kind === "const" && id.value.kind === "i32" ? wellKnownSymbolName(id.value.value) : undefined;
 }
 
 /**
@@ -100,7 +97,6 @@ export function unheldSymbolKeyOwners(
         ...(holdsFamily(program, "symbol") ? [FAMILY_PRIMITIVES.symbol.prototype] : []),
       ],
     ],
-    ["toStringTag", holdsFamily(program, "bigint") ? [FAMILY_PRIMITIVES.bigint.prototype] : []],
     ...(["match", "matchAll", "replace", "search", "split"] as const).map((name) => [name, regexp] as const),
   ]);
 }

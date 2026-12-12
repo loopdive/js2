@@ -48,7 +48,10 @@ Target structure (a Symbol is a family primitive, like the BigInt of #7732, and 
   (`symbol-carrier-bodies.ts`): interned well-known symbol by id, new symbol with a fresh id, description, carrier
   test. `js.object.symbol-iterator` becomes `js.object.well-known-symbol(id)`.
 - `src/runtime/contracts/native-realm-catalog.ts`: `symbolRows()` in `bigintRows`' shape (`%Symbol%`,
-  `%Symbol.prototype%`, `toString`, `valueOf`).
+  `%Symbol.prototype%`, `toString`, `valueOf`, and the native getter `%get Symbol.prototype.description%`).
+- `src/backend/wasmgc/resources/native-realm-symbol-accessors.ts` (new, in `native-realm-regexp-accessors.ts`'
+  shape): the getter's algorithm, which the kernel's entry calls. Its body is the description row's
+  (`buildSymbolDescriptionDefinition`), behind thisSymbolValue.
 - The kind tables of `dynamic-value-kinds.ts` gain a `symbol` row each (`typeof`, ToString and ToNumber as the
   TypeError, `+`, the object tag, member access as a primitive).
 - Reuse, and the duplicates removed:
@@ -58,6 +61,10 @@ Target structure (a Symbol is a family primitive, like the BigInt of #7732, and 
   - `toPropertyKey` (`dynamic-object-statics.ts`) is the one ToPropertyKey: a Symbol is its own key. The three call
     sites that carried the text themselves now take the key.
   - `accessSymbolKey` (`dynamic-member-access.ts`) generalises `accessIteratorKey` to any Symbol key.
+  - `splitKinds` (`dynamic-value-chains.ts`) is the one "test a value's kinds once, or not at all" branch. It was
+    local to `objectStatic`; `toPropertyKey` and the computed member access (twice) had their own copies.
+  - `wellKnownSymbolName` (`src/runtime/contracts/well-known-symbols.ts`) is the one id-to-name lookup, for the IR
+    and the legacy compiler (it moved out of `src/codegen/literals.ts`).
   - `unlessRole` (`dynamic-value-chains.ts`) is the one "an operand's `+` role decides" branch, for the BigInt abort
     and the Symbol TypeError.
 - Front end: `String(v)` of a carrier is its own helper call (`realmStringCall` in `realm-static-call.ts`,
@@ -86,11 +93,9 @@ Decisions taken without the lead (he asked for no blocking questions):
   `Object.defineProperty(Object, Symbol.hasInstance, …)` succeeds in the realm and the shortcut would then answer
   wrongly.
 
-## Adversarial review (author's own; fresh-context review still owed)
+## Adversarial review (author's own)
 
-No fresh-context reviewer agent could be spawned from this lane's session (it has no agent-spawn tool), so the
-review below is the author's own adversarial pass, 2026-12-12. **A fresh-context review is still owed before the PR's
-hold is released**; the PR stays a draft until then.
+The author's own adversarial pass, 2026-12-12. The fresh-context review that followed is in the next section.
 
 Method: 60 Node-agreement probes in the Prepared standalone runner configuration (script goal, no semantic
 diagnostics), each a program whose `out` is compared with Node's; a mismatch that is neither a compile refusal nor a
@@ -118,6 +123,26 @@ Aborted at run time or refused by name, never silent: `sym in obj`; `Object(sym)
 `Object.getOwnPropertySymbols`, `Object.assign` and `Array.prototype.indexOf` (built-ins the realm cannot call); a
 Symbol key known only at run time on a function or an array (the realm leaves out their prototypes' well-known-symbol
 properties, and the access cannot tell the key is none of those); `String([sym])`; `Symbol.for` / `Symbol.keyFor`.
+
+## Fresh-context review (2026-12-12, on 35a498131): NOT READY, then fixed
+
+A reviewer with fresh context (`/home/user/es6/reviews/symbol.md` in the lane's working files) found three wrong
+values with one cause, one older bug, three duplicates and a nit. Each is fixed or rebutted here; the test rows are in
+`tests/issue-7934-prepared-symbol-values.test.ts`.
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | `var P = Symbol.prototype; Symbol("x").description` was `undefined`: once the program holds the prototype, the read goes through the realm's [[Get]] to a getter that had no body. | **Fixed.** The getter is native: `native-realm-symbol-accessors.ts` supplies its algorithm (thisSymbolValue, then the description, `undefined` where there is none). |
+| 2 | `Symbol.prototype.description` was `undefined`; Node throws a TypeError. | **Fixed**, same getter: any receiver that is no Symbol is the TypeError. |
+| 3 | `Object.getOwnPropertyDescriptor(Symbol.prototype, "description").get` threw; Node answers the getter. | **Fixed**: the realm holds the getter as a function object (`name`, `length` as Node's). Calling it through a value is the path's existing named run-time abort ("call through a value of a built-in the realm cannot call"), as for the RegExp getters. |
+| 4 | Older (#7732): `Object.prototype.toString.call(Object.create(BigInt.prototype))` was `[object Object]`. | **Fixed here** (two lines): an heir of a family primitive's prototype answers its tag. In a program that can name `Symbol` the heir may have its own `@@toStringTag`, so there the Get decides and ends at the named abort; that also covers an heir of `Math`, which answered without the Get before. |
+| 5 | Two copies of "a Symbol is its own key" (`toPropertyKey`, `computedAccess`) beside `objectStatic`'s generic `splitKinds`. | **Fixed**: `splitKinds` is a chain builder; all three use it, and so does the string-key split inside the computed access (a fourth copy the review did not list). |
+| 6 | `wellKnownSymbolOf` repeated the legacy `wellKnownSymbolName` lookup. | **Fixed**: one `wellKnownSymbolName` in `well-known-symbols.ts`, used by the IR and by the three legacy callers. |
+| 7 | `unheldSymbolKeyOwners` listed `%BigInt.prototype%` as missing `@@toStringTag` while `%Symbol.prototype%` had a catalog row. | **Fixed**: `%BigInt.prototype%` has the same row (`toStringTag(name)`, one helper for the three tagged rows); the special case is gone, and `BigInt.prototype[Symbol.toStringTag]` answers "BigInt". |
+| 8 | Nit: `unlessSymbolProtocol`'s `unread` argument is redundant for the carrier and string callers. | **Rebutted.** The three callers have three result types (carrier, string, boolean). "Abort into a fresh value, then the arm's own unread answer" is the shape of the neighbouring arms (`dynamicInstanceOf`'s `bound`, `dynamicHasProperty`); dropping the argument would need a switch on the result type inside the guard, or one abort arm per caller. |
+
+Also corrected: `tests/issue-3518-native-realm-requirements.test.ts` listed the catalog's native rows without the
+Symbol rows (and without `%String.prototype.search%`, which is missing on main too).
 
 ## Result
 

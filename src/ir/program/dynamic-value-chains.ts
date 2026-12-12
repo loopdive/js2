@@ -290,6 +290,27 @@ export function chainBuilders(
       ),
     ];
   };
+  /**
+   * `inside` where the once-evaluated `value` (of `held`) is a kind `test` accepts, else `outside` over the kinds it
+   * rejects: one test, or none where every kind falls on one side.
+   */
+  const splitKinds = (
+    instr: IrInstr,
+    value: IrValueId,
+    test: (kind: CarrierKind) => boolean,
+    inside: Arm,
+    outside: (rejected: readonly CarrierKind[]) => Arm,
+    result: IrValueId,
+    resultType: IrType,
+    held: readonly CarrierKind[] = kinds.kindsOf(value),
+  ): IrInstr[] => {
+    const accepted = held.filter(test);
+    const rejected = held.filter((kind) => !test(kind));
+    if (rejected.length === 0) return inside(result);
+    if (accepted.length === 0) return outside(rejected)(result);
+    const is = fresh();
+    return [...anyKind(instr, accepted, value, is), branch(is, inside, outside(rejected), result, resultType)];
+  };
   return {
     kinds,
     admitted,
@@ -300,6 +321,7 @@ export function chainBuilders(
     anyKind,
     kindTest,
     holds,
+    splitKinds,
     text,
     branch,
     concat,

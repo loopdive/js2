@@ -132,7 +132,7 @@ import { widenUndefinedDefaultParamSlot } from "./destructuring-params.js";
 import { widenAsyncThenableResults } from "./async-thenable-return.js"; // (#5371)
 import { readEnv } from "../env.js";
 import { recordObjectLiteralCarrier } from "./object-model/anon-expando-bag-slot.js";
-import { WELL_KNOWN_SYMBOL_IDS, wellKnownSymbolId } from "../runtime/contracts/well-known-symbols.js";
+import { wellKnownSymbolId } from "../runtime/contracts/well-known-symbols.js";
 /**
  * Check if a TS expression is "undefined-like" — OmittedExpression (array hole),
  * undefined keyword, identifier `undefined`, void expression, or any of the
@@ -2715,21 +2715,6 @@ export function wellKnownSymbolKeyOf(expr: ts.Expression): string | undefined {
   return ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.expression) && expr.expression.text === "Symbol"
     ? resolveWellKnownSymbol(expr.name.text)
     : undefined;
-}
-
-/**
- * (#5142) Reverse of {@link wellKnownSymbolId}: the JavaScript spelling of a
- * well-known symbol id, e.g. `7` → `"match"`. The `@@<id>` member keys used by
- * the native-proto glue are physical compiler keys; §10.2.9 SetFunctionName
- * spells the exposed `.name` of a symbol-keyed method `"[Symbol.match]"`, and
- * that display name is derived from this table so a new well-known symbol does
- * not need a second hand-maintained mapping.
- */
-export function wellKnownSymbolName(id: number): string | undefined {
-  for (const [name, value] of Object.entries(WELL_KNOWN_SYMBOL_IDS)) {
-    if (value === id) return name;
-  }
-  return undefined;
 }
 
 /**

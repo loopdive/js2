@@ -69,6 +69,9 @@ function objectTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
+  // An heir of a tagged object answers its tag too, unless the program can name the key: then the heir may have its
+  // own, and step 15's Get below decides.
+  const heirs = !b.admitted.includes("symbol");
   const tagged: { id: string; inherited?: boolean; answer: (r: IrValueId) => IrInstr[] }[] = [];
   if (program.objects.globalObject)
     tagged.push({
@@ -79,7 +82,7 @@ function objectTag(
     if (holdsFamily(program, family))
       tagged.push({
         id,
-        inherited: family === "math" && program.objects.mathOwnProperties,
+        inherited: heirs && family === "math" && program.objects.mathOwnProperties,
         answer: (r) => [b.text(`[object ${name}]`, r)],
       });
   // (#7732, #7934) §21.2.3.5, §20.4.3.6: a family primitive's prototype has its own @@toStringTag.
@@ -87,6 +90,7 @@ function objectTag(
     if (holdsFamily(program, kind))
       tagged.push({
         id: FAMILY_PRIMITIVES[kind].prototype,
+        inherited: heirs,
         answer: (r) => [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
       });
   const builtin = (r: IrValueId) => ownTag(b, program, instr, value, r);

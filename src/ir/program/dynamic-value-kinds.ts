@@ -194,6 +194,8 @@ export const MEMBER_ACCESS_ARM: Readonly<Record<CarrierKind, "type-error" | "obj
  * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`.
  */
 export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "object";
+/** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
+export const isSymbolKind = (kind: CarrierKind): boolean => kind === "symbol";
 
 /**
  * What the dynamic-value legalization asks of a program's source (`src/ir/source-plain-objects.ts` answers it in one

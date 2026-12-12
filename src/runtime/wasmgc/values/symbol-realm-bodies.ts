@@ -64,12 +64,13 @@ export function buildSymbolCreateDefinition(
 
 /**
  * `(externref) -> externref`: the description of the Symbol param 0, a native string: the one it was made with, a
- * well-known one's name (`literal` of it), or null where it has none.
+ * well-known one's name (`literal` of it), or `absent` (null, unless given) where it has none.
  */
 export function buildSymbolDescriptionDefinition(
   symbol: TypeHandle,
   anyString: TypeHandle,
   literal: (text: string) => Instr[],
+  absent: Instr[] = [{ op: "ref.null.extern" }],
 ): Definition {
   const SYMBOL = 1;
   const DESCRIPTION = 2;
@@ -100,9 +101,35 @@ export function buildSymbolDescriptionDefinition(
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "externref" } },
-        then: [...named, { op: "ref.null.extern" }],
+        then: [...named, ...absent],
         else: [{ op: "local.get", index: DESCRIPTION }, { op: "extern.convert_any" }],
       },
+    ],
+  };
+}
+
+/**
+ * `(externref) -> externref`: `get Symbol.prototype.description` (§20.4.3.2) of the receiver param 0: thisSymbolValue
+ * (`incompatible` for any other value: no Symbol object exists on this path), then its description, `undefined`
+ * where it has none.
+ */
+export function buildSymbolDescriptionGetterDefinition(
+  symbol: TypeHandle,
+  anyString: TypeHandle,
+  literal: (text: string) => Instr[],
+  undefinedValue: Instr[],
+  incompatible: Instr[],
+): Definition {
+  const description = buildSymbolDescriptionDefinition(symbol, anyString, literal, undefinedValue);
+  return {
+    locals: description.locals,
+    body: [
+      { op: "local.get", index: 0 },
+      { op: "any.convert_extern" },
+      { op: "ref.test", typeIdx: symbol },
+      { op: "i32.eqz" },
+      { op: "if", blockType: { kind: "empty" }, then: incompatible },
+      ...description.body,
     ],
   };
 }

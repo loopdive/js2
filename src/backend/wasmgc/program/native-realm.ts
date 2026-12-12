@@ -139,6 +139,10 @@ import {
   fillNativeSymbolCarrierResources,
   nativeSymbolCarrierReservationInventory,
 } from "../resources/native-symbol-carrier.js";
+import {
+  holdsSymbolDescriptionGetter,
+  reserveNativeRealmSymbolAccessors,
+} from "../resources/native-realm-symbol-accessors.js";
 import { LAST_WELL_KNOWN_SYMBOL_ID } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 import {
   declareNativeObjectLayouts,
@@ -568,6 +572,9 @@ function reserveKernelResources(
   const regexpAccessors = heldAccessors.length
     ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
     : undefined;
+  const symbolAccessors = holdsSymbolDescriptionGetter(pack.requirements.description.intrinsics)
+    ? reserveNativeRealmSymbolAccessors(tx, key + ":symbol-accessors")
+    : undefined;
   const asciiMethodBag = holdsAsciiMethodBag ? reserveAsciiMethodBag(tx, key, layouts.object) : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
@@ -634,7 +641,7 @@ function reserveKernelResources(
     ...(wrappers ? { wrappers } : {}),
     ...(date ? { date } : {}),
     ...(regexp ? { regexp: regexp.carrier } : {}),
-    ...(regexpAccessors ? { algorithms: regexpAccessors.algorithms } : {}),
+    algorithms: { ...regexpAccessors?.algorithms, ...symbolAccessors?.algorithms },
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const unheld = unheldKeysOf(pack.requirements.description);
@@ -686,6 +693,7 @@ function reserveKernelResources(
     regexpMatch,
     regexpCompiler,
     regexpAccessors,
+    symbolAccessors,
     asciiMethodBag,
     lookup,
     storage,
@@ -770,6 +778,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexpMatch?.functions ?? []),
     ...(k.regexpCompiler?.functions ?? []),
     ...(k.regexpAccessors?.functions ?? []),
+    ...(k.symbolAccessors?.functions ?? []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -894,6 +903,10 @@ export function fillNativeRealmResources(
       boxedBoolean: pack.strings.number!.values.types.boxedBoolean,
       layout: pack.strings.number!.flatten.stringPack.layout,
       ...(k.regexp ? { regexp: k.regexp } : {}),
+    });
+    k.symbolAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
+      symbols: k.symbols,
+      anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
     });
     const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
