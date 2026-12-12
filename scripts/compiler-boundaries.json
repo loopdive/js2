@@ -2293,6 +2293,14 @@
       "nextBoundary": "Frontend entry bindings of a dynamic function (#7926 defaults, #7928 dynamic patterns, in order; the TDZ refusal, the default conditional, the all-dynamic signature test), called from from-ast's two entry paths; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/for-in-lexical.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7964",
+      "nextBoundary": "Frontend lexical for-in declaration planning, receiver TDZ checks and per-iteration binding initialization follow from-ast's frontend half."
+    },
+    {
       "path": "src/ir/arguments-object.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
