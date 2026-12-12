@@ -336,6 +336,7 @@
         "src/backend/wasmgc/resources/native-closures.ts",
         "src/backend/wasmgc/resources/native-resource-declarations.ts",
         "src/backend/wasmgc/program/canonical-gc-types.ts",
+        "src/backend/wasmgc/program/fused-property-numbers.ts",
         "src/backend/wasmgc/program/fused-property-read.ts",
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
         "src/backend/wasmgc/program/invocation-context-plan.ts",
@@ -493,6 +494,7 @@
         "src/runtime/wasmgc/values/object-same-value-body.ts",
         "src/runtime/wasmgc/values/ordinary-object-access-bodies.ts",
         "src/runtime/wasmgc/values/arguments-object-body.ts",
+        "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
@@ -2291,6 +2293,14 @@
       "nextBoundary": "Frontend entry bindings of a dynamic function (#7926 defaults, #7928 dynamic patterns, in order; the TDZ refusal, the default conditional, the all-dynamic signature test), called from from-ast's two entry paths; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/for-in-lexical.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7964",
+      "nextBoundary": "Frontend lexical for-in declaration planning, receiver TDZ checks and per-iteration binding initialization follow from-ast's frontend half."
+    },
+    {
       "path": "src/ir/arguments-object.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2461,6 +2471,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/guarded-prototype-methods.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/fused-property-numbers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -16283,6 +16298,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/fresh-ordinary-record-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18461,6 +18481,11 @@
     },
     {
       "path": "src/ir/program/regexp-global-match.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/regexp-search-result.ts",
       "state": "clean",
       "layer": "ir-program"
     },

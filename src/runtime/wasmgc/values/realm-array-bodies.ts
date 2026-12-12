@@ -49,6 +49,7 @@ export interface RealmArrayOperands {
   readonly unboxNumber: FuncHandle;
   readonly isNumber: FuncHandle;
   readonly anyValueTypeIdx: number;
+  readonly anyStringTypeIdx: number;
   readonly lengthKey: readonly Instr[];
   /** A thrown TypeError / RangeError whose message is a realm literal (`REALM_ARRAY_LITERALS`). */
   readonly throwTypeError: (message: string) => Instr[];
@@ -315,7 +316,7 @@ function eachIndexFromNewLength(d: RealmArrayOperands, visit: readonly Instr[]):
   ];
 }
 
-/** ToNumber of the value into `newLength`: a number, Boolean, `null` or `undefined`; any other value aborts. */
+/** ToNumber of the value into `newLength`: a primitive number, string, Boolean, null or undefined. */
 function lengthToNumber(d: RealmArrayOperands): Instr[] {
   const value = get(L.value);
   const boolean: Instr[] = [
@@ -326,12 +327,17 @@ function lengthToNumber(d: RealmArrayOperands): Instr[] {
     { op: "f64.convert_i32_u" },
     set(L.newLength),
   ];
-  const undefinedOrAbort: Instr[] = [
+  const stringOrUndefined: Instr[] = [
     ...buildClosureUndefinedTest(L.value, d.anyValueTypeIdx),
+    value,
+    { op: "any.convert_extern" },
+    { op: "ref.test", typeIdx: d.anyStringTypeIdx },
+    { op: "i32.or" },
     { op: "i32.eqz" },
-    // A string or an object: ToNumber needs the program.
+    // Object conversion can run JavaScript twice; the primitive unboxer cannot perform it.
     { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
-    f64(NaN),
+    value,
+    call(d.unboxNumber),
     set(L.newLength),
   ];
   return [
@@ -352,7 +358,7 @@ function lengthToNumber(d: RealmArrayOperands): Instr[] {
             value,
             { op: "any.convert_extern" },
             { op: "ref.test", typeIdx: d.boxedBooleanTypeIdx },
-            { op: "if", blockType: empty, then: boolean, else: undefinedOrAbort },
+            { op: "if", blockType: empty, then: boolean, else: stringOrUndefined },
           ],
         },
       ],
@@ -493,8 +499,8 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
  * rejections. OrdinarySet checks the receiver’s extensibility before creating a property and its descriptor
  * before updating an existing one.
  *
- * - `length` (its own entry, found as the key's): {@link arraySetLength}. ToNumber of a number, Boolean, `undefined` or
- *   `null` value is the realm's; a string or an object needs the program's ToNumber / ToPrimitive, the run-time abort.
+ * - `length` (its own entry, found as the key's): {@link arraySetLength}. ToNumber of a number, string, Boolean, `undefined` or
+ *   `null` value is the realm's; an object needs the program's ToNumber / ToPrimitive, the run-time abort.
  *   A value that is no array length throws a RangeError.
  * - an array index at or above `length`: rejected where `length` is read only, else `length` becomes index + 1.
  * - any other key: the ordinary define.

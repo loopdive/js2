@@ -17,6 +17,10 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import {
+  bindArgumentDefinition,
+  argumentCellAccessDefinition,
+} from "../../../runtime/wasmgc/values/mapped-argument-bodies.js";
+import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
@@ -881,6 +885,23 @@ const ROWS = {
       });
     },
   },
+  "js.object.bind-argument": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, layouts }, tx) =>
+      bindArgumentDefinition(
+        layouts.object.typeIndex,
+        layouts.propEntry.typeIndex,
+        nativeBuiltinFunctionOperands(tx, kernel).findOrdinary,
+      ),
+  },
+  "js.object.read-parameter": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ layouts }) => argumentCellAccessDefinition(layouts.propEntry.typeIndex, false),
+  },
+  "js.object.write-parameter": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
+    body: ({ layouts }) => argumentCellAccessDefinition(layouts.propEntry.typeIndex, true),
+  },
   "js.object.create-arguments": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
     literals: ["callee"],
@@ -1033,6 +1054,17 @@ const ROWS = {
   "js.object.is-constructor": {
     signature: { params: [EXTERNREF], results: [I32] },
     body: ({ kernel }, tx) => buildSourceFunctionIsConstructorDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
+  },
+  "js.object.same-value": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "local.get", index: 1 },
+        { op: "call", funcIdx: nativeBuiltinFunctionOperands(tx, kernel).sameValue },
+      ],
+    }),
   },
   "js.object.inherits": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },

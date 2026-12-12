@@ -6,6 +6,14 @@ import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./help
 describe("global eval block declarations with a lexical-only binding", () => {
   it.each([
     [
+      "reads a lexical iteration value and keeps the nested block function local",
+      "var box={sum:0};eval('for(let f of [2,3]){box.sum+=f;{function f(){return 7;}if(f()!==7)throw 1;}}');if(box.sum!==5 || typeof f!=='undefined')throw 2;",
+    ],
+    [
+      "a switch clause initializes its lexical before a nested function shadows it",
+      "(0,eval)('switch(1){case 1:let f=4;{function f(){}}if(f!==4)throw 1;}');if(typeof f!=='undefined')throw 2;",
+    ],
+    [
       "re-enters a block with its function installed before the declaration",
       "var f=19; var box={previous:null}; for(var i=0;i<2;i++){eval('let f=4; {if(f()!==2 || box.previous===f)throw 1; box.previous=f; function f(){return 2;}} if(f!==4)throw 2;');} if(this.f!==19 || delete this.f) throw 3;",
     ],
@@ -63,6 +71,16 @@ describe("global eval block declarations with a lexical-only binding", () => {
       "observed absence of a global property",
       "eval('\"use strict\";{function f(){}}');if('f' in this)throw 1;",
       "unmodelled global object observation",
+    ],
+    [
+      "the iterable reads its own uninitialized binding",
+      "eval('for(let f of f){{function f(){}}}');",
+      "no eval provider",
+    ],
+    [
+      "switch dispatch can skip a lexical declaration in an earlier clause",
+      "eval('switch(1){case 0:let f=7;break;case 1:f;{function f(){}}}');",
+      "no eval provider",
     ],
     ["read before lexical initialization", "eval('f; let f=4;{function f(){return 2;}}');", "no eval provider"],
     [
