@@ -403,8 +403,8 @@ const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePla
 const stableArguments = new WeakMap<ts.FunctionExpression, boolean>();
 /**
  * A function expression whose own arguments object the lowering builds at entry as an ordinary object. Its formals
- * are plain identifiers that its body never names: a sloppy function's parameter map (§10.4.4) then aliases nothing
- * the program can observe, so the ordinary object is the mapped one's equal.
+ * are plain identifiers. If none are observable while their arguments indices are mapped, an ordinary object
+ * preserves every observable effect of the sloppy function's parameter map (§10.4.4).
  */
 export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpression {
   if (
@@ -433,17 +433,34 @@ export function materializesStableArguments(fn: ts.Node): fn is ts.FunctionExpre
     }
     return forEachChild(node, unsafe);
   };
-  const stable = !unsafe(fn.body) && !namesOwnFormal(fn);
+  const stable = !unsafe(fn.body) && !namesMappedFormal(fn);
   stableArguments.set(fn, stable);
   return stable;
 }
 
 /**
- * Whether `fn`'s body, nested functions included, may reach one of its own formals: a reference, a `var` or (sloppy
- * §10.2.11 step 36) a top-level function declaration of its name, or a direct `eval`, which can name any.
+ * Can the body reach any formal that is still mapped? This includes references in nested functions, a `var`,
+ * a top-level function declaration of that name (§10.2.11), and direct `eval`, which can name any formal.
  */
-function namesOwnFormal(fn: ts.FunctionExpression): boolean {
+function namesMappedFormal(fn: ts.FunctionExpression): boolean {
   const formals = new Set(fn.parameters.map((p) => (p.name as ts.Identifier).text));
+  // An unconditional deletion on entry severs this index's parameter mapping before it can be observed.
+  for (const statement of fn.body.statements) {
+    if (!ts.isExpressionStatement(statement)) break;
+    const expr = statement.expression;
+    if (ts.isStringLiteral(expr)) continue;
+    if (!ts.isDeleteExpression(expr) || !ts.isElementAccessExpression(expr.expression)) break;
+    const access = expr.expression;
+    const index = argumentElementKey(access, fn);
+    if (
+      typeof index !== "number" ||
+      !ts.isIdentifier(access.expression) ||
+      argumentsObjectOwner(access.expression) !== fn
+    )
+      break;
+    const param = fn.parameters[index];
+    if (param) formals.delete((param.name as ts.Identifier).text);
+  }
   const declaresTopLevel = (node: ts.Identifier) =>
     ts.isFunctionDeclaration(node.parent) && node.parent.name === node && node.parent.parent === fn.body;
   const names = (node: ts.Node): true | undefined =>
