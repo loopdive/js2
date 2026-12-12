@@ -582,10 +582,7 @@ export function programDynamicContracts(
           startupSources[0]!,
           sourceFiles,
           (node) => topLevelThis(node) === "script",
-          (callee) =>
-            ts.isIdentifier(callee) &&
-            (callee.text === "String" || callee.text === "Number") &&
-            globals.isPristineGlobal(callee),
+          globals,
           scriptReceiverWrites,
         )
       : undefined;
