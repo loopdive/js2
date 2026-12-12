@@ -94,6 +94,7 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
+  codeStrictness?: (node: ts.Node) => boolean,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -159,7 +160,10 @@ export function programObjects(
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
-    argumentsObjects ||= materializesStableArguments(node);
+    argumentsObjects ||= materializesStableArguments(
+      node,
+      ts.isFunctionExpression(node) && codeStrictness?.(node) !== undefined,
+    );
     callsStringMethods ||= ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
