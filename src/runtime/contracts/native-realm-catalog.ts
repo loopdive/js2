@@ -331,6 +331,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "indexOf",
   "lastIndexOf",
   STRING_MATCH_METHOD,
+  "search",
   "replace",
   "charCodeAt",
   "charAt",

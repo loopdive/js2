@@ -229,7 +229,7 @@ export function scriptVarProperties(
   };
 }
 
-function excludedGlobalKey(name: string): boolean {
+export function excludedGlobalKey(name: string): boolean {
   return (
     isProvidedGlobalName(name) ||
     REALM_GLOBAL_NAMES.has(name) ||

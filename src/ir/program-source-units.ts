@@ -197,10 +197,25 @@ function lowerUnitOnce(
           "invalid-prepared-data",
           "nonempty eval completion has no called unit",
         );
+      const varNames = lowering.literalCode.publishingEvalSources.get(called);
+      const declarations = new Map<string, ts.FunctionDeclaration>();
+      if (varNames) {
+        // EvalDeclarationInstantiation uses the last function of each name, in the
+        // source order of those winning declarations.
+        for (const fn of called.statements.filter(ts.isFunctionDeclaration)) {
+          const name = fn.name!.text;
+          declarations.delete(name);
+          declarations.set(name, fn);
+        }
+      }
       return {
         init: unitId ? irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName }) : null,
         completion,
-        varNames: lowering.literalCode.publishingEvalSources.get(called),
+        varNames: varNames && [...varNames].filter((name) => !declarations.has(name)),
+        functions: [...declarations].map(([name, fn]) => ({
+          name,
+          value: sourceCallableUnit(identity, lowering.signatures, fn),
+        })),
       };
     },
     literalFunctionUnit: (site) => {

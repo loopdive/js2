@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { NativeNumberSlots } from "./fused-property-numbers.js";
 import {
   DATE_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
@@ -913,6 +914,7 @@ export function requireCompletedNativeRealmBootstrap(
 }
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
 export interface EmittedNativeRealmSlots {
+  readonly numericCarriers?: NativeNumberSlots;
   /** Each realm function's slot index and reservation key: the support receipt it must have. */
   readonly functions: readonly { readonly index: number; readonly key: string }[];
   readonly types: ReadonlySet<number>;
@@ -962,7 +964,22 @@ export function requireCompletedNativeRuntimeSlots(
   let next = 0;
   const take = (count: number) => indices.slice(next, (next += count));
   const functionIndices = take(functions.length);
+  const number = pack?.strings.number;
+  const values = number?.values;
+  const predicates = [
+    number?.dynamicValues?.isUndefined,
+    number?.dynamicValues?.isString,
+    pack && owners.get(pack)?.kernel?.booleans.isBoolean,
+  ].filter((p): p is FunctionReservation => p !== undefined);
   return Object.freeze({
+    ...(values && {
+      numericCarriers: {
+        isNumber: tx.physicalIndex(values.functions.isNumber),
+        unboxNumber: tx.physicalIndex(values.functions.unboxNumber),
+        boxedNumber: values.types.boxedNumber.typeIndex,
+        primitiveTests: tx.physicalIndices(predicates),
+      },
+    }),
     functions: Object.freeze(
       functions.map((token, i) => Object.freeze({ index: functionIndices[i]!, key: token.key })),
     ),

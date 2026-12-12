@@ -10,7 +10,7 @@ import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { positions, stringLength } from "./string-positions.js";
 import { holdsLiteral } from "./string-operands.js";
 
-function setIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
+export function setLastIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
   const ok = b.fresh();
   return [
     realmCall("js.object.set", [regexp, key, value, regexp], ok),
@@ -64,7 +64,7 @@ function advance(
     ...body,
     { kind: "binary", op: "f64.add", lhs: index, rhs: amount, result: next, resultType: F64 },
     b.intrinsic(instr, "js.number.box", [next], boxed),
-    ...setIndex(b, regexp, last.key, boxed),
+    ...setLastIndex(b, regexp, last.key, boxed),
   ];
 }
 
@@ -113,7 +113,7 @@ export function globalMatch(
     b.intrinsic(instr, "js.number.box", [zero], boxed),
     b.text("lastIndex", keyText),
     carried(keyText, last),
-    ...setIndex(b, regexp, last, boxed),
+    ...setLastIndex(b, regexp, last, boxed),
     realmCall("js.object.create-array", [zero], array),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     numberConst(1, one),
