@@ -354,7 +354,7 @@ export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 export const SYMBOL_ID = "%Symbol%";
 export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
 export const SYMBOL_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
-/** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, native (`native-realm-symbol-accessors.ts`). */
+/** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, native (`native-realm-symbols.ts`). */
 export const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
 const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;

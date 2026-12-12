@@ -49,9 +49,10 @@ Target structure (a Symbol is a family primitive, like the BigInt of #7732, and 
   test. `js.object.symbol-iterator` becomes `js.object.well-known-symbol(id)`.
 - `src/runtime/contracts/native-realm-catalog.ts`: `symbolRows()` in `bigintRows`' shape (`%Symbol%`,
   `%Symbol.prototype%`, `toString`, `valueOf`, and the native getter `%get Symbol.prototype.description%`).
-- `src/backend/wasmgc/resources/native-realm-symbol-accessors.ts` (new, in `native-realm-regexp-accessors.ts`'
-  shape): the getter's algorithm, which the kernel's entry calls. Its body is the description row's
-  (`buildSymbolDescriptionDefinition`), behind thisSymbolValue.
+- `src/backend/wasmgc/resources/native-realm-symbols.ts` (new, in `native-realm-regexp-accessors.ts`' shape): the
+  realm's Symbol functions (carrier test, creation with the id count, description) and the getter's algorithm, which
+  the kernel's entry calls. The source-object table binds them, as it binds the RegExp and BigInt functions, so
+  `native-source-objects.ts` does not grow.
 - The kind tables of `dynamic-value-kinds.ts` gain a `symbol` row each (`typeof`, ToString and ToNumber as the
   TypeError, `+`, the object tag, member access as a primitive).
 - Reuse, and the duplicates removed:
@@ -132,7 +133,7 @@ values with one cause, one older bug, three duplicates and a nit. Each is fixed 
 
 | # | Finding | Resolution |
 | --- | --- | --- |
-| 1 | `var P = Symbol.prototype; Symbol("x").description` was `undefined`: once the program holds the prototype, the read goes through the realm's [[Get]] to a getter that had no body. | **Fixed.** The getter is native: `native-realm-symbol-accessors.ts` supplies its algorithm (thisSymbolValue, then the description, `undefined` where there is none). |
+| 1 | `var P = Symbol.prototype; Symbol("x").description` was `undefined`: once the program holds the prototype, the read goes through the realm's [[Get]] to a getter that had no body. | **Fixed.** The getter is native: `native-realm-symbols.ts` supplies its algorithm (thisSymbolValue, then the description, `undefined` where there is none). |
 | 2 | `Symbol.prototype.description` was `undefined`; Node throws a TypeError. | **Fixed**, same getter: any receiver that is no Symbol is the TypeError. |
 | 3 | `Object.getOwnPropertyDescriptor(Symbol.prototype, "description").get` threw; Node answers the getter. | **Fixed**: the realm holds the getter as a function object (`name`, `length` as Node's). Calling it through a value is the path's existing named run-time abort ("call through a value of a built-in the realm cannot call"), as for the RegExp getters. |
 | 4 | Older (#7732): `Object.prototype.toString.call(Object.create(BigInt.prototype))` was `[object Object]`. | **Fixed here** (two lines): an heir of a family primitive's prototype answers its tag. In a program that can name `Symbol` the heir may have its own `@@toStringTag`, so there the Get decides and ends at the named abort; that also covers an heir of `Math`, which answered without the Get before. |

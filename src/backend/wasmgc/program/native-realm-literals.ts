@@ -12,7 +12,7 @@ import { REGEXP_PROTOTYPE_SOURCE, regexpGetterId } from "../../../runtime/contra
 import { NATIVE_BUILTIN_FUNCTION_LITERALS } from "../resources/native-builtin-function-requests.js";
 import { NATIVE_OBJECT_DESCRIPTOR_LITERALS } from "../resources/native-object-descriptors.js";
 import { nativeSourceObjectLiterals } from "../resources/native-source-objects.js";
-import { holdsSymbolDescriptionGetter } from "../resources/native-realm-symbol-accessors.js";
+import { holdsSymbolDescriptionGetter } from "../resources/native-realm-symbols.js";
 import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 
 export interface NativeRealmLiteralPlan {

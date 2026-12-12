@@ -20,17 +20,6 @@ export const WELL_KNOWN_SYMBOL_DESCRIPTIONS: readonly string[] = WELL_KNOWN_NAME
 const ID_FIELD = 0;
 const DESCRIPTION_FIELD = 1;
 
-/** `(i32) -> externref`: the interned Symbol of the id param 0. */
-export function buildWellKnownSymbolDefinition(box: FuncHandle): Definition {
-  return {
-    locals: [],
-    body: [
-      { op: "local.get", index: 0 },
-      { op: "call", funcIdx: box },
-    ],
-  };
-}
-
 /** `(externref) -> i32`: whether param 0 is a Symbol. */
 export function buildIsSymbolDefinition(symbol: TypeHandle): Definition {
   return {

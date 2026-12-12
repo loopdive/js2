@@ -139,11 +139,7 @@ import {
   fillNativeSymbolCarrierResources,
   nativeSymbolCarrierReservationInventory,
 } from "../resources/native-symbol-carrier.js";
-import {
-  holdsSymbolDescriptionGetter,
-  reserveNativeRealmSymbolAccessors,
-} from "../resources/native-realm-symbol-accessors.js";
-import { LAST_WELL_KNOWN_SYMBOL_ID } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
+import { reserveNativeRealmSymbols } from "../resources/native-realm-symbols.js";
 import {
   declareNativeObjectLayouts,
   reserveNativeObjectLayouts,
@@ -573,9 +569,12 @@ function reserveKernelResources(
   const regexpAccessors = heldAccessors.length
     ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
     : undefined;
-  const symbolAccessors = holdsSymbolDescriptionGetter(pack.requirements.description.intrinsics)
-    ? reserveNativeRealmSymbolAccessors(tx, key + ":symbol-accessors")
-    : undefined;
+  const realmSymbols = reserveNativeRealmSymbols(
+    tx,
+    key + ":symbols",
+    features,
+    pack.requirements.description.intrinsics,
+  );
   const asciiMethodBag = holdsAsciiMethodBag ? reserveAsciiMethodBag(tx, key, layouts.object) : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
@@ -642,14 +641,10 @@ function reserveKernelResources(
     ...(wrappers ? { wrappers } : {}),
     ...(date ? { date } : {}),
     ...(regexp ? { regexp: regexp.carrier } : {}),
-    algorithms: { ...regexpAccessors?.algorithms, ...symbolAccessors?.algorithms },
+    algorithms: { ...regexpAccessors?.algorithms, ...realmSymbols.algorithms },
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const unheld = unheldKeysOf(pack.requirements.description);
-  // (#7934) Where the program makes Symbols: the last id the realm gave one (`symbol-realm-bodies.ts`).
-  const lastSymbolId = features.includes("js.object.symbol-create")
-    ? tx.reserveGlobal(key + ":symbols:last-id", "__symbol_last_id", { kind: "i32" }, true)
-    : undefined;
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
     intrinsicSelectors: new Set(
       pack.requirements.description.objectUses.flatMap(({ feature, selector }) =>
@@ -657,7 +652,7 @@ function reserveKernelResources(
       ),
     ),
     symbols,
-    ...(lastSymbolId ? { lastSymbolId } : {}),
+    realmSymbols,
     values: number.values,
     layouts,
     storage,
@@ -684,7 +679,6 @@ function reserveKernelResources(
     bigintPlan,
     bigints,
     symbols,
-    lastSymbolId,
     layoutPlan,
     layouts,
     wrappers,
@@ -694,7 +688,7 @@ function reserveKernelResources(
     regexpMatch,
     regexpCompiler,
     regexpAccessors,
-    symbolAccessors,
+    realmSymbols,
     asciiMethodBag,
     lookup,
     storage,
@@ -779,7 +773,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexpMatch?.functions ?? []),
     ...(k.regexpCompiler?.functions ?? []),
     ...(k.regexpAccessors?.functions ?? []),
-    ...(k.symbolAccessors?.functions ?? []),
+    ...k.realmSymbols.functions,
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -803,7 +797,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
   ];
   const globals: GlobalReservation[] = [
     ...symbols.resources.flatMap((row) => (row.reservation.kind === "global" ? [row.reservation] : [])),
-    ...(k.lastSymbolId ? [k.lastSymbolId] : []),
+    ...k.realmSymbols.globals,
     ...kernel.globals,
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(arrays?.globals ?? []),
@@ -883,7 +877,6 @@ export function fillNativeRealmResources(
     if (k.ownsBooleans) fillNativeBooleanResources(tx, k.booleans);
     fillNativeBigIntResources(tx, k.bigints);
     fillNativeSymbolCarrierResources(tx, k.symbols);
-    if (k.lastSymbolId) tx.fillGlobal(k.lastSymbolId, [{ op: "i32.const", value: LAST_WELL_KNOWN_SYMBOL_ID }]);
     fillNativeObjectLookupResources(tx, k.lookup);
     fillNativeObjectStorageResources(tx, k.storage);
     if (k.wrappers) fillNativeRealmWrappers(tx, k.wrappers);
@@ -906,7 +899,7 @@ export function fillNativeRealmResources(
       layout: pack.strings.number!.flatten.stringPack.layout,
       ...(k.regexp ? { regexp: k.regexp } : {}),
     });
-    k.symbolAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
+    k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       symbols: k.symbols,
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
     });

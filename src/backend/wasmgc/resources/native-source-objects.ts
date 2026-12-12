@@ -35,18 +35,12 @@ import {
 import { buildFreshOrdinaryRecordDefinition } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import type {
   FunctionReservation,
-  GlobalReservation,
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import {
-  WELL_KNOWN_SYMBOL_DESCRIPTIONS,
-  buildIsSymbolDefinition,
-  buildSymbolCreateDefinition,
-  buildSymbolDescriptionDefinition,
-  buildWellKnownSymbolDefinition,
-} from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
+import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
+import type { reserveNativeRealmSymbols } from "./native-realm-symbols.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
   buildI64ToStringRadixDefinition,
@@ -188,9 +182,9 @@ import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
-  /** The realm's Symbol carrier, and (#7934) where the program makes Symbols, the last id it gave one. */
+  /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
-  readonly lastSymbolId?: GlobalReservation;
+  readonly realmSymbols: ReturnType<typeof reserveNativeRealmSymbols>;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
@@ -893,33 +887,13 @@ const ROWS = {
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
   "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },
-  // (#7934) The Symbol family's rows over the realm's carrier (`symbol-realm-bodies.ts`).
-  "js.object.well-known-symbol": {
-    signature: { params: [I32], results: [EXTERNREF] },
-    body: ({ symbols }) => buildWellKnownSymbolDefinition(symbols.functions.box.handle),
-  },
-  "js.object.is-symbol": {
-    signature: { params: [EXTERNREF], results: [I32] },
-    body: ({ symbols }) => buildIsSymbolDefinition(symbols.types.symbol.typeIndex),
-  },
-  "js.object.symbol-create": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ symbols, lastSymbolId, kernel }, tx) => {
-      if (!lastSymbolId) fail("missing Symbol id count");
-      const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
-      const lastId = tx.physicalIndex(lastSymbolId);
-      return buildSymbolCreateDefinition(symbols.types.symbol.typeIndex, strings.anyStrTypeIdx, lastId);
-    },
-  },
+  // (#7934) The Symbol family: the carrier's interning function and the realm's own (`native-realm-symbols.ts`).
+  "js.object.well-known-symbol": { binds: ({ symbols }) => symbols.functions.box },
+  "js.object.is-symbol": { binds: ({ realmSymbols }) => realmSymbols.isSymbol ?? fail("missing Symbol test") },
+  "js.object.symbol-create": { binds: ({ realmSymbols }) => realmSymbols.create ?? fail("missing Symbol creation") },
   "js.object.symbol-description": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    binds: ({ realmSymbols }) => realmSymbols.description ?? fail("missing Symbol description"),
     literals: WELL_KNOWN_SYMBOL_DESCRIPTIONS,
-    body: (dependencies, tx) =>
-      buildSymbolDescriptionDefinition(
-        dependencies.symbols.types.symbol.typeIndex,
-        nativeBuiltinFunctionRequestDependencies(tx, dependencies.kernel.requests).strings.layout.anyStrTypeIdx,
-        literalKey(tx, dependencies),
-      ),
   },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
