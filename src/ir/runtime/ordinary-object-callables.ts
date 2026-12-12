@@ -67,7 +67,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [],
   ),
   "js.object.define-attributes": declaration("js.object.define-attributes", [EXTERNAL, EXTERNAL, FLAGS], []),
-  "js.object.symbol-iterator": declaration("js.object.symbol-iterator", [], [EXTERNAL]),
+  // (#7934) The realm's interned well-known Symbol of an id (`WELL_KNOWN_SYMBOL_IDS`).
+  "js.object.well-known-symbol": declaration("js.object.well-known-symbol", [I32], [EXTERNAL]),
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
@@ -261,6 +262,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.bigint-to-string": declaration("js.object.bigint-to-string", [EXTERNAL, FLAGS], [EXTERNAL]),
   // (#7732) `typeof v === "bigint"`: the realm's own carrier test.
   "js.object.is-bigint": declaration("js.object.is-bigint", [EXTERNAL], [BOOLEAN]),
+  // (#7934) A new Symbol with a native-string description (null: none); a Symbol's description, a native string or
+  // null (a well-known one's is its name); `typeof v === "symbol"`, the realm's own carrier test.
+  "js.object.symbol-create": declaration("js.object.symbol-create", [EXTERNAL], [EXTERNAL]),
+  "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
+  "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });
 
 /**

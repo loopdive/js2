@@ -1,0 +1,278 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#7934) The Symbol family on the dynamic-value legalization: `Symbol(description)` (§20.4.1.1), the well-known
+ * symbols read off the realm's `Symbol`, thisSymbolValue's two methods and `description` (§20.4.3), and the guard of
+ * an operation whose protocol method (`@@toPrimitive`) the realm does not run. A Symbol's carrier is the realm's
+ * (`native-symbol-carrier.ts`): a well-known one is interned by its id, any other is made once with a fresh id, so
+ * strict equality and a property key compare them by identity.
+ */
+import {
+  WELL_KNOWN_SYMBOL_IDS,
+  wellKnownSymbolId,
+  type WellKnownSymbolName,
+} from "../../runtime/contracts/well-known-symbols.js";
+import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
+import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
+import {
+  realmCall,
+  realmConstructorOf,
+  typeErrorAnswer,
+  unlessUndefined,
+  type RealmConstruction,
+  type RealmConstructionBuilders,
+} from "./dynamic-realm-calls.js";
+import type { ChainBuilders } from "./dynamic-value-chains.js";
+import { holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { FAMILY_PRIMITIVES, FUNCTION_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
+
+type Arm = (result: IrValueId) => IrInstr[];
+
+/** V8's messages of the TypeError an implicit conversion of a Symbol throws (§7.1.17 step 2, §7.1.4 step 2). */
+export const SYMBOL_CONVERSION = {
+  string: "Cannot convert a Symbol value to a string",
+  number: "Cannot convert a Symbol value to a number",
+} as const;
+
+const WELL_KNOWN_SYMBOL = "js.object.well-known-symbol";
+
+/** The well-known symbol `name` into `result`. */
+export const wellKnownSymbol = (
+  b: Pick<ChainBuilders, "selectorCall">,
+  name: WellKnownSymbolName,
+  result: IrValueId,
+): IrInstr[] => b.selectorCall(WELL_KNOWN_SYMBOL, [], WELL_KNOWN_SYMBOL_IDS[name], result);
+
+/** The well-known symbol the member `name` of the realm's `Symbol` is, if it is one. */
+export const wellKnownSymbolNamed = (name: string): WellKnownSymbolName | undefined =>
+  wellKnownSymbolId(name) === undefined ? undefined : (name as WellKnownSymbolName);
+
+/**
+ * The well-known symbol `value` is defined as, if its definition says: the realm's interned one by its constant id
+ * (the front end's proven `Symbol.iterator` key, or a read off the realm's `Symbol` this pass wrote).
+ */
+export function wellKnownSymbolOf(
+  value: IrValueId,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  constantKeyOf: (key: IrValueId) => string | undefined,
+): WellKnownSymbolName | undefined {
+  const definition = definitions.get(value);
+  if (definition?.kind === "dyn.member_get") {
+    const name = constantKeyOf(definition.key);
+    return name !== undefined && realmConstructorOf(definition.recv, definitions)?.family === "symbol"
+      ? wellKnownSymbolNamed(name)
+      : undefined;
+  }
+  if (
+    definition?.kind !== "call" ||
+    irOrdinaryObjectCallableDeclaration(definition.target)?.feature !== WELL_KNOWN_SYMBOL
+  )
+    return undefined;
+  const id = definitions.get(definition.args[0]!);
+  if (id?.kind !== "const" || id.value.kind !== "i32") return undefined;
+  const selector = id.value.value;
+  return (Object.keys(WELL_KNOWN_SYMBOL_IDS) as WellKnownSymbolName[]).find(
+    (name) => WELL_KNOWN_SYMBOL_IDS[name] === selector,
+  );
+}
+
+/**
+ * The built-in objects a realm of `program` holds whose own property under a well-known symbol (§20.4.2) the realm
+ * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. Function.prototype is on
+ * every function's chain, so it counts wherever a value may be a function.
+ */
+export function unheldSymbolKeyOwners(
+  program: LegalizationProgram,
+  admitted: readonly CarrierKind[],
+): ReadonlyMap<WellKnownSymbolName, readonly string[]> {
+  const array = holdsFamily(program, "array") ? ["%Array.prototype%"] : [];
+  const string = program.objects.wrappers.has("String") ? ["%String.prototype%"] : [];
+  const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
+  return new Map<WellKnownSymbolName, readonly string[]>([
+    ["iterator", [...array, ...string]],
+    ["unscopables", array],
+    ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],
+    [
+      "toPrimitive",
+      [
+        ...(holdsFamily(program, "date") ? ["%Date.prototype%"] : []),
+        ...(holdsFamily(program, "symbol") ? [FAMILY_PRIMITIVES.symbol.prototype] : []),
+      ],
+    ],
+    ["toStringTag", holdsFamily(program, "bigint") ? [FAMILY_PRIMITIVES.bigint.prototype] : []],
+    ...(["match", "matchAll", "replace", "search", "split"] as const).map((name) => [name, regexp] as const),
+  ]);
+}
+
+/**
+ * `Symbol(description)` into `result`: no description where it is absent or `undefined`, else the program's ToString
+ * of it (a Symbol's is the TypeError). The site's own call, or (through a value) the built-in caller's.
+ */
+export function symbolOf(
+  b: RealmConstructionBuilders,
+  instr: RealmConstruction,
+  description: IrValueId | undefined,
+  result: IrValueId,
+): IrInstr[] {
+  b.kinds.learn(result, ["symbol"]);
+  const create = (text: IrValueId, r: IrValueId): IrInstr => realmCall("js.object.symbol-create", [text], r);
+  return unlessUndefined(
+    b,
+    instr,
+    description,
+    {
+      absent: (r) => {
+        const none = b.fresh();
+        return [
+          { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
+          create(none, r),
+        ];
+      },
+      present: (value) => (r) => {
+        const [text, held] = [b.fresh(), b.fresh()];
+        return [...b.stringOf(instr, value, text), carried(text, held), create(held, r)];
+      },
+    },
+    result,
+    CARRIER,
+  );
+}
+
+/** `new Symbol(…)` (the TypeError, §20.4.1.1 step 1) or `Symbol(description)`, into the instruction's result. */
+export function dynamicSymbolConstruction(
+  b: RealmConstructionBuilders,
+  instr: RealmConstruction,
+  args: readonly IrValueId[],
+): IrInstr[] {
+  return instr.kind === "dyn.construct"
+    ? typeErrorAnswer(b, instr, "Symbol is not a constructor", instr.result!)
+    : symbolOf(b, instr, args[0], instr.result!);
+}
+
+/** The builders a Symbol's description is read with. */
+type DescriptionBuilders = Pick<ChainBuilders, "fresh" | "intrinsic" | "branch" | "text" | "framed">;
+
+/** The description of the Symbol `symbol`: `present` of the native string it holds, or `absent` where it has none. */
+function descriptionOf(
+  b: DescriptionBuilders,
+  instr: IrInstr,
+  symbol: IrValueId,
+  arms: { readonly absent: Arm; readonly present: (text: IrValueId) => Arm },
+  result: IrValueId,
+  resultType: IrType,
+): IrInstr[] {
+  const [description, none, text] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    realmCall("js.object.symbol-description", [symbol], description),
+    { kind: "unary", op: "ref.is_null", rand: description, result: none, resultType: BOOLEAN },
+    b.branch(
+      none,
+      arms.absent,
+      (r) => [b.intrinsic(instr, "js.value.as_string", [description], text), ...arms.present(text)(r)],
+      result,
+      resultType,
+    ),
+  ];
+}
+
+/** SymbolDescriptiveString (§20.4.3.4.1) of the Symbol `symbol`, a native string, into `result`. */
+export function symbolDescriptiveString(
+  b: DescriptionBuilders,
+  instr: IrInstr,
+  symbol: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  return descriptionOf(
+    b,
+    instr,
+    symbol,
+    { absent: (r) => [b.text("Symbol()", r)], present: (text) => (r) => b.framed("Symbol(", text, ")", r) },
+    result,
+    STRING,
+  );
+}
+
+/** `symbol.description` (§20.4.3.2) of the Symbol `symbol`, a carrier, into `result`. */
+export function symbolDescription(
+  b: DescriptionBuilders,
+  instr: IrInstr,
+  symbol: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  return descriptionOf(
+    b,
+    instr,
+    symbol,
+    {
+      absent: (r) => [b.intrinsic(instr, "js.value.undefined", [], r)],
+      present: (text) => (r) => [carried(text, r)],
+    },
+    result,
+    CARRIER,
+  );
+}
+
+/**
+ * Symbol.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisSymbolValue (a Symbol is itself,
+ * any other value the TypeError: no Symbol object exists on this path), then the value or its descriptive string.
+ */
+export function symbolMethodAnswer(
+  b: ChainBuilders,
+  instr: IrInstr,
+  name: "toString" | "valueOf",
+  receiver: IrValueId,
+  kinds: readonly CarrierKind[],
+): Arm {
+  const answer: Arm =
+    name === "valueOf"
+      ? (r) => [carried(receiver, r)]
+      : (r) => {
+          const text = b.fresh();
+          return [...symbolDescriptiveString(b, instr, receiver, text), carried(text, r)];
+        };
+  return (result) =>
+    b.kindChain(
+      instr,
+      receiver,
+      result,
+      (kind, r) =>
+        kind === "symbol"
+          ? answer(r)
+          : typeErrorAnswer(b, instr, `Symbol.prototype.${name} requires that 'this' be a Symbol`, r),
+      kinds,
+      CARRIER,
+    );
+}
+
+/**
+ * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null`: then the run-time abort, since the
+ * realm runs no protocol method. The Get is the operation's own first step, so a getter runs where the specification
+ * runs it.
+ */
+export function unlessSymbolMethod(
+  b: ChainBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  name: WellKnownSymbolName,
+  ordinary: Arm,
+  result: IrValueId,
+  resultType: IrType,
+  unread: Arm,
+): IrInstr[] {
+  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    ...wellKnownSymbol(b, name, key),
+    realmCall("js.object.get", [object, key, object], method),
+    ...b.anyKind(instr, ["undefined", "null"], method, absent),
+    b.branch(
+      absent,
+      ordinary,
+      (r) => [
+        ...b.abort(instr, `an object's @@${name} method, which the realm does not call`, b.fresh()),
+        ...unread(r),
+      ],
+      result,
+      resultType,
+    ),
+  ];
+}

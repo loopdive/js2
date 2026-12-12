@@ -20,6 +20,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
+import { wellKnownSymbol } from "./dynamic-symbol.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -36,7 +37,7 @@ export function dynamicForOfArray(b: ObjectStaticBuilders, instr: Call): IrInstr
       return [...walk.instrs, b.branch(walk.precedes, (t) => [carried(value, t)], abort, s, CARRIER)];
     };
     return [
-      realmCall("js.object.symbol-iterator", [], key),
+      ...wellKnownSymbol(b, "iterator", key),
       ...unresolved.instrs,
       b.branch(unresolved.unmodelled, abort, reachesPrototype, r, CARRIER),
     ];

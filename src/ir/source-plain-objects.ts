@@ -44,9 +44,11 @@ import {
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
   WRAPPER_OF_PRIMITIVE,
+  isFamilyPrimitive,
   realmConstructorId,
   realmObjectOf,
   realmObjectsOfMethod,
+  type FamilyPrimitive,
   type RealmFamily,
   type RealmObject,
 } from "./program/builtin-prototype-keys.js";
@@ -107,7 +109,7 @@ export function programObjects(
   const objectMethodValues = new Map<string, readonly RealmObject[]>();
   let globalObject = false;
   let argumentsObjects = false;
-  let bigintPrototype = false;
+  const familyPrototypes = new Set<FamilyPrimitive>();
   let deletes = false;
   let createsFromPrototype = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
@@ -132,6 +134,8 @@ export function programObjects(
     const object = realmObjectOf(node.text);
     if ((ctor === undefined && object === undefined) || isNonReferenceName(node) || !globals.isPristineGlobal(node))
       return undefined;
+    // (#7934) The proven `Symbol.iterator` key and `typeof Symbol` are folded: they reach no object.
+    if (isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node)) return undefined;
     const { folded, member } = realmReceiverRead(node, globals);
     return folded ? undefined : { ctor, object, member };
   };
@@ -204,7 +208,8 @@ export function programObjects(
       ((ts.isNewExpression(access) && access.expression === node) || read?.member === "prototype")
     )
       wrappers.add(ctor.name);
-    bigintPrototype ||= ctor?.family === "bigint" && read?.member === "prototype";
+    if (ctor !== undefined && isFamilyPrimitive(ctor.family) && read?.member === "prototype")
+      familyPrototypes.add(ctor.family);
     if (ctor?.family === "object") {
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
       if (read?.member !== undefined && HELD_OBJECT_STATICS.includes(read.member)) staticValues.add(read.member);
@@ -314,7 +319,7 @@ export function programObjects(
     realmFamilies,
     mathOwnProperties,
     wrappers,
-    bigintPrototype,
+    familyPrototypes,
     mayHoldStringObjects,
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
     deletes,

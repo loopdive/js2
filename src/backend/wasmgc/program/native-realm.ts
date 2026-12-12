@@ -138,6 +138,7 @@ import {
   fillNativeSymbolCarrierResources,
   nativeSymbolCarrierReservationInventory,
 } from "../resources/native-symbol-carrier.js";
+import { LAST_WELL_KNOWN_SYMBOL_ID } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 import {
   declareNativeObjectLayouts,
   reserveNativeObjectLayouts,
@@ -636,10 +637,13 @@ function reserveKernelResources(
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const unheld = unheldKeysOf(pack.requirements.description);
+  // (#7934) Where the program makes Symbols: the last id the realm gave one (`symbol-realm-bodies.ts`).
+  const lastSymbolId = features.includes("js.object.symbol-create")
+    ? tx.reserveGlobal(key + ":symbols:last-id", "__symbol_last_id", { kind: "i32" }, true)
+    : undefined;
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
-    ...(features.some((feature) => feature === "js.object.create-arguments" || feature === "js.object.symbol-iterator")
-      ? { symbolBox: symbols.functions.box }
-      : {}),
+    symbols,
+    ...(lastSymbolId ? { lastSymbolId } : {}),
     values: number.values,
     layouts,
     storage,
@@ -666,6 +670,7 @@ function reserveKernelResources(
     bigintPlan,
     bigints,
     symbols,
+    lastSymbolId,
     layoutPlan,
     layouts,
     wrappers,
@@ -782,6 +787,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
   ];
   const globals: GlobalReservation[] = [
     ...symbols.resources.flatMap((row) => (row.reservation.kind === "global" ? [row.reservation] : [])),
+    ...(k.lastSymbolId ? [k.lastSymbolId] : []),
     ...kernel.globals,
     ...(arrays?.globals ?? []),
     ...(k.regexpMatch?.globals ?? []),
@@ -859,6 +865,7 @@ export function fillNativeRealmResources(
     if (k.ownsBooleans) fillNativeBooleanResources(tx, k.booleans);
     fillNativeBigIntResources(tx, k.bigints);
     fillNativeSymbolCarrierResources(tx, k.symbols);
+    if (k.lastSymbolId) tx.fillGlobal(k.lastSymbolId, [{ op: "i32.const", value: LAST_WELL_KNOWN_SYMBOL_ID }]);
     fillNativeObjectLookupResources(tx, k.lookup);
     fillNativeObjectStorageResources(tx, k.storage);
     if (k.wrappers) fillNativeRealmWrappers(tx, k.wrappers);

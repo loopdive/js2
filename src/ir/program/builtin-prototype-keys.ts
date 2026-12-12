@@ -10,10 +10,13 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
+import { wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
+  SYMBOL_PROTOTYPE_ID,
+  SYMBOL_PROTOTYPE_METHODS,
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
@@ -114,7 +117,12 @@ export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
   "prepareStackTrace",
 ]);
 /** (#7609) The catalog id of the global object. */
-export { BIGINT_ID, GLOBAL_OBJECT_ID, provesConstructorOwnMiss } from "../../runtime/contracts/native-realm-catalog.js";
+export {
+  BIGINT_ID,
+  GLOBAL_OBJECT_ID,
+  SYMBOL_ID,
+  provesConstructorOwnMiss,
+} from "../../runtime/contracts/native-realm-catalog.js";
 
 /** (#7350 B3a) The realm's constructor families and their names: (#7354 G1) the Error constructors, the wrappers. */
 interface RealmFamilyNames {
@@ -126,6 +134,7 @@ interface RealmFamilyNames {
   readonly object: "Object";
   readonly function: "Function";
   readonly bigint: "BigInt";
+  readonly symbol: "Symbol";
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
@@ -185,6 +194,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
   ...constructors("bigint", ["BigInt"]),
+  ...constructors("symbol", ["Symbol"]),
 ]);
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
@@ -250,11 +260,11 @@ const IDENTITY_ONLY_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
  * (#7350 B3a) The refusal of a static access to `key` of the pristine realm constructor `ctor` when its identity row
  * lacks `key`: the realm does not hold the property, and the kernel would abort the access at run time. The one test
  * a constant-key member access (`dynamic-member-access.ts`) and an `Object` static's target (`realm-static-call.ts`)
- * share.
+ * share. (#7934) A well-known symbol of `Symbol` is held as the legalization's constant (`dynamic-symbol.ts`).
  */
 export function identityOnlyKeyRefusal(ctor: RealmConstructor, key: string): string | undefined {
   const own = IDENTITY_ONLY_KEYS.get(ctor.id);
-  return own === undefined || own.has(key)
+  return own === undefined || own.has(key) || (ctor.family === "symbol" && wellKnownSymbolId(key) !== undefined)
     ? undefined
     : `${ctor.name}.${key} is not reachable on this path yet (#7350 B3bc)`;
 }
@@ -292,24 +302,28 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
 
 /**
- * (#7732) The prototype of a primitive kind that comes with its realm family rather than as a wrapper's: the kind is
- * admitted only where the program holds the family (`admittedKinds`), so the realm holds the prototype.
+ * (#7732, #7934) The primitive kinds whose prototype comes with their realm family rather than as a wrapper's: the kind
+ * is admitted only where the program holds the family (`admittedKinds`), so the realm holds the prototype and its
+ * native methods (thisBigIntValue's, thisSymbolValue's).
  */
-export const FAMILY_PROTOTYPE_OF_PRIMITIVE = { bigint: BIGINT_PROTOTYPE_ID } as const;
+export const FAMILY_PRIMITIVES = {
+  bigint: { constructor: "BigInt", prototype: BIGINT_PROTOTYPE_ID, methods: BIGINT_PROTOTYPE_METHODS },
+  symbol: { constructor: "Symbol", prototype: SYMBOL_PROTOTYPE_ID, methods: SYMBOL_PROTOTYPE_METHODS },
+} as const;
+export type FamilyPrimitive = keyof typeof FAMILY_PRIMITIVES;
+export const isFamilyPrimitive = (kind: string): kind is FamilyPrimitive => Object.hasOwn(FAMILY_PRIMITIVES, kind);
 
-/** (#7732) The name of the prototype a primitive of `kind` reads through ("Number.prototype", "BigInt.prototype"). */
+/** The name of the prototype a primitive of `kind` reads through ("Number.prototype", "BigInt.prototype"). */
 export const primitivePrototypeName = (kind: string): string =>
-  kind === "bigint"
-    ? "BigInt.prototype"
-    : `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype`;
+  `${isFamilyPrimitive(kind) ? FAMILY_PRIMITIVES[kind].constructor : WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype`;
 
 /**
- * (#7732) The catalog id of the method `name` of a primitive kind's family prototype the realm holds with the family
- * (BigInt.prototype's `toString` / `valueOf`), if it is one.
+ * The catalog id of the method `name` of a primitive kind's family prototype the realm holds with the family
+ * (`toString` / `valueOf` of BigInt.prototype or Symbol.prototype), if it is one.
  */
 export const primitivePrototypeMethod = (kind: string, name: string): string | undefined =>
-  kind === "bigint" && (BIGINT_PROTOTYPE_METHODS as readonly string[]).includes(name)
-    ? realmMethodId("BigInt.prototype", name)
+  isFamilyPrimitive(kind) && (FAMILY_PRIMITIVES[kind].methods as readonly string[]).includes(name)
+    ? realmMethodId(primitivePrototypeName(kind), name)
     : undefined;
 
 /** (#7561) The wrapper constructor of each primitive kind: the prototype its member access reads through. */
@@ -387,6 +401,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
   bigint: "BigInt",
+  symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
@@ -465,6 +480,7 @@ export const BUILTIN_REACHABLE_KEYS = {
   boolean: new Set([...UNPOPULATED_OBJECT_PROTOTYPE_KEYS, ...realmStringKeys("%Boolean.prototype%")]),
   string: new Set([...UNPOPULATED_OBJECT_PROTOTYPE_KEYS, ...realmStringKeys("%String.prototype%")]),
   bigint: new Set([...UNPOPULATED_OBJECT_PROTOTYPE_KEYS, ...realmStringKeys(BIGINT_PROTOTYPE_ID)]),
+  symbol: new Set([...UNPOPULATED_OBJECT_PROTOTYPE_KEYS, ...realmStringKeys(SYMBOL_PROTOTYPE_ID)]),
 } as const satisfies Readonly<Record<string, ReadonlySet<string>>>;
 
 /** A canonical array index (§6.1.7): a string's own indexed character. */

@@ -59,10 +59,30 @@ export function hasConstantObjectStaticKey(
   return key !== undefined && constantArgumentOf(definitions, key) !== undefined;
 }
 
-/** ToPropertyKey of `value`; keep literal strings visible to the realm's own-property requirement analysis. */
-export function toPropertyKey(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, text: IrValueId): IrInstr[] {
-  const known = constantArgumentOf(b.definitions, value);
-  return known === undefined ? b.stringOf(instr, value, text) : [b.text(known, text)];
+/**
+ * ToPropertyKey (§7.1.19) of `value`, or of the constant `known`, as a carrier into `key`: (#7934) a Symbol is its own
+ * key, any other value its ToString. Literal strings stay visible to the realm's own-property requirement analysis.
+ */
+export function toPropertyKey(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  key: IrValueId,
+  known: string | undefined = constantArgumentOf(b.definitions, value),
+): IrInstr[] {
+  const named = (kinds: readonly CarrierKind[] | undefined) => (r: IrValueId) => {
+    const text = b.fresh();
+    return [...(known === undefined ? b.stringOf(instr, value, text, kinds) : [b.text(known, text)]), carried(text, r)];
+  };
+  const kinds = b.kinds.kindsOf(value);
+  const strings = kinds.filter((kind) => kind !== "symbol");
+  if (known !== undefined || strings.length === kinds.length) return named(undefined)(key);
+  if (strings.length === 0) return [carried(value, key)];
+  const symbol = b.fresh();
+  return [
+    ...b.anyKind(instr, ["symbol"], value, symbol),
+    b.branch(symbol, (r) => [carried(value, r)], named(strings), key, CARRIER),
+  ];
 }
 
 /** The evaluated operands reach HasProperty without reading a property or converting a key on a primitive RHS. */
@@ -82,10 +102,9 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
       known !== undefined &&
       !isRealmCatalogKey(known) &&
       !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
-    const [text, key, found] = [b.fresh(), b.fresh(), b.fresh()];
+    const [key, found] = [b.fresh(), b.fresh()];
     const query = [
-      ...(known === undefined ? toPropertyKey(b, instr, operand, text) : [b.text(known, text)]),
-      carried(text, key),
+      ...toPropertyKey(b, instr, operand, key, known),
       realmCall(
         resolved ? "js.object.has-resolved" : "js.object.has",
         [receiver, key],
@@ -172,8 +191,8 @@ function objectStatic(
     splitKinds(value, served, object, (others) => (s) => b.kindChain(instr, value, s, other, others, CARRIER), r);
   /** ToPropertyKey of `value`, then `then` with the key's carrier. */
   const withKey = (value: IrValueId, then: (key: IrValueId) => IrInstr[]): IrInstr[] => {
-    const [text, key] = [b.fresh(), b.fresh()];
-    return [...toPropertyKey(b, instr, value, text), carried(text, key), ...then(key)];
+    const key = b.fresh();
+    return [...toPropertyKey(b, instr, value, key), ...then(key)];
   };
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
   /** (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`). */

@@ -426,6 +426,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: familyIntrinsics(["BigInt"]),
     throws: ["%SyntaxError%"],
   },
+  // (#7934) The Symbol family: `Symbol`, its prototype and the prototype's native methods, which every Symbol's
+  // member access reads through.
+  {
+    members: familyIntrinsics(["Symbol"]),
+    contracts: new Set(["js.object.symbol-create", "js.object.symbol-description", "js.object.is-symbol"]),
+    base: familyIntrinsics(["Symbol"]),
+  },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {

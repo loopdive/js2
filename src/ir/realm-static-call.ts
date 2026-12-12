@@ -28,6 +28,7 @@ import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../shared/contracts/date-utc.js";
+import { IR_DYN_STRING_CALL } from "../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaPlan } from "../shared/contracts/math-extrema.js";
 import type { NativeObjectStatic } from "../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "./program/dynamic-object-statics.js";
@@ -207,6 +208,16 @@ export function realmToNumber(value: IrValueId, operand: ts.Expression, host: Fu
   return b.emitDynToNumber(dynamicStoreOperand(value, operand, host, "conversion operand"));
 }
 
+/**
+ * (#7934) `String(value)` of a carrier on the realm's lane, or null where `value` is none: §22.1.1.1 describes a
+ * Symbol where ToString throws, so the call is its own helper (`program/dynamic-wrapper-constructors.ts`).
+ */
+export function realmStringCall(value: IrValueId, host: FunctionObjectLoweringHost): IrValueId | null {
+  return createsFunctionObjects(host) && host.builder.typeOf(value).kind === "dynamic"
+    ? host.builder.emitCall(irRuntimeFuncRef(IR_DYN_STRING_CALL), [value], { kind: "string" })!
+    : null;
+}
+
 /** The two answers of `builtin-global-binding.ts` a realm call asks: the name is pristine; `X.k` folds. */
 export type RealmGlobals = Pick<FunctionObjectLoweringHost, "isPristineGlobal" | "foldsBuiltinMember">;
 
@@ -269,7 +280,7 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
  * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
  * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp or (#7732)
- * BigInt constructor argument. RegExp reads ordinary pattern and flags object fields through runtime ToString.
+ * BigInt or (#7934) Symbol constructor argument. RegExp reads ordinary pattern and flags object fields through runtime ToString.
  * Array distinguishes a single numeric length from element values using their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
@@ -287,7 +298,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     if (
       family === "error" ||
       (family === "regexp" && depth <= 1) ||
-      (depth === 0 && (family === "date" || family === "array" || family === "bigint"))
+      (depth === 0 && (family === "date" || family === "array" || family === "bigint" || family === "symbol"))
     )
       return true;
   }

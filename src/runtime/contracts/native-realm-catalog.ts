@@ -341,6 +341,12 @@ export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALG
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
 export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
+/** (#7934) §20.4: the Symbol constructor and its prototype's methods answered natively (thisSymbolValue). */
+export const SYMBOL_ID = "%Symbol%";
+export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
+export const SYMBOL_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
+/** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, which no realm holds as a value. */
+const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
 const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
 /**
@@ -362,6 +368,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
+  "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
@@ -820,6 +827,9 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   REGEXP_EXEC_ID,
   ...plainObjectIds(CONSOLE),
   ...REGEXP_GETTER_IDS,
+  SYMBOL_ID,
+  SYMBOL_PROTOTYPE_ID,
+  ...SYMBOL_PROTOTYPE_METHODS.map((name) => realmMethodId("Symbol.prototype", name)),
 ]);
 /** A read of the same Math singleton with its ordinary property contract. Identity-only reads keep their selector. */
 export const MATH_OWN_PROPERTIES_SELECTOR = NATIVE_VALUE_INTRINSICS.length;
@@ -1080,6 +1090,51 @@ function bigintRows(): NativeRealmIntrinsic[] {
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 
+/**
+ * (#7934) §20.4.1-3, in `bigintRows`' shape: the Symbol constructor (length 0, identity-only: `length`, `name` and
+ * `prototype`; NewTarget defined is its TypeError; its well-known symbols are symbol values, which the catalog's
+ * property values do not model: a read of one off the unchanged `Symbol` is the legalization's constant), and
+ * %Symbol.prototype% (an ordinary object, no [[SymbolData]]) with its `@@toStringTag`; its `@@toPrimitive` is a symbol
+ * key the catalog does not model.
+ */
+function symbolRows(): NativeRealmIntrinsic[] {
+  const statics: readonly Method[] = [
+    ["for", 1, ["ToString", "GlobalSymbolRegistry"]],
+    ["keyFor", 1, ["GlobalSymbolRegistry"]],
+  ];
+  const methods: readonly Method[] = [
+    ["toString", 0, ["ThisSymbolValue", "SymbolDescriptiveString"]],
+    ["valueOf", 0, ["ThisSymbolValue"]],
+  ];
+  return [
+    {
+      ...callable(
+        SYMBOL_ID,
+        "Symbol",
+        0,
+        "Symbol",
+        ["ToString"],
+        [reference("prototype", SYMBOL_PROTOTYPE_ID, false, false), ...methodProperties("Symbol", statics)],
+        true,
+        "native",
+      ),
+      aliases: [SYMBOL_ID, "Symbol"],
+      identityOnly: ["length", "name", "prototype"],
+    },
+    familyPrototype("Symbol", {}, [
+      reference("constructor", SYMBOL_ID),
+      ...methodProperties("Symbol.prototype", methods),
+      accessor("description", SYMBOL_DESCRIPTION_GETTER_ID),
+      { ...data("", { kind: "string", value: "Symbol" }, false), key: TO_STRING_TAG_KEY },
+    ]),
+    ...members("Symbol", statics),
+    ...members("Symbol.prototype", methods),
+    callable(SYMBOL_DESCRIPTION_GETTER_ID, "get description", 0, "get Symbol.prototype.description", [
+      "ThisSymbolValue",
+    ]),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
   const regexpConstructor = callable(
@@ -1243,6 +1298,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...plainObjectRows(CONSOLE),
     ...plainObjectRows(JSON_OBJECT),
     ...bigintRows(),
+    ...symbolRows(),
     ...regexpRows(),
   ];
   return rows.map((row) => ({

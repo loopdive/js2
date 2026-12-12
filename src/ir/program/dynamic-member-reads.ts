@@ -12,12 +12,14 @@ import {
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   WRAPPER_OF_PRIMITIVE,
-  FAMILY_PROTOTYPE_OF_PRIMITIVE,
+  FAMILY_PRIMITIVES,
+  isFamilyPrimitive,
   primitivePrototypeMethod,
   realmStringKeys,
 } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
+import { symbolDescription } from "./dynamic-symbol.js";
 import { article, type CarrierKind } from "./dynamic-value-kinds.js";
 
 /** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
@@ -30,8 +32,17 @@ type PrimitiveBases = Pick<MemberAccessBuilders, "objects" | "root">;
 export function heldPrototype(b: PrimitiveBases, kind: CarrierKind): string | undefined {
   const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
   if (wrapper !== undefined) return b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
-  return kind === "bigint" && b.objects.bigintPrototype ? FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint : undefined;
+  return isFamilyPrimitive(kind) && b.objects.familyPrototypes.has(kind)
+    ? FAMILY_PRIMITIVES[kind].prototype
+    : undefined;
 }
+
+/**
+ * (#7934) Symbol.prototype's `description` accessor read off a Symbol: the realm holds no getter for it, so where no
+ * program can change the prototype the read is the Symbol's description itself (§20.4.3.2).
+ */
+export const isSymbolDescription = (kind: CarrierKind, name: string): boolean =>
+  kind === "symbol" && name === "description";
 
 /**
  * The realm object a primitive of `kind` reads and writes through: its wrapper prototype ({@link heldPrototype}), else
@@ -84,6 +95,8 @@ export function primitiveRead(b: MemberAccessBuilders, instr: IrInstr, access: P
   const method = name === undefined ? undefined : nativeObjectPrototypeMethod(name);
   const own = name === undefined ? undefined : primitivePrototypeMethod(kind, name);
   if (own !== undefined && heldPrototype(b, kind) === undefined) return b.realmIntrinsic(own, r);
+  if (name !== undefined && isSymbolDescription(kind, name) && heldPrototype(b, kind) === undefined)
+    return symbolDescription(b, instr, access.recv, r);
   if (prototype === undefined)
     return method === undefined
       ? [b.intrinsic(instr, "js.value.undefined", [], r)]

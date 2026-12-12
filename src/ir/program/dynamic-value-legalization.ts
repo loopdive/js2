@@ -3,6 +3,7 @@ import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { MATH_ID, MATH_OWN_PROPERTIES_SELECTOR } from "../../runtime/contracts/native-realm-catalog.js";
 import { dynamicDateConstruction } from "./dynamic-date.js";
 import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
+import { dynamicSymbolConstruction, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
 
 /**
@@ -16,7 +17,8 @@ import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
  * name instead of reaching the backend.
  *
  * Soundness rests on the admitted value set: only numbers, booleans, native strings (#7354 Str), `undefined`, `null`,
- * (#7354 O2) ordinary objects, (Fa) function values and (#7732) the realm's BigInt carriers can enter a dynamic value here (every other box refuses,
+ * (#7354 O2) ordinary objects, (Fa) function values, (#7732) the realm's BigInt carriers and (#7934) its Symbols can
+ * enter a dynamic value here (every other box refuses,
  * `carrierKindOf`), and the runtime functions behind the intrinsics are exact for that set. The kinds and each
  * operation's answer per kind are `dynamic-value-kinds.ts`; the instruction builders are `dynamic-value-chains.ts`.
  * (#7354 T) `null` is the carrier's null reference, as on the ordinary standalone pipeline; `undefined` is the
@@ -61,9 +63,10 @@ import {
 import { dynamicHasProperty, dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
+import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
-import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
+import { dynamicStringCall, dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
 import { dynamicObjectConstruction, dynamicWithObject } from "./dynamic-object-constructors.js";
 import { dynamicArrayConstruction, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
@@ -187,10 +190,7 @@ export function legalizeDynamicValues(
     stringOf,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
-    iteratorPrototypes: [
-      ...(holdsFamily(program, "array") ? ["%Array.prototype%"] : []),
-      ...(program.objects.wrappers.has("String") ? ["%String.prototype%"] : []),
-    ],
+    unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
@@ -229,6 +229,8 @@ export function legalizeDynamicValues(
         return gap("Function(…) (dynamic code)");
       case "bigint":
         return dynamicBigIntConstruction(objectStatics, instr, args);
+      case "symbol":
+        return dynamicSymbolConstruction(objectStatics, instr, args);
     }
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
@@ -377,6 +379,7 @@ export function legalizeDynamicValues(
         if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
         if (symbol === IR_DYN_FOR_OF_ARRAY) return dynamicForOfArray(objectStatics, instr);
         if (symbol === IR_DYN_LENGTH_OF_ARRAY_LIKE) return dynamicLengthOfArrayLike(objectStatics, instr);
+        if (symbol === IR_DYN_STRING_CALL) return dynamicStringCall(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);

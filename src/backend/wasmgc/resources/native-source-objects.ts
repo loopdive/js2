@@ -31,10 +31,18 @@ import {
 import { buildFreshOrdinaryRecordDefinition } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import type {
   FunctionReservation,
+  GlobalReservation,
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
+import {
+  WELL_KNOWN_SYMBOL_DESCRIPTIONS,
+  buildIsSymbolDefinition,
+  buildSymbolCreateDefinition,
+  buildSymbolDescriptionDefinition,
+  buildWellKnownSymbolDefinition,
+} from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
+import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
   buildI64ToStringRadixDefinition,
@@ -173,7 +181,9 @@ import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
-  readonly symbolBox?: FunctionReservation;
+  /** The realm's Symbol carrier, and (#7934) where the program makes Symbols, the last id it gave one. */
+  readonly symbols: NativeSymbolCarrierReservations;
+  readonly lastSymbolId?: GlobalReservation;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
@@ -779,9 +789,9 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
     literals: ["callee"],
     body: (dependencies, tx) => {
-      const { kernel, symbolBox } = dependencies;
+      const { kernel, symbols } = dependencies;
       const indexKey = dependencies.arrays?.indexKey;
-      if (!indexKey || !symbolBox) fail("arguments object requires native index keys and symbols");
+      if (!indexKey) fail("arguments object requires native index keys");
       const d = nativeBuiltinFunctionOperands(tx, kernel);
       const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
       return buildArgumentsObjectDefinition({
@@ -790,7 +800,7 @@ const ROWS = {
         defineData: d.defineDataBody,
         defineAccessor: d.defineAccessorBody,
         indexKey: indexKey.handle,
-        symbol: symbolBox.handle,
+        symbol: symbols.functions.box.handle,
         throwTypeError: binding("%ThrowTypeError%").getter.handle,
         arrayValues: binding(realmMethodId("Array.prototype", "values")).getter.handle,
         calleeKey: literalKey(tx, dependencies)("callee"),
@@ -811,18 +821,33 @@ const ROWS = {
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
   "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },
-  "js.object.symbol-iterator": {
-    signature: { params: [], results: [EXTERNREF] },
-    body: ({ symbolBox }) => {
-      if (!symbolBox) fail("Symbol.iterator requires the native Symbol carrier");
-      return {
-        locals: [],
-        body: [
-          { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS.iterator },
-          { op: "call", funcIdx: symbolBox.handle },
-        ],
-      };
+  // (#7934) The Symbol family's rows over the realm's carrier (`symbol-realm-bodies.ts`).
+  "js.object.well-known-symbol": {
+    signature: { params: [I32], results: [EXTERNREF] },
+    body: ({ symbols }) => buildWellKnownSymbolDefinition(symbols.functions.box.handle),
+  },
+  "js.object.is-symbol": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ symbols }) => buildIsSymbolDefinition(symbols.types.symbol.typeIndex),
+  },
+  "js.object.symbol-create": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ symbols, lastSymbolId, kernel }, tx) => {
+      if (!lastSymbolId) fail("missing Symbol id count");
+      const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+      const lastId = tx.physicalIndex(lastSymbolId);
+      return buildSymbolCreateDefinition(symbols.types.symbol.typeIndex, strings.anyStrTypeIdx, lastId);
     },
+  },
+  "js.object.symbol-description": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    literals: WELL_KNOWN_SYMBOL_DESCRIPTIONS,
+    body: (dependencies, tx) =>
+      buildSymbolDescriptionDefinition(
+        dependencies.symbols.types.symbol.typeIndex,
+        nativeBuiltinFunctionRequestDependencies(tx, dependencies.kernel.requests).strings.layout.anyStrTypeIdx,
+        literalKey(tx, dependencies),
+      ),
   },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },

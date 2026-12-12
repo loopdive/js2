@@ -15,13 +15,14 @@ import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
 import { toPrimitiveHelper, toPrimitiveVariant, type ToPrimitiveVariant } from "./to-primitive-variants.js";
-import { isArrayLiteralCall, realmCall } from "./dynamic-realm-calls.js";
+import { isArrayLiteralCall, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
 import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
+import { SYMBOL_CONVERSION, unlessSymbolMethod } from "./dynamic-symbol.js";
 import {
   ADD_ROLE,
   IS_OBJECT,
@@ -336,6 +337,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     const nan = fresh();
     return [numberConst(NaN, nan), intrinsic(instr, "js.number.box", [nan], result)];
   };
+  const errors = { carrier: CARRIER, fresh, text };
   /** The kinds a conversion method's result answers with (§7.1.1.1 step 2.b.ii): every admitted one but objects. */
   const primitives = admitted.filter((kind) => !IS_OBJECT[kind]);
   /** The kinds an OrdinaryToPrimitive answers: without a callable kind no method runs, so only a built-in's text. */
@@ -394,14 +396,20 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : {}),
     };
-    return ordinaryToPrimitive(b, value, variant, result);
+    const ordinary: Arm = (r) => ordinaryToPrimitive(b, value, variant, r);
+    // (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key.
+    return admitted.includes("symbol")
+      ? unlessSymbolMethod(builders, instr, value, "toPrimitive", ordinary, result, CARRIER, (r) => [carried(value, r)])
+      : ordinary(result);
   };
   /**
-   * The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. Either
-   * way `@@toPrimitive` goes unread, so a program that names `Symbol` refuses here, in the converting function.
+   * The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. Where
+   * the realm holds no `Symbol` the body leaves `@@toPrimitive` unread, so a program that names `Symbol` otherwise (a
+   * binding of its own) refuses here, in the converting function.
    */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
-    if (program.objects.namesSymbol) gap("ToPrimitive of an object in a program that names 'Symbol'");
+    if (program.objects.namesSymbol && !admitted.includes("symbol"))
+      gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
     const target = irRuntimeFuncRef(toPrimitiveHelper(variant));
     const site = instr.site === undefined ? {} : { site: instr.site };
@@ -435,6 +443,8 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         return [text(kind, result)];
       case "bigint-format":
         return bigintText(builders, instr, value, result);
+      case "type-error":
+        return typeErrorThen(errors, SYMBOL_CONVERSION.string, text("", result));
       case "to-primitive": {
         const primitive = fresh();
         const variant = toPrimitiveVariant(kind, "string");
@@ -464,6 +474,8 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       const primitive = fresh();
       if (TO_NUMBER_ARM[kind] === "abort")
         return [...builders.abort(instr, BIGINT_ABORT.toNumber, primitive, true), ...unbox(primitive, r)];
+      if (TO_NUMBER_ARM[kind] === "type-error")
+        return typeErrorThen(errors, SYMBOL_CONVERSION.number, numberConst(NaN, r));
       return [
         ...toPrimitive(instr, value, toPrimitiveVariant(kind, "number"), primitive),
         ...toNumber(instr, primitive, r, answers),
@@ -549,22 +561,36 @@ export function additionBuilder(builders: ChainBuilders, conversions: ReturnType
       intrinsic(instr, "js.number.box", [total], r),
     ];
   };
-  // (#7732) A BigInt operand's numeric `+` is the run-time abort.
-  const sum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
-    const aborts = roleTests(instr, operands, "abort");
-    if (aborts.length === 0) return numberSum(instr, operands, r);
-    const { instrs, cond } = disjunction(aborts);
-    return [
-      ...instrs,
-      branch(
-        cond,
+  /** `otherwise`, unless an operand's `+` role is `role`: then `answer`. */
+  const unlessRole = (
+    instr: IrInstr,
+    operands: readonly IrValueId[],
+    role: (typeof ADD_ROLE)[CarrierKind],
+    answer: Arm,
+    otherwise: Arm,
+  ): Arm => {
+    const tests = roleTests(instr, operands, role);
+    if (tests.length === 0) return otherwise;
+    return (r) => {
+      const { instrs, cond } = disjunction(tests);
+      return [...instrs, branch(cond, answer, otherwise, r, CARRIER)];
+    };
+  };
+  // (#7934) A Symbol operand's numeric `+` is ToNumber's TypeError, (#7732) a BigInt's the run-time abort.
+  const sum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] =>
+    unlessRole(
+      instr,
+      operands,
+      "type-error",
+      (s) => typeErrorAnswer(builders, instr, SYMBOL_CONVERSION.number, s),
+      unlessRole(
+        instr,
+        operands,
+        "abort",
         (s) => builders.abort(instr, BIGINT_ABORT.sum, s, true),
         (s) => numberSum(instr, operands, s),
-        r,
-        CARRIER,
       ),
-    ];
-  };
+    )(r);
   return (instr: IrInstr, values: readonly IrValueId[], result: IrValueId): IrInstr[] => {
     const { instrs: prelude, values: operands } = primitivesOf(instr, values);
     const roles = operands.map((value) => kinds.kindsOf(value).map((kind) => ADD_ROLE[kind]));
