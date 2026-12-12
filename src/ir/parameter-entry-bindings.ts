@@ -31,7 +31,10 @@ export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): 
  * element's key or default) that names a binding not yet initialized, its own included, reads it in its TDZ: a
  * ReferenceError the entry does not raise. Such a list is refused.
  */
-export function refuseParameterTdzReads(parameters: readonly ts.ParameterDeclaration[], funcName: string): void {
+export function refuseParameterTdzReads(
+  parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[],
+  funcName: string,
+): void {
   const uninitialized = new Set(parameters.flatMap((parameter) => [...collectPatternBindingNames(parameter.name)]));
   const readsUninitialized = (node: ts.Node): boolean =>
     ts.isIdentifier(node)
