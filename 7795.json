@@ -1,10 +1,11 @@
 {
   "id": "7795",
   "assignee": "ttraenkler/codex-acorn",
-  "requested_by": "ttraenkler/codex-acorn",
-  "status": "in-progress",
+  "requested_by": "git@thomas.traenkler.com",
+  "status": "done",
   "branch": "codex/7795-trivia-port-dec12",
   "claimed_at": "2026-12-12T12:47:39Z",
-  "updated_at": "2026-12-12T12:47:39Z",
-  "write_id": "40856-yz2t8jtg"
+  "updated_at": "2026-12-12T13:31:23Z",
+  "write_id": "66119-lfxg6dhr",
+  "released_at": "2026-12-12T13:31:23Z"
 }
