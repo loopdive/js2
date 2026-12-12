@@ -124,6 +124,7 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import {
+  BUFFER_CONTRACTS,
   DATE_PROTOTYPE_ID,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
@@ -137,6 +138,7 @@ import {
   REGEXP_TEST_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   realmMethodId,
+  type BufferContract,
   type UnheldKeys,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
@@ -174,6 +176,7 @@ import {
   type reserveNativeRealmRegExpResources,
 } from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
+import { type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
@@ -197,6 +200,8 @@ export interface NativeSourceObjectDependencies {
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
   readonly arrays?: NativeRealmArrays;
   readonly date?: TypeReservation;
+  /** (#7932) Where the realm holds the buffer family: the functions serving its contracts. */
+  readonly buffers?: NativeRealmBuffers;
   /** (#7692) Where the program asks for them: the keys the realm left out of the built-in objects it holds. */
   readonly unheld?: UnheldKeys;
   readonly asciiMethodBag?: TypeReservation;
@@ -480,6 +485,10 @@ const STRING_INDEX_OF = {
     return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
   },
 } as const satisfies Pick<OwnHelper, "signature" | "body">;
+/** (#7932) Only a realm that holds the buffer family serves its contracts. */
+const BUFFER_ROWS = Object.fromEntries(
+  BUFFER_CONTRACTS.map((name) => [name, { binds: ({ buffers }) => buffers!.contracts[name] } satisfies Row]),
+) as Record<BufferContract, Extract<Row, { binds: unknown }>>;
 /** The contracts the realm serves. A new realm-served contract is one row. */
 function freshRecordRow(initializer: FreshRecordInitializer): Extract<Row, { body: Body }> {
   return {
@@ -960,6 +969,7 @@ const ROWS = {
   },
   // (#7352) Only a realm that holds the Array family creates arrays, and only it serves the contract.
   "js.object.create-array": { binds: ({ arrays }) => arrays!.create },
+  ...BUFFER_ROWS,
   // (#7354 G1) Only a realm that holds the Error family has its error creation, and only it serves the contract.
   "js.object.create-error": { binds: ({ kernel }) => kernel.errorCreate! },
   "js.object.error-to-string": {
