@@ -134,14 +134,22 @@ in minutes), so the runs below are partial and are stated as such. The PR body c
 Not measured: the 1,000-file ES2015 sample and the full 700-file ES5 sample. Two of the subset's base rows are
 compile timeouts that pass on the branch, so the proven gain on the 216 files is 13.
 
-Every branch failure in the subset is a compile refusal or a run-time abort with a named reason, none a wrong
-answer. What remains in the family, by measured size on the 216 files:
+The 216-file run's 201 non-passing rows, bucketed by the row's error text (the reason of a run-time abort is not in
+the row, so the largest bucket is unsplit):
 
-- Built-ins the realm cannot call through a value or does not hold (Date and Array prototype methods reached with a
-  Symbol argument, typed arrays, `WeakSet`, `Proxy`, `Array.from`, `String.raw`): about 60 files.
-- A well-known-symbol property of a built-in the realm leaves out (`Array.prototype[Symbol.iterator]`,
-  `Date.prototype[Symbol.toPrimitive]`, `Symbol.species` getters, `RegExp.prototype[Symbol.match]` and friends): about
-  30 files. This is the next mechanism: the catalog models string keys only.
-- An object's own protocol method (`@@toPrimitive`, `@@hasInstance`, `@@toStringTag`) the realm does not call: about
-  15 files. It needs the realm to call a function value from these operations.
-- `Symbol.for` / `Symbol.keyFor`: 9 files. Symbol wrapper objects: a handful.
+| Rows | Bucket |
+| --- | --- |
+| 47 | run-time abort in module init or a closure (`js.value.unsupported`), reason not recorded in the row |
+| 38 | another family the path lacks: typed arrays, `WeakSet`, `Proxy`, BigInt literals |
+| 35 | abort in the realm's built-in caller (a built-in called through a value) |
+| 19 | a built-in not on the path: `Array.from`, `String.raw`, string methods outside the slice, `split` |
+| 12 | trap on a built-in the realm models only partly (`unmodelled`), e.g. `Symbol.species`, property descriptors of `Symbol` |
+| 9 | `instanceof` in a program that names `Symbol` (fixed after this run) |
+| 9 | `Symbol.for` / `Symbol.keyFor` |
+| 30 | other unlowerable units and compile errors (destructuring rest, generators, class shapes) |
+| 2 | compile timeout at 120 s (`Date.prototype[Symbol.toPrimitive]` `length.js`, `name.js`; not re-run in isolation) |
+
+No row is a wrong answer: each is a compile refusal or an abort. Next mechanisms for the family, in the order the
+buckets suggest: well-known-symbol properties of the built-ins in the realm catalog (it models string keys only),
+then the realm calling an object's own protocol method (`@@toPrimitive`, `@@hasInstance`), then the global Symbol
+registry.
