@@ -642,6 +642,11 @@ function reserveKernelResources(
     ? tx.reserveGlobal(key + ":symbols:last-id", "__symbol_last_id", { kind: "i32" }, true)
     : undefined;
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
+    intrinsicSelectors: new Set(
+      pack.requirements.description.objectUses.flatMap(({ feature, selector }) =>
+        feature === "js.object.intrinsic" && selector !== undefined ? [selector] : [],
+      ),
+    ),
     symbols,
     ...(lastSymbolId ? { lastSymbolId } : {}),
     values: number.values,

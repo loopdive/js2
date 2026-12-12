@@ -29,7 +29,7 @@ export type Abort = (reason: string, result: IrValueId) => IrInstr[];
 type PrimitiveBases = Pick<MemberAccessBuilders, "objects" | "root">;
 
 /** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
-export function heldPrototype(b: PrimitiveBases, kind: CarrierKind): string | undefined {
+export function heldPrototype(b: Pick<PrimitiveBases, "objects">, kind: CarrierKind): string | undefined {
   const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
   if (wrapper !== undefined) return b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
   return isFamilyPrimitive(kind) && b.objects.familyPrototypes.has(kind)

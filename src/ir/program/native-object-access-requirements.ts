@@ -42,7 +42,7 @@ export interface NativeObjectAccessUse {
   readonly constantKey?: string;
   /** (#7354 G1) A selector contract's constant selector, its last argument (`js.object.intrinsic`'s id). */
   readonly selector?: number;
-  /** Direct realm intrinsic receiver of a constant `prototype` write or delete. */
+  /** Direct realm intrinsic receiver of a potential `prototype` read or a constant write/delete of it. */
   readonly receiverIntrinsicSelector?: number;
 }
 export interface NativeObjectGetterDemand {
@@ -360,8 +360,10 @@ function calculate(demands: NativeStringValueDemands) {
     const selector = selectorOf(call, definitions);
     const receiver = creation?.instruction;
     const receiverIntrinsicSelector =
-      constantKey === "prototype" &&
-      (feature === "js.object.set" || feature === "js.object.delete") &&
+      (feature === "js.object.own-names" ||
+        (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
+        ((constantKey === "prototype" || constantKey === undefined) &&
+          (feature === "js.object.get" || feature === "js.object.own-descriptor"))) &&
       receiver?.kind === "call" &&
       irOrdinaryObjectCallableDeclaration(receiver.target)?.feature === "js.object.intrinsic"
         ? selectorOf(receiver, definitions)

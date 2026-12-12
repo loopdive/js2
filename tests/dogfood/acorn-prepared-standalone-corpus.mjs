@@ -15,6 +15,21 @@ import { setupAcorn } from "./setup-acorn.mjs";
 const DEFAULT_OUTPUT = fileURLToPath(new URL("../../.tmp/acorn-prepared-standalone-corpus/", import.meta.url));
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
+// Exercise nonzero offsets and location tracking through both public entry points.
+const offsetSource = "skip;\r\n  1+2";
+const offset = offsetSource.indexOf("1");
+const locationOptions = { ecmaVersion: 2025, sourceType: "script", locations: true };
+
+// TokenType contains methods. Compare the public token label and data through the same AST bridge.
+function tokenRecords(stream) {
+  const tokens = [];
+  for (let index = 0; index < 6; index++) {
+    const token = stream.getToken();
+    tokens.push({ label: token.type.label, value: token.value, start: token.start, end: token.end, loc: token.loc });
+  }
+  return tokens;
+}
+
 // Keep the AST in Wasm and expose only integer handles and primitive projections.
 // Each case has a no-argument entry because the host cannot construct Acorn's native strings.
 function buildDriver(inputs) {
@@ -83,6 +98,18 @@ export function flags(handle: number): number {
 }`;
 }
 
+function publicApiDriver() {
+  return `
+import {parseExpressionAt, tokenizer} from "./acorn.mjs";
+${tokenRecords.toString()}
+export function expressionAtOffset(): number {
+  return store(parseExpressionAt(${JSON.stringify(offsetSource)}, ${offset}, ${JSON.stringify(locationOptions)}));
+}
+export function tokensWithLocations(): number {
+  return store(tokenRecords(tokenizer(${JSON.stringify(offsetSource)}, ${JSON.stringify(locationOptions)})));
+}`;
+}
+
 // Code 7 also means unknown when replaying older corpus drivers.
 const KINDS = ["null", "undefined", "boolean", "number", "string", "array", "object", undefined, "bigint"];
 const describeKind = (value) => (value === null ? "null" : Array.isArray(value) ? "array" : typeof value);
@@ -98,7 +125,7 @@ function findUnsupportedOracleValue(value, bridge, path = "$") {
   }
 }
 
-function checkCase(module, parse, { name, src, opts }, index, sites) {
+function checkCase(module, name, entry, oracleResult, sites) {
   const stats = { nodes: 0, objects: 0, arrays: 0, fields: 0, regexps: 0 };
   let path = "$";
   let phase = "oracle";
@@ -166,14 +193,14 @@ function checkCase(module, parse, { name, src, opts }, index, sites) {
   }
 
   try {
-    oracle = parse(src, opts);
+    oracle = oracleResult();
     phase = "initialize";
     // Each corpus input starts with a fresh realm and an empty AST table.
     bridge = new WebAssembly.Instance(module, {}).exports;
     bridge.__module_init();
     phase = "parse";
     const start = performance.now();
-    const actual = bridge[`case${index}`]();
+    const actual = bridge[entry]();
     parseMs = performance.now() - start;
     phase = "compare";
     compare(actual, oracle, "$");
@@ -249,8 +276,9 @@ async function main() {
   const { entryModulePath, version } = setupAcorn();
   const acorn = readFileSync(entryModulePath);
   const inputs = loadInputs({ entryModulePath, includeAcornSelf: true });
-  const driver = buildDriver(inputs);
-  const { parse } = await import(pathToFileURL(entryModulePath).href);
+  const parseDriver = buildDriver(inputs);
+  const driver = parseDriver + publicApiDriver();
+  const { parse, parseExpressionAt, tokenizer } = await import(pathToFileURL(entryModulePath).href);
   const artifact = values.wasm
     ? {
         binary: readFileSync(values.wasm),
@@ -287,15 +315,24 @@ async function main() {
     writeFileSync(join(output, "abort-sites.json"), JSON.stringify(artifact.sites ?? [], null, 2) + "\n");
   }
   const cases = inputs.map((input, index) => ({
-    ...checkCase(module, parse, input, index, artifact.sites),
+    ...checkCase(module, input.name, `case${index}`, () => parse(input.src, input.opts), artifact.sites),
     opts: input.opts,
     sourceSha256: sha256(input.src),
   }));
+  const apiEntries = [
+    ["parseExpressionAt", "expressionAtOffset", () => parseExpressionAt(offsetSource, offset, locationOptions)],
+    ["tokenizer", "tokensWithLocations", () => tokenRecords(tokenizer(offsetSource, locationOptions))],
+  ];
+  // Old replay artifacts predate both API entry points. A new compile, or a partial export set, must run both.
+  const checkPublicApi = !values.wasm || apiEntries.some(([, entry]) => functions.has(entry));
+  const publicApiCases = checkPublicApi
+    ? apiEntries.map(([name, entry, oracle]) => checkCase(module, name, entry, oracle, artifact.sites))
+    : null;
   const passed = cases.filter(({ ok }) => ok).length;
   const report = {
     acornVersion: version,
     acornSha256: sha256(acorn),
-    driverSha256: sha256(driver),
+    driverSha256: sha256(checkPublicApi ? driver : parseDriver),
     binary: { path: artifact.filename, sha256: sha256(artifact.binary), bytes: artifact.binary.length, imports: 0 },
     mode: values.wasm ? "replay" : "required-prepared-compile",
     compileMs: artifact.compileMs ?? null,
@@ -303,17 +340,26 @@ async function main() {
     passed,
     total: cases.length,
     cases,
+    publicApiCases,
   };
   const path = join(output, "report.json");
   writeFileSync(path, JSON.stringify(report, null, 2) + "\n");
   console.log(`[prepared corpus] ${passed}/${cases.length} exact AST matches, report ${path}`);
-  for (const result of cases.filter(({ ok }) => !ok)) {
+  if (publicApiCases) {
+    console.log(
+      `[prepared corpus] ${publicApiCases.filter(({ ok }) => ok).length}/${publicApiCases.length} public API matches`,
+    );
+  } else {
+    console.log("[prepared corpus] historical replay artifact has no public API location checks");
+  }
+  const failures = [...cases, ...(publicApiCases ?? [])].filter(({ ok }) => !ok);
+  for (const result of failures) {
     const unsupported = result.oracleUnsupportedValue;
     console.error(`${result.name} [${result.phase}] ${result.error}`);
     if (unsupported)
       console.error(`  Oracle value type ${unsupported.kind} at ${unsupported.path} is outside the bridge`);
   }
-  if (passed !== cases.length) process.exitCode = 1;
+  if (failures.length) process.exitCode = 1;
 }
 
 main().catch((error) => {

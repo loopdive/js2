@@ -13,14 +13,17 @@ import {
   GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
-  HELD_OBJECT_STATICS,
+  MUTABLE_OBJECT_SELECTOR,
+  OBJECT_STATIC_NAMES,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
   NATIVE_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
+  NATIVE_INTRINSIC_SELECTORS,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
+  REALM_MATH_ALGORITHMS,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
@@ -37,7 +40,6 @@ import {
   OBJECT_PROTOTYPE_ID,
   REALM_OBJECT_ROWS,
   objectPrototypeMethodId,
-  objectStaticId,
   V8_ERROR_KEYS,
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -160,9 +162,7 @@ type Use = NativeObjectAccessRequirements["uses"][number];
 /** (#7354 G1) The catalog id `js.object.intrinsic` answers for `use`, if `use` is a call of it. */
 const intrinsicOf = (use: Use): string | undefined =>
   use.feature === "js.object.intrinsic" && use.selector !== undefined
-    ? use.selector === MATH_OWN_PROPERTIES_SELECTOR
-      ? MATH_ID
-      : NATIVE_VALUE_INTRINSICS[use.selector]
+    ? NATIVE_INTRINSIC_SELECTORS[use.selector]
     : undefined;
 /**
  * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
@@ -283,50 +283,69 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
   creates: (use) => intrinsicOf(use) === "%Object%",
   always: [],
 };
-/**
- * (#7350 condition 2) The members a realm holds of the prototypes `prototypes`: each prototype the IR reads or creates
- * an object of, with its constructor, the methods it always holds, and the methods whose name a use spells as a
- * constant key, or every method where a use's key may be computed. A member not held is then one no key of the
- * program reaches. (#7580) A constructor's own function members (the statics a realm models) are held where a
- * constant key names them: the constructor is an identity row, so a computed key that misses it aborts in the kernel.
- */
+/** Which callable properties a named read, computed descriptor or whole-key query can observe. */
+function pinDataMethods(uses: readonly Use[]) {
+  const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
+  const computed = uses.filter((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
+  return (id: string, mode: "named" | "computed" | "static", always: readonly string[] = []) => {
+    const addresses = (use: Use) =>
+      use.receiverIntrinsicSelector === undefined
+        ? use.creationOccurrence === undefined
+        : NATIVE_INTRINSIC_SELECTORS[use.receiverIntrinsicSelector] === id;
+    const all =
+      mode === "computed"
+        ? computed.length > 0
+        : mode === "static" &&
+          (computed.some(addresses) ||
+            uses.some((use) => use.feature === "js.object.own-names" && addresses(use)) ||
+            (id === MATH_ID &&
+              uses.some(
+                (use) => use.feature === "js.object.for-in-keys" || use.feature === "js.object.descriptors-define",
+              )));
+    const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
+    return row.properties.flatMap((p) =>
+      p.kind === "data" &&
+      p.value.kind === "intrinsic" &&
+      p.key.value !== "constructor" &&
+      (all || keys.has(p.key.value) || always.includes(p.key.value))
+        ? [p.value.id]
+        : [],
+    );
+  };
+}
+/** The reached constructor's static members and prototype methods; implicit conversions also need `always`. */
 const pinnedMembers =
   (prototypes: readonly PinnedPrototype[]) =>
   (uses: readonly Use[], named: ReadonlySet<string>): readonly string[] => {
-    const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
-    const every = uses.some((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
+    const methods = pinDataMethods(uses);
     const queriesPrototype = uses.some(
       (use) =>
         use.feature === "js.object.has-own" && (use.constantKey === "prototype" || use.constantKey === undefined),
     );
-    const mutatesPrototype = (ctor: string) =>
-      uses.some(
-        ({ receiverIntrinsicSelector }) =>
-          receiverIntrinsicSelector !== undefined && NATIVE_VALUE_INTRINSICS[receiverIntrinsicSelector] === ctor,
-      );
+    const isRead = (use: Use) => use.feature === "js.object.get" || use.feature === "js.object.own-descriptor";
     const readsPrototype = uses.some(
-      (use) =>
-        (use.feature === "js.object.get" || use.feature === "js.object.own-descriptor") &&
-        (use.constantKey === "prototype" || use.constantKey === undefined),
+      (use) => isRead(use) && (use.constantKey === "prototype" || use.constantKey === undefined),
     );
     return prototypes.flatMap(({ name, creates, always }) => {
       const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
       if (!uses.some(creates) && !named.has(prototype)) {
-        if (!named.has(ctor) || (!queriesPrototype && !mutatesPrototype(ctor))) return [];
-        // Presence and mutation only need the descriptor. Another read can expose its value through an alias.
+        if (!named.has(ctor)) return [];
+        // A computed read of an unrelated object does not expose this constructor's prototype.
+        // Through an unresolved receiver, a spelled prototype read can still expose it via an alias.
+        const addressesPrototype = uses.some((use) =>
+          use.receiverIntrinsicSelector !== undefined
+            ? NATIVE_INTRINSIC_SELECTORS[use.receiverIntrinsicSelector] === ctor
+            : isRead(use) && use.constantKey === "prototype" && use.creationOccurrence === undefined,
+        );
+        if (!addressesPrototype && !queriesPrototype) return [];
         if (!readsPrototype) return [prototype];
       }
-      const methods = (id: string, computed: boolean) =>
-        modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((row) => row.id === id)!).properties.flatMap((property) => {
-          const key = property.key.value;
-          return property.kind === "data" &&
-            property.value.kind === "intrinsic" &&
-            key !== "constructor" &&
-            (computed || keys.has(key) || always.includes(key))
-            ? [property.value.id]
-            : [];
-        });
-      return [ctor, prototype, ...methods(ctor, false), ...methods(prototype, every)];
+      return [
+        ctor,
+        prototype,
+        ...methods(ctor, name === "Object" && usesSelector(uses, MUTABLE_OBJECT_SELECTOR) ? "static" : "named", always),
+        ...methods(prototype, "computed", always),
+      ];
     });
   };
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
@@ -388,7 +407,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.date-utc",
     ]),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
-    pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
+    pinned: pinnedMembers([
+      { name: "Date", creates: (use) => use.feature === "js.object.create-date", always: DATE_TIME_METHODS },
+    ]),
   },
   // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
   {
@@ -411,6 +432,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone.
   ...REALM_OBJECT_ROWS.map(({ name }): HeldFamily => {
     const members = familyIntrinsics([name]);
+    if (name === "Math")
+      return {
+        members,
+        contracts: new Set(),
+        base: [MATH_ID, ...REALM_MATH_ALGORITHMS.map((method) => realmMethodId(name, method))],
+        pinned: (uses) =>
+          usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) ? pinDataMethods(uses)(MATH_ID, "static") : [],
+      };
     return { members, contracts: new Set(), base: members };
   }),
   // (#7732) The BigInt family: `BigInt`, its prototype and the prototype's native methods, which every BigInt's
@@ -440,7 +469,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "%Object%",
       OBJECT_PROTOTYPE_ID,
       ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map(objectPrototypeMethodId),
-      ...HELD_OBJECT_STATICS.map(objectStaticId),
+      ...OBJECT_STATIC_NAMES.map((name) => realmMethodId("Object", name)),
     ],
     contracts: new Set(["js.object.json-parse"]),
     base: ["%Object%", OBJECT_PROTOTYPE_ID],
@@ -495,26 +524,30 @@ const holdsValue =
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const values = heldValueIds(description);
-  const mathOwnProperties = holdsMathOwnProperties(description);
+  const mathOwnProperties = usesSelector(description.objectUses, MATH_OWN_PROPERTIES_SELECTOR);
+  const mutableObject = usesSelector(description.objectUses, MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
-    if (row.id === MATH_ID && !mathOwnProperties) {
-      const { initialStringKeys: _initialStringKeys, ...identity } = row;
+    const properties = row.properties.filter(holdsValue(values));
+    if (row.id === "%Object%" && mutableObject) {
+      const { fixed: _fixed, identityOnly, ...ordinary } = row;
+      return { ...ordinary, ...(properties.length === row.properties.length ? {} : { identityOnly }), properties };
+    }
+    if (row.id === MATH_ID && (!mathOwnProperties || properties.length !== row.properties.length)) {
+      const { initialStringKeys, ...identity } = row;
       return {
         ...identity,
-        properties: row.properties.filter(
-          (property) => property.kind === "data" && property.value.kind === "intrinsic",
-        ),
+        identityOnly: initialStringKeys!,
+        ...(mathOwnProperties ? { initialStringKeys } : {}),
+        properties: mathOwnProperties
+          ? properties
+          : properties.filter((p) => p.kind === "data" && p.value.kind === "intrinsic"),
       };
     }
-    const properties = row.properties.filter(holdsValue(values));
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
-/** Whether the program reads Math's own properties beyond its functions (`MATH_OWN_PROPERTIES_SELECTOR`). */
-const holdsMathOwnProperties = (description: NativeRealmDescription): boolean =>
-  description.objectUses.some(
-    (use) => use.feature === "js.object.intrinsic" && use.selector === MATH_OWN_PROPERTIES_SELECTOR,
-  );
+const usesSelector = (uses: readonly Use[], selector: number): boolean =>
+  uses.some((use) => use.feature === "js.object.intrinsic" && use.selector === selector);
 /** The catalog rows the realm `description` holds, each as far as a realm models it. */
 const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntrinsic[] =>
   description.catalog.intrinsics.flatMap((row) =>
@@ -549,16 +582,15 @@ export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProp
 export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | undefined {
   if (!description.objectUses.some((use) => use.feature === "js.object.unheld")) return undefined;
   const values = heldValueIds(description);
-  const mathIdentity = !holdsMathOwnProperties(description);
   const blocksWrite = (property: NativeRealmProperty): boolean => property.kind === "accessor" || !property.writable;
   const objects = heldRows(description).flatMap(({ id, identityOnly, properties, callable, heldWith }) => {
-    if (identityOnly || !values.has(id)) return [];
+    if (identityOnly || id === MATH_ID || !values.has(id)) return [];
     // (#7739) A family object's accessor is seeded where its getter (and a setter it has) is held, a function's only
     // where the program can reach one (`familyProperties`).
     const accessors = callable ? description.restrictedFunctionAccessors : heldWith !== undefined;
     const seeded = (property: NativeRealmProperty): boolean =>
       property.kind === "data"
-        ? refersWithin(values, property) && !(mathIdentity && id === MATH_ID && property.value.kind !== "intrinsic")
+        ? refersWithin(values, property)
         : accessors && values.has(property.get) && (property.set === undefined || values.has(property.set));
     const unheld = properties.filter((property) => property.key.kind === "string" && !seeded(property));
     if (unheld.length === 0) return [];

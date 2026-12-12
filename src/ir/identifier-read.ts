@@ -7,15 +7,13 @@
  */
 import ts from "typescript";
 import type { TypeOracle } from "../checker/oracle.js";
-import { calledStaticMemberName, isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
+import { isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
 import { readsGlobalThisObject } from "./builtin-global-binding.js";
-import { exactKey, keyValues } from "./key-values.js";
 import { checkerOracleOf } from "./module-bindings.js";
 import { realmConstructorId } from "./program/builtin-prototype-keys.js";
-import { MATH_ID, unmodelledMathMethod } from "../runtime/contracts/native-realm-catalog.js";
-import { IrInvariantError, IrUnsupportedError } from "./outcomes.js";
+import { IrInvariantError } from "./outcomes.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import type { FunctionValueLoweringPlans } from "./function-object-lowering.js";
 
@@ -89,20 +87,7 @@ export function classifyIdentifierRead<Binding>(
   if (resolver?.isPristineBuiltinGlobal && readsGlobalThisObject(expr, resolver.isPristineBuiltinGlobal))
     return { kind: "global-object" };
   const intrinsic = realmIntrinsicRead(expr, resolver);
-  if (intrinsic !== undefined) {
-    // Folded calls never read the singleton. A dynamic call has to load the actual method,
-    // which may have been replaced through an alias.
-    if (intrinsic === MATH_ID) {
-      const member = calledStaticMemberName(expr, (key) => exactKey(keyValues(key)));
-      if (member !== undefined && unmodelledMathMethod(member))
-        throw new IrUnsupportedError(
-          "method-call-unsupported",
-          "build",
-          `ir/from-ast: Math.${member} has no materialized function for a dynamic call (${cx.funcName})`,
-        );
-    }
-    return { kind: "realm-intrinsic", id: intrinsic };
-  }
+  if (intrinsic !== undefined) return { kind: "realm-intrinsic", id: intrinsic };
   // Selector-admitted on the dynamic host-free lanes only.
   if (isGlobalUndefinedRead(expr, cx) && resolver?.stringIsExternref?.() !== true) return { kind: "global-undefined" };
   if (expr.text === "NaN" || expr.text === "Infinity")

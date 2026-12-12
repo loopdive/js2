@@ -43,6 +43,7 @@ export type NativeBuiltinFunctionBehavior =
  * unread), (#7739) a setter-less one without `set`.
  */
 export type NativeBuiltinPropertyValue =
+  | { readonly kind: "undefined" }
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "number"; readonly value: number }
   | { readonly kind: "intrinsic"; readonly id: string }
