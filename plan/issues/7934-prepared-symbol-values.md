@@ -21,6 +21,8 @@ loc-budget-allow:
 # 2026-12-13: the catalog was 1,473 lines on main after #7932 added the buffer family the same day; the Symbol family
 # adds 57 (its rows share one builder with BigInt's, which removed the twin). Splitting the catalog's family rows into
 # their own modules restructures a module every realm lane edits, so it is its own change: #7976.
+import-cycles-allow:
+  - ir->runtime: 20 # 2026-12-13 (#7934): three IR modules read the well-known-symbol id table (src/runtime/contracts/well-known-symbols.ts, a leaf with no imports); moving that table to src/shared/contracts touches 30 importers across lanes and belongs with the catalog split #7976
 ---
 
 # #7934 — Symbol as a value on the Prepared path
