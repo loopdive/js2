@@ -60,7 +60,8 @@ Reuse, and duplicates removed:
 - `defaultIteratedArray` (`dynamic-for-of.ts`) is the for-of precondition, now callable for a value that is not an
   instruction's argument.
 - `familyConstructor` (`native-realm-catalog.ts`) is the one identity-only constructor row; RegExp, the buffer
-  family (#7932) and the collections each wrote it out before. The catalog's JSON is byte-identical before and after
+  family (#7932) and the collections each wrote it out before, and since the merge with #7934 so did BigInt, Symbol
+  (`familyPrimitiveRows`) and Date, which now pass it their statics. The catalog's JSON is byte-identical before and after
   (compared 2026-12-13).
 - The collections' ids of `originalValueIntrinsics` are read off `collectionRows` instead of a second name list.
 - `familiesOfMethodValue` replaces `realmObjectsOfMethod`: one rule for "a method name read as a value belongs to a
@@ -102,7 +103,7 @@ gates pass. It raised three quality findings and three nits; each is resolved he
 | 2 | duplication: `b.holds(instr, x, b.admitted.filter((kind) => IS_OBJECT[kind]))` twice in `dynamic-collections.ts`, the same filter in `dynamic-regexp-test.ts` and `dynamic-comparisons.ts` | **Fixed.** `objectKinds(kinds)` sits beside `IS_OBJECT` (`dynamic-value-kinds.ts`) and `holdsObject(b, instr, value)` beside `holds` (`dynamic-value-chains.ts`). Both collection sites and `regexpTest` call `holdsObject`; loose equality and the function-operation builders (`dynamic-value-legalization.ts`, a fifth copy of the filter) call `objectKinds`. |
 | 3 | duplication: `successor` (`dynamic-collections.ts`) repeated `countUp`'s step (`dynamic-index-loop.ts`) | **Fixed.** `successor` lives in `dynamic-index-loop.ts`; `countUp` and both collection loops use it. |
 | 4 | nit: the collection declarations in `ordinary-object-callables.ts` sat under the orphaned "#7354 G1 new error" comment | **Fixed.** The block follows the buffer family's (#7932), and the G1 comment is back above `js.object.create-error`, which it describes (it was orphaned on main already). |
-| 5 | nit: `COLLECTION_BRAND` is a second brand table beside `REALM_BRAND` on the same flags word | **Cross-referenced, not folded.** The bits do not collide. Each table's comment now names the other. Folding needs four more rows in `native-realm-catalog.ts`, which is at its 1,500-line ceiling, and `REALM_BRAND`'s keys are brand names where `COLLECTION_BRAND` is read by constructor name. |
+| 5 | nit: `COLLECTION_BRAND` is a second brand table beside `REALM_BRAND` on the same flags word | **Cross-referenced, not folded.** The bits do not collide. The collection table's comment names `REALM_BRAND`; since the merge with #7934 it sits beside the collection table in `src/shared/contracts/keyed-collections.ts`. Folding needs four more rows in `native-realm-catalog.ts`, which is at its 1,500-line ceiling, and `REALM_BRAND`'s keys are brand names where `COLLECTION_BRAND` is read by constructor name. |
 | 6 | nit: `KEYED` lists `getOrInsert` and `getOrInsertComputed` (ES2026), so `typeof Map.prototype.getOrInsert` is "function" where Node 22 answers "undefined" | **Intended.** The member table follows the realm catalog's edition (the current specification draft), as the Set algebra members do, not the Node version of the test box. Both are function objects without an algorithm: a call stops at the realm's named abort. A program that feature-tests them sees the newer answer. |
 
 Second probe pass, 2026-12-13, after the merge with the buffer family (#7932), 14 programs: no wrong answer. Agreeing
@@ -200,3 +201,32 @@ Measured 2026-12-13, local IR standalone, base = main 7dadbffd3 (clean worktree)
 The 705 files ran in one branch run (615 pass on both sides, no file changed status); the base figures for `es5-700`
 are the earlier base run on the same commit. `sub300` was not re-run: the fix changes only programs without a
 collection.
+
+## Merge with the Symbol family and generators (2026-12-13)
+
+Main ab865f9f5 added the Symbol family (#7934) and generators (#7874) to the same nine realm tables. The merge keeps
+both families and main's helpers (`familyPrimitiveRows`, `isFamilyPrimitive`, `unlessTagged`). The `symbol`
+construction arm moved into `dynamic-realm-construction.ts`, this change's one family switch.
+
+`native-realm-catalog.ts` stays at main's 1,530 lines without a grant: `familyConstructor` takes a family's statics
+and writes the BigInt, Symbol and Date constructor rows too, and `COLLECTION_BRAND` moved to
+`src/shared/contracts/keyed-collections.ts`. The catalog's exported data is deep-equal before and after that refactor
+(JSON dump of the module, 2026-12-13).
+
+`tests/issue-3518-native-realm-requirements.test.ts` now lists the 24 collection rows the catalog implements; the
+list was missing on this branch before.
+
+Measured 2026-12-13, local IR standalone (`tests/test262-chunk-dynamic.test.ts`), full runs on both sides: base = main
+ab865f9f5 (clean worktree), branch = merge commit ec027a569.
+
+| Set | Base | Branch | Lost |
+| --- | --- | --- | --- |
+| 700 random ES5 files (`es5-700`) | 611 | 611 | 0 |
+| 300 `built-ins/{Map,Set,WeakMap,WeakSet}` files (`sub300`) | 0 | 198 | 0 |
+| 300 Symbol files (`symbol-300`, 298 judged: the runner does not run the 2 `intl402` files) | 40 | 43 | 0 |
+
+`sub300` rose from 181 to 198 because main's Symbol family is now in scope. Of the 102 files that do not pass, 7 are
+compile errors and 95 fail.
+
+`tests/issue-7350-b3b0-wrapper-catalog.test.ts` ("String: the catalog lists the implemented methods") fails on main
+ab865f9f5 as well: six String methods main implements are missing from its list. Not this change's.
