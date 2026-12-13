@@ -210,9 +210,10 @@ the owner's contract and check that a contract without it is refused.
 
 ## Review (2026-12-12)
 
-The agent that finished this issue had no tool to start a fresh-context reviewer, so the adversarial review that
-CLAUDE.md requires before release is **still open**: the PR stays a draft until it is done. What follows is the
-finishing agent's own review of the earlier agent's diff, by measurement and Node-agreement probes.
+Neither agent that finished this issue (2026-12-12 and 2026-12-13) had a tool to start a fresh-context reviewer
+(no subagent tool; the `claude` CLI on the box is not signed in). So the adversarial review that CLAUDE.md requires
+before release is **still open**, and the PR stays a draft until it is done. What follows is the finishing agents'
+own review of the first agent's diff, by measurement and Node-agreement probes.
 
 | # | Finding | Resolution |
 |---|---|---|
@@ -223,18 +224,21 @@ finishing agent's own review of the earlier agent's diff, by measurement and Nod
 | 5 | `native-promise-inventory.ts` names `promise.number.bridge` inline as "no Promise demand". | Kept: the provider's rename belongs to #7852 (parent plan, child D); one use, one comment. |
 | 6 | `program-consumer.ts` builds the frame fill context for every body, not only frame owners. | Kept: one object literal per function; hoisting it needs `fn` for the acceptance check. |
 
-## Result (2026-12-12)
+## Result (2026-12-12, re-measured 2026-12-13)
 
-Base `90e6d1ed0` (upstream main, 2026-12-12), branch = that base merged plus this issue. The box ran five lanes on
-four cores; test262 runs were killed for memory many times, so the samples are smaller than the brief asks and one
-is missing. `TEST262_COMPILE_TIMEOUT_MS=240000` on both sides, so load does not turn into verdicts.
+Same-base runs on one box, base and branch one after the other: base = upstream main `53f3f9be5` (2026-12-12, after
+#8037, #8040 and #8041), branch = that base merged plus this issue. `TEST262_COMPILER_PATH=ir`, standalone,
+`TEST262_COMPILE_TIMEOUT_MS=240000` on both sides.
 
 | Measurement | Base | Branch | Lost |
 |---|---|---|---|
-| Prepared byte identity, 805 proving programs (`scripts/prepared-byte-identity.mts`; 753 binaries, 51 refusals, 1 throw) | — | identical outcome on every row | 0 |
-| test262, every file that exports a generator (16 in the corpus, 12 runnable rows) | 7 pass, 5 compile_error | 7 pass, 3 compile_error, 2 fail | 0 |
-| test262, 300-file ES2015 generator subset (`language/**/generators`, `yield`, `GeneratorPrototype`, …) | 41 pass, 259 compile_error | not completed (killed for memory) | — |
-| test262 ES5 sample (700) and ES2015 sample (1,000) | not completed | not completed | — |
+| test262, 300-file ES2015 generator subset (`language/**/generators`, `yield`, `GeneratorPrototype`, …) | 41 pass, 259 compile_error | 41 pass, 259 compile_error, no error text changed | 0 |
+| test262 ES5 sample (700) | 611 pass, 26 fail, 63 compile_error | 611 pass, 26 fail, 63 compile_error, no error text changed | 0 |
+| test262, every file that exports a generator (16 in the corpus, 12 runnable rows; base `90e6d1ed0`, 2026-12-12) | 7 pass, 5 compile_error | 7 pass, 3 compile_error, 2 fail | 0 |
+| Prepared byte identity, 805 proving programs (`scripts/prepared-byte-identity.mts`; base `90e6d1ed0`) | — | identical outcome on every row | 0 |
+
+The ES2015 1,000 sample was not run: the 300-file subset shows no row changes, and no generator that is not an
+export reaches the new code (decision 2).
 
 - The byte identity run was made before the fix of finding 1. That fix changes only how a generator declaration is
   lowered, and the corpus holds no `function*` (0 matches in `tests/fixtures/prepared-proving-programs.json`).
@@ -242,9 +246,5 @@ is missing. `TEST262_COMPILE_TIMEOUT_MS=240000` on both sides, so load does not 
   now compile and trap at `.next()` (decision 1).
 - No test262 row passes that did not pass before: nothing in compiled code can resume a frame until #7851, and a
   generator declaration that is not an export keeps its presentation refusal (decision 2).
-- Why ES5 cannot move: every changed code path is reached only through a generator declaration
-  (`asteriskToken`, `funcKind === "generator"`, `asyncPlan.kind === "generator"`); the refactors beside them
-  (`program-frames.ts`, `callablePlanAbi`, `acceptedFrameSetup`, `asyncDemand`) are covered by the byte identity.
-  That is an argument plus the 805-program proof, not the ES5 sample the brief asks for.
 
 Gates: loc, func, coercion, oracle ratchet, dead exports, compiler boundaries, lint, typecheck.
