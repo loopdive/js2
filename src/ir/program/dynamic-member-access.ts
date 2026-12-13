@@ -27,12 +27,27 @@ import {
   provesConstructorOwnMiss,
   UNHELD_ACCESS,
   V8_ERROR_KEYS,
+  isFamilyPrimitive,
   primitivePrototypeName,
   primitivePrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { callPropertyReadBase, propertyReadError } from "./dynamic-property-read-base.js";
-import { MEMBER_ACCESS_ARM, article, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  article,
+  isSymbolKind,
+  type CarrierKind,
+  type ProgramObjects,
+} from "./dynamic-value-kinds.js";
+import {
+  symbolDescriptiveString,
+  unheldSymbolKeyOwners,
+  wellKnownSymbol,
+  wellKnownSymbolNamed,
+  wellKnownSymbolOf,
+} from "./dynamic-symbol.js";
+import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
   TO_OBJECT,
@@ -46,16 +61,21 @@ import {
 } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { carried } from "./dynamic-value-types.js";
-import type { Arm, ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import { isStringOwnKey, STRING_OWN_KEYS, stringConstantRead, stringNumberRead } from "./string-own-properties.js";
-import { heldPrototype, objectRead, primitiveBase, primitiveRead, type Abort } from "./dynamic-member-reads.js";
+import {
+  heldPrototype,
+  isSymbolDescription,
+  objectRead,
+  primitiveBase,
+  primitiveRead,
+  type Abort,
+} from "./dynamic-member-reads.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
-type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
-
 /** The legalization builders a member access is written with. */
 export interface MemberAccessBuilders
-  extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall" | "framed"> {
+  extends RealmErrorBuilders, Pick<ChainBuilders, "splitKinds" | "selectorCall" | "framed"> {
   readonly propertyReadBase?: () => IrFuncRef;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
@@ -79,6 +99,8 @@ export interface MemberAccessBuilders
   readonly objects: ProgramObjects;
   /** (#7579) The program's ToString, and the kinds a computed key's arm narrows. */
   readonly stringOf: Conversion;
+  /** (#7934) The ToString half of a computed key's ToPropertyKey (`conversionBuilders`). */
+  readonly keyTextOf: Conversion;
   readonly kinds: Pick<KnownKinds, "learn">;
   readonly concat: (lhs: IrValueId, rhs: IrValueId, result: IrValueId) => IrInstr;
   /** (#7574) The program can obtain the realm's root, `Object.prototype` (it holds the Object family). */
@@ -86,7 +108,7 @@ export interface MemberAccessBuilders
   /** (#7557) The program can obtain `Function.prototype` (it holds the Function family). */
   readonly functionPrototype: boolean;
   /** Held prototype objects whose built-in iterator descriptor the realm omits. */
-  readonly iteratorPrototypes: readonly string[];
+  readonly unheldSymbolKeys: ReturnType<typeof unheldSymbolKeyOwners>;
   readonly branch: (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType?: IrType) => IrInstr;
   readonly kindChain: (
     instr: IrInstr,
@@ -280,9 +302,15 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "date" ||
     ctor?.family === "object" ||
     ctor?.family === "function" ||
-    ctor?.family === "bigint" ||
+    (ctor !== undefined && isFamilyPrimitive(ctor.family)) ||
     (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));
   if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
+  // (#7934) A well-known symbol is read only and non-configurable on the unchanged `Symbol`: the realm's interned one.
+  const wellKnown = ctor?.family === "symbol" ? wellKnownSymbolNamed(name) : undefined;
+  if (wellKnown !== undefined) {
+    b.kinds.learn(result, ["symbol"]);
+    return wellKnownSymbol(b, wellKnown, result);
+  }
   // (#7354 P1) A method the realm's Object.prototype holds: an object's or a function's read finds it through the
   // realm's [[Get]]; a primitive's wrapper prototype lacks it, and no program can change one (M1), so its read answers
   // Object.prototype's own. The value is a function object, so the function kind must be admitted.
@@ -310,7 +338,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
       return reachable.has(name) &&
         heldPrototype(b, kind) === undefined &&
-        primitivePrototypeMethod(kind, name) === undefined
+        primitivePrototypeMethod(kind, name) === undefined &&
+        !isSymbolDescription(kind, name)
         ? `${primitivePrototypeName(kind)}'s properties`
         : undefined;
     },
@@ -552,11 +581,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
   const resultType = deleting ? BOOLEAN : b.carrier;
   const write = instr.kind === "dyn.member_set" ? instr : undefined;
   const mode = deleting ? "delete" : write === undefined ? "read" : "write";
-  const definition = b.definitions.get(site.key);
-  const iterator =
-    definition?.kind === "call" &&
-    definition.target.binding.kind === "intrinsic" &&
-    definition.target.binding.symbol === "js.object.symbol-iterator";
+  const wellKnown = wellKnownSymbolOf(site.key, b.definitions, (key) => constantKeyOf(b.definitions, key));
   const unread = (r: IrValueId): IrInstr =>
     deleting ? booleanConst(false, r) : b.intrinsic(instr, "js.value.undefined", [], r);
   /** The key as the one `kind` an arm of its chain holds, so a conversion of it there is that kind's alone. */
@@ -586,7 +611,9 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         ? [realmCall("js.object.get", [recv, key, recv], s)]
         : putValue(b, write, key, `Cannot assign to read only property of ${receiver}`, s, throwTypeError);
     };
-    if (iterator) return accessIteratorKey(b, site, r, resultType, (s) => access(site.key, s), abort);
+    const bySymbol = (name: WellKnownSymbolName | undefined) => (s: IrValueId) =>
+      accessSymbolKey(b, site, name, s, resultType, (t) => access(site.key, t), abort);
+    if (wellKnown !== undefined) return bySymbol(wellKnown)(r);
     /**
      * A string key: the abort where a member the realm left out would answer it before any property the chain holds,
      * else answered where the chain holds it, else absent.
@@ -623,37 +650,48 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         b.branch(unheld, (t) => abort(UNPINNED_KEY, t), held, s, resultType),
       ];
     };
-    const withKey = (key: IrValueId, lookup: (out: IrValueId) => IrInstr[]): IrInstr[] =>
+    const withKey = (key: IrValueId, lookup: (out: IrValueId) => IrInstr[], s: IrValueId): IrInstr[] =>
       receiver === "function"
-        ? lookup(r)
-        : guardStringObjectIndices(b, { ...site, key }, { operation, resultType }, undefined, r, abort, lookup);
-    const kinds = b.kindsOf(site.key);
-    if (kinds.length === 1 && kinds[0] === "string") return withKey(site.key, (out) => named(site.key, out));
+        ? lookup(s)
+        : guardStringObjectIndices(b, { ...site, key }, { operation, resultType }, undefined, s, abort, lookup);
+    /** The access by the key's ToString, where it holds one of `kinds` (no Symbol). */
+    const byString = (kinds: readonly CarrierKind[], s: IrValueId): IrInstr[] => {
+      if (kinds.length === 1 && kinds[0] === "string") return withKey(site.key, (out) => named(site.key, out), s);
 
-    // Strings and object coercions can produce any name. Other primitives use the direct access path.
-    const namedKinds = kinds.filter(
-      (kind) => kind === "string" || MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function",
+      // Strings and object coercions can produce any name. Other primitives use the direct access path.
+      const isNamedKind = (kind: CarrierKind) =>
+        kind === "string" || MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
+      const [text, key] = [b.fresh(), b.fresh()];
+      const conversion = [...b.keyTextOf(instr, site.key, text, kinds), carried(text, key)];
+      return [
+        ...conversion,
+        ...withKey(
+          key,
+          (out) =>
+            b.splitKinds(
+              instr,
+              site.key,
+              isNamedKind,
+              (t) => named(key, t),
+              () => (t) => access(key, t),
+              out,
+              resultType,
+              kinds,
+            ),
+          s,
+        ),
+      ];
+    };
+    // (#7934) ToPropertyKey: a Symbol is its own key, any other value its ToString.
+    return b.splitKinds(
+      instr,
+      site.key,
+      isSymbolKind,
+      bySymbol(undefined),
+      (strings) => (s) => byString(strings, s),
+      r,
+      resultType,
     );
-    const [text, key] = [b.fresh(), b.fresh()];
-    const conversion = [...b.stringOf(instr, site.key, text), carried(text, key)];
-    return [
-      ...conversion,
-      ...withKey(key, (out) => {
-        if (namedKinds.length === kinds.length) return named(key, out);
-        if (namedKinds.length === 0) return access(key, out);
-        const lookup = b.fresh();
-        return [
-          ...b.anyKind(instr, namedKinds, site.key, lookup),
-          b.branch(
-            lookup,
-            (s) => named(key, s),
-            (s) => access(key, s),
-            out,
-            resultType,
-          ),
-        ];
-      }),
-    ];
   };
   return {
     operation,
@@ -664,7 +702,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     nullish: (receiver, r, throwTypeError) => {
       if (deleting) return throwTypeError(TO_OBJECT, r);
       const [verb, naming] = write === undefined ? ["read", "reading"] : ["set", "setting"];
-      if (iterator) {
+      if (wellKnown === "iterator") {
         const description = "Symbol(Symbol.iterator)";
         const message =
           write === undefined
@@ -680,7 +718,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         const [text, message] = [b.fresh(), b.fresh()];
         return [
           narrowed,
-          ...b.stringOf(instr, key, text),
+          ...(kind === "symbol" ? symbolDescriptiveString(b, instr, key, text) : b.stringOf(instr, key, text)),
           ...b.framed(`Cannot ${verb} properties of ${receiver} (${naming} '`, text, "')", message),
           ...typeErrorOf(b, message),
           unread(s),
@@ -707,21 +745,28 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
   };
 }
 
-/** A projected Array or String prototype omits its default own iterator. A descriptor above
- * it cannot answer a read or intercept a write. Own properties on the receiver remain usable. */
-function accessIteratorKey(
+/**
+ * (#7934) The access by a Symbol key: the well-known `name`, or one known only at run time. A projected built-in
+ * object omits its own well-known-symbol properties (`unheldSymbolKeyOwners`: an Array or String prototype's default
+ * iterator): a descriptor above one cannot answer a read or intercept a write, and own properties on the receiver
+ * remain usable. A key known only at run time is taken as any of them.
+ */
+function accessSymbolKey(
   b: MemberAccessBuilders,
   { instr, recv, key }: MemberSite,
+  name: WellKnownSymbolName | undefined,
   result: IrValueId,
   resultType: IrType,
   ordinary: (result: IrValueId) => IrInstr[],
   abort: Abort,
 ): IrInstr[] {
-  const prototypes = b.iteratorPrototypes;
+  const prototypes =
+    name === undefined ? [...new Set([...b.unheldSymbolKeys.values()].flat())] : (b.unheldSymbolKeys.get(name) ?? []);
+  const spelled = name === undefined ? "a Symbol key known only at run time" : `Symbol.${name}`;
   const guarded = prototypes.reduceRight<(s: IrValueId) => IrInstr[]>(
     (otherwise, id) => (s) => {
       const { prototype: proto, precedes, instrs } = keyPathReaches(b, recv, id, key);
-      const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[Symbol.iterator]`, out);
+      const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[${spelled}]`, out);
       const unheld = (out: IrValueId) => {
         if (instr.kind !== "dyn.member_set") return missing(out);
         // A writable inherited iterator permits a new own property. If a projected property above
@@ -747,7 +792,7 @@ function accessIteratorKey(
     ...unresolved.instrs,
     b.branch(
       unresolved.unmodelled,
-      (r) => abort("a Symbol.iterator key reaches an unmodelled builtin object", r),
+      (r) => abort(`${name === undefined ? "a Symbol" : `a ${spelled}`} key reaches an unmodelled builtin object`, r),
       guarded,
       result,
       resultType,

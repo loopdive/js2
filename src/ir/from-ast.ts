@@ -147,6 +147,7 @@ import {
   lowerRealmMathCall,
   lowerRealmParseCall,
   objectTagCallReceiver,
+  realmStringCall,
   realmToNumber,
   type RealmParseName,
   tryLowerRealmStaticCall,
@@ -9370,7 +9371,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     (root) => cx.resolver?.isAmbientStringBinding?.(root) === true,
   );
   if (stringBorrow !== undefined) {
-    const receiver = lowerToStringOperand(stringBorrow.receiver, cx);
+    const receiver = toStringOfOperand(lowerExpr(stringBorrow.receiver, cx, irDynamic()), stringBorrow.receiver, cx);
     const args = ts.factory.createNodeArray(stringBorrow.args);
     const result = lowerStringMethodCall(stringBorrow.method, receiver, stringBorrow.receiver, args, cx);
     // invariant (producer-promise): selection claimed the borrow only for a method with a surface row.
@@ -13398,13 +13399,11 @@ function tryLowerAmbientStringToStringCall(expr: ts.CallExpression, cx: LowerCtx
     cx.resolver?.isAmbientStringBinding?.(expr.expression) !== true
   )
     return null;
-  return expr.arguments[0] ? lowerToStringOperand(expr.arguments[0], cx) : cx.builder.emitStringConst("");
+  if (!expr.arguments[0]) return cx.builder.emitStringConst("");
+  const value = lowerExpr(expr.arguments[0], cx, irDynamic());
+  return realmStringCall(value, functionObjectLoweringHost(cx)) ?? toStringOfOperand(value, expr.arguments[0], cx);
 }
 
-/** `String(v)`'s ToString of one operand: the carrier through `dyn.to_string`, a primitive inline. */
-function lowerToStringOperand(operand: ts.Expression, cx: LowerCtx): IrValueId {
-  return toStringOfOperand(lowerExpr(operand, cx, irDynamic()), operand, cx);
-}
 /** ToString of `value`, the evaluated `operand` ((#7697) `parseInt` converts after every argument is evaluated). */
 function toStringOfOperand(value: IrValueId, operand: ts.Expression, cx: LowerCtx): IrValueId {
   const type = cx.builder.typeOf(value);

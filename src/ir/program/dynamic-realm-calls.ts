@@ -11,7 +11,7 @@ import {
   MUTABLE_OBJECT_SELECTOR,
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
-import type { ProgramObjects } from "./dynamic-value-kinds.js";
+import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -189,7 +189,7 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
 export type RealmConstructionBuilders = ChainBuilders & {
-  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
+  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
 };
 
 /**

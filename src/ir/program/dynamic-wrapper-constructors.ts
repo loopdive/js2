@@ -17,6 +17,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { WRAPPER_CONVERSIONS, type RealmConstructor } from "./builtin-prototype-keys.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { carried } from "./dynamic-value-chains.js";
+import { symbolDescriptiveString } from "./dynamic-symbol.js";
 
 type WrapperBuilders = RealmConstructionBuilders & {
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
@@ -35,6 +36,28 @@ export function dynamicWrapperConstruction(
     ...conversion(b, instr, ctor, args[0], primitive),
     ...b.selectorCall("js.object.create-wrapper", [primitive], ctor.selector, instr.result!),
   ];
+}
+
+/**
+ * (#7934) `String(value)`'s string: called as a function it describes a Symbol (§22.1.1.1 step 2.a); `new String`
+ * and every other value take ToString.
+ */
+function stringOfValue(b: WrapperBuilders, instr: RealmConstruction, value: IrValueId, result: IrValueId): IrInstr[] {
+  const kinds = b.kinds.kindsOf(value);
+  if (instr.kind === "dyn.construct" || !kinds.includes("symbol")) return b.stringOf(instr, value, result);
+  return b.kindChain(
+    instr,
+    value,
+    result,
+    (kind, r) =>
+      kind === "symbol" ? symbolDescriptiveString(b, instr, value, r) : b.stringOf(instr, value, r, [kind]),
+    kinds,
+  );
+}
+
+/** `IR_DYN_STRING_CALL(value)`: the plain `String(value)` the front end plans, into the call's result. */
+export function dynamicStringCall(b: WrapperBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  return stringOfValue(b, instr, instr.args[0]!, instr.result!);
 }
 
 /** The constructor's conversion of `value` (`WRAPPER_CONVERSIONS`), as a carrier primitive into `result`. */
@@ -60,7 +83,7 @@ function conversion(
   switch (rule.to) {
     case "string":
       return into(
-        value === undefined ? [b.text(rule.absent, converted)] : b.stringOf(instr, value, converted),
+        value === undefined ? [b.text(rule.absent, converted)] : stringOfValue(b, instr, value, converted),
         undefined,
       );
     case "number":

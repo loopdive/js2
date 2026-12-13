@@ -448,7 +448,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.define-data",
   "js.object.define-accessor",
   "js.object.define-attributes",
-  "js.object.symbol-iterator",
+  "js.object.well-known-symbol",
   "js.object.get",
   "js.object.key-path-unresolved",
   "js.object.try-array-push-one",
@@ -538,6 +538,9 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.bigint-from-number",
   "js.object.bigint-to-string",
   "js.object.is-bigint",
+  "js.object.symbol-create",
+  "js.object.symbol-description",
+  "js.object.is-symbol",
   "js.object.has-resolved",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
@@ -567,7 +570,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.define-data",
   "native.js.object.define-accessor",
   "native.js.object.define-attributes",
-  "native.js.object.symbol-iterator",
+  "native.js.object.well-known-symbol",
   "native.js.object.get",
   "native.js.object.key-path-unresolved",
   "native.js.object.try-array-push-one",
@@ -657,6 +660,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.bigint-from-number",
   "native.js.object.bigint-to-string",
   "native.js.object.is-bigint",
+  "native.js.object.symbol-create",
+  "native.js.object.symbol-description",
+  "native.js.object.is-symbol",
   "native.js.object.has-resolved",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];

@@ -28,6 +28,7 @@ const pair = (values: readonly IrValueId[]): Pair => [values[0]!, values[1]!];
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
 const STRING: readonly CarrierKind[] = ["string"];
 const BIGINT: readonly CarrierKind[] = ["bigint"];
+const SYMBOL: readonly CarrierKind[] = ["symbol"];
 const NUMBER: readonly CarrierKind[] = ["number"];
 
 const numberEqual = (lhs: IrValueId, rhs: IrValueId, result: IrValueId, resultType: IrType): IrInstr => ({
@@ -186,7 +187,8 @@ export function comparisonBuilders(
    * `undefined` or `null` equals nothing here (the other side is neither), two strings compare as strings, and any
    * other pair as numbers (a Boolean's ToNumber first, steps 9-10, and a string's against a number, steps 5-6, are one
    * rule). (#7732) Two BigInts are equal as strict equality has them (step 1); a BigInt against a number or a string
-   * (steps 6-7, 12-13) reaches ToNumber's run-time abort.
+   * (steps 6-7, 12-13) reaches ToNumber's run-time abort. (#7934) A Symbol equals only itself (steps 1, 14): no
+   * conversion of it or of the other side runs once the object side is a primitive.
    */
   const looseEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
     const type = instr.resultType!;
@@ -198,7 +200,7 @@ export function comparisonBuilders(
     const converted = (r: IrValueId): IrInstr[] => {
       const { instrs, values: primitives } = primitivesOf(instr, operands);
       const values = pair(primitives);
-      // Two strings, or (#7732) two BigInts.
+      // Two strings, (#7732) two BigInts, or (#7934) a Symbol and any primitive.
       const equalStrings = (s: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", values, s)];
       const equalNumbers = (numbers: readonly IrValueId[], s: IrValueId): IrInstr[] => [
         numberEqual(numbers[0]!, numbers[1]!, s, type),
@@ -212,7 +214,14 @@ export function comparisonBuilders(
             choose(
               operandsHold(instr, "every", values, BIGINT),
               equalStrings,
-              (t) => textOrNumber(instr, values, equalStrings, equalNumbers, t, type),
+              (t) =>
+                choose(
+                  operandsHold(instr, "some", values, SYMBOL),
+                  equalStrings,
+                  (u) => textOrNumber(instr, values, equalStrings, equalNumbers, u, type),
+                  t,
+                  type,
+                ),
               s,
               type,
             ),

@@ -161,6 +161,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%BigInt%",
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",
+      "%Symbol%",
+      "%Symbol.prototype.toString%",
+      "%Symbol.prototype.valueOf%",
+      "%get Symbol.prototype.description%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",
