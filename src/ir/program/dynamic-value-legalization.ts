@@ -87,12 +87,12 @@ import {
 } from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
-  IS_OBJECT,
   KINDS_OF_TYPEOF,
   TYPEOF_NAME,
   admittedKinds,
   carrierKindOf,
   holdsFamily,
+  objectKinds,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand } from "./function-value-projection.js";
@@ -197,7 +197,7 @@ export function legalizeDynamicValues(
   const functionOperations = {
     ...builders,
     program,
-    objects: admitted.filter((kind) => IS_OBJECT[kind]),
+    objects: objectKinds(admitted),
     nonConstructors: heldNonConstructors(program),
   };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the

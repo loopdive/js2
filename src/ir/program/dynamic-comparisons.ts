@@ -15,7 +15,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { RELATIONAL_OPERATORS, type RelationalOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { I32, booleanConst, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
-import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
+import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 
 /** The relational operator the front-end helper `symbol` stands for, if it is one. */
 export const relationalOfHelper = (symbol: string): RelationalOperator | undefined =>
@@ -193,7 +193,7 @@ export function comparisonBuilders(
     const answer = (value: boolean) => (r: IrValueId) => [booleanConst(value, r)];
     const bothNullish = (r: IrValueId): IrInstr[] =>
       choose(operandsHold(instr, "every", operands, NULLISH), answer(true), answer(false), r, type);
-    const objects = admitted.filter((kind) => IS_OBJECT[kind]);
+    const objects = objectKinds(admitted);
     const identity = (r: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", operands, r)];
     const converted = (r: IrValueId): IrInstr[] => {
       const { instrs, values: primitives } = primitivesOf(instr, operands);

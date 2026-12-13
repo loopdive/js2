@@ -410,7 +410,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
 const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
 /** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
 const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
-  KEYED_COLLECTIONS.filter(({ native }) => native.includes(name));
+  KEYED_COLLECTIONS.filter(({ native }) => native.some((method) => method === name));
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain
  * object's method (`log` is the console's, and would be Math's too) is held only with its object, (#7933) a keyed

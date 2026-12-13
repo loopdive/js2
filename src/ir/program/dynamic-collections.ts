@@ -9,18 +9,23 @@
  * {@link collectionMethod} is one prototype method behind RequireInternalSlot; {@link dynamicCollectionConstruction}
  * is the constructor, which adds an iterable's entries through the adder it reads off the new object.
  */
-import { COLLECTION_ENTRY, KEYED_COLLECTIONS, type KeyedCollection } from "../../shared/contracts/keyed-collections.js";
+import {
+  COLLECTION_ENTRY,
+  KEYED_COLLECTIONS,
+  type CollectionMethod,
+  type KeyedCollection,
+} from "../../shared/contracts/keyed-collections.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { COLLECTION_BRAND, realmMethodId, type RealmConstructor } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { defaultIteratedArray } from "./dynamic-for-of.js";
-import { slotLoop } from "./dynamic-index-loop.js";
+import { slotLoop, successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, getNamed, realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
-import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { holdsObject, type Arm } from "./dynamic-value-chains.js";
+import { isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** A method's operands once its receiver is known to be the collection: `args` may be shorter than its parameters. */
@@ -121,11 +126,7 @@ const put: Algorithm = (b, collection, operands, result) => {
     carried(receiver, r),
   ];
   if (!collection.weak) return [...entry.instrs, ...store(result)];
-  const held = b.holds(
-    instr,
-    entry.key,
-    b.admitted.filter((kind) => IS_OBJECT[kind]),
-  );
+  const held = holdsObject(b, instr, entry.key);
   const invalid: Arm = (r) =>
     typeErrorAnswer(b, instr, `Invalid value used ${collection.keyed ? "as weak map key" : "in weak set"}`, r);
   return [...entry.instrs, ...held.instrs, b.branch(held.cond, store, invalid, result, CARRIER)];
@@ -135,12 +136,6 @@ const clear: Algorithm = (b, _collection, { instr, receiver }, result) => [
   realmCall("js.object.collection-clear", [receiver]),
   b.intrinsic(instr, "js.value.undefined", [], result),
 ];
-
-/** `index + 1` into `result`. */
-function successor(b: ObjectStaticBuilders, index: IrValueId, result: IrValueId): IrInstr[] {
-  const one = b.fresh();
-  return [numberConst(1, one), { kind: "binary", op: "f64.add", lhs: index, rhs: one, result, resultType: F64 }];
-}
 
 /**
  * §24.1.3.5 / §24.2.3.6: the callback sees each live entry once, in insertion order, with the entries it adds while it
@@ -188,7 +183,7 @@ const forEach: Algorithm = (b, collection, { instr, receiver, args }, result) =>
   return [...callback.instrs, ...callable.instrs, b.branch(callable.cond, visit, invalid, result, CARRIER)];
 };
 
-const ALGORITHMS: Readonly<Record<string, Algorithm>> = {
+const ALGORITHMS: Readonly<Record<CollectionMethod, Algorithm>> = {
   add: put,
   clear,
   delete: remove,
@@ -199,7 +194,7 @@ const ALGORITHMS: Readonly<Record<string, Algorithm>> = {
 };
 
 /** The name of the collection's adder, which its constructor reads (`set` of a keyed one, else `add`). */
-const adderName = (collection: KeyedCollection): string => (collection.keyed ? "set" : "add");
+const adderName = (collection: KeyedCollection): CollectionMethod => (collection.keyed ? "set" : "add");
 
 /**
  * The method `name` of `collection`'s prototype called on `call`'s receiver: RequireInternalSlot's TypeError for any
@@ -208,7 +203,7 @@ const adderName = (collection: KeyedCollection): string => (collection.keyed ? "
 export function collectionMethod(
   b: ObjectStaticBuilders,
   collection: KeyedCollection,
-  name: string,
+  name: CollectionMethod,
   call: BuiltinCall,
   result: IrValueId,
 ): IrInstr[] {
@@ -224,7 +219,7 @@ export function collectionMethod(
       const branded = b.fresh();
       return [
         ...b.selectorCall("js.object.has-brand", [receiver], COLLECTION_BRAND[collection.name], branded),
-        b.branch(branded, (s) => ALGORITHMS[name]!(b, collection, call, s), incompatible, r, CARRIER),
+        b.branch(branded, (s) => ALGORITHMS[name](b, collection, call, s), incompatible, r, CARRIER),
       ];
     },
     receiverKinds(b, receiver, call.detached),
@@ -264,11 +259,7 @@ function addEntries(
     if (!collection.keyed) return add([item]);
     const [key, value] = [b.fresh(), b.fresh()];
     const [readKey, readValue] = [getNamed(b, item, "0", key), getNamed(b, item, "1", value)];
-    const object = b.holds(
-      instr,
-      item,
-      b.admitted.filter((kind) => IS_OBJECT[kind]),
-    );
+    const object = holdsObject(b, instr, item);
     const fields: Arm = (r) => [
       ...readKey.instrs,
       readKey.get,

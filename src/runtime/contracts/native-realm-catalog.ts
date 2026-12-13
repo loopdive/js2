@@ -288,7 +288,7 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
 }
 /**
  * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
- * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
+ * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object, … `COLLECTION_BRAND` goes on above.
  */
 export const REALM_BRAND = {
   error: 0x800,
@@ -299,7 +299,7 @@ export const REALM_BRAND = {
   dataView: 0x10000,
   arguments: 0x40000,
 } as const;
-/** (#7933) The brand of each keyed collection's internal slot ([[MapData]], …), further bits of the same flags. */
+/** (#7933) The brand of each keyed collection's internal slot ([[MapData]], …): `REALM_BRAND`'s next free bits. */
 export const COLLECTION_BRAND = { Map: 0x100000, Set: 0x200000, WeakMap: 0x400000, WeakSet: 0x800000 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [

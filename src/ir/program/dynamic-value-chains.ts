@@ -31,6 +31,7 @@ import {
   carrierKindOf,
   holdsFamily,
   holdsRealmObject,
+  objectKinds,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -313,6 +314,9 @@ export function chainBuilders(
   };
 }
 export type ChainBuilders = ReturnType<typeof chainBuilders>;
+/** Whether the once-evaluated `value` is an object (`holds`, of the admitted object kinds). */
+export const holdsObject = (b: Pick<ChainBuilders, "holds" | "admitted">, instr: IrInstr, value: IrValueId) =>
+  b.holds(instr, value, objectKinds(b.admitted));
 
 /** (#7486) The reasons of the conversions' run-time aborts. */
 const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a program that creates no function value";

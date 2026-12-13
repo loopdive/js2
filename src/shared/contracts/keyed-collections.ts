@@ -3,6 +3,9 @@
 /** A prototype member: its name and `length`. */
 type Member = readonly [name: string, length: number];
 
+/** The prototype methods that have an algorithm on the Prepared path (`dynamic-collections.ts` holds one for each). */
+export type CollectionMethod = "add" | "clear" | "delete" | "forEach" | "get" | "has" | "set";
+
 /**
  * (#7933) One keyed collection constructor (§24.1-24.4): its prototype's members, of which `native` have an algorithm
  * on the Prepared path, and whether its entries are keyed (`[key, value]`, a Map's) and its keys held weakly.
@@ -12,7 +15,7 @@ export interface KeyedCollection {
   readonly keyed: boolean;
   readonly weak: boolean;
   readonly members: readonly Member[];
-  readonly native: readonly string[];
+  readonly native: readonly CollectionMethod[];
   /** A member that is another member's function object (§24.2.3.8: `Set.prototype.keys` is `values`). */
   readonly aliases?: readonly (readonly [name: string, target: string])[];
 }

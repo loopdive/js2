@@ -98,6 +98,12 @@ export function slotLoop(
   ];
 }
 
+/** `index + 1` into `result`: the step of a loop that counts up by one. */
+export function successor(b: Pick<Builders, "fresh">, index: IrValueId, result: IrValueId): IrInstr[] {
+  const one = b.fresh();
+  return [numberConst(1, one), { kind: "binary", op: "f64.add", lhs: index, rhs: one, result, resultType: F64 }];
+}
+
 /**
  * {@link slotLoop} counting up by one from `start` while below `end`, running `body` at each index; with `until`, it
  * also stops at the first index where `until` holds (the condition's extension).
@@ -110,7 +116,6 @@ function countUp(
   body: (index: IrValueId) => IrInstr[],
   until?: IndexTest,
 ): IrInstr[] {
-  const one = b.fresh();
   const below = (index: IrValueId, result: IrValueId): IrInstr => ({
     kind: "binary",
     op: "f64.lt",
@@ -133,11 +138,5 @@ function countUp(
           };
           return [below(index, inRange), b.branch(inRange, unfound, (r) => [booleanConst(false, r)], result, BOOLEAN)];
         };
-  return [
-    numberConst(1, one),
-    ...slotLoop(b, slot, start, proceeds, (index, next) => [
-      ...body(index),
-      { kind: "binary", op: "f64.add", lhs: index, rhs: one, result: next, resultType: F64 },
-    ]),
-  ];
+  return slotLoop(b, slot, start, proceeds, (index, next) => [...body(index), ...successor(b, index, next)]);
 }

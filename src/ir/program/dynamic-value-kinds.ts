@@ -117,6 +117,9 @@ export const IS_OBJECT: Readonly<Record<CarrierKind, boolean>> = {
   function: true,
   object: true,
 };
+/** The kinds of `kinds` whose values are objects. */
+export const objectKinds = (kinds: readonly CarrierKind[]): readonly CarrierKind[] =>
+  kinds.filter((kind) => IS_OBJECT[kind]);
 
 /**
  * How ToNumber (§7.1.4) answers each kind: the primitive unboxer (a number its payload, a Boolean 0/1, `undefined`

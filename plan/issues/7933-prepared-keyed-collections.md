@@ -4,8 +4,8 @@ title: "Prepared IR path: Map, Set, WeakMap and WeakSet as realm globals with na
 status: done
 assignee: ttraenkler/claude-es2015-collections
 created: 2026-12-09
-updated: 2026-12-12
-completed: 2026-12-12
+updated: 2026-12-13
+completed: 2026-12-13
 priority: high
 horizon: m
 feasibility: medium
@@ -92,11 +92,18 @@ Acceptance:
 
 ## Adversarial review
 
-**Not done: the PR stays a draft until it is.** Neither session that worked on this lane could start a
-fresh-context review agent (the second one, 2026-12-13, had no agent tool and the `claude` CLI in the container is not
-signed in). The inputs are ready for whoever runs it: the diff is `git diff origin/main...claude/es2015-collections`,
-the brief is `/home/user/es6/REVIEW-brief.md`. What stands in for it until then is the author's own probes (Prepared
-standalone node-agreement harness), which are not a substitute.
+**Verdict of the fresh-context review, 2026-12-13: READY.** The reviewer got the diff, the plan and the IR quality
+rule, not the author's conclusion (`/home/user/es6/reviews/collections.md`). Its probes found no wrong answer and the
+gates pass. It raised three quality findings and three nits; each is resolved here:
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | quality: `KeyedCollection.native` (`string[]`) and `ALGORITHMS` (`Record<string, …>`) had to list the same names, unchecked, and `ALGORITHMS[name]!` hid a drift | **Fixed.** `keyed-collections.ts` exports the union `CollectionMethod`; `native` is `readonly CollectionMethod[]`, `ALGORITHMS` is `Record<CollectionMethod, Algorithm>`, `collectionMethod` takes a `CollectionMethod`, and the `!` is gone. A name in one list and not the other no longer typechecks. |
+| 2 | duplication: `b.holds(instr, x, b.admitted.filter((kind) => IS_OBJECT[kind]))` twice in `dynamic-collections.ts`, the same filter in `dynamic-regexp-test.ts` and `dynamic-comparisons.ts` | **Fixed.** `objectKinds(kinds)` sits beside `IS_OBJECT` (`dynamic-value-kinds.ts`) and `holdsObject(b, instr, value)` beside `holds` (`dynamic-value-chains.ts`). Both collection sites and `regexpTest` call `holdsObject`; loose equality and the function-operation builders (`dynamic-value-legalization.ts`, a fifth copy of the filter) call `objectKinds`. |
+| 3 | duplication: `successor` (`dynamic-collections.ts`) repeated `countUp`'s step (`dynamic-index-loop.ts`) | **Fixed.** `successor` lives in `dynamic-index-loop.ts`; `countUp` and both collection loops use it. |
+| 4 | nit: the collection declarations in `ordinary-object-callables.ts` sat under the orphaned "#7354 G1 new error" comment | **Fixed.** The block follows the buffer family's (#7932), and the G1 comment is back above `js.object.create-error`, which it describes (it was orphaned on main already). |
+| 5 | nit: `COLLECTION_BRAND` is a second brand table beside `REALM_BRAND` on the same flags word | **Cross-referenced, not folded.** The bits do not collide. Each table's comment now names the other. Folding needs four more rows in `native-realm-catalog.ts`, which is at its 1,500-line ceiling, and `REALM_BRAND`'s keys are brand names where `COLLECTION_BRAND` is read by constructor name. |
+| 6 | nit: `KEYED` lists `getOrInsert` and `getOrInsertComputed` (ES2026), so `typeof Map.prototype.getOrInsert` is "function" where Node 22 answers "undefined" | **Intended.** The member table follows the realm catalog's edition (the current specification draft), as the Set algebra members do, not the Node version of the test box. Both are function objects without an algorithm: a call stops at the realm's named abort. A program that feature-tests them sees the newer answer. |
 
 Second probe pass, 2026-12-13, after the merge with the buffer family (#7932), 14 programs: no wrong answer. Agreeing
 with Node: collections holding ArrayBuffer and DataView keys and every tag of both families in one program; key
@@ -119,10 +126,8 @@ First probe pass, 2026-12-12. It found three defects, all fixed in this PR:
    the collection family answers through `tagAnswer`, as `Object.prototype.toString.call` already did
    (`dynamic-value-chains.ts`).
 
-Open points for the reviewer:
+Known limits, stated for the record:
 
-- `KeyedCollection.native` (the table) and `ALGORITHMS` (`dynamic-collections.ts`) must name the same methods; nothing
-  checks it at compile time.
 - `familiesOfMethodValue` gives the ungated rung names precedence. Today only `forEach` is in both sets (measured:
   no realm plain object method overlaps a rung name), so no existing program changes.
 - A `size` getter called as a function value (`descriptor.get.call(map)`) stops at the realm's named abort ("call
@@ -130,19 +135,23 @@ Open points for the reviewer:
 
 ## Result
 
-Local IR standalone runs (`tests/test262-chunk-dynamic.test.ts`, 2026-12-13), base = main 53f3f9be5, branch = that
-main merged with this change (87f137831). "Lost" = passes on base, not on the branch.
+Local IR standalone runs (`tests/test262-chunk-dynamic.test.ts`), re-measured 2026-12-13 after the review fixes:
+base = main 7dadbffd3 (a clean worktree), branch = that main merged with this change plus the review fixes. Both sets
+ran in full on both sides. "Lost" = passes on base, not on the branch.
 
 | Set | Base | Branch | Lost |
 | --- | --- | --- | --- |
 | 300 of the 537 `built-ins/{Map,Set,WeakMap,WeakSet}` files (`sub300`) | 0 | 181 | 0 |
-| 700 random ES5 files (`es5-700`) | 611 (run only on the 89 files the branch does not pass: none passes) | 611 | 0 |
+| 700 random ES5 files (`es5-700`) | 611 | 611 | 0 |
 | 1,000 random ES2015 files | not run | not run | not measured |
+
+The `sub300` branch run itself gave 178 passes and 4 compile timeouts (10 s limit, box at load 12 with other lanes'
+runs). The 4 files re-run on the idle box: 3 pass, 1 fails (`WeakSet/length.js`, a constructor property descriptor),
+which gives the 181 of the run before the review. On ES5 no file changed status in either direction.
 
 Per constructor on `sub300`: Map 45 / 86, Set 65 / 106, WeakMap 39 / 60, WeakSet 32 / 48.
 
-Not measured: the other 237 family files and the 1,000 sample. Base was not run on the 611 ES5 files the branch
-passes, so its 611 is a lower bound that cannot hide a loss. The merge queue's ES5 gate is the complete check.
+Not measured: the other 237 family files and the 1,000 sample. The merge queue's ES5 gate is the complete check.
 
 What remains in the family (the 119 `sub300` files that do not pass), by cause:
 
