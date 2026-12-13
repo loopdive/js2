@@ -32,6 +32,7 @@ import {
   carrierKindOf,
   holdsFamily,
   holdsRealmObject,
+  objectKinds,
   isSymbolKind,
   type CarrierKind,
   type LegalizationProgram,
@@ -337,6 +338,9 @@ export function chainBuilders(
   };
 }
 export type ChainBuilders = ReturnType<typeof chainBuilders>;
+/** Whether the once-evaluated `value` is an object (`holds`, of the admitted object kinds). */
+export const holdsObject = (b: Pick<ChainBuilders, "holds" | "admitted">, instr: IrInstr, value: IrValueId) =>
+  b.holds(instr, value, objectKinds(b.admitted));
 /** A conversion of the once-evaluated `value` into `result`, over the kinds it may hold (`held`). */
 export type Conversion = (
   instr: IrInstr,
@@ -408,9 +412,10 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           : program.objects.deletes ||
               program.objects.argumentsObjects ||
               holdsRealmObject(program) ||
+              holdsFamily(program, "collection") ||
               holdsFamily(program, "buffer")
-            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7932) a
-              // buffer's tag is its prototype's.
+            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932) a
+              // keyed collection's or a buffer's tag is its prototype's.
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),

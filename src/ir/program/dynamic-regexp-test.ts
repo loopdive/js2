@@ -17,9 +17,9 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
 import { realmCall, typeErrorThen, unlessUndefined } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
-import { IS_OBJECT, holdsFamily, holdsRegExpExec } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
-import { type Arm, I32, booleanConst } from "./dynamic-value-chains.js";
+import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { globalMatch } from "./regexp-global-match.js";
@@ -37,7 +37,6 @@ const OBJECT_KINDS = ["object", "function"] as const;
 /** RegExp.prototype.test applies ToString before RegExpExec and reports whether it returned an object. */
 export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver, args } = call;
-  const objects = b.admitted.filter((kind) => IS_OBJECT[kind]);
   const incompatible = (r: IrValueId): IrInstr[] =>
     regexpTypeError(b, call, "RegExp.prototype.test requires an object receiver", r);
   const object: Arm = (r) => {
@@ -54,8 +53,8 @@ export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: I
       ),
     ];
   };
-  const isObject = b.fresh();
-  return [...b.anyKind(instr, objects, receiver, isObject), b.branch(isObject, object, incompatible, result, CARRIER)];
+  const isObject = holdsObject(b, instr, receiver);
+  return [...isObject.instrs, b.branch(isObject.cond, object, incompatible, result, CARRIER)];
 }
 
 /** RegExp.prototype.exec is RegExpBuiltinExec on a branded receiver: the brand, then ToString, then the match. */

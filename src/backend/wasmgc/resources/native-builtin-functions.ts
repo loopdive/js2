@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { COLLECTION_FIELD } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -105,6 +106,8 @@ export interface NativeBuiltinFunctionDependencies {
    */
   readonly wrappers?: NativeRealmWrappers;
   readonly date?: TypeReservation;
+  /** (#7933) The keyed collections' carrier. */
+  readonly collection?: TypeReservation;
   readonly regexp?: TypeReservation;
   /** (#7932) Where the realm holds the buffer family: the carrier of an ArrayBuffer and a DataView. */
   readonly buffer?: TypeReservation;
@@ -209,9 +212,17 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     required.some((key) => !Object.hasOwn(d, key)) ||
     Object.keys(d).some(
       (key) =>
-        ![...required, "errorCreate", "accessorCalls", "wrappers", "date", "regexp", "buffer", "algorithms"].includes(
-          key,
-        ),
+        ![
+          ...required,
+          "errorCreate",
+          "accessorCalls",
+          "wrappers",
+          "date",
+          "regexp",
+          "collection",
+          "buffer",
+          "algorithms",
+        ].includes(key),
     )
   )
     fail("unexpected dependency input");
@@ -262,12 +273,26 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     )
       fail("RegExp is not an ordinary carrier with a private matcher slot");
   }
+  if (d.collection) {
+    const shape = d.collection.object;
+    if (
+      shape.kind !== "struct" ||
+      shape.superTypeIdx !== objects.typeIndex ||
+      shape.fields.length !== COLLECTION_FIELD.size + 1
+    )
+      fail("a keyed collection is not an ordinary carrier with its private entry slots");
+  }
   if (d.buffer) {
     const shape = d.buffer.object;
     if (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true)
       fail("the buffer carrier is not a final subtype of the ordinary carrier");
   }
-  const subtyped = wrapperSubtypes || d.date !== undefined || d.regexp !== undefined || d.buffer !== undefined;
+  const subtyped =
+    wrapperSubtypes ||
+    d.date !== undefined ||
+    d.regexp !== undefined ||
+    d.collection !== undefined ||
+    d.buffer !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
@@ -341,6 +366,7 @@ export function reserveNativeBuiltinFunctionResources(
 ): NativeBuiltinFunctionReservations {
   if (tx.state !== "reserving") fail("invalid reservation phase");
   if (d.date) tx.assertTypeReservation(d.date);
+  if (d.collection) tx.assertTypeReservation(d.collection);
   if (d.regexp) tx.assertTypeReservation(d.regexp);
   if (d.buffer) tx.assertTypeReservation(d.buffer);
   const inventory = dependencies(tx, d),

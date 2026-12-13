@@ -13,6 +13,11 @@ import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
+  KEYED_COLLECTIONS,
+  type KeyedCollection,
+  type KeyedCollectionName,
+} from "../../shared/contracts/keyed-collections.js";
+import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
   BUFFER_CONSTRUCTORS,
@@ -137,6 +142,7 @@ interface RealmFamilyNames {
   readonly object: "Object";
   readonly function: "Function";
   readonly bigint: "BigInt";
+  readonly collection: KeyedCollectionName;
   readonly buffer: BufferConstructor;
   readonly symbol: "Symbol";
 }
@@ -167,12 +173,6 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
-/**
- * The realm plain objects that have a method `name` (`log` is the console's, and would be Math's too): a value read
- * under that name is one of theirs, held only with its object.
- */
-export const realmObjectsOfMethod = (name: string): readonly RealmObject[] =>
-  REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name));
 export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"];
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
@@ -198,6 +198,10 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
   ...constructors("bigint", ["BigInt"]),
+  ...constructors(
+    "collection",
+    KEYED_COLLECTIONS.map(({ name }) => name),
+  ),
   ...constructors("buffer", BUFFER_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
 ]);
@@ -349,9 +353,20 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
   return stringKeys(propertiesOf(intrinsicIds));
 }
 
-/** A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. */
-const catalogKeys = stringKeys(NATIVE_REALM_CATALOG.intrinsics.flatMap(({ properties }) => properties));
-export const isRealmCatalogKey = (key: string): boolean => catalogKeys.has(key);
+const COLLECTION_PROTOTYPE_IDS: ReadonlySet<string> = new Set(
+  KEYED_COLLECTIONS.map(({ name }) => `%${name}.prototype%`),
+);
+const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
+  stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
+const ungatedCatalogKeys = catalogKeysWhere((id) => !COLLECTION_PROTOTYPE_IDS.has(id));
+const collectionCatalogKeys = catalogKeysWhere((id) => COLLECTION_PROTOTYPE_IDS.has(id));
+/**
+ * A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. (#7933) A keyed
+ * collection's prototype is in no chain of a program that holds no collection (`holdsCollections`), so a name only
+ * those prototypes catalogue (`get`, `set`, `has`) misses there for certain.
+ */
+export const isRealmCatalogKey = (key: string, holdsCollections: boolean): boolean =>
+  ungatedCatalogKeys.has(key) || (holdsCollections && collectionCatalogKeys.has(key));
 
 /** The string keys `Object.prototype` owns (§20.1.3, Annex B.2.2 included). */
 export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
@@ -417,9 +432,27 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   statics: HELD_OBJECT_STATICS,
 } as const);
+const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
+/** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
+const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
+  KEYED_COLLECTIONS.filter(({ native }) => native.some((method) => method === name));
+/**
+ * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain
+ * object's method (`log` is the console's, and would be Math's too) is held only with its object, (#7933) a keyed
+ * collection's only with a collection. None for a name some rung group of {@link BUILTIN_RUNG_NAMES} holds in any
+ * program (`forEach` is Array.prototype's too).
+ */
+export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
+  UNGATED_VALUE_NAMES.has(name)
+    ? []
+    : [
+        ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
+        ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
+      ];
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
-  ...Object.values(BUILTIN_RUNG_NAMES).flat(),
+  ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
+  ...KEYED_COLLECTIONS.flatMap(({ native }) => native),
 ]);
 
 /** (#7557) The catalog id of a wrapper prototype's method `name` (`%Number.prototype.valueOf%`). */

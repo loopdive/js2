@@ -109,8 +109,6 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (`Object.prototype.toString`'s "Error" tag) or an Array exotic object (IsArray, the "Array" tag).
   "js.object.has-brand": declaration("js.object.has-brand", [EXTERNAL, I32], [BOOLEAN]),
   "js.object.is-ordinary-carrier": declaration("js.object.is-ordinary-carrier", [EXTERNAL], [BOOLEAN]),
-  // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
-  // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
   "js.object.create-date": declaration("js.object.create-date", [FLAGS], [EXTERNAL]),
   "js.object.date-time": declaration("js.object.date-time", [EXTERNAL], [FLAGS]),
   "js.object.set-date-time": declaration("js.object.set-date-time", [EXTERNAL, FLAGS], [FLAGS]),
@@ -129,6 +127,19 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.data-view-length": declaration("js.object.data-view-length", [EXTERNAL, FLAGS], []),
   "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, I32, I32], [FLAGS]),
   "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, I32, I32], []),
+  // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
+  // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
+  // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
+  // the removal of one entry or of all.
+  "js.object.create-collection": declaration("js.object.create-collection", [I32], [EXTERNAL]),
+  "js.object.collection-find": declaration("js.object.collection-find", [EXTERNAL, EXTERNAL], [FLAGS]),
+  "js.object.collection-next": declaration("js.object.collection-next", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.collection-entry": declaration("js.object.collection-entry", [EXTERNAL, FLAGS, I32], [EXTERNAL]),
+  "js.object.collection-put": declaration("js.object.collection-put", [EXTERNAL, FLAGS, EXTERNAL, EXTERNAL], []),
+  "js.object.collection-remove": declaration("js.object.collection-remove", [EXTERNAL, FLAGS], []),
+  "js.object.collection-clear": declaration("js.object.collection-clear", [EXTERNAL], []),
+  // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
+  // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.error-to-string": declaration("js.object.error-to-string", [EXTERNAL], [EXTERNAL]),
   // (#7354 F1b) A source function object's own properties, once, right after its closure is created: `length`,

@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import {
+  KEYED_COLLECTIONS,
+  collectionSizeGetterId,
+  type KeyedCollection,
+} from "../../shared/contracts/keyed-collections.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
@@ -436,6 +441,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
+  ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   "DataView.prototype": DATA_VIEW_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
@@ -895,6 +901,7 @@ const originalValueIntrinsics: readonly string[] = [
   REGEXP_EXEC_ID,
   ...plainObjectIds(CONSOLE),
   ...REGEXP_GETTER_IDS,
+  ...KEYED_COLLECTIONS.flatMap((collection) => collectionRows(collection).map(({ id }) => id)),
   SYMBOL_ID,
   SYMBOL_PROTOTYPE_ID,
   ...SYMBOL_PROTOTYPE_METHODS.map((name) => realmMethodId("Symbol.prototype", name)),
@@ -992,6 +999,15 @@ function familyPrototype(
     legacy: false,
     ...exotic,
     properties,
+  };
+}
+/** The identity-only constructor `name` of a family whose prototype is {@link familyPrototype}'s, with its `statics`. */
+function familyConstructor(name: string, length: number, requires: readonly string[], statics: readonly Method[] = []) {
+  const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
+  return {
+    ...callable(id, name, length, name, requires, [prototype, ...methodProperties(name, statics)], true, "native"),
+    aliases: [id, name],
+    identityOnly: ["length", "name", "prototype"],
   };
 }
 /**
@@ -1094,17 +1110,7 @@ function dateRows(): NativeRealmIntrinsic[] {
   const keys = prototype.properties.map(({ key }) => key.value);
   return [
     {
-      ...callable(
-        DATE_ID,
-        "Date",
-        7,
-        "Date",
-        ["TimeClip"],
-        [reference("prototype", DATE_PROTOTYPE_ID, false, false), ...methodProperties("Date", statics)],
-        true,
-        "native",
-      ),
-      aliases: [DATE_ID, "Date"],
+      ...familyConstructor("Date", 7, ["TimeClip"], statics),
       knownStringShape: true as const,
       identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, DATE_UTC_METHOD],
     },
@@ -1136,20 +1142,7 @@ function familyPrimitiveRows(
 ): NativeRealmIntrinsic[] {
   const [id, prototype] = [`%${name}%`, `${name}.prototype`];
   return [
-    {
-      ...callable(
-        id,
-        name,
-        length,
-        name,
-        requires,
-        [reference("prototype", `%${prototype}%`, false, false), ...methodProperties(name, statics)],
-        true,
-        "native",
-      ),
-      aliases: [id, name],
-      identityOnly: ["length", "name", "prototype"],
-    },
+    familyConstructor(name, length, requires, statics),
     familyPrototype(name, {}, [
       reference("constructor", id),
       ...methodProperties(prototype, methods),
@@ -1202,19 +1195,9 @@ const symbolRows = (): NativeRealmIntrinsic[] =>
 
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
-  const regexpConstructor = callable(
-    REGEXP_ID,
-    "RegExp",
-    2,
-    "RegExp",
-    ["RegExpAlloc", "RegExpInitialize"],
-    [reference("prototype", REGEXP_PROTOTYPE_ID, false, false)],
-    true,
-    "native",
-  );
   const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS];
   return [
-    { ...regexpConstructor, aliases: [REGEXP_ID, "RegExp"], identityOnly: ["length", "name", "prototype"] },
+    familyConstructor("RegExp", 2, ["RegExpAlloc", "RegExpInitialize"]),
     {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
@@ -1244,6 +1227,26 @@ function regexpRows(): NativeRealmIntrinsic[] {
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 
+/**
+ * (#7933) §24.1-24.4, in `regexpRows`' shape: a keyed collection's constructor, its prototype (string keys alone: the
+ * `constructor`, members and, unless weak, `size` getter) and a row per getter and member, `unavailable` if unmodelled.
+ */
+function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollection): NativeRealmIntrinsic[] {
+  const [id, parent] = [intrinsicId(name), `${name}.prototype`];
+  const methods = list.map(([member, length]): Method => [member, length, [`RequireInternalSlot:${name}Data`]]);
+  const size = weak ? [] : [collectionSizeGetterId(name)];
+  return [
+    familyConstructor(name, 0, ["OrdinaryCreateFromConstructor", "GetIterator", "Call"]),
+    familyPrototype(name, {}, [
+      reference("constructor", id),
+      ...methodProperties(parent, methods),
+      ...aliases.map(([alias, target]) => reference(alias, realmMethodId(parent, target))),
+      ...size.map((getter) => accessor("size", getter)),
+    ]),
+    ...members(parent, methods),
+    ...size.map((getter) => callable(getter, "get size", 0, `get ${parent}.size`, [], [], false, "native")),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
 /** The members of each buffer prototype beyond the modelled ones: catalog data a realm holds no value of. */
 const BUFFER_UNMODELLED: Readonly<Record<BufferConstructor, readonly string[]>> = {
   ArrayBuffer: ["slice", "resize", "transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
@@ -1256,14 +1259,10 @@ const BUFFER_UNMODELLED: Readonly<Record<BufferConstructor, readonly string[]>> 
  * and one row per getter and method.
  */
 function bufferRows(name: BufferConstructor, requires: readonly string[], methods: readonly Method[]) {
-  const [id, prototype, accessors] = [intrinsicId(name), `%${name}.prototype%`, BUFFER_ACCESSORS[name]];
+  const [id, accessors] = [intrinsicId(name), BUFFER_ACCESSORS[name]];
   const modelled = [...accessors, ...methods.map(([method]) => method)];
   return [
-    {
-      ...callable(id, name, 1, name, requires, [reference("prototype", prototype, false, false)], true, "native"),
-      aliases: [id, name],
-      identityOnly: ["length", "name", "prototype"],
-    },
+    familyConstructor(name, 1, requires),
     {
       ...familyPrototype(name, {}, [
         reference("constructor", id),
@@ -1415,6 +1414,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bigintRows(),
     ...symbolRows(),
     ...regexpRows(),
+    ...KEYED_COLLECTIONS.flatMap(collectionRows),
     ...bufferRows("ArrayBuffer", ["ToIndex", "AllocateArrayBuffer"], []),
     ...bufferRows("DataView", ["RequireInternalSlot", "ToIndex", "OrdinaryCreateFromConstructor"], dataViewMethods),
   ];

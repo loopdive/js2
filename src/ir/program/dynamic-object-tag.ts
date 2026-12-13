@@ -21,6 +21,7 @@ import {
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
+import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
@@ -94,10 +95,14 @@ function objectTag(
         inherited: true,
         answer: (r) => [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
       });
-  // (#7932) §25.1.6.7, §25.3.4.25: a buffer prototype's own @@toStringTag.
-  if (holdsFamily(program, "buffer"))
-    for (const name of BUFFER_CONSTRUCTORS)
-      tagged.push({ id: `%${name}.prototype%`, inherited: true, answer: (r) => [b.text(`[object ${name}]`, r)] });
+  // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25: a collection or buffer prototype's own
+  // @@toStringTag.
+  const prototypeTagged = [
+    ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
+    ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
+  ];
+  for (const name of prototypeTagged)
+    tagged.push({ id: `%${name}.prototype%`, inherited: true, answer: (r) => [b.text(`[object ${name}]`, r)] });
   /**
    * `answer`, unless (#7934) the program can name the key and step 15's Get(O, @@toStringTag) finds a tag, which
    * decides: the run-time abort. A tagged object itself is answered before this; its heir, or any other object, may

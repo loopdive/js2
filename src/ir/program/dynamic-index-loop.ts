@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The one loop of the dynamic-value legalization: an f64 index counted up in its own slot of the function
- * (`ObjectStaticBuilders.slot`), for a built-in that visits a run-time number of elements: String.fromCharCode's
- * and Array.prototype.push's argument vector and Array.prototype.join's elements ({@link indexLoop}),
- * Array.prototype.indexOf's elements ({@link indexSearch}).
+ * The one loop of the dynamic-value legalization ({@link slotLoop}): an f64 index in its own slot of the function
+ * (`ObjectStaticBuilders.slot`), for a built-in that visits a run-time number of elements. Counted up by one:
+ * String.fromCharCode's and Array.prototype.push's argument vector and Array.prototype.join's elements
+ * ({@link indexLoop}), Array.prototype.indexOf's elements ({@link indexSearch}). Stepped by its user: (#7933) a keyed
+ * collection's live entries and its constructor's iterable.
  */
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import { closureCall } from "./dynamic-realm-calls.js";
@@ -72,8 +73,40 @@ export function indexSearch(
 }
 
 /**
- * The loop over `slot` from `start` while below `end`, running `body` at each index; with `until`, it also stops at
- * the first index where `until` holds (the condition's extension).
+ * The loop over the index in `slot`, from `start` while `proceeds` holds of it (into its Boolean result), where `step`
+ * runs an index's body and answers the next one. The condition runs again on every round, so its bound may be one the
+ * body moves (an array's length, a collection's entries).
+ */
+export function slotLoop(
+  b: Pick<Builders, "fresh">,
+  slot: number,
+  start: IrValueId,
+  proceeds: IndexTest,
+  step: (index: IrValueId, next: IrValueId) => IrInstr[],
+): IrInstr[] {
+  const [check, proceed, index, next] = Array.from({ length: 4 }, b.fresh);
+  return [
+    writeSlot(slot, start),
+    {
+      kind: "while.loop",
+      cond: [readSlot(slot, check), ...proceeds(check, proceed)],
+      condValue: proceed,
+      body: [readSlot(slot, index), ...step(index, next), writeSlot(slot, next)],
+      result: null,
+      resultType: null,
+    },
+  ];
+}
+
+/** `index + 1` into `result`: the step of a loop that counts up by one. */
+export function successor(b: Pick<Builders, "fresh">, index: IrValueId, result: IrValueId): IrInstr[] {
+  const one = b.fresh();
+  return [numberConst(1, one), { kind: "binary", op: "f64.add", lhs: index, rhs: one, result, resultType: F64 }];
+}
+
+/**
+ * {@link slotLoop} counting up by one from `start` while below `end`, running `body` at each index; with `until`, it
+ * also stops at the first index where `until` holds (the condition's extension).
  */
 function countUp(
   b: Builders,
@@ -83,37 +116,27 @@ function countUp(
   body: (index: IrValueId) => IrInstr[],
   until?: IndexTest,
 ): IrInstr[] {
-  const [one, check, inRange, index] = Array.from({ length: 4 }, b.fresh);
-  const cond: IrInstr[] = [
-    readSlot(slot, check),
-    { kind: "binary", op: "f64.lt", lhs: check, rhs: end, result: inRange, resultType: BOOLEAN },
-  ];
-  let proceed = inRange;
-  if (until !== undefined) {
-    proceed = b.fresh();
-    const unfound = (r: IrValueId): IrInstr[] => {
-      const found = b.fresh();
-      return [...until(check, found), { kind: "unary", op: "i32.eqz", rand: found, result: r, resultType: BOOLEAN }];
-    };
-    cond.push(b.branch(inRange, unfound, (r) => [booleanConst(false, r)], proceed, BOOLEAN));
-  }
-  const steps = body(index);
-  const next = b.fresh();
-  return [
-    numberConst(1, one),
-    writeSlot(slot, start),
-    {
-      kind: "while.loop",
-      cond,
-      condValue: proceed,
-      body: [
-        readSlot(slot, index),
-        ...steps,
-        { kind: "binary", op: "f64.add", lhs: index, rhs: one, result: next, resultType: F64 },
-        writeSlot(slot, next),
-      ],
-      result: null,
-      resultType: null,
-    },
-  ];
+  const below = (index: IrValueId, result: IrValueId): IrInstr => ({
+    kind: "binary",
+    op: "f64.lt",
+    lhs: index,
+    rhs: end,
+    result,
+    resultType: BOOLEAN,
+  });
+  const proceeds: IndexTest =
+    until === undefined
+      ? (index, result) => [below(index, result)]
+      : (index, result) => {
+          const inRange = b.fresh();
+          const unfound = (r: IrValueId): IrInstr[] => {
+            const found = b.fresh();
+            return [
+              ...until(index, found),
+              { kind: "unary", op: "i32.eqz", rand: found, result: r, resultType: BOOLEAN },
+            ];
+          };
+          return [below(index, inRange), b.branch(inRange, unfound, (r) => [booleanConst(false, r)], result, BOOLEAN)];
+        };
+  return slotLoop(b, slot, start, proceeds, (index, next) => [...body(index), ...successor(b, index, next)]);
 }

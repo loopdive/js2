@@ -43,7 +43,7 @@ import {
   isFamilyPrimitive,
   realmConstructorId,
   realmObjectOf,
-  realmObjectsOfMethod,
+  familiesOfMethodValue,
   type FamilyPrimitive,
   type RealmFamily,
   type RealmObject,
@@ -103,7 +103,7 @@ export function programObjects(
   let namesSymbol = false;
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
-  const objectMethodValues = new Map<string, readonly RealmObject[]>();
+  const gatedMethodValues = new Map<string, readonly RealmFamily[]>();
   let globalObject = false;
   let argumentsObjects = false;
   const familyPrototypes = new Set<FamilyPrimitive>();
@@ -254,9 +254,9 @@ export function programObjects(
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
-        const owners = realmObjectsOfMethod(node.text);
-        if (owners.length === 0) methodValues.add(node.text);
-        else objectMethodValues.set(node.text, owners);
+        const families = familiesOfMethodValue(node.text);
+        if (families.length === 0) methodValues.add(node.text);
+        else gatedMethodValues.set(node.text, families);
       }
     }
     ts.forEachChild(node, visit);
@@ -277,9 +277,10 @@ export function programObjects(
     functions = true;
     present = true;
   }
-  // (#7709) A realm plain object's method name reads its method only where the program holds the object (`var log`).
-  for (const [name, owners] of objectMethodValues)
-    if (owners.some(({ family }) => realmFamilies.has(family))) methodValues.add(name);
+  // (#7709, #7933) A method name of a realm plain object or a keyed collection reads that method only where the
+  // program holds its family (`var log`).
+  for (const [name, families] of gatedMethodValues)
+    if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))

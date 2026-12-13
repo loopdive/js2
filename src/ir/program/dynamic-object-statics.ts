@@ -115,7 +115,7 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
     const resolved = known === "valueOf" && holdsFamily(b.program, "object");
     const safeMiss =
       known !== undefined &&
-      !isRealmCatalogKey(known) &&
+      !isRealmCatalogKey(known, holdsFamily(b.program, "collection")) &&
       !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
     const [key, found] = [b.fresh(), b.fresh()];
     const query = [

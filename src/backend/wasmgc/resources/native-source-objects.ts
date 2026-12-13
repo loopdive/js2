@@ -167,6 +167,7 @@ import {
   type NativeObjectDescriptorReservations,
 } from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
@@ -183,7 +184,7 @@ import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/r
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
-export interface NativeSourceObjectDependencies {
+export interface NativeSourceObjectDependencies extends CollectionStorageDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
@@ -664,6 +665,7 @@ const ROWS = {
       return writeRealmDateTime(tx.physicalIndex(date));
     },
   },
+  ...COLLECTION_STORAGE_ROWS,
   "js.object.try-ascii-token-region": {
     signature: {
       params: [

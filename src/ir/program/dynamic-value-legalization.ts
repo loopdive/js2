@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
-import { dynamicDateConstruction } from "./dynamic-date.js";
-import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
-import { dynamicBufferConstruction } from "./dynamic-buffer.js";
-import { dynamicSymbolConstruction, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
-import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
+import { unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
 /**
  * (#7354 D1) Dynamic-value legalization for the Prepared standalone WasmGC source program.
@@ -70,10 +66,10 @@ import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
-import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
-import { dynamicStringCall, dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
-import { dynamicObjectConstruction, dynamicWithObject } from "./dynamic-object-constructors.js";
-import { dynamicArrayConstruction, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
+import { dynamicWithObject } from "./dynamic-object-constructors.js";
+import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
   REALM_BUILTIN_CALL_HELPER,
@@ -95,12 +91,12 @@ import {
 } from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
-  IS_OBJECT,
   KINDS_OF_TYPEOF,
   TYPEOF_NAME,
   admittedKinds,
   carrierKindOf,
   holdsFamily,
+  objectKinds,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand } from "./function-value-projection.js";
@@ -147,41 +143,6 @@ function valueUseCounts(fn: IrFunction): ReadonlyMap<IrValueId, number> {
     collectTerminatorUses(block).forEach(countUse);
   }
   return useCounts;
-}
-
-/**
- * A call or construct whose callee is the realm constructor `ctor`, by its family: (#7354 G1)
- * `dynamic-error-constructors.ts`, (#7350 B3a) `dynamic-wrapper-constructors.ts` and their siblings.
- */
-function realmConstruction(
-  b: ObjectStaticBuilders,
-  instr: RealmConstruction,
-  ctor: RealmConstructor,
-  args: readonly IrValueId[],
-): IrInstr[] {
-  switch (ctor.family) {
-    case "error":
-      return dynamicErrorConstruction(b, instr, ctor, args);
-    case "wrapper":
-      return dynamicWrapperConstruction(b, instr, ctor, args);
-    case "date":
-      return dynamicDateConstruction(b, instr, args);
-    case "regexp":
-      return dynamicRegExpConstruction(b, instr, args);
-    case "array":
-      return dynamicArrayConstruction(b, instr, args);
-    case "object":
-      return dynamicObjectConstruction(b, instr, args);
-    // (#7557) CreateDynamicFunction parses source text: the eval lane's.
-    case "function":
-      return gap("Function(…) (dynamic code)");
-    case "bigint":
-      return dynamicBigIntConstruction(b, instr, args);
-    case "symbol":
-      return dynamicSymbolConstruction(b, instr, args);
-    case "buffer":
-      return dynamicBufferConstruction(b, instr, ctor, args);
-  }
 }
 
 /**
@@ -238,7 +199,7 @@ export function legalizeDynamicValues(
   const functionOperations = {
     ...builders,
     program,
-    objects: admitted.filter((kind) => IS_OBJECT[kind]),
+    objects: objectKinds(admitted),
     nonConstructors: heldNonConstructors(program),
   };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
@@ -370,7 +331,7 @@ export function legalizeDynamicValues(
         const ctor = realmConstructorOf(instr.callee, definitions);
         return ctor === undefined
           ? dynamicConstruct(functionOperations, instr)
-          : realmConstruction(objectStatics, instr, ctor, instr.args);
+          : dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
       }
       case "dyn.instanceof":
         return dynamicInstanceOf(functionOperations, instr);
@@ -409,7 +370,7 @@ export function legalizeDynamicValues(
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
-        if (ctor !== undefined) return realmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
+        if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
         const method = dynamicPrototypeMethodCall(objectStatics, instr, definitions);
         if (method !== undefined) return method;
         // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or

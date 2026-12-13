@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
+import { collectionMethod } from "./dynamic-collections.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
 import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
@@ -148,8 +150,8 @@ const ARRAY_ALGORITHMS = {
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
  * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
- * family, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds the
- * Function family.
+ * family, (#7933) the keyed collections' methods where it names a collection, the statics it reads as values, and
+ * `Function.prototype` (whose call answers `undefined`) where it holds the Function family.
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
@@ -243,6 +245,17 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
           ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]
+      : []),
+    ...(holdsFamily(program, "collection")
+      ? KEYED_COLLECTIONS.flatMap((collection) =>
+          collection.native.map((name) =>
+            identityRung(
+              realmMethodId(`${collection.name}.prototype`, name),
+              (b, call, r) => collectionMethod(b, collection, name, call, r),
+              { name },
+            ),
+          ),
+        )
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
       const native = nativeObjectStatic(value)?.name;
