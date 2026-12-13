@@ -151,35 +151,71 @@ values with one cause, one older bug, three duplicates and a nit. Each is fixed 
 Also corrected: `tests/issue-3518-native-realm-requirements.test.ts` listed the catalog's native rows without the
 Symbol rows (and without `%String.prototype.search%`, which is missing on main too).
 
+### Found by the lane's own re-measurement (2026-12-12, after the fixes above)
+
+Four subset rows ended in a failed assertion, not an abort. A probe at the reviewed head 35a498131 gave the same
+answers, so they were not introduced by the fixes. Each is now a named run-time abort with a test row.
+
+| # | Wrong answer | Resolution |
+| --- | --- | --- |
+| A | An own-property query with a well-known symbol key on a built-in whose catalog row lacks it (e.g. `Array.prototype.hasOwnProperty(Symbol.iterator)`) answered "absent". | **Fixed**: `unheldSymbolKeyTests` in `own-property-guards.ts` aborts when the owner is such a built-in and the key is that symbol. |
+| B | ArraySpeciesCreate ignored `constructor[@@species]`. | **Fixed**: in a program that can name `Symbol`, `dynamic-array-species.ts` answers the ordinary array only for an undefined constructor or `%Array%` itself (the program can neither read nor write `Array[@@species]`: both abort), and asks `unlessSymbolProtocol` otherwise. |
+| C | ToPropertyKey of an object whose ToPrimitive result is a Symbol threw a TypeError. | **Fixed**: `keyTextOf` in `dynamic-value-chains.ts` aborts by name; `toPropertyKey` and the computed access use it. |
+
+### Merge of main (buffers #7932, classes #7961, patterns #7953)
+
+- Six source conflicts were resolved as unions of main's buffer rows and this lane's Symbol rows.
+- `dynamic-object-tag.ts`: main added buffer prototypes to the tagged entries. An identity match answers directly;
+  an heir or any other object goes through one `unlessTagged` guard.
+- `native-realm-catalog.ts` passed the 1,500-line budget after the merge. The BigInt and Symbol family rows were
+  twins and now share `familyPrimitiveRows`; the file is still 1,530 lines, so the frontmatter carries a dated
+  `loc-budget-allow` and the split by family is filed as
+  [#7976](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7976-split-native-realm-catalog-family-rows).
+
+### Existing tests the lane's change of a refusal into a compile had broken (found 2026-12-13)
+
+The pre-push hook runs only the root tests a push changes, so three older tests that pinned a refusal of `Symbol`
+were red on the branch and unseen. Each program was probed against Node before its row changed: none answers wrongly.
+
+| Test | Was | Now |
+| --- | --- | --- |
+| `tests/issue-7713-prepared-script-symbol.test.ts` | A write of the global the pristine-name proof cannot see (`this[k] = 1`, `g["Sym" + "bol"] = 1`, `eval`) refused the program: `Symbol` "is not in scope". | `Symbol` is a realm global like `Array`. Where the write never runs the program answers as Node; where it runs, the write on the Script global object is the run-time abort. `var Symbol;` still refuses, by its own message. |
+| `tests/issue-7354-f0-dead-top-level-bindings.test.ts` | An own `@@hasInstance` hook refused the program at `instanceof`. | The program compiles and ends at the run-time abort. |
+| `tests/prepared-regexp-match-protocol.test.ts` | An own `Symbol.match` refused ("Symbol" not in scope). | The match is the named run-time abort ("String.prototype.match in a program that may override Symbol.match"). |
+
+Not caused by this lane (red on main 53f3f9be5 too, run there the same day, left alone): `issue-7354-o5-for-in`
+(suite), one row each in `issue-7354-o2-object-values`, `issue-7354-m-refusals` (G45), `issue-7354-o2b-to-primitive`,
+`issue-7352-arrays`, `test262-prepared-entry`, two in `issue-7560-bind`, four in `issue-7574-object-value`.
+
+The cleanup issue id 7976 was checked on 2026-12-13: reserved by this lane through the allocator, on no other
+open PR and not on main (GitHub PR number 7976 is an unrelated, closed PR; the link above goes to the issue page).
+
 ## Result
 
-Local IR standalone runs, main 90e6d1ed0 against this branch (same merged main), 2026-12-12. The box was shared by
-five lanes and out of memory throughout (117 OOM kills of the shared cgroup in the first hour; an ES5 file compiled
-in minutes), so the runs below are partial and are stated as such. The PR body carries the later counts.
+Local IR standalone runs (`tests/test262-chunk-dynamic.test.ts`), 2026-12-12 23:24 to 2026-12-13 01:05, same base:
+main 53f3f9be5 (the merge point) against branch 4af38dd1e in two clean worktrees. Full lists, no partial run.
 
-| Set | Files compared | main | branch | Lost |
+| Set | Files | main pass | branch pass | Lost (pass → not pass) |
 | --- | --- | --- | --- | --- |
-| Symbol subset (`symbol-300.txt`), commit before the `instanceof` change | 216 | 0 | 15 | 0 |
-| Symbol subset, final commit (run still in progress) | 98 | 0 | 6 | 0 |
-| ES5 sample (first 100 of `es5-700.txt`, run still in progress) | 32 | 28 | 28 | 0 |
+| Symbol subset (`symbol-300.txt`, ES2015 files that name `Symbol`; 298 run) | 298 | 0 | 40 | 0 |
+| ES5 sample (`es5-700.txt`) | 700 | 600 | 611 | 0 |
 
-Not measured: the 1,000-file ES2015 sample and the full 700-file ES5 sample. Two of the subset's base rows are
-compile timeouts that pass on the branch, so the proven gain on the 216 files is 13.
+The ES5 difference of 11 is not a gain: those 11 rows are compile timeouts of the base run under the box's load
+(four cores shared by several lanes) and pass on the branch run. Not measured: the 1,000-file ES2015 sample.
 
-The 216-file run's 201 non-passing rows, bucketed by the row's error text (the reason of a run-time abort is not in
-the row, so the largest bucket is unsplit):
+The branch's 258 non-passing subset rows, bucketed by the row's error text:
 
 | Rows | Bucket |
 | --- | --- |
-| 47 | run-time abort in module init or a closure (`js.value.unsupported`), reason not recorded in the row |
-| 38 | another family the path lacks: typed arrays, `WeakSet`, `Proxy`, BigInt literals |
-| 35 | abort in the realm's built-in caller (a built-in called through a value) |
-| 19 | a built-in not on the path: `Array.from`, `String.raw`, string methods outside the slice, `split` |
-| 12 | trap on a built-in the realm models only partly (`unmodelled`), e.g. `Symbol.species`, property descriptors of `Symbol` |
-| 9 | `instanceof` in a program that names `Symbol` (fixed after this run) |
+| 87 | run-time abort in module init or a closure (`js.value.unsupported`), reason not recorded in the row |
+| 37 | abort in the realm's built-in caller (a built-in called through a value) |
+| 20 | compile refusal: `String.prototype.split` with a possible `Symbol.split` |
+| 43 | another family the path lacks: typed arrays (16), `Proxy`, `Map` / `Set` / `WeakMap` / `WeakSet`, BigInt literals |
+| 18 | trap on a built-in the realm models only partly (`unmodelled`): `Symbol.species`, `%GlobalObject%`, `ArrayBuffer` |
 | 9 | `Symbol.for` / `Symbol.keyFor` |
-| 30 | other unlowerable units and compile errors (destructuring rest, generators, class shapes) |
-| 2 | compile timeout at 120 s (`Date.prototype[Symbol.toPrimitive]` `length.js`, `name.js`; not re-run in isolation) |
+| 12 | a built-in not on the path: `Array.from`, `String.raw`, `replaceAll`, `padStart` / `padEnd`, `startsWith` / `endsWith` |
+| 31 | other unlowerable units and compile refusals (for-of shapes, destructuring, spread, generators, class `extends`) |
+| 1 | compile timeout (`built-ins/Symbol/match/prop-desc.js`, a worker killed at its 10 s retry under load) |
 
 No row is a wrong answer: each is a compile refusal or an abort. Next mechanisms for the family, in the order the
 buckets suggest: well-known-symbol properties of the built-ins in the realm catalog (it models string keys only),
