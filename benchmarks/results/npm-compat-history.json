@@ -57626,6 +57626,29 @@
           "standalone": {}
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-13T06:49:08.772Z",
+      "sourceRevision": "5050469ab3c0c865b24dc8c77c8ba62872dfdd3b",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "react-dom": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.32390312134679716,
+            "dynamic": 0.01205163933811305
+          }
+        },
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.00044629315120456276
+          },
+          "standalone": {}
+        }
+      }
     }
   ]
 }
