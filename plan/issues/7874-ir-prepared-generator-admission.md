@@ -4,7 +4,7 @@ title: "Admit native generators into the standalone Prepared program"
 status: done
 sprint: current
 created: 2026-12-06
-updated: 2026-12-12
+updated: 2026-12-13
 completed: 2026-12-12
 priority: high
 feasibility: hard
@@ -21,8 +21,9 @@ related: [7850, 7851, 7852, 7858, 7873, 7886]
 # 2026-12-09: src/ir/from-ast.ts +2: a void generator's trailing `yield` in lowerTail's expression-statement arm (one
 # branch beside the existing one; lowerYield is reused). src/ir/program-physical-plan.ts +18: `acceptedFrameSetup`,
 # the one place a frame setup's refusal and a generator frame's TypeError-owner gap are decided, lifted out of
-# planPhysicalSetup to keep that function inside its budget. program-consumer.ts shrinks: its frame reservation and
-# fill moved to the new src/ir/program-frames.ts.
+# planPhysicalSetup to keep that function inside its budget. 2026-12-13: +10 for `nativeErrorOwner`, the one
+# statement of which substrate owns a native frame's errors, asked by the plan and by emission (review R2).
+# program-consumer.ts shrinks: its frame reservation and fill moved to the new src/ir/program-frames.ts.
 loc-budget-allow:
   - src/ir/from-ast.ts
   - src/ir/program-physical-plan.ts
@@ -162,6 +163,7 @@ rows). Nothing changes for a program without a generator: the gc lane keeps `ref
    | `it.x = 1`, `delete it.x`, `Object.keys(it)` | throws | defined |
    | `g.prototype` | `undefined` | an object inheriting %GeneratorPrototype% |
    | `it instanceof g` | throws (no `g.prototype`) | `true` |
+   | `it instanceof Object` | Wasm trap (`RuntimeError`; found by the 2026-12-13 review's probe) | `true` |
    | `Object.prototype.toString.call(it)` | `"[object Object]"` | `"[object Generator]"` |
 
    Correct today (M): the call is lazy, `typeof it === "object"`, `typeof g === "function"`, `g.length`, `g.name`,
@@ -210,10 +212,8 @@ the owner's contract and check that a contract without it is refused.
 
 ## Review (2026-12-12)
 
-Neither agent that finished this issue (2026-12-12 and 2026-12-13) had a tool to start a fresh-context reviewer
-(no subagent tool; the `claude` CLI on the box is not signed in). So the adversarial review that CLAUDE.md requires
-before release is **still open**, and the PR stays a draft until it is done. What follows is the finishing agents'
-own review of the first agent's diff, by measurement and Node-agreement probes.
+The finishing agents' own review of the first agent's diff, by measurement and Node-agreement probes (they had
+no tool to start a reviewer; the fresh-context review followed on 2026-12-13, below).
 
 | # | Finding | Resolution |
 |---|---|---|
@@ -223,6 +223,23 @@ own review of the first agent's diff, by measurement and Node-agreement probes.
 | 4 | A producer or frame-plan refusal of an exported generator refuses a module that compiled before. | Documented in decision 7; it is the issue's scope line, with no test262 row in the class. |
 | 5 | `native-promise-inventory.ts` names `promise.number.bridge` inline as "no Promise demand". | Kept: the provider's rename belongs to #7852 (parent plan, child D); one use, one comment. |
 | 6 | `program-consumer.ts` builds the frame fill context for every body, not only frame owners. | Kept: one object literal per function; hoisting it needs `fn` for the acceptance check. |
+
+### Fresh-context adversarial review (2026-12-13)
+
+A reviewer with fresh context got the diff and the plan, not the conclusions above. **Verdict: ready.** No bug: 31
+Node-agreement probes agree with Node, and the gates pass. Its quality findings and their resolution:
+
+| # | Finding | Resolution |
+|---|---|---|
+| R1 | `prepared-provider-census.ts` built the filter "not a leaf and not inline" twice. | Fixed: `nonInline` is computed once; the frame census takes it and `natives` is what the frames leave of it. |
+| R2 | The owner of a generator frame's TypeError was decided twice: the plan tested `nativeInvocation \|\| realmRequirements`, emission picked `realm?.substrate ?? invocationPack`. | Fixed: `nativeErrorOwner(realm, invocation)` in `program-physical-plan.ts` states the precedence once. The plan asks it of the requirements (frame gap and exception-tag demand), emission of the reservations made from them. |
+| R3 | `acceptedFrameSetup` reports the missing owner against the first generator only. | Rebutted, with the reason now in its doc comment: the owner is the program's, not a frame's, so its absence is one gap; a gap per generator would repeat the same refusal. |
+| R4 | `program-frames.ts` typed `resourcesByBinding` ad hoc (`{ set(...): unknown }`). | Fixed: it is the consumer's `Map<IrBindingId, ConsumerReservation>` (type-only import). |
+| R4b | Both new files start as `unmigrated` / `mixed-needs-split` in `compiler-boundaries.json`. | Rebutted: `program-frames.ts` is split out of `program-consumer.ts` and `prepared-generator-frame-census.ts` out of `prepared-provider-census.ts`, both rows of that same state; each moves with its parent (the rows' `nextBoundary` says so). Classifying them clean alone would misstate the layer they import from. |
+| R5 | `native-promise-inventory.ts` names `promise.number.bridge` inline. | Kept until #7852 (finding 5 above). |
+| R6 | `g() instanceof Object` ends in a Wasm `RuntimeError`. | An accepted abort, not a wrong answer: added to the decision-1 table. |
+
+After these fixes the ES5 sample was run again on the branch: 0 lost (Result below).
 
 ## Result (2026-12-12, re-measured 2026-12-13)
 
@@ -236,8 +253,10 @@ Same-base runs on one box, base and branch one after the other: base = upstream 
 | test262 ES5 sample (700) | 611 pass, 26 fail, 63 compile_error | 611 pass, 26 fail, 63 compile_error, no error text changed | 0 |
 | test262, every file that exports a generator (16 in the corpus, 12 runnable rows; base `90e6d1ed0`, 2026-12-12) | 7 pass, 5 compile_error | 7 pass, 3 compile_error, 2 fail | 0 |
 | Prepared byte identity, 805 proving programs (`scripts/prepared-byte-identity.mts`; base `90e6d1ed0`) | — | identical outcome on every row | 0 |
+| test262 ES5 sample (700), branch re-run 2026-12-13 after the review fixes, against the same base run | 611 pass, 26 fail, 63 compile_error | 611 pass, 26 fail, 63 compile_error, no status or error text changed | 0 |
 
-The ES2015 1,000 sample was not run: the 300-file subset shows no row changes, and no generator that is not an
+The review fixes are a refactor of the census filter, the error-owner choice and one type; the generator subset was
+not run again after them (the issue test and #7886's test pass). The ES2015 1,000 sample was not run: the 300-file subset shows no row changes, and no generator that is not an
 export reaches the new code (decision 2).
 
 - The byte identity run was made before the fix of finding 1. That fix changes only how a generator declaration is

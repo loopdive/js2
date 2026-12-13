@@ -139,6 +139,7 @@ import type { IrFuncRef, IrFunction, IrGlobalRef } from "./nodes.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
+  nativeErrorOwner,
   planPhysicalSetup,
   plannedNativeCallBindings,
   type PhysicalSetupPlan,
@@ -628,7 +629,7 @@ function prepareNativeEmission(accepted: AcceptedPreparedIrProgram, plan: Physic
   return { record, native, abi };
 }
 
-type ConsumerReservation = CallableReservation | GlobalReservation | GlobalImportReservation | TypeReservation;
+export type ConsumerReservation = CallableReservation | GlobalReservation | GlobalImportReservation | TypeReservation;
 interface NativeReconciliationContext {
   readonly module: ReturnType<typeof createEmptyModule>;
   readonly reservations: PhysicalModuleReservations;
@@ -1411,7 +1412,7 @@ function materializePhysicalProgram(
       functionsByKey,
       exceptionTag,
       lane: nativePack,
-      errors: (realm?.substrate ?? invocationPack)?.errors,
+      errors: nativeErrorOwner(realm?.substrate, invocationPack)?.errors,
       assertAccepted: (): void => {
         if (
           acceptances.get(accepted) !== record ||

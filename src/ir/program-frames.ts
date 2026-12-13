@@ -33,6 +33,7 @@ import type {
 } from "../wasm/physical/module-reservations.js";
 import { irTypeBindingKey } from "./abi-bindings.js";
 import { irCallableBindingKey } from "./callable-bindings.js";
+import type { ConsumerReservation } from "./program-consumer.js";
 import type { AsyncFrameSetup } from "./program/async-frame-setup.js";
 import type { PreparedHostAsyncFramePlan } from "./program/prepared-async-frame-contracts.js";
 import type { FrameAuxiliaries, FrameAuxiliaryKey } from "./program/prepared-async-frame-declarations.js";
@@ -47,7 +48,7 @@ function emissionFailed(detail: string): never {
 interface FrameRegistries {
   readonly reservations: PhysicalModuleReservations;
   readonly functionsByKey: Map<string, CallableReservation>;
-  readonly resourcesByBinding: { set(id: IrBindingId, token: CallableReservation | TypeReservation): unknown };
+  readonly resourcesByBinding: Map<IrBindingId, ConsumerReservation>;
   readonly typesByKey: Map<string, TypeReservation>;
 }
 

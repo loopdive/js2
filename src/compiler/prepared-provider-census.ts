@@ -531,12 +531,10 @@ export function runtimeCensus(
 ): { readonly native?: NativeSetupSlots } | undefined {
   const isLeaf = (row: RuntimeProviderDefinition) => f64LeafSymbol(row) !== undefined;
   const inline = providers.filter(inlineBackendProvider);
-  const frames = generatorFrameCensus(
-    emission,
-    providers.filter((row) => !isLeaf(row) && !inline.includes(row)),
-  );
+  const nonInline = providers.filter((row) => !isLeaf(row) && !inline.includes(row));
+  const frames = generatorFrameCensus(emission, nonInline);
   if (!frames) return undefined;
-  const natives = providers.filter((row) => !isLeaf(row) && !inline.includes(row) && !frames.providers.includes(row));
+  const natives = nonInline.filter((row) => !frames.providers.includes(row));
   const leaves = f64LeafRows(program, emission, providers.filter(isLeaf));
   const plan = emittedPhysicalSetupPlan(emission);
   const setup = plan.nativeStrings;
