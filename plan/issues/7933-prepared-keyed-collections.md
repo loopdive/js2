@@ -43,7 +43,9 @@ Target structure (one concern per module, each beside its siblings):
   becomes a tombstone, so an entry's index never moves and a running `forEach` passes over it. Bodies of
   `js.object.create-collection` and `js.object.collection-{find,next,entry,put,remove,clear}`.
 - `src/backend/wasmgc/resources/native-realm-collections.ts` (new): reserves the carrier type and the `size` getters,
-  as `native-realm-regexp-accessors.ts` does for RegExp.
+  as `native-realm-regexp-accessors.ts` does for RegExp, and holds the seven storage rows
+  (`COLLECTION_STORAGE_ROWS`), which `native-source-objects.ts` only spreads into its table. That file and the
+  catalog stay at their size limit without a grant.
 - `src/ir/program/dynamic-collections.ts` (new): the algorithms over the storage contracts. `collectionMethod` is one
   prototype method behind RequireInternalSlot; `dynamicCollectionConstruction` is the constructor, which adds an array
   iterable's values through the adder it reads off the new object.
@@ -57,6 +59,10 @@ Reuse, and duplicates removed:
 - `callbackCall` (`dynamic-realm-calls.ts`, #7931) runs `forEach`'s callback and a replaced adder.
 - `defaultIteratedArray` (`dynamic-for-of.ts`) is the for-of precondition, now callable for a value that is not an
   instruction's argument.
+- `familyConstructor` (`native-realm-catalog.ts`) is the one identity-only constructor row; RegExp, the buffer
+  family (#7932) and the collections each wrote it out before. The catalog's JSON is byte-identical before and after
+  (compared 2026-12-13).
+- The collections' ids of `originalValueIntrinsics` are read off `collectionRows` instead of a second name list.
 - `familiesOfMethodValue` replaces `realmObjectsOfMethod`: one rule for "a method name read as a value belongs to a
   built-in only where the program holds its family", for realm plain objects and collections alike.
 
@@ -86,9 +92,22 @@ Acceptance:
 
 ## Adversarial review
 
-**Not done: the PR stays a draft until it is.** The session that finished this lane had no way to start a
-fresh-context review agent. What stands in for it until then is the author's own probe pass (Prepared standalone
-node-agreement harness, 2026-12-12), which is not a substitute. It found three defects, all fixed in this PR:
+**Not done: the PR stays a draft until it is.** Neither session that worked on this lane could start a
+fresh-context review agent (the second one, 2026-12-13, had no agent tool and the `claude` CLI in the container is not
+signed in). The inputs are ready for whoever runs it: the diff is `git diff origin/main...claude/es2015-collections`,
+the brief is `/home/user/es6/REVIEW-brief.md`. What stands in for it until then is the author's own probes (Prepared
+standalone node-agreement harness), which are not a substitute.
+
+Second probe pass, 2026-12-13, after the merge with the buffer family (#7932), 14 programs: no wrong answer. Agreeing
+with Node: collections holding ArrayBuffer and DataView keys and every tag of both families in one program; key
+equality (strings by value, `1` vs `"1"`, `null`, `undefined`, `NaN`, `-0`, a hole); `forEach` under delete, re-add,
+`clear` and append, with a `this` argument and a throwing callback; 300 adds with 150 deletes; collections passed
+through functions, object fields and other collections; array-like entries and the constructors' TypeErrors. Refused
+by name: a BigInt literal key. Run-time abort, not specific to collections: the shape probe (it reads `Map.length`
+and other identity-only keys), and `sum += v` under a `typeof v === "number"` test inside a callback, which aborts
+the same way for `Array.prototype.forEach` on main.
+
+First probe pass, 2026-12-12. It found three defects, all fixed in this PR:
 
 1. **Compile failure.** A program that names a collection but creates none (`Map.name`, a method called on a foreign
    receiver) failed with "missing collection storage": the carrier was reserved only where the realm creates a
@@ -111,21 +130,19 @@ Open points for the reviewer:
 
 ## Result
 
-Local IR standalone runs (`tests/test262-chunk-dynamic.test.ts`, 2026-12-12), base = main 90e6d1ed0, branch = that
-main merged with this change. The box was shared by several lanes at load 35-60 with processes killed for memory, so
-the runs used long timeouts and were smaller than the brief asks for. "Lost" = passes on base, not on the branch;
-base was run on every file the branch does not pass.
+Local IR standalone runs (`tests/test262-chunk-dynamic.test.ts`, 2026-12-13), base = main 53f3f9be5, branch = that
+main merged with this change (87f137831). "Lost" = passes on base, not on the branch.
 
 | Set | Base | Branch | Lost |
 | --- | --- | --- | --- |
 | 300 of the 537 `built-ins/{Map,Set,WeakMap,WeakSet}` files (`sub300`) | 0 | 181 | 0 |
-| 315 of the 700 random ES5 files (the run stopped at its time limit) | ≥ 268 (not run on the 268 the branch passes) | 268 | 0 |
+| 700 random ES5 files (`es5-700`) | 611 (run only on the 89 files the branch does not pass: none passes) | 611 | 0 |
 | 1,000 random ES2015 files | not run | not run | not measured |
 
 Per constructor on `sub300`: Map 45 / 86, Set 65 / 106, WeakMap 39 / 60, WeakSet 32 / 48.
 
-Not measured: the other 237 family files, 385 of the ES5 sample, the 1,000 sample, and anything after the final
-merge of main (728024f9f). The merge queue's ES5 gate is the complete check.
+Not measured: the other 237 family files and the 1,000 sample. Base was not run on the 611 ES5 files the branch
+passes, so its 611 is a lower bound that cannot hide a loss. The merge queue's ES5 gate is the complete check.
 
 What remains in the family (the 119 `sub300` files that do not pass), by cause:
 
