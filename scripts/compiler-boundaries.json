@@ -358,6 +358,7 @@
         "src/backend/wasmgc/resources/native-regexp-literals.ts",
         "src/backend/wasmgc/resources/native-realm-regexp.ts",
         "src/backend/wasmgc/resources/native-realm-regexp-accessors.ts",
+        "src/backend/wasmgc/resources/native-realm-symbols.ts",
         "src/backend/wasmgc/resources/native-regexp-pattern-compiler.ts",
         "src/backend/wasmgc/resources/native-symbol-carrier.ts",
         "src/backend/wasmgc/resources/native-booleans.ts",
@@ -2525,6 +2526,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/native-generator-frames.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/runtime/wasmgc/values/native-resource-declaration-types.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -2866,6 +2872,11 @@
     },
     {
       "path": "src/shared/contracts/dynamic-for-of-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/dynamic-string-call-helper.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -13778,6 +13789,14 @@
       "nextBoundary": "The pure f64 leaf callable list (#7666): the remainder recipes and the Math library registry's exact functions. Reads src/stdlib/math and wasm/physical, so it moves with the physical setup planner once the registry has a layer."
     },
     {
+      "path": "src/ir/program-frames.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "7874",
+      "nextBoundary": "Reservation and fill of an accepted plan's async and native generator frames (#7874); moves with program-physical-plan.ts and program-consumer.ts into the backend/wasmgc program boundary."
+    },
+    {
       "path": "src/ir/program-f64-leaves.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15999,6 +16018,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/symbol-realm-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-equality-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -16100,6 +16124,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-regexp-accessors.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-symbols.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -18269,6 +18298,14 @@
       "nextBoundary": "The number formatter's part of the Prepared provider census (#7354 Str2-c): joins the formatter setup, scratch, adapter provider and runtime-support batch to their canonical declarations; moves with prepared-provider-census.ts at compiler-layer activation."
     },
     {
+      "path": "src/compiler/prepared-generator-frame-census.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7874",
+      "nextBoundary": "The native generator frames' part of the Prepared provider census (#7874): joins the frames' native-managed providers, resume functions and frame structs to the accepted physical plan; moves with prepared-provider-census.ts at compiler-layer activation."
+    },
+    {
       "path": "src/ir/source-dynamic-contracts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18548,6 +18585,11 @@
     },
     {
       "path": "src/ir/program/dynamic-bigint.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-symbol.ts",
       "state": "clean",
       "layer": "ir-program"
     },

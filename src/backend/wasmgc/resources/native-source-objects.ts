@@ -38,7 +38,9 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
+import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
+import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
+import type { reserveNativeRealmSymbols } from "./native-realm-symbols.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
   buildI64ToStringRadixDefinition,
@@ -184,7 +186,9 @@ import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies extends CollectionStorageDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
-  readonly symbolBox?: FunctionReservation;
+  /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
+  readonly symbols: NativeSymbolCarrierReservations;
+  readonly realmSymbols: ReturnType<typeof reserveNativeRealmSymbols>;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
@@ -862,9 +866,9 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
     literals: ["callee"],
     body: (dependencies, tx) => {
-      const { kernel, symbolBox } = dependencies;
+      const { kernel, symbols } = dependencies;
       const indexKey = dependencies.arrays?.indexKey;
-      if (!indexKey || !symbolBox) fail("arguments object requires native index keys and symbols");
+      if (!indexKey) fail("arguments object requires native index keys");
       const d = nativeBuiltinFunctionOperands(tx, kernel);
       const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
       return buildArgumentsObjectDefinition({
@@ -873,7 +877,7 @@ const ROWS = {
         defineData: d.defineDataBody,
         defineAccessor: d.defineAccessorBody,
         indexKey: indexKey.handle,
-        symbol: symbolBox.handle,
+        symbol: symbols.functions.box.handle,
         throwTypeError: binding("%ThrowTypeError%").getter.handle,
         arrayValues: binding(realmMethodId("Array.prototype", "values")).getter.handle,
         calleeKey: literalKey(tx, dependencies)("callee"),
@@ -894,18 +898,13 @@ const ROWS = {
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
   "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },
-  "js.object.symbol-iterator": {
-    signature: { params: [], results: [EXTERNREF] },
-    body: ({ symbolBox }) => {
-      if (!symbolBox) fail("Symbol.iterator requires the native Symbol carrier");
-      return {
-        locals: [],
-        body: [
-          { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS.iterator },
-          { op: "call", funcIdx: symbolBox.handle },
-        ],
-      };
-    },
+  // (#7934) The Symbol family: the carrier's interning function and the realm's own (`native-realm-symbols.ts`).
+  "js.object.well-known-symbol": { binds: ({ symbols }) => symbols.functions.box },
+  "js.object.is-symbol": { binds: ({ realmSymbols }) => realmSymbols.isSymbol ?? fail("missing Symbol test") },
+  "js.object.symbol-create": { binds: ({ realmSymbols }) => realmSymbols.create ?? fail("missing Symbol creation") },
+  "js.object.symbol-description": {
+    binds: ({ realmSymbols }) => realmSymbols.description ?? fail("missing Symbol description"),
+    literals: WELL_KNOWN_SYMBOL_DESCRIPTIONS,
   },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },

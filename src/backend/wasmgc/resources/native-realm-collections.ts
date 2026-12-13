@@ -6,7 +6,6 @@
  * (`NativeBuiltinFunctionDependencies.algorithms`); and the storage contracts' rows of the source objects
  * ({@link COLLECTION_STORAGE_ROWS}).
  */
-import { COLLECTION_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
 import { builtinFailure } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { BuiltinFunctionBodyOperands } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -23,6 +22,7 @@ import {
   type CollectionOperands,
 } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import {
+  COLLECTION_BRAND,
   KEYED_COLLECTIONS,
   collectionSizeGetterId,
   type KeyedCollection,

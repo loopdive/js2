@@ -53,12 +53,7 @@ import {
   fillNativeInvocationResources,
 } from "../backend/wasmgc/resources/native-invocation.js";
 import { bindRealmReads, nativeSourceClosureCallableBindings } from "./program-native-invocation.js";
-import {
-  reservePreparedAsyncFrame,
-  fillPreparedAsyncFrame,
-  type PreparedAsyncFrameReservations,
-} from "../backend/wasmgc/resources/prepared-async-frame.js";
-import { FRAME_AUXILIARIES } from "../shared/contracts/frame-auxiliaries.js";
+import { fillOwnedFrame, reservePreparedFrames } from "./program-frames.js";
 import { sameValTypes } from "../wasm/physical/function-types.js";
 import { fillF64Leaves } from "./program-f64-leaves.js";
 import {
@@ -144,6 +139,7 @@ import type { IrFuncRef, IrFunction, IrGlobalRef } from "./nodes.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
+  nativeErrorOwner,
   planPhysicalSetup,
   plannedNativeCallBindings,
   type PhysicalSetupPlan,
@@ -633,7 +629,7 @@ function prepareNativeEmission(accepted: AcceptedPreparedIrProgram, plan: Physic
   return { record, native, abi };
 }
 
-type ConsumerReservation = CallableReservation | GlobalReservation | GlobalImportReservation | TypeReservation;
+export type ConsumerReservation = CallableReservation | GlobalReservation | GlobalImportReservation | TypeReservation;
 interface NativeReconciliationContext {
   readonly module: ReturnType<typeof createEmptyModule>;
   readonly reservations: PhysicalModuleReservations;
@@ -1344,24 +1340,9 @@ function materializePhysicalProgram(
     nativeFunctions.add(token.object);
   }
   reconcileNativeCallBindings(plan, invocationFunctions, realmInventory?.sourceObjects ?? [], reconciliation);
-  const asyncReservations = new Map<IrUnitId, PreparedAsyncFrameReservations>();
   const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows]);
   for (const token of [...invocationFunctions, ...realmFunctions]) supportFunctions.set(token.object, token);
-  for (const frame of plan.asyncFrames?.frames ?? []) {
-    const entry = slots.get(frame.owner);
-    if (!entry || !exceptionTag) emissionFailed("async frame has no reserved entry or exception tag");
-    const pack = reservePreparedAsyncFrame(reservations, frame, entry);
-    asyncReservations.set(frame.owner, pack);
-    resourcesByBinding.set(frame.frame.entry.id, pack.frame);
-    typesByKey.set(irTypeBindingKey(frame.frame.reference.binding), pack.frame);
-    for (const { key: role } of FRAME_AUXILIARIES["async-function"]) {
-      const row = frame.auxiliaries[role];
-      const token = pack[role];
-      resourcesByBinding.set(row.bindingId, token);
-      functionsByKey.set(irCallableBindingKey(row.reference.binding), token);
-      supportFunctions.set(token.object, token);
-    }
-  }
+  const frames = reservePreparedFrames(plan.asyncFrames, slots, reconciliation, supportFunctions);
   const vectorHelper = reserveNativeVectorHelper(reservations, plan.vectors, vectorTypes, exceptionTag);
   if (vectorHelper) {
     supportFunctions.set(vectorHelper.function.object, vectorHelper.function);
@@ -1426,18 +1407,22 @@ function materializePhysicalProgram(
     const fn = bodies.get(declared.unitId);
     const reserved = slots.get(declared.unitId);
     if (!fn || !reserved) emissionFailed(`physical body ${declared.unitId} vanished between acceptance and emission`);
-    const asyncFrame = asyncReservations.get(declared.unitId);
-    if (asyncFrame) {
-      if (!exceptionTag) emissionFailed("async exception tag vanished");
-      fillPreparedAsyncFrame(reservations, asyncFrame, fn, functionsByKey, exceptionTag, () => {
+    const frameContext = {
+      reservations,
+      functionsByKey,
+      exceptionTag,
+      lane: nativePack,
+      errors: nativeErrorOwner(realm?.substrate, invocationPack)?.errors,
+      assertAccepted: (): void => {
         if (
           acceptances.get(accepted) !== record ||
           record.physical !== plan ||
           !runtime.prepared.functions.includes(fn)
         )
-          emissionFailed("async frame belongs to a different acceptance");
-      });
-    } else
+          emissionFailed("frame belongs to a different acceptance");
+      },
+    };
+    if (!fillOwnedFrame(frames, fn, frameContext))
       fillPrimaryBody(
         accepted,
         declared,

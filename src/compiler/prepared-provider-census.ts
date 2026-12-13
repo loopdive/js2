@@ -65,6 +65,7 @@ import type {
 } from "../runtime/wasmgc/values/native-resource-declaration-types.js";
 import type { IrBindingId } from "../shared/contracts/ir-identity.js";
 import { completedFunctionSlot } from "./prepared-physical-signature.js";
+import { generatorFrameCensus } from "./prepared-generator-frame-census.js";
 import { numberToStringIntegerBeforeScratch } from "../runtime/wasmgc/values/number-format-bodies.js";
 
 /**
@@ -530,7 +531,10 @@ export function runtimeCensus(
 ): { readonly native?: NativeSetupSlots } | undefined {
   const isLeaf = (row: RuntimeProviderDefinition) => f64LeafSymbol(row) !== undefined;
   const inline = providers.filter(inlineBackendProvider);
-  const natives = providers.filter((row) => !isLeaf(row) && !inline.includes(row));
+  const nonInline = providers.filter((row) => !isLeaf(row) && !inline.includes(row));
+  const frames = generatorFrameCensus(emission, nonInline);
+  if (!frames) return undefined;
+  const natives = nonInline.filter((row) => !frames.providers.includes(row));
   const leaves = f64LeafRows(program, emission, providers.filter(isLeaf));
   const plan = emittedPhysicalSetupPlan(emission);
   const setup = plan.nativeStrings;
@@ -544,13 +548,16 @@ export function runtimeCensus(
       : undefined;
   if (!leaves || !inline.every((row) => canonicalProvider(RUNTIME_PROVIDERS, row)) || (!native && natives.length))
     return undefined;
-  if (!supportPopulationJoins(emission, [...leaves, ...(native?.rows ?? [])], realm)) return undefined;
+  if (!supportPopulationJoins(emission, [...leaves, ...(native?.rows ?? []), ...frames.rows], realm)) return undefined;
   if (!native) return {};
   // (#7354 O1) The realm's types and globals are native setup slots too: its completion check authenticated them.
   const union = (owned: ReadonlySet<number>, borrowed: ReadonlySet<number> | undefined) =>
     new Set([...owned, ...(borrowed ?? [])]);
   return {
-    native: { types: union(native.slots.types, realm?.types), globals: union(native.slots.globals, realm?.globals) },
+    native: {
+      types: union(union(native.slots.types, realm?.types), frames.types),
+      globals: union(native.slots.globals, realm?.globals),
+    },
   };
 }
 /**

@@ -25,6 +25,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   BIGINT_ID,
+  SYMBOL_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
@@ -58,6 +59,7 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { bigintOf } from "./dynamic-bigint.js";
+import { symbolOf } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
@@ -198,6 +200,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ? [
           identityRung(BIGINT_ID, (b, call, r) => bigintOf(b, call.instr, call.args[0], r), {
             name: BUILTIN_RUNG_NAMES.bigint,
+            thisless: true,
+          }),
+        ]
+      : []),
+    // (#7934) `Symbol` called through a value.
+    ...(holdsFamily(program, "symbol")
+      ? [
+          identityRung(SYMBOL_ID, (b, call, r) => symbolOf(b, call.instr, call.args[0], r), {
+            name: BUILTIN_RUNG_NAMES.symbol,
             thisless: true,
           }),
         ]

@@ -10,13 +10,14 @@
  * is the constructor, which adds an iterable's entries through the adder it reads off the new object.
  */
 import {
+  COLLECTION_BRAND,
   COLLECTION_ENTRY,
   KEYED_COLLECTIONS,
   type CollectionMethod,
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { COLLECTION_BRAND, realmMethodId, type RealmConstructor } from "./builtin-prototype-keys.js";
+import { realmMethodId, type RealmConstructor } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";

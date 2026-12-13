@@ -74,6 +74,9 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
 ]);
 export type KeyedCollectionName = KeyedCollection["name"];
 
+/** The brand of each collection's internal slot ([[MapData]], …): the bits after the catalog's `REALM_BRAND`. */
+export const COLLECTION_BRAND = { Map: 0x100000, Set: 0x200000, WeakMap: 0x400000, WeakSet: 0x800000 } as const;
+
 /** The catalog id of the `size` getter of a collection that is not weak (§24.1.3.10, §24.2.3.9). */
 export const collectionSizeGetterId = (name: KeyedCollectionName): string => `%get ${name}.prototype.size%`;
 

@@ -2,6 +2,7 @@
 
 /** Pure complete-program async production. Physical runtime helpers are allocated by the accepted backend. */
 import { createIrAsyncPlan, irAsyncPlanNeedsNumberBridge, verifyIrAsyncPlan } from "./async-plan.js";
+import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "./async-linear-prepare.js";
 import { prepareSuspendingIrFunction } from "./async-prepare-ir.js";
 import { createDerivedIrUnitId } from "../shared/contracts/identity-values.js";
 import { forEachInstrDeep } from "./nodes.js";
@@ -49,7 +50,7 @@ export function prepareWholeProgramAsyncFunctions(input: ProducerInput): Prepare
   const reservedIds = new Set([...input.ir.functions.map((fn) => fn.unitId), ...derivedUnits.map((unit) => unit.id)]);
   for (const fn of input.ir.functions) {
     try {
-      if (fn.funcKind !== "async") {
+      if (fn.funcKind !== "async" && fn.funcKind !== "generator") {
         let hasAwait = false;
         for (const block of fn.blocks) {
           for (const root of block.instrs)
@@ -74,13 +75,16 @@ export function prepareWholeProgramAsyncFunctions(input: ProducerInput): Prepare
         functions.push(withNumberBridge({ ...fn, asyncPlan: createIrAsyncPlan(fn.asyncPlan) }));
         continue;
       }
-      const prepared = prepareSuspendingIrFunction(fn, input.policy.numberBoundary);
+      const prepared =
+        fn.funcKind === "generator"
+          ? prepareLinearSuspendingIrFunction(fn, GENERATOR_SUSPENSION)
+          : prepareSuspendingIrFunction(fn, input.policy.numberBoundary);
       if (!prepared) {
         return locatedFailure(input, fn.unitId, {
           kind: "unsupported",
           code: "body-shape-rejected",
           stage: "build",
-          detail: `async-plan producer cannot represent the complete body of ${fn.name}`,
+          detail: `${fn.funcKind}-plan producer cannot represent the complete body of ${fn.name}`,
         });
       }
       const owner = preparedIrProgramOwner(input, fn.unitId)!;

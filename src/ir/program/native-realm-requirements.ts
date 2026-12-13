@@ -13,6 +13,7 @@ import {
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
+  SYMBOL_DESCRIPTION_GETTER_ID,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   MATH_ID,
@@ -490,6 +491,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       const sized = SIZED_COLLECTIONS.filter(({ name }) => held.includes(`%${name}.prototype%`));
       return [...held, ...sized.map(({ name }) => collectionSizeGetterId(name))];
     },
+  },
+  // (#7934) The Symbol family: `Symbol`, its prototype and the prototype's native methods and `description` getter,
+  // which every Symbol's member access reads through.
+  {
+    members: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
+    contracts: new Set(["js.object.symbol-create", "js.object.symbol-description", "js.object.is-symbol"]),
+    base: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
   },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.

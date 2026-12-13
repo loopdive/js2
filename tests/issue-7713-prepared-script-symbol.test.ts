@@ -34,20 +34,40 @@ const GUARDED_WRITE = `var o = {}; if (typeof Symbol !== "undefined") { o[Symbol
 const NOT_IN_SCOPE = 'identifier "Symbol" is not in scope';
 
 it.each([
-  ["var Symbol;", "a program that names 'Symbol' has no Prepared intrinsic"],
+  ["var Symbol;", "script var 'Symbol' binds the global's existing Symbol"],
   ["function Symbol() {}", NOT_IN_SCOPE],
   ["if (false) Symbol = 1;", 'assignment to undeclared identifier "Symbol"'],
   ["if (false) this.Symbol = 1;", NOT_IN_SCOPE],
   ["if (false) globalThis.Symbol = 1;", NOT_IN_SCOPE],
   ["var f = function () { this.Symbol = 1; }; if (false) f();", NOT_IN_SCOPE],
-  ['var k = "x"; if (false) this[k] = 1;', NOT_IN_SCOPE],
-  ['var g = this; if (false) g["Sym" + "bol"] = 1;', NOT_IN_SCOPE],
   ["var g = this; if (false) g.Symbol = 1;", NOT_IN_SCOPE],
-  ["var g = this; if (false) g.y = 1;", NOT_IN_SCOPE],
-  ['if (false) eval("1");', NOT_IN_SCOPE],
 ])("keeps the refusal where the Script can replace the global Symbol: %s", async (hazard, message) => {
   expect(await refusal(`${hazard} ${GUARDED_WRITE}`, runnerOptions())).toContain(message);
 });
+
+// (#7934) `Symbol` is a realm global like `Array`: a write the pristine-name proof cannot see (a computed key on the
+// global object, dynamic code) no longer refuses the program. Unrun, the program answers as node; run, the write on
+// the Script global object is the run-time abort (`builtins:findOwn`), so the global `Symbol` is never replaced.
+const UNSEEN_WRITES = ['var k = "Symbol"; W this[k] = 1;', 'var g = this; W g["Sym" + "bol"] = 1;'];
+const SYMBOL_USE = `var o = {}; o[Symbol.iterator] = 1; var out = typeof Symbol + typeof Symbol("x") + o[Symbol.iterator];`;
+
+it.each([...UNSEEN_WRITES, 'W eval("1");'])(
+  "answers as node where an unseen write of the global never runs: %s",
+  async (write) => {
+    await agreesWithNode(`${write.replace("W", "if (false)")} ${SYMBOL_USE}`, true, runnerOptions());
+  },
+  240_000,
+);
+
+it.each(UNSEEN_WRITES)(
+  "aborts where an unseen write of the global Symbol runs: %s",
+  async (write) => {
+    await abortsAtRunTime(`${write.replace("W ", "")} ${GUARDED_WRITE}`, runnerOptions(), undefined, (source) =>
+      runInNewContext(source, {}),
+    );
+  },
+  240_000,
+);
 
 // The Script's `this` in code a nested function or class leaves to its enclosing code. Each program refuses today for
 // an unrelated reason (a computed key or a class definition no Prepared body lowers); the census below is what keeps

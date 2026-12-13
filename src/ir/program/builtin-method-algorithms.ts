@@ -147,8 +147,9 @@ export function ownProperty(
     isUncoercible(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : owned(kind, r);
   return [
     // A missing argument is `undefined`, whose ToString is "undefined".
-    ...(argument === undefined ? [b.text("undefined", text)] : toPropertyKey(b, instr, argument, text)),
-    carried(text, key),
+    ...(argument === undefined
+      ? [b.text("undefined", text), carried(text, key)]
+      : toPropertyKey(b, instr, argument, key)),
     ...b.kindChain(instr, receiver, result, arm, receiverKinds(b, call.receiver, call.detached), CARRIER),
   ];
 }

@@ -151,6 +151,7 @@ import {
   fillNativeSymbolCarrierResources,
   nativeSymbolCarrierReservationInventory,
 } from "../resources/native-symbol-carrier.js";
+import { reserveNativeRealmSymbols } from "../resources/native-realm-symbols.js";
 import {
   declareNativeObjectLayouts,
   reserveNativeObjectLayouts,
@@ -596,6 +597,12 @@ function reserveKernelResources(
         collectionSizes,
       )
     : undefined;
+  const realmSymbols = reserveNativeRealmSymbols(
+    tx,
+    key + ":symbols",
+    features,
+    pack.requirements.description.intrinsics,
+  );
   const asciiMethodBag = holdsAsciiMethodBag ? reserveAsciiMethodBag(tx, key, layouts.object) : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
@@ -664,9 +671,12 @@ function reserveKernelResources(
     ...(regexp ? { regexp: regexp.carrier } : {}),
     ...(collections ? { collection: collections.carrier } : {}),
     ...(buffers ? { buffer: buffers.carrier } : {}),
-    ...(regexpAccessors || collections || buffers
-      ? { algorithms: { ...regexpAccessors?.algorithms, ...collections?.algorithms, ...buffers?.algorithms } }
-      : {}),
+    algorithms: {
+      ...regexpAccessors?.algorithms,
+      ...collections?.algorithms,
+      ...buffers?.algorithms,
+      ...realmSymbols.algorithms,
+    },
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const unheld = unheldKeysOf(pack.requirements.description);
@@ -676,9 +686,8 @@ function reserveKernelResources(
         feature === "js.object.intrinsic" && selector !== undefined ? [selector] : [],
       ),
     ),
-    ...(features.some((feature) => feature === "js.object.create-arguments" || feature === "js.object.symbol-iterator")
-      ? { symbolBox: symbols.functions.box }
-      : {}),
+    symbols,
+    realmSymbols,
     values: number.values,
     layouts,
     storage,
@@ -718,6 +727,7 @@ function reserveKernelResources(
     regexpCompiler,
     regexpAccessors,
     collections,
+    realmSymbols,
     asciiMethodBag,
     lookup,
     storage,
@@ -805,6 +815,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexpAccessors?.functions ?? []),
     ...(k.collections?.functions ?? []),
     ...(buffers?.functions ?? []),
+    ...k.realmSymbols.functions,
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -830,6 +841,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
   ];
   const globals: GlobalReservation[] = [
     ...symbols.resources.flatMap((row) => (row.reservation.kind === "global" ? [row.reservation] : [])),
+    ...k.realmSymbols.globals,
     ...kernel.globals,
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(arrays?.globals ?? []),
@@ -933,6 +945,10 @@ export function fillNativeRealmResources(
       ...(k.regexp ? { regexp: k.regexp } : {}),
     });
     k.collections?.fill(nativeBuiltinFunctionOperands(tx, k.kernel));
+    k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
+      symbols: k.symbols,
+      anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
+    });
     const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
     return realmValues;
