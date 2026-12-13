@@ -3,7 +3,8 @@
 // #7933 — on the Prepared path Map, Set, WeakMap and WeakSet (§24.1-24.4) are realm globals whose entries the realm
 // stores natively, in insertion order: the constructors (with an array iterable), `get`/`set`/`add`/`has`/`delete`/
 // `clear`/`forEach` and the `size` getter. The iterator-returning members and every Symbol-keyed part stay refused.
-// Each compile takes seconds, so the sub-checks are batched into few programs.
+// Each compile takes seconds, so the sub-checks are batched into few programs. The members' names stay ordinary
+// property names: `"get" in o` and `delete o.get` on a plain object or a descriptor answer as before.
 import { afterEach, expect, it, vi } from "vitest";
 import {
   abortsAtRunTime,
@@ -67,6 +68,37 @@ it(
   "an iterable that is no realm array stops at the run-time abort instead of a wrong answer",
   async () => {
     expect(await abortsAtRunTime(`var s = new Set("ab");`, runnerOptions())).toBeDefined();
+  },
+  SLOW,
+);
+
+const MEMBER_NAMED_KEYS = `var o = { get: 1, set: 2, has: 3, add: 4, delete: 5 };
+var acc = {}; Object.defineProperty(acc, "p", { get: function () { return 1; }, configurable: true });
+var d = Object.getOwnPropertyDescriptor(acc, "p");
+var out = "" + ("get" in o) + ("set" in o) + ("has" in o) + ("add" in o) + ("delete" in o) + (delete o.get) + (delete o.has) + (delete o["delete"]) + o.set + o.add + typeof o.get
+ + "|" + ("get" in d) + ("set" in d) + (delete d.set) + typeof d.get + typeof d.set + (delete d.get) + typeof d.get;`;
+
+it(
+  "a member's name is an ordinary key of a plain object and of a descriptor: present, deleted, and absent without a collection",
+  async () => {
+    await agreesWithNode(
+      `${MEMBER_NAMED_KEYS}
+var e = {};
+out += "|" + ("get" in o) + ("has" in o) + ("delete" in o) + ("set" in o) + ("get" in d) + ("set" in d)
+ + ("get" in e) + ("set" in e) + ("has" in e) + ("add" in e) + ("delete" in e) + ("clear" in e) + ("size" in e);`,
+      true,
+      runnerOptions(),
+    );
+    const held = `var m = new Map([["a", 1]]); var s = new Set([1]);
+${MEMBER_NAMED_KEYS}
+out += "|" + m.get("a") + s.has(1) + ("get" in m) + ("set" in m) + ("delete" in m) + ("has" in s) + ("add" in s) + (delete m.get) + m.get("a");`;
+    await agreesWithNode(held, false, runnerOptions());
+    // With a collection in the program a miss could hide a member the realm did not populate, so it stays refused.
+    await abortsAtRunTime(
+      `${held}\nout += "get" in d;`,
+      runnerOptions(),
+      "property presence can depend on unpopulated realm properties",
+    );
   },
   SLOW,
 );

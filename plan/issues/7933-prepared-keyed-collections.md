@@ -165,3 +165,38 @@ What remains in the family (the 119 `sub300` files that do not pass), by cause:
 
 Follow-ups, not filed as issues yet: a hash index for the storage (lookup is linear), compaction of removed entries,
 the iterator members once Symbol lands.
+
+## Merge-queue regression and fix (2026-12-13)
+
+The queue's IR ES5 gate parked the PR: two files passed on main 7dadbffd3 and failed on the merged state, both with
+the run-time abort "property presence can depend on unpopulated realm properties":
+
+- `test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-242.js` (`delete desc.get; "get" in desc`)
+- `test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-246.js` (the same with `set`)
+
+Cause: `in` with a literal key answers a miss only for a key no catalog intrinsic owns (`isRealmCatalogKey`,
+`src/ir/program/builtin-prototype-keys.ts`), because a catalogued key could sit on a prototype the realm did not
+populate. The collection prototypes added `get`, `set`, `has`, `add`, `delete`, `clear` and `size` (and the unmodelled
+members) to that set for every program, so `"get" in {}` aborted in programs that name no collection. The random
+700-file ES5 sample held neither file.
+
+Fix: `isRealmCatalogKey(key, holdsCollections)` counts the keys only the collection prototypes catalogue where the
+program holds the collection family (`holdsFamily(program, "collection")`, asked by `dynamicHasProperty`). A program
+without a collection has no collection prototype in any chain, so the miss is certain. With a collection, a miss of
+such a key stays the named run-time abort, as for every other family's keys. No new module, one predicate extended.
+
+Test: `tests/issue-7933-prepared-keyed-collections.test.ts`, last case: `in` and `delete` of `get`/`set`/`has`/`add`/
+`delete` on a plain object and on an accessor's descriptor agree with node without a collection (misses included) and
+with a Map and a Set (present keys and deletes); a miss next to a collection is the abort above.
+
+Measured 2026-12-13, local IR standalone, base = main 7dadbffd3 (clean worktree), branch = this fix:
+
+| Set | Base | Branch | Lost |
+| --- | --- | --- | --- |
+| the two parked files (branch before the fix: 0) | 2 | 2 | 0 |
+| `es5-700` | 611 | 611 | 0 |
+| the 22 `built-ins/Object/getOwnPropertyDescriptor/` files of the run (18 of `es5-700`, the two parked, two more with a member-named `in` key) | 22 | 22 | 0 |
+
+The 705 files ran in one branch run (615 pass on both sides, no file changed status); the base figures for `es5-700`
+are the earlier base run on the same commit. `sub300` was not re-run: the fix changes only programs without a
+collection.

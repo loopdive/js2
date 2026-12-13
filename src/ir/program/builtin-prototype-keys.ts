@@ -340,9 +340,20 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
   return stringKeys(propertiesOf(intrinsicIds));
 }
 
-/** A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. */
-const catalogKeys = stringKeys(NATIVE_REALM_CATALOG.intrinsics.flatMap(({ properties }) => properties));
-export const isRealmCatalogKey = (key: string): boolean => catalogKeys.has(key);
+const COLLECTION_PROTOTYPE_IDS: ReadonlySet<string> = new Set(
+  KEYED_COLLECTIONS.map(({ name }) => `%${name}.prototype%`),
+);
+const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
+  stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
+const ungatedCatalogKeys = catalogKeysWhere((id) => !COLLECTION_PROTOTYPE_IDS.has(id));
+const collectionCatalogKeys = catalogKeysWhere((id) => COLLECTION_PROTOTYPE_IDS.has(id));
+/**
+ * A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. (#7933) A keyed
+ * collection's prototype is in no chain of a program that holds no collection (`holdsCollections`), so a name only
+ * those prototypes catalogue (`get`, `set`, `has`) misses there for certain.
+ */
+export const isRealmCatalogKey = (key: string, holdsCollections: boolean): boolean =>
+  ungatedCatalogKeys.has(key) || (holdsCollections && collectionCatalogKeys.has(key));
 
 /** The string keys `Object.prototype` owns (§20.1.3, Annex B.2.2 included). */
 export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
