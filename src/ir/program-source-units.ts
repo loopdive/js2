@@ -16,9 +16,11 @@ import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../fronte
 import {
   checkerAny,
   checkerScalar,
+  nativeDynamicLane,
   type ProgramDynamicContracts,
   type RefusalOwners,
 } from "./source-dynamic-contracts.js";
+import { generatorLoweringOption } from "./generator-selection.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
 import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
@@ -268,6 +270,8 @@ function lowerUnitOnce(
     ...(lowering.nativeStringValues ? { stringNumericCoercion: "number-boundary" as const } : {}),
     numericThrow: "number-boundary",
     unselected: true,
+    // (#7874) A generator that owns a refusal gets no frame: it is lowered as before, the abort its whole body.
+    ...generatorLoweringOption(nativeDynamicLane(input.policy) && !abortBodies?.has(declaration)),
     ...(lowering.promiseDelaysBySource ? { promiseDelays: lowering.promiseDelaysBySource.get(source) } : {}),
     ...(family ? { logicalVectorTypes: family.logicalVectorTypes } : {}),
     ...(moduleInit

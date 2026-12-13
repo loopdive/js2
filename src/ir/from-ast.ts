@@ -2830,7 +2830,9 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
     return;
   }
   if (cx.returnType === null && ts.isExpressionStatement(stmt)) {
-    if (!lowerStatementMutation(stmt.expression, cx)) lowerDiscardedExpression(stmt.expression, cx);
+    // (#7874) A generator may end on a `yield`: the statement, then the return completion.
+    if (ts.isYieldExpression(stmt.expression)) lowerYield(stmt.expression, cx);
+    else if (!lowerStatementMutation(stmt.expression, cx)) lowerDiscardedExpression(stmt.expression, cx);
     cx.builder.terminate({ kind: "return", values: [] });
     return;
   }
