@@ -1,8 +1,9 @@
 {
-  "generated": "2026-12-13",
+  "generated": "2026-12-15",
   "threshold": 1500,
-  "totalCeiling": 1089318,
+  "totalCeiling": 1090359,
   "files": {
+    "src/backend/wasmgc/resources/native-source-objects.ts": 1517,
     "src/codegen-linear/index.ts": 5791,
     "src/codegen-linear/runtime.ts": 4195,
     "src/codegen/any-helpers.ts": 2182,
@@ -86,11 +87,11 @@
     "src/codegen/vec-access-exports.ts": 1893,
     "src/codegen/vec-overlay.ts": 3425,
     "src/codegen/wasi.ts": 2269,
-    "src/compiler.ts": 2218,
+    "src/compiler.ts": 2224,
     "src/compiler/early-errors/node-checks.ts": 2293,
     "src/emit/binary.ts": 2245,
     "src/import-resolver.ts": 1574,
-    "src/index.ts": 1618,
+    "src/index.ts": 1625,
     "src/interp/emitter.ts": 2398,
     "src/interp/loop.ts": 1564,
     "src/ir/backend/linear-integration.ts": 2357,
@@ -110,7 +111,7 @@
     "src/ir/select.ts": 14580,
     "src/package-linker.ts": 2136,
     "src/runtime.ts": 4771,
-    "src/runtime/contracts/native-realm-catalog.ts": 1530,
+    "src/runtime/contracts/native-realm-catalog.ts": 1528,
     "src/runtime/iterator-polyfills.ts": 1516
   }
 }
