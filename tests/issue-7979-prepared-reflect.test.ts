@@ -164,7 +164,7 @@ var r = Reflect.construct(Date, []);`,
     );
     await abortsAtRunTime(
       `function f() {}
-var r = Reflect.get({ a: 1 }, "a");`,
+var r = Reflect.setPrototypeOf({ a: 1 }, null);`,
       runnerOptions(),
     );
   },

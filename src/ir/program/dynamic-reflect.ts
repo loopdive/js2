@@ -4,10 +4,11 @@
  * (`REALM_OBJECT_ALGORITHMS`, `dynamic-prototype-methods.ts`). Each requires its target to be an object (a TypeError,
  * never ToObject) and then runs the operation the realm's other built-ins already run over it: the `Object` statics'
  * algorithms for the descriptor, prototype and extensibility queries (`objectStatic`), the `in` operator's
- * HasProperty, Function.prototype.apply's argument list and call, and `new`'s [[Construct]]. Where Reflect answers the
- * operation's Boolean and the realm's operation throws instead (`js.object.descriptor-define`), a case that could
- * answer `false` is the run-time abort. The functions that are not native (`REFLECT_METHODS`) have no algorithm here:
- * a call of one is the realm's named abort.
+ * HasProperty, Function.prototype.apply's argument list and call, `new`'s [[Construct]], (#8005) the member access of
+ * a computed key (`computedMemberAccess`: [[Get]], [[Set]], [[Delete]]) and the realm's own-key list. Where Reflect
+ * answers the operation's Boolean and the realm's operation throws instead (`js.object.descriptor-define`), a case
+ * that could answer `false` is the run-time abort. The functions that are not native (`REFLECT_METHODS`) have no
+ * algorithm here: a call of one is the realm's named abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
@@ -25,8 +26,8 @@ import { argumentCount, getNamed, realmCall, typeErrorAnswer } from "./dynamic-r
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { unlessUnheldOwnKey } from "./own-property-guards.js";
-import { constantArgumentOf } from "./dynamic-member-access.js";
+import { ownKeyList, unlessUnheldOwnKey } from "./own-property-guards.js";
+import { computedMemberAccess, constantArgumentOf } from "./dynamic-member-access.js";
 
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
@@ -89,12 +90,31 @@ const apply: Algorithm = (b, call, result) => {
 };
 
 /**
- * §28.1.2 Reflect.construct: newTarget is the target where the call passes none. A call through a value
- * (`dynamic-builtin-call.ts`) reads its third argument whether or not the call passed one, so there the argument
- * count tells.
+ * `then` with the call's optional argument at `index` past the function's `length`, or with none where the call
+ * passes none. A call through a value (`dynamic-builtin-call.ts`) reads every argument whether or not the call passed
+ * it, so there the argument count tells.
  */
+function withOptional(
+  b: ObjectStaticBuilders,
+  { argumentVector, args }: BuiltinCall,
+  index: number,
+  then: (value: IrValueId | undefined) => Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const value = args[index];
+  if (argumentVector === undefined || value === undefined) return then(value)(result);
+  const [count, bound, passed] = Array.from({ length: 3 }, b.fresh);
+  return [
+    argumentCount(argumentVector, count),
+    numberConst(index, bound),
+    { kind: "binary", op: "f64.gt", lhs: count, rhs: bound, result: passed, resultType: BOOLEAN },
+    b.branch(passed, then(value), then(undefined), result, CARRIER),
+  ];
+}
+
+/** §28.1.2 Reflect.construct: newTarget is the target where the call passes none. */
 const construct: Algorithm = (b, call, result) => {
-  const { instr, argumentVector } = call;
+  const { instr } = call;
   const padded = paddedArguments(b, instr, call.args, REFLECT_METHODS.construct.length);
   const [target, list] = padded.values as [IrValueId, IrValueId];
   const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
@@ -102,18 +122,8 @@ const construct: Algorithm = (b, call, result) => {
     (newTarget: IrValueId | undefined): Arm =>
     (r) =>
       reflectConstruct(b.functionOperations, instr, target, newTarget, withList, r);
-  const newTarget = call.args[2];
-  if (argumentVector === undefined || newTarget === undefined)
-    return [...padded.instrs, ...constructWith(newTarget)(result)];
   b.kinds.learn(result, b.functionOperations.objects);
-  const [count, two, passed] = Array.from({ length: 3 }, b.fresh);
-  return [
-    ...padded.instrs,
-    argumentCount(argumentVector, count),
-    numberConst(2, two),
-    { kind: "binary", op: "f64.gt", lhs: count, rhs: two, result: passed, resultType: BOOLEAN },
-    b.branch(passed, constructWith(newTarget), constructWith(undefined), result, CARRIER),
-  ];
+  return [...padded.instrs, ...withOptional(b, call, 2, constructWith, result)];
 };
 
 /**
@@ -165,9 +175,82 @@ const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   return [...toPropertyKey(b, instr, key, property), ...described];
 };
 
+/** §28.1.4 Reflect.deleteProperty: [[Delete]] (`computedMemberAccess`, the sloppy `delete`'s), its Boolean answered. */
+const deleteProperty: Steps = (b, { instr }, target, [key], r) =>
+  boxedBoolean(
+    b,
+    instr,
+    (s) =>
+      computedMemberAccess(
+        b.memberAccess,
+        { instr, recv: target, key: key as IrValueId, mode: { kind: "delete", strict: false } },
+        s,
+      ),
+    r,
+  );
+
+/** §28.1.5 Reflect.get: [[Get]] (`computedMemberAccess`) with the Receiver, the target where the call passes none. */
+const get: Steps = (b, call, target, [key], result) =>
+  withOptional(
+    b,
+    call,
+    2,
+    (receiver) => (r) =>
+      computedMemberAccess(
+        b.memberAccess,
+        { instr: call.instr, recv: target, key: key as IrValueId, mode: { kind: "read", receiver } },
+        r,
+      ),
+    result,
+  );
+
+/**
+ * §28.1.12 Reflect.set: [[Set]] (`computedMemberAccess`), its Boolean answered. The realm's OrdinarySet looks for the
+ * own property on the object it walks, so a Receiver other than the target is the run-time abort.
+ */
+const set: Steps = (b, call, target, operands, result) => {
+  const { instr } = call;
+  const [key, value] = operands as [IrValueId, IrValueId];
+  const write: Arm = (r) =>
+    boxedBoolean(
+      b,
+      instr,
+      (s) =>
+        computedMemberAccess(
+          b.memberAccess,
+          { instr, recv: target, key, mode: { kind: "write", value, failure: "answer" } },
+          s,
+        ),
+      r,
+    );
+  const withReceiver =
+    (receiver: IrValueId): Arm =>
+    (r) => {
+      const same = b.fresh();
+      return [
+        b.intrinsic(instr, "js.value.strict_eq", [receiver, target], same),
+        b.branch(
+          same,
+          write,
+          (s) => b.abort(instr, "Reflect.set with a receiver other than its target", s),
+          r,
+          CARRIER,
+        ),
+      ];
+    };
+  return withOptional(b, call, 3, (receiver) => (receiver === undefined ? write : withReceiver(receiver)), result);
+};
+
 /** §28.1.8 Reflect.has: the `in` operator's HasProperty. */
 const has: Steps = (b, { instr }, target, [key], r) =>
   boxedBoolean(b, instr, (s) => hasProperty(b, instr, target, key as IrValueId, s), r);
+
+/**
+ * §28.1.10 Reflect.ownKeys: [[OwnPropertyKeys]] as a realm array, Symbols included; the realm's list refuses a held
+ * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s.
+ */
+const ownKeys: Steps = (b, { instr }, target, _operands, r) =>
+  ownKeyList(b, instr, b.program, target, "js.object.own-keys")(r);
 
 /** §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`. */
 const preventExtensions: Steps = (b, { instr }, target, _operands, r) =>
@@ -178,9 +261,13 @@ export const REFLECT_ALGORITHMS: Readonly<Record<NativeReflectMethod, Algorithm>
   apply,
   construct,
   defineProperty: onTarget("defineProperty", defineProperty),
+  deleteProperty: onTarget("deleteProperty", deleteProperty),
+  get: onTarget("get", get),
   getOwnPropertyDescriptor: asObjectStatic("getOwnPropertyDescriptor"),
   getPrototypeOf: asObjectStatic("getPrototypeOf"),
   has: onTarget("has", has),
   isExtensible: asObjectStatic("isExtensible"),
+  ownKeys: onTarget("ownKeys", ownKeys),
   preventExtensions: onTarget("preventExtensions", preventExtensions),
+  set: onTarget("set", set),
 };
