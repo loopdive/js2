@@ -12531,6 +12531,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/analysis/first-evaluation.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7980",
+      "nextBoundary": "AST-only evaluation-order proof for literal dynamic-code admission; moves to the frontend proof boundary with ast-scope once the TypeScript facade completes migration."
+    },
+    {
       "path": "src/ir/analysis/binding-info.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
