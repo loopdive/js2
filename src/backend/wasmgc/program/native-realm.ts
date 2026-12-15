@@ -1060,6 +1060,25 @@ export function requireCompletedNativeRuntimeSlots(
   const k = pack && owners.get(pack)?.kernel;
   const number = pack?.strings.number;
   const values = number?.values;
+  const create = sourceObjects.find((row) => row.feature === "js.object.create-with-prototype");
+  const fresh = sourceObjects.find((row) => row.feature === DISTINCT_RECORD_INITIALIZER);
+  const set = sourceObjects.find((row) => row.feature === "js.object.set");
+  const replace = sourceObjects.find((row) => row.feature === "js.object.try-replace-data-pair");
+  const initFunction = sourceObjects.find((row) => row.feature === "js.object.init-function");
+  const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
+  const records =
+    create && fresh && set && values && initFunction && prototypeKey?.kind === "global"
+      ? {
+          create: tx.physicalIndex(create.token),
+          fresh: tx.physicalIndex(fresh.token),
+          initFunction: tx.physicalIndex(initFunction.token),
+          prototypeKey: tx.physicalIndex(prototypeKey.global),
+          replace: replace && tx.physicalIndex(replace.token),
+          set: tx.physicalIndex(set.token),
+          undefinedGlobal: tx.physicalIndex(values.globals.undefined),
+        }
+      : undefined;
+  const methods = pack && hasLayoutOpportunity(pack.requirements);
   const predicates = [
     number?.dynamicValues?.isUndefined,
     number?.dynamicValues?.isString,
@@ -1069,8 +1088,10 @@ export function requireCompletedNativeRuntimeSlots(
     ...(pack &&
       k &&
       invocation?.receiver &&
-      hasLayoutOpportunity(pack.requirements) && {
+      (methods || records) && {
         receiverLayout: {
+          records,
+          recordsOnly: !methods,
           receiver: tx.physicalIndex(invocation.receiver),
           createWithPrototype: tx.physicalIndex(k.storage.createWithPrototype),
           findOwn: tx.physicalIndex(k.lookup.findOwn),

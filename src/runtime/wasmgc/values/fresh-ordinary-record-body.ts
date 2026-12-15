@@ -11,12 +11,14 @@ import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
-type Bindings = {
+type Lookup = {
   readonly objectType: TypeHandle;
-  readonly mapType: TypeHandle;
-  readonly entryType: TypeHandle;
   readonly findOwn: FuncHandle;
   readonly stringWrapperType?: TypeHandle;
+};
+type Bindings = Lookup & {
+  readonly mapType: TypeHandle;
+  readonly entryType: TypeHandle;
 };
 
 const slots = FRESH_RECORD_OPERANDS + 1;
@@ -26,12 +28,12 @@ const get = (index: number): Instr => ({ op: "local.get", index });
 const set = (index: number): Instr => ({ op: "local.set", index });
 const num = (value: number): Instr => ({ op: "i32.const", value });
 const failIf: Instr = { op: "if", blockType: empty, then: [num(0), { op: "return" }] };
-const field = (d: Bindings, receiver: number, fieldIdx: number): Instr[] => [
+const field = (d: Lookup, receiver: number, fieldIdx: number): Instr[] => [
   get(receiver),
   { op: "struct.get", typeIdx: d.objectType, fieldIdx },
 ];
 
-function guardOrdinaryObject(d: Bindings, receiver: number): Instr[] {
+function guardOrdinaryObject(d: Lookup, receiver: number): Instr[] {
   return [
     ...(d.stringWrapperType === undefined
       ? []
@@ -44,7 +46,12 @@ function guardOrdinaryObject(d: Bindings, receiver: number): Instr[] {
 }
 
 /** Every prototype must explicitly hold none of the keys. A partial/exotic walk declines before changing the receiver. */
-function guardPrototypes(d: Bindings, keys: readonly number[]): Instr[] {
+export function guardRecordPrototypes(
+  d: Lookup,
+  keys: readonly number[],
+  locals: { object: number; cursor: number; next: number; depth: number },
+): Instr[] {
+  const { object, cursor, next, depth } = locals;
   return [
     get(object),
     set(cursor),
@@ -181,7 +188,7 @@ export function buildFreshOrdinaryRecordDefinition(
       num(NATIVE_OBJECT_INITIAL_CAPACITY),
       { op: "i32.ne" },
       failIf,
-      ...guardPrototypes(d, keys),
+      ...guardRecordPrototypes(d, keys, { object, cursor, next, depth }),
       ...initializeTable(d, keys, values),
       num(1),
     ],

@@ -8,7 +8,7 @@ import {
   type OrdinaryObjectInsertResources,
   type OrdinaryObjectGrowResources,
 } from "./ordinary-object-storage-bodies.js";
-import { advanceObjectPropertyProbe, startObjectPropertyProbe } from "./object-key-bodies.js";
+import { findVacantPropertySlot, startObjectPropertyProbe } from "./object-key-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
 
@@ -87,25 +87,7 @@ export function buildOrdinaryObjectGrowDefinition(d: RehashResources): {
     { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
     { op: "extern.convert_any" },
     ...startObjectPropertyProbe(d.objHashIdx, mask, slot),
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            get(table),
-            get(slot),
-            { op: "array.get", typeIdx: propMapTypeIdx },
-            { op: "ref.is_null" },
-            { op: "br_if", depth: 1 },
-            ...advanceObjectPropertyProbe(slot, mask),
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
+    ...findVacantPropertySlot(propMapTypeIdx, table, slot, mask),
     get(table),
     get(slot),
     get(entry),

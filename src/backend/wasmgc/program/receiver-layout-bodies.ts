@@ -20,6 +20,16 @@ import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-rec
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 
 export interface NativeReceiverSlots {
+  readonly records?: {
+    readonly create: number;
+    readonly fresh: number;
+    readonly initFunction: number;
+    readonly prototypeKey: number;
+    readonly replace?: number;
+    readonly set: number;
+    readonly undefinedGlobal: number;
+  };
+  readonly recordsOnly?: boolean;
   readonly createWithPrototype: number;
   readonly findOwn: number;
   readonly receiver: number;

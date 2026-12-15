@@ -1,0 +1,347 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import { createHash } from "node:crypto";
+import { expect, it, vi } from "vitest";
+import {
+  collectPropertyReadProfile,
+  hotOwnDataSites,
+  type PropertyReadProfiling,
+} from "../src/backend/wasmgc/program/property-read-profile.js";
+import * as binaryEmitter from "../src/emit/binary.js";
+import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import type { Instr, WasmModule } from "../src/ir/types.js";
+import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
+import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+const setup = `
+  "use strict";
+  var out = "";
+  function note(value) { out += "|" + value; }
+  function keys(value) {
+    var names = Object.keys(value);
+    note(names.length);
+    for (var i = 0; i < names.length; i++) note(names[i]);
+  }
+  function Entry(n) { this.label = "new"; this.amount = n; this.done = false; }
+  function createEntry(n) { return new Entry(n); }
+  function make(C, n) { return new C(n); }
+  function read(o) { return o.amount; }
+`;
+// Request an extensible ordinary carrier only for the positive subtype fixtures.
+const withWrapper = setup + `note(read(new String("probe")));\n`;
+
+const mutations = `
+  var wide = createEntry(13);
+  wide.field0 = 100; wide.field1 = 101; wide.field2 = 102;
+  wide.field3 = 103; wide.field4 = 104; wide.field5 = 105;
+  note(wide.field5); wide.field6 = 106; note(wide.field5);
+  for (var i = 7; i < 32; i++) wide["field" + i] = 100 + i;
+  note(wide.field5); note(wide.field6); note(wide.field31); note(read(wide)); keys(wide);
+
+  function Flags() { this.a = false; this.b = false; this.c = false; this.d = false; this.e = false; }
+  function createFlags() { return new Flags(); }
+  var flags = createFlags();
+  note(flags.a); note(flags.b); note(flags.c); note(flags.d); note(flags.e); keys(flags);
+
+  function Other() {}
+  function createOther() { return new Other(); }
+  function inherit(p) { return Object.create(p); }
+  keys(createOther()); keys(inherit(wide));
+  note(read(make(Entry, 19))); keys(make(Other, 0));
+
+  function swap(o, a, b) { o.label = a; o.done = b; }
+  var pair = createEntry(37);
+  swap(pair, 1, "hit"); note(pair.label); note(pair.done);
+  pair.label = null;
+  swap(pair, 2, "null"); note(pair.label); note(pair.done);
+  delete pair.done;
+  swap(pair, 3, "missing"); note(pair.label); note(pair.done); keys(pair);
+  Object.defineProperty(pair, "done", { configurable: true, set: function(v) {
+    note(this === pair); note(this.label); note(v); throw 94;
+  }});
+  try { swap(pair, 4, "setter"); } catch (e) { note(e); }
+  note(pair.label);
+  Object.defineProperty(pair, "done", { value: "kept", writable: false });
+  try { swap(pair, 5, "readonly"); } catch (e) { note(e.name); }
+  note(pair.label); note(pair.done);
+
+  function put(o, part, value) { o[part + "olpc"] = value; }
+  var a = createEntry(7), alias = a, b = createEntry(11);
+  a["1fuolpc"] = 17;
+  put(alias, "1fu", 31);
+  note(a["1fuolpc"]); keys(alias);
+  b["1fuolpc"] = 17; b["0egfk4u"] = 23;
+  note(b["1fuolpc"]); note(b["0egfk4u"]);
+  alias.amount = 42; note(read(a)); note(read(b));
+  var shadow = createEntry(23);
+  note(shadow.extra); Entry.prototype.extra = 71; note(shadow.extra);
+  shadow.extra = 72; note(shadow.extra); note(b.extra);
+  delete shadow.extra; note(shadow.extra); shadow.extra = undefined; note(shadow.extra); keys(shadow);
+  keys(a);
+  var d = Object.getOwnPropertyDescriptor(alias, "amount");
+  note(d.value); note(d.writable); note(d.enumerable); note(d.configurable);
+  delete a.label; alias.label = "last"; keys(a);
+  Object.defineProperty(alias, "amount", { configurable: true, get: function() {
+    this.done = true;
+    delete this.amount;
+    this.amount = 61;
+    return 57;
+  }});
+  note(read(a)); note(alias.done); note(read(alias)); keys(alias);
+  Object.defineProperty(b, "amount", { value: 5, writable: false, enumerable: false });
+  try { b.amount = 9; } catch (e) { note(e.name); }
+  note(read(b)); keys(b);
+
+  var fixed = createEntry(27);
+  Object.preventExtensions(fixed);
+  fixed.amount = 28;
+  try { fixed.later = 10; } catch (e) { note(e.name); }
+  note(read(fixed)); note(fixed.later); keys(fixed);
+
+  var parent = createEntry(41), child = Object.create(parent);
+  note(read(child)); child.amount = 43;
+  note(read(parent)); note(read(child)); keys(child);
+  delete child.amount; parent.amount = 44; note(read(child));
+
+  var reentrant = createEntry(45);
+  Object.defineProperty(Entry.prototype, "inspect", { get: function() {
+    note(this === reentrant);
+    var before = this.amount;
+    this.amount = before + 1;
+    delete this.done;
+    this.done = true;
+    return before;
+  }});
+  note(reentrant.inspect); note(read(reentrant)); note(reentrant.done); keys(reentrant);
+  Object.defineProperty(Entry.prototype, "mark", { set: function(n) {
+    note(this === active); this.amount = n; throw 93;
+  }});
+  var active = createEntry(51);
+  try { active.mark = 52; } catch (e) { note(e); }
+  note(read(active)); keys(active);
+
+  var observed, calls = 0;
+  Object.defineProperty(Entry.prototype, "amount", { configurable: true, set: function(n) {
+    calls++;
+    observed = this;
+    note(this.label); note(this.done);
+    this.seen = n;
+    if (n === 88) throw 91;
+  }});
+  var c = createEntry(36);
+  note(observed === c); note(c.seen); note(c.done); keys(c);
+  try { createEntry(88); } catch (e) { note(e); }
+  note(calls); note(observed.seen); note(observed.done); keys(observed);
+  delete Entry.prototype.amount;
+  Object.defineProperty(Entry.prototype, "amount", { value: 56, writable: false });
+  try { createEntry(92); } catch (e) { note(e.name); }
+  note(read(c)); note(read(a));
+`;
+
+// A missing wrapper or a deleted allocation must not look like a successful rejection.
+function callsFrom(mod: WasmModule, name: string) {
+  const fn = mod.functions.find((fn) => fn.name === name);
+  if (!fn) throw new Error("Missing source wrapper " + name);
+  const calls = new Set<number>();
+  walkInstructionDag(fn.body, (op) => {
+    if (op.op === "call") calls.add(absoluteFuncIndex(mod, op.funcIdx));
+  });
+  return calls;
+}
+
+function ordinaryFactory(mod: WasmModule) {
+  const index = mod.functions.findIndex((fn) => fn.name?.endsWith("source-objects:js.object.create-with-prototype"));
+  expect(index).toBeGreaterThanOrEqual(0);
+  return index;
+}
+
+function checkAllocationSites(mod: WasmModule) {
+  const ordinary = ordinaryFactory(mod);
+  const compact = mod.functions.findIndex((fn) => fn.name === "__create_compact_record");
+  expect(compact).toBeGreaterThanOrEqual(0);
+  for (const [name, selected] of [
+    ["createEntry", true],
+    ["createFlags", true],
+    ["inherit", false],
+    ["createOther", false],
+    ["make", false],
+  ] as const) {
+    const calls = callsFrom(mod, name);
+    expect(calls.has(compact), name).toBe(selected);
+    expect(calls.has(ordinary), name).toBe(!selected);
+  }
+}
+
+function counter(mod: WasmModule, name: string) {
+  const index = mod.globals.length;
+  mod.globals.push({ name, type: { kind: "i32" }, mutable: true, init: [{ op: "i32.const", value: 0 }] });
+  mod.exports.push({ name, desc: { kind: "global", index } });
+  const increment: Instr[] = [
+    { op: "global.get", index },
+    { op: "i32.const", value: 1 },
+    { op: "i32.add" },
+    { op: "global.set", index },
+  ];
+  return { index, increment };
+}
+
+// Count value accesses only before the first transition. Copying or clearing the slots
+// inside the materializer must never make an all-fallback execution pass this check.
+function observeInlineAccesses(captured: WasmModule) {
+  const mod = structuredClone(captured);
+  const record = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$CompactRecord");
+  if (!record) throw new Error("Missing compact record type");
+  const layout = record.definition.kind === "sub" ? record.definition.type : record.definition;
+  if (layout.kind !== "struct") throw new Error("Missing compact record fields");
+  const materialize = mod.functions.find(({ name }) => name === "__materialize_record");
+  if (!materialize) throw new Error("Missing compact record materializer");
+  const transitions = counter(mod, "transitions");
+  const reads = counter(mod, "reads");
+  const writes = counter(mod, "writes");
+  const attempts = counter(mod, "attempts");
+  const pairWrites = counter(mod, "pairWrites");
+  const replace = mod.functions.findIndex((fn) => fn.name?.endsWith("source-objects:js.object.try-replace-data-pair"));
+  materialize.body.unshift(...transitions.increment);
+  const seen = new WeakSet<Instr[]>();
+  const probe = (body: Instr[], owner: number) => {
+    if (seen.has(body)) return;
+    seen.add(body);
+    for (let i = body.length - 1; i >= 0; i--) {
+      const op = body[i]!;
+      walkChildren(op, (child) => probe(child, owner));
+      if (op.op === "call" && mod.functions[owner]!.name === "swap" && absoluteFuncIndex(mod, op.funcIdx) === replace) {
+        body.splice(i, 0, ...attempts.increment);
+      }
+      if ((op.op !== "struct.get" && op.op !== "struct.set") || op.typeIdx !== record.typeIndex) continue;
+      if (!layout.fields[op.fieldIdx]!.name.startsWith("value")) continue;
+      if (owner === replace && op.op === "struct.set") body.splice(i, 0, ...pairWrites.increment);
+      body.splice(
+        i,
+        0,
+        { op: "global.get", index: transitions.index },
+        { op: "i32.eqz" },
+        { op: "if", blockType: { kind: "empty" }, then: op.op === "struct.get" ? reads.increment : writes.increment },
+      );
+    }
+  };
+  for (const [i, fn] of mod.functions.entries()) if (fn !== materialize) probe(fn.body, i);
+  const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
+  const { exports } = new WebAssembly.Instance(wasm);
+  (exports.__module_init as () => void)();
+  return {
+    reads: (exports.reads as WebAssembly.Global).value,
+    writes: (exports.writes as WebAssembly.Global).value,
+    attempts: (exports.attempts as WebAssembly.Global).value,
+    pairWrites: (exports.pairWrites as WebAssembly.Global).value,
+    transitions: (exports.transitions as WebAssembly.Global).value,
+  };
+}
+
+async function run(body: string, propertyReadProfiling?: PropertyReadProfiling, prelude = withWrapper) {
+  const source = prelude + body;
+  const expected = freshRealmOut(source);
+  const emission = vi.spyOn(binaryEmitter, "emitBinary");
+  try {
+    const result = await compileAfterRpc(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, {
+      ...runnerOptions(),
+      ...(propertyReadProfiling && { propertyReadProfiling }),
+    });
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedEmission(result)).toBeDefined();
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    const mod = new WebAssembly.Module(result.binary);
+    expect(WebAssembly.Module.imports(mod)).toEqual([]);
+    const instance = new WebAssembly.Instance(mod);
+    (instance.exports.__module_init as () => void)();
+    const captured = emission.mock.calls.at(-1)?.[0];
+    if (!captured) throw new Error("Missing Wasm emission");
+    return { captured, instance, digest: createHash("sha256").update(result.binary).digest("hex") };
+  } finally {
+    emission.mockRestore();
+  }
+}
+
+it("checks both data slots and preserves ordered effects without a compact carrier", async () => {
+  const { captured } = await run(
+    `
+    function swap(o, a, b) { o.label = a; o.done = b; }
+    var item = createEntry(7);
+    swap(item, 1, "hit"); note(item.label); note(item.done);
+    Object.defineProperty(item, "done", { set: function(n) { note(this.label); note(n); throw 91; } });
+    try { swap(item, 2, "caught"); } catch (e) { note(e); }
+    note(item.label); note(read(item));
+  `,
+    undefined,
+    setup,
+  );
+  expect(captured.functions.some((fn) => fn.name === "__materialize_record")).toBe(false);
+  expect(captured.functions.some((fn) => fn.name === "__create_compact_record")).toBe(false);
+  const replace = captured.functions.findIndex((fn) =>
+    fn.name?.endsWith("source-objects:js.object.try-replace-data-pair"),
+  );
+  expect(replace).toBeGreaterThanOrEqual(0);
+  expect(callsFrom(captured, "createEntry").has(ordinaryFactory(captured))).toBe(true);
+  expect(callsFrom(captured, "swap").has(replace)).toBe(true);
+}, 180_000);
+
+it("preserves ordinary record behavior across aliases, growth, reflection and inherited writes", async () => {
+  expect(nativeStringLiteralHash("1fuolpc")).toBe(nativeStringLiteralHash("0egfk4u"));
+  const { captured } = await run(mutations);
+  checkAllocationSites(captured);
+  // The ninth property is read on both sides of adding the tenth. Only the first
+  // read should still hit the inline slot, even before any reflection or growth.
+  const observed = observeInlineAccesses(captured);
+  expect(observed.reads).toBe(1);
+  expect(observed.writes).toBeGreaterThanOrEqual(6);
+  expect(observed.transitions).toBeGreaterThan(0);
+  // All five calls in swap must reach the pair probe. Only the first can
+  // commit both private slots. A null previous value is the miss sentinel.
+  expect(observed.attempts).toBe(5);
+  expect(observed.pairWrites).toBe(2);
+}, 180_000);
+
+it("keeps live values and enumeration order through profiled reads and materialization", async () => {
+  const body = `
+    Object.defineProperty(Number.prototype, "amount", { get: function() { return 7; } });
+    Object.defineProperty(Boolean.prototype, "amount", { get: function() { return 9; } });
+    Object.defineProperty(String.prototype, "amount", { get: function() { return 11; } });
+    note(read(3)); note(read("text")); note(read(true));
+    try { read(null); } catch (e) { note(e.name); }
+    var item = createEntry(10), alias = item, total = 0;
+    item.a = 1; item.b = 2; item.c = 3; item.d = 4; item.e = 5; item.f = 6;
+    var plain = { amount: 3 };
+    function mixed(o) { return o.amount; }
+    for (var j = 0; j < 256; j++) total += mixed(plain);
+    for (var i = 0; i < 32; i++) {
+      alias.amount = i;
+      total += read(item);
+    }
+    note(total); note(alias.f); note(mixed(item)); keys(alias);
+    item.amount = 91; note(mixed(alias)); keys(item);
+    Object.defineProperty(alias, "amount", { get: function() { return 73; } });
+    note(mixed(item));
+  `;
+  const regular = await run(body);
+  expect(regular.captured.functions.some((fn) => fn.name === "__get_with_property_read_base")).toBe(true);
+  const training = await run(body, { mode: "instrument" });
+  const profile = collectPropertyReadProfile(training.instance);
+  expect(profile.moduleSha256).toBe(regular.digest);
+  // Only mixed has 259 calls. Ordinary data and the materialized record hit;
+  // the inline receiver and the final accessor must take the complete read.
+  const mixed = profile.sites.findIndex(([calls]) => calls === 259);
+  expect(profile.sites[mixed]).toEqual([259, 257]);
+  expect(hotOwnDataSites(profile, regular.digest).has(mixed)).toBe(true);
+  const optimized = await run(body, { mode: "use", profile });
+  expect(optimized.digest).not.toBe(regular.digest);
+  expect(Object.keys(optimized.instance.exports)).toEqual(Object.keys(regular.instance.exports));
+  for (const { captured } of [regular, optimized]) {
+    const observed = observeInlineAccesses(captured);
+    expect(observed.reads).toBeGreaterThanOrEqual(32);
+    expect(observed.writes).toBeGreaterThanOrEqual(32);
+    expect(observed.transitions).toBe(1);
+  }
+}, 180_000);
