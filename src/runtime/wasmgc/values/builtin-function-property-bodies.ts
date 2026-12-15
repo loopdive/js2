@@ -131,32 +131,45 @@ export function abortIfUnmodelled(
     known.length ? [{ op: "block", blockType: empty, body: [...known, ...abort] }] : abort,
   );
 }
+export type StorageLookupOperands = Pick<
+  BuiltinFunctionPropertyOperands,
+  "objects" | "objectTypeIdx" | "entryTypeIdx" | "findOwn" | "findOrdinary" | "stringVirtualOwn"
+> & { readonly stringWrapperType?: number };
+
 /**
- * Read a resolved property bag directly. Marked objects use the realm catalog to authenticate misses, and (#7350 B3c)
- * where the realm holds String objects every bag goes through the kernel's own find, which answers their virtual
- * indices.
+ * The caller already resolved this bag. Only a marked bag or an actual String wrapper
+ * needs the kernel to authenticate missing keys or provide virtual index descriptors.
  */
-export function findInStorage(
-  d: Pick<
-    BuiltinFunctionPropertyOperands,
-    "objects" | "objectTypeIdx" | "entryTypeIdx" | "findOwn" | "findOrdinary" | "stringVirtualOwn"
-  >,
-  storage: number,
-  key: number,
-): Instr[] {
-  if (d.stringVirtualOwn !== undefined) return [get(storage), get(key), call(d.findOwn)];
-  const object: Instr[] = [get(storage), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.objectTypeIdx }];
-  const ordinary = [...object, get(key), call(d.findOrdinary)];
-  if (!holdsIdentityOnlyObject(d)) return ordinary;
-  return [
-    ...object,
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+export function findInStorage(d: StorageLookupOperands, storage: number, key: number): Instr[] {
+  const validated = [get(storage), get(key), call(d.findOwn)];
+  const object = (): Instr[] => [
+    get(storage),
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+  ];
+  const ordinary = [...object(), get(key), call(d.findOrdinary)];
+  if (d.stringVirtualOwn === undefined && !holdsIdentityOnlyObject(d)) return ordinary;
+  const needsKernel: Instr[] = [
+    ...object(),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
     n(BUILTIN_IDENTITY_ONLY_FLAG),
     { op: "i32.and" },
+  ];
+  if (d.stringVirtualOwn !== undefined) {
+    if (d.stringWrapperType === undefined) return validated;
+    needsKernel.push(
+      get(storage),
+      { op: "any.convert_extern" },
+      { op: "ref.test", typeIdx: d.stringWrapperType },
+      { op: "i32.or" },
+    );
+  }
+  return [
+    ...needsKernel,
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
-      then: [get(storage), get(key), call(d.findOwn)],
+      then: validated,
       else: ordinary,
     },
   ];

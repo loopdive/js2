@@ -20,6 +20,7 @@ import {
   ifSameValue,
   testEachKey,
   type AccessorCallOperands,
+  type StorageLookupOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
@@ -193,20 +194,15 @@ type SourceObjectSetOperands = Pick<
   BuiltinFunctionPrototypeOperands,
   | "lookup"
   | "state"
-  | "stringWrapperType"
   | "mapTypeIdx"
   | "hashedStringType"
-  | "findOrdinary"
-  | "findOwn"
-  | "objects"
   | "defineData"
   | "bag"
-  | "entryTypeIdx"
-  | "objectTypeIdx"
   | "isExtensible"
   | "nonExtensibleObjects"
   | "unmodelled"
 > &
+  StorageLookupOperands &
   AccessorCallOperands;
 /**
  * (#7354 O3) `js.object.set(object, key, value, receiver)`: OrdinarySet (§10.1.9.2) over the kernel's own-property find
