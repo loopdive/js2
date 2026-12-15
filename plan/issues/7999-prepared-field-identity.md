@@ -12,7 +12,7 @@ area: compiler
 sprint: current
 goal: performance
 parent: 7682
-related: [7981, 7983, 7984, 7995, 7996, 7997]
+related: [7981, 7983, 7984, 7995, 7996]
 assignee: "ttraenkler/codex"
 ---
 
@@ -20,7 +20,7 @@ assignee: "ttraenkler/codex"
 
 ## Evidence
 
-On 2026-12-15 a fully Prepared standalone Acorn 8.16.0 self-parse performed 577,197 generic strict comparisons. Two read-to-comparison sequences fed the right operand 284,869 times, either directly on the stack (128,408) or through a saved local (156,461). Both operands in those cases were ordinary objects or subtypes. This was an instrumented replay of the [module-field experiment](https://github.com/ttraenkler/js2/blob/d03592044a068/plan/issues/7997-prepared-field-access.md) on e6a7249495d4. It reproduced raw SHA-256 `5c4b6bc3fd695c91a90a98ba582d1b2b8d2d13ca6f35ed3aa4bd4ab8f857145d` before probing and passed 23 AST and two API controls after probing. Counts measure reach. They do not prove types.
+On 2026-12-15 a fully Prepared standalone Acorn 8.16.0 self-parse performed 577,197 generic strict comparisons. Two read-to-comparison sequences fed the right operand 284,869 times, either directly on the stack (128,408) or through a saved local (156,461). Both operands in those cases were ordinary objects or subtypes. This was an instrumented replay of the [module-field experiment](https://github.com/loopdive/js2/pull/7526#issuecomment-7743722879) on e6a7249495d4. It reproduced raw SHA-256 `5c4b6bc3fd695c91a90a98ba582d1b2b8d2d13ca6f35ed3aa4bd4ab8f857145d` before probing and passed 23 AST and two API controls after probing. Counts measure reach. They do not prove types.
 
 ## Implementation Plan
 
