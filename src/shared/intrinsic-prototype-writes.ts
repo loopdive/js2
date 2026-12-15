@@ -44,6 +44,7 @@
 import { forEachChild, ts } from "../ts-api.js";
 import { isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
 import { isBindingSiteName, isStoreTarget, isTypePosition, skipOuterExpressions } from "./binding-writes.js";
+import { isDirectEvalCall } from "./body-references-own-this.js";
 
 export type PatchableIntrinsic = "Array" | "Boolean" | "Function" | "Number" | "Object" | "RegExp" | "String";
 
@@ -133,6 +134,15 @@ export function sourceMayWriteGlobalObject(sourceFile: ts.SourceFile): boolean {
 /** Whether the source may run code it does not spell: `eval` (direct or indirect) or `Function`, by any name route. */
 export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).dynamicCodeReferences.length > 0;
+}
+
+/** The {@link PrototypeUse.dynamicCodeReferences} that are the callee of a direct `eval(…)` call (§19.2.1.1). */
+export function sourceDirectEvalCallees(sourceFile: ts.SourceFile): readonly ts.Expression[] {
+  return prototypeUse(sourceFile).dynamicCodeReferences.filter((reference) => {
+    let callee: ts.Node = reference;
+    while (ts.isParenthesizedExpression(callee.parent)) callee = callee.parent;
+    return isDirectEvalCall(callee.parent) && callee.parent.expression === callee;
+  });
 }
 
 /**

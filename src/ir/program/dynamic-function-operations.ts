@@ -138,7 +138,7 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * (`js.object.is-constructor`, the bit `init-function` sets from `constructorKindOf`: an accessor has no
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
-export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
+export function dynamicConstruct(b: Builders, instr: Construct, prototypeMethod?: string): IrInstr[] {
   const { callee, args } = instr;
   const result = instr.result!;
   b.kinds.learn(result, b.objects);
@@ -147,6 +147,7 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
       kind: "call",
       target: irClosureMethodReference(args.length),
       args: [object, fn, ...args],
+      ...(prototypeMethod && { prototypeMethod }),
       result: answer,
       resultType: CARRIER,
     },

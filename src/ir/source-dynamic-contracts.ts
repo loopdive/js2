@@ -52,7 +52,8 @@ import { isNewTargetObserver } from "../shared/new-target-reads.js";
 import { realmObjectOf } from "./program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
 import {
-  absentProgramGlobal,
+  unboundProgramGlobal,
+  type UnboundGlobalName,
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
@@ -386,13 +387,15 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly dynamicCarrierIsExternref?: () => boolean;
     readonly localNeedsDynamicCarrier?: (declaration: ts.VariableDeclaration) => boolean;
     readonly withFallbackIsGlobalProperty?: (id: ts.Identifier, outer: ts.WithStatement) => boolean;
-    readonly unresolvedNameIsAbsent?: (node: ts.Identifier) => boolean;
+    readonly unboundGlobalName?: (node: ts.Identifier) => UnboundGlobalName | undefined;
     /** (#7354 Fa) The all-dynamic signature of an unannotated function expression, if the lane admits one. */
     readonly dynamicClosureSignature?: (expression: ts.FunctionLikeDeclaration) => Signature | undefined;
     /** (#7354 Fa) {@link staticFunctionValue}. */
     readonly staticFunctionValue?: (declaration: ts.VariableDeclaration) => boolean;
     /** (#7354 F1b) Closures are function objects (`function-object-lowering.ts`). */
     readonly createsFunctionObjects?: () => boolean;
+    /** (#8004) The program creates a function value (`ProgramObjects.functions`): a call through a value has a dispatcher. */
+    readonly createsFunctionValues?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
     /**
@@ -694,7 +697,7 @@ export function programDynamicContracts(
                 ))
             );
           },
-          unresolvedNameIsAbsent: absentProgramGlobal(
+          unboundGlobalName: unboundProgramGlobal(
             checker,
             sourceFiles,
             literalDynamicCodeCallees(literalCode),
@@ -709,6 +712,7 @@ export function programDynamicContracts(
           closuresReadArgumentsEntry: () => receivers.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
+          createsFunctionValues: () => functions,
           isPristineBuiltinGlobal: globals.isPristineGlobal,
           isolatedSymbolBinding,
           heldRealmObject: (name) => {

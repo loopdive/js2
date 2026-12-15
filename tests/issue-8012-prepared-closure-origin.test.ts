@@ -2,6 +2,7 @@
 import { expect, it, vi } from "vitest";
 import * as sites from "../src/backend/wasmgc/program/compact-record-sites.js";
 import * as hints from "../src/ir/analysis/prototype-method-targets.js";
+import * as projection from "../src/ir/program/function-value-projection.js";
 import { ts } from "../src/ts-api.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
@@ -63,13 +64,16 @@ function checkRegistration([mod, slots, records, getter, , creator, children]: P
   expect(replay(i + 3, 0, read, other), "unrelated binding write").toBe(true);
 }
 
-it.each([false, true])(
-  "tracks the stored closure through physical allocation (tagged: %s)",
-  async (tagged) => {
-    // Select a real method call on the same closure. Only the backend adds the private tag.
+it.each(["untagged", "method", "constructor"])(
+  "tracks the stored closure through physical allocation (%s)",
+  async (origin) => {
+    // A direct new Entry now supplies its own candidate. Isolate the no-tag control
+    // and exercise both independent ways the backend can tag this allocation.
+    const constructorHint =
+      origin === "untagged" ? vi.spyOn(projection, "constructorCandidate").mockReturnValue(undefined) : undefined;
     const hint = vi.spyOn(hints, "prototypeMethodCandidate").mockImplementation((node) => {
       if (
-        tagged &&
+        origin === "method" &&
         ((ts.isFunctionExpression(node) && node.name?.text === "Entry") ||
           (ts.isPropertyAccessExpression(node) && node.name.text === "reset"))
       )
@@ -80,12 +84,13 @@ it.each([false, true])(
       expect(await runPrepared(source, runnerOptions())).toBe("returned");
       const plan = spy.mock.calls.at(-1);
       if (!plan) throw new Error("Missing compact record planning");
-      expect(plan[0].functions.some((fn) => fn.name.startsWith("__guarded_method_"))).toBe(tagged);
+      expect(plan[0].functions.some((fn) => fn.name.startsWith("__guarded_method_"))).toBe(origin !== "untagged");
       expect(spy.mock.results.at(-1)?.value).toBe(true);
       checkRegistration(plan);
     } finally {
       spy.mockRestore();
       hint.mockRestore();
+      constructorHint?.mockRestore();
     }
   },
   60_000,

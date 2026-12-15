@@ -1,4 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8004) The provided names that are no ECMAScript global but a host's (HTML's `structuredClone`, the timers, Node's
+ * `process`): a realm without a host has no such property on its global object.
+ */
+export const HOST_ONLY_GLOBAL_NAMES: ReadonlySet<string> = new Set([
+  "structuredClone",
+  "queueMicrotask",
+  "setTimeout",
+  "clearTimeout",
+  "setInterval",
+  "clearInterval",
+  "process",
+]);
+
 /** Globals that are values (not just types) in every JS host we target. */
 export const GLOBAL_VALUE_NAMES: ReadonlySet<string> = new Set([
   "globalThis",
@@ -62,14 +76,7 @@ export const GLOBAL_VALUE_NAMES: ReadonlySet<string> = new Set([
   "escape",
   "unescape",
   "console",
-  "process",
-  "globalThis",
-  "queueMicrotask",
-  "structuredClone",
-  "setTimeout",
-  "clearTimeout",
-  "setInterval",
-  "clearInterval",
+  ...HOST_ONLY_GLOBAL_NAMES,
 ]);
 
 /**
