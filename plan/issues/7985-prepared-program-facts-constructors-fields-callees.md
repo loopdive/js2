@@ -167,7 +167,10 @@ built-in of our own runtime. So:
   `String.prototype.charCodeAt` is modelled, not assumed away;
 - the host is modelled exactly (decision 3).
 
-The analysis runs for the standalone and WASI targets only.
+The analysis runs where `nativeDynamicLane(policy)` holds
+(`src/ir/source-dynamic-contracts.ts`: WasmGC backend, standalone target), the
+lane where closures are function objects and "zero imports" was checked. WASI
+follows when its imports and its start-up export are modelled.
 
 **2. Sound or off.** Where the analysis has no exact or conservative rule, it
 produces **no facts for the whole program** and records the reason and the
@@ -443,13 +446,37 @@ value facts; its consumer is #7988.
 
 ### Where it lives
 
-Before lowering, like the Prepared path's other whole-program tables (unit
-types, direct calls, closure invocations), which `prepareIrProgramSources`
-(`src/ir/program-source.ts`) computes before any unit is lowered. Signatures
-are fixed there, so a fact that types a function entry must exist by then.
-Facts that depend on the order of statements inside one function stay on SSA
-values in `knownKinds` (`src/ir/program/dynamic-value-chains.ts`); this
-analysis seeds them.
+**When it is built: on the first question.** `buildProgramFacts` is pure and
+nothing calls it during a compile until a consumer asks. So this issue changes
+no compile, a program that asks nothing pays nothing, and the tests and the
+coverage report call the function directly. The first consumer issue adds the
+one hook: a lazily built member on `SourceUnitLowering`, created in
+`src/ir/program-source-units.ts` (419 lines; `src/ir/program-source.ts` has
+1,615 and may not grow), first read after the select refusal and before
+`programDynamicContracts` (`src/ir/program-source.ts:1347` and `:1390` on
+`c44cbb9c41`), because a typed function entry must be known before closure
+contracts and signatures are fixed. An exception inside the analysis is an off
+reason (`internal-error`), never a compile failure; a test asserts that the
+hazard corpus, Acorn and the test262 sample never report it.
+
+**How an answer reaches the IR: in the operation the consumer emits, not in a
+side table.** `factsAt(node)` is a pure lookup by the syntax node the lowering
+already holds: a unit that is lowered twice gets the same answers, and a node
+the reader has not seen answers "unknown". The lowering turns an answer into
+IR in the form the consumer's issue defines:
+
+| Answer | Carried by | Issue |
+| --- | --- | --- |
+| a read of a proved own field | the fixed-field read with owner, key and presence (the contract with Session B) | #7987 |
+| a call with one callee | the direct call of that unit | #7988 |
+| kinds of a parameter or a result | the function's signature | #7988 |
+| the kind set of any other value | its IR type: `{ kind: "dynamic", tag }` exists (`src/ir/core/types.ts`), a set of tags extends it | #7987 |
+| a frozen value | the constant, or the read of a cell the backend may cache | #7990 |
+
+`knownKinds` (`src/ir/program/dynamic-value-chains.ts`) then learns from those
+types and instructions exactly as it learns today from a boxed literal. The
+answer types are defined in the solver directory, which `ir-program` may
+import. Nothing in the middle end has to keep a table in step with rewrites.
 
 The layering rules (`scripts/compiler-boundaries.json`, checked 2026-12-15 on
 main `9eaea0239f`) decide the split: layer `ir-analysis` may import only
@@ -469,7 +496,7 @@ numbered cells and sites.
 | `constraints.ts` | the constraint forms the reader emits (flow, read, write, call, construct, convert, delete, key loop) |
 | `solver.ts` | the worklist; a rule fires again when a set it read grows |
 | `rules/property.ts`, `rules/call.ts`, `rules/convert.ts` | the specification steps for reads and writes, for calls and `this`, for conversions |
-| `realm/*.ts` | the built-in objects and the summaries of their members, one table per family (object, function, array, string, regexp, error, global) |
+| `realm/*.ts` | what a call of each built-in does (the summaries), one table per family (object, function, array, string, regexp, error, global), keyed by the catalog's intrinsic ids. Which built-ins exist and with which attributes is **not** restated here: see the reader |
 | `boundary.ts` | what the host may call and pass |
 | `phases.ts` | start-up reachability and frozen values |
 | `presence.ts` | the presence classes and the per-read proof |
@@ -484,30 +511,57 @@ source files into constraints and maps syntax nodes to site numbers.
 | `scopes.ts` | which binding an identifier names (see below) |
 | `statements.ts`, `expressions.ts`, `members.ts`, `calls.ts`, `functions.ts`, `patterns.ts` | constraint generation, one module per syntax family; a node kind without a rule switches the analysis off |
 | `sites.ts` | syntax node to site number, function-like to `IrUnitId` (the map is passed in by the caller, typed with the clean `src/shared/contracts/ir-identity.ts`) |
-| `index.ts` | `buildProgramFacts(sourceFiles, unitIdByDeclaration)`, and `factsAt(node)` for the lowering |
+| `realm-heap.ts` | the initial heap from `NATIVE_REALM_CATALOG` (`src/runtime/contracts/native-realm-catalog.ts`, layer `runtime-contracts`, which the reader may import and the solver may not): every built-in object, its properties and their attributes. A family the catalog lacks is added to the catalog, or reaching it is an off reason |
+| `index.ts` | `buildProgramFacts({ sourceFiles, entry, unitIdByDeclaration })`, and `factsAt(node)` for the lowering |
 
-Changed: `src/ir/program-source.ts` (one call, and `facts` on
-`SourceUnitLowering`). No lowering or legalization arm changes in this issue:
-it is inert, like the ownership analysis was when it landed (ADR-0014).
+Inputs, as the pipeline has them: `entry` because the roots are top-level code
+and the entry module's exports (`src/ir/program-source.ts:1443-1454`);
+`sourceFiles` also holds one script per literal `eval` or `Function` text
+(`src/ir/literal-dynamic-code.ts`), which the reader skips, and a program that
+can reach one is off. Every function-like has a unit id before lowering
+(measured on Acorn 8.16.0: 354 of 354; 313 function expressions owned by the
+module-init unit and 41 top-level functions; all 11 constructors are
+`var X = function X(...)`). Two exceptions are named, not guessed: top-level
+code has no entry in `unitIdByDeclaration` (its id is
+`moduleInitUnitIdBySourceFile`), and a closure lowered with
+`preserveDerivedIdentity` gets a derived id.
 
-**Scope resolution.** `src/ir/analysis/ast-scope.ts` is unmigrated and offers
-no general "identifier to binding" resolver, so the reader cannot import it.
-`scopes.ts` is a new clean resolver for ES scoping (`var`, `let`, `const`,
+Changed in this issue: nothing outside the two new directories and
+`scripts/compiler-boundaries.json`. No lowering or legalization arm changes,
+and no pipeline module gains a parameter without a reader.
+
+**Scope resolution.** Two resolvers exist today. `bindingScope`
+(`src/ir/analysis/ast-scope.ts:315`) is a checker-free walk with hoisting,
+`catch`, loop heads, imports and Annex B, but it is private to an unmigrated
+module, and the lowering does not ask it: it asks the type checker
+(`src/ir/program-source-units.ts:140-146`). The reader can import neither, so
+`scopes.ts` is a third, clean resolver for ES scoping (`var`, `let`, `const`,
 function and class names, parameters, `catch`, imports and exports across the
-program's modules). The follow-up that moves `ast-scope.ts` to the frontend
-layer asks it instead of keeping two; that is filed with slice 1, not done
-here.
+program's modules). A test makes the three agree: for every identifier of the
+Acorn corpus and of the hazard programs, `scopes.ts` and the lowering's
+resolver name the same declaration. Folding the three into `scopes.ts` is
+filed with slice 1 as its own issue.
 
 It asks neither the type checker nor any module under `src/codegen/`.
 
-What it makes redundant, each removed by the consumer that replaces it:
+**One source of facts.** The Prepared path already answers some of these
+questions from syntax. Two answers to "is this still the built-in" on one path
+can disagree, so each existing analysis gets a fate, and until its row is done
+a test asserts that it never says "yes" where the facts say "no":
 
-- `src/ir/analysis/prototype-method-targets.ts` (a guess from syntax that a
-  run-time guard confirms) → callable identity, in #7988;
-- the name-based call resolution in `prepareSourceDirectCalls` for calls the
-  facts resolve → #7988;
-- on the legacy pipeline, `src/ir/fnctor-*.ts`: not touched; it stays the
-  legacy compiler's and is retired with it.
+| Existing | Where | Fate |
+| --- | --- | --- |
+| `prototype-method-targets.ts` (a guess that a run-time guard confirms) | `src/ir/analysis/` | replaced by callable identity in #7988 |
+| name-based call resolution in `prepareSourceDirectCalls` | `src/ir/program-source-direct-calls.ts` | #7988; it holds none of Acorn's method calls today (identifier callee, terminal target, no `this`) |
+| `foldsBuiltinMember`, `pristineBuiltinGlobal` with `realmMemberFacts`; `sourceMayPatchPrototype` and siblings | `src/ir/builtin-global-binding.ts`, `src/ir/realm-member-writes.ts`, `src/shared/intrinsic-prototype-writes.ts` | become the answer for a program that is off: the call sites ask one function, which answers from the facts when the program has them and from the old predicate otherwise. That function lives beside the old predicates (they are unmigrated, so the clean reader cannot import them). Done in #7989, the first consumer of "this is the realm's own function" |
+| `postStartupCallableUnits` | `src/ir/program-startup-proof.ts` | the same rule as `phases.ts`; it answers the empty set unless start-up is the Wasm start function. After #7998 a deferred start-up is as safe; `phases.ts` takes the rule over in #7990 |
+| `buildIrUnitTypeMap` | `src/ir/propagate.ts` | stays for terminal units with declared types (41 of Acorn's 354 functions); typed entries from facts are #7988 |
+| `keyValues` | `src/ir/key-values.ts` | stays: it answers a different question (the keys one expression can produce, locally). The reader cannot import it (unmigrated); the facts derive key sets from the solved values |
+| `src/ir/fnctor-*.ts` | legacy pipeline | not touched; retired with the legacy compiler |
+
+A callee fact for #7988 is the unit id of the function plus whether its
+function object is a singleton: a closure call still takes its environment
+from the function value.
 
 ### How soundness is checked
 
@@ -555,10 +609,13 @@ slices 1 and 2 as one concern.
    executions it names the rule or the imprecision and the site. These figures
    go into the plans of #7987, #7988, #7990 and Session B's layout issue
    before their code starts.
-4. Analysis time on Acorn under 1 s on the CI box (estimate; the prototype of
-   revision 1 took 1.5 to 2.6 s for three passes, measured on a loaded
-   4-core box), and the compile time of the test262 sample changes by less
-   than 1 %.
+4. Analysis time on Acorn under 1 s on the CI box (the prototype of this
+   revision reads and solves in about 0.5 s each on a loaded 4-core box,
+   2026-12-15). For a test262-sized program the budget is 14 ms, which is 1 %
+   of the 1,433 ms a 48-line program takes to compile on `c44cbb9c41` (warm
+   median of 6, same box); all existing whole-program passes before lowering
+   take 31 ms together. The budget goes to the initial heap and the solver's
+   fixed cost, so both are built lazily and the report prints their time.
 5. No emitted byte changes: JavaScript-environment and standalone output are
    identical with and without the analysis.
 6. Code quality: one concern per module as in the two tables; no module over
@@ -566,8 +623,13 @@ slices 1 and 2 as one concern.
    `typescript` and the reader no import of an unmigrated module; one rule per
    specification operation, shared by every syntax form that performs it (a
    write through `=`, `+=`, `++`, a pattern or a `for`-`in` head is one rule);
-   every built-in summary is a table row, not code; boundary entries for both
-   directories; fresh-context adversarial review recorded in the PR.
+   every built-in summary is a table row, not code, and no built-in's
+   properties are listed outside the catalog; both directories are added to
+   `roots` in `scripts/compiler-boundaries.json` with one `files` row per
+   module, and `node scripts/check-compiler-boundaries.mjs --mode inventory`
+   passes before the push (CI runs it, the pre-push hook does not); the reader
+   imports `ts` from `src/frontend/typescript.ts` only; fresh-context
+   adversarial review recorded in the PR.
 
 ## Open questions for review
 
@@ -580,7 +642,3 @@ slices 1 and 2 as one concern.
   syntax kind without a rule, and everything it could touch is widened) needed
   before test262-sized programs get any facts? Not for Acorn; decided from the
   off reasons the report prints on the equivalence suite.
-- Does the Prepared path give every function-like the analysis sees a unit id
-  before lowering (nested function expressions get theirs when they are
-  lifted)? If not, `sites.ts` numbers them itself and only constructors that
-  are units answer Session B's owner key.
