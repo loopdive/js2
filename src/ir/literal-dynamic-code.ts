@@ -38,6 +38,7 @@ import {
 import { fitsFunctionSourceText, functionSourceText } from "../shared/contracts/function-source-text.js";
 import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
+import { readsBeforeAnyCode } from "./analysis/first-evaluation.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 import { isCommaExpression } from "../shared/binding-writes.js";
@@ -311,11 +312,16 @@ export function literalDynamicCodeSiteRefusal(
     ["eval", literalEvalSites(code), contracts.ambientThisMayBeGlobal],
     ["function", code.functionSites.keys(), receiverMayWriteFunction],
   ] as const;
-  const onlyStartupScript = soleStartupScript(code, sources);
+  // (#7980) A site that is the program's first evaluation reads the built-in whatever later code writes. The startup
+  // script is found only when a receiver may write.
+  let startup: { readonly script: ts.SourceFile | undefined } | undefined;
+  const firstEvaluation = (site: ts.Node, name: ts.Expression): boolean =>
+    site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
+    readsBeforeAnyCode(name);
   for (const [kind, sites, receiverMayWrite] of kinds)
     for (const site of sites) {
       const name = literalSiteCallee(site);
-      const written = receiverMayWrite && !(site.getSourceFile() === onlyStartupScript && readsBeforeAnyCode(name));
+      const written = receiverMayWrite && !firstEvaluation(site, name);
       if (written || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
         return siteRefusal(NOT_PRISTINE[kind]);
     }
@@ -352,50 +358,6 @@ function soleStartupScript(
   ]);
   const startup = sources.filter((source) => !texts.has(source));
   return startup.length === 1 ? startup[0] : undefined;
-}
-
-/**
- * (#7980) `reference` is the first evaluation of the first script's first statement that runs anything: before it,
- * only GlobalDeclarationInstantiation has run (§16.1.7), which calls no user code, so the realm's own global
- * properties are unwritten there whatever later code may do. The statements before it run nothing (`declaresOnly`);
- * up to that statement, each step is the part its parent evaluates first: a call's or
- * `new`'s callee, a member access's object, a parenthesized expression, the first declaration's initializer, an
- * expression statement.
- */
-function readsBeforeAnyCode(reference: ts.Expression): boolean {
-  let node: ts.Node = reference;
-  for (;;) {
-    const parent = node.parent;
-    if (ts.isSourceFile(parent)) {
-      const index = parent.statements.indexOf(node as ts.Statement);
-      return parent.statements.slice(0, index).every(declaresOnly);
-    }
-    if (!evaluatesFirst(parent, node)) return false;
-    node = parent;
-  }
-}
-
-function evaluatesFirst(parent: ts.Node, child: ts.Node): boolean {
-  if (
-    ts.isCallExpression(parent) ||
-    ts.isNewExpression(parent) ||
-    ts.isPropertyAccessExpression(parent) ||
-    ts.isElementAccessExpression(parent)
-  )
-    return parent.expression === child;
-  if (ts.isVariableDeclarationList(parent)) return parent.declarations[0] === child;
-  if (ts.isVariableDeclaration(parent)) return parent.initializer === child;
-  return ts.isParenthesizedExpression(parent) || ts.isExpressionStatement(parent) || ts.isVariableStatement(parent);
-}
-
-/** A top-level statement that runs nothing: a function declaration, an empty statement, `var`s without initializers. */
-function declaresOnly(statement: ts.Statement): boolean {
-  if (ts.isFunctionDeclaration(statement) || ts.isEmptyStatement(statement)) return true;
-  return (
-    ts.isVariableStatement(statement) &&
-    (statement.declarationList.flags & ts.NodeFlags.BlockScoped) === 0 &&
-    statement.declarationList.declarations.every((declaration) => declaration.initializer === undefined)
-  );
 }
 
 /**

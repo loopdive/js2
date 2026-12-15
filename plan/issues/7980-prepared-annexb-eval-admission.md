@@ -67,15 +67,19 @@ further (their next stop is below).
 
 1. **A dynamic-code site that is the program's first evaluation** (`literal-dynamic-code.ts`). Before the first
    statement that runs anything, only GlobalDeclarationInstantiation (§16.1.7) has run, which calls no user code, so
-   the realm's `eval` and `Function` are unwritten there whatever later code does. `readsBeforeAnyCode(callee)`: the
-   site is in the program's only startup script (`soleStartupScript`: every source but the literal texts), the
-   statements before its statement only declare (`declaresOnly`), and each step up to that statement is the part its
+   the realm's `eval` and `Function` are unwritten there whatever later code does. `readsBeforeAnyCode(callee)`
+   (new `src/ir/analysis/first-evaluation.ts`): the site is in the program's only startup script
+   (`soleStartupScript`: every source but the literal texts, found only when a receiver may write), the statements
+   before its statement run nothing (`runsNothing`: declarations, empty and string literal statements, a directive
+   prologue among them), and each step up to that statement is the part its
    parent evaluates first (`evaluatesFirst`: callee, member object, parentheses, first declarator's initializer).
    Such a site skips the receiver-write check (`ambientThisMayBeGlobal` / `mayWriteGlobalKey`); the pristine-name
    check still applies. One rule for both kinds (`eval`, `Function`) in the existing admission loop.
 2. **Catch clauses in a publishing global eval** (`global-var-eval.ts`, `publishingEvalNames`). A catch's own
-   declaration is its parameter, not a var. A `var` named like an enclosing simple catch parameter stays refused
-   (`catchParameterNamed`: B.3.5, its initializer writes the parameter).
+   declaration is its parameter, not a var. A `var` named like an enclosing catch parameter stays refused
+   with or without an initializer (B.3.5: in the catch body it names the parameter, which the script var model,
+   `isModuleInitVarList`, does not model either), through the one shared predicate `catchParameterIsRedeclared`
+   (`src/shared/var-declaration-lists.ts`).
 3. **Stores in a publishing global eval are judged by scope** (`global-var-eval.ts`). The blanket refusal of any
    identifier store in the text goes; `hasConflictingEvalVarUse`, which already refuses every store of a published
    name, now leaves out a store that resolves below its script. New `resolvesBelowScript` in
@@ -84,7 +88,10 @@ further (their next stop is below).
    function (B.3.4, `annexBDeclaringRange`), or a function's variable environment. It never over-approximates (the
    function-scope over-approximation of `scopeNames` is not asked), so a store it rejects is still a conflict.
 
-Reuse: `scopeNames`, `resolvesInFunctionVarEnvironment`, `annexBDeclaringRange`, `identifierWritesOf`. No new module.
+Reuse: `scopeNames`, `resolvesInFunctionVarEnvironment`, `annexBDeclaringRange`, `identifierWritesOf`,
+`catchParameterIsRedeclared`. `resolvesBelowScript` and `namesBeforeScript` share one ancestor walk
+(`namesBelowScript`, parameterised to leave out function scopes). One new module, `src/ir/analysis/first-evaluation.ts`
+(the evaluation-order proof; a `scripts/compiler-boundaries.json` row).
 
 Acceptance:
 
@@ -92,7 +99,7 @@ Acceptance:
   ES5 sample (`/home/user/lanes/s5.txt`); Node-agreement and refusal pins in
   `tests/issue-7980-annexb-eval-admission.test.ts`.
 - Code quality: each rule lives next to the predicate it refines (admission loop, publishing-name walk, conflict walk,
-  scope analysis), no duplicated scope walk, no new module, gates (loc, func, coercion, oracle, dead exports) green
+  scope analysis), no duplicated scope walk or predicate, gates (loc, func, coercion, oracle, dead exports) green
   without grants.
 
 ## Result (2026-12-15, branch `claude/ir-annexb-eval` on `68cde243`)
@@ -129,3 +136,23 @@ evaluation now put a statement that runs code before it, so they still pin the r
 - `func-*-eval-func-no-skip-try` (8): the isolated activation grammar (`isolated-activation-eval.ts`) admits no
   `try`/`throw` or member calls.
 - skip-early-err for-in/for-of/destructuring-catch and `language/eval-code` completion files: owned by the #7363 lane.
+
+## Adversarial review
+
+A fresh-context review ran ~80 probes against Node (its harness: `.tmp/rv/`). Verdict: **sound under ~80 probes**.
+No probe found a wrong answer; every disagreement with Node is a named refusal. Its quality findings:
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | `catchParameterNamed` (`global-var-eval.ts`) re-implements the private `catchParameterIsRedeclared` (`var-declaration-lists.ts`) | Fixed: `catchParameterIsRedeclared(clause, declarations)` is exported and is the one predicate; the script var model passes a list's declarations, `publishingEvalNames` the one declaration. |
+| 2 | Its comment says a same-named `var` "initializes" the parameter, yet `catch (e) { var e; }` (no initializer) is refused too, where Node returns | Comment and plan reworded: refused with or without an initializer. Admitting `var e;` was tried: the refusal only moves to the script var model (`module-init unit contains a nested var declaration`: `isModuleInitVarList` refuses a list that redeclares a catch parameter), so refusing at select is the honest place. Pinned as a refusal row. |
+| 3 | `resolvesBelowScript` duplicates `namesBeforeScript`'s ancestor walk; `bindingScope` is a third | Fixed for the two: one walk, `namesBelowScript(node, functionScopes)`; `namesBeforeScript` asks it with function scopes, `resolvesBelowScript` without. The if-clause function's implicit block (B.3.4) is in the shared walk, so `namesBeforeScript` now also counts that real binding: a superset, which both its callers (`isolated-activation-eval`, `ascii-prefix-loop`) treat as a refusal. `bindingScope` stays: it returns the innermost binding scope node, walks into the script's own scope and stops at an arguments-object owner; a names walk cannot answer that. |
+| 4 | No Node-agreement rows for stores before Annex B declarations or the destructuring-catch skip | Fixed: `{ f = 7; function f(){} }`, the switch-case and duplicate-declaration variants, each direct and indirect (6 rows, all pass as Node does); a directive-prologue row; the destructuring-catch skip in a publishing eval (`catch ({ f }) {{ function f(){} }}` beside `g`) pinned as a refusal (a block function that stays lexical has no publishing-eval rule; outside a publishing eval it already passes). |
+| 5 | `readsBeforeAnyCode` / `evaluatesFirst` / `declaresOnly` are general evaluation-order analysis in a 766-line file | Fixed: moved to new `src/ir/analysis/first-evaluation.ts` (compiler-boundaries row added); `literal-dynamic-code.ts` is 728 lines. |
+| 6 | Narrating comment on `readsBeforeAnyCode`, broken line wrap | Fixed: the module doc carries the why (§16.1.7), each function one line of what it accepts. |
+| 7 | `declaresOnly` treats a directive prologue as running code | Fixed (renamed `runsNothing`): a string literal expression statement evaluates nothing, so a directive (or any string statement) before the site is accepted. A template literal is not (it may hold substitutions). Pinned. |
+| 8 | `soleStartupScript` is computed when no receiver may write | Fixed: computed on the first site whose receiver may write, once. |
+
+After the fixes (branch, real harness, `--jobs 2`): the 680 eval files 431 → 463 pass (per-file statuses identical to
+the first commit); the ES5 1,200-file sample (`/home/user/lanes/s5.txt`, diffed against `/home/user/lanes/s5.jsonl`)
+959 → 976 pass; 0 pass → not-pass on both.

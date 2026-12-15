@@ -43,6 +43,25 @@ describe("#7980 literal dynamic-code admission", () => {
       'var x; eval("if (true) function f() { f = 3; x = f; return 1; }");' +
         'if (f() !== 1 || x !== 3 || typeof f !== "function") throw 2;',
     ],
+    [
+      "a Function site after a directive prologue",
+      '"use strict"; var glob = Function("return this;")(); function put(o, k, v) { o[k] = v; } put({}, "x", 1);' +
+        "if (glob === undefined) throw 1;",
+    ],
+    ...(["eval", "(0, eval)"] as const).flatMap((callee) => [
+      [
+        `${callee}: a store to a block function before its declaration`,
+        `${callee}("{ f = 7; function f() { return 1; } }"); if (f !== 7) throw 1;`,
+      ],
+      [
+        `${callee}: a store to a case block's function before its declaration`,
+        `${callee}("switch (1) { case 1: f = 7; function f() { return 1; } }"); if (f !== 7) throw 1;`,
+      ],
+      [
+        `${callee}: a store between two declarations of one block function`,
+        `${callee}("{ function f() { return 1; } f = 7; function f() { return 2; } }"); if (f !== 7) throw 1;`,
+      ],
+    ]),
   ])("runs %s as node does", (_label, source) => agrees(source), 30000);
 
   it.each([
@@ -61,6 +80,14 @@ describe("#7980 literal dynamic-code admission", () => {
       'eval("if (true) function f() { return 1; } f = 4;"); if (f !== 4) throw 2;',
       "unmodelled binding",
     ],
+    [
+      // B.3.5: `var f` would be an early error beside a pattern parameter, so f is not hoisted; a publishing eval
+      // has no rule for a block function that stays lexical.
+      "a block function a destructuring catch parameter keeps lexical, in a publishing eval",
+      'eval("{ function g() {} } try { throw {}; } catch ({ f }) {{ function f() { return 1; } }}");' +
+        'if (typeof f !== "undefined") throw 1;',
+      "eval statement has no eval provider",
+    ],
   ])(
     "refuses %s before lowering",
     async (_label, source, reason) => {
@@ -70,8 +97,10 @@ describe("#7980 literal dynamic-code admission", () => {
     30000,
   );
 
-  it("keeps a var that initializes a catch parameter of its name outside global declaration lowering", () => {
-    const source = 'eval("try { throw 5; } catch (f) { var f = 2; }"); if (f !== undefined) throw 1;';
+  it.each([
+    ["with an initializer", 'eval("try { throw 5; } catch (f) { var f = 2; }"); if (f !== undefined) throw 1;'],
+    ["without one", 'eval("{ function f() {} } try { throw 2; } catch (e) { var e; }"); if (e !== undefined) throw 1;'],
+  ])("keeps a var that redeclares a catch parameter, %s, outside global declaration lowering", (_label, source) => {
     expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
     expect(literalDynamicCodeTexts("test.js", source, true)).toEqual([]);
   });

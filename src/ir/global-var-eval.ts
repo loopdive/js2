@@ -4,6 +4,7 @@ import { annexBBlockFunctions } from "../shared/annexb-block-functions.js";
 import { isProvidedGlobalName } from "../shared/contracts/provided-global-name.js";
 import { identifierWritesOf, skipOuterExpressions } from "../shared/binding-writes.js";
 import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
+import { catchParameterIsRedeclared } from "../shared/var-declaration-lists.js";
 import { resolvesBelowScript } from "./analysis/ast-scope.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 import { mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
@@ -27,6 +28,8 @@ export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> 
     names.add(fn.name.text);
   }
   // (#7980) Stores are judged once the names are known (`hasConflictingEvalVarUse`); a catch binds its own parameter.
+  // A `var` that redeclares an enclosing catch parameter stays refused, with or without an initializer: in the body
+  // it names the parameter (B.3.5), which the script var model does not model either (`isModuleInitVarList`).
   const unsupported = (n: ts.Node): true | undefined => {
     if (
       (ts.isFunctionLike(n) && !allowed.has(n)) ||
@@ -42,7 +45,7 @@ export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> 
         n.parent.flags & ts.NodeFlags.BlockScoped ||
         !ts.isVariableStatement(n.parent.parent) ||
         ts.findAncestor(n, ts.isFunctionLike) ||
-        catchParameterNamed(n, n.name.text)
+        ts.findAncestor(n.parent, (c) => ts.isCatchClause(c) && catchParameterIsRedeclared(c, [n]))
       )
         return true;
       names.add(n.name.text);
@@ -62,14 +65,6 @@ export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> 
   )
     return;
   return names;
-}
-
-/** A catch around `node` whose simple parameter is `name`: a `var` of that name there initializes the parameter (B.3.5). */
-function catchParameterNamed(node: ts.Node, name: string): boolean {
-  return !!ts.findAncestor(node.parent, (scope) => {
-    const parameter = ts.isCatchClause(scope) ? scope.variableDeclaration?.name : undefined;
-    return !!parameter && ts.isIdentifier(parameter) && parameter.text === name;
-  });
 }
 
 /** Only names private to the proven eval sites can use the keyed fresh-realm representation. */
