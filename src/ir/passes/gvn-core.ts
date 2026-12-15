@@ -74,11 +74,11 @@
 // mechanism that never fired closes a door that was never opened (#4157,
 // twice in one session).
 
-import type { IrBlock, IrFunction, IrInstr, IrTerminator, IrValueId } from "../nodes.js";
+import type { IrBlock, IrFunction, IrInstr, IrValueId } from "../nodes.js";
 import { forEachNestedBuffer, mapNestedBuffers } from "../nodes.js";
 import { dominanceOf } from "../analysis/dominance.js";
 import { effectsArePure, effectsOf, type IrEffects } from "../effects.js";
-import { renameInstrOperands } from "./inline-small.js";
+import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 export type { IrGvnMode } from "./contracts/gvn.js";
 
 export interface GvnCounters {
@@ -115,43 +115,6 @@ function hasNestedBuffers(instr: IrInstr): boolean {
     found = true;
   });
   return found;
-}
-
-function mapId(rename: ReadonlyMap<IrValueId, IrValueId>, id: IrValueId): IrValueId {
-  return rename.get(id) ?? id;
-}
-
-function renameTerminator(t: IrTerminator, rename: ReadonlyMap<IrValueId, IrValueId>): IrTerminator {
-  if (rename.size === 0) return t;
-  switch (t.kind) {
-    case "return": {
-      const values = t.values.map((v) => mapId(rename, v));
-      return values.every((v, i) => v === t.values[i]) ? t : { ...t, values };
-    }
-    case "br": {
-      const args = t.branch.args.map((a) => mapId(rename, a));
-      return args.every((a, i) => a === t.branch.args[i]) ? t : { ...t, branch: { ...t.branch, args } };
-    }
-    case "br_if": {
-      const c = mapId(rename, t.condition);
-      const tArgs = t.ifTrue.args.map((a) => mapId(rename, a));
-      const fArgs = t.ifFalse.args.map((a) => mapId(rename, a));
-      const same =
-        c === t.condition &&
-        tArgs.every((a, i) => a === t.ifTrue.args[i]) &&
-        fArgs.every((a, i) => a === t.ifFalse.args[i]);
-      return same
-        ? t
-        : {
-            ...t,
-            condition: c,
-            ifTrue: { ...t.ifTrue, args: tArgs },
-            ifFalse: { ...t.ifFalse, args: fArgs },
-          };
-    }
-    case "unreachable":
-      return t;
-  }
 }
 
 /** The poison stand-in for a numeric duplicate, or null when not poisonable. */
@@ -200,8 +163,8 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
     const out: IrInstr[] = [];
     let bufferChanged = false;
     for (const original of instrs) {
-      // Apply accumulated renames first (deep — nested buffers included).
-      let instr = renameInstrOperands(original, rename);
+      // Nested buffers are renamed below with their own value-number scopes.
+      let instr = renameDirectOperands(original, rename);
       if (instr !== original) bufferChanged = true;
 
       if (hasNestedBuffers(instr)) {
@@ -273,7 +236,7 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
 
   const blocks: IrBlock[] = fn.blocks.map((b, i) => {
     const instrs = newInstrsByBlock[i] ?? b.instrs;
-    const terminator = renameTerminator(b.terminator, rename);
+    const terminator = renameTerminatorOperands(b.terminator, rename);
     if (instrs === b.instrs && terminator === b.terminator) return b;
     return { ...b, instrs: instrs as IrInstr[], terminator };
   });
