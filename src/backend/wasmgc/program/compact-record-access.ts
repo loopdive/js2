@@ -349,6 +349,30 @@ function replacePair(d: RecordLayout, owner: number, position: number, previous:
   ];
 }
 
+/** A miss exits the innermost block before publishing a value or invoking user code. */
+export function guardLiveRecord(d: RecordLayout, receiver: number, owner: number): Instr[] {
+  return [
+    get(receiver),
+    test(d.record),
+    eqz,
+    miss,
+    get(receiver),
+    cast(d.record),
+    tee(owner),
+    field(d.object, O.props),
+    { op: "ref.is_null" },
+    eqz,
+    miss,
+    get(owner),
+    field(d.object, O.flags),
+    miss,
+    { op: "global.get", index: d.state },
+    n(BUILTIN_REALM_INITIALIZED),
+    { op: "i32.ne" },
+    miss,
+  ];
+}
+
 export function recordAccess(
   fn: WasmFunction,
   arity: number,
@@ -365,24 +389,7 @@ export function recordAccess(
   const parents = parentLocals(d, owner + 1);
   if (initializer) locals.push(...parents.locals);
   const body: Instr[] = [
-    get(0),
-    test(d.record),
-    eqz,
-    miss,
-    get(0),
-    cast(d.record),
-    tee(owner),
-    field(d.object, O.props),
-    { op: "ref.is_null" },
-    eqz,
-    miss,
-    get(owner),
-    field(d.object, O.flags),
-    miss,
-    { op: "global.get", index: d.state },
-    n(BUILTIN_REALM_INITIALIZED),
-    { op: "i32.ne" },
-    miss,
+    ...guardLiveRecord(d, 0, owner),
     ...(initializer
       ? fresh(d, owner, kind, parents.at, initialShape(), local)
       : kind === "replace"

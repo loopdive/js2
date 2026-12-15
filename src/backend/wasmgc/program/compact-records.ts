@@ -12,6 +12,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
+import { groupRecordReads } from "./compact-record-reads.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
 import { absentOnParents, recordAccess } from "./compact-record-access.js";
@@ -204,6 +205,12 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     if (sig?.kind !== "func") return old;
     functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind, initialShape);
   }
-  if (!specializeRecordAllocations(mod, slots, source, getter, functions, creator, children)) return old;
+  const sites = specializeRecordAllocations(mod, slots, source, getter, fused, functions, creator, children);
+  if (!sites) return old;
+  for (const i of sites.readers) {
+    const fn = functions[i]!;
+    const sig = table[fn.typeIdx]?.definition;
+    if (sig?.kind === "func") functions[i] = groupRecordReads(fn, sig.params.length, d, fused, sites.layouts, children);
+  }
   return { module: { ...mod, types, functions, globals }, fast: guarded };
 }
