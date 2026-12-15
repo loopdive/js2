@@ -13,6 +13,7 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { counter } from "./helpers/prepared-wasm-counter.js";
 
 // 576 distinct terminal rows in a 512-entry table. Computed keys would exercise
 // the dynamic fallback instead of putting any pressure on the transition cache.
@@ -82,14 +83,6 @@ const source = `
   note(pressure());
 `;
 
-function countCalls(mod: WasmModule, body: Instr[], name: string) {
-  const index = mod.globals.length;
-  mod.globals.push({ name, type: { kind: "i32" }, mutable: true, init: [i32Const(0)] });
-  mod.exports.push({ name, desc: { kind: "global", index } });
-  body.unshift({ op: "global.get", index }, i32Const(1), { op: "i32.add" }, { op: "global.set", index });
-  return index;
-}
-
 // Duplicate a pooled literal's initializer after the pool is fixed. The same
 // spelling and hash now come from a fresh struct that is not a trusted literal.
 function addLiteralProbe(mod: WasmModule) {
@@ -135,8 +128,9 @@ function checkSharing(mod: WasmModule) {
   if (layout.kind !== "struct") throw new Error("Missing record shape fields");
   expect(layout.fields.every((field) => !field.mutable)).toBe(true);
 
-  countCalls(mod, group.body, "grouped");
-  const count = countCalls(mod, materialize.body, "expanded");
+  group.body.unshift(...counter(mod, "grouped"));
+  const count = mod.globals.length;
+  materialize.body.unshift(...counter(mod, "expanded"));
   // Each literal append must complete before exposure. Both dynamic writes
   // must leave compact storage before adding any key, including the new "sail".
   const lengths = [5, 5, 5, 5, 5, 4, 3];
