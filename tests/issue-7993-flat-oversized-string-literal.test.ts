@@ -1,14 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#7993) A string literal longer than one `array.new_fixed` (10,000 code units) is built as one flat string on its
-// first evaluation and returned from a cache global afterwards. The program checks every code unit against a
+// first evaluation and returned from a module global afterwards. The program checks every code unit against a
 // concatenation of the same text and against node; the instrumented module counts how often each literal is built.
 
 import { expect, it, vi } from "vitest";
+import { reserveNativeStringLiteralResources } from "../src/backend/wasmgc/resources/native-string-literals.js";
 import * as binaryEmitter from "../src/emit/binary.js";
-import type { WasmModule } from "../src/ir/types.js";
+import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
+import { nativeStringLiteralHash } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
+import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, preparedOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -87,13 +90,29 @@ it("builds each oversized literal once, however often it is evaluated", async ()
     const mod = structuredClone(emission.mock.calls.at(-1)![0]);
     const materializers = mod.functions.filter((fn) => fn.name.startsWith("__strlit_materialize_"));
     expect(materializers).toHaveLength(OVERSIZED);
+    const hashes: number[] = [];
     for (const [index, fn] of materializers.entries()) {
-      const build = fn.body.find((op) => op.op === "if");
-      if (build?.op !== "if") throw new Error(`${fn.name} has no cached build`);
+      // Read the global; build into it only when it is null; return the global, never a fresh value.
+      expect(fn.body.map(({ op }) => op)).toEqual(["global.get", "ref.is_null", "if", "global.get", "ref.as_non_null"]);
+      const [check, , build, read] = fn.body;
+      if (check?.op !== "global.get" || build?.op !== "if" || read?.op !== "global.get") throw new Error(fn.name);
+      expect(read.index).toBe(check.index);
+      expect(build.then.at(-1)).toEqual({ op: "global.set", index: check.index });
       expect(build.then.filter((op) => op.op === "array.new_default")).toHaveLength(1);
+      // The flat string is the hashed literal type of its chunks, with the hash of the whole text.
+      const chunk = build.then.find((op) => op.op === "global.get");
+      if (chunk?.op !== "global.get") throw new Error(`${fn.name} copies no chunk`);
+      const hashed = mod.globals[chunk.index]!.init.at(-1);
+      expect(build.then.at(-2)).toEqual(hashed);
+      const hash = build.then.at(-7);
+      if (hash?.op !== "i32.const") throw new Error(`${fn.name} has no literal hash`);
+      hashes.push(hash.value);
       count(mod, `calls${index}`, fn.body);
       count(mod, `builds${index}`, build.then);
     }
+    expect(hashes.sort()).toEqual(
+      [literals.oneOver, literals.split, literals.other].map((text) => nativeStringLiteralHash(text)).sort(),
+    );
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binaryEmitter.emitBinary(mod)));
     (exports.__module_init as () => void)();
     for (let index = 0; index < OVERSIZED; index++) {
@@ -104,3 +123,34 @@ it("builds each oversized literal once, however often it is evaluated", async ()
     emission.mockRestore();
   }
 }, 180_000);
+
+// (#7993) The flat global's key cannot equal another literal's key, here the one whose text ends in ":cache".
+const colliding = [pattern(6, 10001), `${pattern(6, 10001)}:cache`];
+
+it("declares distinct keys for literals whose texts differ by a key suffix", () => {
+  const tx = new PhysicalModuleReservations(createEmptyModule());
+  const pack = reserveNativeStringLiteralResources(tx, {
+    key: "strings",
+    utf8Storage: false,
+    literals: colliding.map((value) => ({ value })),
+  });
+  expect(pack.literals.map((binding) => binding.kind)).toEqual(["callable", "callable"]);
+  tx.freezeReservations();
+});
+
+const [first, second] = colliding.map((text) => JSON.stringify(text));
+it.each([
+  ["in source order", `var a = ${first}, b = ${second};`],
+  ["in reverse source order", `var b = ${second}, a = ${first};`],
+  ["with the second folded from a concatenation", `var a = ${first}, b = ${first} + ":cache";`],
+])(
+  "compiles and runs two oversized literals whose texts differ by a key suffix, %s",
+  async (_, declarations) => {
+    await agreesWithNode(`
+    var out = "";
+    ${declarations}
+    out += a.length + "|" + b.length + "|" + (b.slice(0, a.length) === a) + "|" + b.slice(a.length);
+  `);
+  },
+  180_000,
+);

@@ -103,9 +103,9 @@ describe("native string types-only core split", () => {
     expect(census.requests[0]!.cacheKey).toBe(`__strlit_materialize:u16:${value}`);
     expect(census.globals.map((row) => row.cacheKey)).toStrictEqual([`u16:${"x".repeat(10000)}`, "u16:x"]);
     expect(census.functions).toHaveLength(1);
-    // (#7993) The materializer's cache global follows its private chunks.
+    // (#7993) The materializer's flat global follows its private chunks.
     expect(
-      [...census.globals.map((row) => row.global), census.functions[0]!.cacheGlobal].map((token) => token.object),
+      [...census.globals.map((row) => row.global), census.functions[0]!.flatGlobal].map((token) => token.object),
     ).toStrictEqual(module.globals);
     expect(census.functions[0]!.function.object).toBe(module.functions[0]);
     expect(census.functions[0]!.chunkGlobals).toStrictEqual([
@@ -142,6 +142,7 @@ describe("native string types-only core split", () => {
       positive.tx.freezeReservations();
       fillNativeStringLiteralResources(positive.tx, good);
       expect(requireCompletedNativeStringLiterals(positive.tx, good)).toBe(good);
+      positive.tx.seal();
       const { tx } = fixture();
       const types = reserveNativeStringLiteralTypes(tx, "strings", false);
       const pack = phase === "reserve" ? undefined : reserveNativeStringLiteralResources(tx, demands(false), types);
@@ -155,7 +156,8 @@ describe("native string types-only core split", () => {
       if (phase === "inventory") nativeStringLiteralReservationInventory(tx, pack!);
       if (phase === "fill") fillNativeStringLiteralResources(tx, pack!);
       if (phase === "completion") requireCompletedNativeStringLiterals(tx, pack!);
-      expect(() => (tx.state === "reserving" ? tx.freezeReservations() : tx.seal())).toThrow(/altered/);
+      expect(() => (tx.state === "reserving" ? tx.freezeReservations() : tx.seal())).toThrow("altered type descriptor");
+      expect(tx.state).toBe("failed");
     });
   for (const utf8 of [false, true])
     it(`preserves combined allocation and fill order, utf8=${utf8}`, () => {

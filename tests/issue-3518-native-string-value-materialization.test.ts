@@ -136,7 +136,7 @@ describe("real producer joins, not program-consumer acceptance", () => {
   it("retains every internal oversized chunk and rejects unplanned emitter tuples", () => {
     const s = setup("x".repeat(20001), false);
     const rows = nativeStringValueReservationInventory(s.tx, s.pack);
-    // Two chunk globals and (#7993) the materializer's cache global.
+    // Two chunk globals and (#7993) the materializer's flat global.
     expect(rows.filter((row) => row.space === "global")).toHaveLength(3);
     expect(rows.filter((row) => row.space === "function")).toHaveLength(1);
     expect(s.pack.number).toBeUndefined();

@@ -693,7 +693,7 @@ export function reserveNativeStringValueResources(
   census.globals.forEach((row) => global(row.global));
   census.functions.forEach((row) => {
     fn(row.function);
-    global(row.cacheGlobal);
+    global(row.flatGlobal);
   });
   if (regexp) {
     type(regexp.words);

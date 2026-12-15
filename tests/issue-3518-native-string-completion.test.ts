@@ -88,7 +88,7 @@ describe("native string producer completion", () => {
       new Set([
         ...pack.types,
         ...inventory.globals.map(({ global }) => global),
-        ...inventory.functions.flatMap((row) => [row.function, row.cacheGlobal]),
+        ...inventory.functions.flatMap((row) => [row.function, row.flatGlobal]),
       ]),
     );
   });

@@ -90,24 +90,27 @@ export function buildNativeWtf16LiteralInitializer(layout: NativeStringLayout, v
   for (let index = 0; index < value.length; index++) {
     instrs.push({ op: "i32.const", value: value.charCodeAt(index) });
   }
-  instrs.push({
-    op: "array.new_fixed",
-    typeIdx: layout.nativeStrDataTypeIdx,
-    length: value.length,
-  });
-  if (layout.hashedStrTypeIdx >= 0) {
-    instrs.push(
-      { op: "i32.const", value: nativeStringLiteralHash(value) },
-      { op: "i32.const", value: 0 },
-      { op: "ref.null", typeIdx: -18 },
-      { op: "ref.null", typeIdx: -18 },
-      { op: "ref.null", typeIdx: -18 },
-      { op: "struct.new", typeIdx: layout.hashedStrTypeIdx },
-    );
-    return instrs;
-  }
-  instrs.push({ op: "struct.new", typeIdx: layout.nativeStrTypeIdx });
+  instrs.push(
+    { op: "array.new_fixed", typeIdx: layout.nativeStrDataTypeIdx, length: value.length },
+    ...wrapNativeWtf16Literal(layout, value),
+  );
   return instrs;
+}
+
+/**
+ * Wrap `len, off, data` (on the stack) as the literal `value`: the hashed subtype with the compile-time hash when the
+ * layout has one, so a keyed read never re-hashes a literal, else a plain flat string.
+ */
+function wrapNativeWtf16Literal(layout: NativeStringLayout, value: string): Instr[] {
+  if (layout.hashedStrTypeIdx < 0) return [{ op: "struct.new", typeIdx: layout.nativeStrTypeIdx }];
+  return [
+    { op: "i32.const", value: nativeStringLiteralHash(value) },
+    { op: "i32.const", value: 0 },
+    { op: "ref.null", typeIdx: -18 },
+    { op: "ref.null", typeIdx: -18 },
+    { op: "ref.null", typeIdx: -18 },
+    { op: "struct.new", typeIdx: layout.hashedStrTypeIdx },
+  ];
 }
 
 /** Raw immutable-global initializer for an i8-backed UTF-8 literal. */
@@ -168,30 +171,22 @@ function splitOversizedNativeLiteral(value: string): string[] {
   return chunks;
 }
 
-/**
- * The body of an oversized literal's materializer. With a cache global (a nullable flat string, initially null) it
- * copies the chunks into one flat string on the first call and returns that string on every call, so a reader never
- * flattens a rope. Without one it joins the chunks into a fresh rope per call: the legacy caller keeps that form so
- * JS-environment output stays byte-identical until that lane is retired.
- */
-export function buildOversizedNativeStringLiteral(
-  layout: NativeStringLayout,
-  chunks: readonly string[],
-  globals: readonly number[],
-  cacheGlobal?: number,
-): { locals: LocalDef[]; body: Instr[] } {
+function checkOversizedChunks(chunks: readonly string[], globals: readonly number[]): void {
   if (chunks.length < 2 || chunks.length !== globals.length) throw new Error("invalid native literal chunks");
-  return cacheGlobal === undefined
-    ? oversizedRopeBody(layout, chunks, globals)
-    : cachedFlatOversizedBody(layout, chunks, globals, cacheGlobal);
 }
 
-function cachedFlatOversizedBody(
+/**
+ * The Prepared materializer of an oversized literal: the first call copies the chunks into one array, wraps it as the
+ * literal and stores it in `flatGlobal` (a nullable flat string, initially null); every call returns that string, so a
+ * reader never flattens a rope.
+ */
+export function buildCachedFlatNativeStringLiteral(
   layout: NativeStringLayout,
   chunks: readonly string[],
   globals: readonly number[],
-  cacheGlobal: number,
+  flatGlobal: number,
 ): { locals: LocalDef[]; body: Instr[] } {
+  checkOversizedChunks(chunks, globals);
   const data = layout.nativeStrDataTypeIdx;
   let length = 0;
   const copies: Instr[] = [];
@@ -215,26 +210,31 @@ function cachedFlatOversizedBody(
     { op: "i32.const", value: length },
     { op: "i32.const", value: 0 },
     { op: "local.get", index: 0 },
-    { op: "struct.new", typeIdx: layout.nativeStrTypeIdx },
-    { op: "global.set", index: cacheGlobal },
+    ...wrapNativeWtf16Literal(layout, chunks.join("")),
+    { op: "global.set", index: flatGlobal },
   ];
   return {
     locals: [{ name: "data", type: { kind: "ref", typeIdx: data } }],
     body: [
-      { op: "global.get", index: cacheGlobal },
+      { op: "global.get", index: flatGlobal },
       { op: "ref.is_null" },
       { op: "if", blockType: { kind: "empty" }, then: build },
-      { op: "global.get", index: cacheGlobal },
+      { op: "global.get", index: flatGlobal },
       { op: "ref.as_non_null" },
     ],
   };
 }
 
-function oversizedRopeBody(
+/**
+ * The legacy materializer of an oversized literal: a fresh rope of the chunks per call. It stays so JS-environment
+ * output is byte-identical, and goes with the legacy caller.
+ */
+export function buildOversizedNativeStringRope(
   layout: NativeStringLayout,
   chunks: readonly string[],
   globals: readonly number[],
 ): { locals: LocalDef[]; body: Instr[] } {
+  checkOversizedChunks(chunks, globals);
   const strRef: ValType = { kind: "ref", typeIdx: layout.anyStrTypeIdx };
   const body: Instr[] = [
     { op: "global.get", index: globals[0]! },

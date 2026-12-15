@@ -65,8 +65,8 @@ function legacy(utf8Storage = false) {
 }
 
 describe("native literal and TypeError resources (literal-only family)", () => {
-  // (#7993) Oversized literals are left out: the resources caller caches one flat string per literal, while the
-  // legacy caller keeps its per-call rope so JS-environment output stays byte-identical.
+  // (#7993) Oversized literals are compared in the next case: the resources caller builds each once as a flat string
+  // held in a global, while the legacy caller keeps its per-call rope so JS-environment output stays byte-identical.
   it.each([false, true])("matches live legacy descriptors, initializer order, bytes and WAT (UTF8=%s)", (utf8) => {
     const values = [...required, "", "\ud800", "😀", "x".repeat(9999), "then"];
     const { module, tx, strings } = reserve(values, utf8);
@@ -108,6 +108,26 @@ describe("native literal and TypeError resources (literal-only family)", () => {
     expect(emitBinary(module)).toEqual(emitBinary(ctx.mod));
     expect(emitWat(module)).toEqual(emitWat(ctx.mod));
   });
+
+  it.each([false, true])(
+    "matches live legacy chunks and materializer signatures for oversized literals (UTF8=%s)",
+    (utf8) => {
+      const values = [...required, "x".repeat(9999) + "😀" + "end", "z".repeat(20001), "then"];
+      const { module, tx, strings } = reserve(values, utf8);
+      const ctx = legacy(utf8);
+      for (const value of values) nativeStringLiteralMaterialization(ctx, value);
+      tx.freezeReservations();
+      fillNativeStringLiteralResources(tx, strings);
+      tx.seal();
+      expect(module.types).toEqual(ctx.mod.types);
+      const flat = module.globals.filter(({ name }) => name.startsWith("__strlit_flat_"));
+      expect(flat.map(({ name }) => name)).toEqual(["__strlit_flat_0", "__strlit_flat_1"]);
+      expect(module.globals.filter((global) => !flat.includes(global))).toEqual(ctx.mod.globals);
+      const signatures = (functions: typeof module.functions) =>
+        functions.map(({ name, typeIdx }) => ({ name, typeIdx }));
+      expect(signatures(module.functions)).toEqual(signatures(ctx.mod.functions));
+    },
+  );
 
   it("executes exact UTF16 strings and all six TypeError fields", () => {
     const { module, tx, strings } = reserve();
@@ -264,7 +284,7 @@ describe("native literal and TypeError resources (literal-only family)", () => {
     });
     tx.defineExport("export:probe", "probe", probe);
     tx.seal();
-    expect(module.globals.filter(({ name }) => !name.startsWith("__strlit_cache_"))).toEqual(ctx.mod.globals);
+    expect(module.globals.filter(({ name }) => !name.startsWith("__strlit_flat_"))).toEqual(ctx.mod.globals);
     const binary = emitBinary(module);
     expect(WebAssembly.validate(binary)).toBe(true);
     const api = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
