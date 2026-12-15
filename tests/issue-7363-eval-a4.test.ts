@@ -191,7 +191,8 @@ describe("#7363 A4 — a sloppy function whose this escapes refuses the site by 
     ["a tagged template member", "return this.t`x`;"],
     ["a direct eval", 'eval("1");'],
   ])("%s", async (_label, body) => {
-    expect(await gaps(`eval("1");\nfunction f() { ${body} }\nvar h = f;`)).toEqual([NOT_PRISTINE]);
+    // (#7980) `var h = f` runs first: a site that is the program's first evaluation reads the realm's own eval.
+    expect(await gaps(`var h = f;\neval("1");\nfunction f() { ${body} }`)).toEqual([NOT_PRISTINE]);
   });
 
   // RV7502 4: no function is a value here, yet a sloppy plain call still gives `f` the global object as `this`.
@@ -203,7 +204,7 @@ describe("#7363 A4 — a sloppy function whose this escapes refuses the site by 
   });
 
   it("a parameter initializer", async () => {
-    expect(await gaps('eval("1");\nvar h = function (a = this) { return 1; };\nh.x = 1;')).toEqual([NOT_PRISTINE]);
+    expect(await gaps('var h = function (a = this) { return 1; };\nh.x = 1;\neval("1");')).toEqual([NOT_PRISTINE]);
   });
 
   it.each([

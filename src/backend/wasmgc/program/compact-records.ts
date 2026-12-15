@@ -6,13 +6,14 @@ import {
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { Instr } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { installRecordShapes } from "./compact-record-shapes.js";
 import { absentOnParents, recordAccess } from "./compact-record-access.js";
 import {
   allocateRecord,
@@ -20,13 +21,14 @@ import {
   mapRead,
   materializer,
   recordType,
+  shapeType,
+  nullable,
   type RecordLayout,
 } from "./compact-record-storage.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 type RewriteChildren = (op: Instr, rewrite: (a: Instr[]) => Instr[]) => Instr;
 type Block = Extract<Instr, { op: "block" }>;
-const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 
 /** Only reads of the actual property table need an escape. Count, prototype, flags and
  * nextSeq remain up to date, including during reentrant calls from user code. */
@@ -146,16 +148,26 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     return old;
   const props = parent.fields[O.props]?.type;
   if (props?.kind !== "ref_null" || props.typeIdx !== slots.propMap) return old;
-  const record = table.length;
-  const d = { ...slots, record, offset: parent.fields.length };
+  const string = table[slots.hashedString]?.definition;
+  if (string?.kind !== "struct") return old;
+  const shape = table.length,
+    record = shape + 1;
+  const d = {
+    ...slots,
+    shape,
+    record,
+    offset: parent.fields.length,
+    emptyShape: mod.globals.length,
+    transition: mod.functions.length + 2,
+  };
   const creator = allocation(mod.functions[source.create]!, mod, d);
   if (!creator) return old;
   const readers = mapReaders(mod, d);
   if (!readers?.has(slots.findOwn) || !readers.has(getter) || !readers.has(fused) || !readers.has(source.fresh))
     return old;
-  const types = [...mod.types, recordType(parent, d)];
+  const types = [...mod.types, shapeType(d), recordType(parent, d)];
   const ids = canonicalTypes(types, new Map(), { id: 0 });
-  for (const i of [record, d.object, d.propMap, d.propEntry, d.hashedString]) {
+  for (const i of [shape, record, d.object, d.propMap, d.propEntry, d.hashedString]) {
     if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return old;
   }
   const functions = [...mod.functions];
@@ -172,6 +184,8 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     functions[i] = exposeMap(fn, sig.params.length, d, expand, children);
   }
   functions.push(materializer(d, record + 1), absentOnParents(d, record + 2));
+  const globals = [...mod.globals];
+  const initialShape = installRecordShapes(d, { types, globals, functions }, record + 3, string.fields.length);
   for (const [i, kind] of [
     [getter, "get"],
     [fused, "get"],
@@ -184,8 +198,8 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     const fn = functions[i]!,
       sig = table[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return old;
-    functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind);
+    functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind, initialShape);
   }
   if (!specializeRecordAllocations(mod, slots, source, getter, functions, creator, children)) return old;
-  return { module: { ...mod, types, functions }, fast: guarded };
+  return { module: { ...mod, types, functions, globals }, fast: guarded };
 }

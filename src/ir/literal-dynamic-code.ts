@@ -38,6 +38,7 @@ import {
 import { fitsFunctionSourceText, functionSourceText } from "../shared/contracts/function-source-text.js";
 import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
+import { readsBeforeAnyCode } from "./analysis/first-evaluation.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 import { isCommaExpression } from "../shared/binding-writes.js";
@@ -311,10 +312,17 @@ export function literalDynamicCodeSiteRefusal(
     ["eval", literalEvalSites(code), contracts.ambientThisMayBeGlobal],
     ["function", code.functionSites.keys(), receiverMayWriteFunction],
   ] as const;
+  // (#7980) A site that is the program's first evaluation reads the built-in whatever later code writes. The startup
+  // script is found only when a receiver may write.
+  let startup: { readonly script: ts.SourceFile | undefined } | undefined;
+  const firstEvaluation = (site: ts.Node, name: ts.Expression): boolean =>
+    site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
+    readsBeforeAnyCode(name);
   for (const [kind, sites, receiverMayWrite] of kinds)
     for (const site of sites) {
       const name = literalSiteCallee(site);
-      if (receiverMayWrite || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
+      const written = receiverMayWrite && !firstEvaluation(site, name);
+      if (written || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
         return siteRefusal(NOT_PRISTINE[kind]);
     }
   if (
@@ -336,6 +344,20 @@ export function literalDynamicCodeSiteRefusal(
   )
     return siteRefusal("eval lexical declarations: unmodelled global object observation (#7363)");
   return undefined;
+}
+
+/** The one script startup runs, every source but the literal sites' texts; undefined when there are more. */
+function soleStartupScript(
+  code: LiteralDynamicCodeSites,
+  sources: readonly ts.SourceFile[],
+): ts.SourceFile | undefined {
+  const texts = new Set<ts.SourceFile>([
+    ...code.evalCalls.values(),
+    ...code.functionSites.values(),
+    ...[...(code.callerEvalFunctions?.values() ?? [])].map((call) => call.source),
+  ]);
+  const startup = sources.filter((source) => !texts.has(source));
+  return startup.length === 1 ? startup[0] : undefined;
 }
 
 /**

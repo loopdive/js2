@@ -18,7 +18,6 @@ const i32 = (value: number): Instr => ({ op: "i32.const", value });
 const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 const empty = { kind: "empty" } as const;
 const miss: Instr = { op: "br_if", depth: 0 };
-const eqHeapType = -19;
 
 /** The entire group requires ordinary, unmarked storage. */
 function admitOrdinaryReceiver(d: BuiltinFunctionPrototypeOperands, owner: number, receiver: number): Instr[] {
@@ -71,11 +70,6 @@ function admitOrdinaryTable(d: BuiltinFunctionPrototypeOperands, owner: number, 
 }
 
 const exactEntryKey = (d: BuiltinFunctionPrototypeOperands, entry: number, key: number): Instr[] => [
-  get(entry),
-  { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
-  { op: "ref.test", typeIdx: eqHeapType },
-  { op: "i32.eqz" },
-  miss,
   ...buildExactObjectKeyMatch(d.entryTypeIdx, entry, key),
   { op: "i32.eqz" },
   miss,

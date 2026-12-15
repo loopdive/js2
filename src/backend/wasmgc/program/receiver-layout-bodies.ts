@@ -84,10 +84,12 @@ function bindLayout(
   subtype: number,
   slot: number,
   fused: number,
+  moduleFields?: number,
 ): WasmFunction {
   const { object, propEntry, stringWrapper } = slots;
+  const ownerType = moduleFields === undefined ? subtype : object;
   const { at, locals } = localSlotTable(4, {
-    owner: { name: "owner", type: nullable(subtype) },
+    owner: { name: "owner", type: nullable(ownerType) },
     entry: { name: "entry", type: nullable(propEntry) },
     parent: { name: "parent", type: nullable(object) },
   });
@@ -96,7 +98,7 @@ function bindLayout(
   const identityOnly: Instr[] = [field(object, OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }];
   const find: Instr[] = [get(1), { op: "call", funcIdx: slots.findOwn }, tee(at.entry), { op: "ref.is_null" }];
   return {
-    name: "__bind_layout",
+    name: moduleFields === undefined ? "__bind_layout" : "__bind_module_field",
     typeIdx,
     exported: false,
     locals,
@@ -106,7 +108,7 @@ function bindLayout(
         blockType: empty,
         body: [
           get(0),
-          { op: "ref.test", typeIdx: subtype },
+          { op: "ref.test", typeIdx: ownerType },
           { op: "i32.eqz" },
           miss,
           global(slots.state),
@@ -114,32 +116,37 @@ function bindLayout(
           { op: "i32.ne" },
           miss,
           get(0),
-          { op: "ref.cast", typeIdx: subtype },
+          { op: "ref.cast", typeIdx: ownerType },
           tee(at.owner),
           ...identityOnly,
           miss,
+          // Module fields are own-only. Avoid forcing a lazy record into ordinary storage.
+          ...(moduleFields === undefined
+            ? []
+            : [get(at.owner), field(object, OBJECT_FIELD.props), { op: "ref.is_null" } as const, miss]),
           get(at.owner),
           ...find,
-          ifEmpty([
-            get(at.owner),
-            field(object, OBJECT_FIELD.proto),
-            tee(at.parent),
-            { op: "ref.is_null" },
-            parentMiss,
-            ...(stringWrapper === undefined
-              ? []
-              : [get(at.parent), { op: "ref.test", typeIdx: stringWrapper } as const, parentMiss]),
-            get(at.parent),
-            ...identityOnly,
-            parentMiss,
-            get(at.parent),
-            ...find,
-            parentMiss,
-          ]),
+          moduleFields !== undefined
+            ? miss
+            : ifEmpty([
+                get(at.owner),
+                field(object, OBJECT_FIELD.proto),
+                tee(at.parent),
+                { op: "ref.is_null" },
+                parentMiss,
+                ...(stringWrapper === undefined
+                  ? []
+                  : [get(at.parent), { op: "ref.test", typeIdx: stringWrapper } as const, parentMiss]),
+                get(at.parent),
+                ...identityOnly,
+                parentMiss,
+                get(at.parent),
+                ...find,
+                parentMiss,
+              ]),
           ...maskOwnDataEntryFlags(propEntry, at.entry),
           miss,
-          get(at.owner),
-          field(subtype, slot),
+          ...(moduleFields === undefined ? [get(at.owner), field(subtype, slot)] : [global(moduleFields)]),
           get(3),
           get(at.entry),
           { op: "array.set", typeIdx: slots.propMap },
@@ -171,7 +178,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
   const sentinel = mod.globals.length;
   const misses = sentinel + 1;
   const nil: Instr = { op: "ref.null", typeIdx: flags.noneHeap };
-  const table = (): Instr[] => [global(sentinel), n(size), { op: "array.new", typeIdx: propMap }];
+  const table = (length = size): Instr[] => [global(sentinel), n(length), { op: "array.new", typeIdx: propMap }];
   const functions = [...mod.functions];
   functions[createWithPrototype] = promoteReceiver(functions[createWithPrototype]!, object, subtype, table());
   const retire = functions.length;
@@ -220,7 +227,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         name: "unresolved",
         type: { kind: "ref", typeIdx: propEntry },
         mutable: false,
-        init: [nil, nil, n(unavailable), n(0), nil, nil, { op: "struct.new", typeIdx: propEntry }],
+        init: [{ op: "ref.null.eq" }, nil, n(unavailable), n(0), nil, nil, { op: "struct.new", typeIdx: propEntry }],
       },
       { name: "unresolvedLayout", type: { kind: "ref", typeIdx: propMap }, mutable: false, init: table() },
     ],
@@ -229,6 +236,20 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
   return {
     module,
     retire,
+    moduleFields(index: number, length: number) {
+      return {
+        vector: {
+          name: "moduleFields",
+          type: { kind: "ref" as const, typeIdx: propMap },
+          mutable: false,
+          init: table(length),
+        },
+        bind: bindLayout(slots, subtype + 2, subtype, slot, fused, index),
+        clear(start: number, count: number): Instr[] {
+          return [global(index), n(start), global(sentinel), n(count), { op: "array.fill", typeIdx: propMap }];
+        },
+      };
+    },
     view(receiver: number, layout: number): Instr[] {
       return [
         get(receiver),
@@ -242,11 +263,19 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         set(layout),
       ];
     },
-    read(layout: number, cell: number, base: Instr, key: Instr, diagnostic: Instr, index: number): Instr[] {
+    read(
+      layout: Instr,
+      cell: number,
+      base: Instr,
+      key: Instr,
+      diagnostic: Instr,
+      index: number,
+      resolve = bind,
+    ): Instr[] {
       // A descriptor keeps its identity through growth. Deletion tombstones it, accessor conversion
       // changes its flags, and a plain value write is observed by the load on every hit.
       return [
-        get(layout),
+        layout,
         n(index),
         { op: "array.get", typeIdx: propMap },
         tee(cell),
@@ -256,7 +285,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         {
           op: "if",
           blockType: { kind: "val", type: anyref },
-          then: [base, key, diagnostic, n(index), { op: "call", funcIdx: bind }],
+          then: [base, key, diagnostic, n(index), { op: "call", funcIdx: resolve }],
           else: [get(cell), field(propEntry, PROP_ENTRY_FIELD.value)],
         },
       ];
