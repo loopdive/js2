@@ -50,8 +50,21 @@ export function guardRecordPrototypes(
   d: Lookup,
   keys: readonly number[],
   locals: { object: number; cursor: number; next: number; depth: number },
+  probe?: { map: number; check: (key: number, fullLookup: Instr[]) => Instr[] },
 ): Instr[] {
   const { object, cursor, next, depth } = locals;
+  const checkKey = (key: number): Instr[] => {
+    const fullLookup: Instr[] = [
+      get(cursor),
+      { op: "ref.as_non_null" },
+      get(key),
+      { op: "call", funcIdx: d.findOwn },
+      { op: "ref.is_null" },
+      { op: "i32.eqz" },
+      failIf,
+    ];
+    return probe ? probe.check(key, fullLookup) : fullLookup;
+  };
   return [
     get(object),
     set(cursor),
@@ -95,17 +108,10 @@ export function guardRecordPrototypes(
               blockType: empty,
               then: [
                 ...field(d, cursor, OBJECT_FIELD.props),
+                ...(probe ? [{ op: "local.tee" as const, index: probe.map }] : []),
                 { op: "ref.is_null" },
                 failIf,
-                ...keys.flatMap((key): Instr[] => [
-                  get(cursor),
-                  { op: "ref.as_non_null" },
-                  get(key),
-                  { op: "call", funcIdx: d.findOwn },
-                  { op: "ref.is_null" },
-                  { op: "i32.eqz" },
-                  failIf,
-                ]),
+                ...keys.flatMap(checkKey),
               ],
             },
             { op: "br", depth: 0 },
