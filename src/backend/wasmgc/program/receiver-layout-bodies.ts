@@ -18,6 +18,12 @@ import {
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+
+export interface ReceiverReadTargets {
+  readonly get: number;
+  readonly fused?: number;
+}
 
 export interface NativeReceiverSlots {
   readonly records?: {
@@ -159,7 +165,7 @@ function bindLayout(
   typeIdx: number,
   subtype: number,
   slot: number,
-  fused: number,
+  targets: ReceiverReadTargets,
   moduleFields?: number,
 ): WasmFunction {
   const { object, propEntry } = slots;
@@ -174,7 +180,12 @@ function bindLayout(
   const identityOnly: Instr[] = [field(object, OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }];
   const layout = moduleFields === undefined ? [get(at.owner), field(subtype, slot)] : [global(moduleFields)];
   return {
-    name: moduleFields === undefined ? "__bind_layout" : "__bind_module_field",
+    name:
+      moduleFields !== undefined
+        ? "__bind_module_field"
+        : targets.fused === undefined
+          ? "__bind_direct_layout"
+          : "__bind_layout",
     typeIdx,
     exported: false,
     locals,
@@ -206,11 +217,11 @@ function bindLayout(
           { op: "return" },
         ],
       },
-      // The exact receiver, key and diagnostics reach the existing Get, including its original throw point.
+      // Forward the original third operand, either the actual receiver or the diagnostic index.
       get(0),
       get(1),
       get(2),
-      { op: "call", funcIdx: fused },
+      { op: "call", funcIdx: targets.fused ?? targets.get },
     ],
   };
 }
@@ -219,7 +230,7 @@ function bindLayout(
 export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
   mod: M,
   slots: NativeReceiverSlots,
-  fused: number,
+  targets: ReceiverReadTargets,
   size: number,
   parent: StructTypeDef,
   subtype: number,
@@ -234,6 +245,11 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
   functions[createWithPrototype] = promoteReceiver(functions[createWithPrototype]!, object, subtype, table());
   const retire = functions.length;
   const bind = retire + 1;
+  const signature = (third: ValType) => ({
+    kind: "func" as const,
+    params: [anyref, anyref, third, i32],
+    results: [anyref],
+  });
   functions.push(
     {
       name: "__retire_layout",
@@ -255,7 +271,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         ]),
       ],
     },
-    bindLayout(slots, subtype + 2, subtype, slot, fused),
+    bindLayout(slots, subtype + 2, subtype, slot, targets),
   );
   const module = {
     ...mod,
@@ -270,7 +286,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         fields: [...parent.fields, { name: "resolved", type: nullable(propMap), mutable: false }],
       },
       { kind: "func", params: [nullable(object)], results: [] },
-      { kind: "func", params: [anyref, anyref, i32, i32], results: [anyref] },
+      signature(targets.fused === undefined ? anyref : i32),
     ],
     globals: [
       ...mod.globals,
@@ -284,6 +300,16 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
     ],
   } satisfies M;
 
+  // Mixed modules need both miss signatures only if a direct site survives the key budget.
+  let direct = targets.fused === undefined ? bind : undefined;
+  function directBinder(): number {
+    if (direct !== undefined) return direct;
+    const type = indexPhysicalTypes(module.types).entries.length;
+    module.types.push(signature(anyref));
+    direct = functions.push(bindLayout(slots, type, subtype, slot, { get: targets.get })) - 1;
+    return direct;
+  }
+
   return {
     module,
     retire,
@@ -295,7 +321,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
           mutable: false,
           init: table(length),
         },
-        bind: bindLayout(slots, subtype + 2, subtype, slot, fused, index),
+        bind: bindLayout(slots, subtype + 2, subtype, slot, targets, index),
         clear(start: number, count: number): Instr[] {
           return [global(index), n(start), global(sentinel), n(count), { op: "array.fill", typeIdx: propMap }];
         },
@@ -319,9 +345,9 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
       value: number,
       base: Instr,
       key: Instr,
-      diagnostic: Instr,
+      third: Instr,
       index: number,
-      resolve = bind,
+      resolve = third.op === "local.get" ? directBinder() : bind,
     ): Instr[] {
       // The sentinel, tombstoneOwnEntry and data-to-accessor conversion all clear
       // value before JS can observe the entry. A non-null load thus proves a data hit
@@ -336,7 +362,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         {
           op: "if",
           blockType: { kind: "val", type: anyref },
-          then: [base, key, diagnostic, n(index), { op: "call", funcIdx: resolve }],
+          then: [base, key, third, n(index), { op: "call", funcIdx: resolve }],
           else: [get(value)],
         },
       ];

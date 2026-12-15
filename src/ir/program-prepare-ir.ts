@@ -103,6 +103,7 @@ export function prepareTypedIrProgram(
     allocations,
     resolved.controls,
     counters,
+    resolved.runtimePolicies,
   );
   const finalSource = { ...source, ...optimized };
   if (finalSource.runtimeSupport !== undefined) {

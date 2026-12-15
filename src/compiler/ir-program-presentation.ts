@@ -928,14 +928,17 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     const slots = runtime?.sourceObjects;
     const get = slots?.find((row) => row.feature === "js.object.get");
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
+    const receiverLayout = runtime?.receiverLayout;
     if (get && guard && normalize?.space === "function")
       registerPropertyReadSlots(mod.types, {
         get: get.index,
         guard: guard.index,
         normalize: normalize.index,
         numbers: runtime?.numericCarriers,
-        receiverLayout: runtime?.receiverLayout,
+        receiverLayout,
       });
+    else if (get && receiverLayout && !receiverLayout.recordsOnly)
+      registerPropertyReadSlots(mod.types, { get: get.index, receiverLayout });
   }
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,

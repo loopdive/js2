@@ -14273,6 +14273,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/passes/forward-boxed-numbers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8010",
+      "nextBoundary": "Number forwarding uses the mixed IR node aliases and the inliner operand walker. Separate their type closure and intrinsic signature checks before moving to ir-passes."
+    },
+    {
       "path": "src/ir/passes/narrow-counters.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

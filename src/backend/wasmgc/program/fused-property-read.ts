@@ -14,13 +14,15 @@ import { specializeReceiverReads } from "./receiver-layout.js";
 import { compactRecords } from "./compact-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-interface PropertyReadSlots {
+interface GuardedReadSlots {
   readonly receiverLayout?: NativeReceiverSlots;
   readonly numbers?: NativeNumberSlots;
   readonly get: number;
   readonly guard: number;
   readonly normalize: number;
 }
+
+type PropertyReadSlots = GuardedReadSlots | { readonly get: number; readonly receiverLayout: NativeReceiverSlots };
 
 const slotsByTypes = new WeakMap<readonly TypeDef[], PropertyReadSlots>();
 const anyref = { kind: "anyref" } as const;
@@ -66,25 +68,38 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   closed: M,
   training?: PropertyReadTrainingRequest<M>,
 ): M {
-  const unchanged = () => (training ? profileOwnDataReads(closed, training) : closed);
+  const withoutSites = (mod: M = closed) => (training ? profileOwnDataReads(mod, training) : mod);
   const slots = slotsByTypes.get(original.types);
-  if (!slots) return unchanged();
+  if (!slots || closed.imports.length) return withoutSites();
 
   const entries = indexPhysicalTypes(closed.types).entries;
   const signature = (index: number) => {
-    const type = entries[closed.functions[index]!.typeIdx]?.definition;
+    const fn = closed.functions[index];
+    const type = fn && entries[fn.typeIdx]?.definition;
     return type?.kind === "func" ? type : undefined;
   };
   const getter = closed.functions[slots.get]!;
   const getterType = signature(slots.get);
-  const normalizeType = signature(slots.normalize);
-  const message = normalizeType?.params[1];
-  const otherMessage = normalizeType?.params[2];
   if (
     getterType?.params.length !== 3 ||
     getterType.params.some((param) => param.kind !== "anyref") ||
     getterType.results.length !== 1 ||
-    getterType.results[0]?.kind !== "anyref" ||
+    getterType.results[0]?.kind !== "anyref"
+  )
+    return withoutSites();
+
+  // A direct Get retains its receiver and needs no normalization or diagnostic table.
+  const receiverReads = (mod: M, layout: NativeReceiverSlots | undefined, fused?: number) =>
+    layout && !layout.recordsOnly
+      ? specializeReceiverReads(mod, layout, { get: slots.get, fused }, rewriteChildren)
+      : undefined;
+  const direct = (layout: NativeReceiverSlots | undefined) => withoutSites(receiverReads(closed, layout)?.module);
+  if (!("guard" in slots)) return direct(slots.receiverLayout);
+
+  const normalizeType = signature(slots.normalize);
+  const message = normalizeType?.params[1];
+  const otherMessage = normalizeType?.params[2];
+  if (
     normalizeType?.params.length !== 3 ||
     normalizeType.params[0]?.kind !== "anyref" ||
     normalizeType.results.length !== 1 ||
@@ -93,18 +108,19 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     otherMessage?.kind !== "ref_null" ||
     message.typeIdx !== otherMessage.typeIdx
   )
-    return unchanged();
+    return withoutSites();
 
   const [fast, ...slow] = getter.body;
-  const [guardInput, objectTest] = closed.functions[slots.guard]!.body;
+  const guardBody = closed.functions[slots.guard]?.body;
+  const [guardInput, objectTest] = guardBody ?? [];
   if (
     guardInput?.op !== "local.get" ||
     guardInput.index !== 0 ||
     objectTest?.op !== "ref.test" ||
-    closed.functions[slots.guard]!.body.length !== 2 ||
+    guardBody?.length !== 2 ||
     fast?.op !== "block"
   )
-    return unchanged();
+    return withoutSites();
 
   // The hinted read exits its block before looking at properties unless its input is ordinary.
   const [, , , realmMiss, base, stash, test, invert, objectMiss] = fast.body;
@@ -120,13 +136,13 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     objectMiss?.op !== "br_if" ||
     objectMiss.depth !== 0
   )
-    return unchanged();
+    return withoutSites();
 
   let fastUsesReceiver = false;
   walkInstructionDag([fast], (op) => {
     if (isLocalAccess(op) && op.index === 2) fastUsesReceiver = true;
   });
-  if (fastUsesReceiver) return unchanged();
+  if (fastUsesReceiver) return withoutSites();
 
   const helper = closed.functions.length;
   const tableType = entries.length;
@@ -212,7 +228,9 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     };
     return { ...fn, body: rewrite(fn.body) };
   });
-  if (!diagnosticSlots.length) return unchanged();
+  const layout =
+    slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object ? slots.receiverLayout : undefined;
+  if (!diagnosticSlots.length) return direct(layout);
 
   // Parameter two carries the diagnostic index. Its former receiver moves to the first local.
   const shift = (ops: Instr[]): Instr[] =>
@@ -272,10 +290,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     : emitted;
   // Fingerprint the actual uninstrumented module. Only the remaining original
   // owners contribute profiling sites, never the appended layout helpers.
-  const layout =
-    slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object ? slots.receiverLayout : undefined;
-  const receivers =
-    layout && !layout.recordsOnly ? specializeReceiverReads(consumed, layout, helper, rewriteChildren) : undefined;
+  const receivers = receiverReads(consumed, layout, helper);
   const fused = receivers?.module ?? consumed;
   const result = layout?.records
     ? compactRecords(fused, layout, slots.get, helper, fast, rewriteChildren)

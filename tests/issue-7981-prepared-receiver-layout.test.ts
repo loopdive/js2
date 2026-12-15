@@ -5,6 +5,7 @@ import { counter } from "./helpers/prepared-wasm-counter.js";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import * as propertyReads from "../src/backend/wasmgc/program/fused-property-read.js";
 import {
   collectPropertyReadProfile,
   type PropertyReadProfiling,
@@ -18,7 +19,7 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 
-function fixture(extraKeys: number, target = "C.prototype") {
+function fixture(extraKeys: number, target = "C.prototype", primitives = true) {
   // Include primitive reads and a string wrapper so the normalizer and its
   // ordinary-object guard are both needed in this closed module.
   return `
@@ -29,7 +30,7 @@ function fixture(extraKeys: number, target = "C.prototype") {
     Object.defineProperty(String.prototype, "test", {get: function() { return 12; }});
     Object.defineProperty(Boolean.prototype, "test", {get: function() { return 13; }});
     function read(value) { return value.test; }
-    note(read(1)); note(read("a")); note(read(new String("a"))); note(read(true));
+    ${primitives ? 'note(read(1)); note(read("a")); note(read(new String("a"))); note(read(true));' : ""}
 
     function C(n) { this.x = n; this.added32 = 4; this.added87 = 5; this.added5 = 6; }
     var other = {};
@@ -93,29 +94,34 @@ function fixture(extraKeys: number, target = "C.prototype") {
   `;
 }
 
+const literal = (mod: WasmModule, index: number, name: string) =>
+  mod.globals[index]!.init.some((op) => op.op === "i32.const" && op.value === nativeStringLiteralHash(name));
+
 // Count actual direct reads and calls into the original generic continuation.
 // A match against V8 alone would also pass if every read missed its slot.
-function observedReads(mod: WasmModule) {
-  const bind = mod.functions.findIndex((fn) => fn.name === "__bind_layout");
-  const generic = mod.functions.findIndex((fn) => fn.name === "__get_with_property_read_base");
+function observedReads(mod: WasmModule, directGet?: number) {
+  const fused = mod.functions.findIndex((fn) => fn.name === "__bind_layout");
+  const bind = directGet === undefined ? fused : mod.functions.findIndex((fn) => fn.name === "__bind_direct_layout");
+  const generic = directGet ?? mod.functions.findIndex((fn) => fn.name === "__get_with_property_read_base");
   expect(bind).toBeGreaterThanOrEqual(0);
   expect(generic).toBeGreaterThanOrEqual(0);
   const calls = (op: Instr, target: number) => op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === target;
   const own = counter(mod, "ownHits");
   const inherited = counter(mod, "inheritedHits");
   let liveSlot = -1;
-  const literal = (index: number, name: string) =>
-    mod.globals[index]!.init.some((op) => op.op === "i32.const" && op.value === nativeStringLiteralHash(name));
   for (const fn of mod.functions) {
     walkInstructionDag(fn.body, (op) => {
-      if (op.op !== "if" || !op.else || !op.then.some((item) => calls(item, bind))) return;
+      if (op.op !== "if" || !op.else) return;
       const key = op.then[1];
       if (key?.op !== "global.get") return;
-      // These two keys are only ever defined on the instance and prototype respectively.
-      if (literal(key.index, "x")) op.else.unshift(...own);
-      if (literal(key.index, "inherited")) op.else.unshift(...inherited);
+      // In the mixed fixture this.inherited stays fused while this.x and this.live are direct.
+      if (op.then.some((item) => calls(item, fused < 0 ? bind : fused)) && literal(mod, key.index, "inherited"))
+        op.else.unshift(...inherited);
+      if (!op.then.some((item) => calls(item, bind))) return;
+      if (literal(mod, key.index, "peerValue")) throw new Error("Bound a Get with a different receiver");
+      if (literal(mod, key.index, "x")) op.else.unshift(...own);
       const slot = op.then[3];
-      if (literal(key.index, "live") && slot?.op === "i32.const") liveSlot = slot.value;
+      if (literal(mod, key.index, "live") && slot?.op === "i32.const") liveSlot = slot.value;
     });
   }
   // Isolate this.live so setter-only reads and misses can still take the ordinary path.
@@ -183,8 +189,120 @@ async function run(source: string, propertyReadProfiling?: PropertyReadProfiling
   }
 }
 
-// These two programs require at least 128 distinct static stores to select the layout.
+// The large fixtures require at least 128 distinct static stores to select the layout.
 const layoutCompileTimeout = 90_000;
+
+// Model an earlier proof that the bases in this object-only fixture need no normalization.
+// Start before fusion so both the layout selection and the generated Wasm are exercised.
+function directReads(
+  mod: WasmModule,
+  slots: Parameters<typeof propertyReads.registerPropertyReadSlots>[1],
+  mode: "bare" | "unused guards" | "mixed",
+) {
+  if (!("guard" in slots) || !slots.receiverLayout) throw new Error("Missing guarded read slots");
+  const { get, guard, normalize, receiverLayout } = slots;
+  const mixed = mode === "mixed";
+  let different = 0;
+  for (const fn of mod.functions) {
+    const [, load, save] = fn.body;
+    const seen = new WeakSet<Instr[]>();
+    function lower(ops: Instr[]) {
+      if (seen.has(ops)) return;
+      seen.add(ops);
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i]!;
+        walkChildren(op, lower);
+        if (op.op !== "call" || absoluteFuncIndex(mod, op.funcIdx) !== get) continue;
+        const test = ops[i - 4],
+          key = ops[i - 2],
+          receiver = ops[i - 1];
+        if (key?.op !== "global.get" || receiver?.op !== "local.get") continue;
+        if (mixed && literal(mod, key.index, "inherited")) continue;
+        if (test?.op === "call" && absoluteFuncIndex(mod, test.funcIdx) === guard && ops[i - 3]?.op === "if") {
+          ops.splice(i - 4, 2);
+          i -= 2;
+        }
+        if (literal(mod, key.index, "peerValue")) {
+          // Both objects inherit this getter. Search from a but pass b as its receiver.
+          if (load?.op !== "call" || absoluteFuncIndex(mod, load.funcIdx) !== receiverLayout.receiver)
+            throw new Error("Missing method receiver");
+          if (save?.op !== "local.set" || save.index === receiver.index) throw new Error("Expected distinct locals");
+          ops[i - 3] = localGet(save.index);
+          different++;
+        }
+      }
+    }
+    lower(fn.body);
+  }
+  expect(different).toBe(1);
+  if (mode === "bare") {
+    // Keep indices stable but make any remaining dependency on these helpers observable.
+    for (const id of [guard, normalize]) mod.functions[id]!.body = [{ op: "unreachable" }];
+  }
+  propertyReads.registerPropertyReadSlots(mod.types, mode === "bare" ? { get, receiverLayout } : slots);
+  const result = propertyReads.fusePropertyReads(mod, mod);
+  expect(result.functions.some((fn) => fn.name === "__bind_layout")).toBe(mixed);
+  expect(result.functions.some((fn) => fn.name === "__get_with_property_read_base")).toBe(mixed);
+  expect(result.globals.some((g) => g.name === "propertyReadMessages")).toBe(mixed);
+  return observedReads(result, get);
+}
+
+it(
+  "keeps receiver layouts for direct Get alone and alongside a guarded read",
+  async () => {
+    const registration = vi.spyOn(propertyReads, "registerPropertyReadSlots");
+    const fusion = vi.spyOn(propertyReads, "fusePropertyReads");
+    try {
+      const peer = `
+        Object.defineProperty(Object.prototype, "deepValue", {get: function() { return this === a; }});
+        Object.defineProperty(C.prototype, "peerValue", {get: function() { return this === b; }});
+        C.prototype.readPeer = function(peer) { note(this.deepValue); return peer.peerValue; };
+        note(a.readPeer(b));
+      `;
+      await run(fixture(132, "C.prototype", false) + peer);
+      const slots = registration.mock.calls.at(-1)?.[1];
+      const closed = fusion.mock.calls.at(-1)?.[1];
+      if (!closed || !slots) throw new Error("Missing pre-fusion module");
+      for (const mode of ["bare", "unused guards", "mixed"] as const) {
+        const reads = directReads(structuredClone(closed) as WasmModule, slots, mode);
+        expect(reads.own).toBeGreaterThan(0);
+        expect(reads.inherited).toBeGreaterThan(0);
+        expect(reads.fallbacks).toBeGreaterThan(0);
+        expect(reads).toMatchObject({ getters: 7, probes: 6, liveFallbacks: 0 });
+      }
+    } finally {
+      fusion.mockRestore();
+      registration.mockRestore();
+    }
+  },
+  layoutCompileTimeout,
+);
+
+it(
+  "registers direct Get without a normalizer in a real Prepared presentation",
+  async () => {
+    const registration = vi.spyOn(propertyReads, "registerPropertyReadSlots");
+    try {
+      // String length needs its own path, so this read bypasses the common base selector.
+      await run(`
+        var out = 0;
+        function C() {
+          ${Array.from({ length: 132 }, (_, i) => `this.f${i} = ${i};`).join("\n")}
+          this.length = 3;
+          out = ${Array(8).fill("this.length").join(" + ")};
+        }
+        new C();
+      `);
+      const slots = registration.mock.calls.at(-1)?.[1];
+      expect(slots?.receiverLayout?.recordsOnly).toBe(false);
+      expect(slots).not.toHaveProperty("guard");
+      expect(slots).not.toHaveProperty("normalize");
+    } finally {
+      registration.mockRestore();
+    }
+  },
+  layoutCompileTimeout,
+);
 
 it(
   "reuses live descriptors across calls and invalidates hoisted slots during reentrant mutations",
