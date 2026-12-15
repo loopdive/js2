@@ -8,6 +8,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { literalPropertyKey } from "./literal-property-key.js";
 
 export type HelperSites = WeakMap<Instr[], Map<number, { key: number; owner?: number }>>;
 interface Probe {
@@ -142,9 +143,7 @@ export function receiverHelperSites(
     for (const { ops, start, parameter, owner } of probes) {
       const key = keys.get(parameter);
       if (key == null || !indices.has(key)) continue;
-      const global = mod.globals[key],
-        init = global?.init.at(-1);
-      if (global?.mutable || init?.op !== "struct.new" || init.typeIdx !== slots.hashedString) continue;
+      if (!literalPropertyKey(mod.globals[key], slots.hashedString)) continue;
       const matches = byArray.get(ops) ?? new Map();
       byArray.set(ops, matches.set(start, owner === undefined ? { key } : { key, owner }));
       sites.set(index, byArray);
