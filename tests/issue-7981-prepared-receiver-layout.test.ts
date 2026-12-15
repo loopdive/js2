@@ -12,9 +12,10 @@ import {
 import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { WasmModule } from "../src/ir/types.js";
+import { i32Const, ifEmpty, localGet } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
-import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 
 function fixture(extraKeys: number, target = "C.prototype") {
@@ -58,6 +59,8 @@ function fixture(extraKeys: number, target = "C.prototype") {
     note(a.readY()); note(a.readY()); delete C.prototype.y; note(a.readY()); C.prototype.y = 71; note(a.readY());
 
     delete a.added5; note(a.readCollision()); a.added5 = 11; note(a.readCollision()); note(a.readCollision());
+    a.x = null; note(a.readX()); note(a.readX());
+    a.x = undefined; note(a.readX()); note(a.readX()); a.x = 9; note(a.readX());
     Object.defineProperty(a, "x", {configurable: true, get: function() { calls++; return 107; }});
     note(a.readX()); note(a.readX()); note(calls); delete a.x; a.x = 25; note(a.readX()); note(a.readX());
     C.prototype.action = function() { return this.x + 3; }; note(a.run()); note(a.run());
@@ -68,6 +71,25 @@ function fixture(extraKeys: number, target = "C.prototype") {
     Object.defineProperty(a, "x", {get: function() { calls++; throw 456; }});
     try { note(a.readX()); } catch(e) { note("caught" + e); }
     note(calls);
+
+    var seen = 0;
+    C.prototype.readLive = function() { return this.live; };
+    Object.defineProperty(C.prototype, "live", {get: function() {
+      note(this === a);
+      if (++seen !== 2) return null;
+      Object.defineProperty(this, "live", {configurable: true, get: function() {
+        note(this === a);
+        Object.defineProperty(this, "live", {get: function() { return undefined; }});
+        return this.readLive();
+      }});
+      return this.readLive();
+    }});
+    note(a.readLive()); note(a.readLive()); note(a.readLive());
+    delete a.live; note(a.readLive());
+    Object.defineProperty(a, "live", {get: function() { throw 93; }});
+    try { note(a.readLive()); } catch(e) { note(e); }
+    Object.defineProperty(a, "y", {set: function() { throw 88; }});
+    note(a.readY()); note(a.readY());
   `;
 }
 
@@ -81,6 +103,7 @@ function observedReads(mod: WasmModule) {
   const calls = (op: Instr, target: number) => op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === target;
   const own = counter(mod, "ownHits");
   const inherited = counter(mod, "inheritedHits");
+  let liveSlot = -1;
   const literal = (index: number, name: string) =>
     mod.globals[index]!.init.some((op) => op.op === "i32.const" && op.value === nativeStringLiteralHash(name));
   for (const fn of mod.functions) {
@@ -91,19 +114,39 @@ function observedReads(mod: WasmModule) {
       // These two keys are only ever defined on the instance and prototype respectively.
       if (literal(key.index, "x")) op.else.unshift(...own);
       if (literal(key.index, "inherited")) op.else.unshift(...inherited);
+      const slot = op.then[3];
+      if (literal(key.index, "live") && slot?.op === "i32.const") liveSlot = slot.value;
     });
   }
-  const body = mod.functions[bind]!.body;
-  const fallback = body.findIndex((op) => calls(op, generic));
-  expect(fallback).toBeGreaterThanOrEqual(0);
-  body.splice(fallback, 0, ...counter(mod, "fallbacks"));
+  // Isolate this.live so setter-only reads and misses can still take the ordinary path.
+  expect(liveSlot).toBeGreaterThanOrEqual(0);
+  const getter = mod.functions.findIndex((fn) => fn.name === "__call_fn_method_0");
+  const find = mod.functions.findIndex((fn) => fn.name === "__ordinary_object_findOwn");
+  const live = (id: string): Instr[] => [localGet(3), i32Const(liveSlot), { op: "i32.eq" }, ifEmpty(counter(mod, id))];
+  const direct = live("liveGetters");
+  const probes = live("liveProbes");
+  const fallback = [...counter(mod, "fallbacks"), ...live("liveFallbacks")];
+  function instrument(ops: Instr[]) {
+    for (let i = ops.length - 1; i >= 0; i--) {
+      const op = ops[i]!;
+      walkChildren(op, instrument);
+      if (calls(op, getter)) ops.splice(i, 0, ...direct);
+      if (calls(op, find)) ops.splice(i, 0, ...probes);
+      if (calls(op, generic)) ops.splice(i, 0, ...fallback);
+    }
+  }
+  instrument(mod.functions[bind]!.body);
   const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
   const exports = new WebAssembly.Instance(wasm).exports;
   (exports.__module_init as () => void)();
+  const count = (id: string) => (exports[id] as WebAssembly.Global).value as number;
   return {
-    own: (exports.ownHits as WebAssembly.Global).value,
-    inherited: (exports.inheritedHits as WebAssembly.Global).value,
-    fallbacks: (exports.fallbacks as WebAssembly.Global).value,
+    own: count("ownHits"),
+    inherited: count("inheritedHits"),
+    fallbacks: count("fallbacks"),
+    getters: count("liveGetters"),
+    probes: count("liveProbes"),
+    liveFallbacks: count("liveFallbacks"),
   };
 }
 
@@ -150,6 +193,9 @@ it(
     expect(result.own).toBeGreaterThan(0);
     expect(result.inherited).toBeGreaterThan(0);
     expect(result.fallbacks).toBeGreaterThan(0);
+    expect(result.getters).toBe(7); // Three inherited, three own (including re-entry), one throwing.
+    expect(result.probes).toBe(6); // Two inherited bindings (two probes each) and two own bindings.
+    expect(result.liveFallbacks).toBe(0);
   },
   layoutCompileTimeout,
 );
@@ -161,6 +207,8 @@ it(
     expect(result.own).toBe(0);
     expect(result.inherited).toBe(0);
     expect(result.fallbacks).toBeGreaterThan(0);
+    expect(result.getters).toBe(0);
+    expect(result.liveFallbacks).toBe(7);
   },
   layoutCompileTimeout,
 );

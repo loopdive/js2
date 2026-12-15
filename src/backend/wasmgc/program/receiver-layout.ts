@@ -85,8 +85,8 @@ function structuralWrite(op: Instr, slots: NativeReceiverSlots): op is Extract<I
 }
 
 /** Grow rehashes the same live entries. Insert and the fresh-record initializers publish
- * additions via count. Deletion tombstones the old cell, and changing a descriptor to an
- * accessor changes its flags in place. A new owner that can detach a cell needs a proof. */
+ * additions via count. Deletion tombstones the old cell, and accessor conversion clears
+ * its value in place. A new owner that can detach a cell needs a proof. */
 function structuralWriters(mod: PhysicalModuleStorage, slots: NativeReceiverSlots): Set<number> | undefined {
   const allowed = new Set([slots.insert, slots.grow, ...slots.initializers]);
   const writers = new Set<number>();
@@ -125,7 +125,7 @@ function rewriteFunction(
 ): WasmFunction {
   const locals = [...fn.locals];
   const local = (type: ValType) => params + locals.push({ name: "rv" + locals.length, type }) - 1;
-  let layout: number | undefined, cell: number | undefined;
+  let layout: number | undefined, readValue: number | undefined;
   const memo = new WeakMap<Instr[], Instr[]>();
   const rewrite = (ops: Instr[]): Instr[] => {
     const existing = memo.get(ops);
@@ -145,8 +145,8 @@ function rewriteFunction(
         i += 3;
       } else if (slot !== undefined) {
         layout ??= local({ kind: "ref_null", typeIdx: slots.propMap });
-        cell ??= local({ kind: "ref_null", typeIdx: slots.propEntry });
-        out.push(...bodies.read({ op: "local.get", index: layout }, cell, op, ops[i + 1]!, ops[i + 2]!, slot));
+        readValue ??= local({ kind: "anyref" });
+        out.push(...bodies.read({ op: "local.get", index: layout }, readValue, op, ops[i + 1]!, ops[i + 2]!, slot));
         i += 3;
       } else if (structuralWrite(op, slots)) {
         // Preserve the evaluated operands and invalidate the vector itself. A caller
