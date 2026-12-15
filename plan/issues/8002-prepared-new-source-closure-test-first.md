@@ -1,0 +1,128 @@
+---
+id: 8002
+title: "Prepared `new`: test for a source function first when one built-in identity remains"
+status: done
+created: 2026-12-15
+updated: 2026-12-15
+completed: 2026-12-15
+priority: medium
+horizon: s
+feasibility: easy
+task_type: performance
+area: compiler
+sprint: current
+goal: performance
+parent: 7682
+related: [7979, 7557, 7988]
+assignee: "ttraenkler/claude-perf"
+reasoning_effort: high
+---
+
+# Prepared `new`: test for a source function first when one built-in identity remains
+
+Since #7979 every `new F()` on the Prepared standalone path makes four more
+runtime calls in a program that holds exactly one built-in whose construct
+call throws. Acorn is such a program (it holds `BigInt`), and one warm
+self-parse runs `new` 41,132 times.
+
+## Problem
+
+`constructChain` (`src/ir/program/dynamic-function-operations.ts`) decides
+whether the callee of `new` has a construct behaviour. #7979 narrowed the list
+of built-ins it compares against (`thrown`) to the ones the catalog marks
+constructible but whose construct call throws: `Symbol` and `BigInt`. The
+cheap path, one layout test that says "this is a source function, so it is
+none of those built-ins", is taken only when `thrown.length > 1`. With one
+entry the chain compares the callee with that built-in directly, and one
+comparison is a getter call, `__js_strict_eq` and the three kind tests inside
+it: five calls where the layout test is one.
+
+## Measurement
+
+One warm self-parse of Acorn 8.16.0, raw module, exact function-entry census
+(`census-helpers/census.sh`, Claude lane, 2026-12-15):
+
+| Per warm parse | `c44cbb9c41` (before #7979) | `8e6d1c1065` |
+| --- | ---: | ---: |
+| `js.object.has-source-closure-layout` | 41,132 | 0 |
+| `builtins:%BigInt%:getter` | 507 | 41,639 |
+| `__js_strict_eq` | 577,197 | 618,329 |
+| `__typeof_number` / `_boolean` / `_bigint` | 1,522,922 / 1,317,759 / 1,166,246 | 41,132 more each |
+| Function entries, total | 21,797,346 | 21,492,118 |
+
+The callers of the getter are the closures that run `new` (23,046, 9,422,
+5,364, 1,719, 1,375 and 169 calls). Expected effect of this change, by
+arithmetic on the table: 164,528 fewer function entries per warm parse
+(0.77 %). The measured value is reported under Result.
+
+## Implementation Plan
+
+Target structure: the change stays inside `constructChain`. No new helper, no
+new module, no new runtime operation.
+
+1. Take the layout-first path whenever the program has source functions and
+   `thrown` is not empty (`thrown.length > 0` instead of `> 1`). The path is
+   already correct for any length: after the bound-function test a source
+   closure cannot equal a realm built-in, and its own constructor bit still
+   separates constructors from accessors and arrow functions.
+2. If the `else` arm is then reachable only without source functions, say so
+   in its comment; do not keep a branch that cannot occur.
+
+Acceptance criteria:
+
+- Correctness: in a program with source functions that holds only `BigInt`
+  (and one that holds only `Symbol`), `new BigInt(1)` through a value throws
+  a `TypeError`, `new` on an arrow function and on a getter throws a
+  `TypeError`, `new` on a source constructor and on a bound constructor
+  works. New test file `tests/issue-8002-new-source-closure-first.test.ts`;
+  one case counts the calls statically: the legalized body of `new F()` in
+  such a program holds the layout test and no identity test on the path a
+  source function takes.
+- `tests/dogfood/acorn-prepared-standalone-corpus.mjs`: 23 of 23 exact ASTs
+  and 2 of 2 public APIs.
+- Census on the head and on its base, both reported: the five counters above
+  return to the `c44cbb9c41` column.
+- JavaScript-environment output byte-identical (legalization does not run
+  there).
+- Code quality: no new branch, helper or parameter; the function does not
+  grow.
+
+## Result
+
+`constructChain` takes the layout-first path when `thrown.length > 0` (was `> 1`); the comment says why one
+identity test is already worth skipping. No new branch, helper or parameter; the function keeps its line count. The
+`else` arm stays reachable with source functions when `thrown` is empty, where it adds no test, so it keeps no
+"cannot occur" comment.
+
+Census, one warm self-parse of Acorn 8.16.0, raw module (`census-helpers/census.sh`, Claude lane, 2026-12-15). Main
+had moved to `d8b6649902` (10 commits past `8e6d1c1065`, three of them in `src/backend/wasmgc/program/`), so the
+base was measured again on `d8b6649902`; head is that commit plus this change:
+
+| Per warm parse | `c44cbb9c41` | `8e6d1c1065` | base `d8b6649902` | head | head − base |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `js.object.has-source-closure-layout` | 41,132 | 0 | 0 | 41,132 | +41,132 |
+| `NR:builtins:%BigInt%:getter` | 507 | 41,639 | 41,639 | 507 | −41,132 |
+| `__js_strict_eq` | 577,197 | 618,329 | 333,318 | 292,186 | −41,132 |
+| `__typeof_number` | 1,522,922 | 1,564,054 | 1,279,043 | 1,237,911 | −41,132 |
+| `__typeof_boolean` | 1,317,759 | 1,358,891 | 1,073,880 | 1,032,748 | −41,132 |
+| `__typeof_bigint` | 1,166,246 | 1,207,378 | 922,367 | 881,235 | −41,132 |
+| `NR:builtins:match` | 819,419 | 777,869 | 777,869 | 819,001 | +41,132 |
+| Function entries, total | 21,797,346 | 21,492,118 | 20,660,979 | 20,537,583 | −123,396 (−0.60 %) |
+| Raw module bytes | 2,992,185 | 3,001,034 | 3,001,307 | 3,003,052 | +1,745 |
+
+No other function's count changes. The layout test and the BigInt getter return to the `c44cbb9c41` column; the
+strict-equality and kind-test counters drop by exactly 41,132 each from base (their absolute values are lower than
+`c44cbb9c41` because of the commits in between, not this change). The saving is 123,396 entries, not the 164,528 the
+plan expected: the layout test itself calls `NR:builtins:match` once (`hasSourceClosureLayout`), so a `new` costs two
+entries on the new path against five on the old. The module grows 1,745 bytes, the layout branch at each `new` site.
+
+Corpus: 23 of 23 exact ASTs and 2 of 2 public APIs on head and on base.
+
+Tests: `tests/issue-8002-new-source-closure-first.test.ts` (3 tests: node agreement for a program holding only
+`BigInt` and one holding only `Symbol`; a counted run in which 200 `new` on a source constructor plus one on `BigInt`
+enter the layout test 201 times and the BigInt getter at most twice). It passes on Node 22 and Node 25.9.0; on the base
+code the counted test fails (no layout test is emitted).
+
+JS environment: two small programs (`new` through a value with `BigInt` held; with `Symbol`, a bound function and an
+arrow function) compiled with the default target give the same bytes before and after (219,521 and 232,420 bytes,
+equal SHA-256).

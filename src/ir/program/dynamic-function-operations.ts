@@ -242,9 +242,9 @@ function constructChain(
   // the held ones it marks constructible (Symbol and BigInt, whose [[Construct]] throws) need their identity.
   const thrown = b.program.objects.functions ? b.nonConstructors.filter(isCatalogConstructor) : b.nonConstructors;
   const identities = (answer: Arm) => thrown.map((id) => () => identityTest(b, instr, id, callee, answer));
-  if (b.program.objects.functions && thrown.length > 1) {
-    // After the bound-function test, a source closure cannot equal any realm builtin. Its own
-    // IsConstructor bit still distinguishes constructors from accessors and arrow functions.
+  if (b.program.objects.functions && thrown.length > 0) {
+    // After the bound-function test, a source closure cannot equal any realm builtin, so (#8002) one layout test
+    // spares it even a single identity test. Its IsConstructor bit still rules out accessors and arrow functions.
     methods.push(() => {
       const [layout, cond] = [b.fresh(), b.fresh()];
       const no = (r: IrValueId) => [booleanConst(false, r)];
