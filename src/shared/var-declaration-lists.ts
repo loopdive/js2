@@ -137,7 +137,7 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
     if (ts.isWithStatement(container)) {
       if (model !== "with-for-in-heads" || preparedWithVarInitializers(container.statement) === undefined) return false;
     } else if (!SCRIPT_STATEMENT_CONTAINERS.has(container.kind)) return false;
-    if (ts.isCatchClause(container) && catchParameterIsRedeclared(container, node)) return false;
+    if (ts.isCatchClause(container) && catchParameterIsRedeclared(container, node.declarations)) return false;
   }
   return true;
 }
@@ -215,11 +215,14 @@ const SCRIPT_STATEMENT_CONTAINERS: ReadonlySet<ts.SyntaxKind> = new Set([
 ]);
 
 /**
- * Whether `list` declares a name the catch parameter binds. With a pattern
- * parameter that is an early error (B.3.5 exempts only an identifier), so a
- * match refuses a program that does not compile anyway.
+ * Whether one of `declarations` declares a name the catch parameter binds (B.3.5: a `var` in the catch body that
+ * shares the parameter's name names the parameter there). With a pattern parameter that is an early error (B.3.5
+ * exempts only an identifier), so a match refuses a program that does not compile anyway.
  */
-function catchParameterIsRedeclared(clause: ts.CatchClause, list: ts.VariableDeclarationList): boolean {
+export function catchParameterIsRedeclared(
+  clause: ts.CatchClause,
+  declarations: readonly ts.VariableDeclaration[],
+): boolean {
   const parameter = clause.variableDeclaration?.name;
   if (parameter === undefined) return false;
   const names = (name: ts.BindingName): string[] =>
@@ -227,7 +230,7 @@ function catchParameterIsRedeclared(clause: ts.CatchClause, list: ts.VariableDec
       ? [name.text]
       : name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : names(element.name)));
   const parameterNames = new Set(names(parameter));
-  return list.declarations.some((declaration) => names(declaration.name).some((name) => parameterNames.has(name)));
+  return declarations.some((declaration) => names(declaration.name).some((name) => parameterNames.has(name)));
 }
 
 /** A modelled `var` list (`isModuleInitVarList`) has persistent globals; any other `var` still needs hoisting support. */
