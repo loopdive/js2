@@ -2,9 +2,10 @@
 //
 // #8002 — `new` on the Prepared path in a program with source functions that holds exactly one built-in whose
 // [[Construct]] throws (`BigInt` or `Symbol`): the callee's source-closure layout test comes before that built-in's
-// identity test, so a source constructor costs one runtime call there, not a getter and a strict equality. IsConstructor
-// keeps node's answers: a TypeError for the held built-in, an arrow function and a getter; a source and a bound
-// constructor construct. A program that holds neither built-in gets no layout test at all.
+// identity test, so a source constructor costs one runtime call there, not a getter and a strict equality.
+// IsConstructor keeps node's answers: a TypeError for the held built-in, an arrow function and a getter; a source and a
+// bound constructor construct. In a program that holds neither built-in, `new`'s IsConstructor chain takes no layout
+// test; a bound function's target and `Reflect.construct`'s target still take one, so that case's program uses neither.
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
@@ -88,7 +89,7 @@ try { make(() => 1); } catch (e) { arrow = e instanceof TypeError ? "TE" : "othe
 if (sum !== 3 || arrow !== "TE") throw 1;`;
 
 it(
-  "a program holding neither BigInt nor Symbol gets no layout test in new",
+  "without BigInt, Symbol, bind or Reflect.construct a program gets no layout test",
   async () => {
     const mod = await emitted(neither);
     expect(mod.functions.some((fn) => fn.name?.endsWith("has-source-closure-layout"))).toBe(false);

@@ -67,6 +67,9 @@ new module, no new runtime operation.
    already correct for any length: after the bound-function test a source
    closure cannot equal a realm built-in, and its own constructor bit still
    separates constructors from accessors and arrow functions.
+   _Superseded by the Result:_ the code tests no `objects.functions` flag, so
+   the path is taken whenever `thrown` is not empty, with or without source
+   functions (the built-in caller alone sets the flag).
 2. If the `else` arm is then reachable only without source functions, say so
    in its comment; do not keep a branch that cannot occur.
 
@@ -97,28 +100,36 @@ identity test is already worth skipping.
 After the review of PR #8078 two more changes, both without a byte change:
 
 - The `else` arm and the `objects.functions` tests around `thrown` are gone. Every id in `nonConstructors` is held
-  through a rung that installs the built-in caller, which sets `objects.functions`; so without source function values
-  the list is empty and the arm could only add nothing, and with them it added nothing once `> 1` became `> 0`. The
+  through a rung that installs the built-in caller, which sets `objects.functions`; so without that flag the list is
+  empty and the arm could only add nothing, and with it the arm added nothing once `> 1` became `> 0`. The
   comment states that invariant, and the stale line "the held builtin identity checks also work in programs that
   declare no source function objects" is removed. The delta review found the same for the bound-function test:
   holding `bind` installs the built-in caller too, so its `objects.functions` check goes as well.
 - The layout test followed by a branch was written out three times: here, at `Reflect.construct`'s target and at a
   bound function's target. It is now one helper, `whereSourceClosure`, next to `whereFunction`, which the plan's
-  "no new helper" did not foresee: the review asked to fold the duplicate rather than file it. `constructChain` goes
-  from 45 to 40 lines, `reflectConstruct` from 40 to 38, `boundConstruct` from 25 to 19, the file from 471 to 469.
-- Checked on the fix against the reviewed head `272b96dfc8`: `scripts/prepared-byte-identity.mts` gives the same line
-  for all 805 programs (753 compile, 51 refused, 1 threw, on both), and twelve probes of the three sites (held `BigInt`,
-  `Symbol`, both, neither, no source function, `Reflect.construct` with and without a new target, bound, bound of
-  bound) compile to the same bytes.
+  "no new helper" did not foresee: the review asked to fold the duplicate rather than file it. From base `d8b6649902`
+  to `454fb6f045` (line spans from the TypeScript AST, as `check-func-budget` counts them; `.tmp/r3-8078/spans-*.txt`):
+  `constructChain` goes from 45 to 39 lines, `reflectConstruct` from 40 to 38 and `boundConstruct` from 25 to 19. The
+  file stays at 471 lines: the helper and its doc comment take the 14 lines the three sites give up.
+- Both review fixes were checked against the head before them, `ff450e3e26` against `272b96dfc8` and `454fb6f045`
+  against `ff450e3e26` (`.tmp/r3-8078/ab-ff450e3e26/` and `ab-454fb6f045/`; `.tmp/` paths are in the Claude lane's
+  worktree): `scripts/prepared-byte-identity.mts` gives the same line for all 805 programs (753 compile, 51 refused, 1
+  threw, on both), twelve probes compile to the same bytes, and `acorn.wasm` is the same (3,003,052 bytes, same
+  SHA-256). The corpus and Acorn reach only part of the change: no corpus program spells `bind`, `Reflect`, `BigInt` or
+  `Symbol`, and Acorn holds `BigInt` but spells `bind` only in a comment and never `Reflect`. So Acorn covers the
+  `constructChain` site, and only the probes cover the bound-function test and the two other sites: `bound`, `boundHeld`
+  and `boundNested` (bound, bound with `Symbol` held, bound of bound) and `reflect`, `reflectNT` and `reflectHeld`
+  (`Reflect.construct` without and with a new target, and with `BigInt` held). The other six probes hold `BigInt`,
+  `Symbol`, both or neither, have no source function, or construct `Object` through a value.
 
 The changed class also holds programs with no source function that keep `BigInt` or `Symbol` as a value (the built-in
 caller sets `objects.functions` there too). In them every `new` that takes the layout test ends in a `TypeError` or a
 named abort, so its two extra entries cost nothing.
 
-Census, one warm self-parse of Acorn 8.16.0, raw module (`census-helpers/census.sh`, Claude lane, 2026-12-15). Main
-had moved to `d8b6649902` (10 commits past `8e6d1c1065`; one of them, #7999, changes three files in
-`src/backend/wasmgc/program/`), so the
-base was measured again on `d8b6649902`; head is that commit plus this change:
+Census, one warm self-parse of Acorn 8.16.0, raw module (`census-helpers/census.sh`, Claude lane, 2026-12-15). Main had
+moved to `d8b6649902` (10 commits past `8e6d1c1065`; one of them, #7999, changes three files in
+`src/backend/wasmgc/program/`), so the base was measured again on `d8b6649902`; head is that commit plus this change
+(`272b96dfc8`; the review fixes after it leave `acorn.wasm` byte-identical, see above):
 
 | Per warm parse | `c44cbb9c41` | `8e6d1c1065` | base `d8b6649902` | head | head − base |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -140,14 +151,16 @@ entries on the new path against five on the old. The module grows 1,745 bytes, t
 
 Corpus: 23 of 23 exact ASTs and 2 of 2 public APIs on head and on base.
 
-Tests: `tests/issue-8002-new-source-closure-first.test.ts`, 4 tests: node agreement for a program holding only
-`BigInt` and one holding only `Symbol`; a counted run in which 200 `new` on a source constructor plus one on `BigInt`
-enter the layout test 201 times and the BigInt getter at most twice (counted at run time, which is stronger than the
-plan's static count); and, added in review, a program with source functions that holds neither built-in, which must
-get no layout test. The first three pass on Node 22 and Node 25.9.0; on the base code only the counted test fails (no
-layout test is emitted). The fourth fails when the guard is `thrown.length >= 0`, a mutant the first three let pass.
-The counted case and the fourth share one compile helper (`emitted`).
+Tests: `tests/issue-8002-new-source-closure-first.test.ts`, 4 tests: node agreement for a program holding only `BigInt`
+and one holding only `Symbol`; a counted run in which 200 `new` on a source constructor plus one on `BigInt` enter the
+layout test 201 times and the BigInt getter at most twice (counted at run time, which is stronger than the plan's static
+count); and, added in review, a program with source functions that holds neither built-in and spells neither `bind` nor
+`Reflect.construct`, which must get no layout test. Without a held built-in, `new`'s IsConstructor chain adds none; a
+bound function's target and `Reflect.construct`'s target would still take one. All 4 pass on Node 22 and Node 25.9.0 at
+`454fb6f045` (`.tmp/t8002-r2-n22.out`, `.tmp/t8002-r2-n25.out`). With the guard back at `> 1` only the counted case
+fails (no layout test is emitted), and with `thrown.length >= 0` only the fourth fails (both at `ff450e3e26`:
+`.tmp/delta-verify/f2-oldgt1.out`, `f2-ge0.out`). The counted case and the fourth share one compile helper (`emitted`).
 
 JS environment: two small programs (`new` through a value with `BigInt` held; with `Symbol`, a bound function and an
-arrow function) compiled with the default target give the same bytes before and after (219,521 and 232,420 bytes,
-equal SHA-256).
+arrow function) compiled with the default target give the same bytes on base `d8b6649902` and on `272b96dfc8` (219,521
+and 232,420 bytes, equal SHA-256).
