@@ -155,15 +155,17 @@ it.each([false, true])("keeps flat-global keys out of the literal key space (utf
     recipe.declarations
       .filter(({ role }) => roles.includes(role[0]))
       .map(({ key }) => {
-        expect(key.startsWith("strings:")).toBe(true);
+        expect(key.slice(0, "strings:".length)).toBe("strings:");
         return key.slice("strings:".length);
       });
   const literalKeys = keysOf(["literal-global", "literal-materializer"]);
   const flatKeys = keysOf(["literal-flat"]);
   const literalPrefix = /^(u8|u16|__strlit_materialize):/;
+  // A failure names each offending key by its first 40 code units and its length, not by its 10,000-unit text.
+  const shortened = (keys: readonly string[]) => keys.map((key) => `${key.slice(0, 40)}… (${key.length})`);
   expect(flatKeys).toHaveLength(4);
-  expect(literalKeys.every((key) => literalPrefix.test(key))).toBe(true);
-  expect(flatKeys.filter((key) => literalPrefix.test(key))).toEqual([]);
+  expect(shortened(literalKeys.filter((key) => !literalPrefix.test(key)))).toEqual([]);
+  expect(shortened(flatKeys.filter((key) => literalPrefix.test(key)))).toEqual([]);
 });
 
 const [first, second] = colliding.map((text) => JSON.stringify(text));

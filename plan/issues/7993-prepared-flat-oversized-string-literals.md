@@ -232,8 +232,9 @@ Between 460 KB and 505 KB less allocated per parse, and 461,920 bytes less retai
 
 Keyed reads (`var k = <literal>; o[k] = 1;` then 20,000 reads of `o[k]`,
 strict Prepared compile, median of 5 instantiations, Node 22, load 7–9;
-probe `.tmp/review-quality/keyprobe.mts`; its output was kept on the
-measuring box only):
+probe `.tmp/review-quality/keyprobe.mts`; output
+`/tmp/claude-0/-home-user-js2/9e608108-19c7-5a06-a100-b57eede02747/tasks/bpopw0847.output`,
+19:27 UTC, on the measuring box only):
 
 | literal | base `7ee47bbbb1` | first version `882bc29f83` | head `7ba1333a2c` |
 | --- | ---: | ---: | ---: |
@@ -280,8 +281,12 @@ this worktree, on the measuring box only.
   (`tests/dogfood/acorn-prepared-walls.mjs --self-parse`): script form 865
   checks, 0 abort bodies, run completed (3,127,965 bytes); module form 865
   checks, 0 abort bodies (4,186,875 bytes).
-- Bytes: the JavaScript environment and the ordinary standalone pipeline are
-  identical on 32 programs (111 compiles over the targets, 0 differ). On the
+- Bytes: the JavaScript environment (default target, 16 of the programs also
+  as `test.ts`) and the ordinary standalone pipeline are identical on 32
+  programs (80 compiles, 0 differ); the ordinary pipeline on the wasi, node and
+  linear targets is identical on 37 files (111 compiles, 28 of them linear
+  refusals on both sides, 0 differ). This replaces the five-program check of
+  the first round. On the
   Prepared path only programs that reach an oversized literal change (+72 to
   +217 bytes). `scripts/prepared-byte-identity.mts` over its 805 programs:
   804 identical; the one that differs is the only program with a literal over
@@ -302,14 +307,22 @@ this worktree, on the measuring box only.
   `-value-consumer-execution` 68/68.
 - At head `2548b1d986`, Node 25.9.0: the same six files, same counts; on base
   `9f759c8dd0` `-types-split` is 15/20 (the five stale cases below).
-- The delta review's last change: two cases assert the rule behind the
-  `V` / `V + ":cache"` pair (flat-global keys and literal keys live in
-  disjoint prefix spaces, with and without UTF-8 storage), so
-  `tests/issue-7993-flat-oversized-string-literal.test.ts` is 8/8. Both fail
-  when the flat key is spelled `<literal key>:flat`, which the pair cases do not
-  catch. The flat builder is renamed `buildOversizedNativeStringFlat`, to pair
-  with `buildOversizedNativeStringRope`; no bytes change.
 - The five `-types-split` cases "reports descriptor contents altered before …"
   replace cases that were red on main since `c6f01d5ec1`: the layout audit
   runs at freeze and seal (#7354 Perf4), so they expect "altered type
   descriptor" and the failed state at the next phase boundary.
+
+### Tests at head `7dcdad307c` (Node 22.23.5 and Node 25.9.0)
+
+Written in reply to the delta review at `2548b1d986`: two cases assert the
+rule behind the `V` / `V + ":cache"` pair (flat-global keys and literal keys
+live in disjoint prefix spaces, with and without UTF-8 storage), so
+`tests/issue-7993-flat-oversized-string-literal.test.ts` is 8/8 on both
+versions (the pre-push hook on Node 22; the second delta review on Node 25.9.0).
+With the flat key spelled `<literal key>:flat`, the whole file gives 2 failed,
+6 passed: exactly the two new cases fail and the four pair cases pass, so the
+pair cases alone do not catch that spelling (second delta review,
+`.tmp/delta-review/mutation/mutant-flat.out` of this worktree). The flat builder
+is renamed `buildOversizedNativeStringFlat`, to pair with
+`buildOversizedNativeStringRope`; 39 compiles of 5 programs in 8 modes give
+the same bytes before and after the rename (`.tmp/delta-review/bytes/compare.out`).
