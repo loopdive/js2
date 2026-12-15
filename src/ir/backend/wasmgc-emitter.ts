@@ -421,7 +421,7 @@ export class WasmGcEmitter implements BackendEmitter<Instr[]> {
     out.push({
       op: "struct.new",
       typeIdx: layout.structTypeIdx,
-      ...(method && target !== undefined && { prototypeMethod: { id: method, target } }),
+      ...(target !== undefined && { sourceClosure: { target, ...(method && { method }) } }),
     });
   }
 

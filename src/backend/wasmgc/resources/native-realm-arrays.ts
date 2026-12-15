@@ -13,12 +13,12 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
 import { NATIVE_ERROR_CONSTRUCTORS, OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
-import type { OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
+import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildArrayCreateDefinition,
   buildArrayDefineDefinition,
-  buildOwnPropertyNamesDefinition,
+  buildOwnKeyListDefinition,
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
@@ -217,26 +217,35 @@ export function nativePartialOwnKeyReceivers(
     .map(({ id, receiver }) => ({ receiver, abort: abort(id) }));
 }
 
+type Requests = NativeBuiltinFunctionReservations["requests"];
 /**
- * The body of an own-key list `contract` (`OWN_KEY_LIST_STATICS`): every own string key, or (#7710) the enumerable
- * ones alone. Materialize names only for receivers with a complete own string-key table.
+ * The held receivers whose own keys of an own-key list's kind (`OWN_KEY_LISTS`) the realm does not hold all of.
+ * Omitted catalog keys are non-enumerable: an enumerable list refuses none.
  */
-export function nativeRealmOwnPropertyNamesDefinition(
+const OWN_KEY_LIST_PARTIALS: Readonly<Record<OwnKeyListContract, (requests: Requests) => readonly string[]>> = {
+  "js.object.own-names": (requests) => requests.partialOwnNames,
+  "js.object.own-enumerable-names": () => [],
+  "js.object.own-keys": (requests) => requests.partialOwnKeys,
+};
+
+/**
+ * The body of an own-key list `contract` (`OWN_KEY_LISTS`): every own string key, or (#7710) the enumerable ones
+ * alone, or (#8005) every own key. Materialize keys only for receivers with a complete own key table.
+ */
+export function nativeRealmOwnKeyListDefinition(
   tx: PhysicalModuleReservations,
   kernel: NativeBuiltinFunctionReservations,
   arrays: NativeRealmArrays | undefined,
   contract: OwnKeyListContract,
-): ReturnType<typeof buildOwnPropertyNamesDefinition> {
-  if (!arrays) throw new Error("native realm arrays: own property names requires the realm's arrays");
+): ReturnType<typeof buildOwnKeyListDefinition> {
+  if (!arrays) throw new Error("native realm arrays: an own-key list requires the realm's arrays");
   const d = nativeBuiltinFunctionOperands(tx, kernel);
-  // Omitted catalog keys are non-enumerable. Only a complete own-name query needs these refusals.
-  const enumerableOnly = contract === "js.object.own-enumerable-names";
-  return buildOwnPropertyNamesDefinition({
+  return buildOwnKeyListDefinition({
     ...d,
-    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, enumerableOnly ? [] : kernel.requests.partialOwnNames),
+    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, OWN_KEY_LIST_PARTIALS[contract](kernel.requests)),
     ownKeys: kernel.functions.ownKeys.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
-    enumerableOnly,
+    keys: OWN_KEY_LISTS[contract].keys,
     createArray: arrays.create.handle,
     defineArray: arrays.define.handle,
     indexKey: arrays.indexKey.handle,

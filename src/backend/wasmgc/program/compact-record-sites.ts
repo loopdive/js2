@@ -6,6 +6,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { literalPropertyKey } from "./literal-property-key.js";
 
 type Site = readonly [Instr[], number];
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
@@ -35,7 +36,7 @@ function resolve(site: Site | null | undefined) {
 }
 
 function target(mod: PhysicalModuleStorage, op?: Instr) {
-  return op?.op === "call" || op?.op === "ref.func" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
+  return op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
 }
 
 function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, source: RecordSlots, index: number) {
@@ -50,7 +51,7 @@ function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots
   if (arg?.op !== "local.get" || target(mod, receiver) !== slots.receiver || save?.op !== "local.set") return false;
   const keys: Instr[] = [];
   const definition = inspect(fn.body, (op, ops, i) => {
-    if (op.op !== "call" || target(mod, op) !== source.set) return;
+    if (target(mod, op) !== source.set) return;
     const base = ops[i - 4],
       owner = ops[i - 1];
     if (
@@ -65,9 +66,7 @@ function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots
   for (const input of keys) {
     const key = input.op === "global.get" ? input : resolve(definition(input));
     if (key?.op !== "global.get") return false;
-    const literal = mod.globals[key.index],
-      last = literal?.init.at(-1);
-    if (literal?.mutable || last?.op !== "struct.new" || last.typeIdx !== slots.hashedString) return false;
+    if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) return false;
     distinct.add(key.index);
   }
   return distinct.size >= 3 && distinct.size <= RECORD_WIDTH;
@@ -91,7 +90,7 @@ export function specializeRecordAllocations(
       allocations: Site[] = [];
     const definition = inspect(fn.body, (op, ops, i) => {
       if (op.op === "global.set") writes.push([ops, i]);
-      if (op.op === "call" && target(mod, op) === source.create) allocations.push([ops, i]);
+      if (target(mod, op) === source.create) allocations.push([ops, i]);
     });
     for (const [ops, i] of writes) {
       const write = ops[i]!,
@@ -103,18 +102,14 @@ export function specializeRecordAllocations(
           first = body[0];
         if (body.length === 1 && first?.op === "global.get" && first.index === source.undefinedGlobal) continue;
       }
-      // ref.func, arity, environment, struct.new, local.tee, four metadata
-      // operands, init-function, local.get, global.set
-      const entry = ops[i - 11],
-        saved = ops[i - 7];
-      const known =
-        !constructors.has(write.index) &&
-        entry?.op === "ref.func" &&
-        saved?.op === "local.tee" &&
-        value?.op === "local.get" &&
-        value.index === saved.index &&
-        target(mod, ops[i - 2]) === source.initFunction;
-      constructors.set(write.index, known ? target(mod, entry)! : null);
+      // The allocation knows its lifted entry regardless of capture count,
+      // receiver storage or an extra private tag emitted for direct calls.
+      const closure = origin?.op === "struct.new" && origin.sourceClosure;
+      const entry =
+        closure && !constructors.has(write.index) && target(mod, ops[i - 2]) === source.initFunction
+          ? physicalFunctionIndex(mod, closure.target)
+          : null;
+      constructors.set(write.index, entry);
     }
     for (const [ops, i] of allocations) {
       const site = definition(ops[i - 1]);

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
@@ -219,6 +220,7 @@ export function buildStringVirtualOwnDescriptorDefinition(input: StringVirtualDe
       ...prepareIndexView(d, absent),
       get(1),
       { op: "any.convert_extern" }, // descriptor key
+      { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
       ...indexView(d),
       integer(2),
       integer(0), // flags: enumerable; virtual entries have no creation sequence

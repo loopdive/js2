@@ -199,7 +199,8 @@ describe("authentic String exotic own-descriptor owner", () => {
     );
     const f = completeStringExoticFixture();
     f.pack.virtualOwn.object.body.push({ op: "nop" });
-    expect(() => requireCompletedNativeStringOwnDescriptors(f.tx, f.pack, f.dependencies)).toThrow("altered completed");
+    // Completion checks ownership and fill. Sealing authenticates the virtual descriptor body.
+    expect(() => f.tx.seal()).toThrow(`altered completed function ${f.pack.virtualOwn.key}`);
   });
   it("rejects non-data dependencies without invoking accessors", () => {
     const f = stringExoticFixture(),

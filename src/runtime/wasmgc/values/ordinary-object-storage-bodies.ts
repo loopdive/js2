@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
 import {
   advanceObjectPropertyProbe,
@@ -57,8 +58,9 @@ export function buildOrdinaryObjectCreateBody(resources: OrdinaryObjectCreateRes
 /** Canonical PropertyKey input; the legacy caller retains its existing coercion prefix. */
 export function buildOrdinaryObjectInsertBody(
   resources: OrdinaryObjectInsertResources,
-  firstDeletedSlot?: number,
+  prepared?: { firstDeletedSlot: number },
 ): Instr[] {
+  const firstDeletedSlot = prepared?.firstDeletedSlot;
   const {
     objectTypeIdx,
     propMapTypeIdx,
@@ -185,6 +187,7 @@ export function buildOrdinaryObjectInsertBody(
                 { op: "local.get", index: 5 },
                 { op: "local.get", index: 8 },
                 { op: "local.get", index: 12 },
+                ...(prepared ? [{ op: "ref.cast" as const, typeIdx: EQ_HEAP_TYPE }] : []),
                 { op: "local.get", index: 2 },
                 { op: "local.get", index: 3 },
                 { op: "local.get", index: 4 }, // seq (#1837)

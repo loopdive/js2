@@ -6,6 +6,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { createReceiverLayoutBodies, NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { literalPropertyKey } from "./literal-property-key.js";
 
 type Bodies = ReturnType<typeof createReceiverLayoutBodies>;
 type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
@@ -59,9 +60,7 @@ export function specializeModuleFields<M extends PhysicalModuleStorage>(
         if (op.op !== "call" || physicalFunctionIndex(mod, op.funcIdx) !== fused) continue;
         const key = ops[i - 2];
         if (key?.op !== "global.get" || ops[i - 1]?.op !== "i32.const") continue;
-        const literal = mod.globals[key.index],
-          init = literal?.init.at(-1);
-        if (literal?.mutable || init?.op !== "struct.new" || init.typeIdx !== slots.hashedString) continue;
+        if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) continue;
         const owner = moduleOwner(ops, i - 3);
         if (owner === undefined || external.has(owner) || !mod.globals[owner]?.mutable) continue;
         let root = roots.get(owner);
@@ -98,7 +97,7 @@ export function specializeModuleFields<M extends PhysicalModuleStorage>(
     const fn = functions[index]!,
       sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return mod;
-    const cell = sig.params.length + fn.locals.length;
+    const value = sig.params.length + fn.locals.length;
     const memo = new WeakMap<Instr[], Instr[]>();
     let reads = false,
       writes = false;
@@ -114,7 +113,7 @@ export function specializeModuleFields<M extends PhysicalModuleStorage>(
         const slot = key?.op === "global.get" ? uses?.get(i)?.keys.get(key.index) : undefined;
         if (slot !== undefined) {
           reads = true;
-          out.push(...bodies.read({ op: "global.get", index: vector }, cell, op, key!, ops[i + 2]!, slot, bind));
+          out.push(...bodies.read({ op: "global.get", index: vector }, value, op, key!, ops[i + 2]!, slot, bind));
           i += 3;
           continue;
         }
@@ -130,9 +129,7 @@ export function specializeModuleFields<M extends PhysicalModuleStorage>(
       return out;
     }
     const body = rewrite(fn.body);
-    const locals = reads
-      ? [...fn.locals, { name: "moduleCell", type: { kind: "ref_null" as const, typeIdx: slots.propEntry } }]
-      : fn.locals;
+    const locals = reads ? [...fn.locals, { name: "moduleValue", type: { kind: "anyref" as const } }] : fn.locals;
     if (reads || writes) functions[index] = { ...fn, body, locals };
   }
   return { ...mod, globals: [...mod.globals, fields.vector], functions: [...functions, fields.bind] };
