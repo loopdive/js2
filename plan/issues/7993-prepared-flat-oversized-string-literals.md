@@ -23,7 +23,8 @@ reasoning_effort: high
 A string literal longer than 10,000 characters is stored as 10,000-character
 pieces and joined into a chain of concatenation nodes every time the literal
 is evaluated. Whoever reads a character from it then pays for the chain on
-every read. The Acorn benchmark passes its 230,975-character input this way,
+every read. The Acorn benchmark passes its input (230,947 UTF-16 code units; the
+file is 230,975 UTF-8 bytes) this way,
 so the cost sits inside the measured interval and V8's side does not have it.
 This issue builds such a literal as one flat string, the first time it is
 needed, and keeps it.
@@ -54,12 +55,13 @@ The benchmark driver evaluates the literal inside the measured function
 ## Measurement
 
 Call census of one warm self-parse, raw module, main `c15b745da0`, 2026-12-15
-(`census-helpers/census.sh`; counts are exact and equal across repeats):
+(`census-helpers/census.sh`, not committed yet: it arrives with #7986; counts
+are exact and equal across repeats):
 
 | Per warm parse | Entries |
 | --- | ---: |
 | `__strlit_materialize_1` (the literal is rebuilt) | 1 |
-| `__str_copy_tree` (230,975 code units copied) | 3 |
+| `__str_copy_tree`: the literal once, plus two small ropes (231,124 code units copied in all, 177 of them the two ropes) | 3 |
 | `__new_flat_string_if_needed`, all from `__str_flatten` | 147,219 |
 | of those, from the character-read helper | 34,560 of its 39,124 calls |
 
@@ -137,70 +139,108 @@ No new instruction is needed: `array.new_default` and `array.copy` are in the
 
 ### What was built
 
-- `buildOversizedNativeStringLiteral`
-  (`src/runtime/wasmgc/values/string-literal-bodies.ts`) takes an optional
-  cache global. With it, the body is: if the cache is null, allocate one i16
-  array of the full length (`array.new_default`), `array.copy` each chunk's
-  code units into it, wrap it in a flat `NativeString {len, 0, data}` and
-  store it; then return the cache (`ref.as_non_null`). Without it, the body is
-  the old per-call rope.
+- `buildCachedFlatNativeStringLiteral(layout, chunks, globals, flatGlobal)`
+  (`src/runtime/wasmgc/values/string-literal-bodies.ts`): if the flat global
+  is null, allocate one i16 array of the full length (`array.new_default`),
+  `array.copy` each chunk into it, wrap it as the literal and store it; then
+  return the global (`ref.as_non_null`). The wrap is shared with
+  `buildNativeWtf16LiteralInitializer` (`wrapNativeWtf16Literal`): the hashed
+  subtype with the compile-time hash of the whole text whenever the layout has
+  one (always on the Prepared path), so a keyed read does not re-hash the
+  literal.
+- `buildOversizedNativeStringRope(layout, chunks, globals)`: the old per-call
+  rope, now called only by the legacy caller. Both builders share one chunk
+  check; each caller calls its own.
 - The Prepared resources recipe (`src/backend/wasmgc/resources/native-string-literals.ts`)
   declares, next to each `literal-materializer`, a mutable global
-  `__strlit_cache_<n>` of type `(ref null flat)` with role
-  `["literal-cache", <key>]`. `fillNativeStringLiteralResources` fills it with
-  `ref.null` and passes its index to the body builder. The inventory row of a
-  materializer carries the token as `cacheGlobal`; completion attests it, and
-  `reserveNativeStringValueResources` (`src/backend/wasmgc/program/native-string-values.ts`)
-  counts it in the captured population.
+  `__strlit_flat_<n>` of type `(ref null flat)`, role `["literal-flat", <key>]`,
+  key `<owner>:__strlit_flat:<materializer key>`. The key is built once in the
+  recipe row (`flatKey`, carried like `chunkKeys`); its prefix keeps it apart
+  from every literal key (`u8:`, `u16:`, `__strlit_materialize:`). The fill
+  sets the global to `ref.null`; the inventory row carries it as `flatGlobal`;
+  completion attests it; `reserveNativeStringValueResources`
+  (`src/backend/wasmgc/program/native-string-values.ts`) counts it.
 
 ### Deviation from the plan: the legacy caller keeps the rope
 
 The JS-environment (gc) lane reaches this body through the legacy caller
 (`src/codegen/native-string-literals.ts`): a default-target compile of a
 program with a 12,000-character literal emits `__strlit_materialize_41`. To
-keep that lane's output byte-identical, the legacy caller is unchanged and
-still builds a rope per call, so the builder has two arms selected by the
-cache global's presence (one builder, no copied code). Consequence: the
-resources caller and the legacy caller no longer agree on oversized literals,
-so `tests/issue-3518-native-string-error-resources.test.ts` compares the two
-producers on fixed-size literals only, and its execution test now checks the
-cached flat string (surrogates at 9,999/10,000 and `ref.eq` identity of two
-calls). When the JS-host lane is retired, the legacy caller can pass a cache
-global too and the rope arm is deleted.
+keep that lane's output byte-identical, the legacy caller still builds a rope
+per call, so there are two named builders instead of one. The standalone
+ordinary (non-Prepared) pipeline also still builds the rope through the legacy
+caller; no follow-up is filed because that pipeline is frozen and the rope
+builder is deleted with the legacy caller.
 
-Tests updated for the extra global: `issue-3518-native-string-completion`,
-`-types-split`, `-value-materialization`, `-value-consumer-execution` (the
-last now checks the build arm: one `array.copy` per chunk, one `struct.new`).
+`tests/issue-3518-native-string-error-resources.test.ts` compares the two
+producers byte for byte on fixed-size literals, and in a second case with two
+oversized literals compares types, globals without the flat globals, and
+function names and types.
 
-### Measurements (2026-12-15, branch commit `9d8741865c`, base main `52fb51e2cd`; main has no `src/` change since `c15b745da0`)
+### Review fixes (PR #8065)
 
-JS-environment byte identity: five programs compiled with `compile(src, {fileName:"test.ts"})`
-(default target) before and after (`.tmp/bytes/run.ts`), including a 24,000-unit
-literal and two literals of 25,000 and 10,001 units: all five SHA-256 equal.
+The first version keyed the flat global as `<materializer key>:cache`: a
+literal V next to `V + ":cache"` (both over 10,000 units, also when the second
+is folded from `V + ":cache"`) threw "duplicate resource declaration key". It
+also built a plain flat string, so every keyed read re-hashed the whole
+literal. Both are fixed; the tests pin them.
 
-Acorn (`node --max-old-space-size=8192 --import tsx tests/dogfood/acorn-prepared-standalone-corpus.mjs --out-dir .tmp/acorn-perf`):
-23/23 exact AST matches, 2/2 public API matches, `abortBodies: []`.
-Raw module 2,991,122 bytes (main 2,990,800); `-O4` 2,939,076 bytes (main 2,939,344).
+### Measurements (2026-12-15, head `7ba1333a2c` = main `7ee47bbbb1` + this branch; base = main `7ee47bbbb1`)
 
-Call census of one warm self-parse, raw module (`census.sh`, Node 22.23.5;
-main from `/home/user/js2/.claude/worktrees/perf-main-c15b745d/.tmp/census/census.json`, `c15b745da0`):
+JS-environment byte identity: five programs compiled with
+`compile(src, {fileName:"test.ts"})` (default target) on base and head
+(`.tmp/bytes/run.ts`), including a 24,000-unit literal and two literals of
+25,000 and 10,001 units: all five SHA-256 equal.
 
-| Per warm parse | main | this branch |
+Acorn (`node --max-old-space-size=8192 --import tsx tests/dogfood/acorn-prepared-standalone-corpus.mjs --out-dir .tmp/acorn-perf`,
+Node 22.23.5): 23/23 exact AST matches, 2/2 public API matches,
+`abortBodies: []`, on head and on base. Raw module 3,025,222 bytes (base 3,024,872).
+
+Call census of one warm self-parse, raw module, Node 22.23.5
+(`census-helpers/census.sh`, not committed yet: it arrives with #7986; output
+`.tmp/census/census.json` of this worktree and of a base worktree, both
+2026-12-15):
+
+| Per warm parse | base `7ee47bbbb1` | head `7ba1333a2c` |
 | --- | ---: | ---: |
 | `__new_flat_string_if_needed` | 147,219 | 33 |
-| `__str_copy_tree` | 3 | 2 |
+| `__str_copy_tree` | 3 | 2 (plan target 0) |
 | `__strlit_materialize_1` | 1 | 1 (returns the cached string) |
 | `__str_flatten` | 485,813 | 440,719 |
-| all function entries | 22,685,107 | 22,492,826 (−192,281) |
+| all function entries | 18,809,401 | 18,617,120 (−192,281) |
 | executed allocations | 159,296 | 159,269 |
 
-`__str_copy_tree` does not reach the plan's 0: the remaining two copies per
-warm parse are of other ropes, not of the literal (the literal's copy is gone:
-3 → 2).
+No other function changes its count. `__str_copy_tree` does not reach the
+plan's 0 because the plan misattributed the three base copies: they are the
+literal once plus two small ropes (summed copy lengths 231,124 on base against
+177 on the branch, from the census site counts, review of PR #8065); the
+literal's copy is the one that is gone.
 
-Paired timing, Node 25.9.0, `tests/dogfood/acorn-prepared-paired.mjs`, six
-groups alternating forward/reverse, main = duplicate = main's `-O4` build,
-candidate = this branch's `-O4` build. Median per-parse CPU ms per group:
+Allocated bytes per parse (`node --expose-gc tests/dogfood/acorn-prepared-heap.mjs <report.json>`,
+Node 25.9.0, two runs each):
+
+| | base | head |
+| --- | ---: | ---: |
+| allocated bytes per parse | 11,241,034 / 11,237,315; 11,237,185 / 11,237,616 | 10,736,633 / 10,777,630; 10,772,844 / 10,736,873 |
+| retained bytes per AST | 6,745,959 / 6,745,961 | 6,284,041 / 6,284,039 |
+
+Between 460 KB and 505 KB less allocated per parse, and 461,920 bytes less retained per AST: the size of the literal's i16 copy
+(230,947 × 2 bytes); the flat literal itself is now held once.
+
+Keyed reads (`var k = <literal>; o[k] = 1;` then 20,000 reads of `o[k]`,
+strict Prepared compile, median of 5 instantiations, Node 22, load 7–9;
+probe `.tmp/review-quality/keyprobe.mts`):
+
+| literal | base `7ee47bbbb1` | first version `882bc29f83` | head `7ba1333a2c` |
+| --- | ---: | ---: | ---: |
+| 9,999 units | 1.2 ms | 1.4 ms | 0.9 ms |
+| 10,001 units | 2.8 ms | 1,003.6 ms | 1.6 ms |
+| 30,001 units | 1.7 ms | 2,755.1 ms | 1.4 ms |
+
+Paired timing (measured on the first version, `9d8741865c`, not re-run):
+Node 25.9.0, `tests/dogfood/acorn-prepared-paired.mjs`, six groups
+alternating forward/reverse, main = duplicate = main's `-O4` build. Median
+per-parse CPU ms per group:
 
 | Group | Direction | main | duplicate | candidate | V8 JS | candidate/main | duplicate/main |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -211,23 +251,24 @@ candidate = this branch's `-O4` build. Median per-parse CPU ms per group:
 | 5 | forward | 135.83 | 125.52 | 130.56 | 8.95 | 0.961 | 0.924 |
 | 6 | reverse | 120.80 | 119.83 | 146.81 | 11.38 | 1.215 | 0.992 |
 
-Median over groups: candidate/main 0.963 (wall 0.960), duplicate/main 0.970
-(wall 0.980). 1-minute load average 1.9–5.8 during the run (shared box). The
-duplicate control spreads 0.86–1.50, so the time effect is within noise: this
-run neither shows nor excludes the estimated under-2 % gain. Not measured:
-allocated bytes per parse (`acorn-prepared-heap.mjs`), test262 ES5 on the IR
-path (left to the merge queue).
+Median over groups: candidate/main 0.963, duplicate/main 0.970; load
+1.9–5.8. The duplicate control spreads 0.86–1.50, so the time effect is within
+noise. Not measured: test262 ES5 on the IR path (left to the merge queue).
 
-### Tests
+### Tests (head `7ba1333a2c`, one file per run, Node 22.23.5 and Node 25.9.0, same counts on both)
 
-- `tests/issue-7993-flat-oversized-string-literal.test.ts`: 2/2 on Node 22 and
-  on Node 25.9.0 (literals of 10,000 / 10,001 / 20,001 / 15,000 units, an astral
-  character split across the first piece boundary, `===`, `length`,
-  `charCodeAt`, `slice`, property keys, two evaluations; instrumented build
-  arm entered once per literal while the materializer is entered at least 3 times).
-- The five changed `issue-3518-native-string-*` files pass. The five
-  `reauthenticates actual descriptor contents at …` cases of `-types-split`
-  failed on main `52fb51e2cd` before this change: since #7354 Perf4 the layout
-  audit runs at phase boundaries (freeze, seal), not on each query, so the
-  queries no longer throw. The pre-push hook runs every changed test file, so
-  they were rewritten to expect the alteration at the next freeze or seal.
+- `tests/issue-7993-flat-oversized-string-literal.test.ts` 6/6: literals of
+  10,000 / 10,001 / 20,001 / 15,000 units, a split surrogate pair, `===`,
+  `length`, `charCodeAt`, `slice`, property keys, two evaluations against
+  Node; the materializer body shape and the hashed `struct.new` with the
+  literal's hash; the build arm entered once per literal; the `V` /
+  `V + ":cache"` pair at resource level and as three whole programs (written
+  in order, reversed, folded from a concatenation). The four pair cases fail
+  on the first version `882bc29f83` with "duplicate declaration key".
+- `issue-3518-native-string-error-resources` 13/13, `-types-split` 20/20,
+  `-completion` 10/10, `-value-materialization` 15/15,
+  `-value-consumer-execution` 68/68.
+- The five `-types-split` cases "reports descriptor contents altered before …"
+  replace cases that were red on main since `c6f01d5ec1`: the layout audit
+  runs at freeze and seal (#7354 Perf4), so they expect "altered type
+  descriptor" and the failed state at the next phase boundary.
