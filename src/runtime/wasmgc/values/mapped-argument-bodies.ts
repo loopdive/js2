@@ -32,7 +32,7 @@ export function bindArgumentDefinition(
       get(1),
       { op: "call", funcIdx: find },
       { op: "local.set", index: 3 },
-      nil(),
+      { op: "ref.null.eq" },
       get(3),
       { op: "ref.is_null" },
       {

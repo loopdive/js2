@@ -545,6 +545,10 @@ it.each([false, true])(
   (withPrefix) => {
     const f = emittedObjectFixture(withPrefix);
     expect(f.pack.object.typeIndex).toBe(withPrefix ? 4 : 2);
+    expect(f.pack.propEntry.object).toMatchObject({ kind: "struct" });
+    const entry = f.pack.propEntry.object;
+    if (entry.kind !== "struct") throw new Error("expected property entry");
+    expect(entry.fields[0]).toMatchObject({ name: "key", type: { kind: "eqref" }, mutable: false });
     expect((f.exports.walk as () => number)()).toBe(118);
     expect((f.exports.mutate as () => number)()).toBe(2345);
     const value = f.exports.value as (value: unknown) => unknown,

@@ -330,6 +330,7 @@ function runtime(offset: boolean) {
       { op: "i32.const", value: 0 },
       { op: "call", funcIdx: literals[0]!.handle },
       { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: -19 },
       { op: "i32.const", value: 77 },
       { op: "ref.i31" },
       { op: "i32.const", value: 0 },

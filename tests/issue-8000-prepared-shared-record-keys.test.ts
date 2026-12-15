@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it, vi } from "vitest";
+import { LOOKUP_ONLY_ORDINAL } from "../src/backend/wasmgc/program/compact-record-shapes.js";
 import * as emitter from "../src/emit/binary.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { i32Const, ifEmpty, localGet } from "../src/runtime/wasmgc/values/emit-idioms.js";
@@ -57,6 +58,28 @@ const source = `
   dynamic.tail = 40; put(dynamic, "ta", 53); note(dynamic.tail); expose(dynamic);
   put(fresh, "sa", 54); note(fresh.sail); expose(fresh);
 
+  // a.x and b.x warmed this exact transition. A later inherited setter must
+  // still run on the original receiver, before any own x can be published.
+  var later = makeRow(17);
+  Object.defineProperty(Row.prototype, "x", { configurable: true, set: function(n) {
+    note(this === later); note(n); expose(this);
+    delete Row.prototype.x;
+    this.x = n + 1;
+    throw 82;
+  }});
+  try { later.x = 70; } catch (e) { note(e); }
+  note(later.x); expose(later);
+
+  // The inherited read-only property sits behind another key with the
+  // same full hash. Neither the negative read nor the warmed append may skip it.
+  Row.prototype["0egfk4u"] = 83;
+  Object.defineProperty(Row.prototype, "1fuolpc", { configurable: true, value: 84 });
+  var blocked = makeRow(19);
+  note(blocked["1fuolpc"]);
+  try { blocked["1fuolpc"] = 85; } catch (e) { note(e instanceof TypeError); }
+  note(blocked["1fuolpc"]); expose(blocked);
+  delete Row.prototype["1fuolpc"]; delete Row.prototype["0egfk4u"];
+
   // Reenter the same grouped constructor after invalidating a warmed key.
   Object.defineProperty(Row.prototype, "amount", { configurable: true, set: function(n) {
     note(this.label); note(this.done); expose(this);
@@ -108,7 +131,10 @@ function checkLiteralIdentity(wasm: WebAssembly.Module) {
     clone = global("clone");
   // Vitest cannot inspect the fields of opaque WasmGC references.
   expect(clone === literal).toBe(false);
+  expect(transition(parent, literal, LOOKUP_ONLY_ORDINAL) === null).toBe(true);
   const row = transition(parent, literal, 0);
+  expect(transition(parent, literal, LOOKUP_ONLY_ORDINAL) === row).toBe(true);
+  expect(transition(parent, clone, LOOKUP_ONLY_ORDINAL) === null).toBe(true);
   expect(row !== null).toBe(true);
   expect(transition(parent, literal, 0) === row).toBe(true);
   expect(transition(parent, clone, 0) === null).toBe(true);
@@ -165,9 +191,8 @@ function checkSharing(mod: WasmModule) {
   checkLiteralIdentity(wasm);
   const { exports } = new WebAssembly.Instance(wasm);
   (exports.__module_init as () => void)();
-  // Every Row must attempt the grouped initializer, including the throwing
-  // constructor and the call made from inside its setter.
-  expect((exports.grouped as WebAssembly.Global).value).toBe(lengths.length + 2 + width * width);
+  // Include both warmed append probes, the throwing constructor and its reentrant call.
+  expect((exports.grouped as WebAssembly.Global).value).toBe(lengths.length + 4 + width * width);
   const rows = lengths.map((_, i) => (exports["row" + i] as WebAssembly.Global).value);
   expect(rows).not.toContain(null);
   expect(rows[0]).toBe(rows[1]);
