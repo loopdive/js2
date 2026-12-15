@@ -4,6 +4,7 @@ import { annexBBlockFunctions } from "../shared/annexb-block-functions.js";
 import { isProvidedGlobalName } from "../shared/contracts/provided-global-name.js";
 import { identifierWritesOf, skipOuterExpressions } from "../shared/binding-writes.js";
 import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
+import { resolvesBelowScript } from "./analysis/ast-scope.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 import { mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
@@ -25,23 +26,23 @@ export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> 
       return;
     names.add(fn.name.text);
   }
+  // (#7980) Stores are judged once the names are known (`hasConflictingEvalVarUse`); a catch binds its own parameter.
   const unsupported = (n: ts.Node): true | undefined => {
     if (
       (ts.isFunctionLike(n) && !allowed.has(n)) ||
       ts.isClassLike(n) ||
-      ts.isCatchClause(n) ||
       ts.isWithStatement(n) ||
-      (ts.isIdentifier(n) && n.text === "eval") ||
-      (!ts.isVariableDeclaration(n) && identifierWritesOf(n).length)
+      (ts.isIdentifier(n) && n.text === "eval")
     )
       return true;
-    if (ts.isVariableDeclaration(n)) {
+    if (ts.isVariableDeclaration(n) && !ts.isCatchClause(n.parent)) {
       if (
         !ts.isIdentifier(n.name) ||
         !ts.isVariableDeclarationList(n.parent) ||
         n.parent.flags & ts.NodeFlags.BlockScoped ||
         !ts.isVariableStatement(n.parent.parent) ||
-        ts.findAncestor(n, ts.isFunctionLike)
+        ts.findAncestor(n, ts.isFunctionLike) ||
+        catchParameterNamed(n, n.name.text)
       )
         return true;
       names.add(n.name.text);
@@ -61,6 +62,14 @@ export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> 
   )
     return;
   return names;
+}
+
+/** A catch around `node` whose simple parameter is `name`: a `var` of that name there initializes the parameter (B.3.5). */
+function catchParameterNamed(node: ts.Node, name: string): boolean {
+  return !!ts.findAncestor(node.parent, (scope) => {
+    const parameter = ts.isCatchClause(scope) ? scope.variableDeclaration?.name : undefined;
+    return !!parameter && ts.isIdentifier(parameter) && parameter.text === name;
+  });
 }
 
 /** Only names private to the proven eval sites can use the keyed fresh-realm representation. */
@@ -90,7 +99,7 @@ function hasConflictingEvalVarUse(
       }
       if (
         !(published && ts.isVariableDeclaration(node)) &&
-        identifierWritesOf(node).some((write) => names.has(write.target.text))
+        identifierWritesOf(node).some((write) => names.has(write.target.text) && !resolvesBelowScript(write.target))
       )
         return true;
       return ts.forEachChild(node, visit);

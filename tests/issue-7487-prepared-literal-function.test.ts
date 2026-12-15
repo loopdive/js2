@@ -304,14 +304,15 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
   });
 
   it("checks a write through the result after the first constructor lookup", async () => {
-    const source = 'var g = Function("return this")(); var key = "Func" + "tion"; g[key] = function() {}';
+    // (#7980) The key's `var` runs first: a site that is the program's first evaluation reads the built-in.
+    const source = 'var key = "Func" + "tion"; var g = Function("return this")(); g[key] = function() {}';
     expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
   });
 
   it("makes an eval site refuse when a dynamic body lets its own `this` escape", async () => {
-    expect(errorsOf(await compile('eval("1");\nFunction("return this");', options, undefined, "refuse"))).toEqual([
-      "ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>",
-    ]);
+    expect(
+      errorsOf(await compile('var n = 0;\neval("1");\nFunction("return this");', options, undefined, "refuse")),
+    ).toEqual(["ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>"]);
   });
 
   // Since #7688 (a script var named like a lib global) the shadowing binding's call compiles as an ordinary call.
