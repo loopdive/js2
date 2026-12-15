@@ -55,8 +55,9 @@ The benchmark driver evaluates the literal inside the measured function
 ## Measurement
 
 Call census of one warm self-parse, raw module, main `c15b745da0`, 2026-12-15
-(`census-helpers/census.sh`, not committed yet: it arrives with #7986; counts
-are exact and equal across repeats):
+(the lead's `census-helpers/census.sh`, which is not in the repository: it
+lives in the lead's scratch folder, and #7986 plans a different, entries-only
+tool; counts are exact and equal across repeats):
 
 | Per warm parse | Entries |
 | --- | ---: |
@@ -139,7 +140,7 @@ No new instruction is needed: `array.new_default` and `array.copy` are in the
 
 ### What was built
 
-- `buildCachedFlatNativeStringLiteral(layout, chunks, globals, flatGlobal)`
+- `buildOversizedNativeStringFlat(layout, chunks, globals, flatGlobal)`
   (`src/runtime/wasmgc/values/string-literal-bodies.ts`): if the flat global
   is null, allocate one i16 array of the full length (`array.new_default`),
   `array.copy` each chunk into it, wrap it as the literal and store it; then
@@ -197,9 +198,10 @@ Node 22.23.5): 23/23 exact AST matches, 2/2 public API matches,
 `abortBodies: []`, on head and on base. Raw module 3,025,222 bytes (base 3,024,872).
 
 Call census of one warm self-parse, raw module, Node 22.23.5
-(`census-helpers/census.sh`, not committed yet: it arrives with #7986; output
-`.tmp/census/census.json` of this worktree and of a base worktree, both
-2026-12-15):
+(the lead's `census-helpers/census.sh`, not in the repository, see above;
+output `.tmp/census/census.json` of this worktree and of a base worktree, both
+2026-12-15, on the measuring box only). The executed-allocation row needs that
+script: #7986's planned tool counts entries only.
 
 | Per warm parse | base `7ee47bbbb1` | head `7ba1333a2c` |
 | --- | ---: | ---: |
@@ -217,7 +219,8 @@ literal once plus two small ropes (summed copy lengths 231,124 on base against
 literal's copy is the one that is gone.
 
 Allocated bytes per parse (`node --expose-gc tests/dogfood/acorn-prepared-heap.mjs <report.json>`,
-Node 25.9.0, two runs each):
+Node 25.9.0, two runs each; output `.tmp/heap.out` of this worktree, on the
+measuring box only):
 
 | | base | head |
 | --- | ---: | ---: |
@@ -229,7 +232,8 @@ Between 460 KB and 505 KB less allocated per parse, and 461,920 bytes less retai
 
 Keyed reads (`var k = <literal>; o[k] = 1;` then 20,000 reads of `o[k]`,
 strict Prepared compile, median of 5 instantiations, Node 22, load 7–9;
-probe `.tmp/review-quality/keyprobe.mts`):
+probe `.tmp/review-quality/keyprobe.mts`; its output was kept on the
+measuring box only):
 
 | literal | base `7ee47bbbb1` | first version `882bc29f83` | head `7ba1333a2c` |
 | --- | ---: | ---: | ---: |
@@ -255,6 +259,34 @@ Median over groups: candidate/main 0.963, duplicate/main 0.970; load
 1.9–5.8. The duplicate control spreads 0.86–1.50, so the time effect is within
 noise. Not measured: test262 ES5 on the IR path (left to the merge queue).
 
+### Re-measured at head `2548b1d986` (main `9f759c8dd0` + this branch; base = main `9f759c8dd0`)
+
+The delta review of PR #8065 (2026-12-15) re-ran the evidence after the merge
+of main that brought #8006. Its outputs are in `.tmp/review2-evidence/` of
+this worktree, on the measuring box only.
+
+- Census, Node 22 on both sides: all function entries 18,713,225 → 18,520,944
+  (−192,281), executed direct calls −192,281, executed allocations
+  159,296 → 159,269. Exactly three functions change: `__new_flat_string_if_needed`
+  147,219 → 33, `__str_flatten` 485,813 → 440,719, `__str_copy_tree` 3 → 2.
+  Module initialisation and the first parse change only in those three. The
+  deltas equal the ones measured against `7ee47bbbb1`.
+- Heap, Node 25.9.0, base / head / base / head: allocated bytes per parse
+  11,233,855 / 11,241,160 and 11,237,379 / 11,202,159 on base, 10,737,710 /
+  10,737,424 and 10,772,441 / 10,740,583 on head; retained bytes per AST
+  6,745,961 / 6,745,959 → 6,284,041 / 6,284,039 (−461,920 = 2 × 230,947 + 26).
+- Acorn: 23/23 exact ASTs, 2/2 public APIs, `abortBodies: []`, raw module
+  3,025,791 bytes (base 3,025,441, +350). The walls runner
+  (`tests/dogfood/acorn-prepared-walls.mjs --self-parse`): script form 865
+  checks, 0 abort bodies, run completed (3,127,965 bytes); module form 865
+  checks, 0 abort bodies (4,186,875 bytes).
+- Bytes: the JavaScript environment and the ordinary standalone pipeline are
+  identical on 32 programs (111 compiles over the targets, 0 differ). On the
+  Prepared path only programs that reach an oversized literal change (+72 to
+  +217 bytes). `scripts/prepared-byte-identity.mts` over its 805 programs:
+  804 identical; the one that differs is the only program with a literal over
+  10,000 units.
+
 ### Tests (head `7ba1333a2c`, one file per run, Node 22.23.5 and Node 25.9.0, same counts on both)
 
 - `tests/issue-7993-flat-oversized-string-literal.test.ts` 6/6: literals of
@@ -268,6 +300,15 @@ noise. Not measured: test262 ES5 on the IR path (left to the merge queue).
 - `issue-3518-native-string-error-resources` 13/13, `-types-split` 20/20,
   `-completion` 10/10, `-value-materialization` 15/15,
   `-value-consumer-execution` 68/68.
+- At head `2548b1d986`, Node 25.9.0: the same six files, same counts; on base
+  `9f759c8dd0` `-types-split` is 15/20 (the five stale cases below).
+- The delta review's last change: two cases assert the rule behind the
+  `V` / `V + ":cache"` pair (flat-global keys and literal keys live in
+  disjoint prefix spaces, with and without UTF-8 storage), so
+  `tests/issue-7993-flat-oversized-string-literal.test.ts` is 8/8. Both fail
+  when the flat key is spelled `<literal key>:flat`, which the pair cases do not
+  catch. The flat builder is renamed `buildOversizedNativeStringFlat`, to pair
+  with `buildOversizedNativeStringRope`; no bytes change.
 - The five `-types-split` cases "reports descriptor contents altered before …"
   replace cases that were red on main since `c6f01d5ec1`: the layout audit
   runs at freeze and seal (#7354 Perf4), so they expect "altered type

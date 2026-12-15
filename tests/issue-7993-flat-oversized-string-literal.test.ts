@@ -5,7 +5,10 @@
 // concatenation of the same text and against node; the instrumented module counts how often each literal is built.
 
 import { expect, it, vi } from "vitest";
-import { reserveNativeStringLiteralResources } from "../src/backend/wasmgc/resources/native-string-literals.js";
+import {
+  declareNativeStringLiteralResources,
+  reserveNativeStringLiteralResources,
+} from "../src/backend/wasmgc/resources/native-string-literals.js";
 import * as binaryEmitter from "../src/emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
 import { nativeStringLiteralHash } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
@@ -124,7 +127,8 @@ it("builds each oversized literal once, however often it is evaluated", async ()
   }
 }, 180_000);
 
-// (#7993) The flat global's key cannot equal another literal's key, here the one whose text ends in ":cache".
+// (#7993) The flat global's key cannot equal another literal's key, here the one whose text ends in ":cache"
+// (the first version spelled the flat key `<literal key>:cache`).
 const colliding = [pattern(6, 10001), `${pattern(6, 10001)}:cache`];
 
 it("declares distinct keys for literals whose texts differ by a key suffix", () => {
@@ -136,6 +140,30 @@ it("declares distinct keys for literals whose texts differ by a key suffix", () 
   });
   expect(pack.literals.map((binding) => binding.kind)).toEqual(["callable", "callable"]);
   tx.freezeReservations();
+});
+
+// The rule behind the case above: literal keys and flat-global keys live in disjoint prefix spaces, whatever the text.
+it.each([false, true])("keeps flat-global keys out of the literal key space (utf8Storage %s)", (utf8Storage) => {
+  const oversized = pattern(6, 10001);
+  const texts = [oversized, `${oversized}:cache`, `${oversized}:flat`, `__strlit_flat:${oversized}`, "short"];
+  const recipe = declareNativeStringLiteralResources({
+    key: "strings",
+    utf8Storage,
+    literals: texts.map((value) => ({ value, encoding: "ascii" as const })),
+  });
+  const keysOf = (roles: readonly string[]) =>
+    recipe.declarations
+      .filter(({ role }) => roles.includes(role[0]))
+      .map(({ key }) => {
+        expect(key.startsWith("strings:")).toBe(true);
+        return key.slice("strings:".length);
+      });
+  const literalKeys = keysOf(["literal-global", "literal-materializer"]);
+  const flatKeys = keysOf(["literal-flat"]);
+  const literalPrefix = /^(u8|u16|__strlit_materialize):/;
+  expect(flatKeys).toHaveLength(4);
+  expect(literalKeys.every((key) => literalPrefix.test(key))).toBe(true);
+  expect(flatKeys.filter((key) => literalPrefix.test(key))).toEqual([]);
 });
 
 const [first, second] = colliding.map((text) => JSON.stringify(text));

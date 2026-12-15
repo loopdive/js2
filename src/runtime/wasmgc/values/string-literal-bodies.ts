@@ -180,7 +180,7 @@ function checkOversizedChunks(chunks: readonly string[], globals: readonly numbe
  * literal and stores it in `flatGlobal` (a nullable flat string, initially null); every call returns that string, so a
  * reader never flattens a rope.
  */
-export function buildCachedFlatNativeStringLiteral(
+export function buildOversizedNativeStringFlat(
   layout: NativeStringLayout,
   chunks: readonly string[],
   globals: readonly number[],

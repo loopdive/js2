@@ -20,7 +20,7 @@ import {
 import {
   planNativeStringLiteral,
   selectNativeStringLiteral,
-  buildCachedFlatNativeStringLiteral,
+  buildOversizedNativeStringFlat,
   type StringEncoding,
 } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
 import type {
@@ -469,7 +469,7 @@ export function fillNativeStringLiteralResources(
     tx.fillGlobal(row.flatGlobal, [{ op: "ref.null", typeIdx: pack.layout.nativeStrTypeIdx }]);
     tx.fillFunction(
       row.token,
-      buildCachedFlatNativeStringLiteral(
+      buildOversizedNativeStringFlat(
         pack.layout,
         row.chunks,
         tx.physicalIndices(row.globals),
