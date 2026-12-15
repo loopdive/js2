@@ -9,6 +9,8 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { specializeModuleFields } from "./module-field-reads.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { helperLayout } from "./receiver-helper-lookup.js";
+import { type HelperSites, receiverHelperSites } from "./receiver-helper-sites.js";
 import { createReceiverLayoutBodies, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 // Bound the per-object vector, and don't add runtime support for just a handful of reads.
@@ -118,6 +120,8 @@ function rewriteFunction(
   bodies: Bodies,
   children: Children,
   indices: ReadonlyMap<number, number>,
+  lookup: (probe: { key: number; owner?: number }) => Instr[],
+  helper: HelperSites | undefined,
   method?: Method,
 ): WasmFunction {
   const locals = [...fn.locals];
@@ -130,11 +134,17 @@ function rewriteFunction(
     const out: Instr[] = [];
     memo.set(ops, out);
     const sites = method?.reads.get(ops);
+    const probes = helper?.get(ops);
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
       const key = sites?.get(i);
       const slot = key === undefined ? undefined : indices.get(key);
-      if (slot !== undefined) {
+      const probe = probes?.get(i);
+      if (probe) {
+        // Preserve the actual base, its null check, and the evaluated key. Replace only the callee.
+        out.push(op, ops[i + 1]!, ops[i + 2]!, ...lookup(probe));
+        i += 3;
+      } else if (slot !== undefined) {
         layout ??= local({ kind: "ref_null", typeIdx: slots.propMap });
         cell ??= local({ kind: "ref_null", typeIdx: slots.propEntry });
         out.push(...bodies.read({ op: "local.get", index: layout }, cell, op, ops[i + 1]!, ops[i + 2]!, slot));
@@ -157,7 +167,7 @@ function rewriteFunction(
     return out;
   };
   const body = rewrite(fn.body);
-  if (locals.length === fn.locals.length) return fn;
+  if (!helper && locals.length === fn.locals.length) return fn;
   if (layout !== undefined && method) body.splice(3, 0, ...bodies.view(method.receiver, layout));
   return { ...fn, body, locals };
 }
@@ -196,12 +206,15 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
       .slice(0, MAX_KEYS)
       .map(([key], i) => [key, i]),
   );
-  const bodies = createReceiverLayoutBodies(mod, slots, fused, indices.size, object, types.length);
+  const tail = helperLayout(indices.size);
+  const helpers = receiverHelperSites(mod, slots, indices, tail.reserve);
+  const bodies = createReceiverLayoutBodies(mod, slots, fused, tail.size(), object, types.length);
+  const lookup = tail.emit(bodies.module, slots, types.length, object.fields.length);
   const ids = canonicalTypes(bodies.module.types, new Map(), { id: 0 });
   for (const i of [slots.object, slots.propMap, slots.propEntry, types.length]) {
     if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return;
   }
-  for (const i of new Set([...methods.keys(), ...writers])) {
+  for (const i of new Set([...methods.keys(), ...writers, ...helpers.keys()])) {
     const fn = mod.functions[i]!;
     const signature = types[fn.typeIdx]?.definition;
     if (signature?.kind !== "func") return;
@@ -213,6 +226,8 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
       bodies,
       children,
       indices,
+      lookup,
+      helpers.get(i),
       methods.get(i),
     );
   }
