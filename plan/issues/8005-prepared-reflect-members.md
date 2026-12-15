@@ -19,6 +19,8 @@ loc-budget-allow:
   # 2026-12-15 (#8005): +1 line, the `js.object.own-keys` row beside its two sibling own-key list rows in the
   # contract table (one row per realm-served contract is the table's shape).
   - src/backend/wasmgc/resources/native-source-objects.ts
+import-cycles-allow:
+  - backend->ir: 122 # 2026-12-15 (#8005 review finding 2): native-realm-arrays reads each own-key list's key kind from the manifest's one OWN_KEY_LISTS table instead of restating it in the backend
 ---
 
 # #8005 — Reflect's member functions on the Prepared path
@@ -93,6 +95,10 @@ worktree), branch = this change. "Lost" = passes on base, not on the branch.
 | regression set: every ES2015 file under `built-ins/Object/{setPrototypeOf,defineProperty,getOwnPropertyNames}` (27), every other ES2015 file naming `Reflect.get/set/deleteProperty/ownKeys` (55), 118 evenly spaced ES2015 files under `built-ins/Object/` and `language/expressions/{delete,object}/` | 200 | 50 | 50 | 0 |
 | ES5 sample `/home/user/lanes/s5.txt` (base: `/home/user/lanes/s5.jsonl`, main 68cde243) | 1,200 | 959 | 978 | 0 |
 
+Re-measured after the review fixes, merged with main 61933021 (2026-12-15): `built-ins/Reflect/` 119 / 153 (the
+same 119 files as before the fixes, 0 lost against c1a6f781's 92); ES5 sample 978 / 1,200, 0 pass → not-pass against
+`/home/user/lanes/s5.jsonl`.
+
 The ES5 row's base is the lane's census of main 68cde243, not c1a6f781: its 19 gains are main's own movement, not
 attributed to this change; the row shows that no pass is lost.
 
@@ -126,7 +132,7 @@ commit:
 | # | Finding | Resolution |
 | --- | --- | --- |
 | 1 | should-fix: the access mode was split between `MemberSite` (`receiver?`, `write?`) and a separate `strictDelete?: boolean` parameter of `computedMemberAccess`; a site could carry a receiver and a write together. | Fixed: `MemberSite.mode` is one union `{kind:"read", receiver?} \| {kind:"write", value, failure} \| {kind:"delete", strict}`; `strictDelete` is gone; `SiteOf<kind>` replaces `WriteSite`; `answersBoolean`, the operation name and every read/write/delete test derive from `mode`; `ordinaryMemberDelete` reads `strict` from its delete site. |
-| 2 | should-fix: own-key list contracts declared in four places (`OWN_KEY_LIST_STATICS`, `OWN_KEYS_CONTRACT`, `OwnKeyListContract`, `OWN_KEY_LIST_CONTRACTS`) plus the backend `OWN_KEY_LISTS` holding the backend-independent key kind; Reflect.ownKeys repeated the `getOwnPropertyNames` arm. | Fixed: one manifest table `OWN_KEY_LISTS` keyed by contract (owner, method, key kind); `OwnKeyListContract`, `OWN_KEY_LIST_CONTRACTS` and `ownKeyListOf(owner, method)` derive from it; the backend keeps only `OWN_KEY_LIST_PARTIALS`. One IR helper `ownKeyList` (`own-property-guards.ts`) serves `Object.getOwnPropertyNames`, `Object.keys` and `Reflect.ownKeys`. |
+| 2 | should-fix: own-key list contracts declared in four places (`OWN_KEY_LIST_STATICS`, `OWN_KEYS_CONTRACT`, `OwnKeyListContract`, `OWN_KEY_LIST_CONTRACTS`) plus the backend `OWN_KEY_LISTS` holding the backend-independent key kind; Reflect.ownKeys repeated the `getOwnPropertyNames` arm. | Fixed: one manifest table `OWN_KEY_LISTS` keyed by contract (owner, method, key kind); `OwnKeyListContract`, `OWN_KEY_LIST_CONTRACTS` and `ownKeyListOf(owner, method)` derive from it; the backend keeps only `OWN_KEY_LIST_PARTIALS`. One IR helper `ownKeyList` (`own-property-guards.ts`) serves `Object.getOwnPropertyNames`, `Object.keys` and `Reflect.ownKeys`. The backend's value import of the table is one more backend→ir edge, granted in the frontmatter (`import-cycles-allow`). |
 | 3 | nit: `Reflect[m](o, k, v)` counted as a member use, not an escape (a computed name could be `set`); `typeof Reflect` counted as an escape. | Fixed: only a member with a literal name keeps `Reflect` from escaping; `typeof Reflect` is exempt through `isTypeofOperand`, which the `JSON` rule now shares. Probe `.tmp/rv/z.test.ts`: `var m = "set"; Reflect[m](Array.prototype, "bar", 2); [].bar` agrees with node. |
 | 4 | nit: `Reflect["set"](o, "k", v)` / `Reflect["deleteProperty"]` not recorded as writes of `k` (`writtenName` read only a dotted callee); `REFLECT_KEYED_WRITERS` vs a hardcoded `"set"`; a repeated membership check. | Fixed: `writtenName` accepts either spelling of the Reflect writers; `REFLECT_KEYED_WRITERS` maps each to what it does (`installs` / `removes`) and `reflectKeyedWrite` answers that in one lookup, so the unspelled-install rule asks for `installs` instead of naming `"set"`. Probe: `Reflect["set"](Array.prototype, "foo", 1)` and `Reflect["deleteProperty"](Object.prototype, "zz")` agree with node. |
 | 5 | nit: `MemberSite` exported without an outside user. | Fixed: no longer exported (Reflect's steps build the site structurally). |
