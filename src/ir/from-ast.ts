@@ -522,6 +522,7 @@ import {
   type IrValueId,
 } from "./nodes.js";
 import type { ValType } from "./types.js";
+import type { UnboundGlobalName } from "./builtin-global-binding.js";
 import { coerceIrValueToExternref } from "./value-coercion.js";
 import {
   emitIsNaN,
@@ -1107,8 +1108,7 @@ export interface IrFromAstResolver
   /** (#7118) Every declaration of the identifier's symbol is a lib one. */
   isLibOnlyBinding?(node: ts.Identifier): boolean;
   withFallbackIsGlobalProperty?(id: ts.Identifier, outer: ts.WithStatement): boolean;
-  /** (#7354 Ty, #8004) How a name the program does not declare resolves: absent, or the global object's property. */
-  unboundGlobalName?(node: ts.Identifier): import("./builtin-global-binding.js").UnboundGlobalName | undefined;
+  unboundGlobalName?(node: ts.Identifier): UnboundGlobalName | undefined; // (#7354 Ty, #8004) a name nothing binds
   /** (#7127) The module's builtin-prototype brand companion is seeded. */
   builtinProtoCompanionSeeded?(): boolean;
   /** (#7106 lever O) The program has a runtime-eval site that may run. */
@@ -1152,8 +1152,8 @@ export interface IrFromAstResolver
   dynamicClosureSignature?(expression: ts.FunctionLikeDeclaration): IrClosureSignature | undefined;
   /** (#7354 Fa) The script `var` holds its function-expression initializer from its declaration on. */
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
-  /** (#7354 F1b) Closures are function values with properties (`function-object-lowering.ts`). */
-  createsFunctionObjects?(): boolean;
+  createsFunctionObjects?(): boolean; // (#7354 F1b) closures are function values with properties
+  createsFunctionValues?(): boolean; // (#8004) a call through a value has a dispatcher (`ProgramObjects.functions`)
   /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-dynamic-contracts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
@@ -7564,7 +7564,7 @@ function lowerSuperConstructorCall(expr: ts.CallExpression, cx: LowerCtx): null 
   return null;
 }
 
-/** A mutable Script property always outranks a source callee plan for its initializer. */
+/** A callee read through a global-object property (`callsGlobalObjectProperty`) or from a dynamic module home. */
 function readsDynamicModuleCallee(
   call: ts.CallExpression,
   name: ts.Identifier,
@@ -7572,7 +7572,7 @@ function readsDynamicModuleCallee(
   lane: boolean,
   cx: LowerCtx,
 ): boolean {
-  if (binding === undefined && cx.resolver?.readsScriptVarProperty?.(name)) return true;
+  if (binding === undefined && functionObjects.callsGlobalObjectProperty(name, cx.resolver)) return true;
   const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
   return (
     (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
@@ -7760,10 +7760,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
 
   const direct = cx.directCalls?.get(expr);
   if (!direct) {
-    const read = classifyIdentifierRead(expr.expression, cx).kind;
-    if (read === "unresolvable-read") return functionObjects.lowerUnresolvableRead(calleeName, cx.builder);
-    if (read === "global-object-property")
-      return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
+    if (classifyIdentifierRead(expr.expression, cx).kind === "unresolvable-read")
+      return functionObjects.lowerUnresolvableRead(calleeName, cx.builder);
     demoteToLegacy(
       "call-graph-closure",
       `ir/from-ast: direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`,

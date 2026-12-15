@@ -4,8 +4,9 @@
 // global object when the read runs (§9.1.1.2.1 HasBinding is HasProperty), wherever the closed-world proof that no
 // code creates it fails (here: the program reads a prototype and hands the global object on). `typeof` of a missing
 // one is "undefined", any other read throws a ReferenceError, and a property code creates on Object.prototype is
-// found; a write of a key the global object does not model still aborts by name, as before. The names the realm does not hold include the later TypedArray constructors and the
-// hosts' globals (`structuredClone`), as the test262 harness's feature tests expect. Node's answers come from a fresh
+// found; a write of a key the global object does not model still aborts by name, as before. The names the realm does
+// not hold include the later TypedArray constructors and the hosts' globals (`structuredClone`), as the test262
+// harness's feature tests expect. Node's answers come from a fresh
 // realm, which has neither Float16Array nor a host's globals.
 import { afterEach, expect, it, vi } from "vitest";
 import { runInNewContext } from "node:vm";
@@ -13,6 +14,7 @@ import {
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
+  refusal,
   runPrepared,
   runnerOptions,
 } from "./helpers/prepared-node-agreement.js";
@@ -95,5 +97,14 @@ if (typeof BigUint64Array !== "undefined") big.push(BigUint64Array);
 if (big.length !== 0) throw 1;`;
     expect(await runPrepared(source, runnerOptions())).toBe("returned");
   },
+  SLOW,
+);
+
+it(
+  "a call of a name nothing binds, in a program that creates no function value, is refused by name",
+  async () =>
+    expect(await refusal(`${OPEN_WORLD} try { missingFn(1); } catch (e) {}`, runnerOptions())).toContain(
+      'direct call to "missingFn" has no exact AST-site plan',
+    ),
   SLOW,
 );

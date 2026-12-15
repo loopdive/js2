@@ -394,6 +394,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly staticFunctionValue?: (declaration: ts.VariableDeclaration) => boolean;
     /** (#7354 F1b) Closures are function objects (`function-object-lowering.ts`). */
     readonly createsFunctionObjects?: () => boolean;
+    /** (#8004) The program creates a function value (`ProgramObjects.functions`): a call through a value has a dispatcher. */
+    readonly createsFunctionValues?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
     /**
@@ -710,6 +712,7 @@ export function programDynamicContracts(
           closuresReadArgumentsEntry: () => receivers.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
+          createsFunctionValues: () => functions,
           isPristineBuiltinGlobal: globals.isPristineGlobal,
           isolatedSymbolBinding,
           heldRealmObject: (name) => {

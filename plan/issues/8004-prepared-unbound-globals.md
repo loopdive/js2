@@ -14,9 +14,6 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 sprint: current
-# 2026-12-15 (#8004): +2 in from-ast.ts, the call arm for a global-object name beside its unresolvable-read sibling
-loc-budget-allow:
-  - src/ir/from-ast.ts
 related: [7978, 7354, 7363]
 ---
 
@@ -62,9 +59,13 @@ HasProperty on the global object (§9.1.1.2.1). The Prepared native realm holds 
 - **`identifier-read.ts`**: the kind `eval-global-property` becomes `global-object-property` (it is no longer only
   eval's) and is also the answer for `"global-object"`. The resolver method `unresolvedNameIsAbsent` becomes
   `unboundGlobalName`.
-- **`from-ast.ts`** call dispatch: a call whose callee is such a name, beside the unresolvable-read arm, is
-  `lowerBindingCall` (read the value, call it with `this` undefined): `$262.detachArrayBuffer`'s guarded
-  `structuredClone(…)` no longer makes the whole shim function abort.
+- **`from-ast.ts`** call dispatch: `readsDynamicModuleCallee`, which already routes a callee read through a global
+  property (#7363) to `lowerBindingCall` (read the value, call it with `this` undefined), also takes such a name
+  (`function-object-lowering.ts`'s `callsGlobalObjectProperty`), where the program creates a function value (the resolver's `createsFunctionValues`; without one no dispatcher
+  exists and the call keeps its by-name refusal): `$262.detachArrayBuffer`'s guarded `structuredClone(…)` no longer
+  makes the whole shim function abort. `function-object-lowering.ts`'s `readsDynamicGlobal` counts a global-object
+  read (#7363's and this one) as a dynamic leaf, so `bindingHoldsDynamic` and the carrier-leaf analysis agree with
+  the read's lowering.
 - **`literal-dynamic-code-lowering.ts`**: `readEvalGlobalVar` asks HasProperty (`js.object.has`), not
   HasOwnProperty, as §9.1.1.2.1 does, so a key code adds to `Object.prototype` resolves too.
 
@@ -79,6 +80,20 @@ Acceptance:
 - no ES5 pass → not-pass on the 1,200-file sample;
 - code quality: one predicate answers both "absent" and "read the global object" (no second absent-proof), the name
   test exists once (`realmGlobalMayHold`), the lowering reuses #7363's read.
+
+## Adversarial review
+
+Fresh-context review, 2026-12-15 (correctness verdict: met, about 75 probes). Findings and resolutions:
+
+| Finding | Resolution |
+| --- | --- |
+| should-fix: the new call arm in `lowerCall` duplicates `readsDynamicModuleCallee`, which already routes a callee read through a global property to `lowerBindingCall` | Arm and its +2 `loc-budget-allow` grant dropped. `function-object-lowering.ts`'s `callsGlobalObjectProperty` (Script property, #7363 eval `var`, #8004 global-object name) is the one test `readsDynamicModuleCallee` asks; `readsDynamicGlobal` also counts #7363's and #8004's global-object reads, so `bindingHoldsDynamic` and the carrier-leaf analysis treat them as dynamic leaves |
+| should-fix: `enclosingScopeMayBindUnseen`'s `directEvalCalls` + `WeakMap` is a second per-file walk | Removed. `shared/intrinsic-prototype-writes.ts` exposes `sourceDirectEvalCallees`, the direct-call subset of the walk's `dynamicCodeReferences`; `isDirectEvalCall` is a type guard |
+| nit: a call of a global-object name in a program that creates no function value failed late (`js.closure.call … has no Prepared intrinsic`) | The callee route needs the resolver's new `createsFunctionValues` (`ProgramObjects.functions`); otherwise the call keeps the base's by-name refusal (`direct call to "missingFn" has no exact AST-site plan`). Test case added |
+| nit: comment said `Function` declares into the global environment | Reworded: an indirect eval's `var` and function declarations become global-object properties |
+| nit: inline `import("…").UnboundGlobalName` in `IrFromAstResolver` | Top-level `import type` |
+| nit: `HOST_ONLY_GLOBAL_NAMES` repeats 7 entries of `GLOBAL_VALUE_NAMES` | `GLOBAL_VALUE_NAMES` spreads `HOST_ONLY_GLOBAL_NAMES` (the duplicate `globalThis` entry dropped) |
+| nit: stale message "eval property collides with an intrinsic"; 176-char test comment line | Message names what it checks now ("a global-object property read names a global the realm holds"); comment rewrapped |
 
 ## Result
 
@@ -97,5 +112,9 @@ program that names `Symbol` (`dynamic-prototype-methods.ts`, `!objects.namesSymb
 `concat` from the method values) because `@@isConcatSpreadable` is not modelled. Repro: `var a = [1]; var b =
 a.concat([2]); var s = Symbol.iterator;`. That is the next slice: IsConcatSpreadable (§23.1.3.2.1) in
 `dynamic-array-concat.ts`.
+
+After the review fixes, merged with main 61933021 (2026-12-15): the 249 `built-ins/TypedArray*` files 12 pass, 234
+fail, 3 compile_error (no pass → not-pass against the run above); the ES5 1,200-file sample 979 pass, 0 pass →
+not-pass against `/home/user/lanes/s5.jsonl` (main 68cde243, 959 pass).
 
 Tests: `tests/issue-8004-prepared-unbound-globals.test.ts`.

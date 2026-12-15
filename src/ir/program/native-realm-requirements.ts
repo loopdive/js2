@@ -700,7 +700,7 @@ function calculate(
   const evalPropertyKeys = access.uses.flatMap(({ feature, constantKey }) =>
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
-  if (evalPropertyKeys.some(realmGlobalMayHold)) fail("eval property collides with an intrinsic");
+  if (evalPropertyKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
   const createdProperties = [
     ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
   ];

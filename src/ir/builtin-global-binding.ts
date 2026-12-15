@@ -15,8 +15,8 @@
 import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "../shared/annexb-block-functions.js";
 import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import { ts } from "../ts-api.js";
-import { isDirectEvalCall } from "../shared/body-references-own-this.js";
 import {
+  sourceDirectEvalCallees,
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
   sourceMayWriteUnspelledMember,
@@ -407,14 +407,14 @@ export function unboundProgramGlobal(
 /**
  * (#8004) Whether a scope between `identifier` and the global environment may gain a binding no source spells: an
  * enclosing `with` statement's object, or the variable environment of an enclosing function (or the Script) that a
- * direct eval of unseen text declares into (§19.2.1.3 EvalDeclarationInstantiation). Indirect eval and `Function`
- * declare into the global environment, which the read asks at run time.
+ * direct eval of unseen text declares into (§19.2.1.3 EvalDeclarationInstantiation). An indirect eval's `var` and
+ * function declarations become properties of the global object, which the read asks at run time.
  */
 function enclosingScopeMayBindUnseen(identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>): boolean {
   if (ts.findAncestor(identifier, ts.isWithStatement)) return true;
   const scopes = new Set(ancestorScopes(identifier));
-  return directEvalCalls(identifier.getSourceFile()).some(
-    (call) => !closedSites.has(call.expression) && scopes.has(ancestorScopes(call)[0]!),
+  return sourceDirectEvalCallees(identifier.getSourceFile()).some(
+    (callee) => !closedSites.has(callee) && scopes.has(ancestorScopes(callee)[0]!),
   );
 }
 
@@ -424,22 +424,6 @@ function ancestorScopes(node: ts.Node): ts.Node[] {
   for (let current = node.parent; current; current = current.parent)
     if (ts.isFunctionLike(current) || ts.isSourceFile(current)) scopes.push(current);
   return scopes;
-}
-
-const directEvalCallCache = new WeakMap<ts.SourceFile, readonly ts.CallExpression[]>();
-
-function directEvalCalls(file: ts.SourceFile): readonly ts.CallExpression[] {
-  let calls = directEvalCallCache.get(file);
-  if (!calls) {
-    const found: ts.CallExpression[] = [];
-    const visit = (node: ts.Node): void => {
-      if (isDirectEvalCall(node)) found.push(node as ts.CallExpression);
-      ts.forEachChild(node, visit);
-    };
-    visit(file);
-    directEvalCallCache.set(file, (calls = found));
-  }
-  return calls;
 }
 
 /** Whether code in the closed program could write this property of the global object through a receiver alias. */
