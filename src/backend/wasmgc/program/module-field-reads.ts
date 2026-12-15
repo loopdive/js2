@@ -6,6 +6,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { createReceiverLayoutBodies, NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { literalPropertyKey } from "./literal-property-key.js";
 
 type Bodies = ReturnType<typeof createReceiverLayoutBodies>;
 type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
@@ -59,9 +60,7 @@ export function specializeModuleFields<M extends PhysicalModuleStorage>(
         if (op.op !== "call" || physicalFunctionIndex(mod, op.funcIdx) !== fused) continue;
         const key = ops[i - 2];
         if (key?.op !== "global.get" || ops[i - 1]?.op !== "i32.const") continue;
-        const literal = mod.globals[key.index],
-          init = literal?.init.at(-1);
-        if (literal?.mutable || init?.op !== "struct.new" || init.typeIdx !== slots.hashedString) continue;
+        if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) continue;
         const owner = moduleOwner(ops, i - 3);
         if (owner === undefined || external.has(owner) || !mod.globals[owner]?.mutable) continue;
         let root = roots.get(owner);
