@@ -1,0 +1,141 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import {
+  i32Const as n,
+  ifEmpty,
+  localGet as get,
+  localSet as set,
+  localSlotTable,
+  localTee as tee,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
+const miss: Instr = { op: "br_if", depth: 0 };
+const eqz: Instr = { op: "i32.eqz" };
+const ret: Instr = { op: "return" };
+
+/** A raw own lookup, never a Get. A cached cell preserves descriptor identity, so the caller
+ * still sees the current getter, writability and value. The layout sentinel is tombstoned.
+ * Only the receiver itself invalidates this vector on insertion, so never cache a parent miss. */
+function lookup(
+  slots: NativeReceiverSlots,
+  typeIdx: number,
+  receiver: number,
+  resolved: number,
+  parent: boolean,
+): WasmFunction {
+  const { object, propEntry, propMap, hashedString } = slots;
+  // (searched object, actual key, expected literal, private slot [, layout owner]).
+  const owner = parent ? 4 : 0;
+  const { locals, at } = localSlotTable(parent ? 5 : 4, {
+    layout: { name: "layout", type: nullable(propMap) },
+    cell: { name: "cell", type: nullable(propEntry) },
+  });
+  const slow: Instr[] = [get(0), get(1), { op: "call", funcIdx: slots.findOwn }];
+  const sameParent: Instr[] = [
+    get(owner),
+    { op: "struct.get", typeIdx: object, fieldIdx: OBJECT_FIELD.proto },
+    get(0),
+    { op: "ref.eq" },
+    eqz,
+    miss,
+  ];
+  return {
+    name: parent ? "__lookup_layout_parent" : "__lookup_layout_own",
+    exported: false,
+    typeIdx,
+    locals,
+    body: [
+      {
+        op: "block",
+        blockType: { kind: "empty" },
+        body: [
+          get(owner),
+          { op: "ref.test", typeIdx: receiver },
+          eqz,
+          miss,
+          get(1),
+          { op: "ref.test", typeIdx: hashedString },
+          eqz,
+          miss,
+          get(1),
+          { op: "ref.cast", typeIdx: hashedString },
+          get(2),
+          { op: "ref.eq" },
+          eqz,
+          miss,
+          ...(parent ? sameParent : []),
+          get(owner),
+          { op: "ref.cast", typeIdx: receiver },
+          { op: "struct.get", typeIdx: receiver, fieldIdx: resolved },
+          tee(at.layout),
+          get(3),
+          { op: "array.get", typeIdx: propMap },
+          set(at.cell),
+          ...(!parent ? [get(at.cell), { op: "ref.is_null" } as const, ifEmpty([get(at.cell), ret])] : []),
+          get(at.cell),
+          { op: "struct.get", typeIdx: propEntry, fieldIdx: PROP_ENTRY_FIELD.flags },
+          n(flags.tombstone),
+          { op: "i32.and" },
+          eqz,
+          ifEmpty([get(at.cell), ret]),
+          ...slow,
+          set(at.cell),
+          ...(parent ? [get(at.cell), { op: "ref.is_null" } as const, ifEmpty([get(at.cell), ret])] : []),
+          get(at.layout),
+          get(3),
+          get(at.cell),
+          { op: "array.set", typeIdx: propMap },
+          get(at.cell),
+          ret,
+        ],
+      },
+      ...slow,
+    ],
+  };
+}
+
+/** Keep these slots separate from each other and from ordinary Get results. A resolved Get
+ * carries no ownership proof. All three portions retire in place with the existing vector. */
+export function helperLayout(start: number) {
+  const own = new Map<number, number>();
+  const parents = new Map<number, number>();
+  let size = start;
+  function reserve(key: number, parent: boolean) {
+    const slots = parent ? parents : own;
+    if (!slots.has(key)) slots.set(key, size++);
+  }
+  function emit(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, receiver: number, field: number) {
+    const object = nullable(slots.object);
+    const literal = nullable(slots.hashedString);
+    const params: ValType[] = [object, { kind: "anyref" }, literal, { kind: "i32" }];
+    let nextType = indexPhysicalTypes(mod.types).entries.length;
+    const append = (parent: boolean) => {
+      const typeIdx = nextType++;
+      mod.types.push({
+        kind: "func",
+        params: parent ? [...params, object] : params,
+        results: [nullable(slots.propEntry)],
+      });
+      return mod.functions.push(lookup(slots, typeIdx, receiver, field, parent)) - 1;
+    };
+
+    const direct = own.size ? append(false) : -1;
+    const inherited = parents.size ? append(true) : -1;
+    return ({ key, owner }: { key: number; owner?: number }): Instr[] => [
+      { op: "global.get", index: key },
+      { op: "ref.cast", typeIdx: slots.hashedString },
+      n((owner === undefined ? own : parents).get(key)!),
+      ...(owner === undefined ? [] : [get(owner)]),
+      { op: "call", funcIdx: owner === undefined ? direct : inherited },
+    ];
+  }
+  return { reserve, emit, size: () => size };
+}

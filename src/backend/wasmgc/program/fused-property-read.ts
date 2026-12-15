@@ -268,24 +268,26 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     ],
   } satisfies M;
   const consumed = slots.numbers
-    ? fusePropertyConsumers(emitted, slots.numbers, [slots.get, helper], rewriteChildren)
+    ? fusePropertyConsumers(emitted, slots.numbers, [slots.get, helper], objectTest.typeIdx, rewriteChildren)
     : emitted;
   // Fingerprint the actual uninstrumented module. Only the remaining original
   // owners contribute profiling sites, never the appended layout helpers.
   const layout =
     slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object ? slots.receiverLayout : undefined;
-  const fused =
-    layout && !layout.recordsOnly ? specializeReceiverReads(consumed, layout, helper, rewriteChildren) : consumed;
+  const receivers =
+    layout && !layout.recordsOnly ? specializeReceiverReads(consumed, layout, helper, rewriteChildren) : undefined;
+  const fused = receivers?.module ?? consumed;
   const result = layout?.records
     ? compactRecords(fused, layout, slots.get, helper, fast, rewriteChildren)
     : { module: fused, fast };
+  const complete = receivers ? receivers.bindFields(result.module) : result.module;
   return training
-    ? profileOwnDataReads(result.module, training, {
+    ? profileOwnDataReads(complete, training, {
         fast: result.fast,
         getter,
         helper,
         owners: owners!,
         rewriteChildren,
       })
-    : result.module;
+    : complete;
 }

@@ -32,7 +32,11 @@
  * move the shared vocabulary below the IR rather than routing a new edge
  * through the bridge.
  */
-import { annexBBlockFunctions, isScriptVarFunction } from "../../shared/annexb-block-functions.js";
+import {
+  annexBBlockFunctions,
+  annexBDeclaringRange,
+  isScriptVarFunction,
+} from "../../shared/annexb-block-functions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { occurrenceIsWriteTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
@@ -257,9 +261,20 @@ export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
 
 /** Names that could bind a reference between this call site and the shared script environment. */
 export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
+  return namesBelowScript(site, true);
+}
+
+/**
+ * The names the scopes between `node` and its script bind, the implicit block of an `if` clause's function (B.3.4)
+ * included. Without `functionScopes` a function's own scope is left out: {@link scopeNames} over-approximates it.
+ */
+function namesBelowScript(node: ts.Node, functionScopes: boolean): ReadonlySet<string> {
   const names = new Set<string>();
-  for (let scope = site.parent; scope && !ts.isSourceFile(scope); scope = scope.parent)
-    for (const name of scopeNames(scope, false)) names.add(name);
+  for (let scope = node.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
+    if (ts.isFunctionDeclaration(scope) && scope.name && annexBDeclaringRange(scope) === scope)
+      names.add(scope.name.text);
+    if (functionScopes || !isFunctionScopeBoundary(scope)) for (const name of scopeNames(scope, false)) names.add(name);
+  }
   return names;
 }
 
@@ -278,6 +293,16 @@ export function resolvesInFunctionVarEnvironment(identifier: ts.Identifier): boo
     )
       return true;
   return false;
+}
+
+/**
+ * (#7980) Whether `identifier` names a binding a scope below its script declares: a block's, switch's, loop head's,
+ * catch's or static block's own declaration, the implicit block of an `if` clause's function (B.3.4), or an enclosing
+ * function's variable environment ({@link resolvesInFunctionVarEnvironment}). Never over-approximates, so a store it
+ * rejects may reach the script's binding or the global object.
+ */
+export function resolvesBelowScript(identifier: ts.Identifier): boolean {
+  return namesBelowScript(identifier, false).has(identifier.text) || resolvesInFunctionVarEnvironment(identifier);
 }
 
 const functionVarEnvironments = new WeakMap<ts.FunctionLikeDeclaration, ReadonlySet<string>>();

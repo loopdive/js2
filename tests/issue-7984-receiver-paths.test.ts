@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { counter } from "./helpers/prepared-wasm-counter.js";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
@@ -16,7 +17,6 @@ import {
   requiredPreparedAbortBodies,
   requiredPreparedEmission,
 } from "../src/test262/test262-prepared-entry.js";
-import type { Instr } from "../src/wasm/model/instructions.js";
 
 const script = `
   "use strict";
@@ -110,19 +110,13 @@ async function build(propertyReadProfiling?: PropertyReadProfiling) {
 
 /** Verify the two executed branches and the physical class returned by the unrelated factory. */
 function measure(mod: WasmModule) {
-  const counter = (name: string): Instr[] => {
-    const index = mod.globals.length;
-    mod.globals.push({ name, type: { kind: "i32" }, mutable: true, init: [{ op: "i32.const", value: 0 }] });
-    mod.exports.push({ name, desc: { kind: "global", index } });
-    return [{ op: "global.get", index }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "global.set", index }];
-  };
   const comparison = mod.functions.find((fn) => fn.name === "__same_read_builtin");
   if (!comparison) throw new Error("Missing builtin identity comparison");
   comparison.body.push({
     op: "if",
     blockType: { kind: "val", type: { kind: "i32" } },
-    then: [...counter("sameBuiltin"), { op: "i32.const", value: 1 }],
-    else: [...counter("otherValue"), { op: "i32.const", value: 0 }],
+    then: [...counter(mod, "sameBuiltin"), { op: "i32.const", value: 1 }],
+    else: [...counter(mod, "otherValue"), { op: "i32.const", value: 0 }],
   });
   const entries = indexPhysicalTypes(mod.types).entries;
   const layout = entries.findIndex((entry) => entry.definition.name === "$MethodReceiver");
@@ -132,8 +126,8 @@ function measure(mod: WasmModule) {
   if (signature.kind !== "func") throw new Error("Missing factory signature");
   const tmp = signature.params.length + factory.locals.length;
   factory.locals.push({ name: "observed", type: { kind: "anyref" } });
-  const plain = counter("plainRecords"),
-    promoted = counter("promotedRecords");
+  const plain = counter(mod, "plainRecords"),
+    promoted = counter(mod, "promotedRecords");
   const result = factory.body.findIndex((op) => op.op === "return");
   if (result < 0) throw new Error("Missing factory return");
   factory.body.splice(

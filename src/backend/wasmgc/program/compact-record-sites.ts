@@ -6,6 +6,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { literalPropertyKey } from "./literal-property-key.js";
 
 type Site = readonly [Instr[], number];
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
@@ -65,9 +66,7 @@ function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots
   for (const input of keys) {
     const key = input.op === "global.get" ? input : resolve(definition(input));
     if (key?.op !== "global.get") return false;
-    const literal = mod.globals[key.index],
-      last = literal?.init.at(-1);
-    if (literal?.mutable || last?.op !== "struct.new" || last.typeIdx !== slots.hashedString) return false;
+    if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) return false;
     distinct.add(key.index);
   }
   return distinct.size >= 3 && distinct.size <= RECORD_WIDTH;
