@@ -12,6 +12,7 @@ import { canonicalTypes } from "./canonical-gc-types.js";
 import { helperLayout } from "./receiver-helper-lookup.js";
 import { type HelperSites, receiverHelperSites } from "./receiver-helper-sites.js";
 import { createReceiverLayoutBodies, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { literalPropertyKey } from "./literal-property-key.js";
 
 // Bound the per-object vector, and don't add runtime support for just a handful of reads.
 const MAX_KEYS = 384;
@@ -62,9 +63,7 @@ function collectMethod(
         ops[i - 1]?.op !== "i32.const"
       )
         continue;
-      const literal = mod.globals[key.index];
-      const init = literal?.init.at(-1);
-      if (literal?.mutable || init?.op !== "struct.new" || init.typeIdx !== slots.hashedString) continue;
+      if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) continue;
       let sites = reads.get(ops);
       if (!sites) reads.set(ops, (sites = new Map()));
       sites.set(i - 3, key.index);

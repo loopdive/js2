@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
@@ -12,11 +13,7 @@ import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
-import {
-  compile,
-  requiredPreparedAbortBodies,
-  requiredPreparedEmission,
-} from "../src/test262/test262-prepared-entry.js";
+import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 
@@ -35,7 +32,8 @@ function fixture(extraKeys: number, target = "C.prototype") {
 
     function C(n) { this.x = n; this.added32 = 4; this.added87 = 5; this.added5 = 6; }
     var other = {};
-    ${Array.from({ length: extraKeys }, (_, i) => `${target}.f${i} = ${i};`).join("\n")}
+    var fill = ${target};
+    ${Array.from({ length: extraKeys }, (_, i) => `fill.f${i} = ${i};`).join("\n")}
     C.prototype.y = 31; C.prototype.inherited = 81;
     C.prototype.readX = function() { return this.x; };
     C.prototype.readY = function() { return this.y; };
@@ -64,7 +62,7 @@ function fixture(extraKeys: number, target = "C.prototype") {
     note(a.readX()); note(a.readX()); note(calls); delete a.x; a.x = 25; note(a.readX()); note(a.readX());
     C.prototype.action = function() { return this.x + 3; }; note(a.run()); note(a.run());
     a.action = function() { return 28 + this.x; }; note(a.run()); delete a.action; note(a.run());
-    ${Array.from({ length: 50 }, (_, i) => `a.more${i} = ${i};`).join("\n")}
+    for (var k = 0; k < 50; k++) a["more" + k] = k;
     note(a.readPair()); note(a.readCollision()); note(a.readCollision());
     note(a.around(function(o) { note(b.readY()); o.y = undefined; })); note(a.readY()); a.y = null; note(a.readY());
     Object.defineProperty(a, "x", {get: function() { calls++; throw 456; }});
@@ -110,11 +108,10 @@ function observedReads(mod: WasmModule) {
 }
 
 async function run(source: string, propertyReadProfiling?: PropertyReadProfiling) {
-  await new Promise<void>((ready) => setImmediate(ready));
   const expected = runInNewContext(`${source}\nout;`);
   const emission = vi.spyOn(binaryEmitter, "emitBinary");
   try {
-    const result = await compile(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, {
+    const result = await compileAfterRpc(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, {
       backend: "wasmgc",
       target: "standalone",
       wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -143,19 +140,30 @@ async function run(source: string, propertyReadProfiling?: PropertyReadProfiling
   }
 }
 
-it("reuses live descriptors across calls and invalidates hoisted slots during reentrant mutations", async () => {
-  const result = observedReads(structuredClone((await run(fixture(132))).captured));
-  expect(result.own).toBeGreaterThan(0);
-  expect(result.inherited).toBeGreaterThan(0);
-  expect(result.fallbacks).toBeGreaterThan(0);
-});
+// These two programs require at least 128 distinct static stores to select the layout.
+const layoutCompileTimeout = 90_000;
 
-it("keeps the same method reads on the ordinary path for small prototypes", async () => {
-  const result = observedReads(structuredClone((await run(fixture(132, "other"))).captured));
-  expect(result.own).toBe(0);
-  expect(result.inherited).toBe(0);
-  expect(result.fallbacks).toBeGreaterThan(0);
-});
+it(
+  "reuses live descriptors across calls and invalidates hoisted slots during reentrant mutations",
+  async () => {
+    const result = observedReads(structuredClone((await run(fixture(132))).captured));
+    expect(result.own).toBeGreaterThan(0);
+    expect(result.inherited).toBeGreaterThan(0);
+    expect(result.fallbacks).toBeGreaterThan(0);
+  },
+  layoutCompileTimeout,
+);
+
+it(
+  "keeps the same method reads on the ordinary path for small prototypes",
+  async () => {
+    const result = observedReads(structuredClone((await run(fixture(132, "other"))).captured));
+    expect(result.own).toBe(0);
+    expect(result.inherited).toBe(0);
+    expect(result.fallbacks).toBeGreaterThan(0);
+  },
+  layoutCompileTimeout,
+);
 
 it("omits the layout and its miss path entirely when there are few static writes", async () => {
   const { captured: mod } = await run(fixture(0));

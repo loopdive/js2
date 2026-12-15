@@ -7,7 +7,8 @@ export function createObjectPropertyEntryDeclaration(): NativeDeclaredType {
     kind: "struct",
     name: "$PropEntry",
     fields: [
-      { name: "key", type: { kind: "anyref" }, mutable: false },
+      // Real keys are GC strings or symbols. Private sentinels and mapped argument cells use null.
+      { name: "key", type: { kind: "eqref" }, mutable: false },
       { name: "value", type: { kind: "anyref" }, mutable: true },
       { name: "flags", type: { kind: "i32" }, mutable: true },
       { name: "seq", type: { kind: "i32" }, mutable: true },

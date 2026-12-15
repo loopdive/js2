@@ -190,6 +190,7 @@ export function objectLookupRuntime(
       { op: "local.get", index: 5 },
       { op: "local.get", index: 1 },
       { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: -19 },
       { op: "local.get", index: 2 },
       { op: "any.convert_extern" },
       { op: "local.get", index: 3 },
