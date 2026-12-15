@@ -15,7 +15,7 @@
 import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "../shared/annexb-block-functions.js";
 import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import { ts } from "../ts-api.js";
-import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
+import { isDirectEvalCall } from "../shared/body-references-own-this.js";
 import {
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
@@ -35,11 +35,7 @@ import {
   type MemberWrite,
   type NameBinding,
 } from "./realm-member-writes.js";
-import {
-  OBJECT_PROTOTYPE_KEYS,
-  REALM_GLOBAL_NAMES,
-  UNHELD_TYPED_ARRAY_CONSTRUCTORS,
-} from "./program/builtin-prototype-keys.js";
+import { REALM_GLOBAL_NAMES, isUnheldGlobalName, realmGlobalMayHold } from "./program/builtin-prototype-keys.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
@@ -286,13 +282,21 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   return { bindings, stores, declarations, escaped, writes, createCallees };
 }
 
+/**
+ * How a read of a name the program binds nowhere resolves (§9.1.1.4 the global Environment Record, whose object record
+ * is the global object): `"absent"` where no code can create it, so `typeof` is "undefined" and a read throws a
+ * ReferenceError; `"global-object"` where code may create it as a property of the global object, so the read asks that
+ * object when it runs (§9.1.1.2.1 HasBinding is HasProperty).
+ */
+export type UnboundGlobalName = "absent" | "global-object";
+
 interface BuiltinGlobalFacts {
   readonly pristine: (identifier: ts.Identifier) => boolean;
   readonly mayWriteKey: (name: string, closedSites: ReadonlySet<ts.Node>) => boolean;
-  readonly absent: (
+  readonly unboundGlobal: (
     closedSites: ReadonlySet<ts.Node>,
     lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
-  ) => (identifier: ts.Identifier) => boolean;
+  ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
 }
 
@@ -344,7 +348,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   const facts: BuiltinGlobalFacts = {
     pristine,
     mayWriteKey,
-    absent: (closedSites, lexicalEvalSources) => {
+    unboundGlobal: (closedSites, lexicalEvalSources) => {
       // A discarded eval certified to bind names only lexically cannot publish any of its
       // declarations. Its stores and property writes still participate in the whole-program proof.
       const visible = new Set(stores);
@@ -353,22 +357,22 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
       return (identifier) => {
         const name = identifier.text;
         const file = identifier.getSourceFile();
-        return (
-          writtenKeys?.has("__proto__") === false &&
+        const unbound =
           !visible.has(name) &&
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
-          // (#7978) A TypedArray constructor the realm does not hold is absent where no source declares it.
-          ((UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) && (libOnly(identifier) || !hasBinding(identifier))) ||
-            (!isProvidedGlobalName(name) &&
-              !REALM_GLOBAL_NAMES.has(name) &&
-              !OBJECT_PROTOTYPE_KEYS.has(name) &&
-              !Object.hasOwn(Object.prototype, name) &&
-              !hasBinding(identifier))) &&
-          sourceFiles.includes(file) &&
+          !realmGlobalMayHold(name) &&
+          // (#7978) A provided global the realm does not hold is unbound where only the lib declares it.
+          (!hasBinding(identifier) || (isUnheldGlobalName(name) && libOnly(identifier))) &&
+          sourceFiles.includes(file);
+        if (!unbound) return undefined;
+        if (
+          writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
           !mayWriteKey(name, closedSites)
-        );
+        )
+          return "absent";
+        return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },
     foldsBuiltinMember: (identifier) => {
@@ -387,16 +391,55 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
 }
 
 /**
- * Prove that a name cannot resolve anywhere in the closed source graph. `closedSites` are the callees of the literal
- * dynamic-code sites whose texts are sources of the graph (#7487): they run no code the graph does not hold.
+ * How a name nothing in the closed source graph binds resolves ({@link UnboundGlobalName}): absent where no code can
+ * create it as a global property. `closedSites` are the callees of the literal dynamic-code sites whose texts are
+ * sources of the graph (#7487): they run no code the graph does not hold.
  */
-export function absentProgramGlobal(
+export function unboundProgramGlobal(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   closedSites: ReadonlySet<ts.Node>,
   lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
-): (identifier: ts.Identifier) => boolean {
-  return builtinGlobalFacts(checker, sourceFiles).absent(closedSites, lexicalEvalSources);
+): (identifier: ts.Identifier) => UnboundGlobalName | undefined {
+  return builtinGlobalFacts(checker, sourceFiles).unboundGlobal(closedSites, lexicalEvalSources);
+}
+
+/**
+ * (#8004) Whether a scope between `identifier` and the global environment may gain a binding no source spells: an
+ * enclosing `with` statement's object, or the variable environment of an enclosing function (or the Script) that a
+ * direct eval of unseen text declares into (§19.2.1.3 EvalDeclarationInstantiation). Indirect eval and `Function`
+ * declare into the global environment, which the read asks at run time.
+ */
+function enclosingScopeMayBindUnseen(identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>): boolean {
+  if (ts.findAncestor(identifier, ts.isWithStatement)) return true;
+  const scopes = new Set(ancestorScopes(identifier));
+  return directEvalCalls(identifier.getSourceFile()).some(
+    (call) => !closedSites.has(call.expression) && scopes.has(ancestorScopes(call)[0]!),
+  );
+}
+
+/** The variable scopes enclosing `node`, innermost first: each function, then the source file. */
+function ancestorScopes(node: ts.Node): ts.Node[] {
+  const scopes: ts.Node[] = [];
+  for (let current = node.parent; current; current = current.parent)
+    if (ts.isFunctionLike(current) || ts.isSourceFile(current)) scopes.push(current);
+  return scopes;
+}
+
+const directEvalCallCache = new WeakMap<ts.SourceFile, readonly ts.CallExpression[]>();
+
+function directEvalCalls(file: ts.SourceFile): readonly ts.CallExpression[] {
+  let calls = directEvalCallCache.get(file);
+  if (!calls) {
+    const found: ts.CallExpression[] = [];
+    const visit = (node: ts.Node): void => {
+      if (isDirectEvalCall(node)) found.push(node as ts.CallExpression);
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    directEvalCallCache.set(file, (calls = found));
+  }
+  return calls;
 }
 
 /** Whether code in the closed program could write this property of the global object through a receiver alias. */

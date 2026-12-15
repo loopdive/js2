@@ -87,6 +87,20 @@ const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "Temporal",
 ]);
 
+/**
+ * (#8004) The provided names that are no ECMAScript global but a host's (HTML's `structuredClone`, the timers, Node's
+ * `process`): a realm without a host has no such property on its global object.
+ */
+export const HOST_ONLY_GLOBAL_NAMES: ReadonlySet<string> = new Set([
+  "structuredClone",
+  "queueMicrotask",
+  "setTimeout",
+  "clearTimeout",
+  "setInterval",
+  "clearInterval",
+  "process",
+]);
+
 /** Names the language or host can provide even when the checker has no declaration. */
 export function isProvidedGlobalName(name: string): boolean {
   return GLOBAL_VALUE_NAMES.has(name) || HOST_GLOBAL_NAMES.has(name);

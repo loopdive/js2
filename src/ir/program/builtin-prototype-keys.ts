@@ -10,6 +10,7 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
+import { HOST_ONLY_GLOBAL_NAMES, isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
@@ -377,6 +378,26 @@ export const isRealmCatalogKey = (key: string, holdsCollections: boolean): boole
 
 /** The string keys `Object.prototype` owns (§20.1.3, Annex B.2.2 included). */
 export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
+
+/**
+ * (#8004) A provided global the native realm does not hold: a TypedArray constructor of a later edition
+ * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`) or a host's name (`HOST_ONLY_GLOBAL_NAMES`). Its global object has no such
+ * property, whatever the lib declares.
+ */
+export const isUnheldGlobalName = (name: string): boolean =>
+  UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) || HOST_ONLY_GLOBAL_NAMES.has(name);
+
+/**
+ * (#8004) Whether the realm's global environment may hold a binding of `name` before any code runs: a provided or realm
+ * global it does not leave out ({@link isUnheldGlobalName}), or a key of `Object.prototype`, the global object's
+ * [[Prototype]]. Any other name is a property of the global object only once code creates it.
+ */
+export const realmGlobalMayHold = (name: string): boolean =>
+  !isUnheldGlobalName(name) &&
+  (isProvidedGlobalName(name) ||
+    REALM_GLOBAL_NAMES.has(name) ||
+    OBJECT_PROTOTYPE_KEYS.has(name) ||
+    Object.hasOwn(Object.prototype, name));
 
 const accessorKeys = (...intrinsicIds: readonly string[]): ReadonlySet<string> =>
   stringKeys(propertiesOf(intrinsicIds).filter((property) => property.kind === "accessor"));

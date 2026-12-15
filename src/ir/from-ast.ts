@@ -1106,9 +1106,9 @@ export interface IrFromAstResolver
   isAmbientBinding?(node: ts.Identifier): boolean;
   /** (#7118) Every declaration of the identifier's symbol is a lib one. */
   isLibOnlyBinding?(node: ts.Identifier): boolean;
-  /** (#7354 Ty) Closed world: a name the program does not declare is absent from its global environment. */
   withFallbackIsGlobalProperty?(id: ts.Identifier, outer: ts.WithStatement): boolean;
-  unresolvedNameIsAbsent?(node: ts.Identifier): boolean;
+  /** (#7354 Ty, #8004) How a name the program does not declare resolves: absent, or the global object's property. */
+  unboundGlobalName?(node: ts.Identifier): import("./builtin-global-binding.js").UnboundGlobalName | undefined;
   /** (#7127) The module's builtin-prototype brand companion is seeded. */
   builtinProtoCompanionSeeded?(): boolean;
   /** (#7106 lever O) The program has a runtime-eval site that may run. */
@@ -5208,7 +5208,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
           className: global.className,
         });
       }
-      case "eval-global-property":
+      case "global-object-property":
         return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead);
       case "script-property":
       case "ambient-intrinsic":
@@ -7760,8 +7760,10 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
 
   const direct = cx.directCalls?.get(expr);
   if (!direct) {
-    if (classifyIdentifierRead(expr.expression, cx).kind === "unresolvable-read")
-      return functionObjects.lowerUnresolvableRead(calleeName, cx.builder);
+    const read = classifyIdentifierRead(expr.expression, cx).kind;
+    if (read === "unresolvable-read") return functionObjects.lowerUnresolvableRead(calleeName, cx.builder);
+    if (read === "global-object-property")
+      return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
     demoteToLegacy(
       "call-graph-closure",
       `ir/from-ast: direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`,
