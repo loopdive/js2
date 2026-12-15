@@ -78,14 +78,14 @@ function probe(bits: number, limit: number, index: number, budget: number, body:
 }
 
 function transition(d: RecordLayout, edges: number, literals: number, bits: number): WasmFunction {
-  const { at, locals } = localSlotTable(3, {
+  const { at, locals } = localSlotTable(4, {
     hash: { name: "hash", type: i32 },
     slot: { name: "slot", type: i32 },
     budget: { name: "budget", type: i32 },
     candidate: { name: "candidate", type: nullable(d.shape) },
     literal: { name: "literal", type: i32 },
   });
-  const hash = () => field(d.hashedString, HASHED_STRING_HASH_FIELD);
+  const keyHash = 3;
   // A parent is immutable and fixes the next ordinal. Only a miss needs to
   // authenticate the literal. Cache hits check both identities, including collisions.
   return {
@@ -98,8 +98,7 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
       field(d.shape, 2),
       n(0x01000193),
       { op: "i32.mul" },
-      get(1),
-      hash(),
+      get(keyHash),
       { op: "i32.xor" },
       tee(at.hash),
       get(at.hash),
@@ -136,8 +135,7 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
       n(LOOKUP_ONLY_ORDINAL),
       { op: "i32.eq" },
       ifEmpty([nil(d.shape), { op: "return" }]),
-      get(1),
-      hash(),
+      get(keyHash),
       ...probe(
         bits,
         literalProbes,
@@ -188,7 +186,7 @@ export function installRecordShapes(
   types.push(
     { kind: "array", name: "$RecordTransitions", element: nullable(d.shape), mutable: true },
     { kind: "array", name: "$RecordLiterals", element: { kind: "eqref" }, mutable: false },
-    { kind: "func", params: [ref(d.shape), nullable(d.hashedString), i32], results: [nullable(d.shape)] },
+    { kind: "func", params: [ref(d.shape), nullable(d.hashedString), i32, i32], results: [nullable(d.shape)] },
   );
   globals.push(
     {
