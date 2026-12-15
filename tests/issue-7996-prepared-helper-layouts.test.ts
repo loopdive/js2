@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { counter } from "./helpers/prepared-wasm-counter.js";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
@@ -108,13 +109,6 @@ async function compileReader() {
   } finally {
     emission.mockRestore();
   }
-}
-
-function counter(mod: WasmModule, name: string): Instr[] {
-  const index = mod.globals.length;
-  mod.globals.push({ name, type: { kind: "i32" }, mutable: true, init: [{ op: "i32.const", value: 0 }] });
-  mod.exports.push({ name, desc: { kind: "global", index } });
-  return [{ op: "global.get", index }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "global.set", index }];
 }
 
 // Count actual descriptor reuse, excluding ordinary lookups that populate a cold slot.

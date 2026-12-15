@@ -30,6 +30,7 @@ export interface NativeReceiverSlots {
     readonly undefinedGlobal: number;
   };
   readonly recordsOnly?: boolean;
+  readonly getter?: { readonly call: number; readonly match: number; readonly source: number };
   readonly createWithPrototype: number;
   readonly findOwn: number;
   readonly receiver: number;
@@ -77,6 +78,81 @@ function promoteReceiver(original: WasmFunction, object: number, subtype: number
   };
 }
 
+/** Only a tombstone (including the empty sentinel) requires a new lookup. A live
+ * binding may have changed kind or getter since its last use. Read it again on every
+ * miss and publish a new binding before invoking any JS, never after re-entry. */
+function resolveEntry(
+  slots: NativeReceiverSlots,
+  at: { owner: number; entry: number; parent: number; closure: number },
+  layout: Instr[],
+  identityOnly: Instr[],
+  ownOnly: boolean,
+): Instr[] {
+  const { object, propEntry, stringWrapper, propMap } = slots;
+  const getter = ownOnly ? undefined : slots.getter;
+  const miss: Instr = { op: "br_if", depth: 0 };
+  // With a getter dispatcher the lookup is inside the tombstone check.
+  const parentMiss: Instr = { op: "br_if", depth: getter ? 2 : 1 };
+  const find: Instr[] = [get(1), { op: "call", funcIdx: slots.findOwn }, tee(at.entry), { op: "ref.is_null" }];
+  const resolve: Instr[] = [
+    get(at.owner),
+    ...find,
+    ownOnly
+      ? miss
+      : ifEmpty([
+          get(at.owner),
+          field(object, OBJECT_FIELD.proto),
+          tee(at.parent),
+          { op: "ref.is_null" },
+          parentMiss,
+          ...(stringWrapper === undefined
+            ? []
+            : [get(at.parent), { op: "ref.test", typeIdx: stringWrapper } as const, parentMiss]),
+          get(at.parent),
+          ...identityOnly,
+          parentMiss,
+          get(at.parent),
+          ...find,
+          parentMiss,
+        ]),
+    ...(getter ? [] : [...maskOwnDataEntryFlags(propEntry, at.entry), miss]),
+    ...layout,
+    get(3),
+    get(at.entry),
+    { op: "array.set", typeIdx: slots.propMap },
+  ];
+  if (!getter) return resolve;
+  return [
+    ...layout,
+    get(3),
+    { op: "array.get", typeIdx: propMap },
+    tee(at.entry),
+    field(propEntry, PROP_ENTRY_FIELD.flags),
+    n(flags.tombstone),
+    { op: "i32.and" },
+    ifEmpty(resolve),
+    get(at.entry),
+    field(propEntry, PROP_ENTRY_FIELD.flags),
+    n(flags.accessor),
+    { op: "i32.and" },
+    ifEmpty([
+      // As in buildAccessorCall, authenticate the *current* source closure.
+      // Builtins and absent getters continue through ordinary Get.
+      get(at.entry),
+      field(propEntry, PROP_ENTRY_FIELD.get),
+      tee(at.closure),
+      { op: "call", funcIdx: getter.match },
+      n(getter.source),
+      { op: "i32.ne" },
+      { op: "br_if", depth: 1 },
+      get(0),
+      get(at.closure),
+      { op: "call", funcIdx: getter.call },
+      { op: "return" },
+    ]),
+  ];
+}
+
 /** Resolve at most one prototype edge. The native own probes never invoke accessors or run JS. */
 function bindLayout(
   slots: NativeReceiverSlots,
@@ -84,19 +160,21 @@ function bindLayout(
   subtype: number,
   slot: number,
   fused: number,
+  moduleFields?: number,
 ): WasmFunction {
-  const { object, propEntry, stringWrapper } = slots;
+  const { object, propEntry } = slots;
+  const ownerType = moduleFields === undefined ? subtype : object;
   const { at, locals } = localSlotTable(4, {
-    owner: { name: "owner", type: nullable(subtype) },
+    owner: { name: "owner", type: nullable(ownerType) },
     entry: { name: "entry", type: nullable(propEntry) },
     parent: { name: "parent", type: nullable(object) },
+    closure: { name: "getter", type: anyref },
   });
   const miss: Instr = { op: "br_if", depth: 0 };
-  const parentMiss: Instr = { op: "br_if", depth: 1 };
   const identityOnly: Instr[] = [field(object, OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }];
-  const find: Instr[] = [get(1), { op: "call", funcIdx: slots.findOwn }, tee(at.entry), { op: "ref.is_null" }];
+  const layout = moduleFields === undefined ? [get(at.owner), field(subtype, slot)] : [global(moduleFields)];
   return {
-    name: "__bind_layout",
+    name: moduleFields === undefined ? "__bind_layout" : "__bind_module_field",
     typeIdx,
     exported: false,
     locals,
@@ -106,7 +184,7 @@ function bindLayout(
         blockType: empty,
         body: [
           get(0),
-          { op: "ref.test", typeIdx: subtype },
+          { op: "ref.test", typeIdx: ownerType },
           { op: "i32.eqz" },
           miss,
           global(slots.state),
@@ -114,35 +192,15 @@ function bindLayout(
           { op: "i32.ne" },
           miss,
           get(0),
-          { op: "ref.cast", typeIdx: subtype },
+          { op: "ref.cast", typeIdx: ownerType },
           tee(at.owner),
           ...identityOnly,
           miss,
-          get(at.owner),
-          ...find,
-          ifEmpty([
-            get(at.owner),
-            field(object, OBJECT_FIELD.proto),
-            tee(at.parent),
-            { op: "ref.is_null" },
-            parentMiss,
-            ...(stringWrapper === undefined
-              ? []
-              : [get(at.parent), { op: "ref.test", typeIdx: stringWrapper } as const, parentMiss]),
-            get(at.parent),
-            ...identityOnly,
-            parentMiss,
-            get(at.parent),
-            ...find,
-            parentMiss,
-          ]),
-          ...maskOwnDataEntryFlags(propEntry, at.entry),
-          miss,
-          get(at.owner),
-          field(subtype, slot),
-          get(3),
-          get(at.entry),
-          { op: "array.set", typeIdx: slots.propMap },
+          // Module fields are own-only. Avoid forcing a lazy record into ordinary storage.
+          ...(moduleFields === undefined
+            ? []
+            : [get(at.owner), field(object, OBJECT_FIELD.props), { op: "ref.is_null" } as const, miss]),
+          ...resolveEntry(slots, at, layout, identityOnly, moduleFields !== undefined),
           get(at.entry),
           field(propEntry, PROP_ENTRY_FIELD.value),
           { op: "return" },
@@ -171,7 +229,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
   const sentinel = mod.globals.length;
   const misses = sentinel + 1;
   const nil: Instr = { op: "ref.null", typeIdx: flags.noneHeap };
-  const table = (): Instr[] => [global(sentinel), n(size), { op: "array.new", typeIdx: propMap }];
+  const table = (length = size): Instr[] => [global(sentinel), n(length), { op: "array.new", typeIdx: propMap }];
   const functions = [...mod.functions];
   functions[createWithPrototype] = promoteReceiver(functions[createWithPrototype]!, object, subtype, table());
   const retire = functions.length;
@@ -220,7 +278,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         name: "unresolved",
         type: { kind: "ref", typeIdx: propEntry },
         mutable: false,
-        init: [nil, nil, n(unavailable), n(0), nil, nil, { op: "struct.new", typeIdx: propEntry }],
+        init: [{ op: "ref.null.eq" }, nil, n(unavailable), n(0), nil, nil, { op: "struct.new", typeIdx: propEntry }],
       },
       { name: "unresolvedLayout", type: { kind: "ref", typeIdx: propMap }, mutable: false, init: table() },
     ],
@@ -229,6 +287,20 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
   return {
     module,
     retire,
+    moduleFields(index: number, length: number) {
+      return {
+        vector: {
+          name: "moduleFields",
+          type: { kind: "ref" as const, typeIdx: propMap },
+          mutable: false,
+          init: table(length),
+        },
+        bind: bindLayout(slots, subtype + 2, subtype, slot, fused, index),
+        clear(start: number, count: number): Instr[] {
+          return [global(index), n(start), global(sentinel), n(count), { op: "array.fill", typeIdx: propMap }];
+        },
+      };
+    },
     view(receiver: number, layout: number): Instr[] {
       return [
         get(receiver),
@@ -242,22 +314,30 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         set(layout),
       ];
     },
-    read(layout: number, cell: number, base: Instr, key: Instr, diagnostic: Instr, index: number): Instr[] {
-      // A descriptor keeps its identity through growth. Deletion tombstones it, accessor conversion
-      // changes its flags, and a plain value write is observed by the load on every hit.
+    read(
+      layout: Instr,
+      value: number,
+      base: Instr,
+      key: Instr,
+      diagnostic: Instr,
+      index: number,
+      resolve = bind,
+    ): Instr[] {
+      // The sentinel, tombstoneOwnEntry and data-to-accessor conversion all clear
+      // value before JS can observe the entry. A non-null load thus proves a data hit
+      // for this bound read only. A null payload can also be data: resolve its kind.
       return [
-        get(layout),
+        layout,
         n(index),
         { op: "array.get", typeIdx: propMap },
-        tee(cell),
-        field(propEntry, PROP_ENTRY_FIELD.flags),
-        n(unavailable),
-        { op: "i32.and" },
+        field(propEntry, PROP_ENTRY_FIELD.value),
+        tee(value),
+        { op: "ref.is_null" },
         {
           op: "if",
           blockType: { kind: "val", type: anyref },
-          then: [base, key, diagnostic, n(index), { op: "call", funcIdx: bind }],
-          else: [get(cell), field(propEntry, PROP_ENTRY_FIELD.value)],
+          then: [base, key, diagnostic, n(index), { op: "call", funcIdx: resolve }],
+          else: [get(value)],
         },
       ];
     },

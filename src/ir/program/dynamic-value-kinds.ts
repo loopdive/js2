@@ -220,6 +220,11 @@ export interface ProgramObjects {
   readonly mutableObjectStatics?: boolean;
   readonly globalObject: boolean;
   readonly argumentsObjects?: true;
+  /**
+   * (#7979) The program may call Reflect.apply or Reflect.construct (it reads either, or Reflect as a value), whose
+   * CreateListFromArrayLike the built-in caller's element read serves (`withArgumentList`).
+   */
+  readonly reflectLists?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   /**
@@ -277,12 +282,14 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
  * (`dynamic-builtin-call.ts`), so the caller exists: the source spells a Function.prototype method held by name (every
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a
- * built-in's name as a value, or names `Function`, whose prototype is callable.
+ * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
+ * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort.
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
   objects.methodValues.size > 0 ||
-  objects.realmFamilies.has("function");
+  objects.realmFamilies.has("function") ||
+  objects.realmFamilies.has("reflect");
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {

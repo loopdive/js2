@@ -29,7 +29,11 @@ import {
 } from "../resources/native-realm-collections.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
-import { builtinThrow, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import {
+  builtinThrow,
+  builtinUndefined,
+  sourceClosureOrdinal,
+} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type {
   PreparedIrProgram,
@@ -1091,6 +1095,7 @@ export function requireCompletedNativeRuntimeSlots(
         }
       : undefined;
   const methods = pack && hasLayoutOpportunity(pack.requirements);
+  const accessor = methods && invocation && nativeInvocationAccessorCalls(tx, invocation);
   const predicates = [
     number?.dynamicValues?.isUndefined,
     number?.dynamicValues?.isString,
@@ -1104,6 +1109,13 @@ export function requireCompletedNativeRuntimeSlots(
         receiverLayout: {
           records,
           recordsOnly: !methods,
+          ...(accessor && {
+            getter: {
+              call: tx.physicalIndex(accessor.get),
+              match: tx.physicalIndex(k.kernel.functions.match),
+              source: sourceClosureOrdinal(k.kernel),
+            },
+          }),
           receiver: tx.physicalIndex(invocation.receiver),
           createWithPrototype: tx.physicalIndex(k.storage.createWithPrototype),
           findOwn: tx.physicalIndex(k.lookup.findOwn),

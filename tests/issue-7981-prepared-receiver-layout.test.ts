@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { counter } from "./helpers/prepared-wasm-counter.js";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
@@ -10,13 +12,10 @@ import {
 import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { WasmModule } from "../src/ir/types.js";
+import { i32Const, ifEmpty, localGet } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
-import {
-  compile,
-  requiredPreparedAbortBodies,
-  requiredPreparedEmission,
-} from "../src/test262/test262-prepared-entry.js";
-import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 
 function fixture(extraKeys: number, target = "C.prototype") {
@@ -34,7 +33,8 @@ function fixture(extraKeys: number, target = "C.prototype") {
 
     function C(n) { this.x = n; this.added32 = 4; this.added87 = 5; this.added5 = 6; }
     var other = {};
-    ${Array.from({ length: extraKeys }, (_, i) => `${target}.f${i} = ${i};`).join("\n")}
+    var fill = ${target};
+    ${Array.from({ length: extraKeys }, (_, i) => `fill.f${i} = ${i};`).join("\n")}
     C.prototype.y = 31; C.prototype.inherited = 81;
     C.prototype.readX = function() { return this.x; };
     C.prototype.readY = function() { return this.y; };
@@ -59,24 +59,38 @@ function fixture(extraKeys: number, target = "C.prototype") {
     note(a.readY()); note(a.readY()); delete C.prototype.y; note(a.readY()); C.prototype.y = 71; note(a.readY());
 
     delete a.added5; note(a.readCollision()); a.added5 = 11; note(a.readCollision()); note(a.readCollision());
+    a.x = null; note(a.readX()); note(a.readX());
+    a.x = undefined; note(a.readX()); note(a.readX()); a.x = 9; note(a.readX());
     Object.defineProperty(a, "x", {configurable: true, get: function() { calls++; return 107; }});
     note(a.readX()); note(a.readX()); note(calls); delete a.x; a.x = 25; note(a.readX()); note(a.readX());
     C.prototype.action = function() { return this.x + 3; }; note(a.run()); note(a.run());
     a.action = function() { return 28 + this.x; }; note(a.run()); delete a.action; note(a.run());
-    ${Array.from({ length: 50 }, (_, i) => `a.more${i} = ${i};`).join("\n")}
+    for (var k = 0; k < 50; k++) a["more" + k] = k;
     note(a.readPair()); note(a.readCollision()); note(a.readCollision());
     note(a.around(function(o) { note(b.readY()); o.y = undefined; })); note(a.readY()); a.y = null; note(a.readY());
     Object.defineProperty(a, "x", {get: function() { calls++; throw 456; }});
     try { note(a.readX()); } catch(e) { note("caught" + e); }
     note(calls);
-  `;
-}
 
-function counter(mod: WasmModule, name: string): Instr[] {
-  const index = mod.globals.length;
-  mod.globals.push({ name, type: { kind: "i32" }, mutable: true, init: [{ op: "i32.const", value: 0 }] });
-  mod.exports.push({ name, desc: { kind: "global", index } });
-  return [{ op: "global.get", index }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "global.set", index }];
+    var seen = 0;
+    C.prototype.readLive = function() { return this.live; };
+    Object.defineProperty(C.prototype, "live", {get: function() {
+      note(this === a);
+      if (++seen !== 2) return null;
+      Object.defineProperty(this, "live", {configurable: true, get: function() {
+        note(this === a);
+        Object.defineProperty(this, "live", {get: function() { return undefined; }});
+        return this.readLive();
+      }});
+      return this.readLive();
+    }});
+    note(a.readLive()); note(a.readLive()); note(a.readLive());
+    delete a.live; note(a.readLive());
+    Object.defineProperty(a, "live", {get: function() { throw 93; }});
+    try { note(a.readLive()); } catch(e) { note(e); }
+    Object.defineProperty(a, "y", {set: function() { throw 88; }});
+    note(a.readY()); note(a.readY());
+  `;
 }
 
 // Count actual direct reads and calls into the original generic continuation.
@@ -89,6 +103,7 @@ function observedReads(mod: WasmModule) {
   const calls = (op: Instr, target: number) => op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === target;
   const own = counter(mod, "ownHits");
   const inherited = counter(mod, "inheritedHits");
+  let liveSlot = -1;
   const literal = (index: number, name: string) =>
     mod.globals[index]!.init.some((op) => op.op === "i32.const" && op.value === nativeStringLiteralHash(name));
   for (const fn of mod.functions) {
@@ -99,28 +114,47 @@ function observedReads(mod: WasmModule) {
       // These two keys are only ever defined on the instance and prototype respectively.
       if (literal(key.index, "x")) op.else.unshift(...own);
       if (literal(key.index, "inherited")) op.else.unshift(...inherited);
+      const slot = op.then[3];
+      if (literal(key.index, "live") && slot?.op === "i32.const") liveSlot = slot.value;
     });
   }
-  const body = mod.functions[bind]!.body;
-  const fallback = body.findIndex((op) => calls(op, generic));
-  expect(fallback).toBeGreaterThanOrEqual(0);
-  body.splice(fallback, 0, ...counter(mod, "fallbacks"));
+  // Isolate this.live so setter-only reads and misses can still take the ordinary path.
+  expect(liveSlot).toBeGreaterThanOrEqual(0);
+  const getter = mod.functions.findIndex((fn) => fn.name === "__call_fn_method_0");
+  const find = mod.functions.findIndex((fn) => fn.name === "__ordinary_object_findOwn");
+  const live = (id: string): Instr[] => [localGet(3), i32Const(liveSlot), { op: "i32.eq" }, ifEmpty(counter(mod, id))];
+  const direct = live("liveGetters");
+  const probes = live("liveProbes");
+  const fallback = [...counter(mod, "fallbacks"), ...live("liveFallbacks")];
+  function instrument(ops: Instr[]) {
+    for (let i = ops.length - 1; i >= 0; i--) {
+      const op = ops[i]!;
+      walkChildren(op, instrument);
+      if (calls(op, getter)) ops.splice(i, 0, ...direct);
+      if (calls(op, find)) ops.splice(i, 0, ...probes);
+      if (calls(op, generic)) ops.splice(i, 0, ...fallback);
+    }
+  }
+  instrument(mod.functions[bind]!.body);
   const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
   const exports = new WebAssembly.Instance(wasm).exports;
   (exports.__module_init as () => void)();
+  const count = (id: string) => (exports[id] as WebAssembly.Global).value as number;
   return {
-    own: (exports.ownHits as WebAssembly.Global).value,
-    inherited: (exports.inheritedHits as WebAssembly.Global).value,
-    fallbacks: (exports.fallbacks as WebAssembly.Global).value,
+    own: count("ownHits"),
+    inherited: count("inheritedHits"),
+    fallbacks: count("fallbacks"),
+    getters: count("liveGetters"),
+    probes: count("liveProbes"),
+    liveFallbacks: count("liveFallbacks"),
   };
 }
 
 async function run(source: string, propertyReadProfiling?: PropertyReadProfiling) {
-  await new Promise<void>((ready) => setImmediate(ready));
   const expected = runInNewContext(`${source}\nout;`);
   const emission = vi.spyOn(binaryEmitter, "emitBinary");
   try {
-    const result = await compile(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, {
+    const result = await compileAfterRpc(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, {
       backend: "wasmgc",
       target: "standalone",
       wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -149,19 +183,35 @@ async function run(source: string, propertyReadProfiling?: PropertyReadProfiling
   }
 }
 
-it("reuses live descriptors across calls and invalidates hoisted slots during reentrant mutations", async () => {
-  const result = observedReads(structuredClone((await run(fixture(132))).captured));
-  expect(result.own).toBeGreaterThan(0);
-  expect(result.inherited).toBeGreaterThan(0);
-  expect(result.fallbacks).toBeGreaterThan(0);
-});
+// These two programs require at least 128 distinct static stores to select the layout.
+const layoutCompileTimeout = 90_000;
 
-it("keeps the same method reads on the ordinary path for small prototypes", async () => {
-  const result = observedReads(structuredClone((await run(fixture(132, "other"))).captured));
-  expect(result.own).toBe(0);
-  expect(result.inherited).toBe(0);
-  expect(result.fallbacks).toBeGreaterThan(0);
-});
+it(
+  "reuses live descriptors across calls and invalidates hoisted slots during reentrant mutations",
+  async () => {
+    const result = observedReads(structuredClone((await run(fixture(132))).captured));
+    expect(result.own).toBeGreaterThan(0);
+    expect(result.inherited).toBeGreaterThan(0);
+    expect(result.fallbacks).toBeGreaterThan(0);
+    expect(result.getters).toBe(7); // Three inherited, three own (including re-entry), one throwing.
+    expect(result.probes).toBe(6); // Two inherited bindings (two probes each) and two own bindings.
+    expect(result.liveFallbacks).toBe(0);
+  },
+  layoutCompileTimeout,
+);
+
+it(
+  "keeps the same method reads on the ordinary path for small prototypes",
+  async () => {
+    const result = observedReads(structuredClone((await run(fixture(132, "other"))).captured));
+    expect(result.own).toBe(0);
+    expect(result.inherited).toBe(0);
+    expect(result.fallbacks).toBeGreaterThan(0);
+    expect(result.getters).toBe(0);
+    expect(result.liveFallbacks).toBe(7);
+  },
+  layoutCompileTimeout,
+);
 
 it("omits the layout and its miss path entirely when there are few static writes", async () => {
   const { captured: mod } = await run(fixture(0));
