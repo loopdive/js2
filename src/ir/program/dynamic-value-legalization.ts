@@ -105,7 +105,7 @@ import {
   objectKinds,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { functionValueOperand } from "./function-value-projection.js";
+import { constructorCandidate, functionValueOperand, projectedClosure } from "./function-value-projection.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
 import {
   carrierClosureSubtype,
@@ -140,15 +140,26 @@ function unadmittedValue(
   return `a value of type ${type?.kind === "val" ? type.val.kind : type?.kind}`;
 }
 
-/** How often each value is read, by instructions at any depth and by block terminators. */
-function valueUseCounts(fn: IrFunction): ReadonlyMap<IrValueId, number> {
+/** Count reads and associate projected closures with their source binding in the same walk. */
+function valueUses(fn: IrFunction, definitions?: ReadonlyMap<IrValueId, IrInstr>) {
+  let constructors: Map<IrValueId, string | null> | undefined;
   const useCounts = new Map<IrValueId, number>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
   for (const block of fn.blocks) {
-    for (const root of block.instrs) forEachInstrDeep(root, (instr) => directUses(instr).forEach(countUse));
+    for (const root of block.instrs)
+      forEachInstrDeep(root, (instr) => {
+        directUses(instr).forEach(countUse);
+        if (instr.kind !== "global.set" || !definitions) return;
+        const closure = projectedClosure(instr.value, definitions);
+        if (closure === undefined) return;
+        const id = constructorCandidate(instr);
+        if (!id) return;
+        constructors ??= new Map();
+        constructors.set(closure, constructors.has(closure) ? null : id);
+      });
     collectTerminatorUses(block).forEach(countUse);
   }
-  return useCounts;
+  return { useCounts, constructors };
 }
 
 /**
@@ -233,7 +244,8 @@ export function legalizeDynamicValues(
     memberAccess,
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const useCounts = valueUseCounts(fn);
+  const guardConstructors = program.objects.functions && program.observesNewTarget === false;
+  const { useCounts, constructors } = valueUses(fn, guardConstructors ? definitions : undefined);
   const typeofs = typeofComparisons(fn, useCounts);
   // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
   const withSense = (instr: IrInstr, negate: boolean, positive: (result: IrValueId) => IrInstr[]): IrInstr[] => {
@@ -284,6 +296,10 @@ export function legalizeDynamicValues(
 
   const expand = (instr: IrInstr): readonly IrInstr[] => {
     switch (instr.kind) {
+      case "closure.new": {
+        const prototypeMethod = constructors?.get(instr.result!);
+        return [prototypeMethod ? { ...instr, prototypeMethod } : instr];
+      }
       case "box":
         if (instr.toType.kind !== "dynamic") return [instr];
         return intoCarrier(instr, instr.value, carrierKindOf(instr.value, types, definitions, instr.toType.tag));
@@ -350,12 +366,13 @@ export function legalizeDynamicValues(
       case "dyn.construct": {
         const ctor = realmConstructorOf(instr.callee, definitions);
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
+        const candidate = guardConstructors ? constructorCandidate(definitions.get(instr.callee)) : undefined;
         // (#7978) A TypedArray constructor reached through a value is constructed as one named in the source.
         return holdsFamily(program, "typedArray") && kinds.kindsOf(instr.callee).includes("function")
           ? constructTypedArrayThroughValue(objectStatics, instr, (r) =>
-              dynamicConstruct(functionOperations, { ...instr, result: r }),
+              dynamicConstruct(functionOperations, { ...instr, result: r }, candidate),
             )
-          : dynamicConstruct(functionOperations, instr);
+          : dynamicConstruct(functionOperations, instr, candidate);
       }
       case "dyn.instanceof":
         return dynamicInstanceOf(functionOperations, instr);
