@@ -1,7 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-
 const SCHEMA = "wasmgc-own-data-reads-v1";
 export const counterExport = "__js2_pgo_read_count";
 export const siteCountPrefix = "__js2_pgo_read_sites_";
@@ -53,33 +51,4 @@ export function hotOwnDataSites(profile: PropertyReadProfile, moduleSha256: stri
 export interface PropertyReadTrainingRequest<M> {
   readonly request: PropertyReadProfiling;
   readonly fingerprint: (baseline: M) => string;
-}
-
-export function checkTrainingExports(module: PhysicalModuleStorage): void {
-  if (module.exports.some((e) => e.name === counterExport || e.name.startsWith(siteCountPrefix)))
-    throw new Error("WasmGC property-read training export collision");
-}
-
-/** An explicitly trained module with no eligible property reads reports a verified empty profile. */
-export function emptyPropertyReadProfile<M extends PhysicalModuleStorage>(
-  module: M,
-  training: PropertyReadTrainingRequest<M>,
-): M {
-  const digest = training.fingerprint(module);
-  if (training.request.mode === "use") {
-    const { profile } = training.request;
-    hotOwnDataSites(profile, digest);
-    if (profile.sites.length) throw new Error("WasmGC property-read site count mismatch");
-    return module;
-  }
-  checkTrainingExports(module);
-  const index = module.globals.length + module.imports.filter((i) => i.desc.kind === "global").length;
-  return {
-    ...module,
-    globals: [
-      ...module.globals,
-      { name: "propertyReadSiteCount", type: { kind: "i32" }, mutable: false, init: [{ op: "i32.const", value: 0 }] },
-    ],
-    exports: [...module.exports, { name: siteCountPrefix + digest, desc: { kind: "global", index } }],
-  };
 }

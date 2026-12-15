@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { emptyPropertyReadProfile, type PropertyReadTrainingRequest } from "./property-read-profile.js";
+import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -62,7 +62,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   closed: M,
   training?: PropertyReadTrainingRequest<M>,
 ): M {
-  const unchanged = () => (training ? emptyPropertyReadProfile(closed, training) : closed);
+  const unchanged = () => (training ? profileOwnDataReads(closed, training) : closed);
   const slots = slotsByTypes.get(original.types);
   if (!slots) return unchanged();
 
@@ -118,10 +118,9 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   )
     return unchanged();
 
-  const movesLocal = (op: Instr) => op.op === "local.get" || op.op === "local.tee" || op.op === "local.set";
   let fastUsesReceiver = false;
   walkInstructionDag([fast], (op) => {
-    if (movesLocal(op) && op.index === 2) fastUsesReceiver = true;
+    if (isLocalAccess(op) && op.index === 2) fastUsesReceiver = true;
   });
   if (fastUsesReceiver) return unchanged();
 
@@ -213,7 +212,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
 
   // Parameter two carries the diagnostic index. Its former receiver moves to the first local.
   const shift = (ops: Instr[]): Instr[] =>
-    ops.map((op) => (movesLocal(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
+    ops.map((op) => (isLocalAccess(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
   const readMessage = (offset: number): Instr[] => [
     global(table),
     local(2),
@@ -267,5 +266,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   const fused = slots.numbers
     ? fusePropertyNumbers(emitted, slots.numbers, [slots.get, helper], rewriteChildren)
     : emitted;
-  return training ? profileOwnDataReads(fused, fast, getter, helper, owners!, training, rewriteChildren) : fused;
+  return training
+    ? profileOwnDataReads(fused, training, { fast, getter, helper, owners: owners!, rewriteChildren })
+    : fused;
 }

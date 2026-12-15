@@ -3,10 +3,10 @@
 import {
   hotOwnDataSites,
   type PropertyReadTrainingRequest,
-  checkTrainingExports,
   counterExport,
   siteCountPrefix,
 } from "./property-read-profile.js";
+import { isLocalAccess } from "../../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
@@ -32,10 +32,11 @@ const pureProbeOps = new Set([
   "array.get",
   "array.len",
 ]);
-const isLocal = (op: Instr) => op.op === "local.get" || op.op === "local.set" || op.op === "local.tee";
 
 /** Borrow the authenticated reader through its first successful own-data return. */
 function ownDataProbe(fast: Block, getter: WasmFunction) {
+  // The copied br_if exits move into an empty block, so the original target must be one too.
+  if (fast.blockType.kind !== "empty") return;
   const pos = fast.body.findIndex((op) => op.op === "block");
   const hit = fast.body[pos];
   if (hit?.op !== "block" || hit.blockType.kind !== "empty" || hit.body.at(-1)?.op !== "return") return;
@@ -43,7 +44,7 @@ function ownDataProbe(fast: Block, getter: WasmFunction) {
   const successfulRead = hit.body.slice(0, -1);
   const scratches = new Map<number, LocalDef>();
   for (const op of [...prefix, ...successfulRead]) {
-    if (isLocal(op)) {
+    if (isLocalAccess(op)) {
       if (op.op === "local.get" && (op.index === 0 || op.index === 1)) continue;
       const slot = getter.locals[op.index - 3];
       if (!slot) return;
@@ -67,6 +68,7 @@ function inlineOwnDataReads(
 ): WasmFunction {
   const locals: LocalDef[] = [];
   const scratchLocal = new Map<number, number>();
+  let inlined = false;
   const cache = new WeakMap<Instr[], Instr[]>();
   const rewrite = (ops: Instr[]): Instr[] => {
     const cached = cache.get(ops);
@@ -94,14 +96,15 @@ function inlineOwnDataReads(
         i += 3;
         continue;
       }
-      if (!locals.length) {
+      if (!inlined) {
+        inlined = true;
         for (const [index, slot] of probe.scratches) {
           scratchLocal.set(index, parameterCount + fn.locals.length + locals.length);
           locals.push({ ...slot, name: "ownData_" + slot.name });
         }
       }
       const remap = (op: Instr): Instr => {
-        if (!isLocal(op)) return op;
+        if (!isLocalAccess(op)) return op;
         if (op.index === 0) return receiver;
         if (op.index === 1) return key;
         return { ...op, index: scratchLocal.get(op.index)! };
@@ -135,25 +138,33 @@ function inlineOwnDataReads(
     return out;
   };
   const body = rewrite(fn.body);
-  return locals.length ? { ...fn, locals: [...fn.locals, ...locals], body } : fn;
+  return inlined ? { ...fn, locals: [...fn.locals, ...locals], body } : fn;
 }
 
-/** One indexed counter array belongs to each training instance. Optimized instances have no counters. */
+/** The fused reader's call sites and the fast path whose own-data probe they may copy. */
+export interface OwnDataReadSites {
+  readonly fast: Block;
+  readonly getter: WasmFunction;
+  readonly helper: number;
+  readonly owners: ReadonlySet<number>;
+  readonly rewriteChildren: RewriteChildren;
+}
+
+/**
+ * Train or apply a profile. One indexed counter array belongs to each training instance;
+ * optimized instances have no counters. A module without fused reads has no sites.
+ */
 export function profileOwnDataReads<M extends PhysicalModuleStorage>(
   fused: M,
-  fast: Block,
-  getter: WasmFunction,
-  helper: number,
-  owners: ReadonlySet<number>,
   training: PropertyReadTrainingRequest<M>,
-  rewriteChildren: RewriteChildren,
+  reads?: OwnDataReadSites,
 ): M {
   const digest = training.fingerprint(fused);
   const request = training.request;
   const selected = request.mode === "use" ? hotOwnDataSites(request.profile, digest) : undefined;
   const entries = indexPhysicalTypes(fused.types).entries;
   const counterArray = entries.length;
-  const counterGlobal = fused.globals.length;
+  const counterGlobal = fused.globals.length + fused.imports.filter((i) => i.desc.kind === "global").length;
   const n = (value: number): Instr => ({ op: "i32.const", value });
   const address = (): Instr => ({ op: "global.get", index: counterGlobal });
   const tick = (slot: number): Instr[] =>
@@ -171,18 +182,19 @@ export function profileOwnDataReads<M extends PhysicalModuleStorage>(
         ];
   let count = 0;
   const nextSite = () => count++;
-  const probe = ownDataProbe(fast, getter);
+  const probe = reads && ownDataProbe(reads.fast, reads.getter);
   const functions = fused.functions.map((fn, index) => {
     const type = entries[fn.typeIdx]?.definition;
-    return owners.has(index) && probe && type?.kind === "func"
-      ? inlineOwnDataReads(fn, type.params.length, helper, probe, rewriteChildren, nextSite, selected, tick)
+    return reads && probe && reads.owners.has(index) && type?.kind === "func"
+      ? inlineOwnDataReads(fn, type.params.length, reads.helper, probe, reads.rewriteChildren, nextSite, selected, tick)
       : fn;
   });
   if (request.mode === "use") {
     if (request.profile.sites.length !== count) throw new Error("WasmGC property-read site count mismatch");
     return { ...fused, functions };
   }
-  checkTrainingExports(fused);
+  if (fused.exports.some((e) => e.name === counterExport || e.name.startsWith(siteCountPrefix)))
+    throw new Error("WasmGC property-read training export collision");
   const reader = functions.length;
   functions.push({
     name: counterExport,

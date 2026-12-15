@@ -6,7 +6,8 @@ import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
-import { emptyPropertyReadProfile, type PropertyReadTrainingRequest } from "./property-read-profile.js";
+import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
+import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { fusePropertyReads } from "./fused-property-read.js";
 
 /** Complete the backend-only projection before the compiler encodes its standalone module. */
@@ -14,7 +15,7 @@ export function finalizeInternalGcProgram<
   M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
 >(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
   const closed = internalGcCarriers(mod);
-  if (closed === mod) return profiling ? emptyPropertyReadProfile(mod, profiling) : mod;
+  if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
   return fusePropertyReads(mod, liftInvocationContext(closed), profiling);
 }
 
