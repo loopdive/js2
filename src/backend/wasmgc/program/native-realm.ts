@@ -1,4 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  DISTINCT_RECORD_INITIALIZER,
+  SHARED_RECORD_INITIALIZER,
+} from "../../../shared/contracts/ordinary-record-layout.js";
+import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./fused-property-numbers.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
@@ -987,9 +992,22 @@ export function requireCompletedNativeRealmBootstrap(
   requireCompletedNativeSourceObjects(tx, owner.kernel.sourceObjects);
   return pack;
 }
+// Counting lowered Set instructions overstates the opportunity because each source
+// write can have several dispatch arms. Use distinct keys from the existing IR analysis.
+// A large prototype populated with computed keys alone deliberately stays generic.
+function hasLayoutOpportunity(realm: NativeRealmRequirements): boolean {
+  const keys = new Set<string>();
+  for (const { feature, constantKey } of realm.description.objectUses) {
+    if (feature === "js.object.set" && constantKey !== undefined && keys.add(constantKey).size >= MIN_PROTOTYPE_SIZE)
+      return true;
+  }
+  return false;
+}
+
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
 export interface EmittedNativeRealmSlots {
   readonly numericCarriers?: NativeNumberSlots;
+  readonly receiverLayout?: NativeReceiverSlots;
   /** Each realm function's slot index and reservation key: the support receipt it must have. */
   readonly functions: readonly { readonly index: number; readonly key: string }[];
   readonly types: ReadonlySet<number>;
@@ -1039,14 +1057,37 @@ export function requireCompletedNativeRuntimeSlots(
   let next = 0;
   const take = (count: number) => indices.slice(next, (next += count));
   const functionIndices = take(functions.length);
+  const k = pack && owners.get(pack)?.kernel;
   const number = pack?.strings.number;
   const values = number?.values;
   const predicates = [
     number?.dynamicValues?.isUndefined,
     number?.dynamicValues?.isString,
-    pack && owners.get(pack)?.kernel?.booleans.isBoolean,
+    k?.booleans.isBoolean,
   ].filter((p): p is FunctionReservation => p !== undefined);
   return Object.freeze({
+    ...(pack &&
+      k &&
+      invocation?.receiver &&
+      hasLayoutOpportunity(pack.requirements) && {
+        receiverLayout: {
+          receiver: tx.physicalIndex(invocation.receiver),
+          createWithPrototype: tx.physicalIndex(k.storage.createWithPrototype),
+          findOwn: tx.physicalIndex(k.lookup.findOwn),
+          state: tx.physicalIndex(k.kernel.globals.state),
+          initialize: tx.physicalIndex(k.kernel.functions.initialize),
+          object: k.layouts.object.typeIndex,
+          propMap: k.layouts.propMap.typeIndex,
+          propEntry: k.layouts.propEntry.typeIndex,
+          hashedString: pack.strings.strings.layout.hashedStrTypeIdx,
+          stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
+          insert: tx.physicalIndex(k.storage.insert),
+          grow: tx.physicalIndex(k.storage.grow),
+          initializers: sourceObjects
+            .filter(({ feature }) => feature === SHARED_RECORD_INITIALIZER || feature === DISTINCT_RECORD_INITIALIZER)
+            .map(({ token }) => tx.physicalIndex(token)),
+        },
+      }),
     ...(values && {
       numericCarriers: {
         isNumber: tx.physicalIndex(values.functions.isNumber),
