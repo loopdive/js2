@@ -13,6 +13,7 @@ import { simplifyCFG } from "./passes/simplify-cfg.js";
 import { inlineSmall } from "./passes/inline-small.js";
 import { monomorphize } from "./passes/monomorphize.js";
 import { narrowCounters } from "./passes/narrow-counters.js";
+import { narrowBitwiseResults } from "./passes/narrow-bitwise-results.js";
 import { runTaggedUnions } from "./passes/tagged-unions.js";
 import { batchStringConcat } from "./passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "./runtime/manifest.js";
@@ -119,7 +120,7 @@ export function optimizePreparedIrProgramIr(
     ...inlined,
     ...tagged.module,
     functions: tagged.module.functions.map((fn) => {
-      const optimized = hygiene(fn);
+      const optimized = hygiene(nativeNumbers ? narrowBitwiseResults(fn) : fn);
       return validate(
         batch === "off"
           ? optimized
