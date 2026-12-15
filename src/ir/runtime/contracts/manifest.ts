@@ -554,25 +554,29 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
- * (#7574, #7710) The `Object` statics that answer a fresh realm array of an object's own string keys, each by the
- * contract that makes it: every key (GetOwnPropertyKeys), or the enumerable ones (EnumerableOwnProperties, key).
+ * (#7574, #7710, #8005) The realm's own-key lists, each a fresh realm array of an object's own keys, by the contract
+ * that makes it: the built-in that calls it and the keys it lists, every string key (GetOwnPropertyKeys), the
+ * enumerable ones (EnumerableOwnProperties, key) or every key, Symbols included ([[OwnPropertyKeys]]).
  */
-export const OWN_KEY_LIST_STATICS = Object.freeze({
-  getOwnPropertyNames: "js.object.own-names",
-  keys: "js.object.own-enumerable-names",
-} as const satisfies Readonly<Record<string, OrdinaryObjectRuntimeFeature>>);
-export const isOwnKeyListStatic = (name: string | undefined): name is keyof typeof OWN_KEY_LIST_STATICS =>
-  name !== undefined && Object.hasOwn(OWN_KEY_LIST_STATICS, name);
-/** (#8005) Reflect.ownKeys's contract: every own key, Symbols included ([[OwnPropertyKeys]], CreateArrayFromList). */
-export const OWN_KEYS_CONTRACT = "js.object.own-keys" satisfies OrdinaryObjectRuntimeFeature;
-export type OwnKeyListContract =
-  | (typeof OWN_KEY_LIST_STATICS)[keyof typeof OWN_KEY_LIST_STATICS]
-  | typeof OWN_KEYS_CONTRACT;
-/** The contracts of {@link OWN_KEY_LIST_STATICS} and Reflect.ownKeys's: each makes an array. */
-export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OwnKeyListContract> = new Set([
-  ...Object.values(OWN_KEY_LIST_STATICS),
-  OWN_KEYS_CONTRACT,
-]);
+export const OWN_KEY_LISTS = Object.freeze({
+  "js.object.own-names": { owner: "Object", method: "getOwnPropertyNames", keys: "strings" },
+  "js.object.own-enumerable-names": { owner: "Object", method: "keys", keys: "enumerable-strings" },
+  "js.object.own-keys": { owner: "Reflect", method: "ownKeys", keys: "all" },
+} as const satisfies Readonly<
+  Partial<
+    Record<
+      OrdinaryObjectRuntimeFeature,
+      { owner: "Object" | "Reflect"; method: string; keys: "strings" | "enumerable-strings" | "all" }
+    >
+  >
+>);
+export type OwnKeyListContract = keyof typeof OWN_KEY_LISTS;
+export const OWN_KEY_LIST_CONTRACTS = Object.keys(OWN_KEY_LISTS) as readonly OwnKeyListContract[];
+/** The own-key list `owner.method` answers, if it answers one. */
+export const ownKeyListOf = (owner: "Object" | "Reflect", method: string | undefined): OwnKeyListContract | undefined =>
+  OWN_KEY_LIST_CONTRACTS.find(
+    (contract) => OWN_KEY_LISTS[contract].owner === owner && OWN_KEY_LISTS[contract].method === method,
+  );
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
   "native.js.object.create-arguments",

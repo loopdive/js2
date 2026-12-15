@@ -156,7 +156,7 @@ import {
 import {
   nativeArrayPrototypeGlobal,
   nativePartialOwnKeyReceivers,
-  nativeRealmOwnPropertyNamesDefinition,
+  nativeRealmOwnKeyListDefinition,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
@@ -464,7 +464,7 @@ const REGEXP_MATCH_LITERALS = [
 /** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
 const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
-  body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, contract),
+  body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
 });
 /** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
 const stringCaseRow: Row = {

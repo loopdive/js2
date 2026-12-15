@@ -26,9 +26,8 @@ import { argumentCount, getNamed, realmCall, typeErrorAnswer } from "./dynamic-r
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { unlessUnheldOwnKey } from "./own-property-guards.js";
+import { ownKeyList, unlessUnheldOwnKey } from "./own-property-guards.js";
 import { computedMemberAccess, constantArgumentOf } from "./dynamic-member-access.js";
-import { OWN_KEYS_CONTRACT } from "../runtime/contracts/manifest.js";
 
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
@@ -181,7 +180,12 @@ const deleteProperty: Steps = (b, { instr }, target, [key], r) =>
   boxedBoolean(
     b,
     instr,
-    (s) => computedMemberAccess(b.memberAccess, { instr, recv: target, key: key as IrValueId }, s, false),
+    (s) =>
+      computedMemberAccess(
+        b.memberAccess,
+        { instr, recv: target, key: key as IrValueId, mode: { kind: "delete", strict: false } },
+        s,
+      ),
     r,
   );
 
@@ -192,7 +196,11 @@ const get: Steps = (b, call, target, [key], result) =>
     call,
     2,
     (receiver) => (r) =>
-      computedMemberAccess(b.memberAccess, { instr: call.instr, recv: target, key: key as IrValueId, receiver }, r),
+      computedMemberAccess(
+        b.memberAccess,
+        { instr: call.instr, recv: target, key: key as IrValueId, mode: { kind: "read", receiver } },
+        r,
+      ),
     result,
   );
 
@@ -207,7 +215,12 @@ const set: Steps = (b, call, target, operands, result) => {
     boxedBoolean(
       b,
       instr,
-      (s) => computedMemberAccess(b.memberAccess, { instr, recv: target, key, write: { value, failure: "answer" } }, s),
+      (s) =>
+        computedMemberAccess(
+          b.memberAccess,
+          { instr, recv: target, key, mode: { kind: "write", value, failure: "answer" } },
+          s,
+        ),
       r,
     );
   const withReceiver =
@@ -237,7 +250,7 @@ const has: Steps = (b, { instr }, target, [key], r) =>
  * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s.
  */
 const ownKeys: Steps = (b, { instr }, target, _operands, r) =>
-  unlessUnheldOwnKey(b, instr, b.program, target, undefined, (s) => [realmCall(OWN_KEYS_CONTRACT, [target], s)])(r);
+  ownKeyList(b, instr, b.program, target, "js.object.own-keys")(r);
 
 /** §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`. */
 const preventExtensions: Steps = (b, { instr }, target, _operands, r) =>

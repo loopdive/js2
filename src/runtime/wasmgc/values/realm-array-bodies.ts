@@ -151,7 +151,7 @@ export function createArrayDataProperty(
  * own property is enumerable (EnumerableOwnProperties with kind key, `"enumerable-strings"`); (#8005) every own key,
  * Symbols included ([[OwnPropertyKeys]], `"all"`). Each reads the keys by the realm's own-key walk.
  */
-export function buildOwnPropertyNamesDefinition(
+export function buildOwnKeyListDefinition(
   d: OwnKeyWalkOperands & {
     readonly createArray: FuncHandle;
     readonly defineArray: FuncHandle;

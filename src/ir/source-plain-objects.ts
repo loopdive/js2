@@ -57,7 +57,7 @@ import {
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
 } from "../runtime/contracts/native-realm-catalog.js";
-import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
+import { ownKeyListOf } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
@@ -198,7 +198,7 @@ export function programObjects(
       read?.object?.family === "reflect" &&
       (read.member === undefined || read.member === "apply" || read.member === "construct");
     // (#8005) Reflect.ownKeys answers a realm array.
-    if (read?.object?.family === "reflect" && (read.member === undefined || read.member === "ownKeys"))
+    if (read?.object?.family === "reflect" && (read.member === undefined || ownKeyListOf("Reflect", read.member)))
       realmFamilies.add("array");
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
@@ -234,7 +234,7 @@ export function programObjects(
       isFunctionLocalDeclaration(node) ||
       isClassDefinition(node) ||
       objectStatic !== undefined;
-    if (isOwnKeyListStatic(objectStatic)) realmFamilies.add("array");
+    if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     functions ||=
@@ -295,7 +295,7 @@ export function programObjects(
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
-  if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
+  if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
   // Both match and search construct a RegExp when the argument has no corresponding symbol method.
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // RegExpBuiltinExec creates an Array for a successful exec, match or search.

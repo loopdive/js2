@@ -83,3 +83,27 @@ it(
   },
   SLOW,
 );
+
+it(
+  "strict code: Reflect.set and Reflect.deleteProperty answer false without a TypeError; inherited accessors; a primitive Receiver",
+  async () =>
+    agreesWithNode(
+      `var log = [];
+var proto = { set w(v) { log.push(typeof this, v); }, get r() { return 1; } };
+var o = Object.create(proto);
+Object.defineProperty(o, "ro", { value: 1, writable: false });
+Object.defineProperty(o, "fixed", { value: 1, configurable: false });
+var strict = function () {
+  "use strict";
+  return [Reflect.set(o, "ro", 5), o.ro, Reflect.deleteProperty(o, "fixed"), "fixed" in o].join();
+};
+var g = { get sloppy() { return typeof this; }, get strict() { "use strict"; return typeof this; }, v: 1 };
+var parts = [strict(), Reflect.set(o, "w", 4), log.join(), Object.prototype.hasOwnProperty.call(o, "w"),
+  Reflect.get(o, "w"), Reflect.set(o, "r", 2), o.r,
+  Reflect.get(g, "sloppy", 5), Reflect.get(g, "strict", 5), Reflect.get(g, "strict", "s"), Reflect.get(g, "v", true)];
+var out = parts.join("|");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
