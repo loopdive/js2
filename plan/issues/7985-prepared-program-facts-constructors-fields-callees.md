@@ -297,13 +297,15 @@ hold. Presence is its own answer.
 
 For a constructor `F` and a key `k`, the field is:
 
-- **definite** when every path through the body of `F` that completes
-  normally has executed a write `this.k = e`. This is computed over the body's
-  structured control flow: a statement in sequence counts, and so does an `if`
-  whose two branches both write `k` (Acorn's `Parser` writes `pos` that way).
-  A write in one branch only, in a loop, `try`, `switch`, a short-circuit or a
-  nested function makes the field **conditional**, and so does a `return` on a
-  path before the write. A key written only outside `F` is **late**;
+- **definite** when every path from the entry of `F` to a normal exit (the
+  end of the body or a `return`) passes a write `this.k = e`. This is computed
+  on the control-flow graph of the body, with `break`, `continue`, labels,
+  `switch` fall-through and `finally` as ordinary edges, not from a list of
+  statement shapes: an `if` whose two branches both write `k` counts (Acorn's
+  `Parser` writes `pos` that way), and
+  `do { if (skip) continue; this.k = 1; } while (false)` does not. Otherwise a
+  field written in `F` is **conditional**. A key written only outside `F` is
+  **late**;
 - **chain-clean** when no object on a prototype chain of `inst(F)` may hold an
   accessor or a non-writable property named `k`, and nothing may freeze, seal
   or prevent extensions of an `inst(F)`;
@@ -315,9 +317,16 @@ the field is definite, chain-clean and not deletable, and the object cannot be
 seen between its creation and the write of `k`:
 
 - the read is not in a function that a call made by `F` before that write can
-  reach (inside `F` itself, the read comes after the write);
-- no `inst(F)` is stored, captured by a new closure, returned or thrown before
-  the write, by `F` or by a function such a call reaches.
+  reach. A read located in `F` itself qualifies only when its receiver is
+  `F`'s own `this` and the write dominates it; a read of another object's `k`
+  inside `F` is judged like a read anywhere else (`F` can construct a second
+  `F` before its write and pass it `this`);
+- no value that may be an `inst(F)` is stored (in a property, an array, or a
+  variable that outlives the call), captured by a new closure or thrown before
+  the write, by `F` or by a function such a call reaches. Otherwise a
+  constructor that throws after that point leaves a reachable object without
+  `k`, and no read of `k` anywhere is own-present. Passing `this` to a callee
+  is not a store: the callee is covered by the first condition.
 
 Only an own-present read may skip the chain walk and leave out `undefined`,
 and only for such a read is the field's kind the union of the values written

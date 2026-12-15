@@ -54,13 +54,14 @@ public APIs checked on every build), warm self-parses through its
 | --- | --- | ---: | ---: | ---: | --- |
 | Claude lane | `28614f83` | 108.7 ms | 10.6 ms | 10.2× slower | 2026-12-15, quiet 4-core x64 cloud box, Node 25.9.0, Binaryen O4, wall time, `tests/dogfood/acorn-prepared-paired.mjs` |
 | Claude lane | `c15b745da0` | 6.1 % less than `28614f83` | n/a | about 10× | 2026-12-15, same harness, six paired groups, box under load 2.6 (groups scatter from −15 % to +3 %; duplicate control 0.1 %) |
+| Claude lane | `c44cbb9c41` | 107.4 ms, 4.9 % less than `9eaea0239f` | 10.8 ms | about 10× slower | 2026-12-15, same harness, thread CPU, six paired groups, box under load 2.2 to 2.6 (groups scatter from −9 % to +4 %) |
 | Session B | before #7983 | 41.09 ms | 4.25 ms | 9.7× slower | 2026-12-15, its host, warm thread CPU, six paired groups, figures in [#7984](./7984-prepared-receiver-paths.md) |
 | Session B | compact records and shared read identity (the state of `9eaea0239f`) | 39.13 ms | 4.25 ms | 9.2× slower | same file |
 | Session B | `9eaea0239f` against the same plus #7995 and #7996 (the state of `c44cbb9c41`) | 40.38 → 38.90 ms | 3.92 ms | 9.9× slower | 2026-12-15, its host, wall, six paired groups, run A of two, figures in [#7996](./7996-prepared-helper-layouts.md) |
 | Claude lane | `68cde243` | 98 ms | 8 to 9 ms | 11 to 12× slower | 2026-12-15, 400 warm parses, wall time, before the paired harness |
 
-Not measured yet: time on `c44cbb9c41` on the Claude lane's box (the box was
-loaded; the call census below is load-independent). Session B measured
+The Claude lane's box was loaded for its last two rows, so their ratios are
+rough; Session B's rows are the clean ones. Session B measured
 14.06 MB allocated per parse (same file) against V8's 5.67 MB
 ([#7983](./7983-prepared-compact-ordinary-records.md)).
 
