@@ -11,7 +11,7 @@ import type { FunctionOperationBuilders } from "./dynamic-function-operations.js
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
-import { OWN_KEY_LIST_STATICS } from "../runtime/contracts/manifest.js";
+import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import {
@@ -25,8 +25,8 @@ import {
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
-import { ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
-import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
+import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import { constantArgumentOf, constantOperandOf, type MemberAccessBuilders } from "./dynamic-member-access.js";
 import {
   MEMBER_ACCESS_ARM,
   article,
@@ -58,6 +58,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   /** (#7979) What `new` is written with (`dynamic-function-operations.ts`), which Reflect.construct runs. */
   readonly functionOperations: FunctionOperationBuilders;
+  /** (#8005) What a member access is written with (`dynamic-member-access.ts`), which Reflect.get, set and delete run. */
+  readonly memberAccess: MemberAccessBuilders;
 };
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -305,13 +307,9 @@ export function objectStatic(
       );
     case "getOwnPropertyNames":
     case "keys": {
-      const list: Arm = (r) => [realmCall(OWN_KEY_LIST_STATICS[name], [first], r)];
-      // (#7710) Every key a partial intrinsic lacks is a non-enumerable built-in: `keys` needs no intrinsic's guard.
       return byKind(
         first,
-        name === "keys"
-          ? unlessStringObject(b, instr, b.program, first, undefined, list)
-          : unlessUnheldOwnKey(b, instr, b.program, first, undefined, list),
+        ownKeyList(b, instr, b.program, first, ownKeyListOf("Object", name)!),
         (kind, r) => {
           if (nullish(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
           if (kind === "string") return b.abort(instr, ownPropertiesOfString, r);

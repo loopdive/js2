@@ -101,7 +101,10 @@ export interface NativeBuiltinFunctionRequirement {
 export interface NativeBuiltinFunctionRequirements {
   /** The program requests all own string names, including non-enumerable keys. */
   readonly completeOwnNames?: true;
-  /** The program walks all own keys, Symbols included, of any object, the realm root too: Object integrity. */
+  /**
+   * The program walks all own keys, Symbols included, of any object, the realm root too: for Object integrity
+   * (`freeze`, `seal`, `isFrozen`, `isSealed`) and (#8005) for Reflect.ownKeys.
+   */
   readonly completeOwnKeys?: true;
   /** The program can make an object non-extensible (`Object.preventExtensions`, `freeze`, `seal`). */
   readonly nonExtensibleObjects?: true;
