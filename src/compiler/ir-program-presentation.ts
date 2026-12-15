@@ -934,6 +934,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
         guard: guard.index,
         normalize: normalize.index,
         numbers: runtime?.numericCarriers,
+        receiverLayout: runtime?.receiverLayout,
       });
   }
   const presentation = Object.freeze({

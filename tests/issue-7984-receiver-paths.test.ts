@@ -1,0 +1,176 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import { createHash } from "node:crypto";
+import { runInNewContext } from "node:vm";
+import { expect, it, vi } from "vitest";
+import { finalizeInternalGcProgram } from "../src/backend/wasmgc/program/internal-gc-carriers.js";
+import {
+  collectPropertyReadProfile,
+  type PropertyReadProfiling,
+} from "../src/backend/wasmgc/program/property-read-profile.js";
+import * as emitter from "../src/emit/binary.js";
+import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
+import {
+  compile,
+  requiredPreparedAbortBodies,
+  requiredPreparedEmission,
+} from "../src/test262/test262-prepared-entry.js";
+import type { Instr } from "../src/wasm/model/instructions.js";
+
+const script = `
+  "use strict";
+  var output = "", calls = 0;
+  function report(x) { output += "|" + x; }
+  function tag(x) { return x.label; }
+  report(tag(2)); report(tag("abc")); report(tag(new String("")));
+  try { tag(null); } catch (e) { report(e.name); }
+  function append(x) { return x.push(9); }
+  var list = [], original = list.push;
+  report(append(list)); list.push = original; report(append(list)); report(list.length);
+  var other = { v: 3, push: function(n) { return this.v + n; } };
+  report(append(other));
+  Object.defineProperty(other, "push", {get: function() {
+    calls++; return function(n) { return this.v - n; };
+  }});
+  report(append(other)); report(calls);
+  try { append({ push: null }); } catch (e) { report(e.name); }
+  calls = 0;
+  function Holder(data) { this.data = data; }
+  ${Array.from({ length: 130 }, (_, i) => `Holder.prototype.h${i} = ${i};`).join("\n")}
+  function unrelated(x) { return {x:x}; }
+  Holder.prototype.follow = function() {
+    return this.data.leaf + this.data.leaf + this.data.leaf + this.data.leaf +
+           this.data.leaf + this.data.leaf + this.data.leaf + this.data.leaf;
+  };
+  Holder.prototype.matches = function(other) { return this.data === other; };
+  var value = {leaf:7}, h = new Holder(value);
+  report(h.follow());
+  delete value.leaf; Object.prototype.leaf = 13;
+  report(h.follow()); value.leaf = 16; report(h.follow()); delete Object.prototype.leaf;
+  h.data = null; try { h.follow(); } catch (e) { report(e.name); }
+  function same(x, y) { h.data = x; report(h.matches(y)); }
+  var sym = Symbol("symbol"), fn = function() { return 1; };
+  same(h, h); same(value, h); same({}, {}); same(value, value);
+  same(NaN, NaN); same(-0, 0); same(3, 3.0); same(3, BigInt("3")); same(BigInt("0x3"), BigInt("3"));
+  same("xy", "x" + "y"); same(new String("xy"), "xy"); same(null, null);
+  same(undefined, undefined); same(null, undefined); same(false, 0);
+  same(sym, sym); same(sym, Symbol("symbol")); same(fn, fn); same(fn, function() { return 1; });
+  h.data = value;
+  function compareAfterCall(holder, callback) {
+    var before = holder.data;
+    return before === callback();
+  }
+  report(compareAfterCall(h, function() { h.data = {leaf: 8}; return value; }));
+  Object.defineProperty(h, "data", {get: function() { calls++; return calls < 2 ? value : "z"; }});
+  report(h.matches(value)); report(h.matches("z")); report(calls);
+  var total = 0;
+  for (var i = 0; i < 128; i++) total += unrelated(i).x;
+  report(total);
+  function control(obj) { return obj.left; }
+  var input = {left:4}, sum = 0;
+  for (var j = 0; j < 512; j++) sum += control(input);
+  report(sum);
+  Object.defineProperty(input, "left", {get: function() { calls++; return 17; }});
+  report(control(input)); report(calls);
+`;
+
+async function build(propertyReadProfiling?: PropertyReadProfiling) {
+  const expected = runInNewContext(script + "\noutput");
+  await new Promise<void>((ready) => setImmediate(ready));
+  const spy = vi.spyOn(emitter, "emitBinary");
+  try {
+    const result = await compile(script + "\nif (output !== " + JSON.stringify(expected) + ") throw 1;", {
+      backend: "wasmgc",
+      target: "standalone",
+      fileName: "test.js",
+      allowJs: true,
+      scriptGoal: true,
+      sourceMap: false,
+      optimize: false,
+      skipSemanticDiagnostics: true,
+      deferTopLevelInit: true,
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+      propertyReadProfiling,
+    });
+    expect(result.errors.map((e) => e.message)).toEqual([]);
+    expect(requiredPreparedEmission(result)).toBeDefined();
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    const captured = spy.mock.calls.at(-1)?.[0];
+    if (!captured) throw new Error("Missing module");
+    const mod = new WebAssembly.Module(result.binary);
+    expect(WebAssembly.Module.imports(mod)).toEqual([]);
+    const instance = new WebAssembly.Instance(mod);
+    (instance.exports.__module_init as () => void)();
+    return { captured, instance, digest: createHash("sha256").update(result.binary).digest("hex") };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+/** Verify the two executed branches and the physical class returned by the unrelated factory. */
+function measure(mod: WasmModule) {
+  const counter = (name: string): Instr[] => {
+    const index = mod.globals.length;
+    mod.globals.push({ name, type: { kind: "i32" }, mutable: true, init: [{ op: "i32.const", value: 0 }] });
+    mod.exports.push({ name, desc: { kind: "global", index } });
+    return [{ op: "global.get", index }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "global.set", index }];
+  };
+  const comparison = mod.functions.find((fn) => fn.name === "__same_read_builtin");
+  if (!comparison) throw new Error("Missing builtin identity comparison");
+  comparison.body.push({
+    op: "if",
+    blockType: { kind: "val", type: { kind: "i32" } },
+    then: [...counter("sameBuiltin"), { op: "i32.const", value: 1 }],
+    else: [...counter("otherValue"), { op: "i32.const", value: 0 }],
+  });
+  const entries = indexPhysicalTypes(mod.types).entries;
+  const layout = entries.findIndex((entry) => entry.definition.name === "$MethodReceiver");
+  const factory = mod.functions.find((fn) => fn.name === "unrelated");
+  if (layout < 0 || !factory) throw new Error("Missing receiver layout or record factory");
+  const signature = entries[factory.typeIdx]!.definition;
+  if (signature.kind !== "func") throw new Error("Missing factory signature");
+  const tmp = signature.params.length + factory.locals.length;
+  factory.locals.push({ name: "observed", type: { kind: "anyref" } });
+  const plain = counter("plainRecords"),
+    promoted = counter("promotedRecords");
+  const result = factory.body.findIndex((op) => op.op === "return");
+  if (result < 0) throw new Error("Missing factory return");
+  factory.body.splice(
+    result,
+    0,
+    { op: "local.tee", index: tmp },
+    { op: "ref.test", typeIdx: layout },
+    { op: "if", blockType: { kind: "empty" }, then: promoted, else: plain },
+    { op: "local.get", index: tmp },
+  );
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
+  (instance.exports.__module_init as () => void)();
+  return (key: string) => (instance.exports[key] as WebAssembly.Global).value;
+}
+
+it("narrows comparisons to read builtin identities without promoting unrelated record factories", async () => {
+  const plain = await build();
+  const hits = measure(structuredClone(plain.captured));
+  expect(hits("plainRecords")).toBe(128);
+  expect(hits("promotedRecords")).toBe(0);
+  expect(hits("sameBuiltin")).toBeGreaterThanOrEqual(2);
+  expect(hits("otherValue")).toBeGreaterThanOrEqual(2);
+  const profile = collectPropertyReadProfile((await build({ mode: "instrument" })).instance);
+  expect(profile.moduleSha256).toBe(plain.digest);
+  expect(profile.sites.some(([calls, successes]) => calls === 513 && successes === 512)).toBe(true);
+  const trained = await build({ mode: "use", profile });
+  expect(trained.digest).not.toBe(plain.digest);
+  expect(Object.keys(trained.instance.exports)).toEqual(Object.keys(plain.instance.exports));
+}, 180_000);
+
+it("leaves a JS import boundary byte-identical", () => {
+  const mod = createEmptyModule();
+  mod.types.push({ kind: "func", params: [{ kind: "externref" }], results: [{ kind: "externref" }] });
+  mod.imports.push({ name: "read", module: "env", desc: { kind: "func", typeIdx: 0 } });
+  mod.exports.push({ name: "read", desc: { kind: "func", index: 0 } });
+  const control = emitter.emitBinary(mod);
+  const projected = finalizeInternalGcProgram(mod);
+  expect(projected).toBe(mod);
+  expect(emitter.emitBinary(projected)).toEqual(control);
+});
