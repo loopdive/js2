@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import { NATIVE_STR_FIELD_DATA, type NativeStringLayout } from "./string-layouts.js";
 import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 export { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 
@@ -168,12 +168,73 @@ function splitOversizedNativeLiteral(value: string): string[] {
   return chunks;
 }
 
+/**
+ * The body of an oversized literal's materializer. With a cache global (a nullable flat string, initially null) it
+ * copies the chunks into one flat string on the first call and returns that string on every call, so a reader never
+ * flattens a rope. Without one it joins the chunks into a fresh rope per call: the legacy caller keeps that form so
+ * JS-environment output stays byte-identical until that lane is retired.
+ */
 export function buildOversizedNativeStringLiteral(
   layout: NativeStringLayout,
   chunks: readonly string[],
   globals: readonly number[],
+  cacheGlobal?: number,
 ): { locals: LocalDef[]; body: Instr[] } {
   if (chunks.length < 2 || chunks.length !== globals.length) throw new Error("invalid native literal chunks");
+  return cacheGlobal === undefined
+    ? oversizedRopeBody(layout, chunks, globals)
+    : cachedFlatOversizedBody(layout, chunks, globals, cacheGlobal);
+}
+
+function cachedFlatOversizedBody(
+  layout: NativeStringLayout,
+  chunks: readonly string[],
+  globals: readonly number[],
+  cacheGlobal: number,
+): { locals: LocalDef[]; body: Instr[] } {
+  const data = layout.nativeStrDataTypeIdx;
+  let length = 0;
+  const copies: Instr[] = [];
+  chunks.forEach((chunk, index) => {
+    copies.push(
+      { op: "local.get", index: 0 },
+      { op: "i32.const", value: length },
+      { op: "global.get", index: globals[index]! },
+      { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx: NATIVE_STR_FIELD_DATA },
+      { op: "i32.const", value: 0 },
+      { op: "i32.const", value: chunk.length },
+      { op: "array.copy", dstTypeIdx: data, srcTypeIdx: data },
+    );
+    length += chunk.length;
+  });
+  const build: Instr[] = [
+    { op: "i32.const", value: length },
+    { op: "array.new_default", typeIdx: data },
+    { op: "local.set", index: 0 },
+    ...copies,
+    { op: "i32.const", value: length },
+    { op: "i32.const", value: 0 },
+    { op: "local.get", index: 0 },
+    { op: "struct.new", typeIdx: layout.nativeStrTypeIdx },
+    { op: "global.set", index: cacheGlobal },
+  ];
+  return {
+    locals: [{ name: "data", type: { kind: "ref", typeIdx: data } }],
+    body: [
+      { op: "global.get", index: cacheGlobal },
+      { op: "ref.is_null" },
+      { op: "if", blockType: { kind: "empty" }, then: build },
+      { op: "global.get", index: cacheGlobal },
+      { op: "ref.as_non_null" },
+    ],
+  };
+}
+
+function oversizedRopeBody(
+  layout: NativeStringLayout,
+  chunks: readonly string[],
+  globals: readonly number[],
+): { locals: LocalDef[]; body: Instr[] } {
   const strRef: ValType = { kind: "ref", typeIdx: layout.anyStrTypeIdx };
   const body: Instr[] = [
     { op: "global.get", index: globals[0]! },

@@ -691,7 +691,10 @@ export function reserveNativeStringValueResources(
     rows.push(Object.freeze({ key: reservation.key, space: "function", reservation }));
   census.typePack.types.forEach(type);
   census.globals.forEach((row) => global(row.global));
-  census.functions.forEach((row) => fn(row.function));
+  census.functions.forEach((row) => {
+    fn(row.function);
+    global(row.cacheGlobal);
+  });
   if (regexp) {
     type(regexp.words);
     type(regexp.literals.carrier);

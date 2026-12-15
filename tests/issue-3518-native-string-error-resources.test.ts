@@ -65,8 +65,10 @@ function legacy(utf8Storage = false) {
 }
 
 describe("native literal and TypeError resources (literal-only family)", () => {
+  // (#7993) Oversized literals are left out: the resources caller caches one flat string per literal, while the
+  // legacy caller keeps its per-call rope so JS-environment output stays byte-identical.
   it.each([false, true])("matches live legacy descriptors, initializer order, bytes and WAT (UTF8=%s)", (utf8) => {
-    const values = [...required, "", "\ud800", "😀", "x".repeat(9999) + "😀" + "end", "z".repeat(20001), "then"];
+    const values = [...required, "", "\ud800", "😀", "x".repeat(9999), "then"];
     const { module, tx, strings } = reserve(values, utf8);
     const ctx = legacy(utf8);
     for (const value of values) nativeStringLiteralMaterialization(ctx, value);
@@ -199,7 +201,7 @@ describe("native literal and TypeError resources (literal-only family)", () => {
     expect(nativeStringLiteralHash("then")).toBe(Number(BigInt.asIntN(32, hash | 0x80000000n)));
   });
 
-  it("executes a UTF8 literal and an oversized rope with a split surrogate pair", () => {
+  it("executes a UTF8 literal and a cached flat oversized literal with a split surrogate pair", () => {
     const value = "x".repeat(9999) + "😀" + "end";
     const module = createEmptyModule(),
       tx = new PhysicalModuleReservations(module);
@@ -215,10 +217,12 @@ describe("native literal and TypeError resources (literal-only family)", () => {
     tx.freezeReservations();
     fillNativeStringLiteralResources(tx, strings);
     const utf8 = strings.literals[0]!,
-      rope = strings.literals[1]!;
-    if (utf8.kind !== "global" || rope.kind !== "callable") throw new Error("wrong materializations");
+      oversized = strings.literals[1]!;
+    if (utf8.kind !== "global" || oversized.kind !== "callable") throw new Error("wrong materializations");
     const l = strings.layout;
-    // Return 1 only if actual stored bytes, UTF16 length, and both rope leaves match.
+    const materialize: Instr = { op: "call", funcIdx: oversized.function.handle };
+    // Return 1 only if actual stored bytes, UTF16 length, the surrogates on both sides of the piece boundary, and
+    // the identity of a second evaluation match.
     const checks: Instr[][] = [
       [
         { op: "global.get", index: tx.physicalIndex(utf8.global) },
@@ -235,18 +239,16 @@ describe("native literal and TypeError resources (literal-only family)", () => {
         { op: "i32.eq" },
       ]),
       [
-        { op: "call", funcIdx: rope.function.handle },
+        materialize,
         { op: "struct.get", typeIdx: l.anyStrTypeIdx, fieldIdx: 0 },
         { op: "i32.const", value: value.length },
         { op: "i32.eq" },
       ],
       ...[
-        [1, 9999, 0xd83d],
-        [2, 0, 0xde00],
-      ].map(([fieldIdx, index, unit]): Instr[] => [
-        { op: "call", funcIdx: rope.function.handle },
-        { op: "ref.cast", typeIdx: l.consStrTypeIdx },
-        { op: "struct.get", typeIdx: l.consStrTypeIdx, fieldIdx: fieldIdx! },
+        [9999, 0xd83d],
+        [10000, 0xde00],
+      ].map(([index, unit]): Instr[] => [
+        materialize,
         { op: "ref.cast", typeIdx: l.nativeStrTypeIdx },
         { op: "struct.get", typeIdx: l.nativeStrTypeIdx, fieldIdx: 2 },
         { op: "i32.const", value: index! },
@@ -254,6 +256,7 @@ describe("native literal and TypeError resources (literal-only family)", () => {
         { op: "i32.const", value: unit! },
         { op: "i32.eq" },
       ]),
+      [materialize, materialize, { op: "ref.eq" }],
     ];
     tx.fillFunction(probe, {
       locals: [],
@@ -261,7 +264,7 @@ describe("native literal and TypeError resources (literal-only family)", () => {
     });
     tx.defineExport("export:probe", "probe", probe);
     tx.seal();
-    expect(module.globals).toEqual(ctx.mod.globals);
+    expect(module.globals.filter(({ name }) => !name.startsWith("__strlit_cache_"))).toEqual(ctx.mod.globals);
     const binary = emitBinary(module);
     expect(WebAssembly.validate(binary)).toBe(true);
     const api = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;

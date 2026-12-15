@@ -102,8 +102,11 @@ describe("native string types-only core split", () => {
     expect(census.requests[0]!.binding).toBe(census.requests[1]!.binding);
     expect(census.requests[0]!.cacheKey).toBe(`__strlit_materialize:u16:${value}`);
     expect(census.globals.map((row) => row.cacheKey)).toStrictEqual([`u16:${"x".repeat(10000)}`, "u16:x"]);
-    expect(census.globals.map((row) => row.global.object)).toStrictEqual(module.globals);
     expect(census.functions).toHaveLength(1);
+    // (#7993) The materializer's cache global follows its private chunks.
+    expect(
+      [...census.globals.map((row) => row.global), census.functions[0]!.cacheGlobal].map((token) => token.object),
+    ).toStrictEqual(module.globals);
     expect(census.functions[0]!.function.object).toBe(module.functions[0]);
     expect(census.functions[0]!.chunkGlobals).toStrictEqual([
       census.globals[0]!.global,

@@ -150,6 +150,14 @@ export function declareNativeStringLiteralResources(
         name: `__strlit_materialize_${functions.length}`,
         signature: { params: [], results: [{ kind: "ref", typeKey: keys.any }] },
       });
+      add({
+        key: `${requirements.key}:${selected.key}:cache`,
+        role: ["literal-cache", selected.key],
+        space: "global",
+        name: `__strlit_cache_${functions.length}`,
+        valueType: { kind: "ref_null", typeKey: keys.flat },
+        mutable: true,
+      });
       functions.push({ cacheKey: selected.key, chunks: selected.chunks, chunkKeys });
     }
     cache.add(selected.key);
@@ -198,6 +206,7 @@ export interface NativeStringLiteralReservationInventory {
     readonly cacheKey: string;
     readonly function: FunctionReservation;
     readonly chunkGlobals: readonly GlobalReservation[];
+    readonly cacheGlobal: GlobalReservation;
   }[];
 }
 const typeOwners = new WeakMap<
@@ -236,6 +245,7 @@ interface LiteralOwner {
     readonly cacheKey: string;
     readonly chunks: readonly string[];
     readonly globals: readonly GlobalReservation[];
+    readonly cacheGlobal: GlobalReservation;
   }[];
   filled: boolean;
 }
@@ -320,6 +330,7 @@ export function reserveNativeStringLiteralResources(
     token: FunctionReservation;
     chunks: readonly string[];
     globals: readonly GlobalReservation[];
+    cacheGlobal: GlobalReservation;
   }[] = [];
   const cache = new Map<string, NativeStringLiteralBinding>();
   // Allocation failures consume this pack; there is no rollback contract.
@@ -333,7 +344,8 @@ export function reserveNativeStringLiteralResources(
   for (const row of recipe.functions) {
     const token = requireNativeDeclaredReservation(records, key(row.cacheKey), "function");
     const leaves = row.chunkKeys.map((cacheKey) => requireNativeDeclaredReservation(records, key(cacheKey), "global"));
-    functions.push({ cacheKey: row.cacheKey, token, chunks: row.chunks, globals: leaves });
+    const cacheGlobal = requireNativeDeclaredReservation(records, key(`${row.cacheKey}:cache`), "global");
+    functions.push({ cacheKey: row.cacheKey, token, chunks: row.chunks, globals: leaves, cacheGlobal });
     cache.set(
       row.cacheKey,
       Object.freeze({ kind: "callable", text: row.chunks.join(""), function: token, representation: "gc" }),
@@ -356,7 +368,12 @@ export function reserveNativeStringLiteralResources(
     globals: Object.freeze(globals.map((row) => Object.freeze({ cacheKey: row.cacheKey, global: row.token }))),
     functions: Object.freeze(
       functions.map((row) =>
-        Object.freeze({ cacheKey: row.cacheKey, function: row.token, chunkGlobals: Object.freeze([...row.globals]) }),
+        Object.freeze({
+          cacheKey: row.cacheKey,
+          function: row.token,
+          chunkGlobals: Object.freeze([...row.globals]),
+          cacheGlobal: row.cacheGlobal,
+        }),
       ),
     ),
   });
@@ -429,8 +446,10 @@ export function requireCompletedNativeStringLiterals(
   const owner = authenticateLiteralOwner(tx, pack);
   if (!owner.filled) throw new Error("native strings: incomplete literal resources");
   for (let index = 0; index < owner.globals.length; index++) tx.assertPhysicalIndexToken(owner.globals[index]!.token);
-  for (let index = 0; index < owner.functions.length; index++)
-    tx.assertPhysicalIndexToken(owner.functions[index]!.token);
+  for (const row of owner.functions) {
+    tx.assertPhysicalIndexToken(row.token);
+    tx.assertPhysicalIndexToken(row.cacheGlobal);
+  }
   return pack;
 }
 
@@ -443,9 +462,15 @@ export function fillNativeStringLiteralResources(
   tx.physicalIndices(pack.types);
   for (const row of owner.globals) tx.fillGlobal(row.token, row.init);
   for (const row of owner.functions) {
+    tx.fillGlobal(row.cacheGlobal, [{ op: "ref.null", typeIdx: pack.layout.nativeStrTypeIdx }]);
     tx.fillFunction(
       row.token,
-      buildOversizedNativeStringLiteral(pack.layout, row.chunks, tx.physicalIndices(row.globals)),
+      buildOversizedNativeStringLiteral(
+        pack.layout,
+        row.chunks,
+        tx.physicalIndices(row.globals),
+        tx.physicalIndex(row.cacheGlobal),
+      ),
     );
   }
   owner.filled = true;
