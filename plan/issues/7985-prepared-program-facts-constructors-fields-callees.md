@@ -297,10 +297,13 @@ hold. Presence is its own answer.
 
 For a constructor `F` and a key `k`, the field is:
 
-- **definite** when `this.k = e` is a statement directly in the body of `F`
-  and no statement before it contains a `return`. A write nested in `if`, a
-  loop, `try`, a short-circuit or a nested function makes it **conditional**.
-  A key written only outside `F` is **late**;
+- **definite** when every path through the body of `F` that completes
+  normally has executed a write `this.k = e`. This is computed over the body's
+  structured control flow: a statement in sequence counts, and so does an `if`
+  whose two branches both write `k` (Acorn's `Parser` writes `pos` that way).
+  A write in one branch only, in a loop, `try`, `switch`, a short-circuit or a
+  nested function makes the field **conditional**, and so does a `return` on a
+  path before the write. A key written only outside `F` is **late**;
 - **chain-clean** when no object on a prototype chain of `inst(F)` may hold an
   accessor or a non-writable property named `k`, and nothing may freeze, seal
   or prevent extensions of an `inst(F)`;
@@ -342,6 +345,14 @@ showed its absence costs most of the program.
   own `export { ... }` is an internal edge, not the boundary.
 - **Logical operators filter.** `a || b` drops the values of `a` that are
   always falsy; `a && b` drops its objects.
+- **Guards filter a local binding.** A read of a parameter or variable in code
+  guarded by a test of that binding (`if (x)`, `x === undefined`,
+  `typeof x === "number"`, and the default-parameter idiom
+  `if (x === void 0) x = e;`) sees only the values that pass the test, when
+  nothing assigns the binding between test and read and no closure assigns it.
+  Never applied to a property. Without it `this.pos = startPos` under
+  `if (startPos)` makes `pos`, the most-read property of the program,
+  `number | undefined`, and no typed field is possible.
 - **Lookup per receiver atom.** `x.m(...)` resolves `m` for each atom of `x`
   separately. A site whose receiver may be an array or a `Node`
   (`node.body.push(...)`) has the callee `Array.prototype.push` under a kind
@@ -380,6 +391,20 @@ A read site answers with one of three cases, or `unknown`:
 
 A read of a field that is not own-present must still be able to reach a
 prototype getter or `undefined`: the consumer keeps the generic continuation.
+
+A value set that is not exact is still an answer, and Acorn makes that the
+normal case: `type = keywords[word]` is a read with an unknown key on a plain
+object, so the `type` field of `Parser` soundly holds a `TokenType`,
+`undefined` and the members of `Object.prototype`. The consumer picks the
+cheapest sound form for the set it gets:
+
+| The set is | The consumer emits |
+| --- | --- |
+| exact: one constructor, or one primitive kind | no test |
+| the same plus `null` or `undefined` | one null test |
+| one constructor among other atoms | one type test, with the generic operation as fallback |
+| without `number`, `string` and `bigint` | a reference comparison for `===` |
+| anything else | today's code |
 
 Two things the facts never say: that a hit in one of #7981's slots proves which
 object holds a property, and that a property name means the same on two
@@ -494,8 +519,10 @@ slices 1 and 2 as one concern.
 3. Acorn with the corpus driver is not off. The report prints, weighted by
    executions of one warm self-parse and next to the ceiling above: reads
    proved own-present, resolved on the prototype, absent, unknown; receivers
-   with one constructor; values with one kind; calls with one callee, split
-   into program functions and built-ins; writes with a known receiver; fields
+   and values in the five classes of the table above, and numbers that are
+   exact against numbers that may be `undefined`, with the sites that add the
+   `undefined`; calls with one callee, split into program functions and
+   built-ins; writes with a known receiver; fields
    per constructor by presence class; frozen values and the reads of them; per
    function: `this`, parameters and result. For every loss above 1 % of
    executions it names the rule or the imprecision and the site. These figures
