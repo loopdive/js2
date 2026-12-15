@@ -22,8 +22,8 @@ function methodSites(functions: readonly WasmFunction[]) {
   const uses = new Map<string, Set<Extract<Instr, { op: "call" }>>>();
   for (const fn of functions)
     walkInstructionDag(fn.body, (op) => {
-      if (op.op === "struct.new" && op.prototypeMethod) {
-        const { id } = op.prototypeMethod;
+      if (op.op === "struct.new" && op.sourceClosure?.method) {
+        const id = op.sourceClosure.method;
         if (allocations.has(id) && allocations.get(id) !== op) ambiguous.add(id);
         allocations.set(id, op);
       }
@@ -56,7 +56,7 @@ export function guardPrototypeMethods<M extends PhysicalModuleStorage>(
   for (const [id, allocation] of allocations) {
     const sites = uses.get(id);
     if (!sites || ambiguous.has(id)) continue;
-    const hint = allocation.prototypeMethod!;
+    const hint = allocation.sourceClosure!;
     const index = physicalFunctionIndex(mod, hint.target);
     const target = targets.get(index);
     if (!target || target.allocation !== allocation.typeIdx) continue;

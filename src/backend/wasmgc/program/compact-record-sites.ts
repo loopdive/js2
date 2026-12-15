@@ -36,7 +36,7 @@ function resolve(site: Site | null | undefined) {
 }
 
 function target(mod: PhysicalModuleStorage, op?: Instr) {
-  return op?.op === "call" || op?.op === "ref.func" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
+  return op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
 }
 
 function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, source: RecordSlots, index: number) {
@@ -51,7 +51,7 @@ function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots
   if (arg?.op !== "local.get" || target(mod, receiver) !== slots.receiver || save?.op !== "local.set") return false;
   const keys: Instr[] = [];
   const definition = inspect(fn.body, (op, ops, i) => {
-    if (op.op !== "call" || target(mod, op) !== source.set) return;
+    if (target(mod, op) !== source.set) return;
     const base = ops[i - 4],
       owner = ops[i - 1];
     if (
@@ -90,7 +90,7 @@ export function specializeRecordAllocations(
       allocations: Site[] = [];
     const definition = inspect(fn.body, (op, ops, i) => {
       if (op.op === "global.set") writes.push([ops, i]);
-      if (op.op === "call" && target(mod, op) === source.create) allocations.push([ops, i]);
+      if (target(mod, op) === source.create) allocations.push([ops, i]);
     });
     for (const [ops, i] of writes) {
       const write = ops[i]!,
@@ -102,18 +102,14 @@ export function specializeRecordAllocations(
           first = body[0];
         if (body.length === 1 && first?.op === "global.get" && first.index === source.undefinedGlobal) continue;
       }
-      // ref.func, arity, environment, struct.new, local.tee, four metadata
-      // operands, init-function, local.get, global.set
-      const entry = ops[i - 11],
-        saved = ops[i - 7];
-      const known =
-        !constructors.has(write.index) &&
-        entry?.op === "ref.func" &&
-        saved?.op === "local.tee" &&
-        value?.op === "local.get" &&
-        value.index === saved.index &&
-        target(mod, ops[i - 2]) === source.initFunction;
-      constructors.set(write.index, known ? target(mod, entry)! : null);
+      // The allocation knows its lifted entry regardless of capture count,
+      // receiver storage or an extra private tag emitted for direct calls.
+      const closure = origin?.op === "struct.new" && origin.sourceClosure;
+      const entry =
+        closure && !constructors.has(write.index) && target(mod, ops[i - 2]) === source.initFunction
+          ? physicalFunctionIndex(mod, closure.target)
+          : null;
+      constructors.set(write.index, entry);
     }
     for (const [ops, i] of allocations) {
       const site = definition(ops[i - 1]);
