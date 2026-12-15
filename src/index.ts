@@ -481,6 +481,11 @@ export interface ImportPolicy {
   blocked: Set<string>;
 }
 
+export {
+  collectPropertyReadProfile,
+  type PropertyReadProfile,
+} from "./backend/wasmgc/program/property-read-profile.js";
+
 /**
  * Options controlling a compile: target backend, string representation,
  * optimization, diagnostics, host/platform surface, and output artifacts.
@@ -488,6 +493,8 @@ export interface ImportPolicy {
  * module.
  */
 export interface CompileOptions {
+  /** Train or consume a profile of guarded own data reads on the Prepared standalone WasmGC path. */
+  propertyReadProfiling?: import("./backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**
