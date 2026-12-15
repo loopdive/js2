@@ -150,13 +150,29 @@ function ownTag(
     holdsFamily(program, family),
   );
   if (program.objects.argumentsObjects) brands.push("arguments");
-  const plain = brands.reduceRight(
-    (otherwise: (r: IrValueId) => IrInstr[], brand) =>
+  const tagged: [brand: number, tag: Arm][] = brands.map((brand) => [
+    REALM_BRAND[brand],
+    (s) => [b.text(`[object ${BRAND_TAG[brand]}]`, s)],
+  ]);
+  // (#7978) §23.2.3.38: %TypedArray.prototype%'s @@toStringTag getter answers a TypedArray's [[TypedArrayName]].
+  if (holdsFamily(program, "typedArray"))
+    tagged.push([
+      REALM_BRAND.typedArray,
+      (s) => {
+        const tag = b.fresh();
+        return [
+          realmCall("js.object.typed-array-tag", [value], tag),
+          b.intrinsic(instr, "js.value.as_string", [tag], s),
+        ];
+      },
+    ]);
+  const plain = tagged.reduceRight(
+    (otherwise: Arm, [brand, tag]) =>
       (r: IrValueId): IrInstr[] => {
         const branded = b.fresh();
         return [
-          ...b.selectorCall("js.object.has-brand", [value], REALM_BRAND[brand], branded),
-          b.branch(branded, (s) => [b.text(`[object ${BRAND_TAG[brand]}]`, s)], otherwise, r),
+          ...b.selectorCall("js.object.has-brand", [value], brand, branded),
+          b.branch(branded, tag, otherwise, r),
         ];
       },
     (r: IrValueId): IrInstr[] => [b.text(`[object ${OBJECT_TAG.object}]`, r)],

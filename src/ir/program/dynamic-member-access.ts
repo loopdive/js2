@@ -121,6 +121,16 @@ export interface MemberAccessBuilders
     kinds: readonly CarrierKind[],
     resultType: IrType,
   ) => IrInstr[];
+  /**
+   * (#7978) Where the program holds TypedArrays: the [[Set]] of a value that may be no Number, which converts it where
+   * the object is a TypedArray and the key names an element (`typedArrayElementWrite`).
+   */
+  readonly typedArrayWrite?: (
+    instr: IrInstr,
+    operands: readonly [IrValueId, IrValueId, IrValueId],
+    ordinary: Arm,
+    result: IrValueId,
+  ) => IrInstr[];
 }
 
 type MemberGet = Extract<IrInstr, { kind: "dyn.member_get" }>;
@@ -433,14 +443,18 @@ function putValue(
   result: IrValueId,
   throwTypeError: ThrowTypeError,
 ): IrInstr[] {
-  const set = (r: IrValueId) => realmCall("js.object.set", [recv, key, value, recv], r);
+  const ordinary: Arm = (r) => [realmCall("js.object.set", [recv, key, value, recv], r)];
+  const set: Arm = (r) =>
+    b.typedArrayWrite && b.kindsOf(value).some((kind) => kind !== "number")
+      ? b.typedArrayWrite(instr, [recv, key, value], ordinary, r)
+      : ordinary(r);
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
-  if (failure === "answer") return [set(result)];
+  if (failure === "answer") return set(result);
   const ok = b.fresh();
   const write = set(ok);
-  if (failure === "ignore") return [write, unread(result)];
+  if (failure === "ignore") return [...write, unread(result)];
   return [
-    write,
+    ...write,
     b.branch(
       ok,
       (r) => [unread(r)],

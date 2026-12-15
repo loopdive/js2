@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
+import * as emitter from "../src/emit/binary.js";
 import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalization.js";
 import type { IrFunction, IrInstr } from "../src/ir/core/nodes.js";
 import { JS_TAG_IDS } from "../src/ir/runtime/js-tag-domain.js";
@@ -16,6 +17,8 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const options = (target: "standalone" | "gc" = "standalone", fileName = "test.js"): Test262CompileOptions =>
   ({
@@ -151,6 +154,34 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
     expect(await run(program(answer))).toBe("returned");
     expect(await run(program(3 - answer))).toBe("threw");
   });
+
+  it("branches on changing carriers at one site with the Boolean-first Prepared helper", async () => {
+    const emission = vi.spyOn(emitter, "emitBinary");
+    // The wide BigInt has a zero low word. Wrappers are truthy even when their payloads are falsy.
+    await agreesWithNode(`
+      var values = [true, false, null, undefined, 0, -0, NaN, -7, -1.5, 5e-324, Infinity, -Infinity,
+        "", "0", BigInt("0"), BigInt("18446744073709551616"), {}, new Boolean(false), new Number(0), new String("")];
+      var v, out = "";
+      for (var i = 0; i < values.length; i++) {
+        v = values[i];
+        out += v ? "1" : "0";
+      }
+    `);
+    const mod = emission.mock.calls[0]?.[0];
+    const helper = mod?.functions.find((fn) => fn.name === "__is_truthy");
+    if (!mod || !helper) throw new Error("Missing Prepared ToBoolean helper");
+    const first = helper.body.find((op) => op.op === "ref.test" || op.op === "ref.is_null");
+    if (first?.op !== "ref.test") throw new Error("Expected a carrier test before null");
+    expect(indexPhysicalTypes(mod.types).entries[first.typeIdx]?.definition.name).toBe("__box_boolean_struct");
+    expect(helper.locals.some(({ type }) => type.kind === "f64")).toBe(false);
+    const numbers = helper.body.find((op) => op.op === "if" && op.then.some((item) => item.op === "f64.abs"));
+    if (numbers?.op !== "if") throw new Error("Missing Prepared number arm");
+    expect(numbers.then.filter((op) => op.op.startsWith("f64."))).toEqual([
+      { op: "f64.abs" },
+      { op: "f64.const", value: 0 },
+      { op: "f64.gt" },
+    ]);
+  }, 120_000);
 
   // (#7354 L0a) Loose equality of two dynamic values is lowered now (tests/issue-7354-l0a-loose-equality.test.ts).
   // (#7354 L0b) So is `== null` (tests/issue-7354-l0b-expressions.test.ts).

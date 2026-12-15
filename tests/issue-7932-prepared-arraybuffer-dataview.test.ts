@@ -63,7 +63,7 @@ var out = "" + (b instanceof ArrayBuffer) + (v instanceof DataView) + (DataView.
 );
 
 it(
-  "a resizable buffer, an unmodelled member and a TypedArray constructor are refused by name",
+  "a resizable buffer, an unmodelled member and (#7978) a TypedArray constructor of a later edition are refused by name",
   async () => {
     await abortsAtRunTime(
       `var options = {}; var b = new ArrayBuffer(8, options);`,
@@ -71,7 +71,7 @@ it(
       "ArrayBuffer options (a resizable buffer)",
     );
     await abortsAtRunTime(`var s = new ArrayBuffer(8).slice(2);`, runnerOptions());
-    expect(await refusal(`var a = new Int8Array(1);`, runnerOptions())).toContain('unknown class "Int8Array"');
+    expect(await refusal(`var a = new Float16Array(1);`, runnerOptions())).toContain('unknown class "Float16Array"');
   },
   SLOW,
 );
