@@ -260,11 +260,9 @@ export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[numb
 /**
  * (#7561) What `js.object.wrapper-data(object, method, selector)` answers: an object's [[StringData]] /
  * [[NumberData]] / [[BooleanData]] (`undefined` for any other object), or thisXValue of `object` where `method` is a
- * held wrapper prototype's `valueOf` / `toString` (`null` for any other method). `stringIndexChain` answers the
- * data of the String wrapper that supplies the given virtual index, or `undefined`. Its second operand is the
- * canonical key, so a preceding ordinary own property can finish the search.
+ * held wrapper prototype's `valueOf` / `toString` (`null` for any other method).
  */
-export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2, stringIndexChain: 3 } as const;
+export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
 /**
  * (#7692) The access `js.object.unheld(object, key, selector)` asks for: whether a member the realm left out answers
  * it in the realm's stead, before any property `object`'s chain holds. A read meets one anywhere on the chain; a

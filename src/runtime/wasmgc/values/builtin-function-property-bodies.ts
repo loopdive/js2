@@ -15,6 +15,7 @@ import {
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 
@@ -24,6 +25,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly mapTypeIdx: number;
   readonly findOrdinary: FuncHandle;
   readonly findOwn: FuncHandle;
+  readonly stringVirtualOwn?: FuncHandle;
   readonly sameValue: FuncHandle;
   /** The prototype and initial string shape of these ordinary, partially materialized realm objects are known. */
   readonly partialObjectShapes: readonly { readonly singleton: number; readonly hiddenKeys: readonly Instr[][] }[];
@@ -129,12 +131,20 @@ export function abortIfUnmodelled(
     known.length ? [{ op: "block", blockType: empty, body: [...known, ...abort] }] : abort,
   );
 }
-/** Read a resolved property bag directly. Marked objects use the realm catalog to authenticate misses. */
+/**
+ * Read a resolved property bag directly. Marked objects use the realm catalog to authenticate misses, and (#7350 B3c)
+ * where the realm holds String objects every bag goes through the kernel's own find, which answers their virtual
+ * indices.
+ */
 export function findInStorage(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "entryTypeIdx" | "findOwn" | "findOrdinary">,
+  d: Pick<
+    BuiltinFunctionPropertyOperands,
+    "objects" | "objectTypeIdx" | "entryTypeIdx" | "findOwn" | "findOrdinary" | "stringVirtualOwn"
+  >,
   storage: number,
   key: number,
 ): Instr[] {
+  if (d.stringVirtualOwn !== undefined) return [get(storage), get(key), call(d.findOwn)];
   const object: Instr[] = [get(storage), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.objectTypeIdx }];
   const ordinary = [...object, get(key), call(d.findOrdinary)];
   if (!holdsIdentityOnlyObject(d)) return ordinary;
@@ -295,20 +305,22 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
 
 /**
  * The own entry of `key` in the object's storage (a function's bag), or null. On an identity-only bag a miss is
- * unknown and aborts unless the full constructor catalog proves it. A stored entry always wins.
+ * unknown and aborts unless the full constructor catalog proves it. A stored entry precedes any virtual String entry.
  */
 export function buildBuiltinFunctionFindOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
-  if (!holdsIdentityOnly(d)) return { locals: [], body: [...bag(d), get(1), call(d.findOrdinary)] };
+  const findStored = [...bag(d), get(1), call(d.findOrdinary)];
+  const guarded = holdsIdentityOnly(d);
+  if (!guarded && d.stringVirtualOwn === undefined) return { locals: [], body: findStored };
+  const onMiss: Instr[] = guarded ? abortUnknownOwnMiss(d, bag(d)) : [];
   const entry = 2;
+  if (d.stringVirtualOwn !== undefined) onMiss.push(...bag(d), get(1), call(d.stringVirtualOwn), set(entry));
   return {
     locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
     body: [
-      ...bag(d),
-      get(1),
-      call(d.findOrdinary),
+      ...findStored,
       { op: "local.tee", index: entry },
       { op: "ref.is_null" },
-      { op: "if", blockType: empty, then: abortUnknownOwnMiss(d, bag(d)) },
+      { op: "if", blockType: empty, then: onMiss },
       get(entry),
     ],
   };
@@ -476,6 +488,10 @@ export function tombstoneOwnEntry(
 /** On a miss, use the same presence check as {@link buildBuiltinFunctionFindOwn}. */
 export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
   const unknownMiss = holdsIdentityOnly(d) ? abortUnknownOwnMiss(d, nonnull(2)) : [];
+  const deletableMiss: Instr[] =
+    d.stringVirtualOwn === undefined
+      ? [n(1)]
+      : [...nonnull(2), get(1), call(d.stringVirtualOwn), { op: "ref.is_null" }];
   return {
     locals: [
       { name: "bag", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
@@ -489,7 +505,7 @@ export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands
       call(d.findOrdinary),
       { op: "local.tee", index: 3 },
       { op: "ref.is_null" },
-      { op: "if", blockType: empty, then: [...unknownMiss, n(1), { op: "return" }] },
+      { op: "if", blockType: empty, then: [...unknownMiss, ...deletableMiss, { op: "return" }] },
       ...nonnull(2),
       { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
       n(flags.sealed),
@@ -607,11 +623,57 @@ export function buildBuiltinFunctionWriteOwnStrict(d: BuiltinFunctionPropertyOpe
   };
 }
 /**
- * Complete ordinary own-key order, including the full unsigned array-index domain and Symbols. (#7609) Where the realm
- * holds an identity-only object, an identity-only bag's keys are unknown: the run-time abort.
+ * String's virtual indices precede its stored keys. All other keys use the same ordinary order, including
+ * the full unsigned array-index domain and Symbols. An identity-only bag still has unknown keys.
  */
-export function buildBuiltinFunctionOwnKeys(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
+export function buildBuiltinFunctionOwnKeys(
+  d: BuiltinFunctionPropertyOperands,
+  stringKeys?: { readonly wrapperTypeIdx: number; readonly anyStrTypeIdx: number; readonly indexKey: FuncHandle },
+): BuiltinFunctionDefinition {
   const order = (left: number, right: number): Instr[] => [...nonnull(left), ...nonnull(right), call(d.keyBefore)];
+  const virtualPrefix: Instr[] =
+    stringKeys === undefined
+      ? []
+      : [
+          ...bag(d),
+          { op: "ref.test", typeIdx: stringKeys.wrapperTypeIdx },
+          {
+            op: "if",
+            blockType: empty,
+            then: [
+              ...bag(d),
+              { op: "ref.cast", typeIdx: stringKeys.wrapperTypeIdx },
+              { op: "struct.get", typeIdx: stringKeys.wrapperTypeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
+              { op: "struct.get", typeIdx: stringKeys.anyStrTypeIdx, fieldIdx: 0 },
+              set(7),
+              {
+                op: "block",
+                blockType: empty,
+                body: [
+                  {
+                    op: "loop",
+                    blockType: empty,
+                    body: [
+                      get(5),
+                      get(7),
+                      { op: "i32.ge_u" },
+                      { op: "br_if", depth: 1 },
+                      get(6),
+                      get(5),
+                      call(stringKeys.indexKey),
+                      call(d.push),
+                      get(5),
+                      n(1),
+                      { op: "i32.add" },
+                      set(5),
+                      { op: "br", depth: 0 },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ];
   return {
     locals: [
       { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
@@ -620,6 +682,7 @@ export function buildBuiltinFunctionOwnKeys(d: BuiltinFunctionPropertyOperands):
       { name: "best", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "cursor", type: { kind: "i32" } },
       { name: "result", type: { kind: "externref" } },
+      ...(stringKeys ? [{ name: "stringLength", type: { kind: "i32" } } as const] : []),
     ],
     body: [
       ...abortIfUnmodelled(d, bag(d)),
@@ -628,6 +691,7 @@ export function buildBuiltinFunctionOwnKeys(d: BuiltinFunctionPropertyOperands):
       set(1),
       call(d.newVector),
       set(6),
+      ...virtualPrefix,
       {
         op: "block",
         blockType: empty,
