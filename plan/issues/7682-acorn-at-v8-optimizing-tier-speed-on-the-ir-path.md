@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: performance
 area: ir, compiler
 goal: performance
-related: [4157, 3780, 7354, 743, 7683, 7981]
+related: [4157, 3780, 7354, 743, 7683, 7981, 7983, 7984, 7985, 7986, 7987, 7988, 7989, 7990, 7991, 7992, 7993, 7994]
 assignee: "ttraenkler/claude-perf"
 ---
 
@@ -38,135 +38,252 @@ the CI runner.
 
 No CI job produces this figure yet. `scripts/generate-npm-compat-report.mjs
 --only acorn --perf-only --lane standalone-dynamic` times the ordinary
-pipeline, where the legacy compiler emits most of Acorn. The tracked
-benchmark child below adds the Prepared-path figure.
+pipeline, where the legacy compiler emits most of Acorn.
+[#7986](./7986-acorn-tracked-benchmark.md) adds the Prepared-path figure.
 
 ## Baseline
 
-### Prepared IR path (the figure this issue is judged by)
+All figures: Acorn 8.16.0, module from
+`tests/dogfood/acorn-prepared-standalone-corpus.mjs` (23 exact ASTs and 2
+public APIs checked on every build), warm self-parses through its
+`parseSelf()` export.
 
-| Measured by | Wasm | JavaScript in V8 | Ratio | Source |
-| --- | --- | --- | --- | --- |
-| Claude lane | 98 ms median, 87 ms minimum | 8 to 9 ms median, 7.5 ms minimum | 11 to 12× slower | main `68cde243`, 2026-12-15. Module from `tests/dogfood/acorn-prepared-standalone-corpus.mjs`, Binaryen O4, 400 warm self-parses through its `parseSelf()` export, wall time, Node 25.9.0, 4-core x64 cloud box |
-| Session B | 45.30 ms | 4.19 ms | 10.8× slower | main `68cde243`, 2026-12-15, warm thread CPU, four paired process groups on its own host ([comment](https://github.com/loopdive/js2/pull/7526#issuecomment-7737593174)) |
-| Claude lane, older build | 97 to 107 ms median, 88 ms minimum | as above | as above | main `ac904b57` (2026-12-12), measured 2026-12-15 on the same box |
+### Time per warm parse
 
-Main has neither regressed nor improved between 2026-12-12 and 2026-12-15.
-The module leaks nothing (7.2 MB live after a full collection at every 100
-parses) and allocates about 30 MB per parse.
+| Measured by | Main | Wasm | JavaScript in V8 | Ratio | How |
+| --- | --- | ---: | ---: | ---: | --- |
+| Claude lane | `28614f83` | 108.7 ms | 10.6 ms | 10.2× slower | 2026-12-15, quiet 4-core x64 cloud box, Node 25.9.0, Binaryen O4, wall time, `tests/dogfood/acorn-prepared-paired.mjs` |
+| Claude lane | `c15b745da0` | 6.1 % less than `28614f83` | n/a | about 10× | 2026-12-15, same harness, six paired groups, box under load 2.6 (groups scatter from −15 % to +3 %; duplicate control 0.1 %) |
+| Session B | before #7983 | 41.09 ms | 4.25 ms | 9.7× slower | 2026-12-15, its host, warm thread CPU, six paired groups, figures in [#7984](./7984-prepared-receiver-paths.md) |
+| Session B | compact records and shared read identity (the state of `9eaea0239f`) | 39.13 ms | 4.25 ms | 9.2× slower | same file |
+| Claude lane | `68cde243` | 98 ms | 8 to 9 ms | 11 to 12× slower | 2026-12-15, 400 warm parses, wall time, before the paired harness |
 
-Profile of the O4 module (`node --cpu-prof`, Node 24, 100 warm parses, time
-inside Wasm, main `68cde243`, 2026-12-15). This is child 2:
+Not measured yet: time on `9eaea0239f` on the Claude lane's box (the box was
+loaded; the call census below is load-independent). Session B measured
+14.06 MB allocated per parse (same file) against V8's 5.67 MB
+([#7983](./7983-prepared-compact-ordinary-records.md)).
 
-| Share | Where |
-| ---: | --- |
-| 52 % | property reads: `__get_with_property_read_base` 22.5 % self, `__ordinary_object_findOwn` 12.7 %, `js.object.get`, `builtins:lookup` |
-| 29 % | Acorn's own compiled functions |
-| 8 % | `__js_strict_eq`, `__is_truthy`, `__object_is`, number boxing and unboxing |
-| 3.6 % | property writes, defines, table growth |
-| 3.3 % | call dispatch (`__call_fn_method_N`, `builtins:match`) |
-| 3.4 % | garbage collection |
+The gap moved from about 11× to about 9 to 10× in the two weeks of
+receiver-layout and compact-record work. The children below are ranked by the
+call census and the dynamic census, not by the time shares of the older
+profile.
 
-Reading:
+### Calls per warm parse (exact, independent of load)
 
-1. **The read fast path itself is the cost.** An object is a hash table of
-   heap entries, so a read is a call, a receiver test and four chained loads:
-   about 18 ns here, 2.7 million times per parse, 96 % of them on the fast
-   path (Session B's count). More hints inside the helper cannot change that.
+Raw module, one warm self-parse, every function entry counted by an
+instrumented copy of the module. Claude lane, 2026-12-15; the tool becomes a
+tracked script in #7986.
+
+| Per warm parse | `28614f83` | `c15b745da0` | `9eaea0239f` |
+| --- | ---: | ---: | ---: |
+| Function entries, total | 25,178,519 | 22,685,107 | 22,111,720 |
+| Kind tests called from Acorn's functions | 4,580,597 | 4,190,981 | 4,190,981 |
+| `__ordinary_object_findOwn` | 2,178,167 | 2,094,737 | 2,094,737 |
+| `__get_with_property_read_base` | 1,647,737 | 1,647,737 | 1,647,737 |
+| `__typeof_number` / `_boolean` / `_bigint` | n/a | 1,714,051 / 1,508,888 / 1,357,375 | 1,522,922 / 1,317,759 / 1,166,246 |
+| `__is_truthy` | 1,174,433 | 1,174,433 | 1,174,433 |
+| `__js_strict_eq` | 768,326 | 768,326 | 577,197 |
+| `__unbox_number` / `__box_number` | 503,272 / 345,355 | same | same |
+
+Further counts on `9eaea0239f`: `__closure_receiver` 896,494, `builtins:match`
+819,419, `builtins:bag` 661,763, `__str_flatten` 485,813, `__box_boolean`
+485,194, `__object_is` 408,505, `js.object.get` 227,489, `js.object.set`
+175,954, `__new_flat_string_if_needed` 147,219.
+
+The same census by kind of helper, on `9eaea0239f`. This is the ranking the
+open children follow:
+
+| Entries per parse | Share | What | Removed by |
+| ---: | ---: | --- | --- |
+| 7,199,682 | 32.6 % | kind tests ("is this a number, a string, undefined, a function") | #7991 inside a function; #7985 with #7987 across functions |
+| 2,824,793 | 12.8 % | hash-table steps under reads and writes | Session B's storage; fixed fields (#7987) |
+| 2,586,128 | 11.7 % | property read helpers | the same |
+| 1,387,409 | 6.3 % | boxing, unboxing, number conversion | #7987 |
+| 1,174,433 | 5.3 % | truthiness | #7991, #7987 |
+| 1,019,547 | 4.6 % | call dispatch | #7988 |
+| 967,725 | 4.4 % | string helpers | #7989, #7993 |
+| 936,064 | 4.2 % | Acorn's and the driver's own functions | this is the work itself |
+| 783,289 | 3.5 % | guarded method wrappers (fallback taken 0 times) | #7988 |
+| 577,197 | 2.6 % | equality | #7991, #7987 |
+| 572,444 | 2.6 % | fetches of the `undefined` value (`__js_undefined`) | #7987, where a value stops being a carrier |
+| 440,400 | 2.0 % | property write helpers | #7987, Session B |
+| 408,505 | 1.8 % | `__object_is` | Session B (#7984 removed a third) |
+| 317,561 | 1.4 % | built-in identity checks | #7985's built-in stability fact, #7989 |
+| 198,459 | 0.9 % | array helpers | #7992 |
+
+Acorn's own functions are 4 % of the entries: the module makes about 23
+helper calls for each call of a source function. That ratio is what the
+children remove.
+
+### What a real run sees (the ceiling for any static proof)
+
+Acorn's source instrumented at all 10,004 member, call, write and test sites;
+one warm self-parse is 19,197,892 site executions. Trees equal the
+uninstrumented Acorn on all 23 corpus inputs; function entries equal V8 block
+coverage for 354 of 354 functions. Node 22.23.5, 2026-12-15. These are
+observations, not proofs; 3,676 of the 10,004 sites never ran.
+
+| Per warm self-parse | Result |
+| --- | --- |
+| Read sites whose receiver has one class | 1,051 of 1,051 |
+| Receiver class of reads | `Parser` 62.2 %, plain objects 17.2 %, string 5.8 %, `TokenType` 3.6 %, arrays 3.3 %, `Node` 2.8 %, `TokContext` 1.8 %, `DestructuringErrors` 1.6 %, `Scope` 1.6 % |
+| Named reads that find an own data property | 99.5 % of 5,042,567 (prototype getter 18,583; absent 6,352) |
+| Named reads whose value has one kind | 96.9 % of executions (int32 37.9 %, object 29.9 %, string 15.6 %, boolean 7.3 %); 99.9 % apart from `null` and `undefined` |
+| Numbers | no site mixes int32 with other numbers |
+| Method call sites with one callee | 660 of 660 (1,644,705 calls: 70.9 % Acorn functions, 29.1 % built-ins, `charCodeAt` alone 332,553) |
+| Writes that overwrite an own property / add a key | 77.8 % / 22.2 % of 919,042 |
+| (class, property) pairs that always receive one kind | 85.1 % of write executions; 94.8 % apart from `null` and `undefined` |
+| Reads of an object property never written after start-up | 729,884 (14.5 %) |
+
+Reading: the program is monomorphic at run time. What is missing is the
+compile-time proof. [#7985](./7985-prepared-program-facts-constructors-fields-callees.md)
+supplies it; its plan states how much of this table the static analysis
+reaches.
+
+### What typed code is worth on this path (a 100-line tokenizer)
+
+One tokenizer loop, three forms, same input, Binaryen O4, main `28614f83`,
+2026-12-15, Claude lane's box, 200 rounds, median wall time.
+
+| Form | Time | Against V8 running the untyped source |
+| --- | ---: | ---: |
+| V8, untyped source | 0.88 ms | 1 |
+| Untyped source on the Prepared path | 28.5 ms | 32× slower |
+| Typed scalar source on the Prepared path | 6.1 ms | 6.9× slower |
+| Typed scalar source on the ordinary pipeline | 2.0 ms | 2.2× slower |
+
+Reading: types remove most of the gap (32× to 6.9×), and the Prepared path
+still emits a 3× slower loop than the ordinary pipeline for the same typed
+source. The first is #7985 with #7987 and #7988; the second is
+[#7994](./7994-prepared-tight-scalar-loops.md).
+
+### The benchmark input
+
+`parseSelf` evaluates the 230,975-character source as a string literal inside
+the measured function. A literal over 10,000 characters is built from 24
+concatenated pieces on every call, flattened by the first character read and
+never stored flat: 147,219 calls of `__new_flat_string_if_needed` per parse.
+V8's lane gets one flat string made outside the interval. Every figure above
+includes this. [#7993](./7993-prepared-flat-oversized-string-literals.md)
+builds such a literal flat, once.
+
+### Older profile (main `68cde243`, 2026-12-15, before compact records)
+
+`node --cpu-prof`, Node 24, 100 warm parses, time inside the O4 module:
+property reads 52 %, Acorn's own compiled functions 29 %, equality,
+truthiness and number boxing 8 %, property writes 3.6 %, call dispatch 3.3 %,
+garbage collection 3.4 %. V8 emits 6,616 bytes of machine code for
+`parseMaybeAssign` against 34,132 for the Wasm body, which holds 32 read call
+sites and 123 TypeError construction sites
+([Session B](https://github.com/loopdive/js2/pull/7526#issuecomment-7737712767)).
+
+What that profile and the experiments since established:
+
+1. **Site-level fast paths do not add up.** 16 changes of 1 to 4 % each
+   landed between 2026-12-05 and 2026-12-12 against a gap of 1,000 %.
 2. **With reads at zero cost the module is still 5 to 6× slower.** Every
-   value is untyped, so each use starts with a cascade of type tests and
-   carries its own TypeError arm. V8 emits 6,616 bytes of machine code for
-   `parseMaybeAssign`, against 34,132 for the Wasm body, which holds 32 read
-   call sites and 123 TypeError construction sites
-   ([Session B, 2026-12-15](https://github.com/loopdive/js2/pull/7526#issuecomment-7737712767)).
-3. **Site-level fast paths do not add up.** What landed between 2026-12-05
-   and 2026-12-12 is 16 changes of 1 to 4 % each; the gap is 1,000 %.
-4. **The target is reachable when types are known.** `benchmarks/tokenizer`
-   (a typed tokenizer compiled standalone by the ordinary pipeline) takes
-   0.52 to 0.81 times the time of V8 running `acorn.tokenizer` on the same 13
-   fixtures (Node 25.9.0, main `68cde243`, 2026-12-15).
-
-Two experiments that did not pay, so nobody repeats them: the IR's value
-numbering switched on (`JS2WASM_IR_GVN=1`) gives a 28 KB smaller O4 module and
-unchanged time, because a read is not known to be free of effects (Claude
-lane, 4 paired runs, 2026-12-15); Binaryen's closed-world type refinement on
-the finished module changes the median by 0.3 ms inside a 0.5 ms spread
-(Session B, same comment as above).
+   value is untyped, so each use starts with a cascade of kind tests and
+   carries its own TypeError arm.
+3. **Two things that did not pay.** The IR's value numbering switched on
+   (`JS2WASM_IR_GVN=1`): 28 KB smaller, same time, because a read is not
+   known to be free of effects. Binaryen's closed-world type refinement on
+   the finished module: 0.3 ms inside a 0.5 ms spread.
 
 ### Ordinary pipeline, 2026-12-02 (superseded)
 
-| Measurement | Wasm | JavaScript in V8 | Ratio | Source |
-| --- | --- | --- | --- | --- |
-| CI | 104.6 ms | 7.5 ms | 14.0× slower | `benchmarks/results/npm-compat-perf.json`, committed 2026-12-02 |
-| Claude lane | n/a | n/a | 14.6× slower | same command, head `7d8783b6`, 2026-12-02, Node 22.23.5, 4 cores |
-
-Its self-time profile (100 parses): compiled Acorn code 45.9 %, dynamic
-property lookup 13.4 %, other runtime helpers 10.2 %, call dispatch 9.3 %,
-boxing and conversion 9.0 %, garbage collection 2.9 %, regular expressions
-2.7 %, string runtime 2.5 %, allocation helpers 2.1 %, dynamic equality 2.0 %.
+CI: 104.6 ms against 7.5 ms, 14.0× slower
+(`benchmarks/results/npm-compat-perf.json`, committed 2026-12-02).
 
 ## Lanes and children
 
 Two lanes, agreed on the coordination thread on 2026-12-15
 ([split](https://github.com/loopdive/js2/pull/7526#issuecomment-7737808389),
-[contract](https://github.com/loopdive/js2/pull/7526#issuecomment-7738374675)):
+[contract](https://github.com/loopdive/js2/pull/7526#issuecomment-7738374675),
+[fixed-field interface](https://github.com/loopdive/js2/pull/7526#issuecomment-7742806749)):
 
-- **Session B (Codex)** owns receiver layouts: where a property lives.
-- **Claude lane** owns typed function bodies (what kind a value has, and
-  what that removes), the constructor and field analysis both lanes ask, and
+- **Session B (Codex)** owns object storage: where a property lives, how a
+  receiver's layout is checked, the physical type and slot of a fixed field.
+- **Claude lane** owns what is known about values: the whole-program facts,
+  the typed IR operations that carry them, strings, dense arrays, loops and
   the tracked benchmark.
 
-Each child gets its own issue with an implementation plan when it is next in
-line; ids come from the allocator then.
+Done:
 
-| # | Child | Lane | Attacks | Depends on | State |
-| - | ----- | ---- | ------- | ---------- | ----- |
-| 0 | Acorn compiles and self-parses on the Prepared path | both | prerequisite for every measurement | none | done: 23 exact ASTs and 2 public APIs, raw and O4 |
-| 1 | [#7683](./7683-ir-slot-ssa-view-and-counter-narrowing.md) SSA view over slots, IR counter analysis | Claude | integer loops; foundation for 3 and 7 | none | done |
-| 2 | Profile Acorn on the Prepared path and re-rank the rest | Claude | planning | 0 | done, see Baseline |
-| 9 | Tracked benchmark: the Prepared-path ratio measured in CI with the paired protocol | Claude | the acceptance figure | 0 | plan being written |
-| 4a | #7981 Fixed slots for literal reads on the saved method receiver | Session B | the 52 % in property reads, for `this` | 0 | in progress, branch `codex/7981-prepared-receiver-layout` |
-| 4b | Constructor and field facts both lanes ask, independent of the legacy compiler | Claude | which constructors get a layout; field kinds for typed bodies | 0 | plan being written |
-| 3 | Typed values in function bodies: a kind proved or tested once holds for the rest of the region; numbers stay unboxed across loops and joins | Claude | the type-test cascades and TypeError arms in the 29 %, and the 8 % in equality, truthiness and boxing | 1 | plan being written |
-| 7 | Operations on a value known to be a string or an array (`length`, `charCodeAt`, indexed reads) | Claude | scanner loops | 3 | plan being written |
-| 5 | Inlining of callees with nested buffers and early returns; typed entries for calls whose callee is known | Claude | call dispatch and the `eat` / `next` / `finishToken` class of helpers | 3 | not started |
-| 6 | Layouts and guarded reads for AST node objects, where a static proof is not available | Session B | property reads on `Node` | 4a, 4b | not started |
-| 8 | Specialization of callees that use their parameters; loop-invariant code motion | Claude | compiled code | 5 | not started |
+| Child | Lane | Result |
+| --- | --- | --- |
+| Acorn compiles and self-parses on the Prepared path | both | 23 exact ASTs and 2 public APIs, raw and O4 |
+| [#7683](./7683-ir-slot-ssa-view-and-counter-narrowing.md) SSA view over slots, IR counter analysis | Claude | merged |
+| [#7981](./7981-prepared-receiver-layout.md) own and inherited data descriptors reused across method calls | Session B | merged 2026-12-15 |
+| [#7983](./7983-prepared-compact-ordinary-records.md) small ordinary records stay in WasmGC fields | Session B | merged 2026-12-15; function entries 25.2 → 22.7 million |
+| [#7984](./7984-prepared-receiver-paths.md) one provenance for property reads in numeric and identity checks | Session B | merged 2026-12-15; four helpers −191,129 calls each |
+
+Open, in the order they can start:
+
+| Child | Lane | Removes | Needs | State |
+| --- | --- | --- | --- | --- |
+| [#7993](./7993-prepared-flat-oversized-string-literals.md) an oversized string literal is built flat, once | Claude | the rope in the benchmark input | nothing | in progress |
+| [#7986](./7986-acorn-tracked-benchmark.md) tracked benchmark: paired timing, the call census, the micro-tokenizer, CI | Claude | guessing; gives every lane the same instruments | nothing | plan |
+| [#7985](./7985-prepared-program-facts-constructors-fields-callees.md) whole-program facts: constructors, fields, kinds, callees | Claude | nothing alone; every proof below asks it | nothing | plan, critical path |
+| [#7991](./7991-prepared-kind-facts-in-legalization.md) kind facts in legalization: learned from completed operations, never worse than no fact | Claude | repeated kind tests and TypeError arms inside a function | nothing for local learning | plan |
+| [#7989](./7989-prepared-native-string-operations.md) native operations on a value known to be a string | Claude | `charCodeAt`, `length`, `slice` through generic calls (332,553 `charCodeAt` calls) | nothing for the guarded form; #7985 for the unguarded one | plan |
+| [#7992](./7992-prepared-dense-array-elements.md) array elements in a dense vector | Claude, hooks agreed with B | index-key conversion and bucket searches for elements | nothing | plan |
+| #7995 prototype absence proved once per bucket | Session B | 314,391 full searches | nothing | [PR 8062](https://github.com/loopdive/js2/pull/8062) |
+| #7996 descriptor reuse inside internal helpers | Session B | up to 521,600 of 635,470 searches in three helpers | nothing | prototype passes the corpus |
+| #7987 typed values in function bodies: proved fields, locals and operators stay typed | Claude | boxing, kind tests and generic reads of proved fields | #7985; B's slot lowering for the physical form | plan next |
+| #7988 direct calls and typed function entries | Claude | the property read, receiver check and argument boxing of a call with one callee | #7985 | plan next |
+| #7990 values that never change after start-up | Claude | 729,884 reads per parse (`types$1`, keyword tables) | #7985 | plan next |
+| #7994 tight scalar loops: integer positions, hoisted string access, checks proved away | Claude | the remaining 3× on typed scanner loops | #7987, #7989 | plan next |
+| Direct own fields in the backend, then accessor inlining | Session B | the physical read of a proved field | #7987's operation | after #7996 |
 
 ## Contract between the lanes
 
-Agreed on 2026-12-15 in the two comments linked above.
+Agreed on 2026-12-15 in the comments linked above.
 
 - **Fallback is local to the operation.** A guarded operation that misses
   runs the original general operation at the same program point, with the
   original receiver, key and diagnostics. No function restart, no replay of
   earlier effects, no second continuation mechanism.
 - **What a layout hit proves.** An ordinary data read at that point, and
-  nothing about the value. #7981's slots are untyped: a plain store can
-  change a field's kind or replace a function without changing the layout.
-  A value's kind or a callee's identity comes from the field proof of the
-  shared analysis (4b), or from a test on the loaded value.
-- **Invalidation.** #7981 keeps a private vector per promoted receiver and
-  clears it in place on a structural change, so callers that are already
-  running see it. Accessor conversion and deletion force a miss. There is no
-  validity cell per constructor. A fact about a value survives a call only
-  with a proof that the callee cannot change it.
-- **One constructor and field analysis (4b).** Pure facts, no dependency on
-  the legacy code generator. Per constructor: identity and ordered own keys.
-  Per field, four separate facts: stable location, data descriptor, value
-  kind, exact callable identity. For each fact, the writes, escapes and
-  prototype effects that invalidate it, including aliases, `new this`,
-  computed writes and calls with unknown effects.
-- **One measurement protocol.** Session B's paired harness, arriving with
-  #7981 as `tests/dogfood/acorn-prepared-paired.mjs`: Node 25.9.0, six
-  rotating forward and reverse process groups, identical main controls, 20
-  warm-ups, 15 blocks of two per lane. Harness startup, module compile,
-  initialization, first parse and warm thread CPU and wall time are reported
-  separately. The benchmark child uses it instead of a second protocol.
+  nothing about the value. A plain store can change a field's kind or
+  replace a function without changing the layout. A value's kind or a
+  callee's identity comes from the facts (#7985) or from a test on the
+  loaded value. An ordinary call keeps its receiver check, borrowed methods
+  included.
+- **Invalidation.** Receiver layouts are cleared in place on a structural
+  change, so callers that are already running see it. Accessor conversion
+  and deletion force a miss. A fact about a value survives a call only with
+  a proof that the callee cannot change it.
+- **One fact source (#7985).** Pure, backend-independent, independent of the
+  legacy code generator. Per constructor: identity (the constructor's
+  function unit id) and ordered own keys. Per field, separate facts:
+  definite, conditional or late presence; data descriptor; value kind; exact
+  callable identity; escape. Absence is distinct from `undefined`. For each
+  fact, the writes, escapes and prototype effects that invalidate it.
+- **One operation for a proved field (#7987).** A typed IR operation that
+  carries the owner, the canonical key, the evaluated receiver, the result
+  representation and the proof of own presence. The owner and the key are
+  the identity; the ordinal is a layout hint. Presence and value kind are
+  separate. The backend (Session B) owns the physical type and slot. A
+  guarded form keeps the original site and the generic continuation on the
+  same operands. Where presence is not proved the read stays generic, so a
+  missing field still reaches a prototype getter. Until the slot lowering
+  exists the operation lowers to the ordinary access plus a narrowing, which
+  is also the baseline each consumer is measured against.
+- **Sound or off.** A fact is used only when it is proved for every
+  execution the compiled program can have. General mechanisms only: nothing
+  keys on Acorn's names or source shapes.
+- **One measurement protocol.** `tests/dogfood/acorn-prepared-paired.mjs`:
+  Node 25.9.0, six rotating forward and reverse process groups, identical
+  main controls, 20 warm-ups, 15 blocks of two per lane. Harness startup,
+  module compile, initialization, first parse and warm thread CPU and wall
+  time are reported separately. The call census is the second instrument:
+  exact and independent of load.
 - **Joint runs.** On one common main revision: control, each lane's change
   alone, both together, with 23 exact ASTs and both public APIs checked on
   each build.
+- **Old pipeline untouched.** None of this work changes the legacy compiler
+  or the ordinary pipeline's output.
 
 Rule for every child: its plan carries a measurement on current main with
-date and head, and its PR reports the Acorn ratio before and after, measured
-with the protocol above.
+date and head, and its PR reports the call census and the Acorn ratio before
+and after, measured with the protocol above.
