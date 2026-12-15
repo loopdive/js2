@@ -13,8 +13,8 @@ task_type: performance
 area: ir
 goal: performance
 parent: 7682
-depends_on: []
-related: [7981, 7354, 743]
+depends_on: [7998]
+related: [7981, 7983, 7984, 7987, 7988, 7990, 7995, 7996, 7354, 743]
 assignee: "ttraenkler/claude-perf"
 ---
 
@@ -24,6 +24,12 @@ Child 4b of [#7682](./7682-acorn-at-v8-optimizing-tier-speed-on-the-ir-path.md).
 It is the analysis both lanes ask: Session B's receiver layouts ask which
 constructor made an object and which keys it owns; the typed function bodies
 of the Claude lane ask what kind a value has and which function a call reaches.
+
+**Revision 2 (2026-12-15).** The design of revision 1 ("whatever the analysis
+does not understand escapes and becomes anything") was prototyped and run on
+Acorn before any compiler code was written. It proves nothing there and is
+unsound in 31 known ways (see "Why revision 1 was dropped"). This revision
+replaces the design. The goal, the consumers and the measurements stay.
 
 ## Problem
 
@@ -93,225 +99,434 @@ What Acorn's source does that an analysis must understand, counted with
 | `for`-`in` / `delete` / `arguments` (one function) | 3 / 3 / 1 |
 | `class`, `eval`, `with`, `__proto__`, spread, accessor literals | 0 |
 
-No fact coverage figure exists yet: the first deliverable of this issue is the
-tool that measures it (acceptance criterion 3). Until then, the read, write
-and call counts above are upper bounds, not yields.
+What the best possible analysis could prove, measured by running Acorn's
+source with every site instrumented (`.tmp/acorn-plan/dynamic-facts/report.md`
+and `observed.json`, 2026-12-15, V8 12.4, one warm self-parse plus the 23
+corpus inputs; 10,004 sites, 19,197,892 site executions per self-parse, 354 of
+354 functions entered):
+
+| Observed at run time | Share |
+| --- | ---: |
+| Read sites that see one receiver class | 1,051 of 1,051 |
+| Named reads that find an own data property | 99.5 % of 5,042,567 (18,583 reach a prototype getter, 6,352 find nothing) |
+| Values with one kind (apart from `null` and `undefined`) | 96.9 % (99.9 %) |
+| Method call sites with one callee | 660 of 660 (1,644,705 calls; 29.1 % are built-ins, `charCodeAt` alone 332,553) |
+| Writes that overwrite an existing key / add a key | 77.8 % / 22.2 % of 919,042 |
+| Receiver classes by executions | `Parser` 62.2 %, plain objects 17.2 %, strings 5.8 %, `TokenType` 3.6 %, arrays 3.3 %, `Node` 2.8 % |
+
+This is a ceiling, not a yield: it says the program is monomorphic, not that
+a sound analysis can prove it. The yield of this design is measured by the
+prototype (acceptance criterion 3).
+
+### Why revision 1 was dropped
+
+A prototype of revision 1 as written (1,666 lines, kept in
+`.tmp/acorn-plan/review-7985/soundness/proto-check/snapshot/`) was run on
+Acorn 8.16.0 plus the corpus driver (`acorn-probe-P0.out` and
+`acorn-probe-P4.out` in `proto-check/`, 2026-12-15):
+
+| Result on Acorn | Revision 1 |
+| --- | ---: |
+| Constructors closed | 0 of 11 |
+| Abstract objects escaped | 1,074 of 1,351 |
+| Calls with an unknown callee | 1,534 |
+| Writes that land on "any object" | more than 900 |
+
+The cause is a cascade, not a missing rule. One call with an unknown callee
+(`this.options.onComment(...)`, `words.replace(...)`, `array.push(...)`)
+escapes its receiver. The receiver's prototype chain ends at
+`Object.prototype`, which escapes too. From then on every method lookup can
+find anything, every method can be called on any receiver, and its writes land
+on every object.
+
+The same reviewer wrote 222 small hazard programs
+(`proto-check/cases.mjs`, run by `check.mjs`): 191 are contained in the
+prototype's answers and 31 contradict them (list in `check.out`). So revision
+1 was too weak and unsound at once.
+
+The existing constructor analysis of the legacy pipeline (`src/ir/fnctor-*.ts`)
+is no base either: on Acorn it types 0 of 11 constructors
+(`.tmp/acorn-plan/fnctor-on-acorn.md`, 2026-12-15).
 
 ## Implementation Plan
 
-### What is computed
+### Three decisions
 
-A whole-program value-flow analysis: for every expression, the set of values
-it may hold; for every object, what its properties may hold; for every call,
-which functions it may reach. It is the standard inclusion-based points-to
-analysis with the call graph built on the fly, made strict enough for a
-compiler to rely on: whatever it does not understand becomes "anything".
+**1. Closed world.** A module compiled for the standalone target has zero
+imports (checked on the compiled Acorn module: `imports: 0`). All code that can
+ever run is the program (the entry module and its static imports) or a
+built-in of our own runtime. So:
 
-**Abstract values.** A value fact is a set of atoms:
+- a callee set is always a set of program functions and built-ins: "unknown
+  callee" does not exist;
+- "escaped" does not exist: the properties of an object change only through
+  the program's own syntax and through what a built-in is stated to do;
+- built-in objects (`Object.prototype`, `String.prototype.charCodeAt`, the
+  global object) are ordinary objects of the analysis with their initial
+  properties from a table, so a program that replaces
+  `String.prototype.charCodeAt` is modelled, not assumed away;
+- the host is modelled exactly (decision 3).
 
-| Atom | Stands for | Example |
-| --- | --- | --- |
-| a primitive kind | every value of that kind | `number`, `string`, `undefined` |
-| `fn(F)` | the function objects made by function-like `F` | the `Parser` function |
-| `proto(F)` | the object first stored in `F.prototype` | `Parser.prototype` |
-| `inst(F)` | every object made by `new` with constructor `F` | every parser |
-| `obj(site)` | the objects made at a literal or a modelled built-in call | `[]`, `{}`, `Object.create(null)` at line 276 |
-| `realm(name)` | a built-in object | `Object.prototype` |
-| `any` | unknown | a value read from an escaped object |
+The analysis runs for the standalone and WASI targets only.
 
-An atom is a **singleton** when its creation site runs at most once (a
-top-level statement outside a loop).
+**2. Sound or off.** Where the analysis has no exact or conservative rule, it
+produces **no facts for the whole program** and records the reason and the
+site. There is no "continue with less" mode in the first version. A program
+that is off compiles exactly as today. Off reasons in the first version:
 
-**Heap.** Per abstract object and property name: the set of values written
-there, and whether a getter or setter may be installed. One extra cell per
-object stands for all keys of computed accesses with an unknown key. A read
-walks the abstract prototype chain. Variables are one cell per binding. The
-heap is flow-insensitive: it does not order writes.
+- a syntax kind without a rule: classes, generators, async functions, `with`,
+  direct `eval`, dynamic `import()`, decorators (everything in ES5 plus what
+  Acorn and the corpus driver use has a rule);
+- a built-in without a summary that a call can reach: `Function`, indirect
+  `eval`, `Reflect.*`, `Proxy`;
+- a host value the boundary rule cannot type.
 
-**Escape.** An abstract object that reaches an operation without a rule is
-marked escaped: all its properties hold `any`, its prototype may change, and if
-it is a function it may be called with any receiver and arguments. A
-constructor is **closed** when none of `fn(F)`, `proto(F)`, `inst(F)` is
-escaped. `eval`, `new Function` and `with` switch the analysis off for the
-whole program: it then returns no facts.
+The report lists the reasons, so the next rule written is the one with the
+largest measured yield.
 
-**Phases.** A function is _start-up reachable_ when the call graph can reach
-it from a module's top-level code. A property is **frozen after start-up**
-when its only write is one top-level statement outside a loop, on a singleton
-object, and the object does not escape. A read of it in a function that is not
-start-up reachable sees that one value.
+**3. The boundary is what the host can do, and three holes are closed first.**
+Probes of a compiled module (`probe-deferred-init.out` and
+`probe-exported-global.out` in
+`.tmp/acorn-plan/review-7985/soundness/compiled/`, main `68cde243`,
+2026-12-15):
+
+| Observed | Consequence |
+| --- | --- |
+| An export called before `__module_init` throws | fine |
+| A second `__module_init` runs the top-level code again | "written once at start-up" is false today |
+| With `deferTopLevelInit: true`, exports still run after a start-up that threw | code runs on a half-built heap |
+| An exported binding (also a `const`) is a Wasm global the host can write | a fact about that binding can be made false from outside |
+
+[#7998](./7998-prepared-module-boundary-evaluate-once.md) closes the three
+holes (evaluate once, fail closed, exported bindings read-only for the host).
+It is a correctness change on its own and a prerequisite for every fact about
+start-up; this issue depends on it.
+
+With the holes closed the host may: run start-up once; then call exported
+functions any number of times, in any order; read exported bindings. A value
+the host passes in is what the export's signature can deliver: a number for a
+parameter declared `number`; otherwise any primitive, any object the program
+handed out (an export's result or an exported binding; not what is reachable
+from it, since a WasmGC object is opaque to the host), or a host reference
+that is no program object. A program whose runtime can receive such a foreign
+reference is off until its handling is modelled. In the Acorn corpus driver
+every export takes and returns numbers, so nothing is handed out.
+
+### Values and heap
+
+A value fact is a set of atoms:
+
+| Atom | Stands for |
+| --- | --- |
+| a primitive kind | every value of that kind (`number`, `string`, `undefined`, ...; a well-known symbol by name) |
+| `fn(F)` | the function objects made by function-like `F` |
+| `proto(F)` | the prototype object created together with `fn(F)` |
+| `inst(F)` | the objects made by `new` on `fn(F)` |
+| `obj(site)` | the objects made at a literal, or by a built-in at a call site |
+| `realm(name)` | one built-in object |
+| `wrap(kind)` | the wrapper object a sloppy function sees as `this` for a primitive |
+
+An atom is a **singleton** when it stands for at most one object at run time:
+a built-in object, or an object created by a top-level statement that is
+executed exactly once.
+
+Per abstract object: one cell per named property; one cell for all index
+names (`"0"`, `"12"`, also `"-1"` and `"1.5"`, which a number key can produce);
+one cell for writes whose string key is unknown; cells for well-known symbols;
+the prototype link, as a set. A cell holds data values and, separately, the
+getters and setters that may be installed, plus three flags: may be deleted,
+may be non-writable, may be non-enumerable.
+
+A variable is one cell per binding, shared by all closures. In a Script, a
+top-level `var` or function declaration and the property of the same name on
+the global object are one cell. `undefined` is in a cell unless a write is
+proved to come first.
+
+The heap does not order writes (it is flow-insensitive). Order is recovered
+only where a fact needs it: start-up against later calls, and a constructor's
+own body (see "Presence").
+
+### Rules follow the language specification's steps
+
+The 31 contradicted programs all come from one mistake: treating an operation
+as its common case. Each rule below models the specification's steps,
+including the calls the program did not write.
+
+1. **A write runs `[[Set]]`.** `x.k = v` adds `v` to the own cell and calls
+   every setter that the chain may hold for `k`, with the receiver as `this`.
+   An inherited accessor or non-writable property means the own property may
+   never be created.
+2. **`__proto__` is an accessor on `Object.prototype`.** Its setter changes
+   the receiver's prototype link. A write with an unknown key may be
+   `__proto__`, `prototype`, `length` or any name with a setter.
+3. **A read walks the chain unless presence is proved.** A cell that may hold
+   a value is not thereby present. Getters found on the way are called with
+   the original receiver.
+4. **Conversions call user code.** Every position that converts a value to a
+   primitive, a number, a string, a property key or an object calls
+   `Symbol.toPrimitive`, `valueOf` and `toString` of a value that may be an
+   object: operators, template literals, computed keys, `in`, comparisons,
+   `++`, compound assignment, and the receiver and arguments of built-ins.
+5. **A built-in's summary states what it reads and calls.**
+   `RegExp.prototype.test` calls the receiver's `exec` and reads `lastIndex`;
+   `String.prototype.split` reads `Symbol.split` of its argument; `String` of
+   an array calls `join`; array methods read `constructor`; a callback gets
+   its arguments and its `this`.
+6. **Every assignment target is a target**: the head of `for (p.pos in o)`,
+   destructuring with member targets, compound and logical assignment, `++`.
+7. **`this` is bound by the form of the call**: `(0, p.m)()`, a detached
+   method, a tagged template, an optional call, `call`, `apply`, `bind`, a
+   built-in's callback, a constructor called without `new`. A sloppy function
+   receives the global object for `undefined` and `null`.
+8. **`new F` yields `inst(F)` or any object `F` returns.** The prototype of
+   `inst(F)` is whatever a read of `F.prototype` may yield at that point.
+9. **`catch` receives the program's thrown values and the errors the runtime
+   creates.**
+10. **`arguments`** holds all arguments and, in a sloppy function with a
+    simple parameter list, aliases the parameters in both directions.
+11. **Start-up order.** "Written once at start-up" needs a top-level statement
+    that is certainly executed: not inside `if`, a loop, `try`, `switch`, a
+    short-circuit, a conditional expression or an optional call. A function is
+    start-up reachable when any call, explicit or implicit, leads to it from
+    top-level code.
+
+### Presence, per field and per read
+
+Session B's layouts need to know that a field is there, not only what it may
+hold. Presence is its own answer.
+
+For a constructor `F` and a key `k`, the field is:
+
+- **definite** when `this.k = e` is a statement directly in the body of `F`
+  and no statement before it contains a `return`. A write nested in `if`, a
+  loop, `try`, a short-circuit or a nested function makes it **conditional**.
+  A key written only outside `F` is **late**;
+- **chain-clean** when no object on a prototype chain of `inst(F)` may hold an
+  accessor or a non-writable property named `k`, and nothing may freeze, seal
+  or prevent extensions of an `inst(F)`;
+- **not deletable** when no `delete` with that key or an unknown key reaches
+  an `inst(F)`.
+
+A read of `k` on a receiver that is exactly `inst(F)` is **own-present** when
+the field is definite, chain-clean and not deletable, and the object cannot be
+seen between its creation and the write of `k`:
+
+- the read is not in a function that a call made by `F` before that write can
+  reach (inside `F` itself, the read comes after the write);
+- no `inst(F)` is stored, captured by a new closure, returned or thrown before
+  the write, by `F` or by a function such a call reaches.
+
+Only an own-present read may skip the chain walk and leave out `undefined`,
+and only for such a read is the field's kind the union of the values written
+to the cell. Two more presence proofs exist: a cell of a singleton written by
+one certain top-level statement and read from code that start-up cannot reach
+(a frozen value: a prototype method, a token type); and an initial property of
+a built-in object that nothing may delete or overwrite.
+
+This answers the open question of revision 1: `Parser` calls `this.enterScope`
+before it writes `regexpState`. A read of `regexpState` inside what
+`enterScope` reaches is not own-present; every other read of it is.
+
+### Precision that Acorn needs
+
+Each is a general rule; each is here because the prototype of revision 1
+showed its absence costs most of the program.
+
+- **Key loops.** `for (k in S) { D[k] = S[k] }` with `k` not assigned in the
+  body is analysed once per key of `S`, when `S` has no write with an unknown
+  key. Without it Acorn's `getOptions` and `copyNode` merge every field of the
+  options object and of `Node` into one.
+- **Key kinds.** A key that can only be a number touches the index cell only.
+- **Only reachable code counts.** A function body contributes when a call
+  reaches it. Roots are top-level code and the entry module's exports. Acorn's
+  own `export { ... }` is an internal edge, not the boundary.
+- **Logical operators filter.** `a || b` drops the values of `a` that are
+  always falsy; `a && b` drops its objects.
+- **Lookup per receiver atom.** `x.m(...)` resolves `m` for each atom of `x`
+  separately. A site whose receiver may be an array or a `Node`
+  (`node.body.push(...)`) has the callee `Array.prototype.push` under a kind
+  test; the consumer keeps that test and drops the lookup.
+- **Missing arguments** add `undefined` to the parameter.
 
 ### The facts (the contract with Session B)
 
-Session B asked for four separate properties
-([comment](https://github.com/loopdive/js2/pull/7526#issuecomment-7740554471)).
-Each is its own answer; none implies another.
+Agreed on the coordination thread (comments
+[7740554471](https://github.com/loopdive/js2/pull/7526#issuecomment-7740554471),
+[7742343137](https://github.com/loopdive/js2/pull/7526#issuecomment-7742343137),
+[7742806749](https://github.com/loopdive/js2/pull/7526#issuecomment-7742806749)).
+Each row is its own answer; none implies another.
 
-| Family | Question | Holds when |
+| Family | Question | Answer |
 | --- | --- | --- |
-| **Constructor identity** | Which function-like made this object, and is the set of its constructions known? | every receiver atom is `inst(F)` for one `F`; `F` is closed |
-| **Descriptor stability** | Is `k` an own data property of every such object for its whole life? | `k` is written on `this` on every path of `F`'s body; no `delete`, no accessor definition and no unknown-key write may reach `inst(F)`; `F.prototype` is never reassigned and no instance's prototype changes |
-| **Value kind** | Which kinds may the property hold? | the union of every value written to that cell, plus `undefined` unless the write is proved to come before any read |
-| **Value stability** | Does the property keep one value? | frozen after start-up (above), for example a prototype method or a token type |
-| **Callable identity** | Which function does this call run? | the callee expression holds exactly one `fn(G)`; for a method call, the read resolves to a frozen prototype member and no instance owns the name |
-| **Effects across re-entry** | Which facts can a call change? | per function, transitively: the `(constructor, field)` cells it may write, whether it may add, delete or redefine a key, and whether it may reach unknown code |
+| **Constructor identity** | Which function-like made this object? | the receiver's atoms are `inst(F)` for one `F` |
+| **Field presence** | Is `k` an own data property of the receiver at this read? | own-present, conditional, late, or unknown (above) |
+| **Value kind** | Which kinds may the field hold? | the union of the values written to the cell; with `undefined` unless the read is own-present |
+| **Value stability** | Does the property keep one value after start-up? | frozen value (above) |
+| **Callable identity** | Which function does this call run? | the callee's atoms are one `fn(G)` or one built-in; for a method call, the read resolves to a frozen prototype member and no instance owns the name |
+| **Effects across a call** | Which facts can a call change? | per function, over everything it may reach: the `(constructor, field)` cells it may write, and whether it may add, delete or redefine a key |
 
-A read site answers with exactly one of the three cases Session B named, or
-`unknown`:
+The identity of a field is **the owner plus the canonical key**: the owner is
+the `IrUnitId` of the constructor's function unit, the key is the property
+name. An ordinal is a layout hint the backend may ignore. A constructor
+without a unit of its own gets no field facts (the report counts them).
 
-1. **own data** of constructor `F`, field `k`;
-2. **resolved on the immediate prototype**: data with a stable value, or an
-   accessor with one known getter; requires that no instance owns `k`;
-3. **absent**: no object on the chain has `k`.
+A read site answers with one of three cases, or `unknown`:
 
-A layout that reads at a fixed position without a check may rely on families
-1 and 2 only. Where they do not hold, Session B's guarded slots apply, with the
-operation-local fallback agreed on the coordination thread. The typed entry of
-a function (`this`, parameters and result as kinds or constructors, and whether
-every caller is known) is derived from the same value facts; its use is
-#7988 (direct calls and typed entries).
+1. **own data** of constructor `F`, field `k`, with its presence;
+2. **resolved on the prototype**: a frozen data value, or an accessor with one
+   known getter (18,583 reads per parse in Acorn); requires that no instance
+   owns `k`;
+3. **absent**: no object on the chain has `k` (6,352 per parse).
+
+A read of a field that is not own-present must still be able to reach a
+prototype getter or `undefined`: the consumer keeps the generic continuation.
 
 Two things the facts never say: that a hit in one of #7981's slots proves which
-object holds the property, and that a property name means the same on two
-unrelated objects. Every fact is about abstract objects, never about a name
-alone.
+object holds a property, and that a property name means the same on two
+unrelated objects. Every fact is about abstract objects, never about a name.
+
+The typed entry of a function (`this`, parameters and result as kinds or
+constructors, and the complete list of its callers) is derived from the same
+value facts; its consumer is #7988.
 
 ### Where it lives
 
-AST-level, before lowering. The Prepared path already plans this way: the
-unit type map, the call graph, direct calls and closure invocations are
-whole-program tables keyed by syntax nodes, computed in
-`prepareIrProgramSources` (`src/ir/program-source.ts`) before any unit is
-lowered. Signatures are fixed there, so a fact that types a function entry
-must exist at that point. An analysis on lowered IR would come too late for
-that and would lose its keys whenever a unit is lowered again after a refusal
-(`abortBodies.lower` in `src/ir/program-source-units.ts`). Flow-sensitive
-facts inside one function stay where they are, on SSA values in `knownKinds`
-(`src/ir/program/dynamic-value-chains.ts`); this analysis seeds them.
+Before lowering, like the Prepared path's other whole-program tables (unit
+types, direct calls, closure invocations), which `prepareIrProgramSources`
+(`src/ir/program-source.ts`) computes before any unit is lowered. Signatures
+are fixed there, so a fact that types a function entry must exist by then.
+Facts that depend on the order of statements inside one function stay on SSA
+values in `knownKinds` (`src/ir/program/dynamic-value-chains.ts`); this
+analysis seeds them.
 
-| Module (new, under `src/ir/analysis/program-facts/`) | Concern |
+The layering rules (`scripts/compiler-boundaries.json`, checked 2026-12-15 on
+main `9eaea0239f`) decide the split: layer `ir-analysis` may import only
+`ir-analysis`, `foundation`, `ir-core` and `wasm-model`; the `typescript`
+package is allowed only in `frontend-ts`, through `src/frontend/typescript.ts`;
+a clean module may not import an unmigrated one. So the analysis is two
+directories, both clean from the first commit.
+
+**The solver: `src/ir/analysis/program-facts/` (layer `ir-analysis`).** No
+syntax tree, no `typescript` import. Its input is a list of constraints over
+numbered cells and sites.
+
+| Module | Concern |
 | --- | --- |
-| `values.ts` | atoms, value sets, join, the size cap that widens to `any` |
-| `heap.ts` | abstract objects, property cells, prototype links, escape marking |
-| `solver.ts` | worklist over flow edges, and rules that fire again when a receiver set grows (member read, member write, call) |
-| `from-ast/bindings.ts`, `members.ts`, `calls.ts`, `functions.ts`, `literals.ts`, `operators.ts`, `control.ts` | constraint generation, one module per syntax family; a node kind without a rule escapes its operands and yields `any` |
-| `builtins.ts` | summaries of built-in members, as a table; a member without a summary escapes its receiver and arguments |
-| `phases.ts` | start-up reachability and frozen properties |
-| `constructors.ts`, `sites.ts`, `entries.ts` | the answers above, derived from the solved heap |
-| `index.ts` | `buildProgramFacts(sourceFiles, identity, callGraph): ProgramFacts` |
+| `atoms.ts` | atoms and value sets |
+| `heap.ts` | abstract objects, cells, flags, prototype links |
+| `constraints.ts` | the constraint forms the reader emits (flow, read, write, call, construct, convert, delete, key loop) |
+| `solver.ts` | the worklist; a rule fires again when a set it read grows |
+| `rules/property.ts`, `rules/call.ts`, `rules/convert.ts` | the specification steps for reads and writes, for calls and `this`, for conversions |
+| `realm/*.ts` | the built-in objects and the summaries of their members, one table per family (object, function, array, string, regexp, error, global) |
+| `boundary.ts` | what the host may call and pass |
+| `phases.ts` | start-up reachability and frozen values |
+| `presence.ts` | the presence classes and the per-read proof |
+| `answers.ts` | the fact families above, derived from the solved heap |
+| `index.ts` | `solveProgramFacts(constraints): ProgramFacts \| ProgramFactsOff` |
+
+**The reader: `src/frontend/program-facts/` (layer `frontend-ts`).** It turns
+source files into constraints and maps syntax nodes to site numbers.
+
+| Module | Concern |
+| --- | --- |
+| `scopes.ts` | which binding an identifier names (see below) |
+| `statements.ts`, `expressions.ts`, `members.ts`, `calls.ts`, `functions.ts`, `patterns.ts` | constraint generation, one module per syntax family; a node kind without a rule switches the analysis off |
+| `sites.ts` | syntax node to site number, function-like to `IrUnitId` (the map is passed in by the caller, typed with the clean `src/shared/contracts/ir-identity.ts`) |
+| `index.ts` | `buildProgramFacts(sourceFiles, unitIdByDeclaration)`, and `factsAt(node)` for the lowering |
 
 Changed: `src/ir/program-source.ts` (one call, and `facts` on
 `SourceUnitLowering`). No lowering or legalization arm changes in this issue:
 it is inert, like the ownership analysis was when it landed (ADR-0014).
 
-It reuses `src/ir/analysis/ast-scope.ts` for scopes and bindings and the
-identity context for units and imports. It asks neither the type checker nor
-any module under `src/codegen/`.
+**Scope resolution.** `src/ir/analysis/ast-scope.ts` is unmigrated and offers
+no general "identifier to binding" resolver, so the reader cannot import it.
+`scopes.ts` is a new clean resolver for ES scoping (`var`, `let`, `const`,
+function and class names, parameters, `catch`, imports and exports across the
+program's modules). The follow-up that moves `ast-scope.ts` to the frontend
+layer asks it instead of keeping two; that is filed with slice 1, not done
+here.
 
-It makes three existing pieces redundant, each removed by the consumer that
-replaces it, not here:
+It asks neither the type checker nor any module under `src/codegen/`.
 
-- `src/ir/analysis/prototype-method-targets.ts` (a syntactic guess that a
+What it makes redundant, each removed by the consumer that replaces it:
+
+- `src/ir/analysis/prototype-method-targets.ts` (a guess from syntax that a
   run-time guard confirms) → callable identity, in #7988;
 - the name-based call resolution in `prepareSourceDirectCalls` for calls the
   facts resolve → #7988;
-- on the legacy pipeline, `src/ir/fnctor-*.ts` (6,808 lines, a fixpoint of
-  field slots over `propagate.ts`'s lattice): not touched; it stays the legacy
-  compiler's and is retired with it.
-
-### What is modelled first
-
-Only what Acorn and the corpus driver need, each with the count above:
-
-- bindings, assignments, returns, closures and captured variables;
-- named reads, writes and calls; computed ones with a constant key; computed
-  ones with an unknown key as reads or writes of every cell of the receiver;
-- `new F(...)`, `new this(...)`, `this`, `.call` with an explicit receiver;
-- `X.prototype.m = …` directly and through an alias, which needs no special
-  rule: the alias is a variable that holds `proto(X)`;
-- object and array literals, `Object.create(null)`,
-  `Object.defineProperties(target, literal)` with getters, `Object.keys`,
-  `for`-`in` (the key is an unknown string), `delete`;
-- `throw` and `catch` (every thrown value reaches every `catch` binding);
-- an object in a position that converts to a primitive calls its `toString`
-  and `valueOf`;
-- values that leave through an export or come in through an export's
-  parameter: one pool, so a value handed out can come back;
-- the built-in members Acorn calls, from the list in
-  `.tmp/acorn-plan/c/builtin-members-map.md` (in progress).
-
-Everything else escapes until a compile run shows that its yield is worth a
-rule: classes and `super`, `apply` and `bind`, `arguments` aliasing (the one
-function that uses it gets `any` parameters), generators and async functions,
-Proxy and Reflect, symbols other than a well-known symbol named directly.
+- on the legacy pipeline, `src/ir/fnctor-*.ts`: not touched; it stays the
+  legacy compiler's and is retired with it.
 
 ### How soundness is checked
 
-1. **Unit tests** on small programs, one per rule and one per hazard. Session
-   B's two controls are among them: `delete p.pos` exposes a string-valued
-   `P.prototype.pos` (the read must answer `unknown`, not `number`); a write
-   of another kind to an existing field widens its kind.
-2. **A dynamic oracle.** Acorn's source is instrumented to record, at every
-   member read, write, call and `new` it executes on the 23 corpus inputs, the
-   actual receiver constructor, value kind and callee. Every record must be
-   contained in the static fact for that site. One counterexample fails the
-   test. This cannot prove soundness; it finds its absence on the workload.
+1. **The hazard corpus.** The 222 programs of `proto-check/cases.mjs` become
+   unit tests (`tests/program-facts/hazards/*.test.ts`, grouped by rule), plus
+   the programs the prototype's attack rounds add. Each program runs under
+   Node, records what a marked site really sees, and the test asserts that the
+   analysis's answer for the site contains it. A program the analysis is off
+   for passes only if the off reason is the expected one.
+2. **The dynamic oracle.** Every observation in `dynamic-facts/observed.json`
+   (10,004 sites, self-parse plus 23 corpus inputs) must be contained in the
+   static answer of its site. One miss fails the test. This cannot prove
+   soundness; it finds its absence on the workload.
 3. **Checked builds, in the consumers.** A consumer that uses a fact can emit
-   an assertion of it. #7988 and #7987 run the Acorn corpus, the equivalence
+   an assertion of it. #7987 and #7988 run the Acorn corpus, the equivalence
    suite and a scoped test262 sample in that mode before release.
 
 ### Slices
 
-1. `values`, `heap`, `solver`, the `from-ast` modules for the list above,
-   `builtins`; unit tests.
-2. `phases`, `constructors`, `sites`, `entries`; the dynamic oracle and the
-   coverage report on Acorn.
-3. Effects across re-entry, when the first consumer asks (Session B's entry
-   proofs or loop-invariant reads in #7682 child 8).
+1. The solver with `atoms`, `heap`, `constraints`, `solver`, the three rule
+   modules and the realm tables; the reader for ES5; the hazard corpus as
+   tests. Off for everything else.
+2. `phases`, `presence`, `answers`; the dynamic oracle; the coverage report on
+   Acorn (`tests/dogfood/acorn-facts-report.mjs`).
+3. Effects across a call, when the first consumer asks (Session B's entry
+   proofs, or loop-invariant reads in #7994).
 
-Slices 1 and 2 are one PR if the reviewers agree it reads as one concern;
-otherwise slice 2 gets its own id.
+One PR per slice, each with its own issue id if the reviewers do not accept
+slices 1 and 2 as one concern.
 
 ### Acceptance criteria
 
-1. On Acorn with the corpus driver, `Parser`, `TokenType`, `Position`,
-   `SourceLocation`, `Scope`, `TokContext`, `DestructuringErrors`,
-   `RegExpValidationState` and `BranchID` are closed, or the report names the
-   site that opens each one and the plan is revised before any consumer starts.
-   `Node` is expected to stay open: the driver reads its objects with
-   `Object.keys` and unknown keys.
-2. The dynamic oracle passes on all 23 corpus inputs and both public API
-   cases.
-3. A report (`tests/dogfood/acorn-facts-report.mjs`) prints, weighted by the
-   executions per parse above: reads answered own data, prototype, absent,
-   unknown; calls with one known callee; receivers with one constructor; writes
-   with a known receiver constructor; values with one kind. These figures go
-   into the plans of #7987, #7988 and Session B's layout issue before their
-   code starts.
-4. The analysis of the Acorn program takes under 1 s on the CI box (estimate:
-   6,266 lines, 354 functions), and the compile time of the test262 sample
-   does not change by more than 1 %.
-5. No emitted byte changes: gc and standalone output are identical with and
-   without the analysis.
-6. Code quality: one concern per module as in the table; no module over 400
-   lines and no function over 60; no rule duplicated between syntax families;
-   a node kind or built-in without a rule takes the one shared escape path;
-   boundary entries for the new directory; fresh-context adversarial review
-   recorded in the PR.
+1. Hazard corpus: 0 contradicted. Every program the adversarial rounds of the
+   prototype added is in it.
+2. Dynamic oracle: 0 misses on the self-parse and all 23 corpus inputs.
+3. Acorn with the corpus driver is not off. The report prints, weighted by
+   executions of one warm self-parse and next to the ceiling above: reads
+   proved own-present, resolved on the prototype, absent, unknown; receivers
+   with one constructor; values with one kind; calls with one callee, split
+   into program functions and built-ins; writes with a known receiver; fields
+   per constructor by presence class; frozen values and the reads of them; per
+   function: `this`, parameters and result. For every loss above 1 % of
+   executions it names the rule or the imprecision and the site. These figures
+   go into the plans of #7987, #7988, #7990 and Session B's layout issue
+   before their code starts.
+4. Analysis time on Acorn under 1 s on the CI box (estimate; the prototype of
+   revision 1 took 1.5 to 2.6 s for three passes, measured on a loaded
+   4-core box), and the compile time of the test262 sample changes by less
+   than 1 %.
+5. No emitted byte changes: JavaScript-environment and standalone output are
+   identical with and without the analysis.
+6. Code quality: one concern per module as in the two tables; no module over
+   400 lines and no function over 60; the solver directory has no import of
+   `typescript` and the reader no import of an unmigrated module; one rule per
+   specification operation, shared by every syntax form that performs it (a
+   write through `=`, `+=`, `++`, a pattern or a `for`-`in` head is one rule);
+   every built-in summary is a table row, not code; boundary entries for both
+   directories; fresh-context adversarial review recorded in the PR.
 
 ## Open questions for review
 
-- Is `ast-scope.ts` enough to resolve every binding Acorn and the driver use
-  across the two modules, or does the analysis need the identity context's
-  import resolver for more than function declarations?
-- Does the corpus driver's `slots[handle][slots[key]]` (an unknown-key read on
-  whatever a parse returned) reach `fn(Node)` through `constructor`, and from
-  there anything that opens `Parser`? Expected: no path, since nothing
-  reachable from a `Node` refers to a parser.
-- Is "written on every path of the constructor's body" strong enough for
-  descriptor stability when the constructor calls a method on `this` before a
-  later field is written (`Parser` calls `this.enterScope` before it writes
-  `regexpState`)? Proposed: the layout may reserve the slot with `undefined`
-  when no operation that can tell "absent" from "`undefined`" (`in`,
-  `hasOwnProperty`, enumeration, a prototype holding the same name) reaches the
-  constructor's instances.
+- The prototype of this revision is being built and attacked now
+  (`.tmp/acorn-plan/facts-proto/`). Its coverage figures and the rules it
+  needed beyond this text are added here before slice 1 starts. If Acorn stays
+  off, or coverage of own-present reads is far below the ceiling, the plan is
+  revised first.
+- Sound or off is strict. Is a per-function off (the function's body uses a
+  syntax kind without a rule, and everything it could touch is widened) needed
+  before test262-sized programs get any facts? Not for Acorn; decided from the
+  off reasons the report prints on the equivalence suite.
+- Does the Prepared path give every function-like the analysis sees a unit id
+  before lowering (nested function expressions get theirs when they are
+  lifted)? If not, `sites.ts` numbers them itself and only constructors that
+  are units answer Session B's owner key.

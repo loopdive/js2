@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: performance
 area: ir, compiler
 goal: performance
-related: [4157, 3780, 7354, 743, 7683, 7981, 7983, 7984, 7985, 7986, 7987, 7988, 7989, 7990, 7991, 7992, 7993, 7994]
+related: [4157, 3780, 7354, 743, 7683, 7981, 7983, 7984, 7985, 7986, 7987, 7988, 7989, 7990, 7991, 7992, 7993, 7994, 7995, 7996, 7998]
 assignee: "ttraenkler/claude-perf"
 ---
 
@@ -56,9 +56,10 @@ public APIs checked on every build), warm self-parses through its
 | Claude lane | `c15b745da0` | 6.1 % less than `28614f83` | n/a | about 10× | 2026-12-15, same harness, six paired groups, box under load 2.6 (groups scatter from −15 % to +3 %; duplicate control 0.1 %) |
 | Session B | before #7983 | 41.09 ms | 4.25 ms | 9.7× slower | 2026-12-15, its host, warm thread CPU, six paired groups, figures in [#7984](./7984-prepared-receiver-paths.md) |
 | Session B | compact records and shared read identity (the state of `9eaea0239f`) | 39.13 ms | 4.25 ms | 9.2× slower | same file |
+| Session B | `9eaea0239f` against the same plus #7995 and #7996 (the state of `c44cbb9c41`) | 40.38 → 38.90 ms | 3.92 ms | 9.9× slower | 2026-12-15, its host, wall, six paired groups, run A of two, figures in [#7996](./7996-prepared-helper-layouts.md) |
 | Claude lane | `68cde243` | 98 ms | 8 to 9 ms | 11 to 12× slower | 2026-12-15, 400 warm parses, wall time, before the paired harness |
 
-Not measured yet: time on `9eaea0239f` on the Claude lane's box (the box was
+Not measured yet: time on `c44cbb9c41` on the Claude lane's box (the box was
 loaded; the call census below is load-independent). Session B measured
 14.06 MB allocated per parse (same file) against V8's 5.67 MB
 ([#7983](./7983-prepared-compact-ordinary-records.md)).
@@ -74,41 +75,42 @@ Raw module, one warm self-parse, every function entry counted by an
 instrumented copy of the module. Claude lane, 2026-12-15; the tool becomes a
 tracked script in #7986.
 
-| Per warm parse | `28614f83` | `c15b745da0` | `9eaea0239f` |
-| --- | ---: | ---: | ---: |
-| Function entries, total | 25,178,519 | 22,685,107 | 22,111,720 |
-| Kind tests called from Acorn's functions | 4,580,597 | 4,190,981 | 4,190,981 |
-| `__ordinary_object_findOwn` | 2,178,167 | 2,094,737 | 2,094,737 |
-| `__get_with_property_read_base` | 1,647,737 | 1,647,737 | 1,647,737 |
-| `__typeof_number` / `_boolean` / `_bigint` | n/a | 1,714,051 / 1,508,888 / 1,357,375 | 1,522,922 / 1,317,759 / 1,166,246 |
-| `__is_truthy` | 1,174,433 | 1,174,433 | 1,174,433 |
-| `__js_strict_eq` | 768,326 | 768,326 | 577,197 |
-| `__unbox_number` / `__box_number` | 503,272 / 345,355 | same | same |
+| Per warm parse | `28614f83` | `c15b745da0` | `9eaea0239f` | `c44cbb9c41` |
+| --- | ---: | ---: | ---: | ---: |
+| Function entries, total | 25,178,519 | 22,685,107 | 22,111,720 | 21,797,346 |
+| Kind tests called from Acorn's functions | 4,580,597 | 4,190,981 | 4,190,981 | 4,190,981 |
+| `__ordinary_object_findOwn` | 2,178,167 | 2,094,737 | 2,094,737 | 1,134,785 |
+| `__lookup_layout_own` / `__lookup_layout_parent` (new with #7996) | n/a | n/a | n/a | 472,470 / 173,108 |
+| `__get_with_property_read_base` | 1,647,737 | 1,647,737 | 1,647,737 | 1,647,737 |
+| `__typeof_number` / `_boolean` / `_bigint` | n/a | 1,714,051 / 1,508,888 / 1,357,375 | 1,522,922 / 1,317,759 / 1,166,246 | 1,522,922 / 1,317,759 / 1,166,246 |
+| `__is_truthy` | 1,174,433 | 1,174,433 | 1,174,433 | 1,174,433 |
+| `__js_strict_eq` | 768,326 | 768,326 | 577,197 | 577,197 |
+| `__unbox_number` / `__box_number` | 503,272 / 345,355 | same | same | same |
 
-Further counts on `9eaea0239f`: `__closure_receiver` 896,494, `builtins:match`
+Further counts on `9eaea0239f` (unchanged on `c44cbb9c41`): `__closure_receiver` 896,494, `builtins:match`
 819,419, `builtins:bag` 661,763, `__str_flatten` 485,813, `__box_boolean`
 485,194, `__object_is` 408,505, `js.object.get` 227,489, `js.object.set`
 175,954, `__new_flat_string_if_needed` 147,219.
 
-The same census by kind of helper, on `9eaea0239f`. This is the ranking the
-open children follow:
+The same census by kind of helper, on `c44cbb9c41` (2026-12-15). This is the
+ranking the open children follow:
 
 | Entries per parse | Share | What | Removed by |
 | ---: | ---: | --- | --- |
-| 7,199,682 | 32.6 % | kind tests ("is this a number, a string, undefined, a function") | #7991 inside a function; #7985 with #7987 across functions |
-| 2,824,793 | 12.8 % | hash-table steps under reads and writes | Session B's storage; fixed fields (#7987) |
-| 2,586,128 | 11.7 % | property read helpers | the same |
-| 1,387,409 | 6.3 % | boxing, unboxing, number conversion | #7987 |
-| 1,174,433 | 5.3 % | truthiness | #7991, #7987 |
-| 1,019,547 | 4.6 % | call dispatch | #7988 |
+| 7,199,682 | 33.0 % | kind tests ("is this a number, a string, undefined, a function") | #7991 inside a function; #7985 with #7987 across functions |
+| 2,586,128 | 11.9 % | property read helpers | Session B's storage; direct own fields (#7987) |
+| 2,510,419 | 11.5 % | hash-table steps and layout lookups under reads and writes (1,864,841 and 645,578) | the same |
+| 1,387,409 | 6.4 % | boxing, unboxing, number conversion | #7987 |
+| 1,174,433 | 5.4 % | truthiness | #7991, #7987 |
+| 1,019,547 | 4.7 % | call dispatch | #7988 |
 | 967,725 | 4.4 % | string helpers | #7989, #7993 |
-| 936,064 | 4.2 % | Acorn's and the driver's own functions | this is the work itself |
-| 783,289 | 3.5 % | guarded method wrappers (fallback taken 0 times) | #7988 |
+| 936,064 | 4.3 % | Acorn's and the driver's own functions | this is the work itself |
+| 783,289 | 3.6 % | guarded method wrappers (fallback taken 0 times) | #7988 |
 | 577,197 | 2.6 % | equality | #7991, #7987 |
 | 572,444 | 2.6 % | fetches of the `undefined` value (`__js_undefined`) | #7987, where a value stops being a carrier |
 | 440,400 | 2.0 % | property write helpers | #7987, Session B |
-| 408,505 | 1.8 % | `__object_is` | Session B (#7984 removed a third) |
-| 317,561 | 1.4 % | built-in identity checks | #7985's built-in stability fact, #7989 |
+| 408,505 | 1.9 % | `__object_is` | Session B (#7984 removed a third) |
+| 317,561 | 1.5 % | built-in identity checks | #7985's built-in stability fact, #7989 |
 | 198,459 | 0.9 % | array helpers | #7992 |
 
 Acorn's own functions are 4 % of the entries: the module makes about 23
@@ -216,24 +218,25 @@ Done:
 | [#7981](./7981-prepared-receiver-layout.md) own and inherited data descriptors reused across method calls | Session B | merged 2026-12-15 |
 | [#7983](./7983-prepared-compact-ordinary-records.md) small ordinary records stay in WasmGC fields | Session B | merged 2026-12-15; function entries 25.2 → 22.7 million |
 | [#7984](./7984-prepared-receiver-paths.md) one provenance for property reads in numeric and identity checks | Session B | merged 2026-12-15; four helpers −191,129 calls each |
+| [#7995](./7995-prepared-prototype-absence.md) prototype absence proved once per bucket | Session B | merged 2026-12-15 |
+| [#7996](./7996-prepared-helper-layouts.md) receiver layouts reused inside internal helpers | Session B | merged 2026-12-15; own-property searches 2,094,737 → 1,134,785, with 645,578 cheaper layout lookups in their place; both changes together 2.85 % and 4.45 % less paired warm wall on its host |
 
 Open, in the order they can start:
 
 | Child | Lane | Removes | Needs | State |
 | --- | --- | --- | --- | --- |
-| [#7993](./7993-prepared-flat-oversized-string-literals.md) an oversized string literal is built flat, once | Claude | the rope in the benchmark input | nothing | in progress |
+| [#7993](./7993-prepared-flat-oversized-string-literals.md) an oversized string literal is built flat, once | Claude | the rope in the benchmark input | nothing | in review, draft [PR 8065](https://github.com/loopdive/js2/pull/8065): `__new_flat_string_if_needed` 147,219 → 33 calls per parse |
 | [#7986](./7986-acorn-tracked-benchmark.md) tracked benchmark: paired timing, the call census, the micro-tokenizer, CI | Claude | guessing; gives every lane the same instruments | nothing | plan |
-| [#7985](./7985-prepared-program-facts-constructors-fields-callees.md) whole-program facts: constructors, fields, kinds, callees | Claude | nothing alone; every proof below asks it | nothing | plan, critical path |
+| [#7998](./7998-prepared-module-boundary-evaluate-once.md) module boundary: start-up runs once, a failed start-up closes the module, the host cannot write exported bindings | Claude | three ways the host can make a start-up fact false (measured on a compiled module) | nothing | plan |
+| [#7985](./7985-prepared-program-facts-constructors-fields-callees.md) whole-program facts: constructors, fields, kinds, callees (revision 2: closed world, sound or off) | Claude | nothing alone; every proof below asks it | #7998 | plan, critical path; prototype being measured |
 | [#7991](./7991-prepared-kind-facts-in-legalization.md) kind facts in legalization: learned from completed operations, never worse than no fact | Claude | repeated kind tests and TypeError arms inside a function | nothing for local learning | plan |
 | [#7989](./7989-prepared-native-string-operations.md) native operations on a value known to be a string | Claude | `charCodeAt`, `length`, `slice` through generic calls (332,553 `charCodeAt` calls) | nothing for the guarded form; #7985 for the unguarded one | plan |
 | [#7992](./7992-prepared-dense-array-elements.md) array elements in a dense vector | Claude, hooks agreed with B | index-key conversion and bucket searches for elements | nothing | plan |
-| #7995 prototype absence proved once per bucket | Session B | 314,391 full searches | nothing | [PR 8062](https://github.com/loopdive/js2/pull/8062) |
-| #7996 descriptor reuse inside internal helpers | Session B | up to 521,600 of 635,470 searches in three helpers | nothing | prototype passes the corpus |
 | #7987 typed values in function bodies: proved fields, locals and operators stay typed | Claude | boxing, kind tests and generic reads of proved fields | #7985; B's slot lowering for the physical form | plan next |
 | #7988 direct calls and typed function entries | Claude | the property read, receiver check and argument boxing of a call with one callee | #7985 | plan next |
 | #7990 values that never change after start-up | Claude | 729,884 reads per parse (`types$1`, keyword tables) | #7985 | plan next |
 | #7994 tight scalar loops: integer positions, hoisted string access, checks proved away | Claude | the remaining 3× on typed scanner loops | #7987, #7989 | plan next |
-| Direct own fields in the backend, then accessor inlining | Session B | the physical read of a proved field | #7987's operation | after #7996 |
+| Direct own fields in the backend, then accessor inlining | Session B | the physical read of a proved field | #7987's operation | next |
 
 ## Contract between the lanes
 
