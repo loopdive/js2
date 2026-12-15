@@ -147,8 +147,9 @@ export function createArrayDataProperty(
 }
 
 /**
- * GetOwnPropertyKeys with type string, returning a fresh realm array; (#7710) `enumerableOnly`: only the keys whose own
- * property is enumerable (EnumerableOwnProperties with kind key). Both read the keys by the realm's own-key walk.
+ * GetOwnPropertyKeys with type string, returning a fresh realm array (`keys: "strings"`); (#7710) only the keys whose
+ * own property is enumerable (EnumerableOwnProperties with kind key, `"enumerable-strings"`); (#8005) every own key,
+ * Symbols included ([[OwnPropertyKeys]], `"all"`). Each reads the keys by the realm's own-key walk.
  */
 export function buildOwnPropertyNamesDefinition(
   d: OwnKeyWalkOperands & {
@@ -159,10 +160,11 @@ export function buildOwnPropertyNamesDefinition(
     readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
-    readonly enumerableOnly: boolean;
+    readonly keys: "strings" | "enumerable-strings" | "all";
   },
 ): Definition {
   const [keys, array, index, key, outputIndex, word] = [1, 2, 3, 4, 5, 6];
+  const enumerableOnly = d.keys === "enumerable-strings";
   const append: Instr[] = [
     ...createArrayDataProperty(d.defineArray, [get(array)], [get(outputIndex), call(d.indexKey)], [get(key)]),
     get(outputIndex),
@@ -183,19 +185,26 @@ export function buildOwnPropertyNamesDefinition(
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
       { name: "outputIndex", type: { kind: "i32" } },
-      ...(d.enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
+      ...(enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
     ],
     body: [
       ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(0)]),
       f64(0),
       call(d.createArray),
       set(array),
-      ...eachOwnKey(d, [get(0)], { keys, index, key, ...(d.enumerableOnly ? { word } : {}) }, [
-        get(key),
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: d.anyStrTypeIdx },
-        { op: "if", blockType: empty, then: d.enumerableOnly ? enumerable : append },
-      ]),
+      ...eachOwnKey(
+        d,
+        [get(0)],
+        { keys, index, key, ...(enumerableOnly ? { word } : {}) },
+        d.keys === "all"
+          ? append
+          : [
+              get(key),
+              { op: "any.convert_extern" },
+              { op: "ref.test", typeIdx: d.anyStrTypeIdx },
+              { op: "if", blockType: empty, then: enumerableOnly ? enumerable : append },
+            ],
+      ),
       get(array),
     ],
   };

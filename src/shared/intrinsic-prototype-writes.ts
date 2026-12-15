@@ -376,7 +376,10 @@ function nameText(node: ts.Node): string | undefined {
   return undefined;
 }
 
-/** The name `node` stores into, deletes or defines: `x.k = v`, `delete x.k`, `k = v`, `Object.defineProperty(x, "k", …)`. */
+/**
+ * The name `node` stores into, deletes or defines: `x.k = v`, `delete x.k`, `k = v`, `Object.defineProperty(x, "k", …)`,
+ * (#8005) `Reflect.set(x, "k", v)`, `Reflect.deleteProperty(x, "k")`.
+ */
 function writtenName(node: ts.Node): string | undefined {
   if (ts.isPropertyAccessExpression(node)) return isOwnWriteTarget(node) ? node.name.text : undefined;
   if (ts.isElementAccessExpression(node)) {
@@ -385,8 +388,22 @@ function writtenName(node: ts.Node): string | undefined {
   if (ts.isIdentifier(node)) return isOwnWriteTarget(node) ? node.text : undefined;
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
   const key = node.arguments[1];
-  return node.expression.name.text === "defineProperty" && key !== undefined ? nameText(key) : undefined;
+  const writer = node.expression.name.text === "defineProperty" || isReflectKeyedWriter(node.expression);
+  return writer && key !== undefined ? nameText(key) : undefined;
 }
+
+/** (#8005) The Reflect functions that write a member by a key operand. */
+const REFLECT_KEYED_WRITERS: ReadonlySet<string> = new Set(["set", "deleteProperty"]);
+
+/** `Reflect.set` or `Reflect.deleteProperty` (by any spelling {@link referencedName} reads). */
+function isReflectKeyedWriter(node: ts.Node): boolean {
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false;
+  const name = referencedName(node);
+  return name !== undefined && REFLECT_KEYED_WRITERS.has(name) && isReflect(node.expression);
+}
+
+/** The global `Reflect`, through wrappers. */
+const isReflect = (node: ts.Expression): boolean => referencedName(skipOuterExpressions(node)) === "Reflect";
 
 /** `node` is the name of a member read or write (`o.<name>`), not a spelling of the name itself. */
 function isMemberName(node: ts.Identifier): boolean {
@@ -400,10 +417,12 @@ const DEFINE_NAMES: ReadonlySet<string> = new Set(["defineProperty", "defineProp
  * A member may be installed under a name the source does not spell:
  *   - a store `x[e] = v` or a computed literal key `{ [e]: v }` whose `e` is no
  *     constant;
- *   - `defineProperty` called directly (by any spelling the walk reads:
- *     `Object.defineProperty`, `Object["defineProperty"]`) with a key that is
- *     no constant, or reached any other way (an alias, `.call`, `.apply`), and
- *     `defineProperties` reached other than as a direct call;
+ *   - `defineProperty` or (#8005) `Reflect.set` called directly (by any
+ *     spelling the walk reads: `Object.defineProperty`,
+ *     `Object["defineProperty"]`) with a key that is no constant, or reached
+ *     any other way (an alias, `.call`, `.apply`), and `defineProperties`
+ *     reached other than as a direct call; (#8005) `Reflect` itself other than
+ *     as a member's object;
  *   - a mention of a built-in that makes keys from data or an exotic object:
  *     `Proxy`, `fromEntries`, and `JSON` other than `typeof JSON` and
  *     `JSON.stringify` (assert.js's value formatter).
@@ -413,13 +432,15 @@ function installsUnspelledMember(node: ts.Node): boolean {
   if (ts.isComputedPropertyName(node)) return !isConstantKey(node.expression);
   const name = referencedName(node);
   if (name === undefined) return false;
-  if (DEFINE_NAMES.has(name)) {
+  const reflectSet = name === "set" && isReflectKeyedWriter(node);
+  if (DEFINE_NAMES.has(name) || reflectSet) {
     const use = outermost(node as ts.Expression);
     const call = use.parent;
     if (!ts.isCallExpression(call) || call.expression !== use) return true;
     const key = call.arguments[1];
-    return name === "defineProperty" && key !== undefined && !isConstantKey(key);
+    return name !== "defineProperties" && key !== undefined && !isConstantKey(key);
   }
+  if (name === "Reflect" && ts.isIdentifier(node)) return memberOn(node) === undefined;
   if (name === "Proxy" || name === "fromEntries") return true;
   if (name !== "JSON") return false;
   const use = outermost(node as ts.Expression);

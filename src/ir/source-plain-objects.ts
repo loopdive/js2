@@ -197,6 +197,9 @@ export function programObjects(
     reflectLists ||=
       read?.object?.family === "reflect" &&
       (read.member === undefined || read.member === "apply" || read.member === "construct");
+    // (#8005) Reflect.ownKeys answers a realm array.
+    if (read?.object?.family === "reflect" && (read.member === undefined || read.member === "ownKeys"))
+      realmFamilies.add("array");
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different

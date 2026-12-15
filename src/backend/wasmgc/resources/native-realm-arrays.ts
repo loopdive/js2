@@ -217,9 +217,20 @@ export function nativePartialOwnKeyReceivers(
     .map(({ id, receiver }) => ({ receiver, abort: abort(id) }));
 }
 
+type Requests = NativeBuiltinFunctionReservations["requests"];
+/**
+ * What each own-key list contract lists (`buildOwnPropertyNamesDefinition`), and the held receivers whose own keys of
+ * that kind the realm does not hold all of. Omitted catalog keys are non-enumerable: an enumerable list refuses none.
+ */
+const OWN_KEY_LISTS = {
+  "js.object.own-names": { keys: "strings", partial: (requests: Requests) => requests.partialOwnNames },
+  "js.object.own-enumerable-names": { keys: "enumerable-strings", partial: () => [] },
+  "js.object.own-keys": { keys: "all", partial: (requests: Requests) => requests.partialOwnKeys },
+} as const satisfies Record<OwnKeyListContract, { keys: string; partial: (requests: Requests) => readonly string[] }>;
+
 /**
  * The body of an own-key list `contract` (`OWN_KEY_LIST_STATICS`): every own string key, or (#7710) the enumerable
- * ones alone. Materialize names only for receivers with a complete own string-key table.
+ * ones alone, or (#8005) every own key. Materialize keys only for receivers with a complete own key table.
  */
 export function nativeRealmOwnPropertyNamesDefinition(
   tx: PhysicalModuleReservations,
@@ -229,14 +240,13 @@ export function nativeRealmOwnPropertyNamesDefinition(
 ): ReturnType<typeof buildOwnPropertyNamesDefinition> {
   if (!arrays) throw new Error("native realm arrays: own property names requires the realm's arrays");
   const d = nativeBuiltinFunctionOperands(tx, kernel);
-  // Omitted catalog keys are non-enumerable. Only a complete own-name query needs these refusals.
-  const enumerableOnly = contract === "js.object.own-enumerable-names";
+  const { keys, partial } = OWN_KEY_LISTS[contract];
   return buildOwnPropertyNamesDefinition({
     ...d,
-    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, enumerableOnly ? [] : kernel.requests.partialOwnNames),
+    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, partial(kernel.requests)),
     ownKeys: kernel.functions.ownKeys.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
-    enumerableOnly,
+    keys,
     createArray: arrays.create.handle,
     defineArray: arrays.define.handle,
     indexKey: arrays.indexKey.handle,

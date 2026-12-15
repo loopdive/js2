@@ -487,6 +487,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.own-descriptor",
   "js.object.own-names",
   "js.object.own-enumerable-names",
+  "js.object.own-keys",
   "js.object.is-extensible",
   "js.object.prevent-extensions",
   "js.object.set-integrity",
@@ -560,13 +561,18 @@ export const OWN_KEY_LIST_STATICS = Object.freeze({
   getOwnPropertyNames: "js.object.own-names",
   keys: "js.object.own-enumerable-names",
 } as const satisfies Readonly<Record<string, OrdinaryObjectRuntimeFeature>>);
-export type OwnKeyListContract = (typeof OWN_KEY_LIST_STATICS)[keyof typeof OWN_KEY_LIST_STATICS];
 export const isOwnKeyListStatic = (name: string | undefined): name is keyof typeof OWN_KEY_LIST_STATICS =>
   name !== undefined && Object.hasOwn(OWN_KEY_LIST_STATICS, name);
-/** The contracts of {@link OWN_KEY_LIST_STATICS}: each makes an array. */
-export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OrdinaryObjectRuntimeFeature> = new Set(
-  Object.values(OWN_KEY_LIST_STATICS),
-);
+/** (#8005) Reflect.ownKeys's contract: every own key, Symbols included ([[OwnPropertyKeys]], CreateArrayFromList). */
+export const OWN_KEYS_CONTRACT = "js.object.own-keys" satisfies OrdinaryObjectRuntimeFeature;
+export type OwnKeyListContract =
+  | (typeof OWN_KEY_LIST_STATICS)[keyof typeof OWN_KEY_LIST_STATICS]
+  | typeof OWN_KEYS_CONTRACT;
+/** The contracts of {@link OWN_KEY_LIST_STATICS} and Reflect.ownKeys's: each makes an array. */
+export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OwnKeyListContract> = new Set([
+  ...Object.values(OWN_KEY_LIST_STATICS),
+  OWN_KEYS_CONTRACT,
+]);
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
   "native.js.object.create-arguments",
@@ -617,6 +623,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.own-descriptor",
   "native.js.object.own-names",
   "native.js.object.own-enumerable-names",
+  "native.js.object.own-keys",
   "native.js.object.is-extensible",
   "native.js.object.prevent-extensions",
   "native.js.object.set-integrity",

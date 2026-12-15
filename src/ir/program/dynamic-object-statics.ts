@@ -26,7 +26,7 @@ import {
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
-import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
+import { constantArgumentOf, constantOperandOf, type MemberAccessBuilders } from "./dynamic-member-access.js";
 import {
   MEMBER_ACCESS_ARM,
   article,
@@ -58,6 +58,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   /** (#7979) What `new` is written with (`dynamic-function-operations.ts`), which Reflect.construct runs. */
   readonly functionOperations: FunctionOperationBuilders;
+  /** (#8005) What a member access is written with (`dynamic-member-access.ts`), which Reflect.get, set and delete run. */
+  readonly memberAccess: MemberAccessBuilders;
 };
 type Call = Extract<IrInstr, { kind: "call" }>;
 
