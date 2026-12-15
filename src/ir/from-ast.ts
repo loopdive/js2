@@ -522,6 +522,7 @@ import {
   type IrValueId,
 } from "./nodes.js";
 import type { ValType } from "./types.js";
+import type { UnboundGlobalName } from "./builtin-global-binding.js";
 import { coerceIrValueToExternref } from "./value-coercion.js";
 import {
   emitIsNaN,
@@ -1106,9 +1107,8 @@ export interface IrFromAstResolver
   isAmbientBinding?(node: ts.Identifier): boolean;
   /** (#7118) Every declaration of the identifier's symbol is a lib one. */
   isLibOnlyBinding?(node: ts.Identifier): boolean;
-  /** (#7354 Ty) Closed world: a name the program does not declare is absent from its global environment. */
   withFallbackIsGlobalProperty?(id: ts.Identifier, outer: ts.WithStatement): boolean;
-  unresolvedNameIsAbsent?(node: ts.Identifier): boolean;
+  unboundGlobalName?(node: ts.Identifier): UnboundGlobalName | undefined; // (#7354 Ty, #8004) a name nothing binds
   /** (#7127) The module's builtin-prototype brand companion is seeded. */
   builtinProtoCompanionSeeded?(): boolean;
   /** (#7106 lever O) The program has a runtime-eval site that may run. */
@@ -1152,8 +1152,8 @@ export interface IrFromAstResolver
   dynamicClosureSignature?(expression: ts.FunctionLikeDeclaration): IrClosureSignature | undefined;
   /** (#7354 Fa) The script `var` holds its function-expression initializer from its declaration on. */
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
-  /** (#7354 F1b) Closures are function values with properties (`function-object-lowering.ts`). */
-  createsFunctionObjects?(): boolean;
+  createsFunctionObjects?(): boolean; // (#7354 F1b) closures are function values with properties
+  createsFunctionValues?(): boolean; // (#8004) a call through a value has a dispatcher (`ProgramObjects.functions`)
   /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-dynamic-contracts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
@@ -5208,7 +5208,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
           className: global.className,
         });
       }
-      case "eval-global-property":
+      case "global-object-property":
         return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead);
       case "script-property":
       case "ambient-intrinsic":
@@ -7564,7 +7564,7 @@ function lowerSuperConstructorCall(expr: ts.CallExpression, cx: LowerCtx): null 
   return null;
 }
 
-/** A mutable Script property always outranks a source callee plan for its initializer. */
+/** A callee read through a global-object property (`callsGlobalObjectProperty`) or from a dynamic module home. */
 function readsDynamicModuleCallee(
   call: ts.CallExpression,
   name: ts.Identifier,
@@ -7572,7 +7572,7 @@ function readsDynamicModuleCallee(
   lane: boolean,
   cx: LowerCtx,
 ): boolean {
-  if (binding === undefined && cx.resolver?.readsScriptVarProperty?.(name)) return true;
+  if (binding === undefined && functionObjects.callsGlobalObjectProperty(name, cx.resolver)) return true;
   const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
   return (
     (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&

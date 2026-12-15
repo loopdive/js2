@@ -123,9 +123,14 @@ function declareEvalGlobalVar(builder: IrFunctionBuilder, name: string): void {
     }),
   });
 }
+/**
+ * A read of the global binding `name` through the global object: an eval's `var`, or (#8004) a name nothing binds.
+ * §9.1.1.2.1 the object record's HasBinding is HasProperty, so a key `Object.prototype` holds resolves too; where
+ * none does, `typeof` is "undefined" and any other read throws a ReferenceError.
+ */
 export function readEvalGlobalVar(builder: IrFunctionBuilder, name: string, typeofRead: boolean): IrValueId {
   const { key, target } = globalBindingProperty(builder, name);
-  const exists = hasOwn(builder, target, key);
+  const exists = callObjectIntrinsic(builder, "js.object.has", [target, key], irBool());
   return builder.emitIfElseValue(
     exists,
     () => callObjectIntrinsic(builder, "js.object.get", [target, key, target], irDynamic()),

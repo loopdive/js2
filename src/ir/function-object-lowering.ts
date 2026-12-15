@@ -526,14 +526,28 @@ export function lowerPreparedValueCallee(
 
 /**
  * (#7354 C2, G1) On the Prepared lane, whether an identifier no scope binds reads the dynamic value: a dynamic module
- * home, or a built-in function object the realm holds (`realmIntrinsicRead`).
+ * home, a built-in function object the realm holds (`realmIntrinsicRead`), or (#7363, #8004) a property of the global
+ * object asked for when the read runs (`identifier-read.ts`'s "global-object-property").
  */
 export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean {
   if (!createsFunctionObjects(resolver)) return false;
   return (
-    resolver?.resolveModuleBinding?.(node)?.type.kind === "dynamic" || realmIntrinsicRead(node, resolver) !== undefined
+    resolver?.resolveModuleBinding?.(node)?.type.kind === "dynamic" ||
+    realmIntrinsicRead(node, resolver) !== undefined ||
+    resolver?.readsEvalGlobalProperty?.(node) === true ||
+    resolver?.unboundGlobalName?.(node) === "global-object"
   );
 }
+
+/**
+ * Whether a callee no scope binds is called through a property of the global object: a mutable Script property (it
+ * outranks a source callee plan for its initializer), a global direct eval's `var` (#7363), or (#8004) a name nothing
+ * binds that code may create there, but only where the program creates a function value: without one no dispatcher
+ * calls it, and the call keeps its by-name refusal (from-ast `lowerCall`).
+ */
+export const callsGlobalObjectProperty = (name: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean =>
+  resolver?.readsScriptVarProperty?.(name) === true ||
+  (resolver?.createsFunctionValues?.() === true && resolver.unboundGlobalName?.(name) === "global-object");
 
 const REALM_CALLABLES: ReadonlySet<string> = new Set(
   NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) => (callable ? [id] : [])),
