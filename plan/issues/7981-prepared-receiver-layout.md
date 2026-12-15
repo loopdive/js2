@@ -62,3 +62,11 @@ node --experimental-wasm-custom-descriptors --experimental-wasm-stringref \
 All six paired groups improved, by 9.21–11.30% in thread CPU. The median reduction was 10.07% (1.35% between duplicate controls) and 10.27% in wall time. Startup and first-parse results do not establish an improvement. The warm thread CPU ratio moved from 10.10 to 9.09 times V8 time. The larger goal remains open.
 
 The test in `tests/issue-7981-prepared-receiver-layout.test.ts` compares observable outcomes with Node. A separately instrumented copy of each relevant module verifies direct hits and the ordinary continuation. Timing uses uninstrumented binaries.
+
+### Interaction with read profiling
+
+After merging upstream `e631b1700b22` on 2026-12-15, the compiler first fuses numeric reads, then assigns receiver slots, then trains or specializes the remaining reads. Only original owners enter profiling. The new mixed fixture checks the plain hash, exercises both slot kinds and a frequently read independent property, converts it to a getter and compares all three modes with Node. The two focused suites passed all five tests.
+
+On the same pinned driver the plain raw binary still matched `8d5656170cb2…` byte for byte. One training self-parse on `da2d16480973…` recorded 1,636 sites, of which 390 met both thresholds and 64 were selected. Retrain on the combined compiler because earlier profiles identify a different module. Plain, training, profile-use (`00362ac3a349…`) and O4 profile-use (`d7d1332f0ecf…`) each matched all 23 ASTs and both public APIs. The O4 profile-use build is 2,937,556 bytes. The paired improvement above is for the default build alone.
+
+Additional counters on the raw module measured [function entries after twenty warmups](https://github.com/loopdive/js2/pull/7526#issuecomment-7739210493). Compared with the pinned main control, fused property reads fell from 3,578,169 to 1,647,737 per self-parse. Ordinary own-property lookups rose from 2,140,735 to 2,178,167. Two O4 profiles of the receiver layout (17,716 samples in 96 warm parses) attributed 11.76% of samples to the fused reader itself and 14.79% to own-property lookup.

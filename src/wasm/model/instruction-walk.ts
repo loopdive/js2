@@ -83,3 +83,8 @@ export function walkChildren(instr: Instr, fn: (children: Instr[]) => void): voi
   }
   if (a.catchAll && Array.isArray(a.catchAll)) fn(a.catchAll);
 }
+
+/** local.get, local.set and local.tee: the instructions that name a local by index. */
+export function isLocalAccess(op: Instr): op is Extract<Instr, { op: "local.get" | "local.set" | "local.tee" }> {
+  return op.op === "local.get" || op.op === "local.set" || op.op === "local.tee";
+}

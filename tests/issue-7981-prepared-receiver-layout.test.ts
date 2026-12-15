@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import {
+  collectPropertyReadProfile,
+  type PropertyReadProfiling,
+} from "../src/backend/wasmgc/program/property-read-profile.js";
 import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { WasmModule } from "../src/ir/types.js";
@@ -110,7 +115,8 @@ function observedReads(mod: WasmModule) {
   };
 }
 
-async function run(source: string) {
+async function run(source: string, propertyReadProfiling?: PropertyReadProfiling) {
+  await new Promise<void>((ready) => setImmediate(ready));
   const expected = runInNewContext(`${source}\nout;`);
   const emission = vi.spyOn(binaryEmitter, "emitBinary");
   try {
@@ -125,38 +131,65 @@ async function run(source: string) {
       optimize: false,
       skipSemanticDiagnostics: true,
       deferTopLevelInit: true,
+      ...(propertyReadProfiling && { propertyReadProfiling }),
     });
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
     const mod = new WebAssembly.Module(result.binary);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
-    const init = new WebAssembly.Instance(mod).exports.__module_init as () => void;
+    const instance = new WebAssembly.Instance(mod);
+    const init = instance.exports.__module_init as () => void;
     expect(() => init()).not.toThrow();
     const captured = emission.mock.calls.at(-1)?.[0];
     if (!captured) throw new Error("Missing Wasm emission");
-    return captured;
+    return { captured, instance, digest: createHash("sha256").update(result.binary).digest("hex") };
   } finally {
     emission.mockRestore();
   }
 }
 
 it("reuses live descriptors across calls and invalidates hoisted slots during reentrant mutations", async () => {
-  const result = observedReads(structuredClone(await run(fixture(132))));
+  const result = observedReads(structuredClone((await run(fixture(132))).captured));
   expect(result.own).toBeGreaterThan(0);
   expect(result.inherited).toBeGreaterThan(0);
   expect(result.fallbacks).toBeGreaterThan(0);
 });
 
 it("keeps the same method reads on the ordinary path for small prototypes", async () => {
-  const result = observedReads(structuredClone(await run(fixture(132, "other"))));
+  const result = observedReads(structuredClone((await run(fixture(132, "other"))).captured));
   expect(result.own).toBe(0);
   expect(result.inherited).toBe(0);
   expect(result.fallbacks).toBeGreaterThan(0);
 });
 
 it("omits the layout and its miss path entirely when there are few static writes", async () => {
-  const mod = await run(fixture(0));
+  const { captured: mod } = await run(fixture(0));
   expect(mod.functions.some(({ name }) => name === "__get_with_property_read_base")).toBe(true);
   expect(mod.functions.some(({ name }) => name === "__bind_layout" || name === "__retire_layout")).toBe(false);
 });
+
+it("profiles remaining reads against the module with live receiver slots", async () => {
+  const source =
+    fixture(132) +
+    `
+    C.prototype.scale = function() { return this.x * 2; };
+    function readOther(o) { return o.left; }
+    var receiver = new C(7), input = {left:4}, total = 0;
+    for (var j = 0; j < 512; j++) total += receiver.scale() + readOther(input);
+    note(total);
+    Object.defineProperty(input, "left", { get: function() { calls++; return receiver.readY(); } });
+    note(readOther(input)); note(calls);
+  `;
+  const plain = await run(source);
+  const training = await run(source, { mode: "instrument" });
+  const profile = collectPropertyReadProfile(training.instance);
+  expect(profile.moduleSha256).toBe(plain.digest);
+  expect(profile.sites.some(([calls, hits]) => calls >= 512 && hits === 512)).toBe(true);
+  const optimized = await run(source, { mode: "use", profile });
+  expect(optimized.digest).not.toBe(plain.digest);
+  expect(Object.keys(optimized.instance.exports)).toEqual(Object.keys(plain.instance.exports));
+  const reads = observedReads(structuredClone(optimized.captured));
+  expect(reads.own).toBeGreaterThan(0);
+  expect(reads.inherited).toBeGreaterThan(0);
+}, 180_000);
