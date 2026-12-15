@@ -58058,6 +58058,104 @@
           "standalone": {}
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-15T18:06:06.565Z",
+      "sourceRevision": "e6a7249495d4da395147b58856acbd40bf5343c2",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "uuid": {
+          "jsHost": {
+            "dynamic": 0.15151531813070587
+          },
+          "standalone": {
+            "static": 0.25433191969189867,
+            "dynamic": 0.2514854374276908
+          }
+        },
+        "acorn": {
+          "jsHost": {
+            "dynamic": 0.056456094290749416
+          },
+          "standalone": {
+            "static": 306615.1795724324,
+            "dynamic": 0.06884061468648538
+          }
+        },
+        "cookie": {
+          "jsHost": {
+            "dynamic": 0.012592542852002543
+          },
+          "standalone": {
+            "static": 837.9543653297872,
+            "dynamic": 0.10235327007775535
+          }
+        },
+        "react": {
+          "jsHost": {
+            "dynamic": 0.012056989680867745
+          },
+          "standalone": {
+            "static": 0.5185484650074149,
+            "dynamic": 0.013468736938788937
+          }
+        },
+        "prettier": {
+          "jsHost": {
+            "dynamic": 0.020772094652194706
+          },
+          "standalone": {
+            "static": 1.0227526841410217,
+            "dynamic": 0.03031483075310407
+          }
+        },
+        "clsx": {
+          "jsHost": {
+            "dynamic": 0.028004054138724487
+          },
+          "standalone": {
+            "static": 23.42423288578902,
+            "dynamic": 0.18234532107382304
+          }
+        },
+        "marked": {
+          "jsHost": {
+            "dynamic": 0.009034289098126437
+          },
+          "standalone": {
+            "static": 0.0029968791751234414,
+            "dynamic": 0.00390180264461195
+          }
+        },
+        "hono": {
+          "jsHost": {
+            "dynamic": 0.12000850830004398
+          },
+          "standalone": {
+            "static": 0.17218349585027157,
+            "dynamic": 0.17275740539527618
+          }
+        },
+        "lodash-es": {
+          "jsHost": {
+            "dynamic": 0.026796615185340232
+          },
+          "standalone": {
+            "static": 0.06973344528630535,
+            "dynamic": 0.046675786649829965
+          }
+        },
+        "styled-components": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.5345076732196518,
+            "dynamic": 0.02158834461257196
+          }
+        }
+      }
     }
   ]
 }
