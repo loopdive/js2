@@ -184,26 +184,33 @@ that is off compiles exactly as today. Off reasons in the first version:
 The report lists the reasons, so the next rule written is the one with the
 largest measured yield.
 
-**3. The boundary is what the host can do, and three holes are closed first.**
-Probes of a compiled module (`probe-deferred-init.out` and
-`probe-exported-global.out` in
-`.tmp/acorn-plan/review-7985/soundness/compiled/`, main `68cde243`,
+**3. The boundary is what the host can do, and four holes are closed first.**
+Probes of a compiled module with `deferTopLevelInit: true`, which the Acorn
+corpus driver and the test262 runner use (outputs in
+`.tmp/acorn-plan/review-7985r2/soundness/compiled/` and
+`.tmp/acorn-plan/review-7985r2/pipeline-fit/probes/`, main `c44cbb9c41`,
 2026-12-15):
 
 | Observed | Consequence |
 | --- | --- |
-| An export called before `__module_init` throws | fine |
+| An export called before `__module_init` runs on the unbuilt heap: `var limit = 7` reads as 0, and what the call writes is overwritten by start-up | every fact about start-up is false in that window |
 | A second `__module_init` runs the top-level code again | "written once at start-up" is false today |
-| With `deferTopLevelInit: true`, exports still run after a start-up that threw | code runs on a half-built heap |
+| Exports still run after a start-up that did not complete, whether it threw or trapped (an abort body, a stack overflow) | code runs on a half-built heap |
 | An exported binding (also a `const`) is a Wasm global the host can write | a fact about that binding can be made false from outside |
 
-[#7998](./7998-prepared-module-boundary-evaluate-once.md) closes the three
-holes (evaluate once, fail closed, exported bindings read-only for the host).
-It is a correctness change on its own and a prerequisite for every fact about
-start-up; this issue depends on it.
+[#7998](./7998-prepared-module-boundary-evaluate-once.md) closes them with one
+rule: an export runs only after start-up has **completed**. A start-up that
+does not complete, by a throw or by a trap, leaves the module closed;
+`__module_init` runs at most once whatever its outcome; an exported binding is
+read-only for the host. With `deferTopLevelInit: false` the first three cannot
+happen, because start-up is the Wasm start function and its failure fails
+instantiation. #7998 is a correctness change on its own and a prerequisite for
+every fact about start-up; this issue depends on it.
 
 With the holes closed the host may: run start-up once; then call exported
-functions any number of times, in any order; read exported bindings. A value
+functions any number of times, in any order; read exported bindings. A trap
+in the middle of an export call leaves what the call had half-done, and the
+host can call again: no fact may assume that a function ran to its end. A value
 the host passes in is what the export's signature can deliver: a number for a
 parameter declared `number`; otherwise any primitive, any object the program
 handed out (an export's result or an exported binding; not what is reachable
@@ -306,9 +313,10 @@ For a constructor `F` and a key `k`, the field is:
   `do { if (skip) continue; this.k = 1; } while (false)` does not. Otherwise a
   field written in `F` is **conditional**. A key written only outside `F` is
   **late**;
-- **chain-clean** when no object on a prototype chain of `inst(F)` may hold an
-  accessor or a non-writable property named `k`, and nothing may freeze, seal
-  or prevent extensions of an `inst(F)`;
+- **chain-clean** when neither an `inst(F)` itself nor an object on its
+  prototype chain may hold an accessor or a non-writable property named `k`
+  (a `defineProperty` on the instance counts, also with an unknown key), and
+  nothing may freeze, seal or prevent extensions of an `inst(F)`;
 - **not deletable** when no `delete` with that key or an unknown key reaches
   an `inst(F)`.
 
@@ -330,10 +338,20 @@ seen between its creation and the write of `k`:
 
 Only an own-present read may skip the chain walk and leave out `undefined`,
 and only for such a read is the field's kind the union of the values written
-to the cell. Two more presence proofs exist: a cell of a singleton written by
-one certain top-level statement and read from code that start-up cannot reach
-(a frozen value: a prototype method, a token type); and an initial property of
-a built-in object that nothing may delete or overwrite.
+to the cell.
+
+Two more presence proofs exist. Each needs the same conditions on its own
+object as the proof above: chain-clean, extensible and not deletable. Without
+them a setter on `Object.prototype` or a `preventExtensions` makes the one
+write a silent no-op.
+
+- A **frozen value**: a cell of a singleton whose only write of any form (an
+  assignment, a write with an unknown key, `defineProperty`, a built-in's
+  write) is one certain top-level statement, read from code that cannot run
+  before start-up has completed (decision 3). Examples: a prototype method, a
+  token type.
+- An initial property of a built-in object that nothing may delete, redefine
+  or overwrite.
 
 This answers the open question of revision 1: `Parser` calls `this.enterScope`
 before it writes `regexpState`. A read of `regexpState` inside what

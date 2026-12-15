@@ -77,7 +77,16 @@ readFixed() = 5
 host wrote fixed.value = 42; readFixed() = 42
 ```
 
-Case A is already right: an export called before start-up throws.
+Case A only looks right. The export above throws because it reads an object
+that start-up creates. An export that does not is executed on the unbuilt
+heap: with `var limit = 7` at top level, `limitNow()` returns 0 before
+start-up, and a counter written before start-up is overwritten by it
+(`probe-export-before-init*.out` in
+`.tmp/acorn-plan/review-7985r2/soundness/compiled/`, main `c44cbb9c41`,
+2026-12-15). A start-up that traps (an abort body, a stack overflow) behaves
+like case C: `__module_init` throws a `RuntimeError` and the exports stay
+callable (`trapped-startup.mjs` in
+`.tmp/acorn-plan/review-7985r2/pipeline-fit/probes/`).
 
 ## Implementation Plan
 
@@ -110,7 +119,8 @@ to take from the code:
    change: a second start-up does not run top-level code again; after a failed
    start-up every export throws; a host write to an exported binding is
    impossible or has no effect on what the module reads.
-2. Case A keeps throwing.
+2. An export called before start-up has completed throws, whatever it reads;
+   so does every export after a start-up that threw or trapped.
 3. JavaScript-environment output is byte-identical, or the plan names the
    change and the owner approved it.
 4. Acorn corpus: 23 exact ASTs and 2 public APIs, raw and O4; call census per
