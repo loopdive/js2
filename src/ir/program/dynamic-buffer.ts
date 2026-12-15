@@ -12,6 +12,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   DATA_VIEW_ACCESSES,
   REALM_BRAND,
+  type BUFFER_CONSTRUCTORS,
   type DataViewMethod,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
@@ -26,7 +27,12 @@ import { CARRIER, carried, numberConst, statementIf } from "./dynamic-value-type
 type Arm = (result: IrValueId) => IrInstr[];
 
 /** ToIndex(`value`) into the f64 `result` (§7.1.22): an absent value is 0, as `undefined` is. */
-function toIndex(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId | undefined, result: IrValueId): IrInstr[] {
+export function toIndex(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  result: IrValueId,
+): IrInstr[] {
   if (value === undefined) return [numberConst(0, result)];
   const number = b.fresh();
   return [...b.toNumber(instr, value, number), realmCall("js.object.to-index", [number], result)];
@@ -103,7 +109,7 @@ function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
 export function dynamicBufferConstruction(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
-  ctor: RealmConstructor<"buffer">,
+  ctor: RealmConstructor<"buffer"> & { readonly name: (typeof BUFFER_CONSTRUCTORS)[number] },
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;

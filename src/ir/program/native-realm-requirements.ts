@@ -6,8 +6,9 @@ import { REALM_GLOBAL_NAMES, OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-k
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   BUFFER_CONSTRUCTORS,
-  BUFFER_CONTRACTS,
+  BUFFER_FAMILY_CONTRACTS,
   BUFFER_GETTER_IDS,
+  TYPED_ARRAY_ROW_IDS,
   DATE_ID,
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
@@ -441,11 +442,16 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     ]),
   },
   // (#7932) The buffer family: both constructors and prototypes with the prototypes' getters; DataView.prototype's
-  // accessors as pinned. ToIndex and a view past its buffer throw the realm's RangeError.
+  // accessors as pinned. ToIndex and a view past its buffer throw the realm's RangeError. (#7978) The TypedArray
+  // constructors, %TypedArray% and their prototypes come with it whole.
   {
-    members: [...familyIntrinsics(BUFFER_CONSTRUCTORS), ...BUFFER_GETTER_IDS],
-    contracts: new Set(BUFFER_CONTRACTS),
-    base: [...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]), ...BUFFER_GETTER_IDS],
+    members: [...familyIntrinsics(BUFFER_CONSTRUCTORS), ...BUFFER_GETTER_IDS, ...TYPED_ARRAY_ROW_IDS],
+    contracts: new Set(BUFFER_FAMILY_CONTRACTS),
+    base: [
+      ...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
+      ...BUFFER_GETTER_IDS,
+      ...TYPED_ARRAY_ROW_IDS,
+    ],
     pinned: pinnedMembers([
       { name: "DataView", creates: (use) => use.feature === "js.object.create-data-view", always: [] },
     ]),

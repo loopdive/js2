@@ -70,6 +70,7 @@ import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
+import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
   REALM_BUILTIN_CALL_HELPER,
@@ -329,9 +330,13 @@ export function legalizeDynamicValues(
         return argumentsCount(functionOperations, instr);
       case "dyn.construct": {
         const ctor = realmConstructorOf(instr.callee, definitions);
-        return ctor === undefined
-          ? dynamicConstruct(functionOperations, instr)
-          : dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
+        if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
+        // (#7978) A TypedArray constructor reached through a value is constructed as one named in the source.
+        return holdsFamily(program, "buffer") && kinds.kindsOf(instr.callee).includes("function")
+          ? constructTypedArrayThroughValue(objectStatics, instr, (r) =>
+              dynamicConstruct(functionOperations, { ...instr, result: r }),
+            )
+          : dynamicConstruct(functionOperations, instr);
       }
       case "dyn.instanceof":
         return dynamicInstanceOf(functionOperations, instr);

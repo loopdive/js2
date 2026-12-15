@@ -228,6 +228,21 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%DataView.prototype.setFloat32%",
       "%DataView.prototype.getFloat64%",
       "%DataView.prototype.setFloat64%",
+      // (#7978) %TypedArray%, its prototype's getters and the nine constructors
+      "%TypedArray%",
+      "%get TypedArray.prototype.buffer%",
+      "%get TypedArray.prototype.byteLength%",
+      "%get TypedArray.prototype.byteOffset%",
+      "%get TypedArray.prototype.length%",
+      "%Int8Array%",
+      "%Uint8Array%",
+      "%Int16Array%",
+      "%Uint16Array%",
+      "%Int32Array%",
+      "%Uint32Array%",
+      "%Float32Array%",
+      "%Float64Array%",
+      "%Uint8ClampedArray%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

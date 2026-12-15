@@ -21,6 +21,7 @@ import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
   BUFFER_CONSTRUCTORS,
+  BUFFER_FAMILY_CONSTRUCTORS,
   DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
   SYMBOL_PROTOTYPE_METHODS,
@@ -46,7 +47,7 @@ import {
   modelledRow,
   realmMethodId,
   intrinsicId,
-  type BufferConstructor,
+  type BufferFamilyConstructor,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
@@ -143,7 +144,7 @@ interface RealmFamilyNames {
   readonly function: "Function";
   readonly bigint: "BigInt";
   readonly collection: KeyedCollectionName;
-  readonly buffer: BufferConstructor;
+  readonly buffer: BufferFamilyConstructor;
   readonly symbol: "Symbol";
 }
 /**
@@ -202,7 +203,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
     "collection",
     KEYED_COLLECTIONS.map(({ name }) => name),
   ),
-  ...constructors("buffer", BUFFER_CONSTRUCTORS),
+  ...constructors("buffer", BUFFER_FAMILY_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
 ]);
 
@@ -310,7 +311,13 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
  */
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
 /** (#7932) The buffer family's constructors, and what each DataView accessor does. */
-export { BUFFER_CONSTRUCTORS };
+export { BUFFER_CONSTRUCTORS, BUFFER_FAMILY_CONSTRUCTORS };
+/** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
+export {
+  TYPED_ARRAY_CONSTRUCTORS,
+  UNHELD_TYPED_ARRAY_CONSTRUCTORS,
+  type TypedArrayConstructor,
+} from "../../runtime/contracts/native-realm-catalog.js";
 export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
 
 /**

@@ -12,7 +12,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
-  BUFFER_CONSTRUCTORS,
+  BUFFER_FAMILY_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
   GLOBAL_OBJECT_ID,
@@ -96,10 +96,10 @@ function objectTag(
         answer: (r) => [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
       });
   // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25: a collection or buffer prototype's own
-  // @@toStringTag.
+  // @@toStringTag; (#7978) %TypedArray.prototype%'s getter answers a TypedArray's constructor name.
   const prototypeTagged = [
     ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
-    ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
+    ...(holdsFamily(program, "buffer") ? BUFFER_FAMILY_CONSTRUCTORS : []),
   ];
   for (const name of prototypeTagged)
     tagged.push({ id: `%${name}.prototype%`, inherited: true, answer: (r) => [b.text(`[object ${name}]`, r)] });
