@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
+import { RECORD_WIDTH } from "../src/backend/wasmgc/program/compact-record-storage.js";
 import {
   collectPropertyReadProfile,
   hotOwnDataSites,
@@ -10,6 +11,7 @@ import {
 import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
+import { HASHED_STRING_HASH_FIELD } from "../src/runtime/wasmgc/values/string-layouts.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
@@ -42,10 +44,13 @@ const mutations = `
   for (var i = 7; i < 32; i++) wide["field" + i] = 100 + i;
   note(wide.field5); note(wide.field6); note(wide.field31); note(read(wide)); keys(wide);
 
-  function Flags() { this.a = false; this.b = false; this.c = false; this.d = false; this.e = false; }
+  function Flags() { this.e = this.d = this.c = this.b = this.a = false; }
   function createFlags() { return new Flags(); }
   var flags = createFlags();
   note(flags.a); note(flags.b); note(flags.c); note(flags.d); note(flags.e); keys(flags);
+  // Only the last key is inherited. Its setter must see the four earlier writes.
+  Object.defineProperty(Flags.prototype, "e", { set: function(v) { note(v); keys(this); } });
+  keys(createFlags());
 
   function Other() {}
   function createOther() { return new Other(); }
@@ -190,6 +195,52 @@ function ordinaryFactory(mod: WasmModule) {
   return index;
 }
 
+function checkHashReads(mod: WasmModule) {
+  const types = indexPhysicalTypes(mod.types).entries;
+  const hashRead = (op: Instr) =>
+    op.op === "struct.get" &&
+    op.fieldIdx === HASHED_STRING_HASH_FIELD &&
+    types[op.typeIdx]?.definition.name === "HashedString";
+  // A probe still needs the live occupant's hash. Its input hash belongs outside the walk.
+  const parents = mod.functions.findIndex((fn) => fn.name === "__record_absent_on_parents");
+  for (const [name, width] of [
+    ["__record_absent_on_parents", 1],
+    ["source-objects:js.object.try-initialize-fresh-three", 3],
+    ["source-objects:js.object.try-initialize-fresh", 5],
+    ["__record_transition", 0],
+  ] as const) {
+    const fn = mod.functions.find((f) => f.name.endsWith(name));
+    if (!fn) throw new Error("Missing record helper " + name);
+    const seen = new WeakSet<Instr[]>();
+    let hashes = 0;
+    const count = (op: Instr) => {
+      if (hashRead(op)) hashes++;
+    };
+    if (width === 0) walkInstructionDag(fn.body, count);
+    else
+      walkInstructionDag(fn.body, (op) => {
+        if (op.op === "loop") walkInstructionDag(op.body, count, seen);
+      });
+    expect(hashes, name).toBe(width);
+  }
+  // Each unrolled own scan loads the input once and each possible resident once.
+  let scans = 0;
+  for (const fn of mod.functions) {
+    const prefix = fn.body[0];
+    if (prefix?.op !== "block") continue;
+    let probesParents = false,
+      hashes = 0;
+    walkInstructionDag(prefix.body, (op) => {
+      if (op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === parents) probesParents = true;
+      if (hashRead(op)) hashes++;
+    });
+    if (!probesParents) continue;
+    scans++;
+    expect(hashes, fn.name).toBe(RECORD_WIDTH + 1);
+  }
+  expect(scans).toBeGreaterThanOrEqual(2);
+}
+
 function checkAllocationSites(mod: WasmModule) {
   const ordinary = ordinaryFactory(mod);
   const compact = mod.functions.findIndex((fn) => fn.name === "__create_compact_record");
@@ -235,6 +286,8 @@ function observeInlineAccesses(captured: WasmModule) {
   const writes = counter(mod, "writes");
   const attempts = counter(mod, "attempts");
   const pairWrites = counter(mod, "pairWrites");
+  const triples = counter(mod, "triples");
+  const groups = counter(mod, "groups");
   const avoided = counter(mod, "avoided");
   const searched = counter(mod, "searched");
   const parents = mod.functions.findIndex((fn) => fn.name === "__record_absent_on_parents");
@@ -268,7 +321,13 @@ function observeInlineAccesses(captured: WasmModule) {
       }
       if ((op.op !== "struct.get" && op.op !== "struct.set") || op.typeIdx !== record.typeIndex) continue;
       if (!layout.fields[op.fieldIdx]!.name.startsWith("value")) continue;
-      if (owner === replace && op.op === "struct.set") body.splice(i, 0, ...pairWrites.increment);
+      if (op.op === "struct.set") {
+        const name = mod.functions[owner]!.name;
+        if (owner === replace) body.splice(i, 0, ...pairWrites.increment);
+        if (name.endsWith("source-objects:js.object.try-initialize-fresh-three"))
+          body.splice(i, 0, ...triples.increment);
+        if (name.endsWith("source-objects:js.object.try-initialize-fresh")) body.splice(i, 0, ...groups.increment);
+      }
       body.splice(
         i,
         0,
@@ -286,6 +345,8 @@ function observeInlineAccesses(captured: WasmModule) {
     reads: (exports.reads as WebAssembly.Global).value,
     writes: (exports.writes as WebAssembly.Global).value,
     attempts: (exports.attempts as WebAssembly.Global).value,
+    triples: (exports.triples as WebAssembly.Global).value,
+    groups: (exports.groups as WebAssembly.Global).value,
     pairWrites: (exports.pairWrites as WebAssembly.Global).value,
     avoided: (exports.avoided as WebAssembly.Global).value,
     searched: (exports.searched as WebAssembly.Global).value,
@@ -348,6 +409,7 @@ it("preserves ordinary record behavior across aliases, growth, reflection and in
   expect(first & 255).toBe(displaced & 255);
   const { captured } = await run(mutations);
   checkAllocationSites(captured);
+  checkHashReads(captured);
   // The ninth property is read on both sides of adding the tenth. Only the first
   // read should still hit the inline slot, even before any reflection or growth.
   const observed = observeInlineAccesses(captured);
@@ -358,6 +420,9 @@ it("preserves ordinary record behavior across aliases, growth, reflection and in
   // commit both private slots. A null previous value is the miss sentinel.
   expect(observed.attempts).toBe(5);
   expect(observed.pairWrites).toBe(2);
+  expect(observed.triples).toBeGreaterThanOrEqual(3);
+  // Only the first Flags allocation can commit the five private slots.
+  expect(observed.groups).toBe(5);
   expect(observed.avoided).toBeGreaterThan(0);
   expect(observed.searched).toBeGreaterThan(0);
 }, 180_000);

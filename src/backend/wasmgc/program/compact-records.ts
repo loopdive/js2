@@ -175,7 +175,11 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     absent = expand + 1;
   types.push(
     { kind: "func", params: [nullable(record)], results: [nullable(d.propMap)] },
-    { kind: "func", params: [nullable(d.object), nullable(d.hashedString)], results: [{ kind: "i32" }] },
+    {
+      kind: "func",
+      params: [nullable(d.object), nullable(d.hashedString), { kind: "i32" }],
+      results: [{ kind: "i32" }],
+    },
   );
   for (const i of readers) {
     const fn = functions[i]!,
