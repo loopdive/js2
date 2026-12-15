@@ -9,7 +9,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
-import { fusePropertyNumbers, type NativeNumberSlots } from "./fused-property-numbers.js";
+import { fusePropertyConsumers, type NativeNumberSlots } from "./fused-property-numbers.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
 import { compactRecords } from "./compact-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -267,15 +267,15 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
       },
     ],
   } satisfies M;
-  const numbered = slots.numbers
-    ? fusePropertyNumbers(emitted, slots.numbers, [slots.get, helper], rewriteChildren)
+  const consumed = slots.numbers
+    ? fusePropertyConsumers(emitted, slots.numbers, [slots.get, helper], rewriteChildren)
     : emitted;
   // Fingerprint the actual uninstrumented module. Only the remaining original
   // owners contribute profiling sites, never the appended layout helpers.
   const layout =
     slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object ? slots.receiverLayout : undefined;
   const fused =
-    layout && !layout.recordsOnly ? specializeReceiverReads(numbered, layout, helper, rewriteChildren) : numbered;
+    layout && !layout.recordsOnly ? specializeReceiverReads(consumed, layout, helper, rewriteChildren) : consumed;
   const result = layout?.records
     ? compactRecords(fused, layout, slots.get, helper, fast, rewriteChildren)
     : { module: fused, fast };
