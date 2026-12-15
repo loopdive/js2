@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import {
   FRESH_RECORD_OPERANDS,
   FRESH_RECORD_VALUES,
@@ -138,6 +139,7 @@ function initializeTable(d: Bindings, keys: readonly number[], values: readonly 
       { op: "i32.and" },
       get(key),
       { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
       get(values[sequence]!),
       { op: "any.convert_extern" },
       num(flags.writable | flags.enumerable | flags.configurable),
