@@ -265,6 +265,8 @@ export function programObjects(
   // The symbol-free concat algorithm cannot serve a call here. A read of the property alone still returns the builtin.
   if (namesSymbol) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
+  // (#7978) A TypedArray is a view on an ArrayBuffer, which `buffer` reads.
+  if (realmFamilies.has("typedArray")) realmFamilies.add("buffer");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though

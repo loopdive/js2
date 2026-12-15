@@ -48,9 +48,9 @@ export function dynamicRealmConstruction(
     case "symbol":
       return dynamicSymbolConstruction(b, instr, args);
     case "buffer":
-      return ctor.name === "ArrayBuffer" || ctor.name === "DataView"
-        ? dynamicBufferConstruction(b, instr, { ...ctor, name: ctor.name }, args)
-        : dynamicTypedArrayConstruction(b, instr, ctor.name, args);
+      return dynamicBufferConstruction(b, instr, ctor, args);
+    case "typedArray":
+      return dynamicTypedArrayConstruction(b, instr, ctor.name, args);
     case "collection":
       return dynamicCollectionConstruction(b, instr, ctor, args);
   }

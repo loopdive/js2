@@ -4,7 +4,7 @@
 // (§23.2): values, construction from a length, an array-like, an Array, another TypedArray or a buffer window, the
 // integer-indexed element reads and writes with each element type's conversion, and %TypedArray.prototype%'s
 // getters. Each compile takes seconds, so the sub-checks are batched.
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -62,6 +62,36 @@ it(
       runnerOptions(),
       "a TypedArray from an iterable object",
     );
+  },
+  SLOW,
+);
+
+it(
+  "integer-indexed keys: ToNumber before the write, canonical numeric keys name no ordinary property, own tags",
+  async () =>
+    agrees(`var a = new Int8Array(3); var log = "";
+a[0] = "5"; a[1] = { valueOf: function () { log += "v"; return 7; } }; a[5] = { valueOf: function () { log += "w"; return 1; } };
+a[-1] = 1; a[1.5] = 2; a["-0"] = 3; a[4294967295] = 4; a["01"] = 9; a["1e21"] = 5;
+var src = [1, 2]; var copy = new Int8Array(src);
+var fn = new Int16Array(function (p, q) {});
+var out = a[0] + "," + a[1] + "," + log + "|" + a[-1] + a[1.5] + a["-0"] + a[4294967295] + a["1e21"] + a["01"] + "|" +
+  (0 in a) + (5 in a) + ("-0" in a) + a.hasOwnProperty(2) + a.hasOwnProperty(3) + (delete a[5]) + "|" + copy[1] +
+  "|" + fn.length + "|" + Object.prototype.toString.call(Int8Array.prototype) + Object.prototype.toString.call(Float64Array.prototype);`),
+  SLOW,
+);
+
+it(
+  "an internal method the realm does not model on a TypedArray is refused by name",
+  async () => {
+    for (const source of [
+      `Object.keys(new Int8Array(3));`,
+      `Object.getOwnPropertyDescriptor(new Int8Array(3), 0);`,
+      `Object.defineProperty(new Int8Array(3), "0", { value: 5 });`,
+      `Object.create(new Int8Array(1));`,
+    ])
+      expect(await abortsAtRunTime(source, runnerOptions())).toBe(
+        "__realm_buffer_typed-array-internal-method-the-realm-does-not-model",
+      );
   },
   SLOW,
 );

@@ -12,7 +12,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
-  BUFFER_FAMILY_CONSTRUCTORS,
+  BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
   GLOBAL_OBJECT_ID,
@@ -96,10 +96,10 @@ function objectTag(
         answer: (r) => [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
       });
   // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25: a collection or buffer prototype's own
-  // @@toStringTag; (#7978) %TypedArray.prototype%'s getter answers a TypedArray's constructor name.
+  // @@toStringTag.
   const prototypeTagged = [
     ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
-    ...(holdsFamily(program, "buffer") ? BUFFER_FAMILY_CONSTRUCTORS : []),
+    ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
   ];
   for (const name of prototypeTagged)
     tagged.push({ id: `%${name}.prototype%`, inherited: true, answer: (r) => [b.text(`[object ${name}]`, r)] });
@@ -150,13 +150,29 @@ function ownTag(
     holdsFamily(program, family),
   );
   if (program.objects.argumentsObjects) brands.push("arguments");
-  const plain = brands.reduceRight(
-    (otherwise: (r: IrValueId) => IrInstr[], brand) =>
+  const tagged: [brand: number, tag: Arm][] = brands.map((brand) => [
+    REALM_BRAND[brand],
+    (s) => [b.text(`[object ${BRAND_TAG[brand]}]`, s)],
+  ]);
+  // (#7978) §23.2.3.38: %TypedArray.prototype%'s @@toStringTag getter answers a TypedArray's [[TypedArrayName]].
+  if (holdsFamily(program, "typedArray"))
+    tagged.push([
+      REALM_BRAND.typedArray,
+      (s) => {
+        const tag = b.fresh();
+        return [
+          realmCall("js.object.typed-array-tag", [value], tag),
+          b.intrinsic(instr, "js.value.as_string", [tag], s),
+        ];
+      },
+    ]);
+  const plain = tagged.reduceRight(
+    (otherwise: Arm, [brand, tag]) =>
       (r: IrValueId): IrInstr[] => {
         const branded = b.fresh();
         return [
-          ...b.selectorCall("js.object.has-brand", [value], REALM_BRAND[brand], branded),
-          b.branch(branded, (s) => [b.text(`[object ${BRAND_TAG[brand]}]`, s)], otherwise, r),
+          ...b.selectorCall("js.object.has-brand", [value], brand, branded),
+          b.branch(branded, tag, otherwise, r),
         ];
       },
     (r: IrValueId): IrInstr[] => [b.text(`[object ${OBJECT_TAG.object}]`, r)],

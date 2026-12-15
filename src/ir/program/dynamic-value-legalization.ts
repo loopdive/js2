@@ -47,7 +47,12 @@ import {
 } from "../../shared/contracts/dynamic-delete-helper.js";
 import { IR_DYNAMIC_IN, PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
-import { dynamicMemberDelete, dynamicMemberRead, dynamicMemberWrite } from "./dynamic-member-access.js";
+import {
+  dynamicMemberDelete,
+  dynamicMemberRead,
+  dynamicMemberWrite,
+  type MemberAccessBuilders,
+} from "./dynamic-member-access.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import {
@@ -70,7 +75,7 @@ import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
-import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
+import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
   REALM_BUILTIN_CALL_HELPER,
@@ -194,6 +199,10 @@ export function legalizeDynamicValues(
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
     unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
+    ...(holdsFamily(program, "typedArray") && {
+      typedArrayWrite: (...args: Parameters<NonNullable<MemberAccessBuilders["typedArrayWrite"]>>) =>
+        typedArrayElementWrite(objectStatics, ...args),
+    }),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
@@ -332,7 +341,7 @@ export function legalizeDynamicValues(
         const ctor = realmConstructorOf(instr.callee, definitions);
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
         // (#7978) A TypedArray constructor reached through a value is constructed as one named in the source.
-        return holdsFamily(program, "buffer") && kinds.kindsOf(instr.callee).includes("function")
+        return holdsFamily(program, "typedArray") && kinds.kindsOf(instr.callee).includes("function")
           ? constructTypedArrayThroughValue(objectStatics, instr, (r) =>
               dynamicConstruct(functionOperations, { ...instr, result: r }),
             )

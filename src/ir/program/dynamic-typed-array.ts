@@ -5,38 +5,24 @@
  * an offset or a view's length, LengthOfArrayLike of a source and Get and ToNumber of each of its elements), then the
  * realm's contracts, which own the slots and their RangeErrors (`realm-typed-array-bodies.ts`). The element type is
  * an i32 the contracts take as a value, so one construction serves a constructor named in the source and one reached
- * through a value ({@link typedArrayElementOf}).
+ * through a value ({@link typedArrayElementOf}). An element write converts its value here, where ToNumber may call the
+ * program ({@link typedArrayElementWrite}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
-import { toIndex } from "./dynamic-buffer.js";
+import { branded, toIndex, unlessUndefined } from "./dynamic-buffer.js";
 import { defaultIteratedArray } from "./dynamic-for-of.js";
 import { indexLoop } from "./dynamic-index-loop.js";
+import { unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 import { I32, i32Const } from "./dynamic-value-chains.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
-
-/** An absent or `undefined` `value` is `absent`, any other `present`, into the carrier or f64 `result`. */
-function unlessUndefined(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId | undefined,
-  absent: Arm,
-  present: Arm,
-  result: IrValueId,
-  type = CARRIER,
-): IrInstr[] {
-  if (value === undefined) return absent(result);
-  if (!b.kinds.kindsOf(value).includes("undefined")) return present(result);
-  const test = b.fresh();
-  return [...b.anyKind(instr, ["undefined"], value, test), b.branch(test, absent, present, result, type)];
-}
 
 /** InitializeTypedArrayFromArrayBuffer (§23.2.5.1.3): a view of `element` on the realm ArrayBuffer `buffer`. */
 function fromBuffer(
@@ -46,7 +32,8 @@ function fromBuffer(
   [buffer, byteOffset, length]: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  const [offset, view, count] = [b.fresh(), b.fresh(), b.fresh()];
+  const [offset, view, toEnd] = [b.fresh(), b.fresh(), b.fresh()];
+  const window = (count: IrValueId) => realmCall("js.object.typed-array-length", [view, count]);
   return [
     ...toIndex(b, instr, byteOffset, offset),
     realmCall("js.object.create-typed-array-view", [buffer!, offset, element], view),
@@ -54,15 +41,31 @@ function fromBuffer(
       b,
       instr,
       length,
-      (r) => [numberConst(NaN, r)],
-      (r) => toIndex(b, instr, length, r),
-      count,
-      F64,
+      () => {
+        const count = b.fresh();
+        return [...toIndex(b, instr, length, count), window(count)];
+      },
+      [numberConst(NaN, toEnd), window(toEnd)],
     ),
-    realmCall("js.object.typed-array-length", [view, count]),
     carried(view, result),
   ];
 }
+
+/** Each index below the Number `length` of `source` (`each` given its key), in order. */
+const eachIndex = (
+  b: ObjectStaticBuilders,
+  length: IrValueId,
+  each: (index: IrValueId, key: IrValueId) => IrInstr[],
+): IrInstr[] => {
+  const zero = b.fresh();
+  return [
+    numberConst(0, zero),
+    ...indexLoop(b, "typed array source index", zero, length, (index) => {
+      const key = b.fresh();
+      return [...indexKey(b, index, key), ...each(index, key)];
+    }),
+  ];
+};
 
 /**
  * InitializeTypedArrayFromList / FromArrayLike (§23.2.5.1.4-5) of `source`: a TypedArray of its length, then each
@@ -75,15 +78,13 @@ function fromArrayLike(
   source: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const [length, zero] = [b.fresh(), b.fresh()];
+  const length = b.fresh();
   return [
     ...lengthOfArrayLike(b, instr, source, length).instrs,
     realmCall("js.object.create-typed-array", [length, element], result),
-    numberConst(0, zero),
-    ...indexLoop(b, "typed array source index", zero, length, (index) => {
-      const [key, value, number] = [b.fresh(), b.fresh(), b.fresh()];
+    ...eachIndex(b, length, (index, key) => {
+      const [value, number] = [b.fresh(), b.fresh()];
       return [
-        ...indexKey(b, index, key),
         realmCall("js.object.get", [source, key, source], value),
         ...b.toNumber(instr, value, number),
         realmCall("js.object.typed-array-set", [result, index, number]),
@@ -93,8 +94,29 @@ function fromArrayLike(
 }
 
 /**
- * The object `source` (§23.2.5.1 step 6): a realm ArrayBuffer is viewed; an Array with its default iterator, a
- * TypedArray, or an object without `@@iterator` is read as an array-like. Another iterable is not modelled.
+ * IterableToList of the Array `array` whose iterator is the default one (§7.4.12), into the fresh Array `result`:
+ * every element is read before the first ToNumber, which may change the source.
+ */
+function listOf(b: ObjectStaticBuilders, instr: IrInstr, array: IrValueId, result: IrValueId): IrInstr[] {
+  const length = b.fresh();
+  return [
+    ...lengthOfArrayLike(b, instr, array, length).instrs,
+    realmCall("js.object.create-array", [length], result),
+    ...eachIndex(b, length, (_, key) => {
+      const [value, ok] = [b.fresh(), b.fresh()];
+      return [
+        realmCall("js.object.get", [array, key, array], value),
+        realmCall("js.object.set", [result, key, value, result], ok),
+      ];
+    }),
+  ];
+}
+
+/**
+ * The object `source` (§23.2.5.1 step 6): a realm ArrayBuffer is viewed; an Array with its default iterator is
+ * listed, then copied; a TypedArray, or an object without `@@iterator`, is read as an array-like. Another iterable,
+ * and an object whose `@@iterator` the realm cannot resolve, are not modelled. A function carries no realm brand
+ * (`js.object.has-brand` reads an ordinary object's flags), so it is only ever the array-like or iterable case.
  */
 function fromObject(
   b: ObjectStaticBuilders,
@@ -102,46 +124,53 @@ function fromObject(
   element: IrValueId,
   args: readonly IrValueId[],
   result: IrValueId,
+  isFunction: boolean,
 ): IrInstr[] {
   const source = args[0]!;
-  const branded =
-    (brand: number, then: Arm, otherwise: Arm): Arm =>
-    (r) => {
-      const test = b.fresh();
-      return [
-        ...b.selectorCall("js.object.has-brand", [source], brand, test),
-        b.branch(test, then, otherwise, r, CARRIER),
-      ];
-    };
   const copy =
     (from: IrValueId): Arm =>
     (r) =>
       fromArrayLike(b, instr, element, from, r);
   const array: Arm = (r) => {
-    const values = b.fresh();
-    return [...defaultIteratedArray(b, instr, source, values), ...copy(values)(r)];
+    const [values, list] = [b.fresh(), b.fresh()];
+    return [...defaultIteratedArray(b, instr, source, values), ...listOf(b, instr, values, list), ...copy(list)(r)];
   };
   const other: Arm = (r) => {
     const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
-    return [
-      ...wellKnownSymbol(b, "iterator", key),
+    const unresolved = unmodelledKeyPath(b, instr, source, key, false);
+    const read: Arm = (s) => [
       realmCall("js.object.get", [source, key, source], method),
       ...b.anyKind(instr, ["undefined"], method, absent),
-      b.branch(absent, copy(source), (s) => b.abort(instr, "a TypedArray from an iterable object", s), r, CARRIER),
+      b.branch(absent, copy(source), (t) => b.abort(instr, "a TypedArray from an iterable object", t), s, CARRIER),
+    ];
+    return [
+      ...wellKnownSymbol(b, "iterator", key),
+      ...unresolved.instrs,
+      b.branch(
+        unresolved.unmodelled,
+        (s) => b.abort(instr, "a TypedArray from an object whose @@iterator the realm does not know", s),
+        read,
+        r,
+        CARRIER,
+      ),
     ];
   };
+  if (isFunction) return other(result);
   return branded(
+    b,
+    source,
     REALM_BRAND.arrayBuffer,
     (r) => fromBuffer(b, instr, element, args, r),
-    branded(REALM_BRAND.array, array, branded(REALM_BRAND.typedArray, copy(source), other)),
+    branded(b, source, REALM_BRAND.array, array, branded(b, source, REALM_BRAND.typedArray, copy(source), other)),
   )(result);
 }
 
 /**
  * `new` of the TypedArray constructor whose element type is the i32 `element`: without an argument or with a
- * primitive, AllocateTypedArray of ToIndex of it (§23.2.5.1 steps 4 and 7); with an object, {@link fromObject}.
+ * primitive, AllocateTypedArray of ToIndex of it (§23.2.5.1 steps 4 and 7); with an object (a function too),
+ * {@link fromObject}.
  */
-export function typedArrayConstruction(
+function typedArrayConstruction(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   element: IrValueId,
@@ -158,7 +187,10 @@ export function typedArrayConstruction(
     instr,
     first,
     result,
-    (kind, r) => (isOrdinaryObject(kind) ? fromObject(b, instr, element, args, r) : ofLength(r)),
+    (kind, r) =>
+      isOrdinaryObject(kind) || kind === "function"
+        ? fromObject(b, instr, element, args, r, kind === "function")
+        : ofLength(r),
     b.kinds.kindsOf(first),
     CARRIER,
   );
@@ -216,4 +248,35 @@ function typedArrayElementOf(b: ObjectStaticBuilders, instr: IrInstr, callee: Ir
     },
     (r) => [i32Const(-1, r)],
   )(result);
+}
+
+/**
+ * (§10.4.5.5, IntegerIndexedElementSet) The [[Set]] of `value` under `key` on `object` into the Boolean `result`: where
+ * `object` is a TypedArray and `key` a canonical numeric string (`js.object.typed-array-key` answers an index, -1 for
+ * one past the elements), ToNumber of `value` first, then the element write, which ignores an invalid index; else
+ * `ordinary`. The realm's `js.object.set` writes a Number to an element itself, so only a value that may be no Number
+ * comes here.
+ */
+export function typedArrayElementWrite(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  [object, key, value]: readonly [IrValueId, IrValueId, IrValueId],
+  ordinary: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [index, ordinaryKey, element] = [b.fresh(), b.fresh(), b.fresh()];
+  const write: Arm = (r) => {
+    const number = b.fresh();
+    return [
+      ...b.toNumber(instr, value, number),
+      realmCall("js.object.typed-array-set", [object, index, number]),
+      booleanConst(true, r),
+    ];
+  };
+  return [
+    realmCall("js.object.typed-array-key", [object, key], index),
+    numberConst(-2, ordinaryKey),
+    { kind: "binary", op: "f64.gt", lhs: index, rhs: ordinaryKey, result: element, resultType: BOOLEAN },
+    b.branch(element, write, ordinary, result, BOOLEAN),
+  ];
 }

@@ -138,6 +138,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.typed-array-length": declaration("js.object.typed-array-length", [EXTERNAL, FLAGS], []),
   "js.object.typed-array-set": declaration("js.object.typed-array-set", [EXTERNAL, FLAGS, FLAGS], []),
+  // The element index the key names on the object (-1 past the elements, -2 for no TypedArray or no canonical numeric
+  // key), and a TypedArray's builtinTag (`[object Int8Array]`).
+  "js.object.typed-array-key": declaration("js.object.typed-array-key", [EXTERNAL, EXTERNAL], [FLAGS]),
+  "js.object.typed-array-tag": declaration("js.object.typed-array-tag", [EXTERNAL], [EXTERNAL]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and

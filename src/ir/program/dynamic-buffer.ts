@@ -12,7 +12,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   DATA_VIEW_ACCESSES,
   REALM_BRAND,
-  type BUFFER_CONSTRUCTORS,
   type DataViewMethod,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
@@ -38,6 +37,17 @@ export function toIndex(
   return [...b.toNumber(instr, value, number), realmCall("js.object.to-index", [number], result)];
 }
 
+/** `then` where the object `value` carries the realm brand `brand`, else `otherwise`. */
+export const branded =
+  (b: ObjectStaticBuilders, value: IrValueId, brand: number, then: Arm, otherwise: Arm): Arm =>
+  (r) => {
+    const test = b.fresh();
+    return [
+      ...b.selectorCall("js.object.has-brand", [value], brand, test),
+      b.branch(test, then, otherwise, r, CARRIER),
+    ];
+  };
+
 /**
  * `whole` where `value` (of `kinds`) is an object carrying `brand`, else the TypeError `message`: RequireInternalSlot
  * (§10.1.15), into `result`.
@@ -57,17 +67,24 @@ function requireBrand(
     instr,
     value,
     result,
-    (kind, r) => {
-      if (!isOrdinaryObject(kind)) return mismatch(r);
-      const branded = b.fresh();
-      return [
-        ...b.selectorCall("js.object.has-brand", [value], brand, branded),
-        b.branch(branded, whole, mismatch, r, CARRIER),
-      ];
-    },
+    (kind, r) => (isOrdinaryObject(kind) ? branded(b, value, brand, whole, mismatch)(r) : mismatch(r)),
     kinds,
     CARRIER,
   );
+}
+
+/** The statements `present` where the argument `value` is given and not `undefined`, else `absent`. */
+export function unlessUndefined(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  present: () => IrInstr[],
+  absent: IrInstr[] = [],
+): IrInstr[] {
+  if (value === undefined) return absent;
+  if (!b.kinds.kindsOf(value).includes("undefined")) return present();
+  const test = b.fresh();
+  return [...b.anyKind(instr, ["undefined"], value, test), statementIf(test, absent, present())];
 }
 
 /** `new ArrayBuffer(length)`: a resizable buffer's options argument is not modelled. */
@@ -85,20 +102,15 @@ function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
   const message = "First argument to DataView constructor must be an ArrayBuffer";
   const [buffer, byteOffset, byteLength] = args;
   if (buffer === undefined) return typeErrorAnswer(b, instr, message, result);
-  const narrowed = (view: IrValueId): IrInstr[] => {
-    if (byteLength === undefined) return [];
-    const [length, absent] = [b.fresh(), b.fresh()];
-    const narrow = [...toIndex(b, instr, byteLength, length), realmCall("js.object.data-view-length", [view, length])];
-    return b.kinds.kindsOf(byteLength).includes("undefined")
-      ? [...b.anyKind(instr, ["undefined"], byteLength, absent), statementIf(absent, [], narrow)]
-      : narrow;
-  };
   const create: Arm = (r) => {
     const [offset, view] = [b.fresh(), b.fresh()];
     return [
       ...toIndex(b, instr, byteOffset, offset),
       realmCall("js.object.create-data-view", [buffer, offset], view),
-      ...narrowed(view),
+      ...unlessUndefined(b, instr, byteLength, () => {
+        const length = b.fresh();
+        return [...toIndex(b, instr, byteLength, length), realmCall("js.object.data-view-length", [view, length])];
+      }),
       carried(view, r),
     ];
   };
@@ -109,7 +121,7 @@ function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
 export function dynamicBufferConstruction(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
-  ctor: RealmConstructor<"buffer"> & { readonly name: (typeof BUFFER_CONSTRUCTORS)[number] },
+  ctor: RealmConstructor<"buffer">,
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;

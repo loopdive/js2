@@ -11,18 +11,15 @@
  * buffer.
  */
 import type { BlockType, FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import {
-  DATA_VIEW_ELEMENTS,
-  REALM_BRAND,
-  TYPED_ARRAY_ELEMENTS,
-  type DataViewElement,
-  type TypedArrayElement,
-} from "../../contracts/native-realm-catalog.js";
+import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
+import { DATA_VIEW_ELEMENTS, ELEMENT_SIZE, type TypedArrayElement } from "../../contracts/realm-buffer-family.js";
+import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 
-type Definition = { locals: LocalDef[]; body: Instr[] };
+/** A realm buffer-family function body: its locals after the parameters, and its instructions. */
+export type Definition = { locals: LocalDef[]; body: Instr[] };
 
 /** The carrier's fields after the ordinary object's. */
 export const BUFFER_FIELD = Object.freeze({
@@ -52,9 +49,6 @@ export const MAX_BYTE_LENGTH = 2 ** 30 - 1;
 /** ToIndex's upper bound, 2^53 - 1 (§7.1.22). */
 const MAX_INDEX = Number.MAX_SAFE_INTEGER;
 
-/** (#7978) The global holding each TypedArray constructor's prototype, by element type. */
-export type TypedArrayPrototypes = Readonly<Record<TypedArrayElement, number>>;
-
 export interface RealmBufferOperands {
   readonly objectTypeIdx: number;
   readonly mapTypeIdx: number;
@@ -63,49 +57,53 @@ export interface RealmBufferOperands {
   readonly bytesTypeIdx: number;
   /** The realm's initializer, and the global holding each constructor's prototype once it has run. */
   readonly initializer: FuncHandle;
-  readonly prototypes: {
-    readonly arrayBuffer: number;
-    readonly dataView: number;
-    readonly typedArrays: TypedArrayPrototypes;
-  };
+  readonly prototypes: { readonly arrayBuffer: number; readonly dataView: number };
   readonly boxNumber: FuncHandle;
-  /** (#7978) The realm's `undefined`, and the kernel's index of an array index key `(key) -> i64`, -1 for another. */
-  readonly undefinedValue: Instr[];
-  readonly arrayIndex: FuncHandle;
   readonly throwTypeError: (message: string) => Instr[];
   readonly throwRangeError: (message: string) => Instr[];
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const i32 = (value: number): Instr => ({ op: "i32.const", value });
-const f64 = (value: number): Instr => ({ op: "f64.const", value });
 const empty = { kind: "empty" } as const;
 const value = (type: ValType): BlockType => ({ kind: "val", type });
 const I64: ValType = { kind: "i64" };
 
+/** What a read of the carrier's fields needs: its type. */
+export type CarrierOperands = Pick<RealmBufferOperands, "bufferTypeIdx">;
+
 /** The carrier the externref in `local` is, as a non-null reference. */
-export const carrierOf = (d: RealmBufferOperands, local: number): Instr[] => [
+export const carrierOf = (d: CarrierOperands, local: number): Instr[] => [
   get(local),
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: d.bufferTypeIdx },
 ];
-export const field = (d: RealmBufferOperands, fieldIdx: number): Instr => ({
+export const field = (d: CarrierOperands, fieldIdx: number): Instr => ({
   op: "struct.get",
   typeIdx: d.bufferTypeIdx,
   fieldIdx,
 });
-export const carrierLocal = (d: RealmBufferOperands, name: string): LocalDef => ({
+export const carrierLocal = (d: CarrierOperands, name: string): LocalDef => ({
   name,
   type: { kind: "ref_null", typeIdx: d.bufferTypeIdx },
 });
-/** The RangeError `message` where the f64 `local` exceeds the i32 `limit` pushes. */
-export const rangeErrorAbove = (d: RealmBufferOperands, local: number, limit: Instr[], message: string): Instr[] => [
-  get(local),
-  ...limit,
-  { op: "f64.convert_i32_s" },
-  { op: "f64.gt" },
+/** The RangeError `message` where the i32 `test` pushes is not zero. */
+export const rangeErrorWhere = (d: RealmBufferOperands, test: Instr[], message: string): Instr[] => [
+  ...test,
   { op: "if", blockType: empty, then: d.throwRangeError(message) },
+];
+/** The RangeError `message` where the f64 `local` exceeds the i32 `limit` pushes. */
+const rangeErrorAbove = (d: RealmBufferOperands, local: number, limit: Instr[], message: string): Instr[] =>
+  rangeErrorWhere(d, [get(local), ...limit, { op: "f64.convert_i32_s" }, { op: "f64.gt" }], message);
+/** Whether (an i32) the externref in `local` is a carrier with `brand`. */
+export const isBranded = (d: CarrierOperands, local: number, brand: number): Instr[] => [
+  get(local),
+  { op: "any.convert_extern" },
+  { op: "ref.test", typeIdx: d.bufferTypeIdx },
+  {
+    op: "if",
+    blockType: value({ kind: "i32" }),
+    then: [...carrierOf(d, local), field(d, OBJECT_FIELD.flags), i32(brand), { op: "i32.and" }],
+    else: [i32(0)],
+  },
 ];
 
 /**
@@ -277,7 +275,11 @@ function modularBits(number: number): Instr[] {
   ];
 }
 
-function integerLayout(size: 1 | 2 | 4, signed: boolean): ElementLayout {
+function integerLayout(
+  element: "Int8" | "Uint8" | "Int16" | "Uint16" | "Int32" | "Uint32",
+  signed: boolean,
+): ElementLayout {
+  const size = ELEMENT_SIZE[element];
   const unused = BigInt(64 - 8 * size);
   return {
     size,
@@ -298,7 +300,7 @@ function integerLayout(size: 1 | 2 | 4, signed: boolean): ElementLayout {
 
 /** (#7978) ToUint8Clamp (§7.1.11): NaN is +0, the clamp to 0..255 then the nearest integer, ties to even. */
 const uint8Clamped: ElementLayout = {
-  ...integerLayout(1, false),
+  ...integerLayout("Uint8", false),
   encode: (number) => [
     get(number),
     f64(0),
@@ -311,14 +313,14 @@ const uint8Clamped: ElementLayout = {
 };
 
 const ELEMENT_LAYOUTS: Readonly<Record<TypedArrayElement, ElementLayout>> = {
-  Int8: integerLayout(1, true),
-  Uint8: integerLayout(1, false),
-  Int16: integerLayout(2, true),
-  Uint16: integerLayout(2, false),
-  Int32: integerLayout(4, true),
-  Uint32: integerLayout(4, false),
+  Int8: integerLayout("Int8", true),
+  Uint8: integerLayout("Uint8", false),
+  Int16: integerLayout("Int16", true),
+  Uint16: integerLayout("Uint16", false),
+  Int32: integerLayout("Int32", true),
+  Uint32: integerLayout("Uint32", false),
   Float32: {
-    size: 4,
+    size: ELEMENT_SIZE.Float32,
     decode: [{ op: "i32.wrap_i64" }, { op: "f32.reinterpret_i32" }, { op: "f64.promote_f32" }],
     encode: (number) => [
       get(number),
@@ -328,7 +330,7 @@ const ELEMENT_LAYOUTS: Readonly<Record<TypedArrayElement, ElementLayout>> = {
     ],
   },
   Float64: {
-    size: 8,
+    size: ELEMENT_SIZE.Float64,
     decode: [{ op: "f64.reinterpret_i64" }],
     encode: (number) => [get(number), { op: "i64.reinterpret_f64" }],
   },
@@ -359,15 +361,29 @@ export function byElement(
     );
 }
 
-/** The element size in bytes (an i32) of the TypedArray element type `selector` pushes: Table 70's. */
-export const elementSize = (selector: Instr[]): Instr[] =>
-  byElement(selector, value({ kind: "i32" }), TYPED_ARRAY_ELEMENTS)((layout) => [i32(layout.size)]);
+/** Each element type's log2 size, two bits per selector. */
+const LOG2_SIZES = Object.values(ELEMENT_SIZE).reduce(
+  (packed, size, selector) => packed | (Math.log2(size) << (2 * selector)),
+  0,
+);
+/** The element size in bytes (an i32) of the TypedArray element type `selector` pushes: `1 << log2size`. */
+export const elementSize = (selector: Instr[]): Instr[] => [
+  i32(1),
+  i32(LOG2_SIZES),
+  ...selector,
+  i32(1),
+  { op: "i32.shl" },
+  { op: "i32.shr_u" },
+  i32(3),
+  { op: "i32.and" },
+  { op: "i32.shl" },
+];
 
-/** (#7978) [[ArrayLength]] (an i32) of the TypedArray in the carrier local `view`: its window over its element size. */
-export const elementCount = (d: RealmBufferOperands, view: number): Instr[] => [
-  get(view),
+/** (#7978) [[ArrayLength]] (an i32) of the TypedArray carrier `view` pushes: its window over its element size. */
+export const elementCount = (d: CarrierOperands, view: Instr[]): Instr[] => [
+  ...view,
   field(d, BUFFER_FIELD.byteLength),
-  ...elementSize([get(view), field(d, BUFFER_FIELD.element)]),
+  ...elementSize([...view, field(d, BUFFER_FIELD.element)]),
   { op: "i32.div_u" },
 ];
 
@@ -499,24 +515,15 @@ export type BufferSlot = "buffer" | "byteLength" | "byteOffset" | "length";
  */
 export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: number, slot: BufferSlot): Definition {
   const carrier = 1;
-  const mismatch = d.throwTypeError(REALM_BUFFER_LITERALS.receiver);
   return {
     locals: [carrierLocal(d, "carrier")],
     body: [
-      get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.test", typeIdx: d.bufferTypeIdx },
+      ...isBranded(d, 0, brand),
       { op: "i32.eqz" },
-      { op: "if", blockType: empty, then: mismatch },
+      { op: "if", blockType: empty, then: d.throwTypeError(REALM_BUFFER_LITERALS.receiver) },
       ...carrierOf(d, 0),
       set(carrier),
-      get(carrier),
-      field(d, OBJECT_FIELD.flags),
-      i32(brand),
-      { op: "i32.and" },
-      { op: "i32.eqz" },
-      { op: "if", blockType: empty, then: mismatch },
-      ...(slot === "length" ? elementCount(d, carrier) : [get(carrier), field(d, BUFFER_FIELD[slot])]),
+      ...(slot === "length" ? elementCount(d, [get(carrier)]) : [get(carrier), field(d, BUFFER_FIELD[slot])]),
       ...(slot === "buffer" ? [] : ([{ op: "f64.convert_i32_s" }, { op: "call", funcIdx: d.boxNumber }] as Instr[])),
     ],
   };

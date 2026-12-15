@@ -7,6 +7,7 @@ import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-
 import type { NativeNumberSlots } from "./fused-property-numbers.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
+  TYPED_ARRAY_PROTOTYPE_ID,
   DATE_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_PROTOTYPE_ID,
@@ -557,7 +558,14 @@ function reserveKernelResources(
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
   const date = holdsDate ? reserveRealmDate(tx, key, layouts.object) : undefined;
-  const buffers = holdsBuffers ? reserveNativeRealmBuffers(tx, key, layouts.object) : undefined;
+  const buffers = holdsBuffers
+    ? reserveNativeRealmBuffers(
+        tx,
+        key,
+        layouts.object,
+        heldRows.some(({ id }) => id === TYPED_ARRAY_PROTOTYPE_ID),
+      )
+    : undefined;
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
@@ -952,7 +960,11 @@ export function fillNativeRealmResources(
           .functions[1]!,
       });
     if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
-    if (k.buffers) fillNativeRealmBuffers(tx, k.buffers, k.kernel);
+    if (k.buffers)
+      fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
+        flatten: pack.strings.number!.flatten,
+        values: pack.strings.number!.values,
+      });
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
     const toBoolean = pack.strings.number?.dynamicValues?.toBoolean;
     k.regexpAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
