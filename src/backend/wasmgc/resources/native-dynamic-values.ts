@@ -24,8 +24,7 @@ import { buildClosureRootTest } from "../../../runtime/wasmgc/values/closure-inv
 import {
   buildExternRefTestBody,
   buildIsUndefinedBody,
-  buildToBooleanBody,
-  buildToBooleanLocals,
+  buildToBooleanDefinition,
 } from "../../../runtime/wasmgc/values/primitive-layouts.js";
 import type {
   NativeDeclaredValType,
@@ -326,11 +325,11 @@ export function fillNativeDynamicValueResources(
   // (#7354 Str) a native string, falsy when empty, and (#7732) the realm's BigInt carriers where they can reach it.
   const carrierStrings = owner.dependencies.strings;
   if (pack.toBoolean)
-    tx.fillFunction(pack.toBoolean, {
-      locals: buildToBooleanLocals(),
-      body: buildToBooleanBody({
+    tx.fillFunction(
+      pack.toBoolean,
+      buildToBooleanDefinition({
         anyValueTypeIdx: values.types.anyValue.typeIndex,
-        internalizeOnce: true,
+        schedule: "boolean-first",
         boxNumberTypeIdx: values.types.boxedNumber.typeIndex,
         boxBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
         bigIntTypeIdx: bigIntArms?.type.typeIndex,
@@ -338,7 +337,7 @@ export function fillNativeDynamicValueResources(
         anyStringTypeIdx:
           carrierStrings.kind === "native-string" ? carrierStrings.stringPack.layout.anyStrTypeIdx : undefined,
       }),
-    });
+    );
   if (pack.undefinedValue)
     tx.fillFunction(pack.undefinedValue, {
       locals: [],
