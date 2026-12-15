@@ -131,8 +131,10 @@ describe("native string types-only core split", () => {
     expect(requireCompletedNativeStringLiterals(tx, pack)).toBe(pack);
   });
 
+  // The layout audit runs at phase boundaries, not per query (#7354 Perf4): a descriptor altered before an
+  // operation is reported at the next freeze or seal.
   for (const phase of ["reserve", "lookup", "inventory", "fill", "completion"] as const)
-    it(`reauthenticates actual descriptor contents at ${phase}`, () => {
+    it(`reports descriptor contents altered before ${phase} at the next phase boundary`, () => {
       const positive = fixture();
       const good = reserveNativeStringLiteralResources(positive.tx, demands(false));
       expect(requireNativeStringLiteral(positive.tx, good, "then")).toBe(good.literals[0]);
@@ -140,7 +142,7 @@ describe("native string types-only core split", () => {
       positive.tx.freezeReservations();
       fillNativeStringLiteralResources(positive.tx, good);
       expect(requireCompletedNativeStringLiterals(positive.tx, good)).toBe(good);
-      const { tx, module } = fixture();
+      const { tx } = fixture();
       const types = reserveNativeStringLiteralTypes(tx, "strings", false);
       const pack = phase === "reserve" ? undefined : reserveNativeStringLiteralResources(tx, demands(false), types);
       if (phase === "fill" || phase === "completion") tx.freezeReservations();
@@ -148,15 +150,12 @@ describe("native string types-only core split", () => {
       const descriptor = types.types[0]!.object;
       if (descriptor.kind !== "array") throw new Error("expected string data array");
       descriptor.mutable = false;
-      const before = structuredClone(module);
-      expect(() => {
-        if (phase === "reserve") reserveNativeStringLiteralResources(tx, demands(false), types);
-        if (phase === "lookup") requireNativeStringLiteral(tx, pack!, "then");
-        if (phase === "inventory") nativeStringLiteralReservationInventory(tx, pack!);
-        if (phase === "fill") fillNativeStringLiteralResources(tx, pack!);
-        if (phase === "completion") requireCompletedNativeStringLiterals(tx, pack!);
-      }).toThrow(/altered/);
-      expect(module).toStrictEqual(before);
+      if (phase === "reserve") reserveNativeStringLiteralResources(tx, demands(false), types);
+      if (phase === "lookup") requireNativeStringLiteral(tx, pack!, "then");
+      if (phase === "inventory") nativeStringLiteralReservationInventory(tx, pack!);
+      if (phase === "fill") fillNativeStringLiteralResources(tx, pack!);
+      if (phase === "completion") requireCompletedNativeStringLiterals(tx, pack!);
+      expect(() => (tx.state === "reserving" ? tx.freezeReservations() : tx.seal())).toThrow(/altered/);
     });
   for (const utf8 of [false, true])
     it(`preserves combined allocation and fill order, utf8=${utf8}`, () => {

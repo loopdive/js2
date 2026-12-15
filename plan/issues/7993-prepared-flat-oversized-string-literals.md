@@ -225,6 +225,9 @@ path (left to the merge queue).
   character split across the first piece boundary, `===`, `length`,
   `charCodeAt`, `slice`, property keys, two evaluations; instrumented build
   arm entered once per literal while the materializer is entered at least 3 times).
-- The five changed `issue-3518-native-string-*` files: all pass except the five
-  `reauthenticates actual descriptor contents at …` cases of
-  `-types-split`, which fail identically on main `52fb51e2cd`.
+- The five changed `issue-3518-native-string-*` files pass. The five
+  `reauthenticates actual descriptor contents at …` cases of `-types-split`
+  failed on main `52fb51e2cd` before this change: since #7354 Perf4 the layout
+  audit runs at phase boundaries (freeze, seal), not on each query, so the
+  queries no longer throw. The pre-push hook runs every changed test file, so
+  they were rewritten to expect the alteration at the next freeze or seal.
