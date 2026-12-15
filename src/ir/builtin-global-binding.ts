@@ -35,7 +35,11 @@ import {
   type MemberWrite,
   type NameBinding,
 } from "./realm-member-writes.js";
-import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
+import {
+  OBJECT_PROTOTYPE_KEYS,
+  REALM_GLOBAL_NAMES,
+  UNHELD_TYPED_ARRAY_CONSTRUCTORS,
+} from "./program/builtin-prototype-keys.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
@@ -354,12 +358,14 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
           !visible.has(name) &&
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
-          !isProvidedGlobalName(name) &&
-          !REALM_GLOBAL_NAMES.has(name) &&
-          !OBJECT_PROTOTYPE_KEYS.has(name) &&
-          !Object.hasOwn(Object.prototype, name) &&
+          // (#7978) A TypedArray constructor the realm does not hold is absent where no source declares it.
+          ((UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) && (libOnly(identifier) || !hasBinding(identifier))) ||
+            (!isProvidedGlobalName(name) &&
+              !REALM_GLOBAL_NAMES.has(name) &&
+              !OBJECT_PROTOTYPE_KEYS.has(name) &&
+              !Object.hasOwn(Object.prototype, name) &&
+              !hasBinding(identifier))) &&
           sourceFiles.includes(file) &&
-          !hasBinding(identifier) &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
           !mayWriteKey(name, closedSites)
         );

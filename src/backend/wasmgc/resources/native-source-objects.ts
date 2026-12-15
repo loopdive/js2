@@ -127,7 +127,7 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import {
-  BUFFER_CONTRACTS,
+  BUFFER_FAMILY_CONTRACTS,
   DATE_PROTOTYPE_ID,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
@@ -141,7 +141,7 @@ import {
   REGEXP_TEST_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   realmMethodId,
-  type BufferContract,
+  type BufferFamilyContract,
   type UnheldKeys,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
@@ -180,7 +180,7 @@ import {
   type reserveNativeRealmRegExpResources,
 } from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
-import { type NativeRealmBuffers } from "./native-realm-buffers.js";
+import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
@@ -493,8 +493,8 @@ const STRING_INDEX_OF = {
 } as const satisfies Pick<OwnHelper, "signature" | "body">;
 /** (#7932) Only a realm that holds the buffer family serves its contracts. */
 const BUFFER_ROWS = Object.fromEntries(
-  BUFFER_CONTRACTS.map((name) => [name, { binds: ({ buffers }) => buffers!.contracts[name] } satisfies Row]),
-) as Record<BufferContract, Extract<Row, { binds: unknown }>>;
+  BUFFER_FAMILY_CONTRACTS.map((name) => [name, { binds: ({ buffers }) => buffers!.contracts[name]! } satisfies Row]),
+) as Record<BufferFamilyContract, Extract<Row, { binds: unknown }>>;
 /** The contracts the realm serves. A new realm-served contract is one row. */
 function freshRecordRow(initializer: FreshRecordInitializer): Extract<Row, { body: Body }> {
   return {
@@ -1249,7 +1249,7 @@ const ROWS = {
       });
     },
   },
-  "js.object.delete": { binds: ({ kernel }) => kernel.functions.deleteOwn },
+  "js.object.delete": { binds: ({ kernel, buffers }) => buffers?.typedArrays?.delete ?? kernel.functions.deleteOwn },
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>
@@ -1489,7 +1489,7 @@ export function fillNativeSourceObjectResources(
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map(({ token }) => token.handle);
     const { locals, body, intrinsicValues } = adapter.body(owner.dependencies, tx, handles, own);
-    tx.fillFunction(token, { locals, body });
+    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { locals, body }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }
   owner.filled = true;

@@ -67,6 +67,7 @@ export const localGet = (index: number): Instr => ({ op: "local.get", index });
 export const localSet = (index: number): Instr => ({ op: "local.set", index });
 export const localTee = (index: number): Instr => ({ op: "local.tee", index });
 export const i32Const = (value: number): Instr => ({ op: "i32.const", value });
+export const f64Const = (value: number): Instr => ({ op: "f64.const", value });
 
 /** (#7700) `if (cond) { then } else { otherwise }` over the i32 on the stack, leaving nothing. */
 export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
