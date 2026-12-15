@@ -211,7 +211,7 @@ export function legalizeDynamicValues(
     slots.push({ index, name, type });
     return index;
   };
-  const objectStatics = { ...builders, stringOf, keyTextOf, toNumber, program, definitions, slot };
+  const objectStatics = { ...builders, stringOf, keyTextOf, toNumber, program, definitions, slot, functionOperations };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
   const useCounts = valueUseCounts(fn);
   const typeofs = typeofComparisons(fn, useCounts);
@@ -402,8 +402,9 @@ export function legalizeDynamicValues(
   };
   const lower = (instr: IrInstr): IrInstr[] => expand(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
+  const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
-    program.ownDataGroups ? lowerOwnDataGroups(run, memberAccess, lower, useCounts) : run.flatMap(lower);
+    program.ownDataGroups ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters) : run.flatMap(lower);
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);
   const legalized: IrFunction = {

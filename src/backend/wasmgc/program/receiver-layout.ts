@@ -7,8 +7,12 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { specializeModuleFields } from "./module-field-reads.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { helperLayout } from "./receiver-helper-lookup.js";
+import { type HelperSites, receiverHelperSites } from "./receiver-helper-sites.js";
 import { createReceiverLayoutBodies, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { literalPropertyKey } from "./literal-property-key.js";
 
 // Bound the per-object vector, and don't add runtime support for just a handful of reads.
 const MAX_KEYS = 384;
@@ -59,9 +63,7 @@ function collectMethod(
         ops[i - 1]?.op !== "i32.const"
       )
         continue;
-      const literal = mod.globals[key.index];
-      const init = literal?.init.at(-1);
-      if (literal?.mutable || init?.op !== "struct.new" || init.typeIdx !== slots.hashedString) continue;
+      if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) continue;
       let sites = reads.get(ops);
       if (!sites) reads.set(ops, (sites = new Map()));
       sites.set(i - 3, key.index);
@@ -117,6 +119,8 @@ function rewriteFunction(
   bodies: Bodies,
   children: Children,
   indices: ReadonlyMap<number, number>,
+  lookup: (probe: { key: number; owner?: number }) => Instr[],
+  helper: HelperSites | undefined,
   method?: Method,
 ): WasmFunction {
   const locals = [...fn.locals];
@@ -129,14 +133,20 @@ function rewriteFunction(
     const out: Instr[] = [];
     memo.set(ops, out);
     const sites = method?.reads.get(ops);
+    const probes = helper?.get(ops);
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
       const key = sites?.get(i);
       const slot = key === undefined ? undefined : indices.get(key);
-      if (slot !== undefined) {
+      const probe = probes?.get(i);
+      if (probe) {
+        // Preserve the actual base, its null check, and the evaluated key. Replace only the callee.
+        out.push(op, ops[i + 1]!, ops[i + 2]!, ...lookup(probe));
+        i += 3;
+      } else if (slot !== undefined) {
         layout ??= local({ kind: "ref_null", typeIdx: slots.propMap });
         cell ??= local({ kind: "ref_null", typeIdx: slots.propEntry });
-        out.push(...bodies.read(layout, cell, op, ops[i + 1]!, ops[i + 2]!, slot));
+        out.push(...bodies.read({ op: "local.get", index: layout }, cell, op, ops[i + 1]!, ops[i + 2]!, slot));
         i += 3;
       } else if (structuralWrite(op, slots)) {
         // Preserve the evaluated operands and invalidate the vector itself. A caller
@@ -156,7 +166,7 @@ function rewriteFunction(
     return out;
   };
   const body = rewrite(fn.body);
-  if (locals.length === fn.locals.length) return fn;
+  if (!helper && locals.length === fn.locals.length) return fn;
   if (layout !== undefined && method) body.splice(3, 0, ...bodies.view(method.receiver, layout));
   return { ...fn, body, locals };
 }
@@ -168,7 +178,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
   slots: NativeReceiverSlots,
   fused: number,
   children: Children,
-): M {
+) {
   const types = indexPhysicalTypes(mod.types).entries;
   const object = types[slots.object]?.definition;
   const allocation = mod.functions[slots.createWithPrototype]?.body.at(-1);
@@ -179,31 +189,34 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
     allocation?.op !== "struct.new" ||
     allocation.typeIdx !== slots.object
   )
-    return mod;
+    return;
   const frequencies = new Map<number, number>();
   const methods = new Map<number, Method>();
   for (const [i, fn] of mod.functions.entries()) {
     const method = collectMethod(mod, slots, fused, fn, frequencies);
     if (method) methods.set(i, method);
   }
-  if ([...frequencies.values()].reduce((a, b) => a + b, 0) < MIN_READS) return mod;
+  if ([...frequencies.values()].reduce((a, b) => a + b, 0) < MIN_READS) return;
   const writers = structuralWriters(mod, slots);
-  if (!writers || writers.has(slots.createWithPrototype)) return mod;
+  if (!writers || writers.has(slots.createWithPrototype)) return;
   const indices = new Map(
     [...frequencies]
       .sort((a, b) => b[1] - a[1])
       .slice(0, MAX_KEYS)
       .map(([key], i) => [key, i]),
   );
-  const bodies = createReceiverLayoutBodies(mod, slots, fused, indices.size, object, types.length);
+  const tail = helperLayout(indices.size);
+  const helpers = receiverHelperSites(mod, slots, indices, tail.reserve);
+  const bodies = createReceiverLayoutBodies(mod, slots, fused, tail.size(), object, types.length);
+  const lookup = tail.emit(bodies.module, slots, types.length, object.fields.length);
   const ids = canonicalTypes(bodies.module.types, new Map(), { id: 0 });
   for (const i of [slots.object, slots.propMap, slots.propEntry, types.length]) {
-    if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return mod;
+    if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return;
   }
-  for (const i of new Set([...methods.keys(), ...writers])) {
+  for (const i of new Set([...methods.keys(), ...writers, ...helpers.keys()])) {
     const fn = mod.functions[i]!;
     const signature = types[fn.typeIdx]?.definition;
-    if (signature?.kind !== "func") return mod;
+    if (signature?.kind !== "func") return;
     bodies.module.functions[i] = rewriteFunction(
       fn,
       signature.params.length,
@@ -212,8 +225,13 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
       bodies,
       children,
       indices,
+      lookup,
+      helpers.get(i),
       methods.get(i),
     );
   }
-  return bodies.module;
+  return {
+    module: bodies.module,
+    bindFields: (complete: M) => specializeModuleFields(complete, slots, fused, children, bodies),
+  };
 }

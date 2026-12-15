@@ -4,15 +4,13 @@ import type { BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryField, holdsIdentityOnlyObject } from "./builtin-function-property-bodies.js";
+import { i32Const as n, localGet as get, localSet as set } from "./emit-idioms.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
 const empty = { kind: "empty" } as const;
 
 /** Read a live own data descriptor, or a parent data descriptor after proving the receiver lacks the key. */
@@ -34,12 +32,11 @@ export function buildHintedDataGet(
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
     { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx },
   ];
-  const rejectStringWrapper: Instr[] =
+  const rejectStringWrapper = (): Instr[] =>
     stringWrapperType === undefined ? [] : [get(base), { op: "ref.test", typeIdx: stringWrapperType }, miss];
-  const rejectIdentityOnly = (): Instr[] =>
-    holdsIdentityOnlyObject(d)
-      ? [...objectField(OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }, miss]
-      : [];
+  const rejectUnknownReceiver: Instr[] = holdsIdentityOnlyObject(d)
+    ? [...objectField(OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }, miss]
+    : [];
   const returnHintedData = (): Instr => ({
     op: "block",
     blockType: empty,
@@ -94,13 +91,13 @@ export function buildHintedDataGet(
           { op: "ref.test", typeIdx: hashedStringType },
           { op: "i32.eqz" },
           miss,
-          ...rejectIdentityOnly(),
+          ...rejectUnknownReceiver,
           ...objectField(OBJECT_FIELD.props),
           set(map),
           returnHintedData(),
           // String [[GetOwnProperty]] checks stored own descriptors before virtual indices.
           // An exact live data hit is final. A table miss cannot prove the property absent.
-          ...rejectStringWrapper,
+          ...rejectStringWrapper(),
           get(key),
           { op: "ref.cast", typeIdx: hashedStringType },
           { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
@@ -116,8 +113,9 @@ export function buildHintedDataGet(
           { op: "local.tee", index: base },
           { op: "ref.is_null" },
           miss,
-          ...rejectStringWrapper,
-          ...rejectIdentityOnly(),
+          ...rejectStringWrapper(),
+          // An identity-only prototype can hide an unmodelled property on a miss.
+          // Like findOwn, accept a live stored data hit first. Misses still fall through.
           ...objectField(OBJECT_FIELD.props),
           set(map),
           returnHintedData(),

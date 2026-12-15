@@ -1,0 +1,154 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { walkChildren } from "../../../wasm/model/instruction-walk.js";
+import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { literalPropertyKey } from "./literal-property-key.js";
+
+export type HelperSites = WeakMap<Instr[], Map<number, { key: number; owner?: number }>>;
+interface Probe {
+  ops: Instr[];
+  start: number;
+  parameter: number;
+  owner?: number;
+}
+interface Helper {
+  arity: number;
+  probes: Probe[];
+  keys: Map<number, number | null>;
+}
+
+function inspect(fn: WasmFunction, visit: (ops: Instr[], i: number, op: Instr) => void): void {
+  const seen = new WeakSet<Instr[]>();
+  function scan(ops: Instr[]): void {
+    if (seen.has(ops)) return;
+    seen.add(ops);
+    for (const [i, op] of ops.entries()) {
+      visit(ops, i, op);
+      walkChildren(op, scan);
+    }
+  }
+  scan(fn.body);
+}
+
+function collectProbes(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, fn: WasmFunction, params: ValType[]) {
+  const probes: Probe[] = [];
+  const parents = new Map<number, number>();
+  const object = (local: number) => {
+    const type = params[local] ?? fn.locals[local - params.length]?.type;
+    return (type?.kind === "ref_null" || type?.kind === "ref") && type.typeIdx === slots.object;
+  };
+  inspect(fn, (ops, i, op) => {
+    if (op.op === "local.set") {
+      const field = ops[i - 1],
+        owner = ops[i - 2];
+      if (
+        field?.op === "struct.get" &&
+        field.typeIdx === slots.object &&
+        field.fieldIdx === OBJECT_FIELD.proto &&
+        owner?.op === "local.get" &&
+        object(owner.index)
+      )
+        parents.set(op.index, owner.index);
+    }
+    if (op.op !== "call" || ops[i - 2]?.op !== "ref.as_non_null") return;
+    const base = ops[i - 3],
+      key = ops[i - 1];
+    if (
+      base?.op !== "local.get" ||
+      !object(base.index) ||
+      key?.op !== "local.get" ||
+      params[key.index]?.kind !== "anyref" ||
+      physicalFunctionIndex(mod, op.funcIdx) !== slots.findOwn
+    )
+      return;
+    probes.push({ ops, start: i - 3, parameter: key.index, owner: parents.get(base.index) });
+  });
+  return probes;
+}
+
+// A unique syntactic write need not dominate a use. It only predicts a key worth guarding.
+function literalLocals(fn: WasmFunction) {
+  const locals = new Map<number, number | undefined>();
+  inspect(fn, (ops, i, op) => {
+    if (op.op !== "local.set" && op.op !== "local.tee") return;
+    const value = ops[i - 1];
+    locals.set(op.index, !locals.has(op.index) && value?.op === "global.get" ? value.index : undefined);
+  });
+  return locals;
+}
+
+function observeCalls(mod: PhysicalModuleStorage, fn: WasmFunction, helpers: Map<number, Helper>) {
+  let locals: ReturnType<typeof literalLocals> | undefined;
+  inspect(fn, (ops, i, op) => {
+    if (op.op !== "call" && op.op !== "return_call" && op.op !== "ref.func") return;
+    const target = physicalFunctionIndex(mod, op.funcIdx);
+    if (op.op === "ref.func") {
+      helpers.delete(target);
+      return;
+    }
+    const helper = helpers.get(target);
+    if (!helper) return;
+    // Decode only the suffix of unambiguous single-value pushes. An unknown
+    // stack effect rules out this argument and all preceding ones.
+    const args: (number | undefined)[] = [];
+    let j = i;
+    for (let k = helper.arity - 1; k >= 0; k--) {
+      while (ops[j - 1]?.op === "local.tee") j--;
+      const value = ops[--j];
+      if (value?.op === "global.get") args[k] = value.index;
+      else if (value?.op === "local.get") {
+        if (helper.probes.some((p) => p.parameter === k)) args[k] = (locals ??= literalLocals(fn)).get(value.index);
+      } else if (value?.op !== "i32.const" && value?.op !== "ref.null") break;
+    }
+    for (const { parameter } of helper.probes) {
+      const key = args[parameter],
+        old = helper.keys.get(parameter);
+      helper.keys.set(parameter, old === undefined || old === key ? (key ?? null) : null);
+    }
+  });
+}
+
+/** Only hints. The emitted consumer must check the actual key, receiver,
+ * and (when applicable) the exact current prototype before using a descriptor. */
+export function receiverHelperSites(
+  mod: PhysicalModuleStorage,
+  slots: NativeReceiverSlots,
+  indices: ReadonlyMap<number, number>,
+  reserve?: (key: number, parent: boolean) => void,
+): Map<number, HelperSites> {
+  const sites = new Map<number, HelperSites>();
+  if (mod.imports.length || !indices.size) return sites;
+  const types = indexPhysicalTypes(mod.types).entries;
+  const helpers = new Map<number, Helper>();
+  for (const [i, fn] of mod.functions.entries()) {
+    const sig = types[fn.typeIdx]?.definition;
+    if (fn.exported || sig?.kind !== "func" || !sig.params.some((t) => t.kind === "anyref")) continue;
+    const probes = collectProbes(mod, slots, fn, sig.params);
+    if (probes.length >= 2) helpers.set(i, { arity: sig.params.length, probes, keys: new Map() });
+  }
+  for (const { desc } of mod.exports) if (desc.kind === "func") helpers.delete(desc.index);
+  for (const element of mod.elements)
+    for (const h of element.funcIndices) helpers.delete(physicalFunctionIndex(mod, h));
+  for (const h of mod.declaredFuncRefs) helpers.delete(physicalFunctionIndex(mod, h));
+  if (!helpers.size) return sites;
+  for (const fn of mod.functions) observeCalls(mod, fn, helpers);
+  for (const [index, { probes, keys }] of helpers) {
+    const byArray: HelperSites = new WeakMap();
+    for (const { ops, start, parameter, owner } of probes) {
+      const key = keys.get(parameter);
+      if (key == null || !indices.has(key)) continue;
+      if (!literalPropertyKey(mod.globals[key], slots.hashedString)) continue;
+      const matches = byArray.get(ops) ?? new Map();
+      byArray.set(ops, matches.set(start, owner === undefined ? { key } : { key, owner }));
+      sites.set(index, byArray);
+      reserve?.(key, owner !== undefined);
+    }
+  }
+  return sites;
+}

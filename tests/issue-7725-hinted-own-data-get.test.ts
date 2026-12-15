@@ -1,6 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { expect, it, vi } from "vitest";
+import { abortIfUnmodelled } from "../src/runtime/wasmgc/values/builtin-function-property-bodies.js";
+import * as hints from "../src/runtime/wasmgc/values/hinted-data-get.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
 
 it("keeps the original getter receiver after an own data shadow is removed", async () => {
   await agreesWithNode(
@@ -82,13 +90,61 @@ it("rechecks cached properties after a colliding key reuses a deleted slot", asy
   );
 }, 180_000);
 
+it("looks up exec after subject coercion installs and removes a RegExp shadow", async () => {
+  await agreesWithNode(
+    `
+      var re = /a/, conversions = 0, calls = 0;
+      var subject = { toString: function () {
+        if (++conversions === 1) {
+          re.exec = function (text) {
+            if (this !== re || text !== "a" || conversions !== 1) throw 1;
+            calls++;
+            return null;
+          };
+        } else delete re.exec;
+        return "a";
+      } };
+      var out = "" + re.test("a") + ":" + re.test(subject) + ":" + re.test(subject);
+      if (conversions !== 2 || calls !== 1) throw 2;
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);
+
+const unmodelledRegExp = /:builtins:unmodelled:%RegExp\.prototype%$/;
+
+it("uses the hinted data hit on a partially modelled RegExp prototype", async () => {
+  const source = `var re = /a/; if (typeof re.exec !== "function" || re.exec !== re.exec) throw 1;`;
+  expect(await runPrepared(source, runnerOptions())).toBe("returned");
+
+  // At a successful hint only, ask the realm to identify a marked holder by its named trap.
+  const build = hints.buildHintedDataGet;
+  const spy = vi.spyOn(hints, "buildHintedDataGet").mockImplementation((d, entry, base, found) =>
+    build(d, entry, base, () => [
+      ...abortIfUnmodelled(d, [
+        { op: "local.get", index: base },
+        { op: "ref.cast", typeIdx: d.objectTypeIdx },
+      ]),
+      ...found(),
+    ]),
+  );
+  try {
+    expect(await abortsAtRunTime(source, runnerOptions())).toMatch(unmodelledRegExp);
+  } finally {
+    spy.mockRestore();
+  }
+}, 180_000);
+
 it("refuses an omitted RegExp.prototype method before a replacement of the same name on its parent", async () => {
-  await abortsAtRunTime(
+  const frame = await abortsAtRunTime(
     `Object.prototype.compile = function () { return 73; }; var out = typeof /a/.compile;`,
     runnerOptions(),
     undefined,
     freshRealmOut,
   );
+  expect(frame).toMatch(unmodelledRegExp);
 }, 180_000);
 
 it("reads the held Date method before the identically named method on its parent", async () => {

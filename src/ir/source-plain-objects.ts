@@ -114,6 +114,7 @@ export function programObjects(
   let needsMatchArray = false;
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
+  let reflectLists = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
   let readsObjectValue = false;
@@ -191,6 +192,11 @@ export function programObjects(
       read?.object?.family === "json" &&
       (read.member === undefined || read.member === "parse") &&
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
+    // (#7979) Reflect.apply and Reflect.construct read their argument list through the built-in caller; a Reflect read
+    // as a value may reach either.
+    reflectLists ||=
+      read?.object?.family === "reflect" &&
+      (read.member === undefined || read.member === "apply" || read.member === "construct");
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
@@ -314,6 +320,7 @@ export function programObjects(
   }
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
+    ...(reflectLists ? { reflectLists: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,

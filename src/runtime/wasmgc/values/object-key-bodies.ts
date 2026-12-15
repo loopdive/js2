@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import { whileLoopInstrs } from "./emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { HASHED_STRING_HASH_FIELD, HASHED_STRING_SLOT_HINT_FIELD } from "./string-layouts.js";
 
@@ -456,15 +457,32 @@ export function startObjectPropertyProbe(hash: FuncHandle, mask: number, slot: n
 }
 
 /** All ordinary-table probes resolve collisions in the same wrapped order. */
-export function advanceObjectPropertyProbe(slot: number, mask: number): Instr[] {
+export function advanceObjectPropertyProbe(slot: number, mask: number | Instr): Instr[] {
   return [
     { op: "local.get", index: slot },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
-    { op: "local.get", index: mask },
+    typeof mask === "number" ? { op: "local.get", index: mask } : mask,
     { op: "i32.and" },
     { op: "local.set", index: slot },
   ];
+}
+
+/** Growth and lazy materialization both insert unique live keys into a fresh table. */
+export function findVacantPropertySlot(
+  tableType: TypeHandle,
+  table: number,
+  slot: number,
+  mask: number | Instr,
+): Instr[] {
+  return whileLoopInstrs([
+    { op: "local.get", index: table },
+    { op: "local.get", index: slot },
+    { op: "array.get", typeIdx: tableType },
+    { op: "ref.is_null" },
+    { op: "br_if", depth: 1 },
+    ...advanceObjectPropertyProbe(slot, mask),
+  ]);
 }
 
 /** Mask the index hinted by a hashed key for the receiver's current table. */
