@@ -109,6 +109,25 @@ function selectGroup(buffer: readonly IrInstr[], index: number, b: MemberAccessB
   return { read, write, second, literals: [first, firstBox, next, nextBox], length: 7 };
 }
 
+function probeData(
+  read: Pick<Read, "recv" | "key">,
+  write: Write,
+  second: Write | undefined,
+  previous: IrValueId,
+  missed: IrValueId,
+): IrInstr[] {
+  return [
+    second
+      ? realmCall(
+          "js.object.try-replace-data-pair",
+          [read.recv, read.key, second.key, write.value, second.value],
+          previous,
+        )
+      : realmCall("js.object.try-copy-own-data", [read.recv, read.key, write.key], previous),
+    { kind: "unary", op: "ref.is_null", rand: previous, result: missed, resultType: BOOLEAN },
+  ];
+}
+
 function lowerGroup(
   { read, write, second, literals }: Omit<Group, "length">,
   b: MemberAccessBuilders,
@@ -118,14 +137,7 @@ function lowerGroup(
   const missed = b.fresh();
   return [
     ...literals.flatMap(lower),
-    second
-      ? realmCall(
-          "js.object.try-replace-data-pair",
-          [read.recv, read.key, second.key, write.value, second.value],
-          previous,
-        )
-      : realmCall("js.object.try-copy-own-data", [read.recv, read.key, write.key], previous),
-    { kind: "unary", op: "ref.is_null", rand: previous, result: missed, resultType: BOOLEAN },
+    ...probeData(read, write, second, previous, missed),
     b.branch(
       missed,
       (result) => {
@@ -164,15 +176,67 @@ function lowerCopyBatch(
   ];
 }
 
+// Two simple assignments from live parameters can share the same writable-data
+// proof as read/replace. Only the second key literal moves. A null result means
+// neither store ran, so execute both original operations in source order.
+function parameterStores(
+  buffer: readonly IrInstr[],
+  index: number,
+  b: MemberAccessBuilders,
+  lower: (instr: IrInstr) => IrInstr[],
+  parameters: ReadonlySet<IrValueId>,
+): IrInstr[] | undefined {
+  const first = buffer[index];
+  if (
+    first?.kind !== "dyn.member_set" ||
+    first.result != null ||
+    !parameters.has(first.recv) ||
+    !parameters.has(first.value)
+  )
+    return;
+  const key = buffer[index + 1],
+    box = buffer[index + 2],
+    second = buffer[index + 3];
+  if (
+    key?.kind !== "string.const" ||
+    box?.kind !== "box" ||
+    box.value !== key.result ||
+    second?.kind !== "dyn.member_set" ||
+    second.result != null ||
+    second.recv !== first.recv ||
+    second.key !== box.result ||
+    !parameters.has(second.value)
+  )
+    return;
+  const name = constantKeyOf(b.definitions, first.key);
+  if (!eligibleKey(name) || !eligibleKey(key.value) || name === key.value || !b.kindsOf(first.recv).includes("object"))
+    return;
+  const previous = b.fresh(),
+    missed = b.fresh();
+  return [
+    ...lower(key),
+    ...lower(box),
+    ...probeData(first, first, second, previous, missed),
+    statementIf(missed, [...lower(first), ...lower(second)]),
+  ];
+}
+
 /** Keep the original effects and order on a miss. */
 export function lowerOwnDataGroups(
   buffer: readonly IrInstr[],
   b: MemberAccessBuilders,
   lower: (instr: IrInstr) => IrInstr[],
   useCounts: ReadonlyMap<IrValueId, number>,
+  parameters: ReadonlySet<IrValueId>,
 ): IrInstr[] {
   const output: IrInstr[] = [];
   for (let index = 0; index < buffer.length; index++) {
+    const stores = parameterStores(buffer, index, b, lower, parameters);
+    if (stores) {
+      output.push(...stores);
+      index += 3;
+      continue;
+    }
     const batch = selectCopyBatch(buffer, index, b, useCounts);
     if (batch) {
       output.push(...lowerCopyBatch(batch, b, lower));

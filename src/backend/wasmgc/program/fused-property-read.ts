@@ -11,6 +11,7 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 
 import { fusePropertyNumbers, type NativeNumberSlots } from "./fused-property-numbers.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
+import { compactRecords } from "./compact-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 interface PropertyReadSlots {
@@ -271,11 +272,20 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     : emitted;
   // Fingerprint the actual uninstrumented module. Only the remaining original
   // owners contribute profiling sites, never the appended layout helpers.
+  const layout =
+    slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object ? slots.receiverLayout : undefined;
   const fused =
-    slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object
-      ? specializeReceiverReads(numbered, slots.receiverLayout, helper, rewriteChildren)
-      : numbered;
+    layout && !layout.recordsOnly ? specializeReceiverReads(numbered, layout, helper, rewriteChildren) : numbered;
+  const result = layout?.records
+    ? compactRecords(fused, layout, slots.get, helper, fast, rewriteChildren)
+    : { module: fused, fast };
   return training
-    ? profileOwnDataReads(fused, training, { fast, getter, helper, owners: owners!, rewriteChildren })
-    : fused;
+    ? profileOwnDataReads(result.module, training, {
+        fast: result.fast,
+        getter,
+        helper,
+        owners: owners!,
+        rewriteChildren,
+      })
+    : result.module;
 }

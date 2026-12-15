@@ -344,6 +344,10 @@
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
+        "src/backend/wasmgc/program/compact-record-access.ts",
+        "src/backend/wasmgc/program/compact-record-sites.ts",
+        "src/backend/wasmgc/program/compact-record-storage.ts",
+        "src/backend/wasmgc/program/compact-records.ts",
         "src/backend/wasmgc/program/receiver-layout-bodies.ts",
         "src/backend/wasmgc/program/receiver-layout.ts",
         "src/backend/wasmgc/program/native-string-values.ts",
@@ -2531,6 +2535,26 @@
     },
     {
       "path": "src/backend/wasmgc/program/invocation-scope.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/compact-record-access.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/compact-record-sites.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/compact-record-storage.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/compact-records.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
