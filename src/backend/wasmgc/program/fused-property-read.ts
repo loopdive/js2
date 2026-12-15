@@ -8,8 +8,11 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
 import { fusePropertyNumbers, type NativeNumberSlots } from "./fused-property-numbers.js";
+import { specializeReceiverReads } from "./receiver-layout.js";
+import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 interface PropertyReadSlots {
+  readonly receiverLayout?: NativeReceiverSlots;
   readonly numbers?: NativeNumberSlots;
   readonly get: number;
   readonly guard: number;
@@ -255,5 +258,10 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
       },
     ],
   } satisfies M;
-  return slots.numbers ? fusePropertyNumbers(emitted, slots.numbers, [slots.get, helper], rewriteChildren) : emitted;
+  const numbered = slots.numbers
+    ? fusePropertyNumbers(emitted, slots.numbers, [slots.get, helper], rewriteChildren)
+    : emitted;
+  return slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object
+    ? specializeReceiverReads(numbered, slots.receiverLayout, helper, rewriteChildren)
+    : numbered;
 }
