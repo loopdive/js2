@@ -108,10 +108,16 @@ Load is the 1-minute average from `uptime` before and after each run.
 | The same command on main `9dc213c3ba`'s raw module (sha256 `3619b1f203dc…`)                                                                                                                                                                                     | 18,331,373 entries in 599 of 1,431 functions; every function equal by index to the lead's `census.json`; elapsed 4.5 s | 14.55 → 14.47 |
 | The same command on `9dc213c3ba`'s O4 module, names kept (sha256 `0b7f155be442…`)                                                                                                                                                                               | no error; 10,554,008 entries in 452 of 879 functions; elapsed 5.3 s                                                    | 15.00 → 14.60 |
 | The same command on `9f759c8dd0`'s O4 module (sha256 `26c7a8feb619…`)                                                                                                                                                                                           | 10,824,362 entries in 451 of 878 functions, the plan's figure; elapsed 3.8 s                                           | 11.69 → 11.64 |
-| `git grep -il 'acorn\|parseSelf' -- scripts/wasm-census`                                                                                                                                                                                                        | prints nothing                                                                                                         |               |
-| `pnpm -s check:orphaned-scripts`                                                                                                                                                                                                                                | OK, 48 orphaned of 317 (baseline 49; `scripts/byte-diff-corpus.mts` is no longer orphaned on main, not banked here)    |               |
-| `npx prettier --check` on the code, `package.json` and both issue files                                                                                                                                                                                         | passes (the TSV is data with no prettier parser)                                                                       |               |
-| `git diff --stat origin/main -- src`                                                                                                                                                                                                                            | empty                                                                                                                  |               |
+
+After merging main `32824118aa` into the branch, the test passed again (vitest 4.58 s, load 15.21 → 14.95) and the
+acceptance census still equalled the fixture (3.2 s elapsed, load 14.79 → 14.79). At that head:
+
+- `git grep -il 'acorn\|parseSelf' -- scripts/wasm-census` prints nothing.
+- `pnpm -s check:orphaned-scripts`: OK, 48 orphaned of 317 (baseline 49; `scripts/byte-diff-corpus.mts` is no longer
+  orphaned on main, not banked here).
+- `npx prettier --check` on the code, `package.json` and both issue files passes (the TSV is data with no prettier
+  parser).
+- `git diff --stat origin/main -- src` is empty.
 
 The plan's under-10-s bound holds at a load of 11 to 15 on 4 cores. The family summary of `9f759c8dd0` gives the
 plan's figure for the program: 936,064 entries in 218 of its 398 functions. In `9dc213c3ba`'s O4 module, one entered
