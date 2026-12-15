@@ -70,3 +70,27 @@ it(
   },
   SLOW,
 );
+
+const neither = `function F(a) { this.a = a; }
+function make(C) { return new C(1); }
+var sum = 0;
+for (var i = 0; i < 3; i++) sum += make(F).a;
+var arrow = "none";
+try { make(() => 1); } catch (e) { arrow = e instanceof TypeError ? "TE" : "other"; }
+if (sum !== 3 || arrow !== "TE") throw 1;`;
+
+it(
+  "a program holding neither BigInt nor Symbol gets no layout test in new",
+  async () => {
+    expect(() => runInNewContext(neither, {})).not.toThrow();
+    const emission = vi.spyOn(emitter, "emitBinary");
+    const result = await compileAfterRpc(neither, runnerOptions());
+    expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+    expect(requiredPreparedEmission(result)?.target).toBe("standalone");
+    const mod = emission.mock.calls.at(-1)?.[0] as WasmModule;
+    expect(mod.functions.some((fn) => fn.name?.endsWith("has-source-closure-layout"))).toBe(false);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
+    expect(() => (exports.__module_init as () => void)()).not.toThrow();
+  },
+  SLOW,
+);

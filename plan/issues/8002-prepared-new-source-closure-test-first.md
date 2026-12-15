@@ -35,7 +35,8 @@ cheap path, one layout test that says "this is a source function, so it is
 none of those built-ins", is taken only when `thrown.length > 1`. With one
 entry the chain compares the callee with that built-in directly, and one
 comparison is a getter call, `__js_strict_eq` and the three kind tests inside
-it: five calls where the layout test is one.
+it: five calls where the layout test costs two (the test and one
+`NR:builtins:match` call inside it, see Result).
 
 ## Measurement
 
@@ -50,8 +51,8 @@ One warm self-parse of Acorn 8.16.0, raw module, exact function-entry census
 | `__typeof_number` / `_boolean` / `_bigint` | 1,522,922 / 1,317,759 / 1,166,246 | 41,132 more each |
 | Function entries, total | 21,797,346 | 21,492,118 |
 
-The callers of the getter are the closures that run `new` (23,046, 9,422,
-5,364, 1,719, 1,375 and 169 calls). Expected effect of this change, by
+The callers of the getter are the ten closures that run `new`; the largest
+six make 23,046, 9,422, 5,364, 1,719, 1,375 and 169 of its 41,132 calls. Expected effect of this change, by
 arithmetic on the table: 164,528 fewer function entries per warm parse
 (0.77 %). The measured value is reported under Result.
 
@@ -90,12 +91,31 @@ Acceptance criteria:
 ## Result
 
 `constructChain` takes the layout-first path when `thrown.length > 0` (was `> 1`); the comment says why one
-identity test is already worth skipping. No new branch, helper or parameter; the function keeps its line count. The
-`else` arm stays reachable with source functions when `thrown` is empty, where it adds no test, so it keeps no
-"cannot occur" comment.
+identity test is already worth skipping.
+
+After the review of PR #8078 two more changes, both without a byte change:
+
+- The `else` arm and the `objects.functions` tests around `thrown` are gone. Every id in `nonConstructors` is held
+  through a rung that installs the built-in caller, which sets `objects.functions`; so without source function values
+  the list is empty and the arm could only add nothing, and with them it added nothing once `> 1` became `> 0`. The
+  comment states that invariant, and the stale line "the held builtin identity checks also work in programs that
+  declare no source function objects" is removed.
+- The layout test followed by a branch was written out three times: here, at `Reflect.construct`'s target and at a
+  bound function's target. It is now one helper, `whereSourceClosure`, next to `whereFunction`, which the plan's
+  "no new helper" did not foresee: the review asked to fold the duplicate rather than file it. `constructChain` goes
+  from 45 to 40 lines, `reflectConstruct` from 40 to 38, `boundConstruct` from 25 to 19, the file from 471 to 469.
+- Checked on the fix against the reviewed head `272b96dfc8`: `scripts/prepared-byte-identity.mts` gives the same line
+  for all 805 programs (753 compile, 51 refused, 1 threw, on both), and twelve probes of the three sites (held `BigInt`,
+  `Symbol`, both, neither, no source function, `Reflect.construct` with and without a new target, bound, bound of
+  bound) compile to the same bytes.
+
+The changed class also holds programs with no source function that keep `BigInt` or `Symbol` as a value (the built-in
+caller sets `objects.functions` there too). In them every `new` that takes the layout test ends in a `TypeError` or a
+named abort, so its two extra entries cost nothing.
 
 Census, one warm self-parse of Acorn 8.16.0, raw module (`census-helpers/census.sh`, Claude lane, 2026-12-15). Main
-had moved to `d8b6649902` (10 commits past `8e6d1c1065`, three of them in `src/backend/wasmgc/program/`), so the
+had moved to `d8b6649902` (10 commits past `8e6d1c1065`; one of them, #7999, changes three files in
+`src/backend/wasmgc/program/`), so the
 base was measured again on `d8b6649902`; head is that commit plus this change:
 
 | Per warm parse | `c44cbb9c41` | `8e6d1c1065` | base `d8b6649902` | head | head − base |
@@ -118,10 +138,12 @@ entries on the new path against five on the old. The module grows 1,745 bytes, t
 
 Corpus: 23 of 23 exact ASTs and 2 of 2 public APIs on head and on base.
 
-Tests: `tests/issue-8002-new-source-closure-first.test.ts` (3 tests: node agreement for a program holding only
+Tests: `tests/issue-8002-new-source-closure-first.test.ts`, 4 tests: node agreement for a program holding only
 `BigInt` and one holding only `Symbol`; a counted run in which 200 `new` on a source constructor plus one on `BigInt`
-enter the layout test 201 times and the BigInt getter at most twice). It passes on Node 22 and Node 25.9.0; on the base
-code the counted test fails (no layout test is emitted).
+enter the layout test 201 times and the BigInt getter at most twice (counted at run time, which is stronger than the
+plan's static count); and, added in review, a program with source functions that holds neither built-in, which must
+get no layout test. The first three pass on Node 22 and Node 25.9.0; on the base code only the counted test fails (no
+layout test is emitted). The fourth fails when the guard is `thrown.length >= 0`, a mutant the first three let pass.
 
 JS environment: two small programs (`new` through a value with `BigInt` held; with `Symbol`, a bound function and an
 arrow function) compiled with the default target give the same bytes before and after (219,521 and 232,420 bytes,
