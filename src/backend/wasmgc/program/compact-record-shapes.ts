@@ -21,6 +21,7 @@ const edgeBits = 9,
 const ref = (typeIdx: number) => ({ kind: "ref", typeIdx }) as const;
 const global = (index: number): Instr => ({ op: "global.get", index });
 const i32 = { kind: "i32" } as const;
+export const LOOKUP_ONLY_ORDINAL = -1;
 
 // A shared row may outlive every instance using it. Admit only references already
 // rooted by immutable globals. The hash selects candidates, never proves membership.
@@ -130,6 +131,11 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
         ],
         d.shape,
       ),
+      // An unverified append may reuse an existing edge, never create one.
+      get(2),
+      n(LOOKUP_ONLY_ORDINAL),
+      { op: "i32.eq" },
+      ifEmpty([nil(d.shape), { op: "return" }]),
       get(1),
       hash(),
       ...probe(

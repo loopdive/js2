@@ -44,7 +44,7 @@ export function buildOrdinaryObjectFindDefinition(d: ObjectFindResources): { loc
       ...(d.slotHintStringTypeIdx === undefined
         ? []
         : ([
-            { name: "occupiedKey", type: { kind: "anyref" } },
+            { name: "occupiedKey", type: { kind: "eqref" } },
             { name: "occupiedHash", type: { kind: "i32" } },
           ] as const)),
     ],

@@ -227,7 +227,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
         name: "unresolved",
         type: { kind: "ref", typeIdx: propEntry },
         mutable: false,
-        init: [nil, nil, n(unavailable), n(0), nil, nil, { op: "struct.new", typeIdx: propEntry }],
+        init: [{ op: "ref.null.eq" }, nil, n(unavailable), n(0), nil, nil, { op: "struct.new", typeIdx: propEntry }],
       },
       { name: "unresolvedLayout", type: { kind: "ref", typeIdx: propMap }, mutable: false, init: table() },
     ],

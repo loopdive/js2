@@ -55,7 +55,7 @@ export function buildOrdinaryObjectInsertDefinition(d: OrdinaryObjectInsertResou
       { name: "searchSymId", type: { kind: "i32" } },
       { name: "firstDeletedSlotPlusOne", type: { kind: "i32" } },
     ],
-    body: buildOrdinaryObjectInsertBody(d, 15),
+    body: buildOrdinaryObjectInsertBody(d, { firstDeletedSlot: 15 }),
   };
 }
 
