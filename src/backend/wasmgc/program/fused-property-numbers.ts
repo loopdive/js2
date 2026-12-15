@@ -2,17 +2,21 @@
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { builtinIdentityComparison, receiverPaths } from "./receiver-paths.js";
 
 export interface NativeNumberSlots {
+  readonly methodIdentity?: {
+    readonly strictEq: number;
+    readonly getters: ReadonlySet<number>;
+  };
   readonly isNumber: number;
   readonly unboxNumber: number;
   readonly boxedNumber: number;
   readonly primitiveTests: readonly number[];
 }
 
-/** Specialize the arithmetic consumer of an already performed property Get. Both representations carry Numbers. */
-export function fusePropertyNumbers<M extends PhysicalModuleStorage>(
+/** Share one producer scan across consumers. Each checks its own representation at the use. */
+export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
   mod: M,
   slots: NativeNumberSlots,
   getters: readonly number[],
@@ -20,45 +24,14 @@ export function fusePropertyNumbers<M extends PhysicalModuleStorage>(
 ): M {
   const tests = new Set([slots.isNumber, ...slots.primitiveTests]);
   const index = (op: Extract<Instr, { op: "call" }>) => physicalFunctionIndex(mod, op.funcIdx);
-  return {
+  const identity = slots.methodIdentity;
+  const compare = mod.functions.length;
+  let used = false;
+  const projected = {
     ...mod,
     functions: mod.functions.map((fn) => {
-      const writes = new Map<number, Array<[Instr[], number]>>();
-      const visited = new WeakSet<Instr[]>();
-      let containsGet = false;
-      const scan = (ops: Instr[]): void => {
-        if (visited.has(ops)) return;
-        visited.add(ops);
-        for (const [i, op] of ops.entries()) {
-          if (op.op === "call" && getters.includes(index(op))) containsGet = true;
-          if (op.op === "local.set" || op.op === "local.tee") {
-            const defs = writes.get(op.index) ?? [];
-            defs.push([ops, i - 1]);
-            writes.set(op.index, defs);
-          }
-          walkChildren(op, scan);
-        }
-      };
-      scan(fn.body);
-      if (!containsGet) return fn;
-      const fromProperty = (ops: Instr[], at: number, depth: number): boolean => {
-        if (depth > 10) return false;
-        const op = ops[at];
-        if (!op) return false;
-        if (op.op === "call") return getters.includes(index(op));
-        if (op.op === "local.tee") return fromProperty(ops, at - 1, depth + 1);
-        if (op.op === "local.get") {
-          const sites = writes.get(op.index);
-          return !!sites?.length && sites.every(([body, i]) => fromProperty(body, i, depth + 1));
-        }
-        if (op.op === "block") return fromProperty(op.body, op.body.length - 1, depth + 1);
-        return (
-          op.op === "if" &&
-          !!op.else &&
-          fromProperty(op.then, op.then.length - 1, depth + 1) &&
-          fromProperty(op.else, op.else.length - 1, depth + 1)
-        );
-      };
+      const fromProperty = receiverPaths(fn.body, (op) => getters.includes(index(op)));
+      if (!fromProperty) return fn;
       const cache = new WeakMap<Instr[], Instr[]>();
       const rewrite = (ops: Instr[]): Instr[] => {
         const hit = cache.get(ops);
@@ -66,6 +39,21 @@ export function fusePropertyNumbers<M extends PhysicalModuleStorage>(
         const out: Instr[] = [];
         cache.set(ops, out);
         for (const [i, op] of ops.entries()) {
+          // Only the adjacent zero-argument getter proves the right operand.
+          // Preserve both evaluated operands and lazy realm initialization.
+          const right = ops[i - 1];
+          if (
+            identity &&
+            op.op === "call" &&
+            index(op) === identity.strictEq &&
+            right?.op === "call" &&
+            identity.getters.has(index(right)) &&
+            fromProperty(ops, i - 2)
+          ) {
+            used = true;
+            out.push({ ...op, funcIdx: compare });
+            continue;
+          }
           const use = op.op === "if" ? op.then[0] : undefined;
           const unbox = op.op === "if" ? op.then[1] : undefined;
           if (
@@ -100,7 +88,7 @@ export function fusePropertyNumbers<M extends PhysicalModuleStorage>(
                 break;
               }
             }
-            if (matched && predicate() && hasNumber && fromProperty(op.then, 0, 0)) {
+            if (matched && predicate() && hasNumber && fromProperty(op.then, 0)) {
               const first = cursor + 1;
               const old = out.splice(out.length - (i - first));
               const input: Instr = { op: "local.get", index: use.index };
@@ -137,4 +125,6 @@ export function fusePropertyNumbers<M extends PhysicalModuleStorage>(
       return { ...fn, body: rewrite(fn.body) };
     }),
   };
+  if (used && identity) projected.functions.push(builtinIdentityComparison(mod.functions[identity.strictEq]!.typeIdx));
+  return projected;
 }

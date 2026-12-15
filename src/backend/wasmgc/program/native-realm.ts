@@ -1090,6 +1090,13 @@ export function requireCompletedNativeRuntimeSlots(
       }),
     ...(values && {
       numericCarriers: {
+        ...(k &&
+          number?.dynamicValues?.strictEq && {
+            methodIdentity: {
+              strictEq: tx.physicalIndex(number.dynamicValues.strictEq),
+              getters: new Set(tx.physicalIndices(k.kernel.entries.map(({ getter }) => getter))),
+            },
+          }),
         isNumber: tx.physicalIndex(values.functions.isNumber),
         unboxNumber: tx.physicalIndex(values.functions.unboxNumber),
         boxedNumber: values.types.boxedNumber.typeIndex,
