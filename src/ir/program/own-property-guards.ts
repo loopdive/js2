@@ -14,6 +14,7 @@ import {
   isArrayIndexKey,
 } from "./builtin-prototype-keys.js";
 import { stringObjectHasIndices } from "./dynamic-realm-calls.js";
+import { stringOwnsKey } from "./string-own-properties.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
 import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
@@ -27,26 +28,25 @@ const STRING_OBJECT_OWN = "an own-property operation on a String object with a k
 
 /**
  * An own-property query: HasOwnProperty of `object`'s ToObject with the key carrier `key` (`known`: its constant, if
- * any), requiring the enumerable attribute too where `enumerable`; `operation` names it in an abort.
+ * any), requiring the enumerable attribute too where `enumerable`.
  */
 export interface OwnPropertyQuery {
   readonly object: IrValueId;
   readonly key: IrValueId;
   readonly known: string | undefined;
   readonly enumerable: boolean;
-  readonly operation: string;
 }
 
 /**
  * The answer of `query` where its object holds `kind`, never `undefined` or `null` (the caller's ToObject threw), as a
- * boxed Boolean: an ordinary object's or a function's own properties are the kernel's (behind
- * {@link unlessUnheldOwnKey}); a number's, a Boolean's or (#7732) a BigInt's wrapper owns none; a string's own `length`
- * and indices need the String exotic the realm lacks: the run-time abort.
+ * boxed Boolean: an ordinary object's, a function's or (#7350 B3c) a String object's own properties are the kernel's
+ * (behind {@link unlessUnheldOwnKey}); a number's, a Boolean's or (#7732) a BigInt's wrapper owns none; a string owns
+ * its indices and its `length` ({@link stringOwnsKey}).
  */
 export const ownPropertyOfKind =
   (b: ChainBuilders, instr: IrInstr, program: LegalizationProgram, query: OwnPropertyQuery) =>
   (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    const { object, key, known, enumerable, operation } = query;
+    const { object, key, known, enumerable } = query;
     switch (MEMBER_ACCESS_ARM[kind]) {
       case "object":
       case "function": {
@@ -57,7 +57,7 @@ export const ownPropertyOfKind =
       default:
         return kind !== "string"
           ? boxedBoolean(b, instr, (t) => [booleanConst(false, t)], r)
-          : b.abort(instr, `${operation} on a string: needs its own length and index properties`, r);
+          : stringOwnsKey(b, instr, query, r);
     }
   };
 
@@ -65,7 +65,7 @@ export const ownPropertyOfKind =
  * An own-property query of `object` with `key` (when it is a constant) that the realm could answer "absent" for a
  * property it lacks is the run-time abort; `then` otherwise: (#7574) where `object` is the root and `key` may be one
  * the root lacks (`OBJECT_PROTOTYPE_UNHELD_KEYS`), (#7557) where it is Function.prototype and `key` may be one that
- * lacks (`FUNCTION_PROTOTYPE_UNHELD_KEYS`), and where `object` is a String object ({@link unlessStringObject}).
+ * lacks (`FUNCTION_PROTOTYPE_UNHELD_KEYS`).
  */
 export function unlessUnheldOwnKey(
   b: ChainBuilders,
@@ -88,12 +88,7 @@ export function unlessUnheldOwnKey(
   );
   const symbols =
     key === undefined && keyValue !== undefined ? unheldSymbolKeyTests(b, instr, program, object, keyValue) : [];
-  return builtinMethodChain(
-    b,
-    [...partial, ...symbols],
-    unlessStringObject(b, instr, program, object, key, then),
-    CARRIER,
-  );
+  return builtinMethodChain(b, [...partial, ...symbols], then, CARRIER);
 }
 
 /**
@@ -130,9 +125,9 @@ function unheldSymbolKeyTests(
 }
 
 /**
- * (#7561) #7350 B3b-1's interim abort: a String object's index properties are virtual and the realm lacks them (B3c),
- * so an own-property query of `object` with a key that may be an array index, or (#7560) a read of its elements, is
- * the run-time abort where `object` is a String object; `then` otherwise, and wherever no String object can exist.
+ * (#7561) The run-time abort of an operation that reads stored own properties alone (a properties map, Object.keys,
+ * (#7560) a read of its elements) where `object` is a String object with virtual indices and `key` may be one;
+ * `then` otherwise, and wherever no String object can exist.
  */
 export function unlessStringObject(
   b: ChainBuilders,

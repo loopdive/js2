@@ -1,8 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  DISTINCT_RECORD_INITIALIZER,
+  SHARED_RECORD_INITIALIZER,
+} from "../../../shared/contracts/ordinary-record-layout.js";
+import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./fused-property-numbers.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
   DATE_PROTOTYPE_ID,
+  NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_PROTOTYPE_ID,
   type RaisedErrorName,
 } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -74,8 +80,11 @@ import {
   realmEntryOf,
 } from "./native-realm-families.js";
 import {
+  fillNativeIndexKeys,
   fillNativeRealmArrays,
+  nativeIndexKeyInventory,
   nativeRealmArrayInventory,
+  reserveNativeIndexKeys,
   reserveNativeRealmArrays,
 } from "../resources/native-realm-arrays.js";
 import {
@@ -528,9 +537,14 @@ function reserveKernelResources(
   const collectionSizes = heldCollectionSizes(pack.requirements.description.intrinsics);
   const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
   // The descriptor pack delegates array definitions, including length changes, to this resource.
-  const arrays = heldRows.some((row) => row.array)
-    ? reserveNativeRealmArrays(tx, key, strings.layout.nativeStrTypeIdx)
-    : undefined;
+  const holdsArrays = heldRows.some((row) => row.array);
+  // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices.
+  const indexKeys =
+    holdsArrays ||
+    (features.includes("js.object.for-in-keys") && wrapperKinds.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")))
+      ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx)
+      : undefined;
+  const arrays = holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys) : undefined;
   const layoutRequirements = {
       key: key + ":objects",
       ...(wrapperKinds.length || holdsDate || holdsBuffers || regexpLiterals || holdsAsciiMethodBag || holdsCollections
@@ -659,6 +673,7 @@ function reserveKernelResources(
   );
   const kernelDependencies = {
     requests: pack.requests,
+    ...(indexKeys ? { indexKey: indexKeys.indexKey } : {}),
     closures: population.closures,
     closurePlan: population.closurePlan,
     descriptors,
@@ -720,6 +735,7 @@ function reserveKernelResources(
     layouts,
     wrappers,
     arrays,
+    indexKeys,
     date,
     buffers,
     regexp,
@@ -792,7 +808,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
   const bigints = nativeBigIntReservationInventory(tx, k.bigints, k.bigintPlan);
   const symbols = nativeSymbolCarrierReservationInventory(tx, k.symbols);
   const kernel = nativeBuiltinFunctionReservationInventory(tx, k.kernel);
-  const arrays = k.arrays && nativeRealmArrayInventory(k.arrays);
+  const indexKeys = k.indexKeys && nativeIndexKeyInventory(k.indexKeys);
   const buffers = k.buffers && nativeRealmBufferInventory(k.buffers);
   const functions: FunctionReservation[] = [
     ...substrate.functions,
@@ -807,7 +823,8 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...kernel.functions,
     ...nativeSourceObjectReservationInventory(tx, k.sourceObjects),
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).functions : []),
-    ...(arrays?.functions ?? []),
+    ...(k.arrays ? nativeRealmArrayInventory(k.arrays) : []),
+    ...(indexKeys?.functions ?? []),
     ...(k.regexp ? [k.regexp.create, k.regexp.isRegExp] : []),
     ...(k.regexp?.construct ? [k.regexp.construct] : []),
     ...(k.regexpMatch?.functions ?? []),
@@ -833,7 +850,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.date ? [k.date] : []),
     ...(k.collections ? [k.collections.carrier] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
-    ...(arrays?.types ?? []),
+    ...(indexKeys?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
     ...(k.regexpCompiler?.types ?? []),
     ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
@@ -844,7 +861,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...k.realmSymbols.globals,
     ...kernel.globals,
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
-    ...(arrays?.globals ?? []),
+    ...(indexKeys?.globals ?? []),
     ...(k.regexpMatch?.globals ?? []),
   ];
   requireNativeBooleanReservations(
@@ -934,6 +951,7 @@ export function fillNativeRealmResources(
         defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)
           .functions[1]!,
       });
+    if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
     if (k.buffers) fillNativeRealmBuffers(tx, k.buffers, k.kernel);
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
     const toBoolean = pack.strings.number?.dynamicValues?.toBoolean;
@@ -974,9 +992,22 @@ export function requireCompletedNativeRealmBootstrap(
   requireCompletedNativeSourceObjects(tx, owner.kernel.sourceObjects);
   return pack;
 }
+// Counting lowered Set instructions overstates the opportunity because each source
+// write can have several dispatch arms. Use distinct keys from the existing IR analysis.
+// A large prototype populated with computed keys alone deliberately stays generic.
+function hasLayoutOpportunity(realm: NativeRealmRequirements): boolean {
+  const keys = new Set<string>();
+  for (const { feature, constantKey } of realm.description.objectUses) {
+    if (feature === "js.object.set" && constantKey !== undefined && keys.add(constantKey).size >= MIN_PROTOTYPE_SIZE)
+      return true;
+  }
+  return false;
+}
+
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
 export interface EmittedNativeRealmSlots {
   readonly numericCarriers?: NativeNumberSlots;
+  readonly receiverLayout?: NativeReceiverSlots;
   /** Each realm function's slot index and reservation key: the support receipt it must have. */
   readonly functions: readonly { readonly index: number; readonly key: string }[];
   readonly types: ReadonlySet<number>;
@@ -1026,14 +1057,37 @@ export function requireCompletedNativeRuntimeSlots(
   let next = 0;
   const take = (count: number) => indices.slice(next, (next += count));
   const functionIndices = take(functions.length);
+  const k = pack && owners.get(pack)?.kernel;
   const number = pack?.strings.number;
   const values = number?.values;
   const predicates = [
     number?.dynamicValues?.isUndefined,
     number?.dynamicValues?.isString,
-    pack && owners.get(pack)?.kernel?.booleans.isBoolean,
+    k?.booleans.isBoolean,
   ].filter((p): p is FunctionReservation => p !== undefined);
   return Object.freeze({
+    ...(pack &&
+      k &&
+      invocation?.receiver &&
+      hasLayoutOpportunity(pack.requirements) && {
+        receiverLayout: {
+          receiver: tx.physicalIndex(invocation.receiver),
+          createWithPrototype: tx.physicalIndex(k.storage.createWithPrototype),
+          findOwn: tx.physicalIndex(k.lookup.findOwn),
+          state: tx.physicalIndex(k.kernel.globals.state),
+          initialize: tx.physicalIndex(k.kernel.functions.initialize),
+          object: k.layouts.object.typeIndex,
+          propMap: k.layouts.propMap.typeIndex,
+          propEntry: k.layouts.propEntry.typeIndex,
+          hashedString: pack.strings.strings.layout.hashedStrTypeIdx,
+          stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
+          insert: tx.physicalIndex(k.storage.insert),
+          grow: tx.physicalIndex(k.storage.grow),
+          initializers: sourceObjects
+            .filter(({ feature }) => feature === SHARED_RECORD_INITIALIZER || feature === DISTINCT_RECORD_INITIALIZER)
+            .map(({ token }) => tx.physicalIndex(token)),
+        },
+      }),
     ...(values && {
       numericCarriers: {
         isNumber: tx.physicalIndex(values.functions.isNumber),

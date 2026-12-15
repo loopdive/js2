@@ -21,18 +21,14 @@ it.each([
   await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 });
 
+// (#7350 B3c) A String object's virtual indices on the receiver and its prototypes, the run-time abort before.
 it.each([
-  ['function f(){return this[0];}var out=f.call("x");', "read '0'"],
-  ['var o=Object.create(new String("x"));var out=o[0];', "read '0'"],
-  ['var o=Object.create(new String("x"));o[0]="y";var out=o.hasOwnProperty("0");', "write '0'"],
-  ['function f(k){return this[k];}var out=f.call(Object.create(new String("x")),"0");', "read with a computed key"],
-])("guards virtual String indices on the receiver and its prototypes", async (source, operation) => {
-  await abortsAtRunTime(
-    source,
-    runnerOptions(),
-    `member ${operation} of an object that may be a String object: needs its index properties`,
-    freshRealmOut,
-  );
+  ['function f(){return this[0];}var out=f.call("x");'],
+  ['var o=Object.create(new String("x"));var out=o[0];'],
+  ['var o=Object.create(new String("x"));o[0]="y";var out=o.hasOwnProperty("0")+o[0];'],
+  ['function f(k){return this[k];}var out=f.call(Object.create(new String("x")),"0");'],
+])("reads virtual String indices on the receiver and its prototypes: %s", async (source) => {
+  await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 });
 
 it("guards the host-specific tag of the implicit global receiver", async () => {

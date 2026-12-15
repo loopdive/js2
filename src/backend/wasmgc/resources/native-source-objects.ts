@@ -109,6 +109,7 @@ import { buildAdvanceAsciiPrefixDefinition } from "../../../runtime/wasmgc/value
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
+import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
@@ -808,6 +809,26 @@ const ROWS = {
       return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
+  "js.object.string-primitive-index": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) => {
+      const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = nativeBuiltinFunctionRequestDependencies(
+        tx,
+        kernel.requests,
+      ).strings.layout;
+      const { undefinedGlobal } = nativeBuiltinFunctionOperands(tx, kernel);
+      return buildStringPrimitiveIndexDefinition(
+        {
+          anyStrTypeIdx,
+          nativeStrTypeIdx,
+          nativeStrDataTypeIdx,
+          flattenIdx: flatten.flatten.handle,
+          indexIdx: kernel.functions.arrayIndex.handle,
+        },
+        [{ op: "global.get", index: undefinedGlobal }, { op: "extern.convert_any" }],
+      );
+    },
+  },
   "js.object.string-to-upper": stringCaseRow,
   "js.object.string-to-lower": stringCaseRow,
   "js.object.string-trim": {
@@ -1199,9 +1220,6 @@ const ROWS = {
         kinds: held.kinds.map((row) => ({ ...row, methods: WRAPPER_METHODS.map((name) => method(row.kind, name)) })),
         undefinedGlobal: d.undefinedGlobal,
         sameValue: d.sameValue,
-        prototypes: d,
-        findOwn: kernel.functions.findOwn.handle,
-        arrayIndex: kernel.functions.arrayIndex.handle,
       });
     },
   },

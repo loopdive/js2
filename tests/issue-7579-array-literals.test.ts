@@ -4,7 +4,7 @@
 // (ArrayCreate, then CreateDataProperty per present element, left to right); a computed key is converted at run time
 // (ToString of a primitive; an object key aborts) and (#7692) a string key the receiver's chain lacks aborts where a
 // member the realm left out of a built-in object would answer the access. What stays out (iteration, spread,
-// destructuring, method bodies, ToPrimitive of an array) refuses or aborts.
+// method bodies, ToPrimitive of an array) refuses or aborts.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the harness does.
@@ -221,15 +221,10 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
       'var o = Object.create(Array.prototype); var k = "sort"; var out = typeof o[k];',
     ],
     ["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);'],
-    // A String object's index properties are not built (#7350 B3c); a string's are read (#7693, below).
     // V8's message renders an object key its own way (`#<Object>`, a function's source, or nothing).
     [
       "a nullish receiver with an object key",
       'var n = null, k = {}, out = "no"; try { n[k]; } catch (e) { out = e.message; }',
-    ],
-    [
-      "a computed key where a String object may be",
-      'var s = new String("ab"), o = {}, i = 1; o[i] = 2; var out = String(s[i]);',
     ],
     [
       "for-of over a literal in a function",
@@ -237,16 +232,21 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
-  // (#7693) A string's and a String object's index keys, the run-time abort here before.
+  // (#7693, #7350 B3c) A string's and a String object's index keys, the run-time abort here before.
   it.each([
     ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
     ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
     ["a computed key past a String object's length", 'var s = new String("ab"), i = 2; var out = String(s[i]);'],
+    [
+      "a computed key where a String object may be",
+      'var s = new String("ab"), o = {}, i = 1; o[i] = 2; var out = String(s[i]);',
+    ],
+    // Destructuring of a literal compiles since the Prepared path binds patterns (#7953).
+    ["a destructured literal", "var [p, q] = [1, 2]; var out = String(p + q);"],
   ])("reads %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([
     ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],
-    ["destructuring", "var [p, q] = [1, 2]; var out = String(p + q);"],
     ["Array.of", "var out = String(Array.of(1).length);"],
     ["JSON", "var out = JSON.stringify([1]);"],
     ["bind", "var f = function () { return 1; }.bind(null); var out = String(f());"],

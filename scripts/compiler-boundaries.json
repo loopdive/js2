@@ -338,10 +338,14 @@
         "src/backend/wasmgc/program/canonical-gc-types.ts",
         "src/backend/wasmgc/program/fused-property-numbers.ts",
         "src/backend/wasmgc/program/fused-property-read.ts",
+        "src/backend/wasmgc/program/inline-own-data-read.ts",
+        "src/backend/wasmgc/program/property-read-profile.ts",
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
+        "src/backend/wasmgc/program/receiver-layout-bodies.ts",
+        "src/backend/wasmgc/program/receiver-layout.ts",
         "src/backend/wasmgc/program/native-string-values.ts",
         "src/backend/wasmgc/program/native-number-format.ts",
         "src/backend/wasmgc/resources/native-number-ryu.ts",
@@ -2501,6 +2505,16 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/inline-own-data-read.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/property-read-profile.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/internal-gc-carriers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2517,6 +2531,16 @@
     },
     {
       "path": "src/backend/wasmgc/program/invocation-scope.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/receiver-layout-bodies.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/receiver-layout.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

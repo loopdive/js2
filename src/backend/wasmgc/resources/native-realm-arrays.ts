@@ -31,14 +31,20 @@ import {
 } from "../../../runtime/wasmgc/values/string-index-key-body.js";
 import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
 
-interface ArrayIndexKeyReservations {
+/**
+ * The canonical index-key formatter and its cache of small keys, which array own-key lists and (#7350 B3c) a String
+ * object's virtual index keys share. A realm reserves it once for whichever needs it.
+ */
+export interface NativeIndexKeys {
   readonly indexKey: FunctionReservation;
   readonly indexCache: { readonly type: TypeReservation; readonly global: GlobalReservation };
 }
 
-export interface NativeRealmArrays extends ArrayIndexKeyReservations {
+export interface NativeRealmArrays {
   readonly create: FunctionReservation;
   readonly define: FunctionReservation;
+  /** The realm's shared {@link NativeIndexKeys} formatter, which the arrays borrow. */
+  readonly indexKey: FunctionReservation;
 }
 
 const EXTERNREF = { kind: "externref" } as const;
@@ -46,7 +52,7 @@ const EXTERNREF = { kind: "externref" } as const;
 export function reserveNativeRealmArrays(
   tx: PhysicalModuleReservations,
   key: string,
-  indexKeyStringType: TypeHandle,
+  { indexKey }: NativeIndexKeys,
 ): NativeRealmArrays {
   return Object.freeze({
     create: tx.reserveFunction(key + ":arrays:create", key + ":array-create", {
@@ -57,15 +63,15 @@ export function reserveNativeRealmArrays(
       params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, { kind: "f64" }, { kind: "i32" }],
       results: [{ kind: "i32" }],
     }),
-    ...reserveArrayIndexKeys(tx, key, indexKeyStringType),
+    indexKey,
   });
 }
 
-function reserveArrayIndexKeys(
+export function reserveNativeIndexKeys(
   tx: PhysicalModuleReservations,
   key: string,
   stringType: TypeHandle,
-): ArrayIndexKeyReservations {
+): NativeIndexKeys {
   const indexKey = tx.reserveFunction(key + ":arrays:index-key", key + ":array-index-key", {
     params: [{ kind: "i32" }],
     results: [EXTERNREF],
@@ -82,14 +88,19 @@ function reserveArrayIndexKeys(
     { kind: "ref", typeIdx: type.typeIndex },
     false,
   );
-  return { indexKey, indexCache: Object.freeze({ type, global }) };
+  return Object.freeze({ indexKey, indexCache: Object.freeze({ type, global }) });
 }
 
-export const nativeRealmArrayInventory = (arrays: NativeRealmArrays) => ({
-  functions: [arrays.create, arrays.define, arrays.indexKey],
-  types: [arrays.indexCache.type],
-  globals: [arrays.indexCache.global],
+export const nativeIndexKeyInventory = (keys: NativeIndexKeys) => ({
+  functions: [keys.indexKey],
+  types: [keys.indexCache.type],
+  globals: [keys.indexCache.global],
 });
+
+export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly FunctionReservation[] => [
+  arrays.create,
+  arrays.define,
+];
 
 /** The realm's RangeError selector (`js.object.create-error`). */
 const RANGE_ERROR = NATIVE_ERROR_CONSTRUCTORS.indexOf("RangeError");
@@ -155,8 +166,14 @@ export function fillNativeRealmArrays(
   };
   tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));
+}
+
+export function fillNativeIndexKeys(
+  tx: PhysicalModuleReservations,
+  { indexKey, indexCache }: NativeIndexKeys,
+  kernel: NativeBuiltinFunctionReservations,
+): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-  const { indexCache } = arrays;
   const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index) =>
     buildNativeWtf16LiteralInitializer(layout, String(index)),
   );
@@ -166,7 +183,7 @@ export function fillNativeRealmArrays(
     { op: "array.new_fixed", typeIdx: arrayType, length: keys.length },
   ]);
   tx.fillFunction(
-    arrays.indexKey,
+    indexKey,
     buildStringIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, {
       arrayType,
       global: tx.physicalIndex(indexCache.global),
@@ -210,7 +227,7 @@ export function nativeRealmOwnPropertyNamesDefinition(
   arrays: NativeRealmArrays | undefined,
   contract: OwnKeyListContract,
 ): ReturnType<typeof buildOwnPropertyNamesDefinition> {
-  if (!arrays?.indexKey) throw new Error("native realm arrays: own property names requires the index formatter");
+  if (!arrays) throw new Error("native realm arrays: own property names requires the realm's arrays");
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   // Omitted catalog keys are non-enumerable. Only a complete own-name query needs these refusals.
   const enumerableOnly = contract === "js.object.own-enumerable-names";

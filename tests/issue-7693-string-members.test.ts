@@ -38,6 +38,12 @@ function at(s, i) { return s[i]; }
 function x(s) { return s.x + s[9]; }
 var out = at("abc", -1) + at("abc", 1.5) + at("abc", 7) + at("abc", 1) + x("abc");`,
     ],
+    [
+      "(#7350 B3c) a computed string key: length, a canonical index, else the prototype chain",
+      `String.prototype["01"] = "N";
+function at(s, k) { return s[k]; }
+var out = at("abc", "length") + at("abc", "1") + at("abc", "01") + typeof at("abc", "3") + at("abc", "-0");`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
@@ -221,16 +227,6 @@ function w(s) { s[5] = 1; return s.slice(1); }
 var r = w("abc");`,
         runnerOptions(),
         "member write '5' of a string whose prototype chain holds the key",
-      ),
-    SLOW,
-  );
-  it(
-    "a computed string key on a string",
-    () =>
-      abortsAtRunTime(
-        'function at(s, k) { return s[k]; }\nvar r = at("abc", "length");',
-        runnerOptions(),
-        "member read with a computed key of a string",
       ),
     SLOW,
   );
