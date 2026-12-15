@@ -77,6 +77,37 @@ const mutations = `
   b["1fuolpc"] = 17; b["0egfk4u"] = 23;
   note(b["1fuolpc"]); note(b["0egfk4u"]);
   alias.amount = 42; note(read(a)); note(read(b));
+
+  // The first slot for probe is occupied by candidateKey, whose full hash differs.
+  // Reenter the displaced getter after deleting that earlier key.
+  var receiver = createEntry(60);
+  Entry.prototype.candidateKey = 61;
+  note(receiver.probe);
+  Object.defineProperty(Entry.prototype, "probe", {
+    configurable: true, enumerable: true,
+    get: function() { note(this.amount); return 62; },
+    set: function(n) {
+      note(this === receiver); note(n); delete Entry.prototype.candidateKey;
+      note(createEntry(63).probe); this.seen = n;
+    }
+  });
+  note(createEntry(64).probe); receiver.probe = 65;
+  note(receiver.seen); keys(receiver);
+  Entry.prototype.candidateKey = 66; keys(Entry.prototype);
+  delete Entry.prototype.probe; note(createEntry(67).probe);
+  Entry.prototype.probe = 68; note(createEntry(69).probe); keys(Entry.prototype);
+  delete Entry.prototype.probe; delete Entry.prototype.candidateKey;
+
+  // The two different names have the same complete hash. Recheck the live
+  // prototype even if the same receiver just observed a miss.
+  var equalHash = createEntry(32);
+  Entry.prototype["1fuolpc"] = 33;
+  note(equalHash["0egfk4u"]);
+  Entry.prototype["0egfk4u"] = 34;
+  note(equalHash["0egfk4u"]); note(equalHash["1fuolpc"]);
+  delete Entry.prototype["1fuolpc"];
+  note(createEntry(35)["0egfk4u"]); delete Entry.prototype["0egfk4u"];
+
   var shadow = createEntry(23);
   note(shadow.extra); Entry.prototype.extra = 71; note(shadow.extra);
   shadow.extra = 72; note(shadow.extra); note(b.extra);
@@ -204,6 +235,9 @@ function observeInlineAccesses(captured: WasmModule) {
   const writes = counter(mod, "writes");
   const attempts = counter(mod, "attempts");
   const pairWrites = counter(mod, "pairWrites");
+  const avoided = counter(mod, "avoided");
+  const searched = counter(mod, "searched");
+  const parents = mod.functions.findIndex((fn) => fn.name === "__record_absent_on_parents");
   const replace = mod.functions.findIndex((fn) => fn.name?.endsWith("source-objects:js.object.try-replace-data-pair"));
   materialize.body.unshift(...transitions.increment);
   const seen = new WeakSet<Instr[]>();
@@ -213,6 +247,22 @@ function observeInlineAccesses(captured: WasmModule) {
     for (let i = body.length - 1; i >= 0; i--) {
       const op = body[i]!;
       walkChildren(op, (child) => probe(child, owner));
+      // Only the single-key helper participates. A bounded walk can inspect
+      // multiple cells, but exactly one empty cell replaces a complete search.
+      if (owner === parents) {
+        if (op.op === "call" && mod.functions[absoluteFuncIndex(mod, op.funcIdx)]!.name === "__ordinary_object_findOwn")
+          body.splice(i, 0, ...searched.increment);
+        if (op.op === "array.get") {
+          const check = body[i + 1]?.op === "local.tee" ? i + 2 : i + 1;
+          if (body[check]?.op !== "ref.is_null") throw new Error("Missing prototype slot test");
+          body.splice(check + 1, 0, {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "i32" } },
+            then: [...avoided.increment, { op: "i32.const", value: 1 }],
+            else: [{ op: "i32.const", value: 0 }],
+          });
+        }
+      }
       if (op.op === "call" && mod.functions[owner]!.name === "swap" && absoluteFuncIndex(mod, op.funcIdx) === replace) {
         body.splice(i, 0, ...attempts.increment);
       }
@@ -237,6 +287,8 @@ function observeInlineAccesses(captured: WasmModule) {
     writes: (exports.writes as WebAssembly.Global).value,
     attempts: (exports.attempts as WebAssembly.Global).value,
     pairWrites: (exports.pairWrites as WebAssembly.Global).value,
+    avoided: (exports.avoided as WebAssembly.Global).value,
+    searched: (exports.searched as WebAssembly.Global).value,
     transitions: (exports.transitions as WebAssembly.Global).value,
   };
 }
@@ -290,6 +342,10 @@ it("checks both data slots and preserves ordered effects without a compact carri
 
 it("preserves ordinary record behavior across aliases, growth, reflection and inherited writes", async () => {
   expect(nativeStringLiteralHash("1fuolpc")).toBe(nativeStringLiteralHash("0egfk4u"));
+  const first = nativeStringLiteralHash("candidateKey");
+  const displaced = nativeStringLiteralHash("probe");
+  expect(first).not.toBe(displaced);
+  expect(first & 255).toBe(displaced & 255);
   const { captured } = await run(mutations);
   checkAllocationSites(captured);
   // The ninth property is read on both sides of adding the tenth. Only the first
@@ -302,6 +358,8 @@ it("preserves ordinary record behavior across aliases, growth, reflection and in
   // commit both private slots. A null previous value is the miss sentinel.
   expect(observed.attempts).toBe(5);
   expect(observed.pairWrites).toBe(2);
+  expect(observed.avoided).toBeGreaterThan(0);
+  expect(observed.searched).toBeGreaterThan(0);
 }, 180_000);
 
 it("keeps live values and enumeration order through profiled reads and materialization", async () => {

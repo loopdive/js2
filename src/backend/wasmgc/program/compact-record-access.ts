@@ -26,12 +26,35 @@ const slots = Array.from({ length: RECORD_WIDTH }, (_, i) => i);
 const hash = (d: RecordLayout) => field(d.hashedString, HASHED_STRING_HASH_FIELD);
 
 function parentGuard(d: RecordLayout, keys: readonly number[], object: number, cursor: number): Instr[] {
-  return guardRecordPrototypes({ objectType: d.object, findOwn: d.findOwn, stringWrapperType: d.stringWrapper }, keys, {
-    object,
-    cursor,
-    next: cursor + 1,
-    depth: cursor + 2,
-  });
+  const map = cursor + 3;
+  // Both callers checked nonzero string hashes. A null first slot proves
+  // absence. Every occupied slot (including a tombstone) takes the full lookup.
+  const check = (key: number, fullLookup: Instr[]): Instr[] => [
+    get(map),
+    get(key),
+    cast(d.hashedString),
+    hash(d),
+    get(map),
+    { op: "array.len" },
+    n(1),
+    { op: "i32.sub" },
+    { op: "i32.and" },
+    { op: "array.get", typeIdx: d.propMap },
+    { op: "ref.is_null" },
+    eqz,
+    ifEmpty(fullLookup),
+  ];
+  return guardRecordPrototypes(
+    { objectType: d.object, findOwn: d.findOwn, stringWrapperType: d.stringWrapper },
+    keys,
+    {
+      object,
+      cursor,
+      next: cursor + 1,
+      depth: cursor + 2,
+    },
+    { map, check },
+  );
 }
 
 function parentLocals(d: RecordLayout) {
@@ -40,6 +63,7 @@ function parentLocals(d: RecordLayout) {
     { name: "cursor", type: pointer },
     { name: "parent", type: pointer },
     { name: "depth", type: { kind: "i32" } as const },
+    { name: "liveMap", type: { kind: "ref_null", typeIdx: d.propMap } as const },
   ];
 }
 
