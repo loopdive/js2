@@ -342,6 +342,8 @@
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
+        "src/backend/wasmgc/program/receiver-layout-bodies.ts",
+        "src/backend/wasmgc/program/receiver-layout.ts",
         "src/backend/wasmgc/program/native-string-values.ts",
         "src/backend/wasmgc/program/native-number-format.ts",
         "src/backend/wasmgc/resources/native-number-ryu.ts",
@@ -2517,6 +2519,16 @@
     },
     {
       "path": "src/backend/wasmgc/program/invocation-scope.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/receiver-layout-bodies.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/receiver-layout.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
