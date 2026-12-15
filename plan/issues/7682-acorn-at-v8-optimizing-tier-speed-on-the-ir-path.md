@@ -69,6 +69,33 @@ receiver-layout and compact-record work. The children below are ranked by the
 call census and the dynamic census, not by the time shares of the older
 profile.
 
+### Where the time goes (optimised module, CPU samples)
+
+Main `c44cbb9c41`, O4 module, 300 warm parses, Node 25.9.0 with `--cpu-prof`
+at 100 µs, 37.8 s of samples (Claude lane, 2026-12-15, box under load 4.5:
+shares are usable, the 103.7 ms median per parse is not a clean time).
+
+| Share of time inside Wasm | What |
+| ---: | --- |
+| 41.1 % | Acorn's own functions, with everything Binaryen inlined into them (kind tests, boxing, guards) |
+| 35.5 % | property reads: `__get_with_property_read_base` 16.7 % self, `__ordinary_object_findOwn` 12.2 %, `js.object.get`, `builtins:lookup` |
+| 9.6 % | equality, truthiness, boxing and unboxing that stayed calls |
+| 4.6 % | call dispatch |
+| 2.6 % | property writes |
+| 1.7 % / 1.5 % | strings / regular expressions |
+| 1.7 % | garbage collector |
+
+Two readings, applying these shares to the 9.9× of the time table. If every
+property read were free, the parse would still take about 6 times V8's time,
+so storage work alone cannot close the gap. And the largest block, the code of
+the functions themselves, is alone about 4 times V8's whole parse. Only typed
+code shrinks that (the 100-line tokenizer below: 32 times V8 untyped, 6.9
+times typed).
+
+The call census that follows counts entries in the unoptimised module. It
+ranks what the compiler emits; it overstates small helpers that Binaryen
+inlines (most kind tests), whose time shows up in the first row above.
+
 ### Calls per warm parse (exact, independent of load)
 
 Raw module, one warm self-parse, every function entry counted by an
