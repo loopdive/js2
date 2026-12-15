@@ -6,8 +6,8 @@
 // one is "undefined", any other read throws a ReferenceError, and a property code creates on Object.prototype is
 // found; a write of a key the global object does not model still aborts by name, as before. The names the realm does
 // not hold include the later TypedArray constructors and the hosts' globals (`structuredClone`), as the test262
-// harness's feature tests expect. Node's answers come from a fresh
-// realm, which has neither Float16Array nor a host's globals.
+// harness's feature tests expect. Node's answers come from a fresh realm, which has no host's globals; it drops
+// Float16Array, which this realm does not hold but Node 24+ ships (CI runs Node 25), so the oracle models this realm.
 import { afterEach, expect, it, vi } from "vitest";
 import { runInNewContext } from "node:vm";
 import {
@@ -22,7 +22,8 @@ import {
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 300_000;
-const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+const thisRealmOut = (body: string) => freshRealmOut(`delete this.Float16Array;\n${body}`);
+const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), thisRealmOut);
 // Defeats the closed-world proof: a prototype read and the global object handed on.
 const OPEN_WORLD = `var P = Object.getPrototypeOf({}); var g = this;`;
 
