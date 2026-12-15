@@ -202,9 +202,15 @@ function objectStatic(
     return [...toPropertyKey(b, instr, value, key), ...then(key)];
   };
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
-  /** (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`). */
-  const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) =>
-    unlessUnheldOwnKey(b, instr, b.program, object, key && constantArgumentOf(b.definitions, key), then, key);
+  /**
+   * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
+   * String object's virtual index (`unlessStringObject`): a define or a properties map reads stored entries alone.
+   */
+  const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) => {
+    const known = key && constantArgumentOf(b.definitions, key);
+    const supported = unlessStringObject(b, instr, b.program, object, known, then);
+    return unlessUnheldOwnKey(b, instr, b.program, object, known, supported, key);
+  };
   const ownPropertiesOfString = `Object.${name} of a string: needs the String object's own properties`;
   /**
    * ObjectDefineProperties(object, properties) after ToObject(properties), answering `object`. A number or a Boolean
@@ -248,7 +254,15 @@ function objectStatic(
         first,
         (r) =>
           withKey(second, (key) =>
-            unlessUnheld(first, second, (s) => [realmCall("js.object.own-descriptor", [first, key], s)])(r),
+            unlessUnheldOwnKey(
+              b,
+              instr,
+              b.program,
+              first,
+              constantArgumentOf(b.definitions, second),
+              (s) => [realmCall("js.object.own-descriptor", [first, key], s)],
+              second,
+            )(r),
           ),
         (kind, r) =>
           nullish(kind)
@@ -266,7 +280,7 @@ function objectStatic(
         first,
         name === "keys"
           ? unlessStringObject(b, instr, b.program, first, undefined, list)
-          : unlessUnheld(first, undefined, list),
+          : unlessUnheldOwnKey(b, instr, b.program, first, undefined, list),
         (kind, r) => {
           if (nullish(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
           if (kind === "string") return b.abort(instr, ownPropertiesOfString, r);
@@ -300,7 +314,7 @@ function objectStatic(
         (kinds) => (r) =>
           withKey(second, (key) => {
             const known = constantArgumentOf(b.definitions, second);
-            const query = { object: first, key, known, enumerable: false, operation: "Object.hasOwn" };
+            const query = { object: first, key, known, enumerable: false };
             return b.kindChain(instr, first, r, ownPropertyOfKind(b, instr, b.program, query), kinds, CARRIER);
           }),
         result,

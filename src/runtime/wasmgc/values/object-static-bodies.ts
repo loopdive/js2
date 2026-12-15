@@ -181,6 +181,20 @@ const INTEGRITY_LOCALS: SourceObjectDefinition["locals"] = [
   { name: "word", type: { kind: "i32" } },
 ];
 
+/**
+ * The attributes of the own property whose descriptor word is in `INTEGRITY_KEYS.word` that the integrity level
+ * clears: `configurable`, and `writable` too where the level is frozen (an accessor has no `writable`). Zero where the
+ * property already has that level.
+ */
+const attributesAboveLevel = (): Instr[] => [
+  get(INTEGRITY_KEYS.word),
+  n(flags.configurable | flags.writable),
+  n(flags.configurable),
+  get(INTEGRITY_FROZEN),
+  { op: "select" },
+  { op: "i32.and" },
+];
+
 /** TestIntegrityLevel needs only extensibility and own descriptor attributes. */
 export function buildTestIntegrityDefinition(
   d: IntegrityOperands & { readonly isExtensible: FuncHandle },
@@ -194,15 +208,7 @@ export function buildTestIntegrityDefinition(
       call(d.isExtensible),
       returnFalse,
       ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, object),
-      ...eachOwnKey(d, object, INTEGRITY_KEYS, [
-        get(INTEGRITY_KEYS.word),
-        n(flags.configurable | flags.writable),
-        n(flags.configurable),
-        get(INTEGRITY_FROZEN),
-        { op: "select" },
-        { op: "i32.and" },
-        returnFalse,
-      ]),
+      ...eachOwnKey(d, object, INTEGRITY_KEYS, [...attributesAboveLevel(), returnFalse]),
       n(1),
     ],
   };
@@ -215,13 +221,14 @@ interface SetIntegrityOperands extends IntegrityOperands {
 }
 
 /**
- * SetIntegrityLevel, answering true: the kernel's PreventExtensions of an ordinary object always succeeds. Virtual
- * string indices already have frozen attributes.
+ * SetIntegrityLevel, answering true: the kernel's PreventExtensions of an ordinary object always succeeds. A property
+ * already at the level is left alone, its define a no-op: so (#7350 B3c) are a String object's virtual indices, which
+ * are frozen and which no define may store.
  */
 export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObjectDefinition {
   const object = INTEGRITY_OBJECT;
   const { key, word } = INTEGRITY_KEYS;
-  const visit: Instr[] = [
+  const define: Instr[] = [
     get(INTEGRITY_FROZEN),
     get(word),
     n(flags.accessor),
@@ -242,6 +249,7 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
     },
     { op: "drop" },
   ];
+  const visit: Instr[] = [...attributesAboveLevel(), { op: "if", blockType: { kind: "empty" }, then: define }];
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [

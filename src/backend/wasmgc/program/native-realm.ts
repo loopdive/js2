@@ -3,6 +3,7 @@ import type { NativeNumberSlots } from "./fused-property-numbers.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
   DATE_PROTOTYPE_ID,
+  NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_PROTOTYPE_ID,
   type RaisedErrorName,
 } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -74,8 +75,11 @@ import {
   realmEntryOf,
 } from "./native-realm-families.js";
 import {
+  fillNativeIndexKeys,
   fillNativeRealmArrays,
+  nativeIndexKeyInventory,
   nativeRealmArrayInventory,
+  reserveNativeIndexKeys,
   reserveNativeRealmArrays,
 } from "../resources/native-realm-arrays.js";
 import {
@@ -528,9 +532,14 @@ function reserveKernelResources(
   const collectionSizes = heldCollectionSizes(pack.requirements.description.intrinsics);
   const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
   // The descriptor pack delegates array definitions, including length changes, to this resource.
-  const arrays = heldRows.some((row) => row.array)
-    ? reserveNativeRealmArrays(tx, key, strings.layout.nativeStrTypeIdx)
-    : undefined;
+  const holdsArrays = heldRows.some((row) => row.array);
+  // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices.
+  const indexKeys =
+    holdsArrays ||
+    (features.includes("js.object.for-in-keys") && wrapperKinds.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")))
+      ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx)
+      : undefined;
+  const arrays = holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys) : undefined;
   const layoutRequirements = {
       key: key + ":objects",
       ...(wrapperKinds.length || holdsDate || holdsBuffers || regexpLiterals || holdsAsciiMethodBag || holdsCollections
@@ -659,6 +668,7 @@ function reserveKernelResources(
   );
   const kernelDependencies = {
     requests: pack.requests,
+    ...(indexKeys ? { indexKey: indexKeys.indexKey } : {}),
     closures: population.closures,
     closurePlan: population.closurePlan,
     descriptors,
@@ -720,6 +730,7 @@ function reserveKernelResources(
     layouts,
     wrappers,
     arrays,
+    indexKeys,
     date,
     buffers,
     regexp,
@@ -792,7 +803,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
   const bigints = nativeBigIntReservationInventory(tx, k.bigints, k.bigintPlan);
   const symbols = nativeSymbolCarrierReservationInventory(tx, k.symbols);
   const kernel = nativeBuiltinFunctionReservationInventory(tx, k.kernel);
-  const arrays = k.arrays && nativeRealmArrayInventory(k.arrays);
+  const indexKeys = k.indexKeys && nativeIndexKeyInventory(k.indexKeys);
   const buffers = k.buffers && nativeRealmBufferInventory(k.buffers);
   const functions: FunctionReservation[] = [
     ...substrate.functions,
@@ -807,7 +818,8 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...kernel.functions,
     ...nativeSourceObjectReservationInventory(tx, k.sourceObjects),
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).functions : []),
-    ...(arrays?.functions ?? []),
+    ...(k.arrays ? nativeRealmArrayInventory(k.arrays) : []),
+    ...(indexKeys?.functions ?? []),
     ...(k.regexp ? [k.regexp.create, k.regexp.isRegExp] : []),
     ...(k.regexp?.construct ? [k.regexp.construct] : []),
     ...(k.regexpMatch?.functions ?? []),
@@ -833,7 +845,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.date ? [k.date] : []),
     ...(k.collections ? [k.collections.carrier] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
-    ...(arrays?.types ?? []),
+    ...(indexKeys?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
     ...(k.regexpCompiler?.types ?? []),
     ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
@@ -844,7 +856,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...k.realmSymbols.globals,
     ...kernel.globals,
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
-    ...(arrays?.globals ?? []),
+    ...(indexKeys?.globals ?? []),
     ...(k.regexpMatch?.globals ?? []),
   ];
   requireNativeBooleanReservations(
@@ -934,6 +946,7 @@ export function fillNativeRealmResources(
         defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)
           .functions[1]!,
       });
+    if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
     if (k.buffers) fillNativeRealmBuffers(tx, k.buffers, k.kernel);
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
     const toBoolean = pack.strings.number?.dynamicValues?.toBoolean;
