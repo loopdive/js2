@@ -268,7 +268,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     ],
   } satisfies M;
   const consumed = slots.numbers
-    ? fusePropertyConsumers(emitted, slots.numbers, [slots.get, helper], rewriteChildren)
+    ? fusePropertyConsumers(emitted, slots.numbers, [slots.get, helper], objectTest.typeIdx, rewriteChildren)
     : emitted;
   // Fingerprint the actual uninstrumented module. Only the remaining original
   // owners contribute profiling sites, never the appended layout helpers.

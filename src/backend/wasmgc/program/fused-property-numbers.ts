@@ -2,7 +2,7 @@
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { builtinIdentityComparison, receiverPaths } from "./receiver-paths.js";
+import { readIdentityComparison, receiverPaths } from "./receiver-paths.js";
 
 export interface NativeNumberSlots {
   readonly methodIdentity?: {
@@ -20,13 +20,19 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
   mod: M,
   slots: NativeNumberSlots,
   getters: readonly number[],
+  object: number,
   children: (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr,
 ): M {
   const tests = new Set([slots.isNumber, ...slots.primitiveTests]);
   const index = (op: Extract<Instr, { op: "call" }>) => physicalFunctionIndex(mod, op.funcIdx);
   const identity = slots.methodIdentity;
-  const compare = mod.functions.length;
-  let used = false;
+  const extra: typeof mod.functions = [];
+  let builtin: number | undefined, field: number | undefined;
+  const append = (helper: (typeof extra)[number]): number => {
+    const target = mod.functions.length + extra.length;
+    extra.push(helper);
+    return target;
+  };
   const projected = {
     ...mod,
     functions: mod.functions.map((fn) => {
@@ -39,20 +45,21 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
         const out: Instr[] = [];
         cache.set(ops, out);
         for (const [i, op] of ops.entries()) {
-          // Only the adjacent zero-argument getter proves the right operand.
-          // Preserve both evaluated operands and lazy realm initialization.
+          // A builtin getter proves identity semantics. A property read only suggests
+          // the specialization, so it needs a live object check on the evaluated value.
           const right = ops[i - 1];
-          if (
-            identity &&
-            op.op === "call" &&
-            index(op) === identity.strictEq &&
-            right?.op === "call" &&
-            identity.getters.has(index(right)) &&
-            fromProperty(ops, i - 2)
-          ) {
-            used = true;
-            out.push({ ...op, funcIdx: compare });
-            continue;
+          if (identity && op.op === "call" && index(op) === identity.strictEq) {
+            const type = mod.functions[identity.strictEq]!.typeIdx;
+            if (right?.op === "call" && identity.getters.has(index(right)) && fromProperty(ops, i - 2)) {
+              builtin ??= append(readIdentityComparison(type, { kind: "proven" }));
+              out.push({ ...op, funcIdx: builtin });
+              continue;
+            }
+            if (fromProperty(ops, i - 1)) {
+              field ??= append(readIdentityComparison(type, { kind: "guarded", object, strictEq: identity.strictEq }));
+              out.push({ ...op, funcIdx: field });
+              continue;
+            }
           }
           const use = op.op === "if" ? op.then[0] : undefined;
           const unbox = op.op === "if" ? op.then[1] : undefined;
@@ -125,6 +132,6 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
       return { ...fn, body: rewrite(fn.body) };
     }),
   };
-  if (used && identity) projected.functions.push(builtinIdentityComparison(mod.functions[identity.strictEq]!.typeIdx));
+  projected.functions.push(...extra);
   return projected;
 }
