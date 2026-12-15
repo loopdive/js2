@@ -135,7 +135,7 @@ export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): Instr[] 
   return [get(local), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }];
 }
 /** (#7354 C) `match`'s answer for a source closure: one ordinal after the builtin entries. */
-export function sourceClosureOrdinal(d: Pick<BuiltinFunctionBodyOperands, "entries">): number {
+export function sourceClosureOrdinal(d: { readonly entries: readonly unknown[] }): number {
   return d.entries.length + 1;
 }
 /** Whether the matcher's authenticated ordinal for a carrier identifies a source closure layout. */

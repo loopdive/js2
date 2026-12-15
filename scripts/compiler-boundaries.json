@@ -14273,6 +14273,22 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/passes/forward-boxed-numbers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8010",
+      "nextBoundary": "Number forwarding uses the mixed IR node aliases and the inliner operand walker. Separate their type closure and intrinsic signature checks before moving to ir-passes."
+    },
+    {
+      "path": "src/ir/passes/narrow-bitwise-results.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8011",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
       "path": "src/ir/passes/narrow-counters.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18033,6 +18049,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/realm-buffer-family.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/ir/program/native-realm-requirements.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18591,6 +18612,21 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-typed-array-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-typed-array-keys.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-typed-array-access.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/ir/program/dynamic-number-steps.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18672,6 +18708,11 @@
     },
     {
       "path": "src/ir/program/dynamic-buffer.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-typed-array.ts",
       "state": "clean",
       "layer": "ir-program"
     },

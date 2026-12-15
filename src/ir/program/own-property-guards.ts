@@ -13,13 +13,14 @@ import {
   OBJECT_PROTOTYPE_UNHELD_KEYS,
   isArrayIndexKey,
 } from "./builtin-prototype-keys.js";
-import { stringObjectHasIndices } from "./dynamic-realm-calls.js";
+import { realmCall, stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { stringOwnsKey } from "./string-own-properties.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
 import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
+import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 
 /** (#7486) The reasons of the run-time aborts below. */
 const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
@@ -146,4 +147,21 @@ export function unlessStringObject(
       b.branch(indexed, (s) => b.abort(instr, STRING_OBJECT_OWN, s), then, r, CARRIER),
     ];
   };
+}
+
+/**
+ * (#7574, #7710, #8005) The own-key list `contract` of `object`, behind the abort where the realm may not hold every
+ * key it lists: an enumerable list's behind {@link unlessStringObject} (every key a partial intrinsic lacks is a
+ * non-enumerable built-in), any other's behind {@link unlessUnheldOwnKey}.
+ */
+export function ownKeyList(
+  b: ChainBuilders,
+  instr: IrInstr,
+  program: LegalizationProgram,
+  object: IrValueId,
+  contract: OwnKeyListContract,
+): Arm {
+  const list: Arm = (r) => [realmCall(contract, [object], r)];
+  const guard = OWN_KEY_LISTS[contract].keys === "enumerable-strings" ? unlessStringObject : unlessUnheldOwnKey;
+  return guard(b, instr, program, object, undefined, list);
 }

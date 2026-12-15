@@ -5,6 +5,7 @@ import { counter } from "./helpers/prepared-wasm-counter.js";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import * as propertyReads from "../src/backend/wasmgc/program/fused-property-read.js";
 import {
   collectPropertyReadProfile,
   type PropertyReadProfiling,
@@ -12,12 +13,13 @@ import {
 import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { WasmModule } from "../src/ir/types.js";
+import { i32Const, ifEmpty, localGet } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
-import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 
-function fixture(extraKeys: number, target = "C.prototype") {
+function fixture(extraKeys: number, target = "C.prototype", primitives = true) {
   // Include primitive reads and a string wrapper so the normalizer and its
   // ordinary-object guard are both needed in this closed module.
   return `
@@ -28,7 +30,7 @@ function fixture(extraKeys: number, target = "C.prototype") {
     Object.defineProperty(String.prototype, "test", {get: function() { return 12; }});
     Object.defineProperty(Boolean.prototype, "test", {get: function() { return 13; }});
     function read(value) { return value.test; }
-    note(read(1)); note(read("a")); note(read(new String("a"))); note(read(true));
+    ${primitives ? 'note(read(1)); note(read("a")); note(read(new String("a"))); note(read(true));' : ""}
 
     function C(n) { this.x = n; this.added32 = 4; this.added87 = 5; this.added5 = 6; }
     var other = {};
@@ -58,6 +60,8 @@ function fixture(extraKeys: number, target = "C.prototype") {
     note(a.readY()); note(a.readY()); delete C.prototype.y; note(a.readY()); C.prototype.y = 71; note(a.readY());
 
     delete a.added5; note(a.readCollision()); a.added5 = 11; note(a.readCollision()); note(a.readCollision());
+    a.x = null; note(a.readX()); note(a.readX());
+    a.x = undefined; note(a.readX()); note(a.readX()); a.x = 9; note(a.readX());
     Object.defineProperty(a, "x", {configurable: true, get: function() { calls++; return 107; }});
     note(a.readX()); note(a.readX()); note(calls); delete a.x; a.x = 25; note(a.readX()); note(a.readX());
     C.prototype.action = function() { return this.x + 3; }; note(a.run()); note(a.run());
@@ -68,42 +72,87 @@ function fixture(extraKeys: number, target = "C.prototype") {
     Object.defineProperty(a, "x", {get: function() { calls++; throw 456; }});
     try { note(a.readX()); } catch(e) { note("caught" + e); }
     note(calls);
+
+    var seen = 0;
+    C.prototype.readLive = function() { return this.live; };
+    Object.defineProperty(C.prototype, "live", {get: function() {
+      note(this === a);
+      if (++seen !== 2) return null;
+      Object.defineProperty(this, "live", {configurable: true, get: function() {
+        note(this === a);
+        Object.defineProperty(this, "live", {get: function() { return undefined; }});
+        return this.readLive();
+      }});
+      return this.readLive();
+    }});
+    note(a.readLive()); note(a.readLive()); note(a.readLive());
+    delete a.live; note(a.readLive());
+    Object.defineProperty(a, "live", {get: function() { throw 93; }});
+    try { note(a.readLive()); } catch(e) { note(e); }
+    Object.defineProperty(a, "y", {set: function() { throw 88; }});
+    note(a.readY()); note(a.readY());
   `;
 }
 
+const literal = (mod: WasmModule, index: number, name: string) =>
+  mod.globals[index]!.init.some((op) => op.op === "i32.const" && op.value === nativeStringLiteralHash(name));
+
 // Count actual direct reads and calls into the original generic continuation.
 // A match against V8 alone would also pass if every read missed its slot.
-function observedReads(mod: WasmModule) {
-  const bind = mod.functions.findIndex((fn) => fn.name === "__bind_layout");
-  const generic = mod.functions.findIndex((fn) => fn.name === "__get_with_property_read_base");
+function observedReads(mod: WasmModule, directGet?: number) {
+  const fused = mod.functions.findIndex((fn) => fn.name === "__bind_layout");
+  const bind = directGet === undefined ? fused : mod.functions.findIndex((fn) => fn.name === "__bind_direct_layout");
+  const generic = directGet ?? mod.functions.findIndex((fn) => fn.name === "__get_with_property_read_base");
   expect(bind).toBeGreaterThanOrEqual(0);
   expect(generic).toBeGreaterThanOrEqual(0);
   const calls = (op: Instr, target: number) => op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === target;
   const own = counter(mod, "ownHits");
   const inherited = counter(mod, "inheritedHits");
-  const literal = (index: number, name: string) =>
-    mod.globals[index]!.init.some((op) => op.op === "i32.const" && op.value === nativeStringLiteralHash(name));
+  let liveSlot = -1;
   for (const fn of mod.functions) {
     walkInstructionDag(fn.body, (op) => {
-      if (op.op !== "if" || !op.else || !op.then.some((item) => calls(item, bind))) return;
+      if (op.op !== "if" || !op.else) return;
       const key = op.then[1];
       if (key?.op !== "global.get") return;
-      // These two keys are only ever defined on the instance and prototype respectively.
-      if (literal(key.index, "x")) op.else.unshift(...own);
-      if (literal(key.index, "inherited")) op.else.unshift(...inherited);
+      // In the mixed fixture this.inherited stays fused while this.x and this.live are direct.
+      if (op.then.some((item) => calls(item, fused < 0 ? bind : fused)) && literal(mod, key.index, "inherited"))
+        op.else.unshift(...inherited);
+      if (!op.then.some((item) => calls(item, bind))) return;
+      if (literal(mod, key.index, "peerValue")) throw new Error("Bound a Get with a different receiver");
+      if (literal(mod, key.index, "x")) op.else.unshift(...own);
+      const slot = op.then[3];
+      if (literal(mod, key.index, "live") && slot?.op === "i32.const") liveSlot = slot.value;
     });
   }
-  const body = mod.functions[bind]!.body;
-  const fallback = body.findIndex((op) => calls(op, generic));
-  expect(fallback).toBeGreaterThanOrEqual(0);
-  body.splice(fallback, 0, ...counter(mod, "fallbacks"));
+  // Isolate this.live so setter-only reads and misses can still take the ordinary path.
+  expect(liveSlot).toBeGreaterThanOrEqual(0);
+  const getter = mod.functions.findIndex((fn) => fn.name === "__call_fn_method_0");
+  const find = mod.functions.findIndex((fn) => fn.name === "__ordinary_object_findOwn");
+  const live = (id: string): Instr[] => [localGet(3), i32Const(liveSlot), { op: "i32.eq" }, ifEmpty(counter(mod, id))];
+  const direct = live("liveGetters");
+  const probes = live("liveProbes");
+  const fallback = [...counter(mod, "fallbacks"), ...live("liveFallbacks")];
+  function instrument(ops: Instr[]) {
+    for (let i = ops.length - 1; i >= 0; i--) {
+      const op = ops[i]!;
+      walkChildren(op, instrument);
+      if (calls(op, getter)) ops.splice(i, 0, ...direct);
+      if (calls(op, find)) ops.splice(i, 0, ...probes);
+      if (calls(op, generic)) ops.splice(i, 0, ...fallback);
+    }
+  }
+  instrument(mod.functions[bind]!.body);
   const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
   const exports = new WebAssembly.Instance(wasm).exports;
   (exports.__module_init as () => void)();
+  const count = (id: string) => (exports[id] as WebAssembly.Global).value as number;
   return {
-    own: (exports.ownHits as WebAssembly.Global).value,
-    inherited: (exports.inheritedHits as WebAssembly.Global).value,
-    fallbacks: (exports.fallbacks as WebAssembly.Global).value,
+    own: count("ownHits"),
+    inherited: count("inheritedHits"),
+    fallbacks: count("fallbacks"),
+    getters: count("liveGetters"),
+    probes: count("liveProbes"),
+    liveFallbacks: count("liveFallbacks"),
   };
 }
 
@@ -140,8 +189,120 @@ async function run(source: string, propertyReadProfiling?: PropertyReadProfiling
   }
 }
 
-// These two programs require at least 128 distinct static stores to select the layout.
+// The large fixtures require at least 128 distinct static stores to select the layout.
 const layoutCompileTimeout = 90_000;
+
+// Model an earlier proof that the bases in this object-only fixture need no normalization.
+// Start before fusion so both the layout selection and the generated Wasm are exercised.
+function directReads(
+  mod: WasmModule,
+  slots: Parameters<typeof propertyReads.registerPropertyReadSlots>[1],
+  mode: "bare" | "unused guards" | "mixed",
+) {
+  if (!("guard" in slots) || !slots.receiverLayout) throw new Error("Missing guarded read slots");
+  const { get, guard, normalize, receiverLayout } = slots;
+  const mixed = mode === "mixed";
+  let different = 0;
+  for (const fn of mod.functions) {
+    const [, load, save] = fn.body;
+    const seen = new WeakSet<Instr[]>();
+    function lower(ops: Instr[]) {
+      if (seen.has(ops)) return;
+      seen.add(ops);
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i]!;
+        walkChildren(op, lower);
+        if (op.op !== "call" || absoluteFuncIndex(mod, op.funcIdx) !== get) continue;
+        const test = ops[i - 4],
+          key = ops[i - 2],
+          receiver = ops[i - 1];
+        if (key?.op !== "global.get" || receiver?.op !== "local.get") continue;
+        if (mixed && literal(mod, key.index, "inherited")) continue;
+        if (test?.op === "call" && absoluteFuncIndex(mod, test.funcIdx) === guard && ops[i - 3]?.op === "if") {
+          ops.splice(i - 4, 2);
+          i -= 2;
+        }
+        if (literal(mod, key.index, "peerValue")) {
+          // Both objects inherit this getter. Search from a but pass b as its receiver.
+          if (load?.op !== "call" || absoluteFuncIndex(mod, load.funcIdx) !== receiverLayout.receiver)
+            throw new Error("Missing method receiver");
+          if (save?.op !== "local.set" || save.index === receiver.index) throw new Error("Expected distinct locals");
+          ops[i - 3] = localGet(save.index);
+          different++;
+        }
+      }
+    }
+    lower(fn.body);
+  }
+  expect(different).toBe(1);
+  if (mode === "bare") {
+    // Keep indices stable but make any remaining dependency on these helpers observable.
+    for (const id of [guard, normalize]) mod.functions[id]!.body = [{ op: "unreachable" }];
+  }
+  propertyReads.registerPropertyReadSlots(mod.types, mode === "bare" ? { get, receiverLayout } : slots);
+  const result = propertyReads.fusePropertyReads(mod, mod);
+  expect(result.functions.some((fn) => fn.name === "__bind_layout")).toBe(mixed);
+  expect(result.functions.some((fn) => fn.name === "__get_with_property_read_base")).toBe(mixed);
+  expect(result.globals.some((g) => g.name === "propertyReadMessages")).toBe(mixed);
+  return observedReads(result, get);
+}
+
+it(
+  "keeps receiver layouts for direct Get alone and alongside a guarded read",
+  async () => {
+    const registration = vi.spyOn(propertyReads, "registerPropertyReadSlots");
+    const fusion = vi.spyOn(propertyReads, "fusePropertyReads");
+    try {
+      const peer = `
+        Object.defineProperty(Object.prototype, "deepValue", {get: function() { return this === a; }});
+        Object.defineProperty(C.prototype, "peerValue", {get: function() { return this === b; }});
+        C.prototype.readPeer = function(peer) { note(this.deepValue); return peer.peerValue; };
+        note(a.readPeer(b));
+      `;
+      await run(fixture(132, "C.prototype", false) + peer);
+      const slots = registration.mock.calls.at(-1)?.[1];
+      const closed = fusion.mock.calls.at(-1)?.[1];
+      if (!closed || !slots) throw new Error("Missing pre-fusion module");
+      for (const mode of ["bare", "unused guards", "mixed"] as const) {
+        const reads = directReads(structuredClone(closed) as WasmModule, slots, mode);
+        expect(reads.own).toBeGreaterThan(0);
+        expect(reads.inherited).toBeGreaterThan(0);
+        expect(reads.fallbacks).toBeGreaterThan(0);
+        expect(reads).toMatchObject({ getters: 7, probes: 6, liveFallbacks: 0 });
+      }
+    } finally {
+      fusion.mockRestore();
+      registration.mockRestore();
+    }
+  },
+  layoutCompileTimeout,
+);
+
+it(
+  "registers direct Get without a normalizer in a real Prepared presentation",
+  async () => {
+    const registration = vi.spyOn(propertyReads, "registerPropertyReadSlots");
+    try {
+      // String length needs its own path, so this read bypasses the common base selector.
+      await run(`
+        var out = 0;
+        function C() {
+          ${Array.from({ length: 132 }, (_, i) => `this.f${i} = ${i};`).join("\n")}
+          this.length = 3;
+          out = ${Array(8).fill("this.length").join(" + ")};
+        }
+        new C();
+      `);
+      const slots = registration.mock.calls.at(-1)?.[1];
+      expect(slots?.receiverLayout?.recordsOnly).toBe(false);
+      expect(slots).not.toHaveProperty("guard");
+      expect(slots).not.toHaveProperty("normalize");
+    } finally {
+      registration.mockRestore();
+    }
+  },
+  layoutCompileTimeout,
+);
 
 it(
   "reuses live descriptors across calls and invalidates hoisted slots during reentrant mutations",
@@ -150,6 +311,9 @@ it(
     expect(result.own).toBeGreaterThan(0);
     expect(result.inherited).toBeGreaterThan(0);
     expect(result.fallbacks).toBeGreaterThan(0);
+    expect(result.getters).toBe(7); // Three inherited, three own (including re-entry), one throwing.
+    expect(result.probes).toBe(6); // Two inherited bindings (two probes each) and two own bindings.
+    expect(result.liveFallbacks).toBe(0);
   },
   layoutCompileTimeout,
 );
@@ -161,6 +325,8 @@ it(
     expect(result.own).toBe(0);
     expect(result.inherited).toBe(0);
     expect(result.fallbacks).toBeGreaterThan(0);
+    expect(result.getters).toBe(0);
+    expect(result.liveFallbacks).toBe(7);
   },
   layoutCompileTimeout,
 );

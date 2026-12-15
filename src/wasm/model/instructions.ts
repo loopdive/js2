@@ -194,7 +194,7 @@ type InstrBase =
   | { op: "select" }
   | { op: "unreachable" }
   | { op: "nop" }
-  | { op: "struct.new"; typeIdx: TypeHandle; prototypeMethod?: { id: string; target: FuncHandle } }
+  | { op: "struct.new"; typeIdx: TypeHandle; sourceClosure?: { target: FuncHandle; method?: string } }
   | { op: "struct.get"; typeIdx: TypeHandle; fieldIdx: number }
   | { op: "struct.set"; typeIdx: TypeHandle; fieldIdx: number }
   | { op: "array.new"; typeIdx: TypeHandle }

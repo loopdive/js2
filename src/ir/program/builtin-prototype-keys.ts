@@ -10,6 +10,7 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
+import { HOST_ONLY_GLOBAL_NAMES, isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
@@ -21,6 +22,8 @@ import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
   BUFFER_CONSTRUCTORS,
+  TYPED_ARRAY_CONSTRUCTORS,
+  UNHELD_TYPED_ARRAY_CONSTRUCTORS,
   DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
   SYMBOL_PROTOTYPE_METHODS,
@@ -47,6 +50,7 @@ import {
   realmMethodId,
   intrinsicId,
   type BufferConstructor,
+  type TypedArrayConstructor,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
@@ -153,6 +157,7 @@ interface RealmFamilyNames {
   readonly bigint: "BigInt";
   readonly collection: KeyedCollectionName;
   readonly buffer: BufferConstructor;
+  readonly typedArray: TypedArrayConstructor;
   readonly symbol: "Symbol";
 }
 /**
@@ -213,6 +218,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
     KEYED_COLLECTIONS.map(({ name }) => name),
   ),
   ...constructors("buffer", BUFFER_CONSTRUCTORS),
+  ...constructors("typedArray", TYPED_ARRAY_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
 ]);
 
@@ -321,6 +327,8 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
 /** (#7932) The buffer family's constructors, and what each DataView accessor does. */
 export { BUFFER_CONSTRUCTORS };
+/** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
+export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
 export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
@@ -389,6 +397,26 @@ export const isRealmCatalogKey = (key: string, holds: (family: GatedFamily) => b
 
 /** The string keys `Object.prototype` owns (§20.1.3, Annex B.2.2 included). */
 export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
+
+/**
+ * (#8004) A provided global the native realm does not hold: a TypedArray constructor of a later edition
+ * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`) or a host's name (`HOST_ONLY_GLOBAL_NAMES`). Its global object has no such
+ * property, whatever the lib declares.
+ */
+export const isUnheldGlobalName = (name: string): boolean =>
+  UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) || HOST_ONLY_GLOBAL_NAMES.has(name);
+
+/**
+ * (#8004) Whether the realm's global environment may hold a binding of `name` before any code runs: a provided or realm
+ * global it does not leave out ({@link isUnheldGlobalName}), or a key of `Object.prototype`, the global object's
+ * [[Prototype]]. Any other name is a property of the global object only once code creates it.
+ */
+export const realmGlobalMayHold = (name: string): boolean =>
+  !isUnheldGlobalName(name) &&
+  (isProvidedGlobalName(name) ||
+    REALM_GLOBAL_NAMES.has(name) ||
+    OBJECT_PROTOTYPE_KEYS.has(name) ||
+    Object.hasOwn(Object.prototype, name));
 
 const accessorKeys = (...intrinsicIds: readonly string[]): ReadonlySet<string> =>
   stringKeys(propertiesOf(intrinsicIds).filter((property) => property.kind === "accessor"));

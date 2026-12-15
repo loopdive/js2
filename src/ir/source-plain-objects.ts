@@ -57,7 +57,7 @@ import {
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
 } from "../runtime/contracts/native-realm-catalog.js";
-import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
+import { ownKeyListOf } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
@@ -197,6 +197,9 @@ export function programObjects(
     reflectLists ||=
       read?.object?.family === "reflect" &&
       (read.member === undefined || read.member === "apply" || read.member === "construct");
+    // (#8005) Reflect.ownKeys answers a realm array.
+    if (read?.object?.family === "reflect" && (read.member === undefined || ownKeyListOf("Reflect", read.member)))
+      realmFamilies.add("array");
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
@@ -231,7 +234,7 @@ export function programObjects(
       isFunctionLocalDeclaration(node) ||
       isClassDefinition(node) ||
       objectStatic !== undefined;
-    if (isOwnKeyListStatic(objectStatic)) realmFamilies.add("array");
+    if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     functions ||=
@@ -271,6 +274,8 @@ export function programObjects(
   // The symbol-free concat algorithm cannot serve a call here. A read of the property alone still returns the builtin.
   if (namesSymbol) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
+  // (#7978) A TypedArray is a view on an ArrayBuffer, which `buffer` reads.
+  if (realmFamilies.has("typedArray")) realmFamilies.add("buffer");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
@@ -292,7 +297,7 @@ export function programObjects(
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
-  if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
+  if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
   // Both match and search construct a RegExp when the argument has no corresponding symbol method.
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // RegExpBuiltinExec creates an Array for a successful exec, match or search.

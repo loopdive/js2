@@ -12,8 +12,10 @@ import {
   ARRAY_BUFFER_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_SOURCE,
   regexpGetterId,
+  TYPED_ARRAY_PROTOTYPE_ID,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { REALM_BUFFER_LITERALS } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
+import { REALM_TYPED_ARRAY_LITERALS } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
 import { NATIVE_BUILTIN_FUNCTION_LITERALS } from "../resources/native-builtin-function-requests.js";
 import { NATIVE_OBJECT_DESCRIPTOR_LITERALS } from "../resources/native-object-descriptors.js";
 import { nativeSourceObjectLiterals } from "../resources/native-source-objects.js";
@@ -59,6 +61,8 @@ export function planNativeRealmLiterals(
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7932) The buffer bodies' messages, where the realm holds the buffer family.
       ...(heldRows.some((row) => row.id === ARRAY_BUFFER_PROTOTYPE_ID) ? Object.values(REALM_BUFFER_LITERALS) : []),
+      // (#7978) The TypedArray bodies' messages and tags, where the realm holds the TypedArrays.
+      ...(heldRows.some((row) => row.id === TYPED_ARRAY_PROTOTYPE_ID) ? REALM_TYPED_ARRAY_LITERALS : []),
       // (#7739) The `source` getter's answer for %RegExp.prototype%.
       ...(heldRows.some((row) => row.id === regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
       // (#7934) The `description` getter's answers for the well-known symbols.

@@ -11,6 +11,23 @@ import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
+import {
+  BUFFER_ACCESSORS,
+  BUFFER_CONSTRUCTORS,
+  BUFFER_GETTER_IDS,
+  BUFFER_UNMODELLED,
+  DATA_VIEW_METHODS,
+  ELEMENT_SIZE,
+  TYPED_ARRAY_ELEMENTS,
+  TYPED_ARRAY_ID,
+  TYPED_ARRAY_PROTOTYPE_ID,
+  TYPED_ARRAY_ROW_IDS,
+  bufferGetterId,
+  type BufferAccessorOwner,
+} from "./realm-buffer-family.js";
+
+/** (#7932, #7978) The buffer family's names and contracts live beside the catalog, which re-exports them. */
+export * from "./realm-buffer-family.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -296,6 +313,7 @@ export const REALM_BRAND = {
   regexp: 0x4000,
   date: 0x8000,
   dataView: 0x10000,
+  typedArray: 0x20000,
   arguments: 0x40000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
@@ -368,55 +386,6 @@ export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
 export const SYMBOL_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 /** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, native (`native-realm-symbols.ts`). */
 export const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
-/**
- * (#7932) §25.1 and §25.3: the buffer family, `ArrayBuffer` and `DataView`. A DataView accessor is `get` or `set` of
- * one element type; an element type's position here is the selector the realm's view bodies read.
- */
-export const BUFFER_CONSTRUCTORS = Object.freeze(["ArrayBuffer", "DataView"] as const);
-export type BufferConstructor = (typeof BUFFER_CONSTRUCTORS)[number];
-/** A realm holds the family whole: where it holds this prototype, it holds both constructors' rows. */
-export const ARRAY_BUFFER_PROTOTYPE_ID = "%ArrayBuffer.prototype%";
-export const DATA_VIEW_ELEMENTS = Object.freeze([
-  "Int8",
-  "Uint8",
-  "Int16",
-  "Uint16",
-  "Int32",
-  "Uint32",
-  "Float32",
-  "Float64",
-] as const);
-export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
-export type DataViewMethod = `${"get" | "set"}${DataViewElement}`;
-/** What each accessor does: its element type's selector, and whether it stores. */
-export const DATA_VIEW_ACCESSES = Object.freeze(
-  Object.fromEntries(
-    DATA_VIEW_ELEMENTS.flatMap((element, selector) => [
-      [`get${element}`, { selector, stores: false }],
-      [`set${element}`, { selector, stores: true }],
-    ]),
-  ),
-) as Readonly<Record<DataViewMethod, { readonly selector: number; readonly stores: boolean }>>;
-export const DATA_VIEW_METHODS = Object.freeze(Object.keys(DATA_VIEW_ACCESSES) as DataViewMethod[]);
-/** The realm contracts the family's functions serve. Kept here for the IR and the backend, as the RegExp list is. */
-export const BUFFER_CONTRACTS = Object.freeze([
-  "js.object.to-index",
-  "js.object.create-array-buffer",
-  "js.object.create-data-view",
-  "js.object.data-view-length",
-  "js.object.data-view-get",
-  "js.object.data-view-set",
-] as const);
-export type BufferContract = (typeof BUFFER_CONTRACTS)[number];
-/** The getter-only accessors of each buffer prototype the realm answers from the object's internal slots. */
-export const BUFFER_ACCESSORS = Object.freeze({
-  ArrayBuffer: Object.freeze(["byteLength"] as const),
-  DataView: Object.freeze(["buffer", "byteLength", "byteOffset"] as const),
-});
-export const bufferGetterId = (owner: BufferConstructor, name: string) => `%get ${owner}.prototype.${name}%`;
-export const BUFFER_GETTER_IDS: readonly string[] = BUFFER_CONSTRUCTORS.flatMap((owner) =>
-  BUFFER_ACCESSORS[owner].map((name) => bufferGetterId(owner, name)),
-);
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
 const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
 /**
@@ -908,6 +877,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...BUFFER_CONSTRUCTORS.flatMap((name) => [intrinsicId(name), `%${name}.prototype%`]),
   ...BUFFER_GETTER_IDS,
   ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
+  ...TYPED_ARRAY_ROW_IDS,
   ...plainObjectIds(REFLECT),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
@@ -1247,46 +1217,66 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
     ...size.map((getter) => callable(getter, "get size", 0, `get ${parent}.size`, [], [], false, "native")),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
-/** The members of each buffer prototype beyond the modelled ones: catalog data a realm holds no value of. */
-const BUFFER_UNMODELLED: Readonly<Record<BufferConstructor, readonly string[]>> = {
-  ArrayBuffer: ["slice", "resize", "transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
-  DataView: ["getBigInt64", "getBigUint64", "getFloat16", "setBigInt64", "setBigUint64", "setFloat16"],
-};
 /**
- * (#7932) §25.1.4-6 and §25.3.2-4, in `regexpRows`' shape: a buffer constructor (length 1, identity-only: `length`,
- * `name` and `prototype`), its prototype (`constructor`, the getters of {@link BUFFER_ACCESSORS} and `methods`; any
+ * (#7932) §25.1.4-6 and §25.3.2-4, in `regexpRows`' shape: a buffer constructor `ctor` (identity-only: `length`, `name`
+ * and `prototype`), the prototype of `owner` (`constructor`, the getters of {@link BUFFER_ACCESSORS} and `methods`; any
  * other string key of the specification is in `initialStringKeys` alone, so a read of it aborts instead of missing)
  * and one row per getter and method.
  */
-function bufferRows(name: BufferConstructor, requires: readonly string[], methods: readonly Method[]) {
-  const [id, accessors] = [intrinsicId(name), BUFFER_ACCESSORS[name]];
+function bufferRows(owner: BufferAccessorOwner, ctor: NativeRealmIntrinsic, methods: readonly Method[] = []) {
+  const accessors = BUFFER_ACCESSORS[owner];
   const modelled = [...accessors, ...methods.map(([method]) => method)];
   return [
-    familyConstructor(name, 1, requires),
+    ctor,
     {
-      ...familyPrototype(name, {}, [
-        reference("constructor", id),
-        ...accessors.map((accessorName) => accessor(accessorName, bufferGetterId(name, accessorName))),
-        ...methodProperties(`${name}.prototype`, methods),
+      ...familyPrototype(owner, {}, [
+        reference("constructor", intrinsicId(owner)),
+        ...accessors.map((accessorName) => accessor(accessorName, bufferGetterId(owner, accessorName))),
+        ...methodProperties(`${owner}.prototype`, methods),
       ]),
       identityOnly: ["constructor", ...modelled],
-      initialStringKeys: ["constructor", ...modelled, ...BUFFER_UNMODELLED[name]],
+      initialStringKeys: ["constructor", ...modelled, ...BUFFER_UNMODELLED[owner]],
     },
     ...accessors.map((accessorName) =>
       callable(
-        bufferGetterId(name, accessorName),
+        bufferGetterId(owner, accessorName),
         `get ${accessorName}`,
         0,
-        `get ${name}.prototype.${accessorName}`,
+        `get ${owner}.prototype.${accessorName}`,
         ["RequireInternalSlot"],
         [],
         false,
         "native",
       ),
     ),
-    ...members(`${name}.prototype`, methods),
+    ...members(`${owner}.prototype`, methods),
   ].map((row): NativeRealmIntrinsic => ({ ...row, heldWith: row.id }));
 }
+/**
+ * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; `from`, `of` and @@species are not modelled) with its
+ * prototype's rows, then each constructor (length 3, [[Prototype]] %TypedArray%) and its prototype ([[Prototype]]
+ * %TypedArray.prototype%), both with `BYTES_PER_ELEMENT` {!w, !e, !c}.
+ */
+const typedArrayRows = (): NativeRealmIntrinsic[] => [
+  ...bufferRows("TypedArray", { ...familyConstructor("TypedArray", 0, ["ThrowTypeError"]), aliases: [TYPED_ARRAY_ID] }),
+  ...TYPED_ARRAY_ELEMENTS.flatMap((element): NativeRealmIntrinsic[] => {
+    const name = `${element}Array` as const;
+    const size = data("BYTES_PER_ELEMENT", { kind: "number", value: ELEMENT_SIZE[element] }, false, false);
+    const ctor = familyConstructor(name, 3, ["AllocateTypedArray", "ToIndex", "IsDetachedBuffer"]);
+    return [
+      {
+        ...ctor,
+        prototype: TYPED_ARRAY_ID,
+        properties: [...ctor.properties, size],
+        identityOnly: [...ctor.identityOnly, "BYTES_PER_ELEMENT"],
+      },
+      {
+        ...familyPrototype(name, {}, [reference("constructor", intrinsicId(name)), size]),
+        prototype: TYPED_ARRAY_PROTOTYPE_ID,
+      },
+    ].map((row) => ({ ...row, heldWith: row.id }));
+  }),
+];
 const dataViewMethods: readonly Method[] = DATA_VIEW_METHODS.map((name) => [
   name,
   name.startsWith("set") ? 2 : 1,
@@ -1413,8 +1403,13 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...symbolRows(),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
-    ...bufferRows("ArrayBuffer", ["ToIndex", "AllocateArrayBuffer"], []),
-    ...bufferRows("DataView", ["RequireInternalSlot", "ToIndex", "OrdinaryCreateFromConstructor"], dataViewMethods),
+    ...bufferRows("ArrayBuffer", familyConstructor("ArrayBuffer", 1, ["ToIndex", "AllocateArrayBuffer"])),
+    ...bufferRows(
+      "DataView",
+      familyConstructor("DataView", 1, ["RequireInternalSlot", "ToIndex", "OrdinaryCreateFromConstructor"]),
+      dataViewMethods,
+    ),
+    ...typedArrayRows(),
   ];
   return rows.map((row) => ({
     ...row,

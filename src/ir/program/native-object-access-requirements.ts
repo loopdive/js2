@@ -378,6 +378,7 @@ function calculate(demands: NativeStringValueDemands) {
     const receiver = creation?.instruction;
     const receiverIntrinsicSelector =
       (feature === "js.object.own-names" ||
+        feature === "js.object.own-keys" ||
         (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
         ((constantKey === "prototype" || constantKey === undefined) &&
           (feature === "js.object.get" || feature === "js.object.own-descriptor"))) &&

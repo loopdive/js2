@@ -305,7 +305,10 @@ export const typeErrorAnswer = (
 ): IrInstr[] =>
   typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(instr, "js.value.undefined", [], result));
 
-/** A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. */
+/**
+ * A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. `resultType`: the
+ * access's answer, (#8005) a Boolean for Reflect.set.
+ */
 export function accessFunctionArguments(
   b: RealmErrorBuilders & Pick<ChainBuilders, "branch" | "selectorCall">,
   recv: IrValueId,
@@ -313,6 +316,7 @@ export function accessFunctionArguments(
   result: IrValueId,
   ordinary: (result: IrValueId) => IrInstr[],
   abort: (reason: string, result: IrValueId) => IrInstr[],
+  resultType: IrType = b.carrier,
 ): IrInstr[] {
   if (name !== "arguments") return ordinary(result);
   const [text, key, owns] = [b.fresh(), b.fresh(), b.fresh()];
@@ -320,7 +324,7 @@ export function accessFunctionArguments(
     b.text(SLOPPY_FUNCTION_OWN_CALLER_KEY, text),
     carried(text, key),
     ...b.selectorCall("js.object.has-own", [recv, key], 0, owns),
-    b.branch(owns, (r) => abort("a function's own arguments object", r), ordinary, result, b.carrier),
+    b.branch(owns, (r) => abort("a function's own arguments object", r), ordinary, result, resultType),
   ];
 }
 

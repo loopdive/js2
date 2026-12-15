@@ -4,7 +4,7 @@ import type { PhysicalModuleReservations } from "../../../wasm/physical/module-r
 import { buildJsonReviverBodies, type ReviverBodies } from "../../../runtime/wasmgc/values/json-reviver-bodies.js";
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
-import { nativeRealmOwnPropertyNamesDefinition } from "./native-realm-arrays.js";
+import { nativeRealmOwnKeyListDefinition } from "./native-realm-arrays.js";
 import type { NativeSourceObjectDependencies } from "./native-source-objects.js";
 
 const ext: ValType = { kind: "externref" },
@@ -65,5 +65,5 @@ export function fillJsonReviver(
   };
   const bodies = buildJsonReviverBodies(b, text, strings.nativeStrTypeIdx);
   for (const role of ["finish", "walk", "apply", "parse"] as const) tx.fillFunction(f[role], bodies[role]);
-  tx.fillFunction(f.names, nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, "js.object.own-enumerable-names"));
+  tx.fillFunction(f.names, nativeRealmOwnKeyListDefinition(tx, kernel, arrays, "js.object.own-enumerable-names"));
 }

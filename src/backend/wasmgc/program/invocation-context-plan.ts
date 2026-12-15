@@ -70,7 +70,7 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
       local[f] = 7;
     }
     const inspect = (i: Instr, mask: number) => {
-      if (i.op === "struct.new" && i.prototypeMethod) hasPrototypeMethod = true;
+      if (i.op === "struct.new" && i.sourceClosure?.method) hasPrototypeMethod = true;
       if (i.op === "ref.func") addr(i.funcIdx);
       if ("blockType" in i && i.blockType.kind === "type") immutableSignatures.add(i.blockType.typeIdx);
       const callee = target(i);

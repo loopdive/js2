@@ -16,6 +16,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { RealmConstruction } from "./dynamic-realm-calls.js";
 import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
 import { dynamicSymbolConstruction } from "./dynamic-symbol.js";
+import { dynamicTypedArrayConstruction } from "./dynamic-typed-array.js";
 import { gap } from "./dynamic-value-gap.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
 
@@ -48,6 +49,8 @@ export function dynamicRealmConstruction(
       return dynamicSymbolConstruction(b, instr, args);
     case "buffer":
       return dynamicBufferConstruction(b, instr, ctor, args);
+    case "typedArray":
+      return dynamicTypedArrayConstruction(b, instr, ctor.name, args);
     case "collection":
       return dynamicCollectionConstruction(b, instr, ctor, args);
   }

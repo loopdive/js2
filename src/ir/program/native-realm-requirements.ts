@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { KEYED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
-import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
-import { REALM_GLOBAL_NAMES, OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-keys.js";
+import { realmGlobalMayHold } from "./builtin-prototype-keys.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   BUFFER_CONSTRUCTORS,
   BUFFER_CONTRACTS,
+  TYPED_ARRAY_CONTRACTS,
   BUFFER_GETTER_IDS,
+  TYPED_ARRAY_ROW_IDS,
   DATE_ID,
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
@@ -362,6 +363,11 @@ const pinnedMembers =
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
+/** (#7932) What a realm holding the buffers holds whatever the program reads. */
+const BUFFER_BASE = [
+  ...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
+  ...BUFFER_GETTER_IDS,
+];
 const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
   // and a bound caught value is one (the one way a realm error becomes a program value).
@@ -445,7 +451,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   {
     members: [...familyIntrinsics(BUFFER_CONSTRUCTORS), ...BUFFER_GETTER_IDS],
     contracts: new Set(BUFFER_CONTRACTS),
-    base: [...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]), ...BUFFER_GETTER_IDS],
+    base: BUFFER_BASE,
     pinned: pinnedMembers([
       { name: "DataView", creates: (use) => use.feature === "js.object.create-data-view", always: [] },
     ]),
@@ -476,6 +482,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     ]),
     base: familyIntrinsics(["BigInt"]),
     throws: ["%SyntaxError%"],
+  },
+  // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
+  // their views are on.
+  {
+    members: TYPED_ARRAY_ROW_IDS,
+    contracts: new Set(TYPED_ARRAY_CONTRACTS),
+    base: [...BUFFER_BASE, ...TYPED_ARRAY_ROW_IDS],
   },
   // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and
   // methods as pinned, with the prototype's `size` getter.
@@ -682,20 +695,12 @@ function calculate(
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
     bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
   );
-  // (#7363) A global direct eval's `var` name, read through the global binding object by its constant key.
+  // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
+  // by its constant key.
   const evalPropertyKeys = access.uses.flatMap(({ feature, constantKey }) =>
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
-  if (
-    evalPropertyKeys.some(
-      (name) =>
-        isProvidedGlobalName(name) ||
-        REALM_GLOBAL_NAMES.has(name) ||
-        OBJECT_PROTOTYPE_KEYS.has(name) ||
-        Object.hasOwn(Object.prototype, name),
-    )
-  )
-    fail("eval property collides with an intrinsic");
+  if (evalPropertyKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
   const createdProperties = [
     ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
   ];

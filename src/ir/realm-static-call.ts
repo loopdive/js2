@@ -339,7 +339,12 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
       family === "error" ||
       (family === "regexp" && depth <= 1) ||
       (depth === 0 &&
-        (family === "date" || family === "array" || family === "bigint" || family === "symbol" || family === "buffer"))
+        (family === "date" ||
+          family === "array" ||
+          family === "bigint" ||
+          family === "symbol" ||
+          family === "buffer" ||
+          family === "typedArray"))
     )
       return true;
   }

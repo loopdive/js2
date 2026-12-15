@@ -476,6 +476,12 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.data-view-length",
   "js.object.data-view-get",
   "js.object.data-view-set",
+  "js.object.create-typed-array",
+  "js.object.create-typed-array-view",
+  "js.object.typed-array-length",
+  "js.object.typed-array-set",
+  "js.object.typed-array-key",
+  "js.object.typed-array-tag",
   "js.object.create-error",
   "js.object.error-to-string",
   "js.object.init-function",
@@ -487,6 +493,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.own-descriptor",
   "js.object.own-names",
   "js.object.own-enumerable-names",
+  "js.object.own-keys",
   "js.object.is-extensible",
   "js.object.prevent-extensions",
   "js.object.set-integrity",
@@ -553,20 +560,29 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
- * (#7574, #7710) The `Object` statics that answer a fresh realm array of an object's own string keys, each by the
- * contract that makes it: every key (GetOwnPropertyKeys), or the enumerable ones (EnumerableOwnProperties, key).
+ * (#7574, #7710, #8005) The realm's own-key lists, each a fresh realm array of an object's own keys, by the contract
+ * that makes it: the built-in that calls it and the keys it lists, every string key (GetOwnPropertyKeys), the
+ * enumerable ones (EnumerableOwnProperties, key) or every key, Symbols included ([[OwnPropertyKeys]]).
  */
-export const OWN_KEY_LIST_STATICS = Object.freeze({
-  getOwnPropertyNames: "js.object.own-names",
-  keys: "js.object.own-enumerable-names",
-} as const satisfies Readonly<Record<string, OrdinaryObjectRuntimeFeature>>);
-export type OwnKeyListContract = (typeof OWN_KEY_LIST_STATICS)[keyof typeof OWN_KEY_LIST_STATICS];
-export const isOwnKeyListStatic = (name: string | undefined): name is keyof typeof OWN_KEY_LIST_STATICS =>
-  name !== undefined && Object.hasOwn(OWN_KEY_LIST_STATICS, name);
-/** The contracts of {@link OWN_KEY_LIST_STATICS}: each makes an array. */
-export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OrdinaryObjectRuntimeFeature> = new Set(
-  Object.values(OWN_KEY_LIST_STATICS),
-);
+export const OWN_KEY_LISTS = Object.freeze({
+  "js.object.own-names": { owner: "Object", method: "getOwnPropertyNames", keys: "strings" },
+  "js.object.own-enumerable-names": { owner: "Object", method: "keys", keys: "enumerable-strings" },
+  "js.object.own-keys": { owner: "Reflect", method: "ownKeys", keys: "all" },
+} as const satisfies Readonly<
+  Partial<
+    Record<
+      OrdinaryObjectRuntimeFeature,
+      { owner: "Object" | "Reflect"; method: string; keys: "strings" | "enumerable-strings" | "all" }
+    >
+  >
+>);
+export type OwnKeyListContract = keyof typeof OWN_KEY_LISTS;
+export const OWN_KEY_LIST_CONTRACTS = Object.keys(OWN_KEY_LISTS) as readonly OwnKeyListContract[];
+/** The own-key list `owner.method` answers, if it answers one. */
+export const ownKeyListOf = (owner: "Object" | "Reflect", method: string | undefined): OwnKeyListContract | undefined =>
+  OWN_KEY_LIST_CONTRACTS.find(
+    (contract) => OWN_KEY_LISTS[contract].owner === owner && OWN_KEY_LISTS[contract].method === method,
+  );
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
   "native.js.object.create-arguments",
@@ -606,6 +622,12 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.data-view-length",
   "native.js.object.data-view-get",
   "native.js.object.data-view-set",
+  "native.js.object.create-typed-array",
+  "native.js.object.create-typed-array-view",
+  "native.js.object.typed-array-length",
+  "native.js.object.typed-array-set",
+  "native.js.object.typed-array-key",
+  "native.js.object.typed-array-tag",
   "native.js.object.create-error",
   "native.js.object.error-to-string",
   "native.js.object.init-function",
@@ -617,6 +639,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.own-descriptor",
   "native.js.object.own-names",
   "native.js.object.own-enumerable-names",
+  "native.js.object.own-keys",
   "native.js.object.is-extensible",
   "native.js.object.prevent-extensions",
   "native.js.object.set-integrity",
