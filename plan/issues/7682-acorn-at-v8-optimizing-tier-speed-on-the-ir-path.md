@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: performance
 area: ir, compiler
 goal: performance
-related: [4157, 3780, 7354, 743, 7683, 7981, 7983, 7984, 7985, 7986, 7987, 7988, 7989, 7990, 7991, 7992, 7993, 7994, 7995, 7996, 7997, 7998, 7999, 8000, 8001, 8002]
+related: [4157, 3780, 7354, 743, 7683, 7981, 7983, 7984, 7985, 7986, 7987, 7988, 7989, 7990, 7991, 7992, 7993, 7994, 7995, 7996, 7997, 7998, 7999, 8000, 8001, 8002, 8003, 8006]
 assignee: "ttraenkler/claude-perf"
 ---
 
@@ -60,6 +60,8 @@ public APIs checked on every build), warm self-parses through its
 | Session B | compact records and shared read identity (the state of `9eaea0239f`) | 39.13 ms | 4.25 ms | 9.2× slower | same file |
 | Session B | `9eaea0239f` against the same plus #7995 and #7996 (the state of `c44cbb9c41`) | 40.38 → 38.90 ms | 3.92 ms | 9.9× slower | 2026-12-15, its host, wall, six paired groups, run A of two, figures in [#7996](./7996-prepared-helper-layouts.md) |
 | Session B | the state of `c44cbb9c41` plus #7997 and the shared identity test (#7999, not merged) | 37.52 / 37.43 ms | 4.40 / 4.17 ms | 8.5 to 9.0× slower | 2026-12-15, its host, combined warm medians, two runs, from [its message](https://github.com/loopdive/js2/pull/7526#issuecomment-7744517639) |
+| Session B | `d8b6649902` against the same plus #8001, #8000 and #8003 (the state of `47a26a20ff`) | 37.76 → 34.66 ms | 3.88 ms | 8.9× slower | 2026-12-15, its host, warm medians, six rotated groups, 180 self-parses per arm, from [its message](https://github.com/loopdive/js2/pull/7526#issuecomment-7746257278) |
+| Session B | `47a26a20ff` against the same plus #8006 (not merged) | 35.137 → 34.428 ms | 3.953 ms | 8.7× slower | 2026-12-15, its host, six paired groups, from [its message](https://github.com/loopdive/js2/pull/7526#issuecomment-7747141371) |
 | Claude lane | `68cde243` | 98 ms | 8 to 9 ms | 11 to 12× slower | 2026-12-15, 400 warm parses, wall time, before the paired harness |
 
 The Claude lane's box was loaded for its rows after the first, so their ratios are
@@ -105,22 +107,29 @@ Raw module, one warm self-parse, every function entry counted by an
 instrumented copy of the module. Claude lane, 2026-12-15; the tool becomes a
 tracked script in #7986.
 
-| Per warm parse | `28614f83` | `c15b745da0` | `9eaea0239f` | `c44cbb9c41` | `8e6d1c1065` |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Function entries, total | 25,178,519 | 22,685,107 | 22,111,720 | 21,797,346 | 21,492,118 |
-| Kind tests called from Acorn's functions | 4,580,597 | 4,190,981 | 4,190,981 | 4,190,981 | 4,149,849 |
-| `__ordinary_object_findOwn` | 2,178,167 | 2,094,737 | 2,094,737 | 1,134,785 | 1,138,665 |
-| `__lookup_layout_own` / `__lookup_layout_parent` (new with #7996) | n/a | n/a | n/a | 472,470 / 173,108 | same |
-| `__get_with_property_read_base` | 1,647,737 | 1,647,737 | 1,647,737 | 1,647,737 | 1,212,606 |
-| `__typeof_number` / `_boolean` / `_bigint` | n/a | 1,714,051 / 1,508,888 / 1,357,375 | 1,522,922 / 1,317,759 / 1,166,246 | 1,522,922 / 1,317,759 / 1,166,246 | 41,132 more each (#8002) |
-| `__is_truthy` | 1,174,433 | 1,174,433 | 1,174,433 | 1,174,433 | 1,174,433 |
-| `__js_strict_eq` | 768,326 | 768,326 | 577,197 | 577,197 | 618,329 (#8002) |
-| `__unbox_number` / `__box_number` | 503,272 / 345,355 | same | same | same | same |
+| Per warm parse | `28614f83` | `c15b745da0` | `9eaea0239f` | `c44cbb9c41` | `8e6d1c1065` | `7ee47bbbb1` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Function entries, total | 25,178,519 | 22,685,107 | 22,111,720 | 21,797,346 | 21,492,118 | 18,809,401 |
+| Kind tests called from Acorn's functions | 4,580,597 | 4,190,981 | 4,190,981 | 4,190,981 | 4,149,849 | 4,149,849 |
+| `__ordinary_object_findOwn` | 2,178,167 | 2,094,737 | 2,094,737 | 1,134,785 | 1,138,665 | 1,012,421 |
+| `__lookup_layout_own` / `__lookup_layout_parent` (new with #7996) | n/a | n/a | n/a | 472,470 / 173,108 | same | same |
+| `__get_with_property_read_base` | 1,647,737 | 1,647,737 | 1,647,737 | 1,647,737 | 1,212,606 | 1,212,606 |
+| `__typeof_number` / `_boolean` / `_bigint` | n/a | 1,714,051 / 1,508,888 / 1,357,375 | 1,522,922 / 1,317,759 / 1,166,246 | 1,522,922 / 1,317,759 / 1,166,246 | 41,132 more each (#8002) | 1,152,799 / 947,636 / 796,123 |
+| `__is_truthy` | 1,174,433 | 1,174,433 | 1,174,433 | 1,174,433 | 1,174,433 | 1,174,433 |
+| `__js_strict_eq` | 768,326 | 768,326 | 577,197 | 577,197 | 618,329 (#8002) | 333,318 |
+| `__unbox_number` / `__box_number` | 503,272 / 345,355 | same | same | same | same | same |
 
 On `8e6d1c1065` Session B's #7997 took 435,131 reads off the shared read
 helper. The same main carries a regression from the `Reflect` work (#7979):
 every `new` makes four more helper calls, 41,132 times per parse;
 [#8002](./8002-prepared-new-source-closure-test-first.md) removes them.
+
+On `7ee47bbbb1` (census 2026-12-15 19:33 UTC, same script and box) Session B's
+#7999, #8000, #8001 and #8003 took the total from 21.49 to 18.81 million
+(12.5 % fewer): `builtins:match` 777,869 → 319,622, `builtins:bag` 661,345 →
+203,098, each of the three kind tests 411,255 fewer, and `__js_strict_eq`
+618,329 → 333,318 with the cheaper `__same_read_object` (308,905) in its place.
+The `new` regression is still in this column.
 
 Further counts on `9eaea0239f` (unchanged on `c44cbb9c41`): `__closure_receiver` 896,494, `builtins:match`
 819,419, `builtins:bag` 661,763, `__str_flatten` 485,813, `__box_boolean`
@@ -255,6 +264,8 @@ Done:
 | [#7984](./7984-prepared-receiver-paths.md) one provenance for property reads in numeric and identity checks | Session B | merged 2026-12-15; four helpers −191,129 calls each |
 | [#7995](./7995-prepared-prototype-absence.md) prototype absence proved once per bucket | Session B | merged 2026-12-15 |
 | #7997 validated own fields shared across the reads of one module binding | Session B | merged 2026-12-15 ([PR 8067](https://github.com/loopdive/js2/pull/8067)); the shared read helper 1,647,737 → 1,212,606 calls per parse |
+| [#7999](./7999-prepared-field-identity.md) one identity comparison for a read against a known object | Session B | merged 2026-12-15 ([PR 8071](https://github.com/loopdive/js2/pull/8071)); `__js_strict_eq` 618,329 → 333,318 calls per parse |
+| [#8001](./8001-prepared-positive-prototype-data.md) reuse of live prototype data on built-ins, [#8000](./8000-prepared-shared-record-keys.md) shared key sequences for compact records, [#8003](./8003-prepared-resolved-storage.md) resolved storage reused for ordinary property access | Session B | merged 2026-12-15 ([PR 8073](https://github.com/loopdive/js2/pull/8073), [PR 8074](https://github.com/loopdive/js2/pull/8074), [PR 8076](https://github.com/loopdive/js2/pull/8076)); together 8.52 % less paired warm wall and 23.55 % less retained heap per tree on its host |
 | [#7996](./7996-prepared-helper-layouts.md) receiver layouts reused inside internal helpers | Session B | merged 2026-12-15; own-property searches 2,094,737 → 1,134,785, with 645,578 cheaper layout lookups in their place; both changes together 2.85 % and 4.45 % less paired warm wall on its host |
 
 Open, in the order they can start:
@@ -262,20 +273,18 @@ Open, in the order they can start:
 | Child | Lane | Removes | Needs | State |
 | --- | --- | --- | --- | --- |
 | [#7993](./7993-prepared-flat-oversized-string-literals.md) an oversized string literal is built flat, once | Claude | the rope in the benchmark input | nothing | in review, draft [PR 8065](https://github.com/loopdive/js2/pull/8065): `__new_flat_string_if_needed` 147,219 → 33 calls per parse |
-| #8002 `new` tests for a source function first | Claude | 164,528 helper calls per parse that #7979 added to `new` (estimate from the census) | nothing | in progress |
-| [#7986](./7986-acorn-tracked-benchmark.md) tracked benchmark: paired timing, the call census, the micro-tokenizer, CI | Claude | guessing; gives every lane the same instruments | nothing | plan |
-| [#7998](./7998-prepared-module-boundary-evaluate-once.md) module boundary: start-up runs once, a failed start-up closes the module, the host cannot write exported bindings | Claude | three ways the host can make a start-up fact false (measured on a compiled module) | nothing | plan |
-| [#7985](./7985-prepared-program-facts-constructors-fields-callees.md) whole-program facts: constructors, fields, kinds, callees (revision 2: closed world, sound or off) | Claude | nothing alone; every proof below asks it | #7998 | plan, critical path; prototype being measured |
-| [#7991](./7991-prepared-kind-facts-in-legalization.md) kind facts in legalization: learned from completed operations, never worse than no fact | Claude | repeated kind tests and TypeError arms inside a function | nothing for local learning | plan |
+| [#8002](./8002-prepared-new-source-closure-test-first.md) `new` tests for a source function first | Claude | 123,396 function entries per parse that #7979 added to `new` (measured against `d8b6649902`: 20,660,979 → 20,537,583; the first estimate of 164,528 was wrong, the layout test calls `builtins:match` itself) | nothing | in review, draft [PR 8078](https://github.com/loopdive/js2/pull/8078) |
+| [#7986](./7986-acorn-tracked-benchmark.md) tracked benchmark: paired timing, the call census, the micro-tokenizer, CI | Claude | guessing; gives every lane the same instruments | nothing | plan drafted (six slices), review running |
+| [#7998](./7998-prepared-module-boundary-evaluate-once.md) module boundary: start-up runs once, a failed start-up closes the module, the host cannot write exported bindings | Claude | three ways the host can make a start-up fact false (measured on a compiled module) | nothing | plan drafted, review running |
+| [#7985](./7985-prepared-program-facts-constructors-fields-callees.md) whole-program facts: constructors, fields, kinds, callees (revision 2: closed world, sound or off) | Claude | nothing alone; every proof below asks it | #7998 | revision 3 being written (design document plus one issue per slice); critical path. Prototype, 2026-12-15: 318 hazard programs, none contradicted; on Acorn no run-time observation outside the facts, 82.7 % of executed field reads proved own-present and 98.6 % of method calls with exactly one callee (interim) |
+| [#7991](./7991-prepared-kind-facts-in-legalization.md) kind facts in legalization: learned from completed operations, never worse than no fact | Claude | repeated kind tests and TypeError arms inside a function | nothing for local learning | plan drafted, review running |
 | [#7989](./7989-prepared-native-string-operations.md) native operations on a value known to be a string | Claude | `charCodeAt`, `length`, `slice` through generic calls (332,553 `charCodeAt` calls) | nothing for the guarded form; #7985 for the unguarded one | plan |
-| [#7992](./7992-prepared-dense-array-elements.md) array elements in a dense vector | Claude, hooks agreed with B | index-key conversion and bucket searches for elements | nothing | plan |
-| #7987 typed values in function bodies: proved fields, locals and operators stay typed | Claude | boxing, kind tests and generic reads of proved fields | #7985; B's slot lowering for the physical form | plan next |
+| [#7992](./7992-prepared-dense-array-elements.md) array elements in a dense vector | Claude, hooks agreed with B | index-key conversion and bucket searches for elements | nothing | plan drafted, review running; six requests to Session B's files |
+| #7987 typed values in function bodies: proved fields, locals and operators stay typed | Claude | boxing, kind tests and generic reads of proved fields | #7985; B's slot lowering for the physical form | plan drafted, review running; its slices 1 and 2 need nothing from #7985 |
 | #7988 direct calls and typed function entries | Claude | the property read, receiver check and argument boxing of a call with one callee | #7985 | plan next |
 | #7990 values that never change after start-up | Claude | 729,884 reads per parse (`types$1`, keyword tables) | #7985 | plan next |
 | #7994 tight scalar loops: integer positions, hoisted string access, checks proved away | Claude | the remaining 3× on typed scanner loops | #7987, #7989 | plan next |
-| #7999 one identity comparison for a read against a known object | Session B | generic strict equality on object pairs (285,011 of 308,905 guarded comparisons take reference equality) | nothing; #7990 feeds its proved arm | in review, [PR 8071](https://github.com/loopdive/js2/pull/8071) |
-| #8000 shared immutable key sequences for compact records | Session B | per-object key storage | nothing | in progress |
-| #8001 reuse of live prototype data on built-ins | Session B | 63,122 of 253,046 built-in lookups (its binary experiment) | nothing | in review, [PR 8073](https://github.com/loopdive/js2/pull/8073) |
+| #8006 typed Prepared property keys; a proven own-key absence kept across a shared shape transition | Session B | 104,655 ordinary misses per parse | nothing | in review, [PR 8079](https://github.com/loopdive/js2/pull/8079) |
 | Direct own fields in the backend, then accessor inlining | Session B | the physical read of a proved field | #7987's operation | next |
 
 ## Contract between the lanes
