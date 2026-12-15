@@ -9,6 +9,7 @@ import {
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
+import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
@@ -909,6 +910,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...BUFFER_CONSTRUCTORS.flatMap((name) => [intrinsicId(name), `%${name}.prototype%`]),
   ...BUFFER_GETTER_IDS,
   ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
+  ...plainObjectIds(REFLECT),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -1408,9 +1410,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     globalObjectRow,
     ...arrayRows(),
     ...dateRows(),
-    ...plainObjectRows(MATH),
-    ...plainObjectRows(CONSOLE),
-    ...plainObjectRows(JSON_OBJECT),
+    ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
     ...bigintRows(),
     ...symbolRows(),
     ...regexpRows(),

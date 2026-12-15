@@ -55,6 +55,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
+  /** (#7979) The built-ins a value may be that have no [[Construct]] (`heldNonConstructors`), for Reflect.construct. */
+  readonly nonConstructors: readonly string[];
 };
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -101,11 +103,23 @@ export function toPropertyKey(
 }
 
 /** The evaluated operands reach HasProperty without reading a property or converting a key on a primitive RHS. */
-export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [receiver, operand] = instr.args as readonly [IrValueId, IrValueId];
+export const dynamicHasProperty = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  hasProperty(b, instr, instr.args[0]!, instr.args[1]!, "Cannot use 'in' operator on a non-object", instr.result!);
+
+/**
+ * HasProperty(receiver, ToPropertyKey(operand)) into the Boolean `result`, after a TypeError with `message` for a
+ * receiver that is no object: the `in` operator's steps and (#7979) Reflect.has's.
+ */
+export function hasProperty(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  receiver: IrValueId,
+  operand: IrValueId,
+  message: string,
+  result: IrValueId,
+): IrInstr[] {
   const valid = b.holds(instr, receiver, b.admitted.filter(served));
-  const invalid = (r: IrValueId) =>
-    typeErrorThen({ ...b, carrier: CARRIER }, "Cannot use 'in' operator on a non-object", booleanConst(false, r));
+  const invalid = (r: IrValueId) => typeErrorThen({ ...b, carrier: CARRIER }, message, booleanConst(false, r));
   const lookup = (r: IrValueId): IrInstr[] => {
     const literal = constantOperandOf(b.definitions, operand);
     const known =
@@ -115,7 +129,7 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
     const resolved = known === "valueOf" && holdsFamily(b.program, "object");
     const safeMiss =
       known !== undefined &&
-      !isRealmCatalogKey(known, holdsFamily(b.program, "collection")) &&
+      !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
       !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
     const [key, found] = [b.fresh(), b.fresh()];
     const query = [
@@ -144,7 +158,6 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
       ),
     ];
   };
-  const result = instr.result!;
   if (valid.known !== undefined) return valid.known ? lookup(result) : invalid(result);
   return [...valid.instrs, b.branch(valid.cond, lookup, invalid, result, BOOLEAN)];
 }
@@ -167,16 +180,29 @@ export function objectStaticTest(
   callee: IrValueId,
   args: readonly IrValueId[],
 ): BuiltinMethodTest {
-  const missing = Array.from({ length: Math.max(0, nativeObjectStatic(name)!.length - args.length) }, () => b.fresh());
+  return identityTest(b, instr, objectStaticId(name), callee, (r) => {
+    const padded = paddedArguments(b, instr, args, nativeObjectStatic(name)!.length);
+    return [...padded.instrs, ...objectStatic(b, instr, name, padded.values, r)];
+  });
+}
+
+/** `args` padded with `undefined` to `length` (a built-in's arguments the call lacks): their definitions and the list. */
+export function paddedArguments(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  args: readonly IrValueId[],
+  length: number,
+): { readonly instrs: IrInstr[]; readonly values: readonly IrValueId[] } {
+  const missing = Array.from({ length: Math.max(0, length - args.length) }, () => b.fresh());
   missing.forEach((value) => b.kinds.learn(value, ["undefined"]));
-  return identityTest(b, instr, objectStaticId(name), callee, (r) => [
-    ...missing.map((value) => b.intrinsic(instr, "js.value.undefined", [], value)),
-    ...objectStatic(b, instr, name, [...args, ...missing], r),
-  ]);
+  return {
+    instrs: missing.map((value) => b.intrinsic(instr, "js.value.undefined", [], value)),
+    values: [...args, ...missing],
+  };
 }
 
 /** The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). */
-function objectStatic(
+export function objectStatic(
   b: ObjectStaticBuilders,
   instr: Call,
   name: NativeObjectStatic,

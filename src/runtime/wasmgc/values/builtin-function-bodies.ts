@@ -41,6 +41,8 @@ export interface BuiltinFunctionEntryOperands {
   readonly supplied?: FuncHandle;
   /** `object-prototype`, `function-prototype`, or (#7354 G1) an earlier entry's id. */
   readonly prototype: string;
+  /** (#7979) The catalog's IsConstructor: a function that is not gets its bag's not-a-constructor bit. */
+  readonly constructible: boolean;
   readonly properties: RealmFamilyOperands["entries"][number]["properties"];
   /** (#7350 B3a) The catalog models only this entry's identity: a miss among its own properties aborts. */
   readonly identityOnly?: true;
@@ -208,6 +210,57 @@ export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperan
     ],
   };
 }
+/** The realm `$Object`'s flags field (`ordinaryParent` reads its null-prototype bit 0x80 there). */
+const OBJECT_FLAGS_FIELD = 4;
+/**
+ * (#7354 O2) A bit of a function's bag's flags, free on the realm `$Object`: the function has no [[Construct]]. The
+ * legacy codegen's positive `OBJ_FLAG_CONSTRUCTOR` (0x20, `builtin-callable-brand.ts`) brands its own objects, not this
+ * realm's.
+ */
+const NOT_CONSTRUCTOR = 0x40;
+/** The bag the externref `bag` leaves, as the realm's `$Object`. */
+function bagObject(kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">, bag: readonly Instr[]): Instr[] {
+  return [...bag, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: kernel.objectTypeIdx }];
+}
+const flagsOf = (kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): Instr => ({
+  op: "struct.get",
+  typeIdx: kernel.objectTypeIdx,
+  fieldIdx: OBJECT_FLAGS_FIELD,
+});
+
+/**
+ * Sets the {@link NOT_CONSTRUCTOR} bit of the bag that `bag` leaves (an externref; read twice, so a local's or a
+ * global's field): a source function without [[Construct]], and (#7979) a built-in function the catalog does not mark
+ * constructible.
+ */
+export function markNotConstructor(
+  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
+  bag: readonly Instr[],
+): Instr[] {
+  return [
+    ...bagObject(kernel, structuredClone(bag)),
+    ...bagObject(kernel, structuredClone(bag)),
+    flagsOf(kernel),
+    { op: "i32.const", value: NOT_CONSTRUCTOR },
+    { op: "i32.or" },
+    { op: "struct.set", typeIdx: kernel.objectTypeIdx, fieldIdx: OBJECT_FLAGS_FIELD },
+  ];
+}
+
+/** (#7354 O2) IsConstructor of the function whose bag `bag` leaves: its not-a-constructor bit is clear. */
+export function isConstructorBit(
+  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
+  bag: readonly Instr[],
+): Instr[] {
+  return [
+    ...bagObject(kernel, bag),
+    flagsOf(kernel),
+    { op: "i32.const", value: NOT_CONSTRUCTOR },
+    { op: "i32.and" },
+    { op: "i32.eqz" },
+  ];
+}
+
 /**
  * OrdinaryFunctionCreate's `length`, then SetFunctionName's `name`: non-writable, non-enumerable, configurable data
  * properties (descriptor word 0xbc). Builtin and (#7354 C) source functions share it; each supplies the object it
@@ -281,6 +334,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
       [{ op: "f64.const", value: entry.initialLength }],
       [...entry.initialName, { op: "extern.convert_any" }],
     );
+    if (!entry.constructible) body.push(...markNotConstructor(d, bag()));
     // (#7354 P1) A method is Object.prototype's writable, non-enumerable, configurable data property, keyed by its name.
     if (entry.behavior === "object-prototype-method")
       body.push(

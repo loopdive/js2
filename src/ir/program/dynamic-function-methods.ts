@@ -38,7 +38,13 @@ import {
 } from "./dynamic-realm-calls.js";
 import { readArrayLikeLength } from "./dynamic-array-like.js";
 import { nonNegative } from "./dynamic-number-steps.js";
-import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  MEMBER_ACCESS_ARM,
+  holdsFamily,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
 
@@ -127,24 +133,26 @@ function listElementTest(
 }
 
 /**
- * §20.2.3.1 Function.prototype.apply(thisArg, argArray): no arguments for an `undefined` or `null` argArray;
- * CreateListFromArrayLike's TypeError for any other primitive; an object's or a function's elements up to
- * ToLength(Get(argArray, "length")), read in index order. An object whose own index properties the realm lacks
- * (a String object, `unlessStringObject`) and a list above {@link LIST_LIMIT} are the run-time abort.
+ * §7.3.19 CreateListFromArrayLike(argArray) as the dispatcher's argument list, then `then` over it: an object's or a
+ * function's elements up to ToLength(Get(argArray, "length")), read in index order; a TypeError for a primitive, but
+ * for an `undefined` or `null` argArray where `nullishIsEmpty` (Function.prototype.apply's step 3: no arguments). An
+ * object whose own index properties the realm lacks (a String object, `unlessStringObject`) and a list above
+ * {@link LIST_LIMIT} are the run-time abort.
  */
-function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const { instr, receiver } = call;
-  const [thisArg, argArray] = call.args as [IrValueId, IrValueId];
-  const callWith = (count: IrValueId, r: IrValueId): IrInstr[] => {
+export function withArgumentList(
+  b: FunctionMethodBuilders,
+  instr: IrInstr,
+  argArray: IrValueId,
+  nullishIsEmpty: boolean,
+  then: (list: IrValueId) => Arm,
+): Arm {
+  const listOf = (count: IrValueId, r: IrValueId): IrInstr[] => {
     const list = b.fresh();
-    return [
-      closureCall(IR_CLOSURE_ARGUMENT_LIST, [argArray, count], list),
-      closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [receiver, thisArg, list], r),
-    ];
+    return [closureCall(IR_CLOSURE_ARGUMENT_LIST, [argArray, count], list), ...then(list)(r)];
   };
   const none: Arm = (r) => {
     const zero = b.fresh();
-    return [numberConst(0, zero), ...callWith(zero, r)];
+    return [numberConst(0, zero), ...listOf(zero, r)];
   };
   const arrayLike: Arm = (r) => {
     const [count, limit, short] = Array.from({ length: 3 }, b.fresh);
@@ -154,23 +162,35 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
       { kind: "binary", op: "f64.le", lhs: count, rhs: limit, result: short, resultType: BOOLEAN },
       b.branch(
         short,
-        (s) => callWith(count, s),
-        (s) => b.abort(instr, `Function.prototype.apply with a list of more than ${LIST_LIMIT} elements`, s),
+        (s) => listOf(count, s),
+        (s) => b.abort(instr, `an argument list of more than ${LIST_LIMIT} elements`, s),
         r,
         CARRIER,
       ),
     ];
   };
   const byList = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    MEMBER_ACCESS_ARM[kind] === "type-error"
+    nullishIsEmpty && MEMBER_ACCESS_ARM[kind] === "type-error"
       ? none(r)
       : IS_OBJECT[kind]
         ? unlessStringObject(b, instr, b.program, argArray, undefined, arrayLike)(r)
         : typeErrorAnswer(b, instr, "CreateListFromArrayLike called on non-object", r);
+  return (r) => b.kindChain(instr, argArray, r, byList, b.kinds.kindsOf(argArray), CARRIER);
+}
+
+/** Call(`fn`, `thisArg`, the dispatcher's argument `list`) into `result`. */
+export const callWithList =
+  (fn: IrValueId, thisArg: IrValueId) =>
+  (list: IrValueId): Arm =>
+  (r) => [closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [fn, thisArg, list], r)];
+
+/** §20.2.3.1 Function.prototype.apply(thisArg, argArray): Call(`this`, thisArg, the list of argArray). */
+function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const [thisArg, argArray] = call.args as [IrValueId, IrValueId];
   return whereCallable(
     b,
     call,
-    (r) => b.kindChain(instr, argArray, r, byList, b.kinds.kindsOf(argArray), CARRIER),
+    withArgumentList(b, call.instr, argArray, true, callWithList(call.receiver, thisArg)),
     result,
   );
 }
@@ -252,7 +272,7 @@ function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId
 
 /**
  * The caller's rungs for Function.prototype's methods, in the order it tests them: the list loop's element read where
- * the source spells `apply`; a bound function's [[Call]] where it spells `bind`; then `call`, `apply` and `bind`, each
+ * the source spells `apply` or (#7979) names `Reflect` (`withArgumentList`); a bound function's [[Call]] where it spells `bind`; then `call`, `apply` and `bind`, each
  * where it is spelled (a method call `f.call(…)` reaches the caller through the dispatcher's built-in arm, so no site
  * tests them).
  */
@@ -272,7 +292,7 @@ export function functionMethodRungs(program: LegalizationProgram): CallerRung[] 
         ]
       : [];
   return [
-    ...(spelled("apply") ? [{ ids: [], test: listElementTest }] : []),
+    ...(spelled("apply") || holdsFamily(program, "reflect") ? [{ ids: [], test: listElementTest }] : []),
     ...(bindsFunctions(program)
       ? [
           {

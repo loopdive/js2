@@ -157,6 +157,15 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%console.error%",
       "%console.info%",
       "%console.debug%",
+      // (#7979) the native Reflect functions
+      "%Reflect.apply%",
+      "%Reflect.construct%",
+      "%Reflect.defineProperty%",
+      "%Reflect.getOwnPropertyDescriptor%",
+      "%Reflect.getPrototypeOf%",
+      "%Reflect.has%",
+      "%Reflect.isExtensible%",
+      "%Reflect.preventExtensions%",
       // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
       "%BigInt%",
       "%BigInt.prototype.toString%",
