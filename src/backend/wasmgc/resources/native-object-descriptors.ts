@@ -265,6 +265,7 @@ export function fillNativeObjectDescriptorResources(
     messages: messages.map(literal),
   });
   const common = {
+    mappedArguments: d.access.uses.some((use) => use.feature === "js.object.bind-argument"),
     objectTypeIdx: lookup.layouts.object.typeIndex,
     propEntryTypeIdx: lookup.layouts.propEntry.typeIndex,
     objFindIdx: d.storageDependencies.lookup.findOwn.handle,

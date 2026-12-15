@@ -17,10 +17,11 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
 import { realmCall, typeErrorThen, unlessUndefined } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
-import { IS_OBJECT, holdsFamily, holdsRegExpExec } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
-import { type Arm, I32, booleanConst } from "./dynamic-value-chains.js";
+import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import { regexpSearchResult } from "./regexp-search-result.js";
 import { globalMatch } from "./regexp-global-match.js";
 import { stringReplace } from "./dynamic-string-replace.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
@@ -36,7 +37,6 @@ const OBJECT_KINDS = ["object", "function"] as const;
 /** RegExp.prototype.test applies ToString before RegExpExec and reports whether it returned an object. */
 export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver, args } = call;
-  const objects = b.admitted.filter((kind) => IS_OBJECT[kind]);
   const incompatible = (r: IrValueId): IrInstr[] =>
     regexpTypeError(b, call, "RegExp.prototype.test requires an object receiver", r);
   const object: Arm = (r) => {
@@ -53,8 +53,8 @@ export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: I
       ),
     ];
   };
-  const isObject = b.fresh();
-  return [...b.anyKind(instr, objects, receiver, isObject), b.branch(isObject, object, incompatible, result, CARRIER)];
+  const isObject = holdsObject(b, instr, receiver);
+  return [...isObject.instrs, b.branch(isObject.cond, object, incompatible, result, CARRIER)];
 }
 
 /** RegExp.prototype.exec is RegExpBuiltinExec on a branded receiver: the brand, then ToString, then the match. */
@@ -407,21 +407,23 @@ export function hasDefaultRegExpMatch(
 }
 
 /**
- * (#7920) String.prototype.match past RequireObjectCoercible (§22.1.3.13) for the realm's default @@match
- * (§22.2.6.8): `regexp` itself where it is %RegExp.prototype% or inherits from it ({@link hasDefaultRegExpMatch}),
- * else a RegExp the realm constructs from ToString(`regexp`) (`""` for `undefined`). ToString(this), then Get(rx, "flags"):
- * a non-global rx answers RegExpExec once ({@link execDispatch}), a global one every match ({@link globalMatch}). A
- * program that may override Symbol.match, one whose literals need a match's `indices`, and a pattern the realm cannot
- * compile are the run-time abort.
+ * With the realm's original @@match and @@search, both string methods select the same receiver and perform the same
+ * RegExpExec. Only @@match reads flags and collects global matches. @@search saves and restores lastIndex around
+ * a single execution and returns the index property of the result.
  */
-export function regexpMatch(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+export function regexpMatchOrSearch(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  method: "match" | "search",
+  result: IrValueId,
+): IrInstr[] {
   const {
     instr,
     receiver,
     args: [pattern],
   } = call;
-  const unsupported = methodAbort(b, instr, "String.prototype.match");
-  if (b.program.objects.namesSymbol) return unsupported("in a program that may override Symbol.match")(result);
+  const unsupported = methodAbort(b, instr, `String.prototype.${method}`);
+  if (b.program.objects.namesSymbol) return unsupported(`in a program that may override Symbol.${method}`)(result);
   if (!holdsRegExpExec(b.program.objects))
     return unsupported("in a program whose RegExp literals may need indices")(result);
   const [subject, name, key, flags, text, ref, reg] = Array.from({ length: 7 }, b.fresh);
@@ -444,6 +446,7 @@ export function regexpMatch(b: ObjectStaticBuilders, call: BuiltinCall, result: 
       r,
     );
   const match: Arm = (r) => {
+    if (method === "search") return regexpSearchResult(b, instr, reg, once, r);
     const body: IrInstr[] = [
       b.text("flags", name),
       carried(name, key),

@@ -272,10 +272,39 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     ["`delete`", "delete Function;"],
     ["a write through globalThis", "globalThis.Function = function () {};"],
     ["a write through script `this`", "this.Function = 1;"],
-    ["a sloppy function whose own `this` escapes", "function f() { return this; }\nvar h = f;\nh();"],
-    ["a dynamic body whose own `this` escapes", 'Function("return this");'],
   ])("refuses by name when the program has %s", async (_label, rest) => {
     const source = `Function("return 1");\n${rest}`;
+    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
+  });
+
+  it.each([
+    [
+      "the sloppy global receiver retains its identity",
+      'function getReceiver() { return this; } var alias = getReceiver(); if (Function("return this")() !== alias) throw 1;',
+    ],
+    [
+      "a dynamic function still binds its receiver in a strict script",
+      '"use strict"; var f = new Function("return typeof this"); if (f() !== "object") throw 1;',
+    ],
+  ])("accepts a receiver escape without a write to Function: %s", async (_label, source) => {
+    for (const [, settings] of SETTINGS) expect(await runs(source, settings)).toBe("ran");
+  });
+
+  it.each([
+    ["a computed assignment", 'var key = "Func" + "tion"; g[key] = function() {};'],
+    ["deletion", 'delete g["Function"];'],
+    ["a getter", 'Object.defineProperty(g, "Function", { get: function() { return 1; } });'],
+    ["an aliased Object.assign", "var assign = Object.assign; assign(g, { Function: function() {} });"],
+    ["an aliased Reflect.set", 'var set = Reflect.set; set(g, "Function", function() {});'],
+    ["an unknown eval source", 'var input = "this.Function = 1"; (0, eval)(input);'],
+    ["a write inside a literal body", 'Function("x", "x.Function = 1")(g);'],
+  ])("refuses a possible write through the escaped receiver: %s", async (_label, write) => {
+    const source = `function getReceiver() { return this; } var g = getReceiver(); ${write} Function("return 1");`;
+    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
+  });
+
+  it("checks a write through the result after the first constructor lookup", async () => {
+    const source = 'var g = Function("return this")(); var key = "Func" + "tion"; g[key] = function() {}';
     expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
   });
 
@@ -305,23 +334,23 @@ describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admi
 
   // RV-PR7556 finding 5: a failing Function text must not take the eval texts with it.
   it.each(SETTINGS)("keeps the eval texts when a Function text fails (%s)", async (_setting, settings) => {
-    // (#7662) `arguments[1]` lowers now; a default parameter still does not.
-    const source = 'eval("1;");\ndo { break; Function("b = 1", "return b"); } while (false);';
+    // The dynamic import is a valid Function body whose IR unit cannot lower.
+    const source = 'eval("1;");\ndo { break; Function("specifier", "return import(specifier)"); } while (false);';
     expect(await sourcesOf(source, settings)).toEqual(["test.js", "<eval:0>.js"]);
   });
 
   it("compiles a never-run site whose body does not lower exactly as without the site", async () => {
-    // `b = 1`: a default parameter, not in the IR's scope. The parenthesized argument is no site.
-    const site = await binary(deadSites('Function("b = 1", "return b");'));
-    const none = await binary(deadSites('Function(("b = 1"), "return b");'));
+    // The parenthesized parameter string prevents the comparison source from becoming a literal site.
+    const site = await binary(deadSites('Function("specifier", "return import(specifier)");'));
+    const none = await binary(deadSites('Function(("specifier"), "return import(specifier)");'));
     expect(site).toBeDefined();
     expect(site).toEqual(none);
   });
 
   it("answers a reached site whose body does not lower with the body's own refusal", async () => {
-    expect(errorsOf(await compile('Function("b = 1", "return b")();', options, undefined, "refuse"))).toEqual([
-      "ir/from-ast: rest/default/optional param not in Phase 1 IR scope (__js2wasm_dynamic_function_0)",
-    ]);
+    expect(
+      errorsOf(await compile('Function("specifier", "return import(specifier)")();', options, undefined, "refuse")),
+    ).toEqual(["ir/from-ast: unsupported expression kind ImportKeyword in __js2wasm_dynamic_function_0"]);
   });
 });
 

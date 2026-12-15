@@ -15,10 +15,11 @@ import {
 } from "./builtin-prototype-keys.js";
 import { stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { stringOwnsKey } from "./string-own-properties.js";
-import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
 import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { CARRIER } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 
 /** (#7486) The reasons of the run-time aborts below. */
 const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
@@ -51,7 +52,7 @@ export const ownPropertyOfKind =
       case "function": {
         const own: Arm = (s) =>
           boxedBoolean(b, instr, (t) => b.selectorCall("js.object.has-own", [object, key], Number(enumerable), t), s);
-        return unlessUnheldOwnKey(b, instr, program, object, known, own)(r);
+        return unlessUnheldOwnKey(b, instr, program, object, known, own, key)(r);
       }
       default:
         return kind !== "string"
@@ -73,6 +74,7 @@ export function unlessUnheldOwnKey(
   object: IrValueId,
   key: string | undefined,
   then: Arm,
+  keyValue?: IrValueId,
 ): Arm {
   const partial = (
     [
@@ -84,7 +86,42 @@ export function unlessUnheldOwnKey(
       ? [() => identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r))]
       : [],
   );
-  return builtinMethodChain(b, partial, then, CARRIER);
+  const symbols =
+    key === undefined && keyValue !== undefined ? unheldSymbolKeyTests(b, instr, program, object, keyValue) : [];
+  return builtinMethodChain(b, [...partial, ...symbols], then, CARRIER);
+}
+
+/**
+ * (#7934) Whether `object` is a built-in whose own property under a well-known symbol the realm leaves out
+ * (`unheldSymbolKeyOwners`) and `key` is that symbol, each answering the run-time abort: the realm would answer
+ * "absent".
+ */
+function unheldSymbolKeyTests(
+  b: ChainBuilders,
+  instr: IrInstr,
+  program: LegalizationProgram,
+  object: IrValueId,
+  key: IrValueId,
+): (() => BuiltinMethodTest)[] {
+  if (!b.kinds.kindsOf(key).includes("symbol")) return [];
+  return [...unheldSymbolKeyOwners(program, b.admitted)].flatMap(([name, owners]) =>
+    owners.map((id) => () => {
+      const owner = identityTest(b, instr, id, object, (r) =>
+        b.abort(instr, `the realm does not hold ${id}[Symbol.${name}]`, r),
+      );
+      const [symbol, keyed, cond] = [b.fresh(), b.fresh(), b.fresh()];
+      return {
+        ...owner,
+        instrs: [
+          ...owner.instrs,
+          ...wellKnownSymbol(b, name, symbol),
+          b.intrinsic(instr, "js.value.strict_eq", [key, symbol], keyed),
+          { kind: "binary", op: "i32.and", lhs: owner.cond, rhs: keyed, result: cond, resultType: BOOLEAN },
+        ],
+        cond,
+      };
+    }),
+  );
 }
 
 /**

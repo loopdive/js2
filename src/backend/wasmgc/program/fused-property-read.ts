@@ -7,7 +7,10 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
+import { fusePropertyNumbers, type NativeNumberSlots } from "./fused-property-numbers.js";
+
 interface PropertyReadSlots {
+  readonly numbers?: NativeNumberSlots;
   readonly get: number;
   readonly guard: number;
   readonly normalize: number;
@@ -234,7 +237,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     ],
     exported: false,
   });
-  return {
+  const emitted = {
     ...closed,
     functions,
     types: [
@@ -251,5 +254,6 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
         init: [...diagnosticSlots, { op: "array.new_fixed", typeIdx: tableType, length: diagnosticSlots.length }],
       },
     ],
-  };
+  } satisfies M;
+  return slots.numbers ? fusePropertyNumbers(emitted, slots.numbers, [slots.get, helper], rewriteChildren) : emitted;
 }

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
   buildBuiltinVectorCall,
@@ -19,6 +20,7 @@ import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
+  readonly mappedArguments?: boolean;
   readonly entryTypeIdx: number;
   readonly mapTypeIdx: number;
   readonly findOrdinary: FuncHandle;
@@ -452,11 +454,12 @@ export function buildBuiltinFunctionOwnDescriptor(d: BuiltinFunctionPropertyOper
 }
 /** Remove an already verified configurable own entry from its live table. */
 export function tombstoneOwnEntry(
-  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "entryTypeIdx">,
+  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "entryTypeIdx" | "mappedArguments">,
   object: number,
   entry: number,
 ): Instr[] {
   return [
+    ...(d.mappedArguments ? detachMappedArgument(d.entryTypeIdx, entry) : []),
     ...nonnull(entry),
     ...entryField(d, entry, PROP_ENTRY_FIELD.flags),
     n(flags.tombstone),

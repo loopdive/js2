@@ -92,10 +92,11 @@ it("requires a real RegExp when the inherited matcher falls back to builtin exec
   );
 }, 300_000);
 
-it("refuses a possible own Symbol.match while the realm does not expose that symbol", async () => {
+// (#7934) `Symbol.match` is a realm value now, so the program compiles; the match is the named run-time abort.
+it("aborts at a match in a program that may override Symbol.match", async () => {
   const source = `var p={}; p[Symbol.match]=function () { return 73; }; var out = String("a".match(p));`;
   expect(freshRealmOut(source)).toBe("73");
-  expect(await refusal(source, runnerOptions())).toContain('identifier "Symbol" is not in scope');
+  await abortsAtRunTime(source, runnerOptions(), "String.prototype.match in a program that may override Symbol.match");
 }, 300_000);
 
 it("reads source then flags from an inherited matcher before conversion", async () => {

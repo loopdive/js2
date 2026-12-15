@@ -105,6 +105,22 @@ export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly F
 /** The realm's RangeError selector (`js.object.create-error`). */
 const RANGE_ERROR = NATIVE_ERROR_CONSTRUCTORS.indexOf("RangeError");
 
+/**
+ * A thrown RangeError whose message is a realm literal. Where the realm holds the Error family it holds RangeError
+ * with the family that throws it (`native-realm-requirements.ts`); elsewhere no code reads a thrown value.
+ */
+export const realmRangeError =
+  (d: ReturnType<typeof nativeBuiltinFunctionOperands>, { errorCreate }: NativeBuiltinFunctionReservations) =>
+  (message: string): Instr[] =>
+    errorCreate
+      ? [
+          ...d.text(message),
+          { op: "i32.const", value: RANGE_ERROR },
+          { op: "call", funcIdx: errorCreate.handle },
+          { op: "throw", tagIdx: d.exceptionTag },
+        ]
+      : builtinTypeError(d, d.text(message));
+
 export function nativeArrayPrototypeGlobal(
   objects: ReturnType<typeof nativeBuiltinFunctionOperands>["objects"],
 ): number {
@@ -125,7 +141,6 @@ export function fillNativeRealmArrays(
 ): void {
   const { kernel, values } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
-  const errorCreate = kernel.errorCreate;
   const operands: RealmArrayOperands = {
     objectTypeIdx: d.objectTypeIdx,
     entryTypeIdx: d.entryTypeIdx,
@@ -144,19 +159,10 @@ export function fillNativeRealmArrays(
     unboxNumber: values.functions.unboxNumber.handle,
     isNumber: values.functions.isNumber.handle,
     anyValueTypeIdx: values.types.anyValue.typeIndex,
+    anyStringTypeIdx: d.propertyStringType,
     lengthKey: d.lengthKey,
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
-    // Where the realm holds the Error family it holds RangeError with Array (`native-realm-requirements.ts`); elsewhere
-    // no code reads a thrown value.
-    throwRangeError: (message): Instr[] =>
-      errorCreate
-        ? [
-            ...d.text(message),
-            { op: "i32.const", value: RANGE_ERROR },
-            { op: "call", funcIdx: errorCreate.handle },
-            { op: "throw", tagIdx: d.exceptionTag },
-          ]
-        : builtinTypeError(d, d.text(message)),
+    throwRangeError: realmRangeError(d, kernel),
   };
   tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));

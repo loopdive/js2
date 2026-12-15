@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
+import { collectionMethod } from "./dynamic-collections.js";
+import { dataViewMethod } from "./dynamic-buffer.js";
 import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
@@ -22,6 +25,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   BIGINT_ID,
+  SYMBOL_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
@@ -55,6 +59,7 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { bigintOf } from "./dynamic-bigint.js";
+import { symbolOf } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
@@ -145,8 +150,8 @@ const ARRAY_ALGORITHMS = {
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
  * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
- * family, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds the
- * Function family.
+ * family, (#7933) the keyed collections' methods where it names a collection, the statics it reads as values, and
+ * `Function.prototype` (whose call answers `undefined`) where it holds the Function family.
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
@@ -176,6 +181,13 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
         ]
       : []),
+    ...(holdsFamily(program, "buffer")
+      ? BUILTIN_RUNG_NAMES.dataView.map((name) =>
+          identityRung(realmMethodId("DataView.prototype", name), (b, call, r) => dataViewMethod(b, call, name, r), {
+            name,
+          }),
+        )
+      : []),
     ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
       object.methods.flatMap((name) => {
         const id = realmMethodId(object.name, name);
@@ -188,6 +200,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ? [
           identityRung(BIGINT_ID, (b, call, r) => bigintOf(b, call.instr, call.args[0], r), {
             name: BUILTIN_RUNG_NAMES.bigint,
+            thisless: true,
+          }),
+        ]
+      : []),
+    // (#7934) `Symbol` called through a value.
+    ...(holdsFamily(program, "symbol")
+      ? [
+          identityRung(SYMBOL_ID, (b, call, r) => symbolOf(b, call.instr, call.args[0], r), {
+            name: BUILTIN_RUNG_NAMES.symbol,
             thisless: true,
           }),
         ]
@@ -224,6 +245,17 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
           ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]
+      : []),
+    ...(holdsFamily(program, "collection")
+      ? KEYED_COLLECTIONS.flatMap((collection) =>
+          collection.native.map((name) =>
+            identityRung(
+              realmMethodId(`${collection.name}.prototype`, name),
+              (b, call, r) => collectionMethod(b, collection, name, call, r),
+              { name },
+            ),
+          ),
+        )
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
       const native = nativeObjectStatic(value)?.name;
@@ -289,7 +321,14 @@ export function dynamicPrototypeMethodCall(
       ]),
     );
   }
-  if (tests.length === 0) return undefined;
+  // With no source dispatcher, a held static may still be a callable with an unavailable algorithm.
+  // The same fallback distinguishes that function from a non-callable value.
+  if (
+    tests.length === 0 &&
+    (b.program.objects.functions ||
+      ![...b.program.objects.staticValues].some((value) => nativeObjectStatic(value) === undefined))
+  )
+    return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
     const callable = b.fresh();

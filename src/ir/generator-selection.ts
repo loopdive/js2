@@ -33,7 +33,7 @@ export interface IrGeneratorLoweringOptions {
   readonly lowersGeneratorFunctions?: true;
 }
 
-/** The generator lowering option. No lane sets it yet: the host-free Prepared lanes do once the frame lands (#7874). */
-export function generatorLoweringOption(hostFree: boolean): IrGeneratorLoweringOptions {
-  return hostFree ? { lowersGeneratorFunctions: true } : {};
+/** The generator lowering option: (#7874) set by the Prepared lane that plans native generator frames, wasmgc standalone. */
+export function generatorLoweringOption(nativeFrames: boolean): IrGeneratorLoweringOptions {
+  return nativeFrames ? { lowersGeneratorFunctions: true } : {};
 }

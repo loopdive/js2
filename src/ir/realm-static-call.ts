@@ -12,6 +12,7 @@
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697) and those of `parseInt` / `parseFloat`.
  */
+import { outermostParenthesized } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import { coerceIrNumeric } from "./numeric-slot-coercion.js";
@@ -28,6 +29,7 @@ import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../shared/contracts/date-utc.js";
+import { IR_DYN_STRING_CALL } from "../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaPlan } from "../shared/contracts/math-extrema.js";
 import type { NativeObjectStatic } from "../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "./program/dynamic-object-statics.js";
@@ -40,17 +42,17 @@ import {
 } from "./program/builtin-prototype-keys.js";
 
 /**
- * The catalog's native `Object` static `call` names, with its `length`, when the receiver is the unchanged global
- * `Object` whose writable members fold (`foldsBuiltinMember`, the member rule of `builtin-global-binding.ts`).
+ * The catalog entry named by an Object static call whose receiver meets the supplied binding check.
+ * Call lowering requires the writable member to fold. A property demand may include calls through a mutable member.
  */
 export function nativeObjectStaticCall(
   call: ts.CallExpression,
-  foldsBuiltinMember: (identifier: ts.Identifier) => boolean,
+  acceptsReceiver: (identifier: ts.Identifier) => boolean,
 ): ReturnType<typeof nativeObjectStatic> {
   const callee = call.expression;
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
   if (callee.expression.text !== "Object" || callee.questionDotToken || call.questionDotToken) return undefined;
-  return foldsBuiltinMember(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
+  return acceptsReceiver(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
 }
 
 /**
@@ -207,6 +209,16 @@ export function realmToNumber(value: IrValueId, operand: ts.Expression, host: Fu
   return b.emitDynToNumber(dynamicStoreOperand(value, operand, host, "conversion operand"));
 }
 
+/**
+ * (#7934) `String(value)` of a carrier on the realm's lane, or null where `value` is none: §22.1.1.1 describes a
+ * Symbol where ToString throws, so the call is its own helper (`program/dynamic-wrapper-constructors.ts`).
+ */
+export function realmStringCall(value: IrValueId, host: FunctionObjectLoweringHost): IrValueId | null {
+  return createsFunctionObjects(host) && host.builder.typeOf(value).kind === "dynamic"
+    ? host.builder.emitCall(irRuntimeFuncRef(IR_DYN_STRING_CALL), [value], { kind: "string" })!
+    : null;
+}
+
 /** The two answers of `builtin-global-binding.ts` a realm call asks: the name is pristine; `X.k` folds. */
 export type RealmGlobals = Pick<FunctionObjectLoweringHost, "isPristineGlobal" | "foldsBuiltinMember">;
 
@@ -219,6 +231,25 @@ const DESCRIPTOR_DEPTH: Readonly<Partial<Record<NativeObjectStatic, readonly num
   defineProperties: [0, 2],
   create: [0, 2],
 };
+
+/** Whether an Object static may convert this operand with ToPropertyDescriptor. The actual call still dispatches normally. */
+export function mayReadDescriptorOperand(value: ts.Expression, globals: RealmGlobals): boolean {
+  let argument = outermostParenthesized(value);
+  let depth = 1;
+  const property = argument.parent;
+  if (
+    ts.isPropertyAssignment(property) &&
+    property.initializer === argument &&
+    ts.isObjectLiteralExpression(property.parent)
+  ) {
+    argument = outermostParenthesized(property.parent);
+    depth++;
+  }
+  const call = argument.parent;
+  if (!ts.isCallExpression(call) || call.arguments.some(ts.isSpreadElement)) return false;
+  const name = nativeObjectStaticCall(call, globals.isPristineGlobal)?.name;
+  return !!name && DESCRIPTOR_DEPTH[name]?.[call.arguments.indexOf(argument)] === depth;
+}
 
 /**
  * (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber).
@@ -263,16 +294,36 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
 }
 
 /**
+ * (#7933) The argument of `new` of a keyed collection constructor, or an element at any depth of an array literal
+ * passed as it: the constructor reads the iterable's values, and a Map's entries, by [[Get]], whatever the lib's
+ * `Iterable<readonly [K, V]>` types them.
+ */
+function collectionIterableOperand(node: ts.Expression, globals: RealmGlobals): boolean {
+  let operand = node;
+  while (ts.isArrayLiteralExpression(operand.parent)) operand = operand.parent;
+  const site = operand.parent;
+  return (
+    ts.isNewExpression(site) &&
+    site.arguments?.includes(operand) === true &&
+    ts.isIdentifier(site.expression) &&
+    realmConstructorId(site.expression.text)?.family === "collection" &&
+    globals.isPristineGlobal(site.expression)
+  );
+}
+
+/**
  * (#7354 O1) The flow rule's exemption: an argument of a native `Object` static, or a descriptor field (name or value)
  * of a literal descriptor or descriptor map passed as one, is taken as a carrier whatever the lib's signature types it
  * (`PropertyDescriptor`'s `enumerable: boolean` does not bind a test262 `enumerable: 1`); (#7354 G1) so is an argument
  * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
- * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp or (#7732)
- * BigInt constructor argument. RegExp reads ordinary pattern and flags object fields through runtime ToString.
+ * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp, (#7732)
+ * BigInt, (#7934) Symbol or (#7932) buffer constructor argument, or (#7933) a keyed collection's iterable
+ * ({@link collectionIterableOperand}). RegExp reads ordinary pattern and flags object fields through runtime ToString.
  * Array distinguishes a single numeric length from element values using their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
+  if (collectionIterableOperand(node, globals)) return true;
   let operand: ts.Expression = node;
   let depth = 0;
   for (; ts.isPropertyAssignment(operand.parent); depth++) operand = operand.parent.parent;
@@ -287,7 +338,8 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     if (
       family === "error" ||
       (family === "regexp" && depth <= 1) ||
-      (depth === 0 && (family === "date" || family === "array" || family === "bigint"))
+      (depth === 0 &&
+        (family === "date" || family === "array" || family === "bigint" || family === "symbol" || family === "buffer"))
     )
       return true;
   }

@@ -30,6 +30,7 @@ import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/program-phy
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import { runsAtStartup } from "../ir/program/startup.js";
 import type { WasmModule } from "../ir/types.js";
+import type { PreparedIrFunction } from "../ir/runtime/contracts/prepared.js";
 import type { IrType } from "../ir/core/types.js";
 import { runIrProgramDriver } from "./ir-program-driver.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
@@ -672,6 +673,9 @@ function captureWitExport(
   if (result === "promise") return;
   exports.push(Object.freeze({ externalName, params: Object.freeze(params), result: result ?? null, ...association }));
 }
+/** (#7874) A generator owner's plan and runtime are censused with its native frame; any other is async demand. */
+const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">): boolean =>
+  fn.asyncPlan?.kind !== "generator" && Boolean(fn.asyncPlan || fn.asyncRuntime);
 /**
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
  * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens a data copy and
@@ -696,15 +700,11 @@ function checkResourceDemand(
       manifest.hostCapabilities.length ||
       manifest.hostCapabilityRecords.length ||
       !census ||
-      runtime[0]!.prepared.functions.some((fn) => fn.asyncPlan || fn.asyncRuntime)
+      runtime[0]!.prepared.functions.some(asyncDemand)
     )
       gap("runtime", "runtime-demand", "host provider or async demand is outside this numeric presentation contract");
   }
-  if (
-    program.ir.functions.some((fn) => fn.asyncPlan || fn.asyncRuntime) ||
-    unjoinedSupport(program, native) ||
-    mod.asyncFunctions.size
-  )
+  if (program.ir.functions.some(asyncDemand) || unjoinedSupport(program, native) || mod.asyncFunctions.size)
     gap("async", "async-demand", "source and prepared runtime must independently prove no async/support demand");
   if (
     mod.imports.length ||
@@ -924,11 +924,17 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   if (capture.backend.target === "standalone") {
     const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
     const normalize = normalizer && emittedProgramBindingIndex(emission, irUnitCallableBindingId(normalizer.id));
-    const slots = emittedNativeRealmSlots(emission)?.sourceObjects;
+    const runtime = emittedNativeRealmSlots(emission);
+    const slots = runtime?.sourceObjects;
     const get = slots?.find((row) => row.feature === "js.object.get");
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
     if (get && guard && normalize?.space === "function")
-      registerPropertyReadSlots(mod.types, { get: get.index, guard: guard.index, normalize: normalize.index });
+      registerPropertyReadSlots(mod.types, {
+        get: get.index,
+        guard: guard.index,
+        normalize: normalize.index,
+        numbers: runtime?.numericCarriers,
+      });
   }
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,

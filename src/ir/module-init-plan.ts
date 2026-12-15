@@ -12,7 +12,8 @@ import {
 } from "./function-declaration-values.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "./annexb-block-function-values.js";
 import { annexBBlockFunctions, type AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
-import { moduleBindingDeclarations } from "./module-bindings.js";
+import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./module-bindings.js";
+import { bindingDeclarationList } from "./binding-pattern-plan.js";
 import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
 import type { ScriptVarModel } from "../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
@@ -295,20 +296,21 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       for (const declaration of statement.declarationList.declarations) {
         const canonical = redeclared.get(declaration);
         if (canonical !== undefined) {
-          if (!input.scriptVarProperty?.(declaration))
+          if (!input.evalVarProperty && !input.scriptVarProperty?.(declaration))
             statementBindingIds.push(irModuleGlobalBindingId(sourceId, canonical));
           declarationOrdinal++;
           continue;
         }
         const names = bindingNames(declaration.name);
         const identifier = ts.isIdentifier(declaration.name);
-        const objectProperty = input.scriptVarProperty?.(declaration) === true;
+        const objectProperty = input.evalVarProperty ? "eval" : input.scriptVarProperty?.(declaration);
         const globalBindingId =
           identifier && !objectProperty ? irModuleGlobalBindingId(sourceId, declarationOrdinal) : null;
         const tdzBindingId = identifier ? irModuleTdzGlobalBindingId(sourceId, declarationOrdinal) : null;
         if (globalBindingId) {
           statementBindingIds.push(globalBindingId);
-        } else if (!identifier) {
+        } else if (!identifier && scriptVarModel !== "with-for-in-heads") {
+          // (#7953) The Prepared producer's IR binds each leaf's own global (`nestedVarBindings`).
           const { start, end } = sourceRange(declaration, sourceFile);
           gaps.push(
             frozen({
@@ -327,7 +329,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
             declarationKind: kind,
             mutable: kind !== "const",
             initialization: kind === "var" ? "undefined-at-instantiation" : "tdz",
-            ...(objectProperty ? { objectProperty: true as const } : {}),
+            ...(objectProperty ? { objectProperty } : {}),
             globalBindingId,
             tdzBindingId: kind === "var" ? null : tdzBindingId,
             start,
@@ -556,12 +558,12 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
 function redeclaredScriptVarOrdinals(
   checker: ts.TypeChecker,
   model: ScriptVarModel,
-  declarationOrder: readonly ts.Node[],
+  declarationOrder: readonly IrModuleBindingDeclaration[],
 ): ReadonlyMap<ts.Node, number> {
   const ordinals = new Map(declarationOrder.map((declaration, ordinal) => [declaration, ordinal]));
   const redeclared = new Map<ts.Node, number>();
   for (const declaration of declarationOrder) {
-    if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) continue;
+    if (!ts.isIdentifier(declaration.name)) continue;
     const [first, ...later] = moduleBindingDeclarations(declaration.name, checker, model);
     if (first === declaration) for (const other of later) redeclared.set(other, ordinals.get(first)!);
   }
@@ -578,27 +580,29 @@ function nestedVarBindings(
   sourceFile: ts.SourceFile,
   sourceId: IrSourceId,
   model: ScriptVarModel,
-  declarationOrder: readonly ts.Node[],
+  declarationOrder: readonly IrModuleBindingDeclaration[],
   firstOrdinal: number,
   redeclared: ReadonlyMap<ts.Node, number>,
   evalProperty: boolean,
 ): IrModuleInitBindingIntent[] {
-  return declarationOrder.slice(firstOrdinal).flatMap((declaration, index) => {
-    const binding = declaration as ts.VariableDeclaration | ts.BindingElement;
-    if (redeclared.has(declaration) || !isModuleInitGlobalDeclaration(binding, model)) return [];
+  return declarationOrder.slice(firstOrdinal).flatMap((binding, index) => {
+    if (redeclared.has(binding) || !isModuleInitGlobalDeclaration(binding, model)) return [];
     const declarationOrdinal = firstOrdinal + index;
     const name = binding.name as ts.Identifier;
+    // A leaf of a top-level `let`/`const` pattern is lexical; every other binding here is a `var`.
+    const list = bindingDeclarationList(binding);
+    const kind = list ? declarationKind(list) : "var";
     return [
       frozen({
         declarationOrdinal,
         names: Object.freeze([name.text]),
-        declarationKind: "var" as const,
-        mutable: true,
-        initialization: "undefined-at-instantiation" as const,
+        declarationKind: kind,
+        mutable: kind !== "const",
+        initialization: kind === "var" ? ("undefined-at-instantiation" as const) : ("tdz" as const),
         ...(evalProperty ? { objectProperty: "eval" as const } : {}),
         globalBindingId: evalProperty ? null : irModuleGlobalBindingId(sourceId, declarationOrdinal),
-        tdzBindingId: null,
-        ...sourceRange(declaration, sourceFile),
+        tdzBindingId: kind === "var" ? null : irModuleTdzGlobalBindingId(sourceId, declarationOrdinal),
+        ...sourceRange(binding, sourceFile),
       }),
     ];
   });

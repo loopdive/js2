@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-09
 sprint: current
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-15
 priority: high
 horizon: s
 feasibility: medium
@@ -15,6 +15,11 @@ area: ir
 goal: ir-full-coverage
 parent: 7350
 related: [7350, 7561, 7693, 7739]
+loc-budget-allow:
+  - src/backend/wasmgc/resources/native-source-objects.ts
+# 2026-12-15: main sits at 1499 lines; the one new realm contract (`js.object.string-primitive-index`) is one row of
+# the contract table, which lives only in this file ("a new realm-served contract is one row"), net +18 after the
+# wrapper row lost its three String-index operands. Splitting the table is its own refactor.
 ---
 
 # #7951 — a String object's virtual index properties on Prepared standalone
@@ -76,3 +81,8 @@ ES5 subset above plus the String-object files of `Object/freeze`, `seal`, `isFro
 `Object/getOwnPropertyNames/15.2.3.4-4-40.js` … `-44.js`, `Object/freeze/15.2.3.9-2-a-8.js`, `-2-a-12.js`,
 `Object/preventExtensions/15.2.3.10-3-15.js`, `-3-5-1.js`, `String/S15.5.5.1_A3.js`, `String/S15.5.5.1_A4_T2.js`.
 (The adversarial review caught `Object/freeze/15.2.3.9-2-d-3.js` going pass → fail before the integrity fix.)
+
+Re-measured after merging main `68cde243bf` (2026-12-15), same 344 files and harness: main **311** → branch
+**323**, 0 pass → fail; the twelve new passes are the ones listed above. The merge kept main's #7934 Symbol-key
+split (`splitKinds`, the unheld well-known-symbol tests in `unlessUnheldOwnKey`) and dropped the String-object index
+guard from its new computed-key path, as above.

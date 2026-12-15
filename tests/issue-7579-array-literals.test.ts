@@ -4,7 +4,7 @@
 // (ArrayCreate, then CreateDataProperty per present element, left to right); a computed key is converted at run time
 // (ToString of a primitive; an object key aborts) and (#7692) a string key the receiver's chain lacks aborts where a
 // member the realm left out of a built-in object would answer the access. What stays out (iteration, spread,
-// destructuring, method bodies, ToPrimitive of an array) refuses or aborts.
+// method bodies, ToPrimitive of an array) refuses or aborts.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the harness does.
@@ -241,11 +241,12 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
       "a computed key where a String object may be",
       'var s = new String("ab"), o = {}, i = 1; o[i] = 2; var out = String(s[i]);',
     ],
+    // Destructuring of a literal compiles since the Prepared path binds patterns (#7953).
+    ["a destructured literal", "var [p, q] = [1, 2]; var out = String(p + q);"],
   ])("reads %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([
     ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],
-    ["destructuring", "var [p, q] = [1, 2]; var out = String(p + q);"],
     ["Array.of", "var out = String(Array.of(1).length);"],
     ["JSON", "var out = JSON.stringify([1]);"],
     ["bind", "var f = function () { return 1; }.bind(null); var out = String(f());"],

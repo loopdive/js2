@@ -881,3 +881,19 @@ The publication port on `eec096efc889` (#7833) separately ran all 369 distinct o
 The four focused suites passed 105/105 on the project port, and the integrated F0 binding-liveness regression suite passed 91/91 after sharing the numeric counter proof. Fifteen JavaScript-environment and direct-backend comparisons on each compiler pair yielded eleven byte-identical modules and four identical refusals.
 
 Review follow-up (#7833). The precise function var-environment proof now lives in `ast-scope.ts` beside `resolvesToSourceBinding` and reuses `collectFunctionOwnLocals` with a boundary that also stops at class static blocks, which own their `var`s: counting those as function locals would hide a sloppy store that installs a global. It is asked only for stores; the `absent` read check keeps the broader `resolvesToSourceBinding`, which already covers it. A caller-eval site is no longer in `evalCalls`, so it cannot fall back to the called-script lowering; admission asks `literalEvalSites` for both kinds, and a caller-eval source without a function unit is an invariant error. A parameterless caller keeps the called-script form: every execution of the site calls the script's init, whose fresh anonymous activation gives each call its own vars and functions (tests with a function declaration called twice agree with node).
+
+## Lexical loop heads and switch clauses in global eval (2026-12-12)
+
+Use the existing Annex B declaration analysis to establish whether a block
+function creates a caller binding. When the enclosing loop or switch has
+a lexical binding, prove that each read occurs after initialization. For an
+iterated binding the right-hand side precedes initialization. A switch may
+enter any clause. Closures that could observe a different iteration still
+need their own binding storage.
+
+Compared with main f8e5a032, a scan of 53,575 pinned Test262 originals found
+56 files whose literal eval discovery changed in at least one mode. Running
+the original harnesses on both compilers gave 36 new verified standalone
+WasmGC passes from compile errors. All 56 are in the measured ES5 edition.
+Twelve remaining compile errors need lexical for-in head lowering and eight
+still report an unresolved name in a program containing two block functions.

@@ -18,6 +18,11 @@ export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean 
   return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing)) === 0;
 }
 
+/** A `let` or `const` list: neither a `var` list nor a resource (`using`, `await using`) list. */
+export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
+}
+
 /**
  * (#7377) Which `var` lists a pipeline's module initializer models as script vars:
  *
@@ -56,6 +61,11 @@ const ARRAY_UNSCOPABLES = new Set([
   "values",
 ]);
 
+/** Names for which a native object-environment lookup can use HasProperty alone. */
+export function preparedWithBindingName(name: string): boolean {
+  return !ARRAY_UNSCOPABLES.has(name);
+}
+
 /** TypeScript suppresses symbol-at-location in a with body. A var declaration still
  * belongs to its lexical variable environment, irrespective of where its write lands. */
 export function withVarDeclarationSymbol(
@@ -92,7 +102,7 @@ export function preparedWithVarInitializers(body: ts.Statement): readonly WithVa
     for (const { name, initializer } of statement.declarationList.declarations) {
       if (!ts.isIdentifier(name)) return false;
       if (!initializer) continue;
-      if (ARRAY_UNSCOPABLES.has(name.text) || !isLiteralVarInitializer(initializer)) return false;
+      if (!preparedWithBindingName(name.text) || !isLiteralVarInitializer(initializer)) return false;
       writes.push({ name, initializer });
     }
     return true;
@@ -100,7 +110,7 @@ export function preparedWithVarInitializers(body: ts.Statement): readonly WithVa
   return collect(body) ? writes : undefined;
 }
 
-function isLiteralVarInitializer(value: ts.Expression): boolean {
+export function isLiteralVarInitializer(value: ts.Expression): boolean {
   return (
     ts.isStringLiteralLike(value) ||
     ts.isNumericLiteral(value) ||
@@ -232,7 +242,7 @@ export function moduleInitContainsNestedVar(statements: readonly ts.Statement[],
     ) {
       return false;
     }
-    if (ts.isVariableDeclarationList(node) && (node.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0) {
+    if (ts.isVariableDeclarationList(node) && !isLetOrConstDeclarationList(node)) {
       return true;
     }
     return ts.forEachChild(node, findVarDecl) === true;

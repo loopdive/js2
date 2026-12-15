@@ -292,7 +292,10 @@ describe("#7363 A4 — a failure with the texts falls back to the compile withou
   // The two-argument spelling is no site: its program is the compile without texts.
   it.each([
     ["a text that does not lower, never run", 'var x = 1;\ndo { break; eval("new WeakRef(x)"); } while (false);'],
-    ["PRV-A4 B2", 'let y = 1;\ndo { break; eval("y"); } while (false);\nif (y !== 1) throw 1;'],
+    [
+      "a text with an unsupported constructor and an outer lexical binding",
+      'let y = 1;\ndo { break; eval("new WeakRef(y)"); } while (false);\nif (y !== 1) throw 1;',
+    ],
   ])("%s", async (_label, source) => {
     presentations.count = 0;
     const result = await compiled(source);
@@ -314,6 +317,28 @@ describe("#7363 A4 — a site runs its text", () => {
     ["the A3 program, ending in a text that throws", `${A3}\neval("if (o.v === 2) throw 4;");`],
   ])("agrees with node on %s", async (_label, source) => {
     expect(run(await compiled(source))).toBe(node(source));
+  });
+
+  it.each([
+    [1, "returned"],
+    [2, "threw"],
+  ] as const)("reads the outer lexical binding when comparing against %i", async (expected, verdict) => {
+    const source = `let y = 1; eval("if (y !== ${expected}) throw 1;");`;
+    const result = await compiled(source);
+    expect(requiredPreparedEmission(result)!.units.sources.map((row) => row.file)).toEqual(["test.js", "<eval:0>.js"]);
+    expect(node(source)).toBe(verdict);
+    expect(run(result)).toBe(verdict);
+  });
+
+  it("runs a discarded direct eval with the strictness of its Script", async () => {
+    const body = `var o = {}; Object.defineProperty(o, "x", {value: 0}); eval("o.x = 1");`;
+    const strict = `"use strict"; ${body}`;
+    expect(literalDynamicCodeTexts("test.js", strict)).toEqual([]);
+    expect(literalDynamicCodeTexts("test.js", strict, true).map(({ kind }) => kind)).toEqual(["eval"]);
+    expect(node(body)).toBe("returned");
+    expect(run(await compiled(body))).toBe("returned");
+    expect(node(strict)).toBe("threw");
+    expect(run(await compiled(strict))).toBe("threw");
   });
 
   it("is the text that throws", () => {

@@ -22,7 +22,8 @@ import { createSymbolCarrierType, buildSymbolBoxBody } from "../runtime/wasmgc/v
 import type { Instr, ValType } from "../ir/types.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { allocLocal } from "./context/locals.js";
-import { ensureSymbolCounter, wellKnownSymbolName } from "./literals.js";
+import { ensureSymbolCounter } from "./literals.js";
+import { wellKnownSymbolName } from "../runtime/contracts/well-known-symbols.js";
 import { ensureNativeStringBoundaryBridge, ensureNativeStringHelpers, nativeStringType } from "./native-strings.js";
 import { addFuncType, getOrRegisterArrayType } from "./registry/types.js";
 import { compileNativeStringLiteral } from "./string-ops.js";

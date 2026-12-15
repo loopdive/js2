@@ -214,17 +214,17 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       const name = referencedName(node);
       if (name !== undefined) {
         const reference = node as ts.Expression;
-        if (PATCHABLE.has(name) && !isInertUse(reference)) {
+        if (PATCHABLE.has(name) && !isInertIntrinsicUse(reference)) {
           found.escapes.add(name as PatchableIntrinsic);
           const method = name === "String" ? arrayCallbackMethod(reference) : undefined;
           if (method === undefined) found.mayPatch.add(name as PatchableIntrinsic);
           else callbacks.push({ intrinsic: "String", method });
         }
-        if (GLOBAL_OBJECT_NAMES.has(name) && !isInertUse(reference)) found.globalObjectEscapes = true;
+        if (GLOBAL_OBJECT_NAMES.has(name) && !isInertIntrinsicUse(reference)) found.globalObjectEscapes = true;
         if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference))
           found.dynamicCodeReferences.push(reference);
       }
-      if (node.kind === ts.SyntaxKind.ThisKeyword && !isInertUse(node as ts.Expression))
+      if (node.kind === ts.SyntaxKind.ThisKeyword && !isInertIntrinsicUse(node as ts.Expression))
         found.globalObjectEscapes = true;
       const written = writtenName(node);
       if (written !== undefined) {
@@ -349,7 +349,7 @@ function isPrototypeReadOrOperand(reference: ts.Expression): boolean {
  * `new`, the object of a member access (a computed key only as a literal other
  * than `"prototype"`), and a `typeof`, `instanceof` or equality operand.
  */
-function isInertUse(reference: ts.Expression): boolean {
+export function isInertIntrinsicUse(reference: ts.Expression): boolean {
   const use = outermost(reference);
   const user = use.parent;
   if ((ts.isCallExpression(user) || ts.isNewExpression(user)) && user.expression === use) return true;

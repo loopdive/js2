@@ -77,7 +77,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "./ordinary-obje
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
-import { scriptVarProperties } from "./script-var-properties.js";
+import { excludedGlobalKey, scriptVarProperties } from "./script-var-properties.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { isClassMemberDeclaration } from "./class-values.js";
 import {
@@ -385,6 +385,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
     readonly localNeedsDynamicCarrier?: (declaration: ts.VariableDeclaration) => boolean;
+    readonly withFallbackIsGlobalProperty?: (id: ts.Identifier, outer: ts.WithStatement) => boolean;
     readonly unresolvedNameIsAbsent?: (node: ts.Identifier) => boolean;
     /** (#7354 Fa) The all-dynamic signature of an unannotated function expression, if the lane admits one. */
     readonly dynamicClosureSignature?: (expression: ts.FunctionLikeDeclaration) => Signature | undefined;
@@ -564,31 +565,42 @@ export function programDynamicContracts(
   // Every verified global eval text executes against the entry's global object. Only the
   // startup Script instantiates its properties; eval's own function activations stay separate.
   const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const literalFunctions = new Set(literalCode.functionSites.values());
+  const entry = startupSources[0];
+  const scriptReceiverWrites =
+    entry !== undefined &&
+    sourceGoal(entry) === "script" &&
+    !globalEvalSources.size &&
+    !literalCode.isolatedEvalOwners?.size &&
+    sourceFiles.every((source) => source === entry || literalFunctions.has(source));
   const onlyEntryAndGlobalEval =
     !literalCode.isolatedEvalOwners?.size &&
     sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
   const propertyVars =
-    nativeDynamicLane(policy) && startupSources.length === 1 && onlyEntryAndGlobalEval
+    nativeDynamicLane(policy) && startupSources.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites)
       ? scriptVarProperties(
           checker,
           startupSources[0]!,
           sourceFiles,
           (node) => topLevelThis(node) === "script",
-          (callee) =>
-            ts.isIdentifier(callee) &&
-            (callee.text === "String" || callee.text === "Number") &&
-            globals.isPristineGlobal(callee),
+          globals,
+          scriptReceiverWrites,
         )
       : undefined;
   const source = programObjects(
     sourceFiles,
     declarationValues.length > 0 ||
       blockFunctions.length > 0 ||
-      (functionObjects && literalCode.functionSites.size > 0),
+      (functionObjects &&
+        (literalCode.functionSites.size > 0 ||
+          [...(literalCode.publishingEvalSources?.keys() ?? [])].some((file) =>
+            file.statements.some(ts.isFunctionDeclaration),
+          ))),
     globals,
     topLevelThis,
     isolatedSymbolBinding,
     propertyVars?.resolves,
+    input.codeStrictness,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
@@ -660,6 +672,28 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
+          withFallbackIsGlobalProperty: (id, outer) => {
+            if (
+              !scriptReceiverWrites ||
+              startupSources.length !== 1 ||
+              id.getSourceFile() !== entry ||
+              excludedGlobalKey(id.text)
+            )
+              return false;
+            const symbol = checker.resolveName(id.text, outer, ts.SymbolFlags.Value, false);
+            return (
+              !symbol ||
+              (!!symbol.declarations?.length &&
+                symbol.declarations.every(
+                  (d) =>
+                    ts.isBinaryExpression(d) &&
+                    d.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+                    ts.isPropertyAccessExpression(d.left) &&
+                    d.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+                    d.left.name.text === id.text,
+                ))
+            );
+          },
           unresolvedNameIsAbsent: absentProgramGlobal(
             checker,
             sourceFiles,
@@ -818,7 +852,8 @@ function receiverBindings(
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node) || materializesStableArguments(node);
+      closuresReadArgumentsEntry ||=
+        readsOwnArgumentsEntry(node) || materializesStableArguments(node, functionCodeStrict !== undefined);
       coercesReceiver ||= ambientThisStrict === false;
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
@@ -931,17 +966,23 @@ function passedOn(node: ts.Expression): boolean {
  * lib types it: a method call on a dynamic receiver (`o.hasOwnProperty(k)`'s `PropertyKey`) or (#7580) a call through
  * a dynamic value (`var d = Object.defineProperty; d(o, k, { value: v })`), which a direct call of a source function is
  * not (its parameters keep their contracts); so is a field (name or value) of an object literal passed to one, a
- * property of the object the call receives.
+ * property of the object the call receives. (#7961) `new` of a dynamic value is the dispatcher's [[Construct]], and an
+ * element of an array literal passed to either is an element of the array the call receives (a pattern parameter's
+ * implied tuple type is the checker's, not a contract).
  */
 function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
   let argument = value;
-  while (ts.isPropertyAssignment(argument.parent) || ts.isShorthandPropertyAssignment(argument.parent))
-    argument = argument.parent.parent;
+  for (;;) {
+    const { parent } = argument;
+    if (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) argument = parent.parent;
+    else if (ts.isArrayLiteralExpression(parent)) argument = parent;
+    else break;
+  }
   const call = argument.parent;
-  if (!ts.isCallExpression(call) || !call.arguments.includes(argument)) return false;
+  if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(argument)) return false;
   const callee = call.expression;
   return (
-    (carries(callee) && sourceFunctionCallee(checker, call) === undefined) ||
+    (carries(callee) && (ts.isNewExpression(call) || sourceFunctionCallee(checker, call) === undefined)) ||
     ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && carries(callee.expression))
   );
 }

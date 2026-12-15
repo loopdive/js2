@@ -5,6 +5,13 @@
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
  * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}).
  */
+import {
+  MATH_ID,
+  MATH_OWN_PROPERTIES_SELECTOR,
+  MUTABLE_OBJECT_SELECTOR,
+  realmIntrinsicSelector,
+} from "../../runtime/contracts/native-realm-catalog.js";
+import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -142,6 +149,14 @@ export const realmIntrinsicHelper = (id: string): string => INTRINSIC_HELPER_PRE
 export const realmIntrinsicOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(INTRINSIC_HELPER_PREFIX) ? symbol.slice(INTRINSIC_HELPER_PREFIX.length) : undefined;
 
+/** Select the same singleton with the property access guarantees proved for this source program. */
+export function sourceRealmSelector(symbol: string, objects: ProgramObjects): number | undefined {
+  const id = realmIntrinsicOfHelper(symbol);
+  if (id === MATH_ID && objects.mathOwnProperties) return MATH_OWN_PROPERTIES_SELECTOR;
+  if (id === "%Object%" && objects.mutableObjectStatics) return MUTABLE_OBJECT_SELECTOR;
+  return id === undefined ? undefined : realmIntrinsicSelector(id);
+}
+
 /**
  * (#7354 G1, #7350 B3a) The realm constructor `value` is, when its definition (through its coercions) is the front
  * end's read of one: the constructor whose id the helper reads.
@@ -174,7 +189,7 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
 export type RealmConstructionBuilders = ChainBuilders & {
-  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
+  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
 };
 
 /**
@@ -219,6 +234,7 @@ export interface RealmErrorBuilders {
 type RealmErrorContract = RealmTypeErrorContract | "js.object.create-range-error" | RealmConstructor<"error">;
 /** (#7844) The realm contract that builds a TypeError, which the front end also throws (`throw-type-error.ts`). */
 export type RealmTypeErrorContract = "js.object.create-type-error";
+export const REALM_TYPE_ERROR: RealmTypeErrorContract = "js.object.create-type-error";
 
 /**
  * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one
@@ -251,7 +267,7 @@ function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message
 
 /** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
 export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
-  realmErrorOf(b, "js.object.create-type-error", text);
+  realmErrorOf(b, REALM_TYPE_ERROR, text);
 
 /** (#7732) A RangeError and a SyntaxError whose message is the string `text` ({@link realmErrorOf}). */
 export const rangeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
@@ -271,11 +287,11 @@ export function realmErrorThen(
 
 /** A TypeError with `message` ({@link realmError}). */
 export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
-  realmError(b, "js.object.create-type-error", message);
+  realmError(b, REALM_TYPE_ERROR, message);
 
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
-  realmErrorThen(b, "js.object.create-type-error", message, answer);
+  realmErrorThen(b, REALM_TYPE_ERROR, message, answer);
 
 /** ToObject's TypeError message for `undefined` or `null`. */
 export const TO_OBJECT = "Cannot convert undefined or null to object";

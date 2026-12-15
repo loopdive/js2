@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { COLLECTION_FIELD } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -111,7 +112,11 @@ export interface NativeBuiltinFunctionDependencies {
    */
   readonly wrappers?: NativeRealmWrappers;
   readonly date?: TypeReservation;
+  /** (#7933) The keyed collections' carrier. */
+  readonly collection?: TypeReservation;
   readonly regexp?: TypeReservation;
+  /** (#7932) Where the realm holds the buffer family: the carrier of an ArrayBuffer and a DataView. */
+  readonly buffer?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
   readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
@@ -215,9 +220,18 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     required.some((key) => !Object.hasOwn(d, key)) ||
     Object.keys(d).some(
       (key) =>
-        ![...required, "errorCreate", "accessorCalls", "wrappers", "date", "regexp", "algorithms", "indexKey"].includes(
-          key,
-        ),
+        ![
+          ...required,
+          "errorCreate",
+          "accessorCalls",
+          "wrappers",
+          "date",
+          "regexp",
+          "collection",
+          "buffer",
+          "algorithms",
+          "indexKey",
+        ].includes(key),
     )
   )
     fail("unexpected dependency input");
@@ -268,10 +282,27 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     )
       fail("RegExp is not an ordinary carrier with a private matcher slot");
   }
-  if (
-    ordinary.kind !== "struct" ||
-    (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !wrapperSubtypes && !d.date && !d.regexp)
-  )
+  if (d.collection) {
+    const shape = d.collection.object;
+    if (
+      shape.kind !== "struct" ||
+      shape.superTypeIdx !== objects.typeIndex ||
+      shape.fields.length !== COLLECTION_FIELD.size + 1
+    )
+      fail("a keyed collection is not an ordinary carrier with its private entry slots");
+  }
+  if (d.buffer) {
+    const shape = d.buffer.object;
+    if (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true)
+      fail("the buffer carrier is not a final subtype of the ordinary carrier");
+  }
+  const subtyped =
+    wrapperSubtypes ||
+    d.date !== undefined ||
+    d.regexp !== undefined ||
+    d.collection !== undefined ||
+    d.buffer !== undefined;
+  if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
     dd.closures !== d.closures ||
@@ -345,7 +376,9 @@ export function reserveNativeBuiltinFunctionResources(
 ): NativeBuiltinFunctionReservations {
   if (tx.state !== "reserving") fail("invalid reservation phase");
   if (d.date) tx.assertTypeReservation(d.date);
+  if (d.collection) tx.assertTypeReservation(d.collection);
   if (d.regexp) tx.assertTypeReservation(d.regexp);
+  if (d.buffer) tx.assertTypeReservation(d.buffer);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
   const holdsString = d.wrappers?.selectors.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")) === true;
@@ -781,7 +814,15 @@ export function fillNativeBuiltinFunctionResources(
   fill("defineData", buildBuiltinFunctionDefine(d, "data"));
   fill("defineAccessor", buildBuiltinFunctionDefine(d, "accessor"));
   fill("defineAttributes", buildBuiltinFunctionDefine(d, "attributes"));
-  fill("deleteOwn", buildBuiltinFunctionDeleteOwn(d));
+  fill(
+    "deleteOwn",
+    buildBuiltinFunctionDeleteOwn({
+      ...d,
+      mappedArguments: owner.dependencies.descriptorDependencies.access.uses.some(
+        (use) => use.feature === "js.object.bind-argument",
+      ),
+    }),
+  );
   fill("isExtensible", buildBuiltinFunctionExtensibility(d, false));
   fill("preventExtensions", buildBuiltinFunctionExtensibility(d, true));
   fill("writeOwn", buildBuiltinFunctionWriteOwn(d));

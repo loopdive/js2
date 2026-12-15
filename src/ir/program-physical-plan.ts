@@ -98,7 +98,7 @@ import {
   type NativeValueStringRepresentation,
 } from "./program/native-value-resources.js";
 
-import { planAsyncFrameSetup, type AsyncFrameSetup } from "./program/async-frame-setup.js";
+import { holdsFrames, planAsyncFrameSetup, type AsyncFrameSetup } from "./program/async-frame-setup.js";
 import { nativeRefCellScalarInner } from "./program/native-ref-cell-requirements.js";
 import { planNativePromiseInventoryPreflight } from "./program-native-async-resources.js";
 import {
@@ -999,6 +999,35 @@ function appendPhysicalImports(
   }
 }
 
+/**
+ * (#7874) The owner of the errors a native frame throws: the realm when the program has one, the invocation
+ * substrate otherwise. The plan asks it of the requirements and emission of the reservations made from them.
+ */
+export function nativeErrorOwner<Realm, Invocation>(
+  realm: Realm | undefined,
+  invocation: Invocation | undefined,
+): Realm | Invocation | undefined {
+  return realm ?? invocation;
+}
+
+/**
+ * The planned frame setup, or its gap. (#7874) A generator frame throws its re-entrancy TypeError through
+ * `errorOwner`. The owner is the program's, not a frame's, so its absence is one gap, named on the first generator.
+ */
+function acceptedFrameSetup(
+  outcome: ReturnType<typeof planAsyncFrameSetup>,
+  errorOwner: object | undefined,
+  gaps: Gaps,
+): AsyncFrameSetup | undefined {
+  if (outcome.kind !== "planned") {
+    gaps.add(outcome.detail, outcome.unitId);
+    return undefined;
+  }
+  const generator = outcome.setup.generators[0];
+  if (generator && !errorOwner) gaps.add("generator frames need the native invocation errors", generator.plan.owner);
+  return outcome.setup;
+}
+
 /** Join planned adapter imports and callback exports without discovering resources. */
 function appendAsyncPhysicalResources(
   asyncFrames: AsyncFrameSetup | undefined,
@@ -1226,6 +1255,7 @@ export function planPhysicalSetup(
   );
   const hostNumberBoundary = hostNumberOutcome.kind === "planned" ? hostNumberOutcome.setup : undefined;
   if (hostNumberOutcome.kind !== "planned") gaps.add(hostNumberOutcome.detail, hostNumberOutcome.unitId);
+  const errorOwner = nativeErrorOwner(native?.realmRequirements, nativeInvocation);
   const asyncOutcome = planAsyncFrameSetup(
     program,
     options,
@@ -1233,8 +1263,7 @@ export function planPhysicalSetup(
     [...nativeBindings.map((row) => row.entry), ...(hostNumberBoundary?.entries ?? [])],
     preparedIrRuntimeAbiAnchor(program.inventory),
   );
-  const asyncFrames = asyncOutcome.kind === "planned" ? asyncOutcome.setup : undefined;
-  if (asyncOutcome.kind !== "planned") gaps.add(asyncOutcome.detail, asyncOutcome.unitId);
+  const asyncFrames = acceptedFrameSetup(asyncOutcome, errorOwner, gaps);
   const nativeIds = new Set(nativeBindings.map((row) => row.entry.id));
   const dynamic = planHostAsyncDynamicUnits(program, projection, asyncFrames);
   for (const gap of dynamic.gaps) gaps.add(gap.detail, gap.unitId);
@@ -1354,8 +1383,7 @@ export function planPhysicalSetup(
     ...[...importedGlobals, ...definedGlobals].map((global) => global.referenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "global").map((row) => nativeReferenceKey(row.reference)),
   ]);
-  let exceptionRequired =
-    vectors.exceptionRequired || Boolean(asyncFrames?.frames.length || nativeInvocation || native?.realmRequirements);
+  let exceptionRequired = vectors.exceptionRequired || holdsFrames(asyncFrames) || Boolean(errorOwner);
   for (const fn of [...physical, ...(formatter ? formatter.support.functions : [])]) {
     const diagnosticUnit =
       formatter && fn === formatter.support.functions[0]
@@ -1446,7 +1474,7 @@ export function planPhysicalSetup(
     ...(nativeInvocation ? { nativeInvocation } : {}),
     ...(sourceObjects.setup ? { nativeSourceObjects: sourceObjects.setup } : {}),
     ...(native?.realmRequirements ? { nativeRealm: native.realmRequirements.description } : {}),
-    ...(asyncFrames?.frames.length ? { asyncFrames } : {}),
+    ...(holdsFrames(asyncFrames) ? { asyncFrames } : {}),
     ...(hostNumberBoundary?.imports.length ? { hostNumberBoundary } : {}),
     ...(nativeStrings ? { nativeStrings } : {}),
     ...(nativeNumberFormat ? { nativeNumberFormat } : {}),

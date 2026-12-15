@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
-import { MATH_ID, MATH_OWN_PROPERTIES_SELECTOR } from "../../runtime/contracts/native-realm-catalog.js";
-import { dynamicDateConstruction } from "./dynamic-date.js";
-import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
-import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
+import { unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
 /**
  * (#7354 D1) Dynamic-value legalization for the Prepared standalone WasmGC source program.
@@ -16,7 +13,8 @@ import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
  * name instead of reaching the backend.
  *
  * Soundness rests on the admitted value set: only numbers, booleans, native strings (#7354 Str), `undefined`, `null`,
- * (#7354 O2) ordinary objects, (Fa) function values and (#7732) the realm's BigInt carriers can enter a dynamic value here (every other box refuses,
+ * (#7354 O2) ordinary objects, (Fa) function values, (#7732) the realm's BigInt carriers and (#7934) its Symbols can
+ * enter a dynamic value here (every other box refuses,
  * `carrierKindOf`), and the runtime functions behind the intrinsics are exact for that set. The kinds and each
  * operation's answer per kind are `dynamic-value-kinds.ts`; the instruction builders are `dynamic-value-chains.ts`.
  * (#7354 T) `null` is the carrier's null reference, as on the ordinary standalone pipeline; `undefined` is the
@@ -58,20 +56,26 @@ import {
   dynamicCurrentThis,
   dynamicInstanceOf,
 } from "./dynamic-function-operations.js";
-import { dynamicHasProperty, dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
+import {
+  dynamicHasProperty,
+  dynamicObjectStatic,
+  objectStaticOfHelper,
+  type ObjectStaticBuilders,
+} from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
+import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
-import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
-import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
-import { dynamicObjectConstruction, dynamicWithObject } from "./dynamic-object-constructors.js";
-import { dynamicArrayConstruction, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
+import { dynamicWithObject } from "./dynamic-object-constructors.js";
+import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
   REALM_BUILTIN_CALL_HELPER,
   isArrayLiteralCall,
   realmConstructorOf,
-  realmIntrinsicOfHelper,
+  sourceRealmSelector,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.js";
@@ -87,12 +91,12 @@ import {
 } from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
-  IS_OBJECT,
   KINDS_OF_TYPEOF,
   TYPEOF_NAME,
   admittedKinds,
   carrierKindOf,
   holdsFamily,
+  objectKinds,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand } from "./function-value-projection.js";
@@ -161,7 +165,7 @@ export function legalizeDynamicValues(
   const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
   const errors = holdsFamily(program, "error");
   const conversions = conversionBuilders(builders, program);
-  const { stringOf, toNumber } = conversions;
+  const { stringOf, keyTextOf, toNumber } = conversions;
   const addition = additionBuilder(builders, conversions);
   const boxedNumber = (value: IrValueId): IrValueId | undefined => {
     const box = definitions.get(value);
@@ -185,19 +189,17 @@ export function legalizeDynamicValues(
     errors,
     objects: program.objects,
     stringOf,
+    keyTextOf,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
-    iteratorPrototypes: [
-      ...(holdsFamily(program, "array") ? ["%Array.prototype%"] : []),
-      ...(program.objects.wrappers.has("String") ? ["%String.prototype%"] : []),
-    ],
+    unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
   const functionOperations = {
     ...builders,
     program,
-    objects: admitted.filter((kind) => IS_OBJECT[kind]),
+    objects: objectKinds(admitted),
     nonConstructors: heldNonConstructors(program),
   };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
@@ -209,28 +211,7 @@ export function legalizeDynamicValues(
     slots.push({ index, name, type });
     return index;
   };
-  const objectStatics = { ...builders, stringOf, toNumber, program, definitions, slot };
-  const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
-    switch (ctor.family) {
-      case "error":
-        return dynamicErrorConstruction(objectStatics, instr, ctor, args);
-      case "wrapper":
-        return dynamicWrapperConstruction(objectStatics, instr, ctor, args);
-      case "date":
-        return dynamicDateConstruction(objectStatics, instr, args);
-      case "regexp":
-        return dynamicRegExpConstruction(objectStatics, instr, args);
-      case "array":
-        return dynamicArrayConstruction(objectStatics, instr, args);
-      case "object":
-        return dynamicObjectConstruction(objectStatics, instr, args);
-      // (#7557) CreateDynamicFunction parses source text: the eval lane's.
-      case "function":
-        return gap("Function(…) (dynamic code)");
-      case "bigint":
-        return dynamicBigIntConstruction(objectStatics, instr, args);
-    }
-  };
+  const objectStatics = { ...builders, stringOf, keyTextOf, toNumber, program, definitions, slot };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
   const useCounts = valueUseCounts(fn);
   const typeofs = typeofComparisons(fn, useCounts);
@@ -350,7 +331,7 @@ export function legalizeDynamicValues(
         const ctor = realmConstructorOf(instr.callee, definitions);
         return ctor === undefined
           ? dynamicConstruct(functionOperations, instr)
-          : realmConstruction(instr, ctor, instr.args);
+          : dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
       }
       case "dyn.instanceof":
         return dynamicInstanceOf(functionOperations, instr);
@@ -377,20 +358,19 @@ export function legalizeDynamicValues(
         if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
         if (symbol === IR_DYN_FOR_OF_ARRAY) return dynamicForOfArray(objectStatics, instr);
         if (symbol === IR_DYN_LENGTH_OF_ARRAY_LIKE) return dynamicLengthOfArrayLike(objectStatics, instr);
+        if (symbol === IR_DYN_STRING_CALL) return dynamicStringCall(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
         const toPrimitive = symbol === undefined ? undefined : toPrimitiveVariantOfHelper(symbol);
         if (toPrimitive !== undefined)
           return conversions.toPrimitiveBody(instr, instr.args[0]!, toPrimitive, instr.result!);
-        const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
-        if (realmIntrinsic === MATH_ID && program.objects.mathOwnProperties)
-          return builders.selectorCall("js.object.intrinsic", [], MATH_OWN_PROPERTIES_SELECTOR, instr.result!);
-        if (realmIntrinsic !== undefined) return builders.realmIntrinsic(realmIntrinsic, instr.result!);
+        const selector = symbol === undefined ? undefined : sourceRealmSelector(symbol, program.objects);
+        if (selector !== undefined) return builders.selectorCall("js.object.intrinsic", [], selector, instr.result!);
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
-        if (ctor !== undefined) return realmConstruction(instr, ctor, instr.args.slice(2));
+        if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
         const method = dynamicPrototypeMethodCall(objectStatics, instr, definitions);
         if (method !== undefined) return method;
         // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or

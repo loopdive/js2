@@ -1041,3 +1041,18 @@ verified passes. The two recovered ES5 originals are `with/12.10-0-1.js` and
 passes require additional behavior, including closures that retain the object
 environment or control flow in the body. The twelve separate Sputnik
 controls passed on both builds.
+
+## Nested object environments for updates (2026-12-12)
+
+Resolve each nested receiver through the enclosing environments and apply
+ToObject once. For an update, select the nearest object that has the name
+before reading its value. Keep that object through the eventual write, even
+if the getter deletes the property. When both objects miss, continue with
+the enclosing lexical binding or the Script global. A missing global throws
+ReferenceError.
+
+The all-edition scan found 15 affected originals in 53,575 pinned files.
+All 15 went from compile error on fcce6b96 to verified standalone WasmGC
+passes. All are ES5. Each JS-host and direct-path comparison produced the
+same binary as its control. Nested var initializers and general assignment
+right-hand sides remain separate work.

@@ -82,8 +82,22 @@ it("rechecks cached properties after a colliding key reuses a deleted slot", asy
   );
 }, 180_000);
 
-it("refuses an omitted Date.prototype method even though its parent has the same key", async () => {
-  await abortsAtRunTime(`var out = typeof Date.prototype.toString;`, runnerOptions(), undefined, freshRealmOut);
+it("refuses an omitted RegExp.prototype method before a replacement of the same name on its parent", async () => {
+  await abortsAtRunTime(
+    `Object.prototype.compile = function () { return 73; }; var out = typeof /a/.compile;`,
+    runnerOptions(),
+    undefined,
+    freshRealmOut,
+  );
+}, 180_000);
+
+it("reads the held Date method before the identically named method on its parent", async () => {
+  await agreesWithNode(
+    `var out = typeof Date.prototype.toString + ":" + (Date.prototype.toString === Object.prototype.toString);`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
 }, 180_000);
 
 it("honors an own descriptor beyond a cluster of colliding keys before reading the parent", async () => {

@@ -42,7 +42,7 @@ export interface NativeObjectAccessUse {
   readonly constantKey?: string;
   /** (#7354 G1) A selector contract's constant selector, its last argument (`js.object.intrinsic`'s id). */
   readonly selector?: number;
-  /** Direct realm intrinsic receiver of a constant `prototype` write or delete. */
+  /** Direct realm intrinsic receiver of a potential `prototype` read or a constant write/delete of it. */
   readonly receiverIntrinsicSelector?: number;
 }
 export interface NativeObjectGetterDemand {
@@ -200,6 +200,23 @@ function pairOperations(
     same(row.region, original.region, "property operation region changed across projection");
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
     same(row.call.site, original.call.site, "property source site changed across projection");
+    if (row.feature === "js.object.bind-argument") {
+      const indexKey = (call: IrInstrCall, defs: ReadonlyMap<IrValueId, Definition>): string => {
+        const owner = nativeValueOriginal(call.args[0]!, defs, () => fail("cyclic arguments object"));
+        const key = nativeValueOriginal(call.args[1]!, defs, () => fail("cyclic arguments index"))?.instruction;
+        if (createFeature(owner) !== "js.object.create-arguments" || key?.kind !== "string.const")
+          fail("parameter map requires the invocation's own arguments object and its literal index");
+        const index = Number(key.value);
+        if (!Number.isInteger(index) || index < 0 || index >= 0xffffffff || String(index) !== key.value)
+          fail("parameter map requires a canonical argument position");
+        return key.value;
+      };
+      same(
+        indexKey(original.call, semanticDefs),
+        indexKey(row.call, projectedDefs),
+        "parameter map position changed across projection",
+      );
+    }
     if (row.feature === "js.object.has-resolved") {
       const hasValueOfKey = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): boolean => {
         const key = nativeValueOriginal(call.args[1]!, definitions, () =>
@@ -360,8 +377,10 @@ function calculate(demands: NativeStringValueDemands) {
     const selector = selectorOf(call, definitions);
     const receiver = creation?.instruction;
     const receiverIntrinsicSelector =
-      constantKey === "prototype" &&
-      (feature === "js.object.set" || feature === "js.object.delete") &&
+      (feature === "js.object.own-names" ||
+        (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
+        ((constantKey === "prototype" || constantKey === undefined) &&
+          (feature === "js.object.get" || feature === "js.object.own-descriptor"))) &&
       receiver?.kind === "call" &&
       irOrdinaryObjectCallableDeclaration(receiver.target)?.feature === "js.object.intrinsic"
         ? selectorOf(receiver, definitions)
