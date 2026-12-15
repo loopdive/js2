@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { counter } from "./helpers/prepared-wasm-counter.js";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
@@ -70,13 +71,6 @@ function fixture(extraKeys: number, target = "C.prototype") {
     try { note(a.readX()); } catch(e) { note("caught" + e); }
     note(calls);
   `;
-}
-
-function counter(mod: WasmModule, name: string): Instr[] {
-  const index = mod.globals.length;
-  mod.globals.push({ name, type: { kind: "i32" }, mutable: true, init: [{ op: "i32.const", value: 0 }] });
-  mod.exports.push({ name, desc: { kind: "global", index } });
-  return [{ op: "global.get", index }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "global.set", index }];
 }
 
 // Count actual direct reads and calls into the original generic continuation.
