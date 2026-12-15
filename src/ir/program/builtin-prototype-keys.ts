@@ -66,6 +66,15 @@ const NATIVE_LENGTHS: ReadonlyMap<string, number> = new Map(
     callable?.implementation === "native" ? [[id, callable.length] as const] : [],
   ),
 );
+/**
+ * (#7979) The built-in functions the catalog marks constructible: the realm marks every other one with its bag's
+ * not-a-constructor bit (`js.object.is-constructor`).
+ */
+const CATALOG_CONSTRUCTORS: ReadonlySet<string> = new Set(
+  NATIVE_REALM_CATALOG.intrinsics.filter(({ constructible }) => constructible).map(({ id }) => id),
+);
+/** Whether the catalog marks the built-in `id` constructible. */
+export const isCatalogConstructor = (id: string): boolean => CATALOG_CONSTRUCTORS.has(id);
 /** The catalog `length` of `parent.name` when the catalog marks it native. */
 const nativeLength = (parent: string, name: string): number | undefined =>
   NATIVE_LENGTHS.get(realmMethodId(parent, name));
@@ -354,7 +363,7 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
   return stringKeys(propertiesOf(intrinsicIds));
 }
 
-/** The family a program must hold for an intrinsic to be in any chain: a keyed collection's prototype, (#7979) Reflect. */
+/** The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect. */
 type GatedFamily = "collection" | "reflect";
 const GATED_INTRINSICS: ReadonlyMap<string, GatedFamily> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily] => [`%${name}.prototype%`, "collection"]),
@@ -363,11 +372,12 @@ const GATED_INTRINSICS: ReadonlyMap<string, GatedFamily> = new Map([
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
 const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id));
-const gatedCatalogKeys = (family: GatedFamily) => catalogKeysWhere((id) => GATED_INTRINSICS.get(id) === family);
-const GATED_CATALOG_KEYS: Readonly<Record<GatedFamily, ReadonlySet<string>>> = {
-  collection: gatedCatalogKeys("collection"),
-  reflect: gatedCatalogKeys("reflect"),
-};
+const GATED_CATALOG_KEYS: ReadonlyMap<GatedFamily, ReadonlySet<string>> = new Map(
+  [...new Set(GATED_INTRINSICS.values())].map((family) => [
+    family,
+    catalogKeysWhere((id) => GATED_INTRINSICS.get(id) === family),
+  ]),
+);
 /**
  * A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. (#7933) A keyed
  * collection's prototype is in no chain of a program that holds no collection, and (#7979) Reflect in none of a
@@ -375,10 +385,7 @@ const GATED_CATALOG_KEYS: Readonly<Record<GatedFamily, ReadonlySet<string>>> = {
  * there for certain.
  */
 export const isRealmCatalogKey = (key: string, holds: (family: GatedFamily) => boolean): boolean =>
-  ungatedCatalogKeys.has(key) ||
-  (Object.keys(GATED_CATALOG_KEYS) as GatedFamily[]).some(
-    (family) => holds(family) && GATED_CATALOG_KEYS[family].has(key),
-  );
+  ungatedCatalogKeys.has(key) || [...GATED_CATALOG_KEYS].some(([family, keys]) => holds(family) && keys.has(key));
 
 /** The string keys `Object.prototype` owns (§20.1.3, Annex B.2.2 included). */
 export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");

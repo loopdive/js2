@@ -101,6 +101,39 @@ var out = parts.join("|");`,
 );
 
 it(
+  "review blocker: Reflect.defineProperty on a function target defines the property",
+  async () =>
+    agreesWithNode(
+      `function F() {}
+var arrow = () => 1;
+var parts = [Reflect.defineProperty(F, "length", { value: 3 }), F.length, Reflect.defineProperty(arrow, "q", { value: 1 }),
+  arrow.q, Reflect.defineProperty(F, "k", { value: 4 }), F.k, Object.getOwnPropertyDescriptor(F, "k").writable];
+var out = parts.join("|");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "review blocker: Reflect.construct called through a value takes newTarget only where the call passes one",
+  async () =>
+    agreesWithNode(
+      `function F(a) { this.a = a; }
+function G() {}
+G.prototype.g = 5;
+var c = Reflect.construct;
+var o = c(F, [4]), p = c(F, [6], G), q = Reflect.construct.call(null, F, [7]), r = Reflect.construct.apply(null, [F, [8]]);
+var parts = [o.a, o instanceof F, p.a, p.g, p instanceof G, q.a, q instanceof F, r.a, r instanceof F];
+try { c(F, [1], undefined); parts.push("none"); } catch (e) { parts.push(e.constructor === TypeError); }
+var out = parts.join("|");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
   "a member name only Reflect catalogues still misses on an object of a program that does not name Reflect",
   async () =>
     agreesWithNode(

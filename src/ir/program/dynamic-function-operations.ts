@@ -30,7 +30,13 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { ERROR_ID, FUNCTION_PROTOTYPE_ID, GLOBAL_OBJECT_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import {
+  ERROR_ID,
+  FUNCTION_PROTOTYPE_ID,
+  GLOBAL_OBJECT_ID,
+  OBJECT_PROTOTYPE_ID,
+  isCatalogConstructor,
+} from "./builtin-prototype-keys.js";
 import { bindsFunctions, boundFunctionTest, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 
 import { callWithList } from "./dynamic-function-methods.js";
@@ -52,6 +58,8 @@ type Builders = ChainBuilders & {
   readonly objects: readonly CarrierKind[];
   readonly nonConstructors: readonly string[];
 };
+/** (#7979) The builders, for the realm's other algorithms that run `new`'s steps (`ObjectStaticBuilders`). */
+export type FunctionOperationBuilders = Builders;
 
 /** A TypeError with `message`, then the arm's unread `answer` into `result`. */
 const throwing = (b: Builders, message: string, answer: (result: IrValueId) => IrInstr) => (result: IrValueId) =>
@@ -159,7 +167,7 @@ type Invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => IrInstr[]
 const notConstructor = (b: Builders, instr: IrInstr) =>
   throwing(b, "Value is not a constructor", (r) => b.intrinsic(instr, "js.value.undefined", [], r));
 
-/** `then` where `value` is a function value, else IsConstructor's TypeError; a value that holds none needs no dispatcher. */
+/** `then` where `value` is a function value, else IsConstructor's TypeError (without a dispatcher where it holds none). */
 const whereFunction =
   (b: Builders, instr: IrInstr, value: IrValueId, then: Arm): Arm =>
   (r) => {
@@ -230,8 +238,11 @@ function constructChain(
   // The held builtin identity checks also work in programs that declare no source function objects.
   const methods =
     b.program.objects.functions && bindsFunctions(b.program) ? [() => boundFunctionTest(b, callee, bound)] : [];
-  const identities = (answer: Arm) => b.nonConstructors.map((id) => () => identityTest(b, instr, id, callee, answer));
-  if (b.program.objects.functions && b.nonConstructors.length > 1) {
+  // (#7979) With a dispatcher, the source test's bit answers a built-in the catalog does not mark constructible; only
+  // the held ones it marks constructible (Symbol and BigInt, whose [[Construct]] throws) need their identity.
+  const thrown = b.program.objects.functions ? b.nonConstructors.filter(isCatalogConstructor) : b.nonConstructors;
+  const identities = (answer: Arm) => thrown.map((id) => () => identityTest(b, instr, id, callee, answer));
+  if (b.program.objects.functions && thrown.length > 1) {
     // After the bound-function test, a source closure cannot equal any realm builtin. Its own
     // IsConstructor bit still distinguishes constructors from accessors and arrow functions.
     methods.push(() => {

@@ -7,6 +7,7 @@
  * ToPropertyKey (the program's own ToString, which can call a key's `toString`), in the specification's order.
  * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
+import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
@@ -55,8 +56,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
-  /** (#7979) The built-ins a value may be that have no [[Construct]] (`heldNonConstructors`), for Reflect.construct. */
-  readonly nonConstructors: readonly string[];
+  /** (#7979) What `new` is written with (`dynamic-function-operations.ts`), which Reflect.construct runs. */
+  readonly functionOperations: FunctionOperationBuilders;
 };
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -102,64 +103,68 @@ export function toPropertyKey(
   );
 }
 
-/** The evaluated operands reach HasProperty without reading a property or converting a key on a primitive RHS. */
-export const dynamicHasProperty = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
-  hasProperty(b, instr, instr.args[0]!, instr.args[1]!, "Cannot use 'in' operator on a non-object", instr.result!);
+/**
+ * The `in` operator's steps after its operands: a TypeError for a receiver that is no object, else
+ * {@link hasProperty}. Neither reads a property or converts the key of a primitive receiver.
+ */
+export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [receiver, operand] = instr.args as readonly [IrValueId, IrValueId];
+  const valid = b.holds(instr, receiver, b.admitted.filter(served));
+  const lookup = (r: IrValueId) => hasProperty(b, instr, receiver, operand, r);
+  const invalid = (r: IrValueId) =>
+    typeErrorThen({ ...b, carrier: CARRIER }, "Cannot use 'in' operator on a non-object", booleanConst(false, r));
+  const result = instr.result!;
+  if (valid.known !== undefined) return valid.known ? lookup(result) : invalid(result);
+  return [...valid.instrs, b.branch(valid.cond, lookup, invalid, result, BOOLEAN)];
+}
 
 /**
- * HasProperty(receiver, ToPropertyKey(operand)) into the Boolean `result`, after a TypeError with `message` for a
- * receiver that is no object: the `in` operator's steps and (#7979) Reflect.has's.
+ * HasProperty(receiver, ToPropertyKey(operand)) of the object `receiver` into the Boolean `result`: the `in`
+ * operator's and (#7979) Reflect.has's lookup.
  */
 export function hasProperty(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   receiver: IrValueId,
   operand: IrValueId,
-  message: string,
   result: IrValueId,
 ): IrInstr[] {
-  const valid = b.holds(instr, receiver, b.admitted.filter(served));
-  const invalid = (r: IrValueId) => typeErrorThen({ ...b, carrier: CARRIER }, message, booleanConst(false, r));
-  const lookup = (r: IrValueId): IrInstr[] => {
-    const literal = constantOperandOf(b.definitions, operand);
-    const known =
-      literal?.kind === "const" && literal.value.kind === "f64"
-        ? String(literal.value.value)
-        : constantArgumentOf(b.definitions, operand);
-    const resolved = known === "valueOf" && holdsFamily(b.program, "object");
-    const safeMiss =
-      known !== undefined &&
-      !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
-      !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
-    const [key, found] = [b.fresh(), b.fresh()];
-    const query = [
-      ...toPropertyKey(b, instr, operand, key, known),
-      realmCall(
-        resolved ? "js.object.has-resolved" : "js.object.has",
-        [receiver, key],
-        resolved || safeMiss ? r : found,
-      ),
-    ];
-    if (resolved || safeMiss) return query;
-    return [
-      ...query,
-      b.branch(
-        found,
-        (s) => [booleanConst(true, s)],
-        (s) => {
-          const unread = b.fresh();
-          return [
-            ...b.abort(instr, "property presence can depend on unpopulated realm properties", unread),
-            { kind: "unary", op: "ref.is_null", rand: unread, result: s, resultType: BOOLEAN },
-          ];
-        },
-        r,
-        BOOLEAN,
-      ),
-    ];
-  };
-  if (valid.known !== undefined) return valid.known ? lookup(result) : invalid(result);
-  return [...valid.instrs, b.branch(valid.cond, lookup, invalid, result, BOOLEAN)];
+  const literal = constantOperandOf(b.definitions, operand);
+  const known =
+    literal?.kind === "const" && literal.value.kind === "f64"
+      ? String(literal.value.value)
+      : constantArgumentOf(b.definitions, operand);
+  const resolved = known === "valueOf" && holdsFamily(b.program, "object");
+  const safeMiss =
+    known !== undefined &&
+    !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
+    !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
+  const [key, found] = [b.fresh(), b.fresh()];
+  const query = [
+    ...toPropertyKey(b, instr, operand, key, known),
+    realmCall(
+      resolved ? "js.object.has-resolved" : "js.object.has",
+      [receiver, key],
+      resolved || safeMiss ? result : found,
+    ),
+  ];
+  if (resolved || safeMiss) return query;
+  return [
+    ...query,
+    b.branch(
+      found,
+      (s) => [booleanConst(true, s)],
+      (s) => {
+        const unread = b.fresh();
+        return [
+          ...b.abort(instr, "property presence can depend on unpopulated realm properties", unread),
+          { kind: "unary", op: "ref.is_null", rand: unread, result: s, resultType: BOOLEAN },
+        ];
+      },
+      result,
+      BOOLEAN,
+    ),
+  ];
 }
 
 /**
@@ -186,7 +191,7 @@ export function objectStaticTest(
   });
 }
 
-/** `args` padded with `undefined` to `length` (a built-in's arguments the call lacks): their definitions and the list. */
+/** `args` padded with `undefined` to `length` (the arguments a built-in's call lacks): their definitions and the list. */
 export function paddedArguments(
   b: ObjectStaticBuilders,
   instr: IrInstr,

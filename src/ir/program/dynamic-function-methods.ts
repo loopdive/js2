@@ -38,13 +38,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { readArrayLikeLength } from "./dynamic-array-like.js";
 import { nonNegative } from "./dynamic-number-steps.js";
-import {
-  IS_OBJECT,
-  MEMBER_ACCESS_ARM,
-  holdsFamily,
-  type CarrierKind,
-  type LegalizationProgram,
-} from "./dynamic-value-kinds.js";
+import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
 
@@ -272,7 +266,8 @@ function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId
 
 /**
  * The caller's rungs for Function.prototype's methods, in the order it tests them: the list loop's element read where
- * the source spells `apply` or (#7979) names `Reflect` (`withArgumentList`); a bound function's [[Call]] where it spells `bind`; then `call`, `apply` and `bind`, each
+ * the source spells `apply` or (#7979) may call Reflect.apply or Reflect.construct (`reflectLists`); a bound
+ * function's [[Call]] where it spells `bind`; then `call`, `apply` and `bind`, each
  * where it is spelled (a method call `f.call(…)` reaches the caller through the dispatcher's built-in arm, so no site
  * tests them).
  */
@@ -292,7 +287,7 @@ export function functionMethodRungs(program: LegalizationProgram): CallerRung[] 
         ]
       : [];
   return [
-    ...(spelled("apply") || holdsFamily(program, "reflect") ? [{ ids: [], test: listElementTest }] : []),
+    ...(spelled("apply") || program.objects.reflectLists ? [{ ids: [], test: listElementTest }] : []),
     ...(bindsFunctions(program)
       ? [
           {

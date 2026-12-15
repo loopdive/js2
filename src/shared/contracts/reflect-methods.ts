@@ -2,8 +2,8 @@
 /**
  * (#7979) §28.1: the functions of the Reflect object, each with its `length`, the abstract operations it performs and
  * whether the Prepared path has its algorithm (`native`), in the specification's order. The catalog's row
- * ({@link REFLECT_OBJECT}) and the IR's algorithms read this one table; a function that is not native is a function object whose call is the realm's
- * named run-time abort.
+ * ({@link REFLECT_OBJECT}) and the IR's algorithms read this one table; a function that is not native is a function
+ * object whose call is the realm's named run-time abort.
  */
 export const REFLECT_METHODS = {
   apply: { length: 3, requires: ["IsCallable", "CreateListFromArrayLike", "Call"], native: true },
@@ -32,7 +32,7 @@ export type NativeReflectMethod = {
 export const NATIVE_REFLECT_METHODS = Object.freeze(
   (Object.keys(REFLECT_METHODS) as ReflectMethod[]).filter((name) => REFLECT_METHODS[name].native),
 ) as readonly NativeReflectMethod[];
-/** The Reflect object's catalog row (`native-realm-catalog.ts`, `plainObjectRows`): its functions and own @@toStringTag. */
+/** The Reflect object's catalog row (`native-realm-catalog.ts`, `plainObjectRows`): its functions and @@toStringTag. */
 export const REFLECT_OBJECT = Object.freeze({
   name: "Reflect",
   methods: Object.entries(REFLECT_METHODS).map(

@@ -211,8 +211,7 @@ export function legalizeDynamicValues(
     slots.push({ index, name, type });
     return index;
   };
-  const { nonConstructors } = functionOperations;
-  const objectStatics = { ...builders, stringOf, keyTextOf, toNumber, program, definitions, slot, nonConstructors };
+  const objectStatics = { ...builders, stringOf, keyTextOf, toNumber, program, definitions, slot, functionOperations };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
   const useCounts = valueUseCounts(fn);
   const typeofs = typeofComparisons(fn, useCounts);
