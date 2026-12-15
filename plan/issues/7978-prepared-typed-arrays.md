@@ -82,27 +82,30 @@ Acceptance:
 
 ## Result
 
-Measured 2026-12-15, base = clean main 68cde243 (`/home/user/wt-base`), branch = this change, census tool
-`scripts/ir-census/prepared-census.mts --harness real --jobs 2`, on a shared box (load 12-14).
+Measured 2026-12-15 after the review fixes, branch = this change merged with main 4bbea4e9, census tool
+`scripts/ir-census/prepared-census.mts --harness real` on an idle box. Base = clean main 68cde243
+(`/home/user/wt-base`) for the subset, and the sample's own census `/home/user/lanes/s5.jsonl` (68cde243) for ES5.
 
 | Set | Files | Base pass | Branch pass | Pass → not pass |
 | --- | --- | --- | --- | --- |
-| ES2015 `built-ins/TypedArray*`, every 4th of 995 | 249 | 0 | 10 | 0 |
+| ES2015 `built-ins/TypedArray*`, every 4th of 995 (`--jobs 2`) | 249 | 0 | 10 | 0 |
+| ES5 sample `/home/user/lanes/s5.txt`, whole (`--jobs 3`) | 1,200 | 959 | 961 | 0 |
 
-| ES5 sample `/home/user/lanes/s5.txt` (base: its census `s5.jsonl` on 68cde243): the first 120, then every 4th of the rest | 390 | 305 | 305 | 0 |
+The two ES5 gains come from main's commits since 68cde243 (ES5 programs never hold the TypedArray family). The
+subset's 10 passes are the same files before and after the review fixes.
 
-The ES5 run is a partial guard (390 of the sample's 1,200 files; the box's load made the whole sample too slow). One
-branch file first ended with "child exited" (a worker killed for memory under load) and passes when re-run alone.
-ES5 programs never hold the buffer family, the only state in which the changed `js.object.get` / `js.object.set`
-bodies and `dyn.construct` legalization differ.
+Size of programs without a TypedArray (`compileAfterRpc`, Prepared path, bytes), main 4bbea4e9 → branch: a DataView
+program 94,433 → 94,374; `new` of user constructors in a program holding an ArrayBuffer 74,839 → 74,780; the same
+without a buffer 61,131 → 61,131.
 
 What blocks the subset's other files (branch run): 226 files `identifier "Float16Array" is not in scope` — the
 harness's `typeof Float16Array` / `FA === Float16Array`. The absent-global proof
 (`builtin-global-binding.ts`) gives up on any source naming a reflective route, and the harness calls
 `Object.getPrototypeOf`. Then `Array.from` (compile refusal) and `Array.prototype[Symbol.iterator]` (run-time
-abort), which `makeArray` / `makeIterable` need. 9 files fail at the run-time abort where `verifyProperty` deletes or
+abort), which `makeArray` / `makeIterable` need. Files fail at the run-time abort where `verifyProperty` deletes or
 redefines a constructor's identity-only `name` / `length` or reads through %TypedArray.prototype%'s identity-only
-keys, as ArrayBuffer and DataView do; 2 need `Reflect` (the harness's `isConstructor`); 1 needs `Int32Array.from`.
+keys, as ArrayBuffer and DataView do (11 files end at a run-time abort); 1 needs `Reflect` (the harness's
+`isConstructor`); 1 needs `Int32Array.from`.
 
 ## Adversarial review
 
@@ -119,7 +122,7 @@ named-abort test in `tests/issue-7978-prepared-typed-arrays.test.ts` unless stat
 | 5 | `@@toStringTag` answered for the prototypes themselves | Fixed: the tag comes from the instance's element selector (`js.object.typed-array-tag`); the prototypes are `[object Object]` |
 | 6 | A function source is treated as a length | Fixed: a function is an object source (array-like / iterable); it carries no realm brand, so the brand tests are skipped for it |
 | 7 | An Array source is not copied before conversion | Fixed: IterableToList (`listOf`) reads every element before the first ToNumber |
-| 8 | ArrayBuffer/DataView-only programs grew 24-33 % | Fixed: TypedArray is its own realm family (`typedArray`, holding `buffer`); rows, bodies, literals, the kernel arms and the `dyn.construct` path exist only where it is held. Measured below: those programs are now 59 bytes smaller than main |
+| 8 | ArrayBuffer/DataView-only programs grew 24-33 % | Fixed: TypedArray is its own realm family (`typedArray`, holding `buffer`); rows, bodies, literals, the kernel arms and the `dyn.construct` path exist only where it is held. Measured under Result: those programs are 0-59 bytes smaller than main |
 | 9 | +118-line catalog grant splittable; element sizes stated twice | Fixed: the family's names and contracts moved to `realm-buffer-family.ts`; `ELEMENT_SIZE` is the one size table; no `loc-budget-allow` grant remains |
 | 10 | Construction dispatch through a type hack | Fixed: `dynamic-realm-construction.ts` dispatches the `typedArray` family by its own case |
 | 11 | Duplications | Fixed: `unlessUndefined` replaces DataView's `narrowed`; `branded` is `requireBrand`'s test; `rangeErrorWhere` underlies `rangeErrorAbove`; `isBranded` is the getter's and the key test's one prologue; `withTypedArrayAccess` is the one prologue for every kernel entry; idiom helpers come from `emit-idioms.ts` |
