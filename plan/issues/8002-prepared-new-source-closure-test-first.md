@@ -13,7 +13,7 @@ area: compiler
 sprint: current
 goal: performance
 parent: 7682
-related: [7979, 7557, 7988]
+related: [7979, 7557]
 assignee: "ttraenkler/claude-perf"
 reasoning_effort: high
 ---
@@ -51,8 +51,9 @@ One warm self-parse of Acorn 8.16.0, raw module, exact function-entry census
 | `__typeof_number` / `_boolean` / `_bigint` | 1,522,922 / 1,317,759 / 1,166,246 | 41,132 more each |
 | Function entries, total | 21,797,346 | 21,492,118 |
 
-The callers of the getter are the ten closures that run `new`; the largest
-six make 23,046, 9,422, 5,364, 1,719, 1,375 and 169 of its 41,132 calls. Expected effect of this change, by
+The getter's 41,639 calls come from eleven callers: the ten closures that run
+`new` make 41,132 (the largest six 23,046, 9,422, 5,364, 1,719, 1,375 and 169)
+and the realm's built-in caller makes 507. Expected effect of this change, by
 arithmetic on the table: 164,528 fewer function entries per warm parse
 (0.77 %). The measured value is reported under Result.
 
@@ -99,7 +100,8 @@ After the review of PR #8078 two more changes, both without a byte change:
   through a rung that installs the built-in caller, which sets `objects.functions`; so without source function values
   the list is empty and the arm could only add nothing, and with them it added nothing once `> 1` became `> 0`. The
   comment states that invariant, and the stale line "the held builtin identity checks also work in programs that
-  declare no source function objects" is removed.
+  declare no source function objects" is removed. The delta review found the same for the bound-function test:
+  holding `bind` installs the built-in caller too, so its `objects.functions` check goes as well.
 - The layout test followed by a branch was written out three times: here, at `Reflect.construct`'s target and at a
   bound function's target. It is now one helper, `whereSourceClosure`, next to `whereFunction`, which the plan's
   "no new helper" did not foresee: the review asked to fold the duplicate rather than file it. `constructChain` goes
@@ -144,6 +146,7 @@ enter the layout test 201 times and the BigInt getter at most twice (counted at 
 plan's static count); and, added in review, a program with source functions that holds neither built-in, which must
 get no layout test. The first three pass on Node 22 and Node 25.9.0; on the base code only the counted test fails (no
 layout test is emitted). The fourth fails when the guard is `thrown.length >= 0`, a mutant the first three let pass.
+The counted case and the fourth share one compile helper (`emitted`).
 
 JS environment: two small programs (`new` through a value with `BigInt` held; with `Symbol`, a bound function and an
 arrow function) compiled with the default target give the same bytes before and after (219,521 and 232,420 bytes,

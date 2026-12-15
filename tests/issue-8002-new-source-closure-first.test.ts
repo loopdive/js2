@@ -4,7 +4,7 @@
 // [[Construct]] throws (`BigInt` or `Symbol`): the callee's source-closure layout test comes before that built-in's
 // identity test, so a source constructor costs one runtime call there, not a getter and a strict equality. IsConstructor
 // keeps node's answers: a TypeError for the held built-in, an arrow function and a getter; a source and a bound
-// constructor construct.
+// constructor construct. A program that holds neither built-in gets no layout test at all.
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
@@ -34,6 +34,19 @@ it.each(["BigInt", "Symbol"] as const)(
   SLOW,
 );
 
+/** The emitted module of `source`, which must run in node and compile through the strict Prepared entry. */
+async function emitted(source: string): Promise<WasmModule> {
+  expect(() => runInNewContext(source, {})).not.toThrow();
+  const emission = vi.spyOn(emitter, "emitBinary");
+  const result = await compileAfterRpc(source, runnerOptions());
+  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+  expect(requiredPreparedEmission(result)?.target).toBe("standalone");
+  return structuredClone(emission.mock.calls.at(-1)?.[0] as WasmModule);
+}
+
+const instantiate = (mod: WasmModule) =>
+  new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)))).exports;
+
 const NEWS = 200;
 const counted = `var H = BigInt;
 function F(a) { this.a = a; }
@@ -47,12 +60,7 @@ if (sum !== ${NEWS} || bigint !== "TE") throw 1;`;
 it(
   "a source constructor takes the layout test and never the held built-in's identity test",
   async () => {
-    expect(() => runInNewContext(counted, {})).not.toThrow();
-    const emission = vi.spyOn(emitter, "emitBinary");
-    const result = await compileAfterRpc(counted, runnerOptions());
-    expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-    expect(requiredPreparedEmission(result)?.target).toBe("standalone");
-    const mod = structuredClone(emission.mock.calls.at(-1)?.[0] as WasmModule);
+    const mod = await emitted(counted);
     const entries = (suffix: string) => {
       const fns = mod.functions.filter((fn) => fn.name?.endsWith(suffix));
       expect(fns.map((fn) => fn.name)).toHaveLength(1);
@@ -61,7 +69,7 @@ it(
     entries("has-source-closure-layout");
     entries("%BigInt%:getter");
     expect(mod.functions.some((fn) => fn.name?.includes("%Symbol%"))).toBe(false);
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
+    const exports = instantiate(mod);
     (exports.__module_init as () => void)();
     const count = (name: string) => (exports[name] as WebAssembly.Global).value as number;
     // Every `new` tests the layout once; only the callee that is not a source closure (`H`) reads BigInt to compare.
@@ -82,15 +90,9 @@ if (sum !== 3 || arrow !== "TE") throw 1;`;
 it(
   "a program holding neither BigInt nor Symbol gets no layout test in new",
   async () => {
-    expect(() => runInNewContext(neither, {})).not.toThrow();
-    const emission = vi.spyOn(emitter, "emitBinary");
-    const result = await compileAfterRpc(neither, runnerOptions());
-    expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-    expect(requiredPreparedEmission(result)?.target).toBe("standalone");
-    const mod = emission.mock.calls.at(-1)?.[0] as WasmModule;
+    const mod = await emitted(neither);
     expect(mod.functions.some((fn) => fn.name?.endsWith("has-source-closure-layout"))).toBe(false);
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
-    expect(() => (exports.__module_init as () => void)()).not.toThrow();
+    expect(() => (instantiate(mod).__module_init as () => void)()).not.toThrow();
   },
   SLOW,
 );

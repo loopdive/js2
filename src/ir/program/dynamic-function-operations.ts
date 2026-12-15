@@ -176,7 +176,10 @@ const whereFunction =
     return [...isFunction.instrs, b.branch(isFunction.cond, then, notConstructor(b, instr), r, CARRIER)];
   };
 
-/** `then` where the function value `value` is a source closure, else `otherwise` (a built-in or a bound function). */
+/**
+ * `then` where the function value `value` has a source closure's layout, else `otherwise` (a built-in). A bound function
+ * has that layout too, so every caller rules it out first.
+ */
 const whereSourceClosure =
   (b: Builders, value: IrValueId, then: Arm, otherwise: Arm, resultType: IrType = CARRIER): Arm =>
   (r) => {
@@ -245,12 +248,11 @@ function constructChain(
     return [realmCall("js.object.is-constructor", [callee], test), b.branch(test, construct, typeError, r, CARRIER)];
   };
   // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
-  // its target's (§10.4.1.2), which the dispatcher's call of it is not.
-  const methods =
-    b.program.objects.functions && bindsFunctions(b.program) ? [() => boundFunctionTest(b, callee, bound)] : [];
+  // its target's (§10.4.1.2), which the dispatcher's call of it is not. Holding `bind`, or any id in `nonConstructors`,
+  // installs the built-in caller, which sets `objects.functions`, so neither test below needs that flag.
+  const methods = bindsFunctions(b.program) ? [() => boundFunctionTest(b, callee, bound)] : [];
   // (#7979) With a dispatcher, the source test's bit answers a built-in the catalog does not mark constructible; only
-  // the held ones it marks constructible (Symbol and BigInt, whose [[Construct]] throws) need their identity. Each id
-  // in `nonConstructors` is held through a rung that installs the built-in caller, which sets `objects.functions`.
+  // the held ones it marks constructible (Symbol and BigInt, whose [[Construct]] throws) need their identity.
   const thrown = b.nonConstructors.filter(isCatalogConstructor);
   if (thrown.length > 0) {
     // After the bound-function test, a source closure cannot equal any realm builtin, so (#8002) one layout test
