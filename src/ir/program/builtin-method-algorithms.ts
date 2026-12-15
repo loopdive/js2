@@ -141,7 +141,6 @@ export function ownProperty(
     key,
     known: argument === undefined ? "undefined" : constantArgumentOf(b.definitions, argument),
     enumerable: method === "propertyIsEnumerable",
-    operation: `Object.prototype.${method}`,
   });
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
     isUncoercible(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : owned(kind, r);
