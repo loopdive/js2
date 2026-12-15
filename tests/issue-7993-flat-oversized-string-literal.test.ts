@@ -144,10 +144,11 @@ it("declares distinct keys for literals whose texts differ by a key suffix", () 
 
 // The rule behind the case above: literal keys and flat-global keys live in disjoint prefix spaces, whatever the text.
 it.each([false, true])("keeps flat-global keys out of the literal key space (utf8Storage %s)", (utf8Storage) => {
+  const owner = "strings";
   const oversized = pattern(6, 10001);
   const texts = [oversized, `${oversized}:cache`, `${oversized}:flat`, `__strlit_flat:${oversized}`, "short"];
   const recipe = declareNativeStringLiteralResources({
-    key: "strings",
+    key: owner,
     utf8Storage,
     literals: texts.map((value) => ({ value, encoding: "ascii" as const })),
   });
@@ -155,14 +156,16 @@ it.each([false, true])("keeps flat-global keys out of the literal key space (utf
     recipe.declarations
       .filter(({ role }) => roles.includes(role[0]))
       .map(({ key }) => {
-        expect(key.slice(0, "strings:".length)).toBe("strings:");
-        return key.slice("strings:".length);
+        const colon = key.indexOf(":");
+        expect(key.slice(0, colon)).toBe(owner);
+        return key.slice(colon + 1);
       });
   const literalKeys = keysOf(["literal-global", "literal-materializer"]);
   const flatKeys = keysOf(["literal-flat"]);
   const literalPrefix = /^(u8|u16|__strlit_materialize):/;
-  // A failure names each offending key by its first 40 code units and its length, not by its 10,000-unit text.
-  const shortened = (keys: readonly string[]) => keys.map((key) => `${key.slice(0, 40)}… (${key.length})`);
+  // Oversized literals' keys run past 10,000 code units: a failure prints a long key as its first 40 and its length.
+  const shortened = (keys: readonly string[]) =>
+    keys.map((key) => (key.length > 40 ? `${key.slice(0, 40)}… (${key.length})` : key));
   expect(flatKeys).toHaveLength(4);
   expect(shortened(literalKeys.filter((key) => !literalPrefix.test(key)))).toEqual([]);
   expect(shortened(flatKeys.filter((key) => literalPrefix.test(key)))).toEqual([]);

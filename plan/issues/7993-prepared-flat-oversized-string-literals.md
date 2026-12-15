@@ -234,13 +234,20 @@ Keyed reads (`var k = <literal>; o[k] = 1;` then 20,000 reads of `o[k]`,
 strict Prepared compile, median of 5 instantiations, Node 22, load 7–9;
 probe `.tmp/review-quality/keyprobe.mts`; output
 `/tmp/claude-0/-home-user-js2/9e608108-19c7-5a06-a100-b57eede02747/tasks/bpopw0847.output`,
-19:27 UTC, on the measuring box only):
+19:25–19:27 UTC, on the measuring box only). The fix column ran on the
+working tree before its commit: HEAD was `882bc29f83` with the fix
+uncommitted, and that `src/` was committed unchanged as `7ba1333a2c` at 19:34
+(the third delta review found no write under `src/` in between).
 
-| literal | base `7ee47bbbb1` | first version `882bc29f83` | head `7ba1333a2c` |
+| literal | base `7ee47bbbb1` | first version `882bc29f83` | fix `7ba1333a2c` |
 | --- | ---: | ---: | ---: |
 | 9,999 units | 1.2 ms | 1.4 ms | 0.9 ms |
 | 10,001 units | 2.8 ms | 1,003.6 ms | 1.6 ms |
 | 30,001 units | 1.7 ms | 2,755.1 ms | 1.4 ms |
+
+The same probe at commit `13dd4d8924` (third delta review, Node 22.23.5,
+22:40 UTC, load 5.6; `.tmp/delta-review/round3/keyprobe-13dd4d8924.out` of
+this worktree): 0.9 / 0.8 / 0.8 ms.
 
 Paired timing (measured on the first version, `9d8741865c`, not re-run):
 Node 25.9.0, `tests/dogfood/acorn-prepared-paired.mjs`, six groups
