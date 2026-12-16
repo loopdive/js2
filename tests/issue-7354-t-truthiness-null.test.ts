@@ -198,8 +198,11 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
 
   // The catch binding is the dynamic value now (the carrier is the exception payload), so an assertion to a
   // typed position is a flow without a conversion, like an `any` one.
+  // (#8049) Only an internal function's typed result: the exported entry's number signature converts with ToNumber.
   it("refuses a caught value asserted into a typed result by name", async () => {
-    const source = "export function f(x: number): number { try { throw x * 2; } catch (e) { return e as number; } }";
+    const source =
+      "function f(x: number): number { try { throw x * 2; } catch (e) { return e as number; } }\n" +
+      "export function main(): number { return f(1); }";
     expect(await refusal(source, "standalone", "entry.ts")).toContain(
       "a dynamic value flows into number without a conversion (ReturnStatement)",
     );

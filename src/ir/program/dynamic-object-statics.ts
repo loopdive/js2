@@ -18,7 +18,9 @@ import {
   BOOLEAN,
   CARRIER,
   booleanConst,
+  boxedBoolean,
   carried,
+  holdsObject,
   type Arm,
   type ChainBuilders,
   type Conversion,
@@ -111,7 +113,7 @@ export function toPropertyKey(
  */
 export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [receiver, operand] = instr.args as readonly [IrValueId, IrValueId];
-  const valid = b.holds(instr, receiver, b.admitted.filter(served));
+  const valid = holdsObject(b, instr, receiver);
   const lookup = (r: IrValueId) => hasProperty(b, instr, receiver, operand, r);
   const invalid = (r: IrValueId) =>
     typeErrorThen({ ...b, carrier: CARRIER }, "Cannot use 'in' operator on a non-object", booleanConst(false, r));
@@ -122,9 +124,29 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
 
 /**
  * HasProperty(receiver, ToPropertyKey(operand)) of the object `receiver` into the Boolean `result`: the `in`
- * operator's and (#7979) Reflect.has's lookup.
+ * operator's and (#7979) Reflect.has's lookup; (#8039) a proxy's [[HasProperty]] where the program holds proxies.
  */
 export function hasProperty(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  receiver: IrValueId,
+  operand: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const { proxies } = b.memberAccess;
+  if (proxies === undefined) return ordinaryHasProperty(b, instr, receiver, operand, result);
+  return b.answeringProxies.splitKinds(
+    instr,
+    receiver,
+    (kind) => kind === "proxy",
+    (r) => proxies.has(instr, receiver, operand, r),
+    () => (r) => ordinaryHasProperty(b, instr, receiver, operand, r),
+    result,
+    BOOLEAN,
+  );
+}
+
+function ordinaryHasProperty(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   receiver: IrValueId,
@@ -349,6 +371,9 @@ export function objectStatic(
         result,
         CARRIER,
       );
+    case "is":
+      // §20.1.2.14: SameValue(O1, O2), which converts neither operand.
+      return boxedBoolean(b, instr, (r) => [realmCall("js.object.same-value", [first, second], r)], result);
     case "freeze":
     case "seal":
     case "preventExtensions": {
@@ -368,23 +393,25 @@ export function objectStatic(
     case "isExtensible":
     case "isFrozen":
     case "isSealed": {
-      const predicate = b.fresh();
       const extensible = name === "isExtensible";
       const test = (r: IrValueId) =>
         extensible
           ? [realmCall("js.object.is-extensible", [first], r)]
           : b.selectorCall("js.object.test-integrity", [first], Number(name === "isFrozen"), r);
-      return [
-        ...b.kindChain(
-          instr,
-          first,
-          predicate,
-          (kind, r) => (served(kind) ? test(r) : [booleanConst(!extensible, r)]),
-          b.kinds.kindsOf(first),
-          BOOLEAN,
-        ),
-        b.intrinsic(instr, "js.boolean.box", [predicate], result),
-      ];
+      return boxedBoolean(
+        b,
+        instr,
+        (predicate) =>
+          b.kindChain(
+            instr,
+            first,
+            predicate,
+            (kind, r) => (served(kind) ? test(r) : [booleanConst(!extensible, r)]),
+            b.kinds.kindsOf(first),
+            BOOLEAN,
+          ),
+        result,
+      );
     }
     case "create":
       // The prototype must be an object or null: an ordinary object links (a function is no ordinary object, which the

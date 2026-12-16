@@ -338,6 +338,8 @@
         "src/backend/wasmgc/program/canonical-gc-types.ts",
         "src/backend/wasmgc/program/fused-property-numbers.ts",
         "src/backend/wasmgc/program/fused-property-read.ts",
+        "src/backend/wasmgc/program/number-projection.ts",
+        "src/backend/wasmgc/program/number-regions.ts",
         "src/backend/wasmgc/program/inline-own-data-read.ts",
         "src/backend/wasmgc/program/module-field-reads.ts",
         "src/backend/wasmgc/program/property-read-profile.ts",
@@ -356,6 +358,7 @@
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
         "src/backend/wasmgc/program/literal-property-key.ts",
+        "src/backend/wasmgc/program/receiver-arguments.ts",
         "src/backend/wasmgc/program/receiver-helper-lookup.ts",
         "src/backend/wasmgc/program/receiver-helper-sites.ts",
         "src/backend/wasmgc/program/receiver-layout-bodies.ts",
@@ -459,6 +462,7 @@
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
         "src/runtime/wasmgc/values/string-substring-body.ts",
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
+        "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -2526,6 +2530,16 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/number-projection.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/number-regions.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/inline-own-data-read.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2612,6 +2626,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/literal-property-key.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/receiver-arguments.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -16250,6 +16269,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-repeat-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18935,6 +18959,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-repeat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/string-method-algorithms.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19536,14 +19565,19 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/runtime/wasmgc/values/string-repeat-body.ts",
+      "path": "src/ir/program/dynamic-generators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-generator-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
     {
-      "path": "src/ir/program/dynamic-string-repeat.ts",
+      "path": "src/backend/wasmgc/resources/native-realm-generators.ts",
       "state": "clean",
-      "layer": "ir-program"
+      "layer": "backend-wasmgc"
     },
     {
       "path": "src/shared/contracts/promise-members.ts",
@@ -19552,6 +19586,26 @@
     },
     {
       "path": "src/ir/program/dynamic-promise.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/shared/contracts/proxy.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/proxy-realm-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-proxies.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/ir/program/dynamic-proxy.ts",
       "state": "clean",
       "layer": "ir-program"
     }

@@ -31,6 +31,8 @@ import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
   REALM_MATH_ALGORITHMS,
+  GENERATOR_METHODS,
+  GENERATOR_OBJECT_IDS,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
@@ -228,6 +230,13 @@ function bindsCaughtValue(program: PreparedIrProgram): boolean {
         });
   return binds;
 }
+/** (#8038) Whether the program owns a generator, whose factory creates a generator object. */
+const ownsGenerator = (program: PreparedIrProgram): boolean =>
+  program.ir.functions.some((fn) => fn.asyncPlan?.kind === "generator");
+const GENERATOR_IDS = [
+  ...GENERATOR_OBJECT_IDS,
+  ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
+];
 /**
  * (#7354 G1, #7350 B3a) A family the realm can hold: its members (`NATIVE_VALUE_INTRINSICS` ids), the contracts that
  * use it, what it brings once used (`base`), what else makes it used (`implied`), (#7561) the members the uses
@@ -515,6 +524,26 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(["js.object.symbol-create", "js.object.symbol-description", "js.object.is-symbol"]),
     base: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
   },
+  // (#8038) The generator family: the objects on every generator function's and generator object's chain, and
+  // %GeneratorPrototype%'s methods.
+  {
+    members: GENERATOR_IDS,
+    contracts: new Set(["js.object.generator-resume", "js.object.generator-done"]),
+    base: GENERATOR_IDS,
+    implied: ownsGenerator,
+  },
+  // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
+  {
+    members: familyIntrinsics(["Proxy"]),
+    contracts: new Set([
+      "js.object.proxy-create",
+      "js.object.is-proxy",
+      "js.object.proxy-target",
+      "js.object.proxy-handler",
+    ]),
+    base: familyIntrinsics(["Proxy"]),
+    throws: ["%TypeError%"],
+  },
   // (#8040) The Promise family: `Promise`, its prototype and their members, held whole where the IR reads one.
   { members: familyIntrinsics(["Promise"]), contracts: new Set(), base: familyIntrinsics(["Promise"]) },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
@@ -722,7 +751,8 @@ function calculate(
     !access.uses.length &&
     !numbers.length &&
     !scriptProperties.length &&
-    !createdProperties.length
+    !createdProperties.length &&
+    !ownsGenerator(program)
   )
     return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
