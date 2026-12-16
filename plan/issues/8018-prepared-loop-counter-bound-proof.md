@@ -1,0 +1,150 @@
+---
+id: 8018
+title: "Prepared path: a for counter is int32 only when its bound and its writes prove it"
+status: in-progress
+sprint: current
+created: 2026-12-15
+updated: 2026-12-15
+priority: high
+horizon: m
+feasibility: medium
+reasoning_effort: high
+task_type: bug
+area: ir
+goal: core-semantics
+parent: 7994
+depends_on: []
+related: [7994, 8019, 7683]
+assignee: "ttraenkler/claude-perf"
+---
+
+# #8018 — Prepared path: a `for` counter wraps past 2^31
+
+Slice 1 of #7994. Goal `core-semantics`, not `performance`: the defect is a wrong result, and
+`plan/goals/goal-graph.md` lists `performance` as activatable, `core-semantics` as active.
+
+## Problem
+
+On the Prepared path (`wholeProgram: { kind: "prepared-program-required", version: 1 }`, target standalone, main
+`a78472446a`):
+
+```ts
+function count(n: number): number {
+  let c = 0;
+  for (let i = 2147483640; i < n; i++) { c = c + 1; if (c > 100) break; }
+  return c;
+}
+count(2147483650); // Wasm 101, JavaScript 10
+```
+
+The counter `i` gets an `i32` slot, so `i++` wraps from 2147483647 to -2147483648 and the loop runs on. `i += 1` gives
+the same 101; `i = i + 1` gives 10 (its slot stays f64).
+
+The front end trusts a `for` counter as int32 in three places, all reached from `lowerFunctionAstToIr`, and none
+proves the counter's range:
+
+1. `planI32Slots` step (1b) (`src/ir/analysis/i32-slots.ts`): every counter the syntax matcher `detectI32LoopVar`
+   (`src/ir/analysis/loop-shape.ts:34`) accepts gets an `i32` slot. The matcher accepts `i < EXPR` for any `EXPR`.
+2. `computeI32PureNames` (`src/ir/i32-pure-bitwise.ts`): every matched counter name joins `i32PureNames`, whose
+   leaves are narrowed with `i32.trunc_sat_f64_s` (saturating, not wrapping) when the slot is f64.
+3. `collectI32CoercedLocals` (`src/ir/analysis/i32-coerced-locals.ts`): every `for (let i = <int literal>; …)` name is
+   trusted as int32 when it proves other locals, whatever the condition.
+
+Wrong today on the Prepared path besides the program above (each compared with Node):
+
+| Program (body of `f`) | Wasm | JavaScript |
+| --- | ---: | ---: |
+| `for (let i = 2147483646; i < n; i++) { if (k > 100) i = i * 1; s = s + (i \| 0); }`, n = 2^31+2, k = 0 | 8589934587 | -2 |
+| the same with `i >> 1` | 4294967292 | -2 |
+| `for (let i = 0; i < n; i++) { i = i * 3000000000; s = s + (i \| 0); }`, n = 10 | 2147483647 | -1294967296 |
+| `for (let i = 2147483646; i !== n; i++) { const j = i; s = s + (j \| 0); }`, n = 2^31+2 | 8589934587 | -2 |
+| `for (let i = 2147483640; i < a.length; i++)` with `a: any`, `a.length = 2147483650` | 101 | 10 |
+| `for (let i = 0; i < 10; i++) {…} { let i = k * 1e10; r = r + (i \| 0); }` (a second binding named `i`) | 2147483657 | 1410065418 |
+| module `let i = 1e10`; in `f`, `for (let i = 0; i < 3; i++) {…}` then `r + (i \| 0)` | 2147483650 | 1410065411 |
+| `for (var i = 0; i < 10; i++) {…}` then `r + (i \| 0)` | compile error (`i32.trunc_sat_f64_s` on externref) | 20 |
+
+The first four come from #7994's review (`7994.review.md` R1, probes `pure.mjs`, `derived.mjs`); the fifth from R17
+(`arraylen2.mjs`); the last three are found here (`.tmp/8018/cases-f.mjs`, `cases-g.mjs`). The last three are the
+same trust read by name: `i32PureNames` and the Q-CANON proof key on a name, so a counter's trust reaches every
+other binding of that name in the function.
+
+Correct today only by accident: `for (let i = 2147483646; i < n; i++) { c = c + 1; if (c > 4) break; s = s + (i | 0); }`
+gives -2 in both, because the wrapped `i32` has ToInt32's bits. Fixing only (1) would make it wrong (R1).
+
+## Revision applied
+
+`7994.review.md` (fresh-context review of the #7994 draft, 2026-12-16) differs from the draft's slice 1 here:
+
+1. **R1: three trust points, one proof.** The draft changes only `planI32Slots`. Here the proven counters are computed
+   once per function body and all three consumers read that set; the review's five programs are in the test.
+2. **R17: `.length` keys on the IR length, not on the TypeScript type.** The draft accepts `.length` of a value the
+   oracle types as a string or an array. A Prepared array is a realm array (no vector resolver on the Prepared front
+   end), whose length reaches 2^32 - 1: `a.length = 2147483650` and `new Array(2147483650)` give 101 against 10 today.
+   The front end accepts the `.length` of a string only: a value the oracle types as a string lowers `.length` to
+   `string.len` (`from-ast.ts` property read on a `string` receiver). An array bound is left to the IR proof, which
+   narrows a counter under `vec.len` after lowering (`narrowCounters`). The `any` program is in the test.
+3. **R9: wrong result re-verified** at the base of this branch (`a78472446a`): see Problem.
+4. **R4 (target gate):** the change is a front-end proof gated on the Prepared producer (`unselected`), so it holds
+   for every Prepared target. The ordinary pipeline, and with it JS-environment output, is unchanged (#8019 owns its
+   copy of the flaw). The gc, wasi and linear rows of `scripts/prepared-byte-identity.mts` are listed in Results.
+
+Beyond the review: the proof also requires that the counter's name occurs in the function only inside its proven
+loops, because two of the three consumers key on names (last three rows of the table).
+
+## Implementation Plan
+
+### The proof (Prepared path)
+
+A `for` counter is int32 when all of these hold:
+
+- **Shape:** `detectI32LoopVar` matches (integer-literal start in int32 range, a relational condition with the counter
+  as one operand, a constant integer step). `detectI32LoopVar` now also returns its step.
+- **Bound:** the other operand is a numeric literal, or the `.length` of a value the oracle types as a string, and
+  `boundKeepsInt32` accepts the comparison, the bound and the step.
+- **Writes:** nothing in the condition or the body writes or redeclares the counter (`findNamesWrittenInLoop`,
+  closures included).
+- **Name:** outside its proven loops, the function's own code does not refer to the name; for a `var` counter, nor
+  does a nested function.
+
+### Structure
+
+| Module | Change |
+| --- | --- |
+| `src/ir/analysis/induction.ts` | `boundKeepsInt32(compare, counterOnLeft, bound, delta)` and `type CounterBound`: the bound rule moved out of `conditionBounds`, which now asks it. The one bound rule. |
+| `src/ir/analysis/loop-shape.ts` | `detectI32LoopVar` returns `step`; `forLoopCounters(fn)` (the one walk over a body's own `for` counters) and `provenI32Counters(fn, oracle)` (the Prepared proof above, asking `boundKeepsInt32`). |
+| `src/ir/analysis/i32-coerced-locals.ts` | `collectI32CoercedLocals(decl, proven?)`: with `proven`, the counters it trusts are exactly those; without, today's literal rule (legacy codegen and the ordinary pipeline). |
+| `src/ir/analysis/i32-slots.ts` | `planI32Slots(fn, mutatedLets, proven?)`: step (1b) reads `proven ?? forLoopCounters(fn)`; its own walk goes. |
+| `src/ir/i32-pure-bitwise.ts` | `computeI32PureNames(fn, proven?)`: the same; its own walk and its copy of the function-scope predicate go. |
+| `src/ir/array-element-lowering.ts` | `planI32ArrayElements` passes `proven` to `planI32Slots`. |
+| `src/ir/from-ast.ts` | On the Prepared producer, `lowerFunctionAstToIr`, `liftNestedFunction` and `liftClosureBody` compute `provenI32Counters` once per body and pass it on. No line added: the oracle each site derives is bound once. |
+
+Removed: the matcher's own bound judgement on the Prepared path; the two copies of the counter walk
+(`planI32Slots`' `collectCounters`, `computeI32PureNames`' visitor) and `FUNCTION_SCOPE_KINDS`, a copy of
+`isFunctionScopeBoundary`.
+
+Not changed: `detectI32LoopVar`'s acceptance (the ordinary pipeline and legacy codegen still ask it, #8019), the IR
+proof's verdicts (`conditionBounds` asks the same rule), `narrowCounters`, the middle end.
+
+### Acceptance
+
+1. `tests/issue-8018-prepared-loop-counter-bound.test.ts` (Prepared front door, standalone): the wrap program with
+   `i++` and `i += 1` gives 10; a bound one past the start, bounds 2^31 - 1 and 2^31, `i <= n`, a negative start, a
+   counter written in the body, a bound written in the body, every program in Problem: each equals Node. Kept: `i < 10`
+   and `i < s.length` (`s: string`) keep an `i32` counter slot; the planner keeps the `i32` slot and the `i32` element
+   inference for `out.push(i)` under `i < 10`. Runs on Node 25.9.0 and the default node, with the existing tests of
+   the matcher and the proof.
+2. `scripts/prepared-byte-identity.mts`, base and head: every changed row named, with why; only Prepared programs with a
+   `for` counter under an unproven bound may change. JS environment: five loop programs compiled by the ordinary
+   default-target pipeline are byte-identical.
+3. `pnpm run check:ir-fallbacks` passes.
+4. Acorn (corpus raw and `-O4`, 23/23 ASTs and 2/2 APIs; walls `--self-parse` in script and module form: 865 checks,
+   0 abort bodies), and the loops whose counter turned f64, named.
+5. Census on raw `acorn.wasm` base vs head, plus bytes, functions and globals of raw and `-O4`.
+6. Paired timing (reported, not gated).
+7. Scoped test262, IR path, standalone: `language/statements/for`, `built-ins/Array/prototype/{indexOf,lastIndexOf,join}`.
+8. Quality: `check:compiler-boundaries:inventory`, `check:import-cycles`, size gates against `origin/main` with no
+   grant, and `rg` showing `boundKeepsInt32` defined once with its two callers. `from-ast.ts` does not grow.
+
+## Results
+
+Pending.
