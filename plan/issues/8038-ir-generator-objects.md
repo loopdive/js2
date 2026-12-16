@@ -19,6 +19,9 @@ related: [7874, 7982, 7850, 7933]
 # 2026-12-16 (stage 2): the catalog gains %GeneratorPrototype%'s rows (+37) in `collectionRows`' shape, beside every
 # other family's; splitting the catalog's family rows into their own modules is #7976. native-source-objects.ts +2: the
 # import and spread of GENERATOR_STORAGE_ROWS, as COLLECTION_STORAGE_ROWS (the rows themselves live beside their carrier).
+# 2026-12-16 (review fixes): the catalog's generator rows gain %IteratorPrototype% and the generator-function brand
+# (+16 more, the same `generatorRows`); native-source-objects.ts +5: the generator prototype operand of the source
+# function initialiser, and the merge beside main's PROXY_ROWS.
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts
   - src/backend/wasmgc/resources/native-source-objects.ts
@@ -106,9 +109,47 @@ for the next slice (below).
   collections' in the same shape; no second RequireInternalSlot chain; the step is an ordinary frame auxiliary, not a
   side channel.
 
+## Implementation Plan — review fixes (fresh-context review 2026-12-16: FIX-FIRST)
+
+The review found four of the 18 claimed passes false (`Object.getPrototypeOf(g)` answered `Function.prototype` and
+`g.prototype` was `undefined`, so `….prototype.next.call({})` threw only by reading a property of undefined), silent
+wrong answers on the prototype chain and the tag, and a compile-time crash on a non-finite constant.
+
+- **Generator functions** (`function-object-lowering.ts`, `source-function-object-bodies.ts`): a sync generator
+  declaration's constructor kind is `FUNCTION_CONSTRUCTOR_KIND.generator` (`KIND_GENERATOR`). The source function
+  initialiser gives it its own `prototype` (writable, not enumerable, not configurable), an ordinary object that
+  inherits %GeneratorPrototype% and has no `constructor`, marks it not a constructor, and brands its bag
+  `REALM_BRAND.generatorFunction`.
+- **Generator objects** (`realm-generator-bodies.ts`): `gen.start` carries the generator's own function object, read
+  from its module home (`generatorHome`, `generator-selection.ts`; every sync generator declaration gets a home in
+  `declarationsReadAsValues`); the plan's start suspend hands it out, and `__realm_generator_create(F, frame, step)`
+  runs OrdinaryCreateFromConstructor: `Get(F, "prototype")` at each call, %GeneratorPrototype% when that is not an
+  object.
+- **Catalog** (`generatorRows`): %IteratorPrototype% (partial shape; its `constructor` and helpers abort) is
+  %GeneratorPrototype%'s prototype; a generator object's tag is `[object Generator]` (`dynamic-object-tag.ts`), and
+  `String(g())` reaches it (`dynamic-value-chains.ts`).
+- **What the realm cannot model aborts, never answers.** An ordinary object cannot link to `Function.prototype` in
+  this realm, so %GeneratorFunction.prototype% is not modelled: `Object.getPrototypeOf(g)` and a `constructor` lookup
+  past a generator function's bag abort on the brand (`abortIfGeneratorFunction`), as does
+  `Object.prototype.toString` of a function while the generator family is held. @@toStringTag reads abort on
+  %GeneratorPrototype% (and on `Function.prototype`'s chain), @@iterator reads on %IteratorPrototype%.
+- **Non-finite constants** (`async-linear-prepare.ts`): a `const` that is not canonical plan data (NaN, ±Infinity)
+  is outlined into a helper like any other instruction instead of being inlined into the plan.
+- **Structure:** `programObjects` takes an options object (`codeStrictness`, `generatorObjects`); one shared
+  `isSyncGeneratorDeclaration` (function declarations only, the shape the path admits); `[[GeneratorDone]]` stays,
+  with the reason in `realm-generator-bodies.ts` (the frame's completed state sits behind its per-function type,
+  which only the step can cast to).
+- **Acceptance.** Every review probe agrees with Node or aborts (pinned in the issue test); the 309-file generator
+  census with no pass → not-pass; the full 1,200-file ES5 guard with no pass → not-pass.
+
 ## Tests
 
-`tests/issue-8038-ir-generator-objects.test.ts`. Stage 2: `next`/`return`/`throw` against Node (laziness, results, a
+`tests/issue-8038-ir-generator-objects.test.ts`. Review fixes: the prototype chain and descriptors against Node
+(`getPrototypeOf(g()) === g.prototype`, `instanceof`, distinct per-function prototypes, %IteratorPrototype%, own
+`next` on %GeneratorPrototype% only, no `constructor` on `g.prototype`, a reassigned `g.prototype`), the
+`[object Generator]` tag through `Object.prototype.toString` and `String`, the TypeError through
+%GeneratorPrototype%, the aborts (`Object.getPrototypeOf(g)`, `g.constructor`, `Object.prototype.toString.call(g)`,
+%GeneratorPrototype%'s `constructor`, an iterator helper) and a NaN constant in a body. Stage 2: `next`/`return`/`throw` against Node (laziness, results, a
 `throw` into a suspended generator, `return` before the start, the shared prototype, no own keys), the TypeError of a
 receiver that is no generator, and an empty body. `tests/issue-7874-prepared-generator-admission.test.ts` follows the
 lifted refusals; `tests/issue-3518-native-realm-requirements.test.ts` lists the three native methods. Stage 1: the producer outlines a value `if` and an `if.stmt` as one helper
@@ -124,15 +165,14 @@ Stage 2 landed gate 4 (the realm carrier, as decided) and gate 1 for non-exporte
    Boolean-branded `i32` can map to `i32` (tried: the frame dispatcher then needs the `i32` signature reserved), and a
    native `string` needs the lane's string ref type from the backend. About 29 of the census' remaining refusals
    (`value N requires an unsupported scalar/domain mapping`).
-2. **Per-function `prototype`.** A generator object's prototype is `%GeneratorPrototype%` itself, and that object's
-   prototype is `%Object.prototype%`, not `%IteratorPrototype%`; `g.prototype` and `%GeneratorFunction.prototype%` are
-   not modelled. Five census files fail at run time on this (`next/name.js`, `return/name.js`,
-   `return/property-descriptor.js`, `throw/length.js`, `statements/generators/prototype-property-descriptor.js`);
-   not investigated further.
+2. **%GeneratorFunction.prototype%.** The realm's ordinary objects cannot have a function object as [[Prototype]],
+   so `Object.getPrototypeOf(g)`, `g.constructor` and `Object.prototype.toString.call(g)` abort. Modelling it needs a
+   prototype link from an ordinary object to `Function.prototype`, or a function-kind carrier for it. The census'
+   `next/name.js`, `return/name.js`, `return/property-descriptor.js`, `throw/length.js`,
+   `this-val-not-*.js` and `default-proto.js` reach %GeneratorPrototype% through it and abort.
 3. **Generator methods and expressions** (instance, static, object literal, `function*` expressions) on the same
    frame; `yield` used as an expression value; `for-of` over a generator.
-4. **A non-finite default parameter value** (`dflt-params-arg-val-not-undefined.js`) throws `forbidden-data:
-   non-finite numbers are not canonical plan data` during compilation; it must be a refusal (base: compile_error).
+4. ~~A non-finite constant crashes the producer~~: fixed by the review round (outlined into a helper).
 5. Control flow **around** a `yield` and slot writes in branches stay with the structured splitter of #7848.
 
 ## Result (2026-12-16)
@@ -171,3 +211,26 @@ every second file of the 617 in `language/statements/generators`, `language/expr
 The 20 branch failures: harness and module-level closures the Prepared path does not own yet, the five
 prototype-shape files of slice 2, and one wrong-kind refusal. The crash is slice 4 (a compile-time exception where
 base refused).
+
+**Correction (review, 2026-12-16):** 4 of the 18 passes above were false (`next/this-val-not-generator.js`,
+`return/this-val-not-object.js`, `throw/this-val-not-generator.js`, `statements/generators/length-property-descriptor.js`):
+they threw their TypeError by reading a property of an `undefined` `Object.getPrototypeOf(g).prototype`. They abort now.
+
+### Review fixes
+
+Generator census: the same 309 files, `--harness real --jobs 2 --timeout-s 240`. Base = `/home/user/wt-base`, main
+`61a975ed`; branch = this PR after merging main `bf13b13d`. Main moved between the two (#8143 to #8151), so the
+delta is not this change's alone; the base has no pass in the subset to lose.
+
+| Measurement | Base | Branch | pass → not-pass |
+|---|---|---|---|
+| `built-ins/GeneratorPrototype` (31) | 0 pass | 5 pass | 0 |
+| `language/statements/generators` (133) | 0 pass | 11 pass | 0 |
+| `language/expressions/generators` (145) | 0 pass | 0 pass | 0 |
+| Generator subset total (309) | 267 compile_error, 41 skip, 1 fail | 16 pass, 230 compile_error, 41 skip, 22 fail | 0 |
+| ES5 guard, all 1,200 files of `/home/user/lanes/s5.txt` vs `s5-main.fixed.jsonl` (`cmp.py`) | 978 pass | 988 pass | 0 (10 won) |
+
+Every one of the 22 branch failures is a run-time abort (`unreachable`), not a wrong answer: the %GeneratorFunction.prototype%
+reads of slice 2, closures and harness shapes the Prepared path does not own yet, and `eval`. The 10 ES5 wins come
+from main's progress since the guard's base, not from this change.
+
