@@ -294,6 +294,13 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
   }
   return {
     module: bodies.module,
+    argumentsLayout: {
+      receiverType: types.length,
+      field: object.fields.length,
+      misses: mod.globals.length + 1,
+      receiver: slots.receiver,
+      propMap: slots.propMap,
+    },
     bindFields: (complete: M) => {
       if (targets.fused === undefined) return complete;
       // Compact allocation selection must see the original constructor Set calls.

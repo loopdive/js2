@@ -11,6 +11,7 @@ import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 
 import { fusePropertyConsumers } from "./fused-property-numbers.js";
 import type { NativeNumberSlots } from "./number-projection.js";
+import { passReceiverArguments } from "./receiver-arguments.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
 import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
@@ -292,6 +293,12 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   const fields =
     receivers && layout?.fieldTest ? fuseFieldTests(bound, layout, layout.fieldTest, helper, rewriteChildren) : bound;
   const complete = finalize(specializeCursorGuards(fields, layout, rewriteChildren));
+  const moved = receivers && passReceiverArguments(complete, receivers.argumentsLayout);
+  // Training fingerprints the same module as plain emission. The profiled
+  // reads follow their method body, never the adapter or duplicated bridge.
+  if (owners && moved) {
+    for (const [original, body] of moved) if (owners.delete(original)) owners.add(body);
+  }
   return training
     ? profileOwnDataReads(complete, training, {
         fast: result.fast,
