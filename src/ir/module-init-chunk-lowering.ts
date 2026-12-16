@@ -23,7 +23,6 @@ import {
 import { emitRealmBuiltinCaller } from "./realm-builtin-caller.js";
 import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { IrFuncRef, IrValueId } from "./nodes.js";
-import { IrInvariantError } from "./outcomes.js";
 import {
   MODULE_INIT_CHUNK_FUNCTION_PREFIX,
   planModuleInitChunkDispatch,
@@ -62,9 +61,12 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
     lowerModuleInitStatements(statements, cx, lowerStatement);
     return [];
   }
+  // The receipt admits a text without a final expression statement only when none completes with a value.
   const tail = statements.at(-1);
-  if (!tail || !ts.isExpressionStatement(tail))
-    throw new IrInvariantError("selection-preparation-mismatch", "build", "eval source lost its final expression");
+  if (!tail || !ts.isExpressionStatement(tail)) {
+    lowerModuleInitStatements(statements, cx, lowerStatement);
+    return [cx.builder.emitDynUndefined()];
+  }
   lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
   return [lowerCompletion(tail.expression, cx)];
 }

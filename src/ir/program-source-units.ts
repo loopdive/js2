@@ -192,11 +192,6 @@ function lowerUnitOnce(
       if (!called) return undefined;
       const unitId = identity.moduleInitUnitIdBySourceFile.get(called);
       const completion = lowering.literalCode.completionSources.has(called);
-      if (completion && !unitId)
-        throw new PreparedIrProgramInvariantError(
-          "invalid-prepared-data",
-          "nonempty eval completion has no called unit",
-        );
       const varNames = lowering.literalCode.publishingEvalSources.get(called);
       const declarations = new Map<string, ts.FunctionDeclaration>();
       if (varNames) {

@@ -579,6 +579,9 @@ export function programDynamicContracts(
   const onlyEntryAndGlobalEval =
     !literalCode.isolatedEvalOwners?.size &&
     sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
+  const evalGlobalNames = new Set(
+    [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
+  );
   const propertyVars =
     nativeDynamicLane(policy) && startupSources.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites)
       ? scriptVarProperties(
@@ -588,6 +591,7 @@ export function programDynamicContracts(
           (node) => topLevelThis(node) === "script",
           globals,
           scriptReceiverWrites,
+          evalGlobalNames,
         )
       : undefined;
   const source = programObjects(
@@ -625,9 +629,6 @@ export function programDynamicContracts(
       : { functionCodeStrict };
   };
   const receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
-  const evalGlobalNames = new Set(
-    [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
-  );
   // A sloppy receiver binding can produce the realm global object or a primitive wrapper (OrdinaryCallBindThis).
   const objects = receivers.coercesReceiver
     ? {

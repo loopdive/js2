@@ -61,7 +61,8 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["an eval property", 'function f() { eval("1"); }\nvar o = {};\no.eval = 1;', "f"],
     ["the name as a string", 'function f() { eval("1"); }\nvar key = "eval";', "f"],
     ["a computed source", 'var s = "1";\neval(s);', "<module-init>"],
-    ["the indirect (0, eval) spelling", '(0, eval)("1");', "<module-init>"],
+    // (#8042) A literal text through the indirect spelling is a site with a called source.
+    ["the indirect (0, eval) spelling of a computed source", 'var s = "1";\n(0, eval)(s);', "<module-init>"],
     // Not lexical: what the global binding holds when the call runs is slice 2's question.
     ["a write through globalThis", 'function f() { eval("1"); }\nglobalThis.eval = function (x) { return x; };', "f"],
     // (#7354 C2) "a write through this" (`this.eval = …` beside `f()`) now refuses first at the receiverless direct

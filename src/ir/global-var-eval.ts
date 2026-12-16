@@ -8,7 +8,11 @@ import { catchParameterIsRedeclared } from "../shared/var-declaration-lists.js";
 import { resolvesBelowScript } from "./analysis/ast-scope.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 import { mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
+import type { scriptVarProperties } from "./script-var-properties.js";
 import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
+/** The script vars whose binding is their global property (`scriptVarProperties`). */
+type ScriptVarBindings = Pick<ReturnType<typeof scriptVarProperties>, "names" | "owns" | "resolves">;
+
 /** EvalDeclarationInstantiation creates these bindings before the first statement. Annex B writes the function only on reaching its declaration. */
 export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> | undefined {
   const blocks = annexBBlockFunctions(source);
@@ -67,12 +71,24 @@ export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> 
   return names;
 }
 
-/** Only names private to the proven eval sites can use the keyed fresh-realm representation. */
+/**
+ * Only names private to the proven eval sites can use the keyed fresh-realm representation. (#8042) A script var
+ * whose binding is its global property shares it: the eval's CreateGlobalVarBinding then finds it and keeps it. An
+ * eval function of that name would redefine the non-configurable property, which the eval's lowering does not model.
+ */
 function hasConflictingEvalVarUse(
   files: readonly ts.SourceFile[],
   owners: ReadonlySet<ts.SourceFile>,
   names: ReadonlySet<string>,
+  scriptVars: ScriptVarBindings | undefined,
 ): boolean {
+  const functionNames = new Set(
+    [...owners].flatMap((file) => file.statements.filter(ts.isFunctionDeclaration).map((fn) => fn.name!.text)),
+  );
+  const sharesScriptVar = (name: ts.Identifier) =>
+    !functionNames.has(name.text) &&
+    (scriptVars?.resolves(name) ||
+      (ts.isVariableDeclaration(name.parent) && name.parent.name === name && scriptVars?.owns(name.parent))) === true;
   return files.some((file) => {
     const published = owners.has(file);
     const visit = (node: ts.Node): true | undefined => {
@@ -85,7 +101,8 @@ function hasConflictingEvalVarUse(
           ts.isClassLike(node)) &&
         node.name &&
         ts.isIdentifier(node.name) &&
-        names.has(node.name.text)
+        names.has(node.name.text) &&
+        !sharesScriptVar(node.name)
       )
         return true;
       if (ts.isDeleteExpression(node)) {
@@ -94,7 +111,10 @@ function hasConflictingEvalVarUse(
       }
       if (
         !(published && ts.isVariableDeclaration(node)) &&
-        identifierWritesOf(node).some((write) => names.has(write.target.text) && !resolvesBelowScript(write.target))
+        identifierWritesOf(node).some(
+          (write) =>
+            names.has(write.target.text) && !resolvesBelowScript(write.target) && !sharesScriptVar(write.target),
+        )
       )
         return true;
       return ts.forEachChild(node, visit);
@@ -108,7 +128,7 @@ export function hasUnmodelledPublishingEval(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   evalSources: ReadonlyMap<ts.SourceFile, ReadonlySet<string>>,
-  scriptNames: ReadonlySet<string> | undefined,
+  scriptVars: ScriptVarBindings | undefined,
   closedSites: ReadonlySet<ts.Node>,
   foldsBuiltinMember: ((id: ts.Identifier) => boolean) | undefined,
 ): boolean {
@@ -130,11 +150,11 @@ export function hasUnmodelledPublishingEval(
     );
   };
   return (
-    hasConflictingEvalVarUse(sources, owners, names) ||
+    hasConflictingEvalVarUse(sources, owners, names, scriptVars) ||
     mayObserveUnmodelledEvalRealm(
       sources,
       owners,
-      new Set([...names, ...(scriptNames ?? [])]),
+      new Set([...names, ...(scriptVars?.names ?? [])]),
       permitsDescriptorRead,
     ) ||
     [...names, "__proto__"].some((name) => mayWriteGlobalKey(checker, sources, name, closedSites))

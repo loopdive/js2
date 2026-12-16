@@ -42,8 +42,13 @@ function exactIndirectEvalIdentifier(call: ts.CallExpression): ts.Identifier | u
  * spread. A parenthesized `(eval)(source)` is still a direct eval (§13.3.6.1).
  */
 export function exactGlobalEvalStatement(call: ts.CallExpression): ExactGlobalEvalStatement | undefined {
-  if (call.questionDotToken || !ts.isExpressionStatement(call.parent) || call.parent.expression !== call)
-    return undefined;
+  if (!ts.isExpressionStatement(call.parent) || call.parent.expression !== call) return undefined;
+  return exactGlobalEvalCall(call);
+}
+
+/** The same shape in any position, where the caller lowers the call's value too. */
+export function exactGlobalEvalCall(call: ts.CallExpression): ExactGlobalEvalStatement | undefined {
+  if (call.questionDotToken) return undefined;
   const callee = stripParentheses(call.expression);
   const direct = ts.isIdentifier(callee) && callee.text === "eval" ? callee : undefined;
   const evalIdentifier = direct ?? exactIndirectEvalIdentifier(call);
