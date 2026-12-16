@@ -15,14 +15,15 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, TYPED_ARRAY_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { lengthOfArrayLike } from "./dynamic-array-like.js";
+import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { arrayLength } from "./dynamic-typed-array-methods.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { keyPathReaches, unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
+import { slotLoop, successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
-import { CARRIER, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 
@@ -55,6 +56,46 @@ export function defaultIteratedArray(
     return iteratorMethodOf(b, instr, value, kind, "for-of", iterated, notIterable)(r);
   };
   return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
+}
+
+/**
+ * (#8091) `step(value, index)` for each value `iterable` yields where it passes GetIterator's precondition
+ * ({@link defaultIteratedArray}), as %ArrayIteratorPrototype%.next yields them: LengthOfArrayLike, then Get, on every
+ * round. The loop's index lives in the slot `${name} index`.
+ */
+export function forEachIterated(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  iterable: IrValueId,
+  name: string,
+  step: (value: IrValueId, index: IrValueId) => IrInstr[],
+): IrInstr[] {
+  const [array, zero] = [b.fresh(), b.fresh()];
+  return [
+    ...defaultIteratedArray(b, instr, iterable, array),
+    numberConst(0, zero),
+    ...slotLoop(
+      b,
+      b.slot(`${name} index`, { kind: "f64" }),
+      zero,
+      (index, inside) => {
+        const length = b.fresh();
+        return [
+          ...lengthOfArrayLike(b, instr, array, length).instrs,
+          { kind: "binary", op: "f64.lt", lhs: index, rhs: length, result: inside, resultType: BOOLEAN },
+        ];
+      },
+      (index, next) => {
+        const [key, value] = [b.fresh(), b.fresh()];
+        return [
+          ...indexKey(b, index, key),
+          realmCall("js.object.get", [array, key, array], value),
+          ...step(value, index),
+          ...successor(b, index, next),
+        ];
+      },
+    ),
+  ];
 }
 
 /** `IR_DYN_LENGTH_OF_ARRAY_LIKE(array)`: the Number LengthOfArrayLike of an array the precondition passed. */

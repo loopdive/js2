@@ -9,7 +9,11 @@
  * reaction is `[resolve, reject, onFulfilled, onRejected]`: its capability's resolving functions and its handlers,
  * `undefined` where the call of `then` passed none that is callable.
  */
-import { PROMISE_RESOLVING_FUNCTIONS, PROMISE_STATE } from "../../shared/contracts/promise-members.js";
+import {
+  PROMISE_ABSTRACT_FUNCTIONS,
+  PROMISE_STATE,
+  type PromiseAbstractFunction,
+} from "../../shared/contracts/promise-members.js";
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
@@ -41,36 +45,49 @@ export interface ResolvingFunctions {
 }
 
 /**
- * CreateResolvingFunctions(`promise`): each function is a bound function of its anonymous built-in over `promise` and
- * the pair's one [[AlreadyResolved]] record (an empty argument vector), named "" with `length` 1, without [[Construct]].
+ * (#8091) CreateBuiltinFunction of the anonymous built-in `kind` (§27.2's abstract closures) over `state`, into
+ * `result`: a bound function of the built-in, whose call passes `state` before its own arguments, named "" with the
+ * built-in's `length`, without [[Construct]].
+ */
+export function promiseFunction(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  kind: PromiseAbstractFunction,
+  state: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  const { id, length } = PROMISE_ABSTRACT_FUNCTIONS[kind];
+  const [absent, target, bindings, name, nameValue, count] = Array.from({ length: 6 }, b.fresh);
+  return [
+    b.intrinsic(instr, "js.value.undefined", [], absent),
+    ...b.realmIntrinsic(id, target),
+    ...vectorOf(b, [absent, ...state], bindings),
+    closureCall(IR_CLOSURE_BIND, [target, bindings], result),
+    b.text("", name),
+    carried(name, nameValue),
+    numberConst(length, count),
+    ...seedBoundFunction(b, result, nameValue, count),
+  ];
+}
+
+/**
+ * CreateResolvingFunctions(`promise`): each function is the anonymous built-in's over `promise` and the pair's one
+ * [[AlreadyResolved]] record (an empty argument vector).
  */
 export function createResolvingFunctions(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   promise: IrValueId,
 ): ResolvingFunctions {
-  const [absent, record, name, nameValue, length] = Array.from({ length: 5 }, b.fresh);
-  const bound = (id: string, result: IrValueId): IrInstr[] => {
-    const [target, bindings] = [b.fresh(), b.fresh()];
-    return [
-      ...b.realmIntrinsic(id, target),
-      ...vectorOf(b, [absent, promise, record], bindings),
-      closureCall(IR_CLOSURE_BIND, [target, bindings], result),
-      ...seedBoundFunction(b, result, nameValue, length),
-    ];
-  };
-  const [resolve, reject] = [b.fresh(), b.fresh()];
+  const [absent, record, resolve, reject] = Array.from({ length: 4 }, b.fresh);
   return {
     resolve,
     reject,
     instrs: [
       b.intrinsic(instr, "js.value.undefined", [], absent),
       ...vectorOf(b, [absent], record, 0),
-      b.text("", name),
-      carried(name, nameValue),
-      numberConst(1, length),
-      ...bound(PROMISE_RESOLVING_FUNCTIONS.resolve, resolve),
-      ...bound(PROMISE_RESOLVING_FUNCTIONS.reject, reject),
+      ...promiseFunction(b, instr, "resolve", [promise, record], resolve),
+      ...promiseFunction(b, instr, "reject", [promise, record], reject),
     ],
   };
 }

@@ -8,6 +8,7 @@ import {
   buildEnqueueJob,
   buildPromiseClaim,
   buildPromiseCreate,
+  buildPromiseRecordSet,
   buildPromiseReact,
   buildPromiseResult,
   buildPromiseSettle,
@@ -64,6 +65,7 @@ function operands(dependencies: PromiseDependencies, tx: PhysicalModuleReservati
     objectTypeIdx: dependencies.layouts.object.typeIndex,
     mapTypeIdx: dependencies.layouts.propMap.typeIndex,
     vectorTypeIdx: d.vectorTypeIdx,
+    vectorArrayTypeIdx: d.vectorArrayTypeIdx,
     newVector: d.newVector,
     push: d.push,
   };
@@ -107,6 +109,11 @@ export const PROMISE_ROWS = {
     signature: { params: [EXT], results: [I32] },
     body: (dependencies: PromiseDependencies, tx: PhysicalModuleReservations) =>
       buildPromiseClaim(operands(dependencies, tx)),
+  },
+  "js.object.promise-record-set": {
+    signature: { params: [EXT, F64, EXT], results: [] },
+    body: (dependencies: PromiseDependencies, tx: PhysicalModuleReservations) =>
+      buildPromiseRecordSet(operands(dependencies, tx)),
   },
   "js.object.enqueue-job": {
     signature: { params: [EXT], results: [] },

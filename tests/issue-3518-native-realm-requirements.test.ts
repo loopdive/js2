@@ -191,11 +191,22 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get Symbol.prototype.description%",
       // (#8040) Promise: the constructor's TypeErrors
       "%Promise%",
+      // (#8091) the statics over NewPromiseCapability
+      "%Promise.all%",
+      "%Promise.allSettled%",
+      "%Promise.race%",
+      "%Promise.reject%",
+      "%Promise.resolve%",
       // (#8071) then, catch and the resolving functions' built-ins
       "%Promise.prototype.catch%",
       "%Promise.prototype.then%",
       "%PromiseResolveFunctions%",
       "%PromiseRejectFunctions%",
+      // (#8091) GetCapabilitiesExecutor and the combinators' element functions
+      "%GetCapabilitiesExecutorFunctions%",
+      "%PromiseAllResolveElementFunctions%",
+      "%PromiseAllSettledResolveElementFunctions%",
+      "%PromiseAllSettledRejectElementFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",
