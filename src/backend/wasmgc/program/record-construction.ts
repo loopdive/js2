@@ -151,81 +151,86 @@ type Guards = NonNullable<Records["construction"]>;
 type Target = (op?: Instr) => number | undefined;
 const reload = (save?: Instr, read?: Instr) => save?.op === "local.set" && local(read, save.index);
 
-// Follow only the arm taken by a non-null ordinary object. Each skipped
-// predicate is a reserved realm function, never a guess based on a name.
-function allocationPath(
-  b: Instr[],
-  proto: number,
-  target: Target,
+// Prove the selected arm for the live ordinary prototype or the constructor's
+// undefined result. Only the realm's pure predicates may be skipped. Track
+// every spill so a skipped store cannot change a later operand.
+function knownKindBranch(
+  ops: Instr[],
+  start: number,
+  value: number,
+  kind: "object" | "undefined",
   checks: Guards,
-  factory: number,
-  inputs: Set<number>,
+  target: Target,
 ) {
-  let ops = b.slice(5, 8);
-  const stored = new Set<number>([proto]);
-  while (local(ops[0], proto)) {
-    const test = ops[1],
-      arm = ops[2],
-      id = target(test);
-    if (test?.op === "call" && test.funcIdx === factory) {
-      const save = ops[2];
-      if (ops.length !== 4 || save?.op !== "local.set" || !reload(save, ops[3])) return false;
-      stored.add(save.index);
-      return ![...stored].some((i) => inputs.has(i));
-    }
-    if (
-      test?.op !== "ref.is_null" &&
-      (id === undefined || !(id === checks.isFunction || id === checks.isUndefined || checks.primitive.has(id)))
-    )
-      return false;
-    if (arm?.op !== "if" || !arm.else) return false;
-    if (ops.length !== 3) {
-      const save = ops[3];
-      if (ops.length !== 5 || save?.op !== "local.set" || !reload(save, ops[4])) return false;
-      stored.add(save.index);
-    }
-    ops = arm.else;
-  }
-  return false;
-}
-
-// Evaluate just the pure result discriminator for a known undefined answer.
-// An added operation, an observable write or an unknown local disables the shortcut.
-function keepsReceiver(ops: Instr[], receiver: number, answer: number, checks: Guards, target: Target) {
-  if (answer === receiver) return false;
-  const stack: boolean[] = [],
-    bits = new Map<number, boolean>();
-  for (let i = 0; i < ops.length; i++) {
+  const stack: boolean[] = [];
+  const bits = new Map<number, boolean>();
+  for (let i = start; i < ops.length; i++) {
     const op = ops[i]!;
-    if (op.op === "local.get" && op.index === answer) {
+    if (local(op, value)) {
       const predicate = ops[++i],
         id = target(predicate);
-      if (id === checks.isUndefined) stack.push(true);
+      if (id === checks.isUndefined) stack.push(kind === "undefined");
       else if (
         predicate?.op === "ref.is_null" ||
         id === checks.isFunction ||
         (id !== undefined && checks.primitive.has(id))
       )
         stack.push(false);
-      else return false;
-    } else if (op.op === "local.set" && op.index !== receiver && op.index !== answer && stack.length)
-      bits.set(op.index, stack.pop()!);
+      else return;
+    } else if (op.op === "local.set" && op.index !== value && stack.length) bits.set(op.index, stack.pop()!);
     else if (op.op === "local.get" && bits.has(op.index)) stack.push(bits.get(op.index)!);
     else if (op.op === "i32.eqz" && stack.length) stack.push(!stack.pop());
     else if (op.op === "i32.or" && stack.length >= 2) {
       const right = stack.pop()!;
       stack.push(stack.pop()! || right);
-    } else
-      return (
-        op.op === "if" &&
-        i === ops.length - 1 &&
-        stack.length === 1 &&
-        !stack[0] &&
-        op.else?.length === 1 &&
-        local(op.else[0], receiver)
-      );
+    } else if (
+      op.op === "if" &&
+      op.blockType.kind === "val" &&
+      op.blockType.type.kind === "anyref" &&
+      op.else &&
+      stack.length === 1
+    ) {
+      return { next: i + 1, selected: stack[0] ? op.then : op.else, spills: bits };
+    } else return;
   }
-  return false;
+}
+
+// Follow only the branch selected by a non-null ordinary object. A nested
+// result may be forwarded through a temporary before its enclosing join.
+function allocationPath(b: Instr[], proto: number, target: Target, checks: Guards, factory: number) {
+  const first = knownKindBranch(b, 5, proto, "object", checks, target);
+  if (!first) return;
+  const stored = new Set([proto, ...first.spills.keys()]);
+  let ops = first.selected;
+  for (;;) {
+    const call = ops[1];
+    if (local(ops[0], proto) && call?.op === "call" && call.funcIdx === factory) {
+      const save = ops[2];
+      if (ops.length !== 4 || save?.op !== "local.set" || !reload(save, ops[3])) return;
+      stored.add(save.index);
+      return { next: first.next, stored };
+    }
+    const arm = knownKindBranch(ops, 0, proto, "object", checks, target);
+    if (!arm) return;
+    for (const index of arm.spills.keys()) stored.add(index);
+    if (ops.length !== arm.next) {
+      const save = ops[arm.next];
+      if (ops.length !== arm.next + 2 || save?.op !== "local.set" || !reload(save, ops[arm.next + 1])) return;
+      stored.add(save.index);
+    }
+    ops = arm.selected;
+  }
+}
+
+function keepsReceiver(ops: Instr[], receiver: number, answer: number, checks: Guards, target: Target) {
+  if (answer === receiver) return false;
+  const arm = knownKindBranch(ops, 0, answer, "undefined", checks, target);
+  return (
+    arm?.next === ops.length &&
+    !arm.spills.has(receiver) &&
+    arm.selected.length === 1 &&
+    local(arm.selected[0], receiver)
+  );
 }
 
 // Only a terminal factory can discard all the expansion's private locals.
@@ -281,34 +286,32 @@ function invocation(
   target: Target,
 ) {
   const { b, fn } = tail;
-  const [owner, key, base, read, proto, , , , fresh, receiver, callee] = b;
+  const [owner, key, base, read, proto] = b;
   if (
     !local(owner, fn) ||
     key?.op !== "global.get" ||
     key.index !== s.prototypeKey ||
     !local(base, fn) ||
     target(read) !== getter ||
-    proto?.op !== "local.set" ||
-    fresh?.op !== "local.set" ||
-    !local(receiver, fresh.index) ||
-    !local(callee, fn)
+    proto?.op !== "local.set"
   )
     return;
-  let k = 11;
-  while (b[k]?.op === "local.get") k++;
+  const path = allocationPath(b, proto.index, target, s.construction!, factory);
+  if (!path) return;
+  const fresh = b[path.next];
+  if (fresh?.op !== "local.set" || !local(b[path.next + 1], fresh.index) || !local(b[path.next + 2], fn)) return;
+  path.stored.add(fresh.index);
+  let k = path.next + 2;
+  for (; k < b.length; k++) {
+    const arg = b[k]!;
+    if (arg.op !== "local.get") break;
+    if (path.stored.has(arg.index)) return;
+  }
   const call = b[k],
     answer = b[k + 1];
   if (call?.op !== "call" || !call.prototypeMethod || answer?.op !== "local.set") return;
-  const args = b.slice(10, k),
-    inputs = new Set<number>();
-  for (const arg of args) if (arg.op === "local.get") inputs.add(arg.index);
-  if (
-    inputs.has(fresh.index) ||
-    !allocationPath(b, proto.index, target, s.construction!, factory, inputs) ||
-    !keepsReceiver(b.slice(k + 2), fresh.index, answer.index, s.construction!, target)
-  )
-    return;
-  return { args, bridge: target(call)! };
+  if (!keepsReceiver(b.slice(k + 2), fresh.index, answer.index, s.construction!, target)) return;
+  return { args: b.slice(path.next + 2, k), bridge: target(call)! };
 }
 
 export function specializeConstructors(
