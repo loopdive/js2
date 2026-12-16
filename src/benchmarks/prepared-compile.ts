@@ -8,6 +8,7 @@
  * false`, so wasm-opt runs here on the emitted binary, and the eval provider stays at its default. The import check
  * runs on the final binary: a benchmark module needs no JS host.
  */
+import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { AbortSiteRow } from "../ir/abort-bodies.js";
 import { optimizeBinaryAsync } from "../optimize.js";
 import {
@@ -26,6 +27,8 @@ export type PreparedBenchmarkTarget = "standalone" | "linear" | "wasi";
 export interface PreparedBenchmarkProgram {
   readonly files: Readonly<Record<string, string>>;
   readonly entry: string;
+  /** A package graph resolved on disk keeps its import edges (`keyedProjectGraph`): bare specifiers need them. */
+  readonly projectResolutions?: ProjectModuleResolutions;
 }
 
 /** One numeric export of a typed entry: its name and how many number parameters it takes. */
@@ -84,17 +87,22 @@ export function stripTypes(source: string): string {
 /**
  * The JS module behind a typed TS entry. JSDoc types nothing on the native lane (#7667) and only a primitive
  * signature is a callable export, so each export is re-declared with number parameters and a number result.
+ * `moduleFile` names the JS module beside the entry, so a module from a resolved graph keeps its key.
  */
-export function typedEntryProgram(jsModule: string, exports: readonly TypedEntryExport[]): PreparedBenchmarkProgram {
+export function typedEntryProgram(
+  jsModule: string,
+  exports: readonly TypedEntryExport[],
+  moduleFile = "bench.mjs",
+): PreparedBenchmarkProgram {
   const imports = exports.map(({ name }, index) => `${name} as __body${index}`).join(", ");
   const wrappers = exports.map(({ name, arity }, index) => {
     const params = Array.from({ length: arity }, (_, i) => `p${i}`);
     const signature = params.map((p) => `${p}: number`).join(", ");
     return `export function ${name}(${signature}): number {\n  return Number(__body${index}(${params.join(", ")}));\n}`;
   });
-  const entry = `import { ${imports} } from "./bench.mjs";\n${wrappers.join("\n")}\n`;
+  const entry = `import { ${imports} } from "./${moduleFile}";\n${wrappers.join("\n")}\n`;
   return {
-    files: { "bench.mjs": jsModule, "entry.ts": entry },
+    files: { [moduleFile]: jsModule, "entry.ts": entry },
     entry: "entry.ts",
   };
 }
@@ -166,6 +174,7 @@ async function buildPrepared(
   const result = await compileMulti({ ...program.files }, program.entry, {
     allowJs: true,
     target,
+    ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
   const base = {
