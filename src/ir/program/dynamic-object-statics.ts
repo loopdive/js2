@@ -18,6 +18,7 @@ import {
   BOOLEAN,
   CARRIER,
   booleanConst,
+  boxedBoolean,
   carried,
   holdsObject,
   type Arm,
@@ -370,6 +371,9 @@ export function objectStatic(
         result,
         CARRIER,
       );
+    case "is":
+      // §20.1.2.14: SameValue(O1, O2), which converts neither operand.
+      return boxedBoolean(b, instr, (r) => [realmCall("js.object.same-value", [first, second], r)], result);
     case "freeze":
     case "seal":
     case "preventExtensions": {
@@ -389,23 +393,25 @@ export function objectStatic(
     case "isExtensible":
     case "isFrozen":
     case "isSealed": {
-      const predicate = b.fresh();
       const extensible = name === "isExtensible";
       const test = (r: IrValueId) =>
         extensible
           ? [realmCall("js.object.is-extensible", [first], r)]
           : b.selectorCall("js.object.test-integrity", [first], Number(name === "isFrozen"), r);
-      return [
-        ...b.kindChain(
-          instr,
-          first,
-          predicate,
-          (kind, r) => (served(kind) ? test(r) : [booleanConst(!extensible, r)]),
-          b.kinds.kindsOf(first),
-          BOOLEAN,
-        ),
-        b.intrinsic(instr, "js.boolean.box", [predicate], result),
-      ];
+      return boxedBoolean(
+        b,
+        instr,
+        (predicate) =>
+          b.kindChain(
+            instr,
+            first,
+            predicate,
+            (kind, r) => (served(kind) ? test(r) : [booleanConst(!extensible, r)]),
+            b.kinds.kindsOf(first),
+            BOOLEAN,
+          ),
+        result,
+      );
     }
     case "create":
       // The prototype must be an object or null: an ordinary object links (a function is no ordinary object, which the

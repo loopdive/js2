@@ -77,6 +77,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.getOwnPropertyNames%",
       "%Object.getPrototypeOf%",
       "%Object.hasOwn%",
+      "%Object.is%",
       "%Object.isExtensible%",
       "%Object.isFrozen%",
       "%Object.isSealed%",
