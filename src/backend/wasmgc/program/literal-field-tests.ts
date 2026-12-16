@@ -11,10 +11,11 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { buildObjectHintedIndex, buildExactObjectKeyMatch } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -31,16 +32,30 @@ const ret: Instr = { op: "return" };
 type FieldTest = NonNullable<NativeReceiverSlots["fieldTest"]>;
 
 /** Only exact live own data can bypass the original Get. No observable code runs
- * before a miss. A hit converts the value we just read, even if its kind changed. */
-function reader(s: NativeReceiverSlots, test: FieldTest, fused: number, typeIdx: number): WasmFunction {
+ * before a miss. A hit returns the live value or its current truth value. */
+function reader(s: NativeReceiverSlots, test: FieldTest | undefined, fused: number, typeIdx: number): WasmFunction {
   const { object, propMap, propEntry, hashedString } = s;
   const { at, locals } = localSlotTable(3, {
     map: { name: "map", type: nullable(propMap) },
     cell: { name: "cell", type: nullable(propEntry) },
-    value: { name: "value", type: anyref },
   });
+  const value = 3 + locals.length;
+  if (test) locals.push({ name: "value", type: anyref });
+  const convert: Instr[] = test ? [{ op: "call", funcIdx: test.truth }] : [];
+  const convertHit: Instr[] = test
+    ? [
+        tee(value),
+        { op: "ref.test", typeIdx: test.boolean },
+        ifEmpty([get(value), { op: "ref.cast", typeIdx: test.boolean }, field(test.boolean, 0), ret]),
+        get(value),
+        { op: "ref.is_null" },
+        ifEmpty([n(0), ret]),
+        get(value),
+        ...convert,
+      ]
+    : [];
   return {
-    name: "__test_literal_field",
+    name: test ? "__test_literal_field" : "__read_literal_field",
     typeIdx,
     exported: false,
     locals,
@@ -83,14 +98,7 @@ function reader(s: NativeReceiverSlots, test: FieldTest, fused: number, typeIdx:
           miss,
           get(at.cell),
           field(propEntry, PROP_ENTRY_FIELD.value),
-          tee(at.value),
-          { op: "ref.test", typeIdx: test.boolean },
-          ifEmpty([get(at.value), { op: "ref.cast", typeIdx: test.boolean }, field(test.boolean, 0), ret]),
-          get(at.value),
-          { op: "ref.is_null" },
-          ifEmpty([n(0), ret]),
-          get(at.value),
-          { op: "call", funcIdx: test.truth },
+          ...convertHit,
           ret,
         ],
       },
@@ -98,13 +106,27 @@ function reader(s: NativeReceiverSlots, test: FieldTest, fused: number, typeIdx:
       get(1),
       get(2),
       { op: "call", funcIdx: fused },
-      { op: "call", funcIdx: test.truth },
+      ...convert,
     ],
   };
 }
 
-/** Specialize only the adjacent Get and native ToBoolean pair. The private key
- * is a real hashed literal. Its mutable slot hint predicts a bucket, never a hit. */
+/** Preserve every store and later use of the original JS value. The consumer
+ * selects a smaller reader but does not establish a type for the payload. */
+function savedConsumer(ops: Instr[], i: number, truth: (op: Instr | undefined) => boolean): boolean {
+  const save = ops[i];
+  const set = save?.op === "local.tee" ? i + 1 : i;
+  const store = ops[set],
+    read = ops[set + 1],
+    use = ops[set + 2];
+  return (
+    store?.op === "local.set" &&
+    read?.op === "local.get" &&
+    (read.index === store.index || (save?.op === "local.tee" && read.index === save.index)) &&
+    (truth(use) || (use?.op === "ref.test" && use.typeIdx === I31_HEAP_TYPE))
+  );
+}
+
 export function fuseFieldTests<M extends PhysicalModuleStorage>(
   mod: M,
   slots: NativeReceiverSlots,
@@ -112,10 +134,23 @@ export function fuseFieldTests<M extends PhysicalModuleStorage>(
   fused: number,
   children: (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr,
 ): M {
-  const target = mod.functions.length;
+  const extra: WasmFunction[] = [];
+  const signatures: FuncTypeDef[] = [];
+  let sig: number | undefined, predicate: number | undefined, value: number | undefined;
+  const add = (convert: boolean) => {
+    sig ??= indexPhysicalTypes(mod.types).entries.length;
+    const target = mod.functions.length + extra.length;
+    extra.push(reader(slots, convert ? test : undefined, fused, sig + signatures.length));
+    signatures.push({
+      kind: "func",
+      params: [anyref, nullable(slots.hashedString), i32],
+      results: [convert ? i32 : anyref],
+    });
+    return target;
+  };
   const match = (op: Instr | undefined, index: number) =>
     op?.op === "call" && physicalFunctionIndex(mod, op.funcIdx) === index;
-  let used = false;
+  const truth = (op: Instr | undefined) => match(op, test.truth);
   const functions = mod.functions.map((fn) => {
     let hasRead = false;
     walkInstructionDag(fn.body, (op) => {
@@ -135,26 +170,25 @@ export function fuseFieldTests<M extends PhysicalModuleStorage>(
           op.op === "global.get" &&
           ops[i + 1]?.op === "i32.const" &&
           match(ops[i + 2], fused) &&
-          match(ops[i + 3], test.truth) &&
           literalPropertyKey(mod.globals[op.index], slots.hashedString)
         ) {
-          out.push(op, { op: "ref.cast", typeIdx: slots.hashedString }, ops[i + 1]!, { op: "call", funcIdx: target });
-          i += 3;
-          changed = true;
-        } else out.push(children(op, rewrite));
+          const consume = truth(ops[i + 3]);
+          if (consume || savedConsumer(ops, i + 3, truth)) {
+            const target = consume ? (predicate ??= add(true)) : (value ??= add(false));
+            out.push(op, { op: "ref.cast", typeIdx: slots.hashedString }, ops[i + 1]!, { op: "call", funcIdx: target });
+            i += consume ? 3 : 2;
+            changed = true;
+            continue;
+          }
+        }
+        out.push(children(op, rewrite));
       }
       return out;
     };
     const body = rewrite(fn.body);
-    used ||= changed;
     return changed ? { ...fn, body } : fn;
   });
-  if (!used) return mod;
-  const sig = indexPhysicalTypes(mod.types).entries.length;
-  functions.push(reader(slots, test, fused, sig));
-  return {
-    ...mod,
-    functions,
-    types: [...mod.types, { kind: "func", params: [anyref, nullable(slots.hashedString), i32], results: [i32] }],
-  };
+  if (!extra.length) return mod;
+  functions.push(...extra);
+  return { ...mod, functions, types: [...mod.types, ...signatures] };
 }
