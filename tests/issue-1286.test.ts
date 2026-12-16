@@ -7,8 +7,7 @@
 // receiver evaluates to externref at runtime.
 
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function runFn(source: string, exportName: string): Promise<unknown> {
   const result = await compile(source, { fileName: "test.ts" });
