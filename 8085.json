@@ -2,11 +2,10 @@
   "id": "8085",
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
-  "status": "in-progress",
+  "status": "done",
   "branch": "codex/shared-primitive-construction",
-  "reserved_at": "2026-12-16T17:54:37Z",
   "claimed_at": "2026-12-16T17:54:37Z",
-  "updated_at": "2026-12-16T17:54:37Z",
-  "write_id": "69230-0cgx6n65",
-  "pr_scan": "ok"
+  "updated_at": "2026-12-16T18:29:11Z",
+  "write_id": "84573-k1h4jgwm",
+  "released_at": "2026-12-16T18:29:11Z"
 }
