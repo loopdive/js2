@@ -16,7 +16,7 @@ import { defaultIteratedArray } from "./dynamic-for-of.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { realmCall, requiresNew, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
 import { I32, i32Const } from "./dynamic-value-chains.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
@@ -203,7 +203,8 @@ export function dynamicTypedArrayConstruction(
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;
-  if (instr.kind !== "dyn.construct") return typeErrorAnswer(b, instr, `Constructor ${ctor} requires 'new'`, result);
+  const withoutNew = requiresNew(b, instr, ctor, result);
+  if (withoutNew) return withoutNew;
   const element = b.fresh();
   return [
     i32Const(TYPED_ARRAY_CONSTRUCTORS.indexOf(ctor), element),
