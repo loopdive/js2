@@ -12,7 +12,11 @@ import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
 import { readsGlobalThisObject } from "./builtin-global-binding.js";
 import { checkerOracleOf } from "./module-bindings.js";
-import { realmConstructorId } from "./program/builtin-prototype-keys.js";
+import {
+  nativeObjectPrototypeMethod,
+  objectPrototypeMethodId,
+  realmConstructorId,
+} from "./program/builtin-prototype-keys.js";
 import { IrInvariantError } from "./outcomes.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import type { FunctionValueLoweringPlans } from "./function-object-lowering.js";
@@ -124,20 +128,26 @@ export function classifyIdentifierRead<Binding>(
 /**
  * (#7354 G1) The catalog id of the built-in object `expr` reads, on the lane where closures are function objects: a
  * realm constructor (an Error constructor, (#7350 B3a) `String`, `Number`, `Boolean`) or (#7709) a realm plain object
- * the program holds (`Math`, `console`), named by the unchanged global (`builtin-global-binding.ts`). Its value is the
- * realm's (`js.object.intrinsic`), so a read of a shadowed or written name never reaches here.
+ * the program holds (`Math`, `console`), named by the unchanged global (`builtin-global-binding.ts`), or (#7586) a
+ * native `Object.prototype` method the global object inherits unchanged (`"object-prototype"`), the same function
+ * object a member read of it answers (`dynamic-member-reads.ts`). Its value is the realm's (`js.object.intrinsic`), so
+ * a read of a shadowed or written name never reaches here.
  */
 export function realmIntrinsicRead(
   expr: ts.Identifier,
   resolver:
-    | Pick<IrFromAstResolver, "createsFunctionObjects" | "isPristineBuiltinGlobal" | "heldRealmObject">
+    | Pick<
+        IrFromAstResolver,
+        "createsFunctionObjects" | "isPristineBuiltinGlobal" | "heldRealmObject" | "unboundGlobalName"
+      >
     | undefined,
 ): string | undefined {
-  const id = resolver?.heldRealmObject?.(expr.text) ?? realmConstructorId(expr.text)?.id;
-  return id !== undefined &&
-    resolver?.createsFunctionObjects?.() === true &&
-    resolver.isPristineBuiltinGlobal?.(expr) === true
-    ? id
+  if (resolver?.createsFunctionObjects?.() !== true) return undefined;
+  const id = resolver.heldRealmObject?.(expr.text) ?? realmConstructorId(expr.text)?.id;
+  if (id !== undefined) return resolver.isPristineBuiltinGlobal?.(expr) === true ? id : undefined;
+  const method = nativeObjectPrototypeMethod(expr.text);
+  return method !== undefined && resolver.unboundGlobalName?.(expr) === "object-prototype"
+    ? objectPrototypeMethodId(method)
     : undefined;
 }
 
