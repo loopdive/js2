@@ -374,13 +374,15 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
           (!hasBinding(identifier) || (isUnheldGlobalName(name) && libOnly(identifier))) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
-        if (
+        const unwritten =
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
-          !mayWriteKey(name, closedSites)
-        )
-          return inherited ? "object-prototype" : "absent";
-        return inherited || enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
+          !mayWriteKey(name, closedSites);
+        // A compound or update write of a resolvable inherited name creates its own global property, so the
+        // inherited answer also needs the name unbound and unassigned everywhere, as `pristine` does.
+        if (inherited) return unwritten && !bindings.has(name) ? "object-prototype" : undefined;
+        if (unwritten) return "absent";
+        return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },
     foldsBuiltinMember: (identifier) => {

@@ -52,6 +52,8 @@ it.each([
   ["this.hasOwnProperty=1;", "hasOwnProperty", undefined],
   ["Object.defineProperty(Object.prototype,'hasOwnProperty',{value:1});", "hasOwnProperty", undefined],
   ["function install(key){this[key]=1;}", "hasOwnProperty", undefined],
+  ["function f(){hasOwnProperty+='x';}", "hasOwnProperty", undefined],
+  ["function f(){isPrototypeOf++;}", "hasOwnProperty", "object-prototype"],
   ["", "foo", "absent"],
   ["Object.prototype.foo=1;", "foo", "global-object"],
 ])("classifies an unbound read after %j of %s", (setup, name, expected) => {
