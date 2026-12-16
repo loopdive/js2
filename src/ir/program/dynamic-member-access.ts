@@ -837,6 +837,24 @@ function accessSymbolKey(
   ];
 }
 
+/**
+ * (#8083) Get(`recv`, `key`) of the well-known symbol `name` (`key` its value), a built-in's own step (GetMethod), into
+ * the carrier `result`: the realm's ordinary [[Get]], behind {@link accessSymbolKey}'s aborts for a default the realm
+ * omits and for a walk through an identity-only object.
+ */
+export function wellKnownSymbolGet(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  name: WellKnownSymbolName,
+  key: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const site: MemberSite = { instr, recv, key, mode: { kind: "read", receiver: recv } };
+  const get: Arm = (r) => [realmCall("js.object.get", [recv, key, recv], r)];
+  return accessSymbolKey(b, site, name, result, b.carrier, get, (reason, r) => b.abort(instr, reason, r));
+}
+
 /** (#7839) The builders the key-path walks ask for. */
 type KeyPathBuilders = Pick<MemberAccessBuilders, "fresh" | "intrinsic" | "selectorCall" | "realmIntrinsic">;
 

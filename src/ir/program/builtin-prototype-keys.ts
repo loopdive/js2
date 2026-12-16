@@ -57,6 +57,7 @@ import {
   UNHELD_ACCESS,
   NUMBER_DECIMAL_FORMAT_METHODS,
   NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
+  ARRAY_STATICS,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
@@ -349,6 +350,8 @@ export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, W
 export { BUFFER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
+/** (#8083) %TypedArray.prototype%, whose default `@@iterator` the realm omits. */
+export { TYPED_ARRAY_PROTOTYPE_ID };
 export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8070) %TypedArray.prototype%'s methods. */
 export type { TypedArrayMethod } from "../../runtime/contracts/native-realm-catalog.js";
@@ -529,7 +532,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,
   dateUTC: DATE_UTC_METHOD,
-  isArray: "isArray",
+  arrayStatics: ARRAY_STATICS,
   array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   statics: HELD_OBJECT_STATICS,
 } as const);

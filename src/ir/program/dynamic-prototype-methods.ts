@@ -29,7 +29,6 @@ import {
   BIGINT_ID,
   SYMBOL_ID,
   FUNCTION_PROTOTYPE_ID,
-  IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
@@ -77,6 +76,7 @@ import { radixArgument } from "./number-to-string-radix.js";
 import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayLikeElements } from "./dynamic-array-like.js";
 import { arraySlice } from "./dynamic-array-slice.js";
+import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
@@ -146,6 +146,9 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
   return constantKeyOf(definitions, callee.key);
 }
+
+/** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
+const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
 
 const ARRAY_ALGORITHMS = {
   concat: arrayConcat,
@@ -257,7 +260,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ),
     ...(holdsFamily(program, "array")
       ? [
-          identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
+          ...BUILTIN_RUNG_NAMES.arrayStatics.map((name) =>
+            identityRung(realmMethodId("Array", name), ARRAY_STATIC_ALGORITHMS[name], {
+              name,
+              thisless: name === "isArray",
+            }),
+          ),
           ...BUILTIN_RUNG_NAMES.array.map((name) =>
             identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name }),
           ),

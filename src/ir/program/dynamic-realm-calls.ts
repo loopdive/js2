@@ -125,6 +125,12 @@ export interface NamedGet {
   readonly get: IrInstr;
 }
 
+/** The property key `name`, and the instructions that write it. */
+export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string): Omit<NamedGet, "get"> {
+  const [text, key] = [b.fresh(), b.fresh()];
+  return { key, instrs: [b.text(name, text), carried(text, key)] };
+}
+
 /** Get(`object`, `name`) into `result`, and the key it reads. */
 export function getNamed(
   b: Pick<ChainBuilders, "fresh" | "text">,
@@ -132,12 +138,8 @@ export function getNamed(
   name: string,
   result: IrValueId,
 ): NamedGet {
-  const [text, key] = [b.fresh(), b.fresh()];
-  return {
-    key,
-    instrs: [b.text(name, text), carried(text, key)],
-    get: realmCall("js.object.get", [object, key, object], result),
-  };
+  const { key, instrs } = namedKey(b, name);
+  return { key, instrs, get: realmCall("js.object.get", [object, key, object], result) };
 }
 
 const INTRINSIC_HELPER_PREFIX = "__ir_realm_intrinsic:";
