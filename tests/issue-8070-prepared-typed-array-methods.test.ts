@@ -69,3 +69,11 @@ it(
   },
   SLOW,
 );
+
+it(
+  "a method's name is an ordinary key without a TypedArray: %TypedArray.prototype% is in no chain",
+  async () =>
+    agrees(`var e = {}; var o = { set: 1 };
+var out = "" + ("set" in e) + ("subarray" in e) + ("set" in o) + (delete o.set) + ("set" in o);`),
+  SLOW,
+);

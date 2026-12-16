@@ -57,13 +57,18 @@ validates its receiver.
   (`string-positions.ts`) stays a separate step on purpose: it works on i32 positions, as a string's length fits an
   i32, while an array-like's length is a Number up to 2^53 - 1, so the two cannot share one representation.
 - **%TypedArray.prototype%** (`dynamic-typed-array-methods.ts`, new, beside `dynamic-typed-array.ts`):
-  ValidateTypedArray (`requireReceiverBrand` from `dynamic-buffer.ts`, shared with DataView's RequireInternalSlot), then `every`,
+  ValidateTypedArray (`requireReceiverBrand` in `dynamic-builtin-methods.ts`, the receiver check DataView, the keyed
+  collections and generators now share), then `every`,
   `forEach`, `indexOf`, `join` (the shared algorithms) or `fill` (ToNumber once, relative start and end,
   `typed-array-set`); every other method is the run-time abort `%TypedArray%.prototype.<name> on a TypedArray` after
   the validation. One rung per method in `heldBuiltinRungs`, where the realm holds the TypedArray family.
 - **Array.prototype.slice** (`dynamic-array-slice.ts`, new, beside concat): relative start and end,
   ArraySpeciesCreate of the distance (`arraySpeciesCreate`, whose length is now a parameter), each present element
   defined at its offset (`copyPresent` in `dynamic-array-like.ts`, concat's copy step too), `length` Set.
+- **Presence of a method's name** (`builtin-prototype-keys.ts`): %TypedArray.prototype% joins the gated intrinsics
+  under the `typedArray` family, as the keyed collections' prototypes are gated, so `"set" in {}` in a program without
+  a TypedArray stays a certain miss instead of the abort for an unpopulated realm property (found after the review:
+  `tests/issue-7933-prepared-keyed-collections.test.ts` aborted on this branch).
 - **Not yet checked: detached and out-of-bounds TypedArrays.** ValidateTypedArray and `typed-array-count` test only
   the brand and read the window, because the realm has no detach and no resizable buffer. When either lands, the
   receiver check (`requireReceiverBrand`) must add IsTypedArrayOutOfBounds and `typed-array-count` must answer 0 for
