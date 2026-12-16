@@ -171,7 +171,7 @@ export interface NativeBuiltinFunctionReservations {
   readonly entries: readonly Entry[];
   readonly functions: Readonly<Record<FunctionRole, FunctionReservation>>;
   readonly stringVirtualOwn?: FunctionReservation;
-  /** (#7609) Where a for-in can walk the global object: `ownKeys` without the identity-only refusal. */
+  /** (#8045) Where a for-in can walk the global object: `ownKeys` without the identity-only refusal. */
   readonly storedOwnKeys?: FunctionReservation;
   readonly indexKey?: FunctionReservation;
   readonly globals: {
@@ -358,7 +358,7 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
     ...partialOwnKeys,
   ]),
 ];
-/** (#7609) Whether a for-in can walk the realm's global object (`NativeBuiltinObject.globalEnumeration`). */
+/** (#8045) Whether a for-in can walk the realm's global object (`NativeBuiltinObject.globalEnumeration`). */
 const enumeratesGlobal = (requests: NativeBuiltinFunctionRequests): boolean =>
   requests.requirements.objects?.some((row) => row.globalEnumeration) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
@@ -691,7 +691,7 @@ function operands(
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
     partialObjectShapes: (pack.requests.requirements.objects ?? []).flatMap((row, index) => {
-      // (#7609) An enumerated global object's prototype is known too; its storage misses only the keys it lists.
+      // (#8045) An enumerated global object's prototype is known too; its storage misses only the keys it lists.
       const initialKeys = row.globalEnumeration
         ? Object.values(row.globalEnumeration).flat()
         : row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
@@ -730,6 +730,7 @@ function operands(
     writeOwn: pack.functions.writeOwn.handle,
     getPrototypeOf: pack.functions.getPrototypeOf.handle,
     lookup: pack.functions.lookup.handle,
+    arrayIndex: pack.functions.arrayIndex.handle,
     ...(pack.stringVirtualOwn && { stringVirtualOwn: pack.stringVirtualOwn.handle }),
     isExtensible: pack.functions.isExtensible.handle,
     ...(pack.requests.requirements.nonExtensibleObjects && { nonExtensibleObjects: true as const }),

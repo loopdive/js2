@@ -84,7 +84,7 @@ export interface BuildIrModuleInitPlanInput {
   readonly scriptVarProperty?: (declaration: ts.VariableDeclaration) => boolean;
   /** (#7372 slice 3) The global object's properties a sloppy write of an undeclared name creates. */
   readonly createdProperties?: readonly string[];
-  /** (#7609) The global object's properties the Script's declarations create, in creation order. */
+  /** (#8045) The global object's properties the Script's declarations create, in creation order. */
   readonly declaredProperties?: readonly string[];
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];

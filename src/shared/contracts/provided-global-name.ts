@@ -102,34 +102,26 @@ export function isProvidedGlobalName(name: string): boolean {
 }
 
 /**
- * (#7609) The provided names whose presence on a standalone realm's global object its embedder decides (a test262
- * runner's `print` and `$262`, a browser's `window`), or an optional or later-edition feature (`Intl`, Annex B's
- * `escape`): nothing proves such a property present or absent until a Script declares the name.
+ * (#8045) The provided names only a host defines (a test262 runner's `print` and `$262`, a browser's `window`), and
+ * `Temporal`, of a later edition: a standalone realm's global object lives inside the module, where no embedder adds
+ * a property, so it has none of them, whatever the lib declares.
  */
-export const EMBEDDER_DEPENDENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
-  "console",
+export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "$262",
   "print",
   "self",
   "window",
   "global",
   "Temporal",
-  "Intl",
-  "escape",
-  "unescape",
-  "SharedArrayBuffer",
-  "Atomics",
 ]);
 
 /**
- * (#7609) The own string keys of a standalone Script's global object that a for-in cannot read from its storage.
+ * (#8045) The own string keys of a standalone Script's global object that a for-in cannot read from its storage.
  * `declared`: the Script's declarations (`IrModuleInitPlan.declaredProperties`), enumerable, in creation order, stored
- * on the object or not. `hidden`: the provided and realm globals the realm does not leave out
- * (`isUnheldGlobalName`), non-enumerable, each shadowing an inherited key of its name. `uncertain`: the
- * embedder-dependent names the Script does not declare, whose shadowing nothing proves.
+ * on the object or not. `hidden`: the provided and realm globals the realm has, non-enumerable, each shadowing an
+ * inherited key of its name; a stored one (`NaN`, a held `JSON`) is read from storage instead.
  */
 export interface GlobalObjectEnumeration {
   readonly declared: readonly string[];
   readonly hidden: readonly string[];
-  readonly uncertain: readonly string[];
 }

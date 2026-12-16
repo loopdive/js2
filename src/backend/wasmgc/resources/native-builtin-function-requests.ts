@@ -78,7 +78,7 @@ export interface NativeBuiltinObject {
   readonly scriptProperties?: readonly string[];
   /** (#7372 slice 3) Keys of the global object no realm property answers: a miss of one is an ordinary miss. */
   readonly createdProperties?: readonly string[];
-  /** (#7609) With the global object, where a for-in can walk it: its own keys beyond those stored on it. */
+  /** (#8045) With the global object, where a for-in can walk it: its own keys beyond those stored on it. */
   readonly globalEnumeration?: GlobalObjectEnumeration;
 }
 export interface NativeBuiltinFunctionRequirement {
@@ -298,18 +298,17 @@ function validGlobalKeys(
   );
 }
 /**
- * (#7609) The global object's enumeration: valid declared Script keys, and distinct names in all its lists and the
- * created keys, the declared ones holding every stored Script key. A hidden name may be a stored catalog key.
+ * (#8045) The global object's enumeration: valid declared Script keys holding every stored Script key, and distinct
+ * hidden names apart from them and the created keys. A hidden name may be a stored catalog key.
  */
-function validGlobalEnumeration(object: NativeBuiltinObject, { declared, hidden, uncertain }: GlobalObjectEnumeration) {
+function validGlobalEnumeration(object: NativeBuiltinObject, { declared, hidden }: GlobalObjectEnumeration) {
   const { scriptProperties = [], createdProperties = [] } = object;
-  const names = [...declared, ...hidden, ...uncertain, ...createdProperties];
+  const names = [...declared, ...hidden];
   return (
-    validGlobalKeys(object, declared, createdProperties) &&
+    validGlobalKeys(object, declared, []) &&
     Array.isArray(hidden) &&
-    Array.isArray(uncertain) &&
     new Set(names).size === names.length &&
-    names.every((name) => typeof name === "string" && name.length > 0) &&
+    hidden.every((name) => typeof name === "string" && name.length > 0 && !createdProperties.includes(name)) &&
     scriptProperties.every((name) => declared.includes(name))
   );
 }

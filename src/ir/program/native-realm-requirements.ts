@@ -93,7 +93,7 @@ export interface NativeRealmDescription {
    * one only a global direct eval's `var` instantiates. Each is proven absent until that write or eval runs.
    */
   readonly createdProperties?: readonly string[];
-  /** (#7609) Where a for-in can walk the held global object: its keys beyond those stored on it. */
+  /** (#8045) Where a for-in can walk the held global object: its keys beyond those stored on it. */
   readonly globalEnumeration?: GlobalObjectEnumeration;
   readonly numberUses: readonly {
     readonly occurrence: number;

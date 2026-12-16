@@ -11,6 +11,7 @@ import {
   abortIfUnmodelled,
   buildBuiltinFunctionEntryGet,
   createdKeyMiss,
+  enumeratedGlobal,
   findInStorage,
   testEachKey,
   type BuiltinFunctionPropertyOperands,
@@ -24,6 +25,8 @@ import { buildHintedDataGet } from "./hinted-data-get.js";
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
+  /** A key's array index as an i64, or -1. */
+  readonly arrayIndex: FuncHandle;
   readonly hashedStringType: number;
   readonly stringWrapperType?: number;
   readonly isExtensible: FuncHandle;
@@ -267,12 +270,11 @@ export function buildBuiltinFunctionGet(
 }
 export function buildBuiltinFunctionHas(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
   const body: Instr[] = [get(0), get(1), call(d.lookup), { op: "drop" }];
-  const enumerated = d.objects.find((object) => object.globalEnumeration);
+  const enumerated = enumeratedGlobal(d);
   if (!enumerated) return { locals: [], body };
-  // (#7609) A declared or hidden key of the enumerated global object is present, stored on it or not; its shape
-  // (`partialObjectShapes`) answers every other key.
-  const { declared, hidden } = enumerated.globalEnumeration!;
-  const present = testEachKey(d.sameValue, 1, [...declared, ...hidden].map(d.text), [
+  // (#8045) A declared or unstored hidden key of the enumerated global object is present; its shape
+  // (`partialObjectShapes`) and storage answer every other key.
+  const present = testEachKey(d.sameValue, 1, [...enumerated.declared, ...enumerated.hidden].map(d.text), [
     { op: "if", blockType: empty, then: [n(1), { op: "return" }] },
   ]);
   return {

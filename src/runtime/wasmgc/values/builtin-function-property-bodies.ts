@@ -242,6 +242,17 @@ export const testEachKey = (
     ...structuredClone(matched),
   ]);
 /**
+ * (#8045) The global object a for-in can walk (`globalEnumeration`), where the realm holds it: its storage global, its
+ * declared keys, and the hidden keys it does not store (storage answers a stored one, which a script can delete).
+ */
+export function enumeratedGlobal(d: Pick<BuiltinFunctionPropertyOperands, "objects">) {
+  const object = d.objects.find(({ globalEnumeration }) => globalEnumeration);
+  if (!object) return undefined;
+  const { declared, hidden } = object.globalEnumeration!;
+  const stored = new Set(object.properties.map(({ key }) => key));
+  return { global: object.global, declared, hidden: hidden.filter((name) => !stored.has(name)) };
+}
+/**
  * (#7372 slice 3) Branch out of the `depth`-th enclosing block where the object in local `storage` is the global
  * object and the key in local `key` is one only a write of an undeclared name creates: no realm property of that name
  * exists on the object or its chain.
@@ -637,7 +648,7 @@ export function buildBuiltinFunctionWriteOwnStrict(d: BuiltinFunctionPropertyOpe
 }
 /**
  * String's virtual indices precede its stored keys. All other keys use the same ordinary order, including
- * the full unsigned array-index domain and Symbols. An identity-only bag still has unknown keys: (#7609) only the
+ * the full unsigned array-index domain and Symbols. An identity-only bag still has unknown keys: (#8045) only the
  * `stored` list, which a caller completes itself (the for-in walk of the global object), reads its stored ones.
  */
 export function buildBuiltinFunctionOwnKeys(

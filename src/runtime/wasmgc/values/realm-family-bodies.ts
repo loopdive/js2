@@ -79,7 +79,7 @@ export interface RealmFamilyOperands {
     readonly scriptProperties?: readonly string[];
     /** (#7372 slice 3) With the global object: keys no realm property answers, until a write creates one. */
     readonly createdProperties?: readonly string[];
-    /** (#7609) With the global object, where a for-in can walk it: its own keys beyond those stored on it. */
+    /** (#8045) With the global object, where a for-in can walk it: its own keys beyond those stored on it. */
     readonly globalEnumeration?: GlobalObjectEnumeration;
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */

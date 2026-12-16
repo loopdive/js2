@@ -97,7 +97,7 @@ export interface IrModuleInitPlan {
    */
   readonly createdProperties?: readonly string[];
   /**
-   * (#7609) The startup Script's global object keys GlobalDeclarationInstantiation creates (its function and `var`
+   * (#8045) The startup Script's global object keys GlobalDeclarationInstantiation creates (its function and `var`
    * names), in creation order: every property the Script declares, whether a binding is stored there or not.
    */
   readonly declaredProperties?: readonly string[];

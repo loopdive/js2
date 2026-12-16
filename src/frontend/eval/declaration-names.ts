@@ -56,14 +56,19 @@ export function foldedEvalDeclarationNames(sourceFile: ts.SourceFile): FoldedEva
 }
 
 /**
- * (#7609) The keys GlobalDeclarationInstantiation (§16.1.7) creates on the global object for the Script
+ * (#8045) The keys GlobalDeclarationInstantiation (§16.1.7) creates on the global object for the Script
  * `sourceFile`, in creation order: the top-level functions' names, each placed by its last declaration
  * (functionsToInitialize), then the other VarDeclaredNames in source order. Undefined where an Annex B block function
- * can add a key (B.3.2.2).
+ * can add a key (B.3.2.2), or where a TypeScript ambient, namespace or enum declaration's emit differs from its names.
  */
 export function scriptGlobalDeclarationKeys(sourceFile: ts.SourceFile): readonly string[] | undefined {
   const { varNames, blockFunctionNames } = foldedEvalDeclarationNames(sourceFile);
-  if (blockFunctionNames.size) return undefined;
+  const typeScriptOnly = (statement: ts.Statement) =>
+    ts.isModuleDeclaration(statement) ||
+    ts.isEnumDeclaration(statement) ||
+    (ts.canHaveModifiers(statement) &&
+      ts.getModifiers(statement)?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword));
+  if (blockFunctionNames.size || sourceFile.statements.some(typeScriptOnly)) return undefined;
   const functions = sourceFile.statements.flatMap((statement) =>
     ts.isFunctionDeclaration(statement) && statement.name ? [statement.name.text] : [],
   );

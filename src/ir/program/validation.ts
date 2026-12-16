@@ -448,8 +448,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
     }
     const { createdProperties: created, declaredProperties: declared } = plan;
-    // The global object's keys of the startup Script (`sources`: the startup it must be alone in): distinct names,
-    // none both declared and created.
+    // The global object's keys of the startup Script (`sources`: the startup it must be alone in): distinct names.
     const invalidRealmKeys = (
       names: readonly string[] | undefined,
       excluded: ReadonlySet<string>,
@@ -463,7 +462,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
         plan.invocation.target !== "standalone" ||
         plan.invocation.kind === "called" ||
         (sources.length !== 1 && !ownsOnlyRealm));
-    if (invalidRealmKeys(created, new Set([...scriptProperties, ...(declared ?? [])]), program.startup))
+    if (invalidRealmKeys(created, scriptProperties, program.startup))
       invalid(`startup source ${source.id} has an invalid created Script property`);
     if (
       invalidRealmKeys(declared, new Set(), startupScripts) ||

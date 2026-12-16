@@ -23,6 +23,9 @@ const probes = {
   // Properties a write creates follow the declarations, in creation order; a deleted one is gone.
   created: 'var out=""; this.userAdded=1; later=2; made=3; delete made; for(var k in this)out+=k+",";',
   // A declared or hidden key is present, any other is inherited or absent.
+  // A host-only name is no property of the standalone global object; a realm global like `console` is a hidden one.
+  hostNames:
+    'var out=""; var print; Object.prototype.window=1; Object.prototype.console=1; for(var k in this)out+=k+",";',
   hasAndRead:
     'var out=""; Object.prototype.p=1; var r=("parseInt" in this)+","+("out" in this)+","+("zz" in this)+","+this.p; for(var k in this)out+=k+","; out+=r;',
 };
@@ -61,8 +64,8 @@ describe("enumerating the standalone Script global object", () => {
   const unproved = {
     allOwnKeys: "for(var k in this) {} Object.getOwnPropertyNames(this);",
     derivedFromGlobal: "var obj=Object.create(this); for(var k in obj) {}",
-    ambiguousHostName: "Object.prototype.window=1; for(var k in this) {}",
-    undeclaredHostConsole: "Object.prototype.console=1; for(var k in this) {}",
+    // An array index would precede the declared keys, and a global object reached as a prototype is not walked.
+    indexOnGlobal: "this[0]=1; for(var k in this) {}",
     declaredIntrinsic: "var parseInt; for(var k in this) {}",
     reconfigure: 'Object.defineProperty(this,"globalThis",{enumerable:true});for(var k in this){}',
     annexB: "if(true){function fresh(){}} for(var k in this) {}",

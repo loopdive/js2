@@ -50,23 +50,25 @@ the walk change confined to one helper beside the existing for-in body):
    `createdProperties`. Main's F0 elision already keeps every `var` once `this` escapes as a value, so no source text
    is retained (the draft's `script-declaration-source.ts` and re-parse are dropped).
 2. **Name sets in the shared contract.** `src/shared/contracts/provided-global-name.ts` gains
-   `PROVIDED_GLOBAL_NAMES` and `EMBEDDER_DEPENDENT_GLOBAL_NAMES` (the draft's optional names, minus main's host-only
-   names, which #8004 already declares absent) and the `GlobalObjectEnumeration` type. The draft's parallel
-   `global-value-names.ts` is not added.
+   `PROVIDED_GLOBAL_NAMES`, `STANDALONE_ABSENT_GLOBAL_NAMES` (`$262`, `print`, `self`, `window`, `global`,
+   `Temporal`: names a standalone module never puts on its own global object) and the `GlobalObjectEnumeration`
+   type. The draft's parallel `global-value-names.ts` is not added.
 3. **Description.** `globalObjectEnumeration` (`src/ir/program/builtin-prototype-keys.ts`) classifies the keys a
-   for-in cannot read from storage: `declared`, `hidden` (provided and realm globals the realm does not leave out)
-   and `uncertain` (embedder-dependent names the Script does not declare); none where a declaration names a hidden
-   global. `native-realm-requirements.ts` issues it only for one startup Script whose program holds the global
+   for-in cannot read from storage: `declared` and `hidden` (provided and realm globals, minus the absent and unheld
+   names); none where a declaration names a hidden global. The draft's "uncertain" names are dropped: the standalone
+   global object lives inside the module, so no embedder can add a property to it. `native-realm-requirements.ts` issues it only for one startup Script whose program holds the global
    object and uses `js.object.for-in-keys`; it flows to the global object's kernel row like `createdProperties`.
 4. **Kernel.**
    - The enumerated global joins `partialObjectShapes`: its prototype link is known and its storage misses only the
      listed keys, so a read or `in` of any other key continues to Object.prototype.
-   - `has` answers a declared or hidden key present.
+   - `has` answers a declared key, or a hidden key not yet stored, present.
    - A `storedOwnKeys` function (the `ownKeys` body without the identity-only refusal) is reserved only for such a
      realm.
 5. **Walk.** `buildForInKeysDefinition` takes its per-level key list from `globalLevel`. At the global object it
    lists the declared keys, marks the hidden ones seen, then walks the stored keys, which include created and
-   eval-instantiated properties in creation order. Past it, an inherited key of an uncertain name aborts.
+   eval-instantiated properties in creation order. It aborts where the order is not proven: a stored array-index
+   key (it would precede the declared keys) and the global object reached as a prototype rather than as the
+   receiver.
    `ownKeys` itself still refuses the global object, so `Object.keys(this)`, `getOwnPropertyNames(this)` and
    integrity operations keep their run-time abort.
 
@@ -76,8 +78,8 @@ pass→fail. JS-host (`gc`) output stays byte-identical.
 
 ## Result
 
-- `tests/issue-7609-global-object-for-in.test.ts`: 17/17 pass, including created-property, deletion, `in` and
-  inherited-read probes.
+- `tests/issue-7609-global-object-for-in.test.ts`: 17/17 pass, including created-property, deletion, `in`,
+  inherited-read and host-name probes (`var print` and an inherited `window` enumerate as in node).
 - Updated agreements: `tests/issue-7609-a1-global-object.test.ts` and
   `tests/issue-7923-forin-wrapper-constructors.test.ts`. They used to assert the abort and now agree with node.
 - node oracle: a fresh realm in its own process (`scriptRealmOut`). The vitest worker's realms carry an enumerable
@@ -86,6 +88,10 @@ pass→fail. JS-host (`gc`) output stays byte-identical.
   files and 40 `propertyHelper` files, IR path, standalone, honest oracle.
   - main `6d7ca8d0be6` (same `src/` as base `a68dffe52f1`): 333 pass. Branch: 339 pass.
   - 0 pass→fail. 6 fail→pass: `S10.2.3_A2.1_T1..T4`, `S12.2_A9`, `S15.1.1.1_A4`.
+- Adversarial review (fresh-context code-review, high): 7 findings, all fixed. Stored hidden keys (`JSON`) are no
+  longer treated as fixed; `this[0]=1` and the global reached as a prototype abort; `console` is hidden; the
+  uncertain-name model is gone; TS ambient, namespace and enum declarations refuse the description; a created key
+  that is also declared no longer fails validation. The subset was re-run after the fixes with the same result.
 - Cost: on 303 of the 350 subset files with a binary on both sides, the binary grows by a median 6.7 KB (range
   4.4–9.3 KB). The cause is the ~75 hidden global names, which become literals and compares in the for-in walk, in
   `has` and in the shape's own-miss check. Any program that holds the global object and has a for-in (the harness

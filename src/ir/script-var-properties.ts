@@ -260,7 +260,7 @@ export function scriptVarProperties(
         if (observedOnGlobal || receiverMayEscape) keys.add(key);
       return keys.size ? [...keys].sort() : undefined;
     },
-    /** (#7609) The keys GlobalDeclarationInstantiation creates on the global object, in creation order. */
+    /** (#8045) The keys GlobalDeclarationInstantiation creates on the global object, in creation order. */
     declaredIn: (file: ts.SourceFile) =>
       file === script && scriptGoal ? scriptGlobalDeclarationKeys(script) : undefined,
   };
