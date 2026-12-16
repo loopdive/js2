@@ -264,10 +264,7 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
-/**
- * (#7354 G1) The Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors and (#8096)
- * AggregateError (§20.5.7.1).
- */
+/** (#7354 G1) The Error constructors (§20.5.1, §20.5.6.1): `Error`, the six NativeErrors, (#8096) AggregateError. */
 export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
   "Error",
   "EvalError",
