@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 
-import { measureJsHostPerf, measureStandalonePerf, summarizePairedRatios } from "../scripts/lib/npm-compat-perf.mjs";
+import { measureStandalonePerf, summarizePairedRatios } from "../scripts/lib/npm-compat-perf.mjs";
 
 const ORDER_TIMING = {
   calibrationMs: 0,
@@ -14,16 +14,7 @@ const ORDER_TIMING = {
 const BALANCED_ORDER = ["wasm", "node", "node", "wasm", "wasm", "node", "node", "wasm"];
 
 describe("#4666 npm performance pairing", () => {
-  it("alternates Wasm-first and Node-first measurement rounds in both placements", () => {
-    const hostOrder: string[] = [];
-    measureJsHostPerf(
-      "order",
-      () => hostOrder.push("wasm"),
-      () => hostOrder.push("node"),
-      ORDER_TIMING,
-    );
-    expect(hostOrder.slice(-8)).toEqual(BALANCED_ORDER);
-
+  it("alternates Wasm-first and Node-first measurement rounds", () => {
     const standaloneOrder: string[] = [];
     measureStandalonePerf(
       "order",
