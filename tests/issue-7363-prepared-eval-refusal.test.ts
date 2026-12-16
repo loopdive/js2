@@ -10,7 +10,11 @@ import { analyzeSource } from "../src/checker/index.js";
 import { resolvesToSourceBinding } from "../src/ir/analysis/ast-scope.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
-import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
+import {
+  compile,
+  requiredPreparedEmission,
+  type Test262CompileOptions,
+} from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
@@ -32,7 +36,8 @@ const ordinaryCall = (owner: string) => `ir/from-ast: direct call to "eval" has 
 // (#7354 F2) A call through the catch binding: no function value in the program, so always the TypeError.
 const DYNAMIC_CALL =
   "dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic";
-const PATTERN = "whole-program binding pattern requires the existing destructuring producer";
+/** The call lowers as a call of the binding: the program compiles with no literal eval source. */
+const COMPILES = Symbol("compiles");
 
 /**
  * The compile's refusals. The checker's remarks on a binding named `eval` are warnings and are left out. (#7354 U)
@@ -80,45 +85,36 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
   // Each `eval` here resolves to a source binding, so it is an ordinary callee and the compile stops at its own first
   // gap. Where that gap is the declaration itself, the call is never lowered: the walk test below pins those forms.
   it.each([
-    ["a hoisted top-level var", 'eval("1");\nvar eval = function (v) { return v; };', ordinaryCall("<module-init>")],
-    ["a top-level var without a value", 'var eval;\neval("1");', ordinaryCall("<module-init>")],
+    ["a hoisted top-level var", 'eval("1");\nvar eval = function (v) { return v; };', COMPILES],
+    ["a top-level var without a value", 'var eval;\neval("1");', DYNAMIC_CALL],
     ["a var hoisted out of a block", 'eval("1");\nif (true) { var eval = 1; }', ordinaryCall("<module-init>")],
-    ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', ordinaryCall("f")],
-    ["an object pattern var", 'eval("1");\nvar { eval } = { eval: 1 };', PATTERN],
-    ["an array pattern var", 'eval("1");\nvar [eval] = [1];', PATTERN],
+    ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', DYNAMIC_CALL],
+    ["an object pattern var", 'eval("1");\nvar { eval } = { eval: 1 };', ordinaryCall("<module-init>")],
+    ["an array pattern var", 'eval("1");\nvar [eval] = [1];', ordinaryCall("<module-init>")],
     ["a hoisted top-level function", 'eval("1");\nfunction eval(v) { return v; }', ordinaryCall("<module-init>")],
-    ["a hoisted local function", 'function f() { eval("1"); function eval(v) { return v; } }', ordinaryCall("f")],
-    ["a hoisted local var", 'function f() { eval("1"); var eval = 1; }', ordinaryCall("f")],
-    ["a block function, for its function", 'function f() { eval("1"); { function eval() {} } }', ordinaryCall("f")],
+    ["a hoisted local function", 'function f() { eval("1"); function eval(v) { return v; } }', COMPILES],
+    ["a hoisted local var", 'function f() { eval("1"); var eval = 1; }', DYNAMIC_CALL],
+    ["a block function, for its function", 'function f() { eval("1"); { function eval() {} } }', COMPILES],
     // (#7372) A script-level Annex B block function named after a built-in global refuses the program by name first.
     [
       "a block function, for its file",
       'function f() { eval("1"); }\n{ function eval() {} }',
       "Annex B block function 'eval' shadows a built-in global",
     ],
-    ["a parameter", 'function f(eval) { eval("1"); }\nf(1);', DYNAMIC_CALL],
-    [
-      "a destructured parameter",
-      'function f({ eval }) { eval("1"); }\nf({ eval: 1 });',
-      "ir/from-ast: object destructuring source must be IrType.object or IrType.class (got dynamic) in f",
-    ],
-    [
-      "a default-valued parameter",
-      'function f(eval = 1) { eval("1"); }\nf();',
-      "ir/from-ast: rest/default/optional param not in Phase 1 IR scope (f)",
-    ],
+    ["a parameter", 'function f(eval) { eval("1"); }\nf(1);', COMPILES],
+    ["a destructured parameter", 'function f({ eval }) { eval("1"); }\nf({ eval: 1 });', COMPILES],
+    ["a default-valued parameter", 'function f(eval = 1) { eval("1"); }\nf();', COMPILES],
     ["a catch binding", 'try { throw 1; } catch (eval) { eval("1"); }', DYNAMIC_CALL],
-    [
-      "a destructured catch binding",
-      'try { throw 1; } catch ({ eval }) { eval("1"); }',
-      "ir/from-ast: destructuring catch param not in slice 9 (<module-init>)",
-    ],
+    ["a destructured catch binding", 'try { throw 1; } catch ({ eval }) { eval("1"); }', DYNAMIC_CALL],
     ["a block let", '{ let eval = 1; eval("1"); }', ordinaryCall("<module-init>")],
     ["a block const", '{ const eval = 1; eval("1"); }', ordinaryCall("<module-init>")],
     ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', ordinaryCall("f")],
     ["a switch let", 'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }', ordinaryCall("f")],
   ])("does not take %s for the global eval", async (_label, source, gap) => {
-    expect(await gaps(source)).toEqual([gap]);
+    if (gap !== COMPILES) return expect(await gaps(source)).toEqual([gap]);
+    const result = await compile(source, options, undefined, "refuse");
+    expect(result.errors.filter((error) => error.severity === "error")).toEqual([]);
+    expect(requiredPreparedEmission(result)?.units.sources.map((unit) => unit.file)).toEqual(["test.js"]);
   });
 
   // (#7354 T) The IIFE used to refuse as a call through a value; now it runs, and `eval` is the expression itself.

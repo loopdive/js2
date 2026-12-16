@@ -112,7 +112,9 @@ both sides, and the table uses those reruns.
 Pins changed: `tests/issue-7363-prepared-eval-refusal.test.ts`'s indirect-spelling refusal row now uses a computed
 source (a literal one is a site), and the parenthesized-callee row leaves `tests/issue-7363-literal-eval-source.test.ts`'s
 excluded list. The 12 other rows of `issue-7363-prepared-eval-refusal.test.ts` ("does not take … for the global
-eval") fail on main `a68dffe5` as on this branch (their expected labels predate later refusals); untouched here.
+eval") fail on main `a68dffe5` and `d9e2f117` alike (their expected labels predate later refusals). Because this PR
+changes the file, the pre-push hook runs it, so the rows now name today's first gap; six of them compile, and for those
+the test checks that the program has no literal eval source (the call is the binding's, not the global eval).
 
 ### Still refused, and why (next slices)
 
