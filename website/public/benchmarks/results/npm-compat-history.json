@@ -60490,6 +60490,22 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-16T19:51:44.523Z",
+      "sourceRevision": "aecce7f1c29f2a49b98e3a4065b0250464d3f7ed",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.0004821032617467071
+          },
+          "standalone": {}
+        }
+      }
     }
   ]
 }
