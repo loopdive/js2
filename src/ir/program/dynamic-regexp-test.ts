@@ -15,9 +15,9 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
-import { realmCall, typeErrorThen, unlessUndefined } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
-import { holdsFamily, holdsRegExpExec } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec, objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
@@ -38,7 +38,7 @@ const OBJECT_KINDS = ["object", "function"] as const;
 export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver, args } = call;
   const incompatible = (r: IrValueId): IrInstr[] =>
-    regexpTypeError(b, call, "RegExp.prototype.test requires an object receiver", r);
+    typeErrorAnswer(b, call.instr, "RegExp.prototype.test requires an object receiver", r);
   const object: Arm = (r) => {
     const subject = b.fresh();
     return [
@@ -197,13 +197,36 @@ function flagsAnswer(b: ObjectStaticBuilders, flags: IrValueId, expected: number
   ];
 }
 
-function regexpTypeError(
+/**
+ * (#8056) IsRegExp(`value`) (§7.2.8) is `method`'s TypeError, else `plain`. Only an object can be one. Where the program
+ * names Symbol, any object may hold its own @@match, which decides first: the abort. Otherwise {@link isRegExp} decides,
+ * and without the RegExp family no object is one.
+ */
+export function unlessIsRegExp(
   b: ObjectStaticBuilders,
-  { instr }: BuiltinCall,
-  message: string,
-  result: IrValueId,
-): IrInstr[] {
-  return typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(instr, "js.value.undefined", [], result));
+  instr: IrInstr,
+  method: string,
+  value: IrValueId | undefined,
+  plain: Arm,
+): Arm {
+  if (value === undefined || objectKinds(b.kinds.kindsOf(value)).length === 0) return plain;
+  if (b.program.objects.namesSymbol)
+    return (r) => {
+      const object = holdsObject(b, instr, value);
+      const ownMatch = methodAbort(
+        b,
+        instr,
+        method,
+      )("with an object argument where the program may define its @@match");
+      return [...object.instrs, b.branch(object.cond, ownMatch, plain, r, CARRIER)];
+    };
+  if (!holdsFamily(b.program, "regexp")) return plain;
+  const regexp: Arm = (r) =>
+    typeErrorAnswer(b, instr, `First argument to ${method} must not be a regular expression`, r);
+  return (r) => {
+    const [branded, matches] = [b.fresh(), b.fresh()];
+    return [...isRegExp(b, instr, value, branded, matches), b.branch(matches, regexp, plain, r, CARRIER)];
+  };
 }
 
 /**
@@ -294,7 +317,7 @@ function programExec(
     b.branch(
       valid,
       (r) => answer(value, r),
-      (r) => regexpTypeError(b, call, "RegExp exec method must return an object or null", r),
+      (r) => typeErrorAnswer(b, call.instr, "RegExp exec method must return an object or null", r),
       result,
       CARRIER,
     ),
@@ -341,7 +364,7 @@ function requireRegExp(
 
 /** {@link requireRegExp} of a RegExp method's receiver, whose failure is the TypeError. */
 function requireReceiverRegExp(b: ObjectStaticBuilders, call: BuiltinCall, branded: Arm, result: IrValueId) {
-  const incompatible: Arm = (r) => regexpTypeError(b, call, "RegExp exec requires a RegExp receiver", r);
+  const incompatible: Arm = (r) => typeErrorAnswer(b, call.instr, "RegExp exec requires a RegExp receiver", r);
   return requireRegExp(b, call.instr, call.receiver, branded, incompatible, result);
 }
 
@@ -378,11 +401,27 @@ function builtinExec<C extends MatchContract>(
 }
 
 /**
- * In the realm that cannot name Symbol.match, the original @@match method is
- * present on %RegExp.prototype% itself and on ordinary objects inheriting it.
- * A program can inherit this method without allocating a branded RegExp.
+ * IsRegExp(`value`) (§7.2.8) into `result` in the realm that cannot name Symbol.match, and whether `value` is a realm
+ * RegExp into `branded`: the original @@match is present on a realm RegExp, on %RegExp.prototype% itself and on an
+ * ordinary object inheriting it, which a program reaches without allocating a branded RegExp.
  */
-export function hasDefaultRegExpMatch(
+export function isRegExp(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  branded: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const inherited = b.fresh();
+  return [
+    ...isRealmRegExp(b, instr, value, branded),
+    ...hasDefaultRegExpMatch(b, instr, value, inherited),
+    { kind: "binary", op: "i32.or", lhs: branded, rhs: inherited, result, resultType: BOOLEAN },
+  ];
+}
+
+/** Whether `pattern` is %RegExp.prototype% or an object inheriting it, into `result`. */
+function hasDefaultRegExpMatch(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   pattern: IrValueId,
@@ -433,7 +472,7 @@ export function regexpMatchOrSearch(
       instr,
       reg,
       (v) => builtinExec(b, instr, reg, subject, "js.object.regexp-exec", [], v),
-      (v) => regexpTypeError(b, call, "RegExp exec requires a RegExp receiver", v),
+      (v) => typeErrorAnswer(b, call.instr, "RegExp exec requires a RegExp receiver", v),
       r,
     );
   const once: Arm = (r) =>

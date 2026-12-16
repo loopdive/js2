@@ -18,8 +18,7 @@
 // struct-type table is known — so the dispatcher's `ref.test` chain covers EVERY
 // mutable struct candidate that owns the field, in any compile order.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string): Promise<any> {
   const result: any = await compile(src, { fileName: "probe.ts" });
@@ -27,7 +26,7 @@ async function run(src: string): Promise<any> {
   const io: any = result.importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary, io);
   io.__setExports?.(instance.exports);
-  return { exp: wrapExports(instance.exports, { signatures: result.exportSignatures }), wat: result.wat as string };
+  return { exp: jsFacingExports(result, instance), wat: result.wat as string };
 }
 
 describe("#2664 — deferred-fill member-set dispatcher", () => {

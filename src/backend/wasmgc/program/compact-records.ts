@@ -24,6 +24,7 @@ import {
   materializer,
   recordType,
   shapeType,
+  tailType,
   nullable,
   type RecordLayout,
 } from "./compact-record-storage.js";
@@ -152,10 +153,12 @@ export function compactRecords<M extends PhysicalModuleStorage>(
   if (props?.kind !== "ref_null" || props.typeIdx !== slots.propMap) return old;
   const string = table[slots.hashedString]?.definition;
   if (string?.kind !== "struct") return old;
-  const shape = table.length,
+  const tail = table.length,
+    shape = tail + 1,
     record = shape + 1;
   const d = {
     ...slots,
+    tail,
     shape,
     record,
     offset: parent.fields.length,
@@ -167,7 +170,7 @@ export function compactRecords<M extends PhysicalModuleStorage>(
   const readers = mapReaders(mod, d);
   if (!readers?.has(slots.findOwn) || !readers.has(getter) || !readers.has(fused) || !readers.has(source.fresh))
     return old;
-  const types = [...mod.types, shapeType(d), recordType(parent, d)];
+  const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];
   const ids = canonicalTypes(types, new Map(), { id: 0 });
   for (const i of [shape, record, d.object, d.propMap, d.propEntry, d.hashedString]) {
     if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return old;

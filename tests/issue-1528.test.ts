@@ -21,7 +21,7 @@
  * externref so the trap is still observable.
  */
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("issue #1528 — non-constructor throws real TypeError instance", () => {
   it("`new Math.abs()` throws an instance of TypeError", async () => {

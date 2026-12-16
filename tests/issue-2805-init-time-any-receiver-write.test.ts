@@ -18,9 +18,8 @@
 // `__set_member_<name>` dispatcher (native `struct.set`; #2664); at runtime keep
 // the tombstone/order-aware host `__extern_set_strict` (#2731 preserved).
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 import { buildImports } from "../src/runtime.js";
-import { jsFacingExports } from "./helpers/compile.js";
 
 async function runHost(source: string): Promise<Record<string, (...a: unknown[]) => unknown>> {
   const result = await compile(source, { skipSemanticDiagnostics: true });
