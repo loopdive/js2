@@ -1,7 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { i32Const, localGet, localSet, localTee, whileLoopInstrs } from "./emit-idioms.js";
 import { castFlatReads, flatStringParams } from "./string-flat-params.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import {
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_LEN,
+  NATIVE_STR_FIELD_OFF,
+  type NativeStringLayout,
+} from "./string-layouts.js";
 
 /**
  * (#8055) §22.1.3.18 steps 6–7: `count` copies of a native string, one flat string. The caller has validated `count`
@@ -29,59 +35,45 @@ export function buildStringRepeatDefinition(
   );
   const s = params.sources[0]!;
   const { count, total, filled, data } = params.slots;
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  /** min(a, b) of two i32 locals' values pushed by `a` and `b`. */
+  const field = (fieldIdx: number): Instr[] => [localGet(s), { op: "struct.get", typeIdx: flat, fieldIdx }];
+  /** min(a, b) of two i32 values pushed by `a` and `b`. */
   const min = (a: Instr[], b: Instr[]): Instr[] => [...a, ...b, ...a, ...b, { op: "i32.lt_s" }, { op: "select" }];
   const copy: Instr = { op: "array.copy", dstTypeIdx: dataType, srcTypeIdx: dataType };
   const body: Instr[] = [
-    get(s),
-    { op: "struct.get", typeIdx: flat, fieldIdx: 0 },
-    get(count),
+    ...field(NATIVE_STR_FIELD_LEN),
+    localGet(count),
     { op: "i32.mul" },
-    { op: "local.tee", index: total },
+    localTee(total),
     { op: "array.new_default", typeIdx: dataType },
-    { op: "local.set", index: data },
+    localSet(data),
     // The first copy: the source itself, none where the count is 0.
-    get(data),
-    { op: "i32.const", value: 0 },
-    get(s),
-    { op: "struct.get", typeIdx: flat, fieldIdx: 2 },
-    get(s),
-    { op: "struct.get", typeIdx: flat, fieldIdx: 1 },
-    ...min([get(s), { op: "struct.get", typeIdx: flat, fieldIdx: 0 }], [get(total)]),
-    { op: "local.tee", index: filled },
+    localGet(data),
+    i32Const(0),
+    ...field(NATIVE_STR_FIELD_DATA),
+    ...field(NATIVE_STR_FIELD_OFF),
+    ...min(field(NATIVE_STR_FIELD_LEN), [localGet(total)]),
+    localTee(filled),
     copy,
     // Then the written prefix doubles until it fills the result.
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            get(filled),
-            get(total),
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            get(data),
-            get(filled),
-            get(data),
-            { op: "i32.const", value: 0 },
-            ...min([get(filled)], [get(total), get(filled), { op: "i32.sub" }]),
-            copy,
-            get(filled),
-            get(filled),
-            { op: "i32.add" },
-            { op: "local.set", index: filled },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-    get(total),
-    { op: "i32.const", value: 0 },
-    get(data),
+    ...whileLoopInstrs([
+      localGet(filled),
+      localGet(total),
+      { op: "i32.ge_s" },
+      { op: "br_if", depth: 1 },
+      localGet(data),
+      localGet(filled),
+      localGet(data),
+      i32Const(0),
+      ...min([localGet(filled)], [localGet(total), localGet(filled), { op: "i32.sub" }]),
+      copy,
+      localGet(filled),
+      localGet(filled),
+      { op: "i32.add" },
+      localSet(filled),
+    ]),
+    localGet(total),
+    i32Const(0),
+    localGet(data),
     { op: "struct.new", typeIdx: flat },
     { op: "extern.convert_any" },
   ];
