@@ -22,8 +22,7 @@
 //   `wordsRegexp(words){ return new RegExp("^(?:"+words.replace(/ /g,"|")+")$") }`
 //   so keyword recognition failed and every token mis-classified as `name`.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string): Promise<any> {
   const result: any = await compile(src, { fileName: "probe.mjs" });
@@ -31,7 +30,7 @@ async function run(src: string): Promise<any> {
   const importObject: any = result.importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   importObject.__setExports?.(instance.exports);
-  return wrapExports(instance.exports, { signatures: result.exportSignatures });
+  return jsFacingExports(result, instance);
 }
 
 describe("#1712 — compiled-acorn tokenizer identity loop root causes", () => {

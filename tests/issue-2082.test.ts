@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // #2082: a derived class with NO explicit constructor and a WasmGC-struct parent
 // must forward its arguments to the parent (spec §15.7.14

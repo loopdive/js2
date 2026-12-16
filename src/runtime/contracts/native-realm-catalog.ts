@@ -343,6 +343,7 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "filter",
   "concat",
   "slice",
+  "reverse",
 ] as const;
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
@@ -391,6 +392,9 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "substr",
   "substring",
   "concat",
+  "includes",
+  "startsWith",
+  "endsWith",
   "repeat",
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];

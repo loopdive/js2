@@ -2,7 +2,8 @@
 /**
  * The steps the Array.prototype algorithms (`NATIVE_ARRAY_PROTOTYPE_ALGORITHMS`) share over any array-like `this`:
  * ToObject of the receiver, LengthOfArrayLike (whose read of `length` CreateListFromArrayLike shares,
- * `dynamic-function-methods.ts`), the key of an index, and Set / DeletePropertyOrThrow with `true`.
+ * `dynamic-function-methods.ts`), the key of an index, the visit of a possibly absent element, and Set /
+ * DeletePropertyOrThrow with `true`.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -166,6 +167,24 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
   ];
 }
 
+/**
+ * HasProperty(`object`, `key`), then where it holds Get(`object`, `key`) and `present` of the value, else `absent`: an
+ * Array.prototype algorithm's visit of a possibly absent element.
+ */
+export function presentElement(
+  b: ObjectStaticBuilders,
+  object: IrValueId,
+  key: IrValueId,
+  present: (value: IrValueId) => IrInstr[],
+  absent: IrInstr[] = [],
+): IrInstr[] {
+  const [has, value] = [b.fresh(), b.fresh()];
+  return [
+    realmCall("js.object.has", [object, key], has),
+    statementIf(has, [realmCall("js.object.get", [object, key, object], value), ...present(value)], absent),
+  ];
+}
+
 /** CreateDataProperty(`object`, ToString(`index`), `value`), `descriptor` being the full data descriptor word. */
 export function defineIndex(
   b: ObjectStaticBuilders,
@@ -179,8 +198,8 @@ export function defineIndex(
 }
 
 /**
- * HasProperty(`source`, ToString(`index`)), and where present Get of it, then {@link defineIndex} on `target` at
- * `index` shifted by `shift` (`index - from` for slice, `index + start` for concat): their copy of one element.
+ * {@link presentElement} of `source` at ToString(`index`), defined ({@link defineIndex}) on `target` at `index`
+ * shifted by `shift` (`index - from` for slice, `index + start` for concat): their copy of one element.
  */
 export function copyPresent(
   b: ObjectStaticBuilders,
@@ -190,15 +209,16 @@ export function copyPresent(
   shift: { readonly op: "f64.add" | "f64.sub"; readonly by: IrValueId },
   descriptor: IrValueId,
 ): IrInstr[] {
-  const [key, present, value, at] = Array.from({ length: 4 }, b.fresh);
+  const key = b.fresh();
   return [
     ...indexKey(b, index, key),
-    realmCall("js.object.has", [source, key], present),
-    statementIf(present, [
-      realmCall("js.object.get", [source, key, source], value),
-      { kind: "binary", op: shift.op, lhs: index, rhs: shift.by, result: at, resultType: F64 },
-      ...defineIndex(b, target, at, value, descriptor),
-    ]),
+    ...presentElement(b, source, key, (value) => {
+      const at = b.fresh();
+      return [
+        { kind: "binary", op: shift.op, lhs: index, rhs: shift.by, result: at, resultType: F64 },
+        ...defineIndex(b, target, at, value, descriptor),
+      ];
+    }),
   ];
 }
 

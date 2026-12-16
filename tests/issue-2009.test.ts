@@ -27,7 +27,7 @@
  * follow-up (issue #2009 PR-2 / #2076) — this PR fixes the NAME collision only.
  */
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 async function runWasm(src: string): Promise<unknown> {
   const exports = await compileToWasm(src);

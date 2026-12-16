@@ -48,10 +48,9 @@ import {
   registerBuiltinExternClasses,
   resolveMethodDispatchTarget,
 } from "../src/codegen/index.js";
-import { compile } from "../src/index.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { IrType } from "../src/ir/nodes.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 const ENV_STUB = {
   console_log_number: () => {},

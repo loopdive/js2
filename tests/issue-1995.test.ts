@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // #1995 — `arr.flat()` with no argument flattened depth 0 instead of the spec
 //   default of 1: the omitted depth was emitted as `ref.null.extern`, arriving
