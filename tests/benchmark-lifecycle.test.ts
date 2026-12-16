@@ -18,6 +18,7 @@ import {
   compareSnapshots,
   packageSnapshot,
   runCli,
+  validateInternalHistory,
   validateInternalSuite,
   validateSnapshot,
 } from "../scripts/benchmark-lifecycle.mjs";
@@ -84,15 +85,15 @@ function fixtureRoot(): string {
 
   writeJson(resolve(results, "latest.json"), [
     { name: "internal", strategy: "js", medianMs: 100 },
-    { name: "internal", strategy: "gc-native", medianMs: 100 },
+    { name: "internal", strategy: "gc-native", compilerPath: "prepared-ir", medianMs: 100 },
   ]);
   write(resolve(results, "latest.md"), "# synthetic benchmark\n");
   writeJson(resolve(results, "history.json"), []);
   writeJson(resolve(results, "playground-benchmark-sidebar.json"), [
-    { path: "examples/bench.ts", mode: "warm", wasmUs: 100, jsUs: 200 },
+    { path: "examples/bench.ts", mode: "warm", compilerPath: "prepared-ir", wasmUs: 100, jsUs: 200 },
   ]);
   writeJson(resolve(results, "playground-benchmark-sidebar-no-jit.json"), [
-    { path: "examples/bench.ts", mode: "no-jit", wasmUs: 100, jsUs: 200 },
+    { path: "examples/bench.ts", mode: "no-jit", compilerPath: "prepared-ir", wasmUs: 100, jsUs: 200 },
   ]);
   writeJson(resolve(results, "size-benchmarks.json"), {
     timestamp: "2026-07-29T12:00:00.000Z",
@@ -544,17 +545,13 @@ describe("benchmark artifact lifecycle", () => {
 // #3904 prerequisite — failed-strategy rows are legal in latest.json
 // ---------------------------------------------------------------------------
 //
-// `benchmark-refresh.yml` validates a PR's candidate snapshot with the
-// BASELINE's copy of `benchmark-lifecycle.mjs`, so a PR cannot weaken its own
-// gate. That means an artifact FORMAT change cannot go green in the same PR
-// that teaches the validator about it — the validator has to land on `main`
-// first. These tests pin the tolerant behaviour so the harness change can
-// follow safely.
+// These tests pin the tolerant behaviour: a failed or paused lane is a row
+// that explains itself, never a missing one.
 
 describe("validateInternalSuite — failed strategy rows (#3904 prerequisite)", () => {
   const ok = [
     { name: "string/split", strategy: "js", medianMs: 0.25 },
-    { name: "string/split", strategy: "gc-native", medianMs: 0.87 },
+    { name: "string/split", strategy: "gc-native", compilerPath: "prepared-ir", medianMs: 0.87 },
   ];
 
   it("accepts a well-formed suite with no failed rows", () => {
@@ -567,6 +564,7 @@ describe("validateInternalSuite — failed strategy rows (#3904 prerequisite)", 
       {
         name: "string/split",
         strategy: "linear-memory",
+        compilerPath: "prepared-ir",
         medianMs: 0,
         status: "failed",
         error: "memory access out of bounds",
@@ -576,17 +574,128 @@ describe("validateInternalSuite — failed strategy rows (#3904 prerequisite)", 
   });
 
   it("still rejects a zero median on a row that does NOT declare failure", () => {
-    const rows = [...ok, { name: "string/split", strategy: "linear-memory", medianMs: 0 }];
+    const rows = [...ok, { name: "string/split", strategy: "linear-memory", compilerPath: "prepared-ir", medianMs: 0 }];
     expect(() => validateInternalSuite(rows)).toThrow(/medianMs must be a positive number/);
   });
 
   it("requires a failed row to explain itself", () => {
-    const rows = [...ok, { name: "string/split", strategy: "linear-memory", medianMs: 0, status: "failed" }];
+    const rows = [
+      ...ok,
+      { name: "string/split", strategy: "linear-memory", compilerPath: "prepared-ir", medianMs: 0, status: "failed" },
+    ];
     expect(() => validateInternalSuite(rows)).toThrow(/error must be a non-empty message/);
   });
 
   it("refuses a failed JS reference row — the baseline must always measure", () => {
     const rows = [{ name: "string/split", strategy: "js", medianMs: 0, status: "failed", error: "boom" }];
     expect(() => validateInternalSuite(rows)).toThrow(/JS baseline must always measure/);
+  });
+
+  // (#8054) CI measures only the Prepared whole-program path, and every Wasm row says so.
+  it("requires every Wasm row to name the Prepared path", () => {
+    const rows = [ok[0]!, { name: "string/split", strategy: "gc-native", medianMs: 0.87 }];
+    expect(() => validateInternalSuite(rows)).toThrow(/compilerPath must be "prepared-ir"/);
+  });
+
+  it("accepts a paused Wasm row that names the issue it waits for, and nothing vaguer", () => {
+    const paused = { name: "dom/x", strategy: "gc-native", compilerPath: "prepared-ir", medianMs: 0 };
+    const js = { name: "dom/x", strategy: "js", medianMs: 0.1 };
+    expect(() => validateInternalSuite([js, { ...paused, pausedUntil: "#8053" }])).not.toThrow();
+    expect(() => validateInternalSuite([js, { ...paused, pausedUntil: "later" }])).toThrow(/pausedUntil/);
+    expect(() => validateInternalSuite([{ ...js, medianMs: 0, pausedUntil: "#8053" }])).toThrow(/pauses the JS/);
+  });
+
+  it("keeps a paused row unmeasured: zero timings, no status, no compile figures", () => {
+    const js = { name: "dom/x", strategy: "js", medianMs: 0.1 };
+    const paused = {
+      name: "dom/x",
+      strategy: "gc-native",
+      compilerPath: "prepared-ir",
+      pausedUntil: "#8053",
+      totalMs: 0,
+      avgMs: 0,
+      medianMs: 0,
+      p95Ms: 0,
+    };
+    expect(() => validateInternalSuite([js, paused])).not.toThrow();
+    expect(() => validateInternalSuite([js, { ...paused, medianMs: 0.5 }])).toThrow(/medianMs must be 0 on a paused/);
+    expect(() => validateInternalSuite([js, { ...paused, p95Ms: 2 }])).toThrow(/p95Ms must be 0 on a paused/);
+    expect(() => validateInternalSuite([js, { ...paused, binarySize: 100 }])).toThrow(/binarySize must be absent/);
+    // `status: "failed"` makes a row a failed one; no other status may ride on a paused row.
+    expect(() => validateInternalSuite([js, { ...paused, status: "skipped" }])).toThrow(/status must be absent/);
+  });
+
+  it("rejects a compile path on the JS reference row, which compiles nothing", () => {
+    const rows = [{ ...ok[0]!, compilerPath: "prepared-ir" }, ok[1]!];
+    expect(() => validateInternalSuite(rows)).toThrow(/compilerPath must be absent on the JS row/);
+  });
+});
+
+// (#8054) The lanes `benchmarks/run.ts` measures, and the trend series that keeps its names across the switch.
+describe("validateInternalSuite / validateInternalHistory — strategy allow-list and compile path (#8054)", () => {
+  const js = { name: "b", strategy: "js", medianMs: 1 };
+
+  it("rejects a strategy run.ts does not measure, including the retired host-call lane", () => {
+    for (const strategy of ["host-call", "gc_native", ""]) {
+      expect(() =>
+        validateInternalSuite([js, { name: "b", strategy, compilerPath: "prepared-ir", medianMs: 1 }]),
+      ).toThrow(/strategy must be one of js, gc-native, linear-memory/);
+    }
+  });
+
+  const before = {
+    timestamp: "2026-11-01T00:00:00.000Z",
+    benchmarks: { b: { js: 1, "host-call": 2, "gc-native": 3 } },
+  };
+  const after = {
+    timestamp: "2026-12-16T00:00:00.000Z",
+    benchmarks: { b: { js: 1, "gc-native": 30 } },
+    compilerPaths: { "gc-native": "prepared-ir" },
+  };
+
+  it("accepts pre-switch points without a compile path and labelled points after it", () => {
+    expect(() => validateInternalHistory([before, after])).not.toThrow();
+  });
+
+  it("rejects an unlabelled Wasm point after the switch, and a retired lane after it", () => {
+    const unlabelled = { timestamp: "2026-12-17T00:00:00.000Z", benchmarks: { b: { "gc-native": 3 } } };
+    expect(() => validateInternalHistory([before, after, unlabelled])).toThrow(/does not name its compile path/);
+    const hostCall = {
+      ...after,
+      timestamp: "2026-12-17T00:00:00.000Z",
+      benchmarks: { b: { "gc-native": 3, "host-call": 2 } },
+    };
+    expect(() => validateInternalHistory([before, after, hostCall])).toThrow(/not a measured strategy after the/);
+  });
+
+  it("rejects a compile path that is not the Prepared one, or one claimed for js", () => {
+    expect(() => validateInternalHistory([{ ...after, compilerPaths: { "gc-native": "ordinary" } }])).toThrow(
+      /must be a Wasm strategy on "prepared-ir"/,
+    );
+    expect(() => validateInternalHistory([{ ...after, compilerPaths: { js: "prepared-ir" } }])).toThrow(
+      /must be a Wasm strategy/,
+    );
+  });
+
+  it("rejects points out of timestamp order and medians that are not numbers", () => {
+    expect(() => validateInternalHistory([after, before])).toThrow(/out of timestamp order/);
+    expect(() => validateInternalHistory([{ ...before, benchmarks: { b: { js: "1" } } }])).toThrow(/finite/);
+  });
+
+  it("rejects a zero median: failed and paused lanes stay out of the trend series", () => {
+    expect(() => validateInternalHistory([{ ...after, benchmarks: { b: { js: 1, "gc-native": 0 } } }])).toThrow(
+      /finite positive median/,
+    );
+  });
+
+  it("accepts only the timestamp shape toISOString writes", () => {
+    for (const timestamp of ["2026-12-16", "2026-12-16T00:00:00Z", "December 16, 2026", "2026-02-30T00:00:00.000Z"]) {
+      expect(() => validateInternalHistory([{ ...before, timestamp }])).toThrow(/ISO 8601 UTC timestamp/);
+    }
+  });
+
+  it("rejects a compile path for a strategy the point does not measure", () => {
+    const point = { ...after, compilerPaths: { "gc-native": "prepared-ir", "linear-memory": "prepared-ir" } };
+    expect(() => validateInternalHistory([point])).toThrow(/linear-memory names a strategy the point does not measure/);
   });
 });

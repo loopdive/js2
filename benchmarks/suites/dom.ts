@@ -3,13 +3,11 @@ import type { BenchmarkDef } from "../harness.js";
 /**
  * DOM benchmarks measure the boundary-crossing overhead for DOM operations.
  *
- * Since wasm cannot access the DOM directly, all wasm strategies must cross
- * the host boundary. The comparison here is:
- *   - JS baseline (no boundary)
- *   - host-call mode (externref DOM objects)
- *
- * GC-native and linear-memory are skipped for pure DOM operations because
- * DOM always requires host calls. Future batching strategies could be added.
+ * Since wasm cannot access the DOM directly, a Wasm lane needs a DOM
+ * capability. The host-call lane that measured it ended with the JS-host
+ * sunset; the GC-native lane is paused until the Prepared path has the DOM
+ * capability (#8053), and records an explicit paused row meanwhile (#8054).
+ * Linear memory has no DOM lane.
  *
  * Note: These benchmarks use mock DOM objects since Node.js has no real DOM.
  * The mock overhead is constant across strategies, so relative performance
@@ -52,27 +50,6 @@ class MockDocument {
 }
 
 const mockDoc = new MockDocument();
-
-/**
- * Host dependencies handed to `buildImports` for every DOM benchmark.
- *
- * `document` is the load-bearing entry (#3904). Each compiled module imports
- * `env.global_document`, which the runtime resolves through the
- * `declared_global` intent: `deps.document` first, then the ambient
- * `globalThis.document`, then a `() => {}` stub. Node has no `document`, so
- * omitting the key handed the module `undefined` as its Document handle and
- * every host-call lane trapped on the first call with
- * `Cannot read properties of undefined (reading 'createElement')` — which the
- * harness swallowed, leaving all four DOM benchmarks with a JS-only bar.
- *
- * The classes satisfy the `extern_class` imports (`Document_createElement`,
- * `Element_appendChild`, `Element_setAttribute`, ...).
- */
-const domDeps = {
-  Document: MockDocument,
-  Element: MockElement,
-  document: mockDoc,
-};
 
 // ---------------------------------------------------------------------------
 // JS baselines
@@ -148,9 +125,9 @@ export function run(): number {
   }
   return 0;
 }`,
-    deps: domDeps,
     js: createElements,
-    skip: ["gc-native", "linear-memory"], // DOM always needs host calls
+    skip: ["linear-memory"],
+    pausedUntil: "#8053",
   },
   {
     name: "dom/set-attributes",
@@ -177,9 +154,9 @@ export function run(): number {
   }
   return 0;
 }`,
-    deps: domDeps,
     js: setAttributes,
-    skip: ["gc-native", "linear-memory"],
+    skip: ["linear-memory"],
+    pausedUntil: "#8053",
   },
   {
     name: "dom/read-attributes",
@@ -206,9 +183,9 @@ export function run(): number {
   }
   return count;
 }`,
-    deps: domDeps,
     js: readAttributes,
-    skip: ["gc-native", "linear-memory"],
+    skip: ["linear-memory"],
+    pausedUntil: "#8053",
   },
   {
     name: "dom/modify-text",
@@ -232,8 +209,8 @@ export function run(): number {
   }
   return 0;
 }`,
-    deps: domDeps,
     js: modifyText,
-    skip: ["gc-native", "linear-memory"],
+    skip: ["linear-memory"],
+    pausedUntil: "#8053",
   },
 ];
