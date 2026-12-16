@@ -30,6 +30,7 @@ import {
 } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
 import { reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
+import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
 import {
@@ -547,6 +548,7 @@ function reserveKernelResources(
   const collectionSizes = heldCollectionSizes(pack.requirements.description.intrinsics);
   const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
   const holdsGenerators = heldRows.some(({ id }) => id === GENERATOR_PROTOTYPE_ID);
+  const holdsPromises = usesPromises(features);
   // The descriptor pack delegates array definitions, including length changes, to this resource.
   const holdsArrays = heldRows.some((row) => row.array);
   // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices.
@@ -564,7 +566,8 @@ function reserveKernelResources(
       regexpLiterals ||
       holdsAsciiMethodBag ||
       holdsCollections ||
-      holdsGenerators
+      holdsGenerators ||
+      holdsPromises
         ? { extensible: true as const }
         : {}),
     },
@@ -639,6 +642,7 @@ function reserveKernelResources(
     ? reserveNativeRealmGenerators(tx, key + ":generators", layouts.object)
     : undefined;
   const proxies = usesProxies(features) ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
+  const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
   const realmSymbols = reserveNativeRealmSymbols(
     tx,
     key + ":symbols",
@@ -715,6 +719,7 @@ function reserveKernelResources(
     ...(collections ? { collection: collections.carrier } : {}),
     ...(buffers ? { buffer: buffers.carrier } : {}),
     ...(generators ? { generator: generators.carrier } : {}),
+    ...(promises ? { promise: promises.carrier } : {}),
     algorithms: {
       ...regexpAccessors?.algorithms,
       ...collections?.algorithms,
@@ -754,6 +759,7 @@ function reserveKernelResources(
     ...(collections ? { collections: collections.carrier } : {}),
     ...(generators ? { generators } : {}),
     ...(proxies ? { proxies } : {}),
+    ...(promises ? { promises } : {}),
   });
   return {
     equality,
@@ -776,6 +782,7 @@ function reserveKernelResources(
     collections,
     generators,
     proxies,
+    promises,
     realmSymbols,
     asciiMethodBag,
     lookup,
@@ -885,6 +892,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.collections ? [k.collections.carrier] : []),
     ...(k.generators ? [k.generators.carrier] : []),
     ...(k.proxies ? [k.proxies] : []),
+    ...(k.promises ? [k.promises.carrier] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
     ...(indexKeys?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
@@ -899,6 +907,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(indexKeys?.globals ?? []),
     ...(k.regexpMatch?.globals ?? []),
+    ...(k.promises ? [k.promises.queue] : []),
   ];
   requireNativeBooleanReservations(
     tx,
@@ -1005,6 +1014,7 @@ export function fillNativeRealmResources(
     });
     k.collections?.fill(nativeBuiltinFunctionOperands(tx, k.kernel));
     k.generators?.fill(k.kernel, k.layouts);
+    k.promises?.fill();
     k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       symbols: k.symbols,
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,

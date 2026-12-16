@@ -19626,6 +19626,21 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/ir/program/dynamic-promise-jobs.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-promise-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-promises.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/ir/program/dynamic-proxy.ts",
       "state": "clean",
       "layer": "ir-program"
