@@ -297,14 +297,23 @@ export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: Ir
 /** ToObject's TypeError message for `undefined` or `null`. */
 export const TO_OBJECT = "Cannot convert undefined or null to object";
 
-/** {@link typeErrorThen} answering `undefined` into `result`: the carrier arm of `instr` that throws `message`. */
+/** {@link realmErrorThen} answering `undefined` into `result`: the carrier arm of `instr` that throws `message`. */
+export const realmErrorAnswer = (
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  contract: RealmErrorContract,
+  instr: IrInstr,
+  message: string,
+  result: IrValueId,
+): IrInstr[] =>
+  realmErrorThen({ ...b, carrier: CARRIER }, contract, message, b.intrinsic(instr, "js.value.undefined", [], result));
+
+/** {@link realmErrorAnswer} of a TypeError. */
 export const typeErrorAnswer = (
   b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
   instr: IrInstr,
   message: string,
   result: IrValueId,
-): IrInstr[] =>
-  typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(instr, "js.value.undefined", [], result));
+): IrInstr[] => realmErrorAnswer(b, REALM_TYPE_ERROR, instr, message, result);
 
 /** The TypeError of the realm constructor `name` when `instr` calls it without `new`; `undefined` for a `new`. */
 export const requiresNew = (
