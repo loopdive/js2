@@ -126,20 +126,8 @@ describe("#3370 — baseline-writer trap ceiling containment", () => {
     expect(checkoutForJob(sharded, "promote-baseline")).toContain("fetch-depth: 2");
     expect(checkoutForJob(refresh, "merge-and-promote")).toContain("fetch-depth: 2");
 
-    const predecessorStep = sharded.slice(
-      sharded.indexOf("- name: Resolve predecessor-group baseline (#1956)"),
-      sharded.indexOf(
-        "- name: Check baseline staleness (#1235",
-        sharded.indexOf("- name: Resolve predecessor-group baseline (#1956)"),
-      ),
-    );
-    expect(predecessorStep).toContain("pred_path=oracle-mismatch");
-    expect(predecessorStep).toContain('[ "$LATEST_ORACLE" != "$PRED_ORACLE" ]');
-    expect(predecessorStep).toContain(
-      "PRED_ORACLE=$(node -e \"try { const line=require('fs').readFileSync(process.argv[1]",
-    );
-    expect(predecessorStep).toContain("/tmp/pred-group/test262-results-merged.jsonl)");
-    expect(predecessorStep).not.toContain("/tmp/pred-group/test262-report-merged.json");
+    // (#8057) The host regression-gate's predecessor-group step is deleted.
+    expect(sharded).not.toContain("- name: Resolve predecessor-group baseline (#1956)");
   });
 });
 
@@ -564,10 +552,13 @@ describe("#3303 — CLI gate behaviour (rebase-mode, REGRESSIONS_ALLOW_FILE hook
 // ---------------------------------------------------------------------------
 
 describe("#3303 — change-set-scoped allowance read (git)", () => {
+  // Inside a git hook the GIT_* variables name the real repository; a child
+  // git must not inherit them or it acts on that repository instead.
+  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   function makeRepo(): string {
     const repo = mkdtempSync(join(tmpdir(), "issue-3303-repo-"));
     const git = (...args: string[]) => {
-      const r = spawnSync("git", args, { cwd: repo, encoding: "utf-8" });
+      const r = spawnSync("git", args, { cwd: repo, encoding: "utf-8", env: cleanEnv });
       expect(r.status).toBe(0);
     };
     git("init", "-q");
@@ -591,7 +582,7 @@ describe("#3303 — change-set-scoped allowance read (git)", () => {
         // read exercises changedPaths(HEAD → worktree) incl. untracked files —
         // exactly how a PR's own new issue file is seen. REGRESSIONS_ALLOW_FILE
         // is cleared ("" = unset) so the git path is what's under test.
-        env: { ...process.env, REGRESSIONS_ALLOW_FILE: "", LOC_GATE_BASE: "HEAD" },
+        env: { ...cleanEnv, REGRESSIONS_ALLOW_FILE: "", LOC_GATE_BASE: "HEAD" },
       },
     );
     return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
@@ -741,8 +732,7 @@ describe("#3303 — #1668/#1897 guards agree with diff-test262.ts's exit code (r
     return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
   }
 
-  it("the YAML still declares the thresholds this harness pins (200 / 15)", () => {
-    expect(WORKFLOW).toContain('CATASTROPHIC_REGRESSION_THRESHOLD: "200"');
+  it("the YAML still declares the threshold this harness pins (15)", () => {
     expect(WORKFLOW).toContain('STANDALONE_REGRESSION_TOLERANCE: "15"');
   });
 
@@ -753,31 +743,10 @@ describe("#3303 — #1668/#1897 guards agree with diff-test262.ts's exit code (r
     expect(WORKFLOW).toContain("fetch-depth: 2");
   });
 
-  describe("catastrophic guard (#1668)", () => {
-    const NAME = "Catastrophic regression guard (#1668)";
-
-    it("exit 0 + raw 2615 → PASSES (authoritative script verdict; the #3104 landing shape)", () => {
-      const r = runGuard(NAME, 0, cannedDiffOutput({ reg: 2615, imp: 0 }));
-      expect(r.out).toContain("authoritative");
-      expect(r.status).toBe(0);
-    });
-
-    it("exit 1 + raw 2615 → FAILS (catastrophic threshold on a failed script gate)", () => {
-      const r = runGuard(NAME, 1, cannedDiffOutput({ reg: 2615, imp: 0 }));
-      expect(r.out).toContain("CATASTROPHIC test262 regression");
-      expect(r.status).toBe(1);
-    });
-
-    it("exit 1 + raw 30 → PASSES (small fine-grained failure stays the regression-gate job's business)", () => {
-      const r = runGuard(NAME, 1, cannedDiffOutput({ reg: 30, imp: 0 }));
-      expect(r.out).toContain("left to the regression-gate job");
-      expect(r.status).toBe(0);
-    });
-
-    it("exit 2 → propagates the script error", () => {
-      const r = runGuard(NAME, 2, "oracle guard refusal\n");
-      expect(r.status).toBe(2);
-    });
+  // (#8057) The host-lane catastrophic guard (#1668) is deleted with the
+  // JS-host Test262 lane; only the standalone guard remains.
+  it("the retired host catastrophic guard is gone", () => {
+    expect(WORKFLOW).not.toContain("- name: Catastrophic regression guard (#1668)");
   });
 
   describe("standalone guard (#1897)", () => {
