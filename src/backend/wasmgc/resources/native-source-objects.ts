@@ -375,8 +375,9 @@ function sourceFunctionInit(
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-function arrayTailBody(kind: "read" | "pop" | "push"): Body {
-  return ({ kernel, arrays }, tx) => {
+function arrayOperation(kind: "read" | "pop" | "push" | "index" | "field"): Row {
+  const params = kind === "pop" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
+  const body: Body = ({ kernel, arrays }, tx) => {
     const miss: SourceObjectDefinition = { locals: [], body: [{ op: "ref.null.extern" }] };
     if (!arrays) return miss;
     const operands = nativeBuiltinFunctionOperands(tx, kernel);
@@ -388,6 +389,7 @@ function arrayTailBody(kind: "read" | "pop" | "push"): Body {
       defineData: operands.defineDataBody,
     });
   };
+  return { signature: { params, results: [EXTERNREF] }, body };
 }
 
 function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "terminator" | "trivia"): Body {
@@ -1053,18 +1055,11 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
-  "js.object.try-array-push-one": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: arrayTailBody("push"),
-  },
-  "js.object.try-array-pop": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: arrayTailBody("pop"),
-  },
-  "js.object.try-array-tail-read": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: arrayTailBody("read"),
-  },
+  "js.object.try-array-push-one": arrayOperation("push"),
+  "js.object.try-array-pop": arrayOperation("pop"),
+  "js.object.try-array-tail-read": arrayOperation("read"),
+  "js.object.try-array-index-read": arrayOperation("index"),
+  "js.object.try-element-field-read": arrayOperation("field"),
   "js.object.try-copy-own-data": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "copy"),
@@ -1264,6 +1259,7 @@ const ROWS = {
         ownKeys: kernel.functions.ownKeys.handle,
         ownDescriptor: kernel.functions.ownDescriptor.handle,
         anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
       }),
   },
   "js.object.key-list-length": {
