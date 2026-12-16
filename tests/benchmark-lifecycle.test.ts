@@ -65,16 +65,17 @@ function sizeRow(overrides: Record<string, unknown> = {}) {
   return {
     name: "bench",
     label: "benchmark",
+    compilerPath: "prepared-ir",
     jsSizeRaw: 1_000,
     jsSizeGzip: 500,
     wasmSizeRaw: 1_000,
     wasmSizeGzip: 500,
-    hostJsGzip: 500,
-    wasmTotalGzip: 1_000,
+    hostJsGzip: 0,
+    wasmTotalGzip: 500,
     jsParseMs: 10,
     wasmCompileMs: 10,
-    hostJsParseMs: 10,
-    wasmTotalMs: 20,
+    hostJsParseMs: 0,
+    wasmTotalMs: 10,
     ...overrides,
   };
 }
@@ -110,6 +111,7 @@ function fixtureRoot(): string {
         exportName: "bench_bench",
         jsUrl: "loadtime/bench.mjs",
         wasmUrl: "loadtime/bench.wasm",
+        compilerPath: "prepared-ir",
       },
     ],
   });
@@ -431,8 +433,7 @@ describe("benchmark artifact lifecycle", () => {
       Object.assign(document.benchmarks[0], {
         jsParseMs: 0.01,
         wasmCompileMs: 0.01,
-        hostJsParseMs: 0.01,
-        wasmTotalMs: 0.02,
+        wasmTotalMs: 0.01,
       });
     });
     const candidateRoot = fixtureRoot();
@@ -440,8 +441,7 @@ describe("benchmark artifact lifecycle", () => {
       Object.assign(document.benchmarks[0], {
         jsParseMs: 0.01,
         wasmCompileMs: 0.02,
-        hostJsParseMs: 0.02,
-        wasmTotalMs: 0.04,
+        wasmTotalMs: 0.02,
       });
     });
 
@@ -697,5 +697,69 @@ describe("validateInternalSuite / validateInternalHistory — strategy allow-lis
   it("rejects a compile path for a strategy the point does not measure", () => {
     const point = { ...after, compilerPaths: { "gc-native": "prepared-ir", "linear-memory": "prepared-ir" } };
     expect(() => validateInternalHistory([point])).toThrow(/linear-memory names a strategy the point does not measure/);
+  });
+});
+
+// (#8054 slice 2) Size and loadtime rows come from the Prepared path; DOM entries are paused rows.
+describe("size and loadtime artifacts on the Prepared path (#8054)", () => {
+  const sizePath = (root: string) => resolve(root, "benchmarks/results/size-benchmarks.json");
+  const loadtimePath = (root: string) => resolve(root, "benchmarks/results/loadtime-benchmarks.json");
+  const paused = { name: "dom", label: "DOM", compilerPath: "prepared-ir", pausedUntil: "#8053" };
+
+  function withPausedDom(root: string): string {
+    mutateJson(sizePath(root), (document) => {
+      document.howItWorks.dom = paused;
+      document.benchmarks.push(paused);
+    });
+    mutateJson(loadtimePath(root), (document) => {
+      document.benchmarks.push({ ...paused, path: "examples/dom.ts" });
+    });
+    return root;
+  }
+
+  it("packages paused DOM rows without assets or figures, and skips them in comparisons", () => {
+    const baseline = packageFixture(withPausedDom(fixtureRoot()));
+    const report = compareSnapshots(baseline, packageFixture(withPausedDom(fixtureRoot())));
+    expect(report.regressions).toHaveLength(0);
+  });
+
+  it("rejects a paused row that carries figures or assets, or names no issue", () => {
+    const figures = withPausedDom(fixtureRoot());
+    mutateJson(sizePath(figures), (document) => {
+      document.benchmarks[1].wasmSizeGzip = 10;
+    });
+    expect(() => packageFixture(figures)).toThrow(/benchmarks\/dom.wasmSizeGzip must be absent on a paused row/);
+
+    const assets = withPausedDom(fixtureRoot());
+    mutateJson(loadtimePath(assets), (document) => {
+      document.benchmarks[1].wasmUrl = "loadtime/dom.wasm";
+    });
+    expect(() => packageFixture(assets)).toThrow(/wasmUrl must be absent on a paused row/);
+
+    const vague = withPausedDom(fixtureRoot());
+    mutateJson(sizePath(vague), (document) => {
+      document.howItWorks.dom.pausedUntil = "DOM support";
+    });
+    expect(() => packageFixture(vague)).toThrow(/pausedUntil must name the issue/);
+  });
+
+  it("requires the Prepared path on every size and loadtime row, and a host-free module", () => {
+    const ordinarySize = fixtureRoot();
+    mutateJson(sizePath(ordinarySize), (document) => {
+      document.benchmarks[0].compilerPath = "ordinary";
+    });
+    expect(() => packageFixture(ordinarySize)).toThrow(/benchmarks\/bench.compilerPath must be "prepared-ir"/);
+
+    const ordinaryLoadtime = fixtureRoot();
+    mutateJson(loadtimePath(ordinaryLoadtime), (document) => {
+      document.benchmarks[0].compilerPath = "ordinary";
+    });
+    expect(() => packageFixture(ordinaryLoadtime)).toThrow(/benchmarks\[0\].compilerPath must be "prepared-ir"/);
+
+    const hostJs = fixtureRoot();
+    mutateJson(sizePath(hostJs), (document) => {
+      document.benchmarks[0].hostJsGzip = 300;
+    });
+    expect(() => packageFixture(hostJs)).toThrow(/hostJsGzip must be 0 on a host-free module/);
   });
 });

@@ -253,9 +253,9 @@ async function main() {
     // the committed JSON. If `extractJson` throws, the catch block in
     // `main().catch(...)` will surface it and the on-disk artifacts stay
     // unchanged (acceptance criterion #5).
-    // (#8054) The page measures the loadtime assets, which the ordinary pipeline still compiles (slice 2 of #8054).
-    // The rows say so, and they no longer replace rows of the sidebar chart, which measures the Prepared path.
-    const browserRows = extractJson(rawOutput).map((row) => ({ ...row, compilerPath: "ordinary" }));
+    // (#8054) The page measures the loadtime assets, which `generate-size-benchmarks.ts` compiles on the Prepared
+    // path; a DOM entry comes back as a row paused until #8053. Every row names the path.
+    const browserRows = extractJson(rawOutput).map((row) => ({ ...row, compilerPath: "prepared-ir" }));
     writeJson(BROWSER_RESULTS_PATH, browserRows);
     copyFileTo(BROWSER_RESULTS_PATH, BROWSER_PUBLIC_PATH);
 

@@ -286,22 +286,42 @@ function validateRuntimeRows(rows, label, keyOf, expectedMode) {
   });
 }
 
+/** (#8054) The compile path every switched benchmark lane measures: the Prepared whole-program path. */
+const PREPARED_COMPILER_PATH = "prepared-ir";
+
 /** (#8054) The playground sidebar charts measure the Prepared whole-program path and say so on every row. */
 function validatePlaygroundRows(rows, label, expectedMode) {
   const paths = validateRuntimeRows(rows, label, (row) => row.path, expectedMode);
-  for (const [index, row] of rows.entries()) {
-    if (row.compilerPath !== "prepared-ir") throw new Error(`${label}[${index}].compilerPath must be "prepared-ir"`);
-  }
+  for (const [index, row] of rows.entries()) assertPreparedRow(row, `${label}[${index}]`);
   return paths;
 }
 
+/** (#8054) A row of a series that waits for a capability names the issue it waits for. */
+function assertPausedUntil(row, label) {
+  if (typeof row.pausedUntil !== "string" || !/^#\d+$/.test(row.pausedUntil)) {
+    throw new Error(`${label}.pausedUntil must name the issue it waits for (#NNNN)`);
+  }
+}
+
+/** (#8054) A paused row measured and published nothing: none of the `fields` a measured row carries. */
+function assertNoneOf(row, label, fields) {
+  for (const field of fields) {
+    if (row[field] !== undefined) throw new Error(`${label}.${field} must be absent on a paused row`);
+  }
+}
+
+/** (#8054) Every Wasm row of a switched lane was compiled on the Prepared whole-program path. */
+function assertPreparedRow(row, label) {
+  if (row.compilerPath !== PREPARED_COMPILER_PATH) throw new Error(`${label}.compilerPath must be "prepared-ir"`);
+}
+
 /**
- * (#8054) Size, load-time and Wasmtime rows are still compiled by the ordinary pipeline (slice 2 of #8054 moves
- * them). A row says so; artifacts from before the tag carry no `compilerPath`.
+ * (#8054) Wasmtime rows are still compiled by the ordinary pipeline (#8054 leaves this lane for a follow-up). A row
+ * says so; artifacts from before the tag carry no `compilerPath`.
  */
 function assertOrdinaryRow(row, label) {
   if (row.compilerPath !== undefined && row.compilerPath !== "ordinary") {
-    throw new Error(`${label}.compilerPath must be "ordinary" until #8054 slice 2 moves this lane`);
+    throw new Error(`${label}.compilerPath must be "ordinary" until this lane moves to the Prepared path`);
   }
 }
 
@@ -400,7 +420,6 @@ function validateWasmtimeModuleSizeRows(rows) {
 const INTERNAL_STRATEGIES = new Set(["js", "gc-native", "linear-memory"]);
 /** A lane that ended with the JS-host sunset (#8054): it stays readable in history points from before the switch. */
 const RETIRED_HISTORY_STRATEGIES = new Set(["host-call"]);
-const PREPARED_COMPILER_PATH = "prepared-ir";
 
 /** Timing fields a measured row fills; a paused row has a zero median and leaves the others zero or absent. */
 const ROW_TIMINGS = Object.freeze(["totalMs", "avgMs", "p95Ms"]);
@@ -413,9 +432,7 @@ function assertUnmeasured(row, label) {
   for (const field of ROW_TIMINGS) {
     if (row[field] !== undefined && row[field] !== 0) throw new Error(`${label}.${field} must be 0 on a paused row`);
   }
-  for (const field of MEASUREMENT_FIELDS) {
-    if (row[field] !== undefined) throw new Error(`${label}.${field} must be absent on a paused row`);
-  }
+  assertNoneOf(row, label, MEASUREMENT_FIELDS);
 }
 
 /** A UTC timestamp exactly as `Date.prototype.toISOString` writes it. */
@@ -464,9 +481,7 @@ export function validateInternalSuite(rows) {
         }
       } else if (row.pausedUntil !== undefined) {
         if (row.strategy === "js") throw new Error(`${label} pauses the JS reference row`);
-        if (typeof row.pausedUntil !== "string" || !/^#\d+$/.test(row.pausedUntil)) {
-          throw new Error(`${label}.pausedUntil must name the issue it waits for (#NNNN)`);
-        }
+        assertPausedUntil(row, label);
         assertUnmeasured(row, label);
       } else {
         finitePositive(row.medianMs, `${label}.medianMs`);
@@ -538,6 +553,24 @@ export function validateInternalHistory(history) {
   }
 }
 
+/** Figures every measured size row carries. */
+const SIZE_METRICS = Object.freeze([
+  "jsSizeRaw",
+  "jsSizeGzip",
+  "wasmSizeRaw",
+  "wasmSizeGzip",
+  "wasmTotalGzip",
+  "jsParseMs",
+  "wasmCompileMs",
+  "wasmTotalMs",
+]);
+const HOST_JS_METRICS = Object.freeze(["hostJsGzip", "hostJsParseMs"]);
+
+/**
+ * Size rows of the how-it-works snippets and the playground benchmarks, keyed `howItWorks/<name>` and
+ * `benchmarks/<name>`. A paused row (#8054) is included, so the names still pair with the loadtime manifest; it has
+ * no figures, so every comparison skips it.
+ */
 function sizeEntries(document, label) {
   if (!document || typeof document !== "object" || Array.isArray(document)) {
     throw new Error(`${label} must contain an object`);
@@ -562,20 +595,17 @@ function sizeEntries(document, label) {
   for (const [key, row] of rows) {
     if (keys.has(key)) throw new Error(`${label} contains duplicate size row: ${key}`);
     keys.add(key);
-    assertOrdinaryRow(row, `${label}.${key}`);
-    for (const metric of [
-      "jsSizeRaw",
-      "jsSizeGzip",
-      "wasmSizeRaw",
-      "wasmSizeGzip",
-      "hostJsGzip",
-      "wasmTotalGzip",
-      "jsParseMs",
-      "wasmCompileMs",
-      "hostJsParseMs",
-      "wasmTotalMs",
-    ]) {
-      finitePositive(row[metric], `${label}.${key}.${metric}`);
+    const rowLabel = `${label}.${key}`;
+    assertPreparedRow(row, rowLabel);
+    if (row.pausedUntil !== undefined) {
+      assertPausedUntil(row, rowLabel);
+      assertNoneOf(row, rowLabel, [...SIZE_METRICS, ...HOST_JS_METRICS]);
+      continue;
+    }
+    for (const metric of SIZE_METRICS) finitePositive(row[metric], `${rowLabel}.${metric}`);
+    // A Prepared module is host-free: there is no host JS to ship or parse.
+    for (const metric of HOST_JS_METRICS) {
+      if (row[metric] !== 0) throw new Error(`${rowLabel}.${metric} must be 0 on a host-free module`);
     }
   }
   return rows;
@@ -610,7 +640,12 @@ function loadtimeArtifactPaths(root, document) {
     if (!row || typeof row.name !== "string" || row.name.length === 0) throw new Error(`${label}.name is missing`);
     if (names.has(row.name)) throw new Error(`Duplicate loadtime benchmark: ${row.name}`);
     names.add(row.name);
-    assertOrdinaryRow(row, label);
+    assertPreparedRow(row, label);
+    if (row.pausedUntil !== undefined) {
+      assertPausedUntil(row, label);
+      assertNoneOf(row, label, ["exportName", "jsUrl", "wasmUrl"]);
+      continue;
+    }
     paths.push(safeLoadtimeAsset(root, row.jsUrl, ".mjs", `${label}.jsUrl`));
     paths.push(safeLoadtimeAsset(root, row.wasmUrl, ".wasm", `${label}.wasmUrl`));
   }
