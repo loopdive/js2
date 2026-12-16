@@ -266,20 +266,37 @@ function compileDef(source: string, target: PreparedBenchmarkTarget): Promise<Pr
   return build;
 }
 
+/** Per source, the verdict of {@link nonNumericSourceResult}: the JS workload runs once, not once per Wasm lane. */
+const sourceCheckCache = new Map<string, string | null>();
+
 /**
  * Why the def's workload cannot stand behind the typed entry's `Number(...)`, or null when it can. The workload is
  * run once as JS: a number, or nothing for a workload run for its effect, passes; a string or an object would come
  * out of the Wasm lane coerced, and the cross-lane check (#3898) would compare the coerced value.
  */
 function nonNumericSourceResult(source: string): string | null {
-  const commonJs = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const exports: { run?: () => unknown } = {};
-  new Function("exports", commonJs)(exports);
-  const value = exports.run?.();
-  if (value === undefined || typeof value === "number") return null;
-  return `run() returns a ${value === null ? "null" : typeof value}, which the typed entry would coerce with Number(...)`;
+  let verdict = sourceCheckCache.get(source);
+  if (verdict === undefined) {
+    verdict = checkSourceResult(source);
+    sourceCheckCache.set(source, verdict);
+  }
+  return verdict;
+}
+
+function checkSourceResult(source: string): string | null {
+  try {
+    const commonJs = ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    const exports: { run?: () => unknown } = {};
+    new Function("exports", commonJs)(exports);
+    const value = exports.run?.();
+    if (value === undefined || typeof value === "number") return null;
+    return `JS source check: run() returns a ${value === null ? "null" : typeof value}, which the typed entry would coerce with Number(...)`;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return `JS source check: ${message.split("\n")[0] ?? message}`;
+  }
 }
 
 // ---------------------------------------------------------------------------

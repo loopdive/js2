@@ -51,7 +51,6 @@ interface PreparedBenchmarkBuildBase {
 export interface PreparedBenchmarkBinary extends PreparedBenchmarkBuildBase {
   readonly ok: true;
   readonly binary: Uint8Array;
-  readonly unoptimizedBytes: number;
   readonly optimizeMs: number;
   /** False when wasm-opt was requested but returned the input (its warning is `optimizeWarning`). */
   readonly optimized: boolean;
@@ -122,7 +121,12 @@ async function optimize(binary: Uint8Array, level: 1 | 2 | 3 | 4, passes: number
     let current = binary;
     for (let pass = 0; pass < passes; pass++) {
       const result = await optimizeBinaryAsync(current, { level });
-      if (!result.optimized) return { binary: current, optimized: pass > 0, warning: result.warning };
+      // A later pass that declines leaves the earlier passes' output, which is optimized: its warning is moot.
+      if (!result.optimized) {
+        return pass > 0
+          ? { binary: current, optimized: true, warning: undefined }
+          : { binary: current, optimized: false, warning: result.warning };
+      }
       if (sameBytes(result.binary, current)) break;
       current = result.binary;
     }
@@ -203,7 +207,6 @@ async function buildPrepared(
     ...base,
     ok: true,
     binary: optimized.binary,
-    unoptimizedBytes: result.binary.length,
     optimizeMs,
     optimized: optimized.optimized,
     ...(optimized.warning ? { optimizeWarning: optimized.warning } : {}),

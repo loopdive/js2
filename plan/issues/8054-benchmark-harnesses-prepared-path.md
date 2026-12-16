@@ -193,3 +193,14 @@ kernels compile, pass the number and Wasm = JS checks, rows say `compilerPath: "
   `compilePreparedBenchmark` or is retired.
 - **Wasmtime module-size rows** (`wasm-host-wasmtime-module-size-per-test.json`) mix js2wasm AOT with Javy and
   StarlingMonkey sizes and are not tagged yet; they switch with the Wasmtime lane.
+
+## Second review (fresh context, verdict PASS WITH NITS) and resolution
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | Performance page: the gc-native gradient fill is one path across the switch | `pathSegments` splits a series by compile path; the line and the fill are built per segment (jsdom check: two fills, no bridge) |
+| 2 | Landing chart drops paused rows | `perf-benchmark-chart.js` renders a row with `pausedUntil` as a labelled `paused (#8053)` bar |
+| 3 | Validator holes | paused rows: `medianMs === 0`, other timings 0 or absent, no `status`/`error`/`failedPhase`/`binarySize`/`compileMs`/`optimizeMs`; `compilerPath` rejected on JS rows; history medians must be > 0; timestamps must be `toISOString` form; `compilerPaths` may only name strategies the point measures (tests in `tests/benchmark-lifecycle.test.ts`) |
+| 4 | The JS source check reruns the workload per Wasm lane | cached by source next to the compile cache; message prefixed `JS source check:`; a throw in the check is a failed row too (test counts one run for two `runBenchmark` calls) |
+| 5 | Speculative helper surface; stale warning | `unoptimizedBytes` removed (no caller; the test compares with an unoptimized build). `target: "wasi"` and `TypedEntryExport.arity` stay: slice 2 uses them (Wasmtime on Prepared `wasi`; npm-compat drivers take `(iterations)` / `(iterations, runtimeSeed)`). `optimize()` clears the warning when a pass after the first declines (tested with an injected decline) |
+| 6 | Several switch markers at one index | one marker per point index per card |

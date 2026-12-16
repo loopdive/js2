@@ -22,7 +22,7 @@ import {
 } from "../src/benchmarks/prepared-compile.js";
 
 // A compiler crash is injected per test: compilePreparedBenchmark must turn it into a refusal, never a rejection.
-const injected = vi.hoisted(() => ({ compileThrows: false }));
+const injected = vi.hoisted(() => ({ compileThrows: false, optimizeDeclinesFromPass: Infinity, optimizeCalls: 0 }));
 vi.mock("../src/test262/test262-prepared-entry.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/test262/test262-prepared-entry.js")>();
   return {
@@ -30,6 +30,20 @@ vi.mock("../src/test262/test262-prepared-entry.js", async (importOriginal) => {
     compileMulti: (...args: Parameters<typeof original.compileMulti>) => {
       if (injected.compileThrows) throw new Error("injected compiler crash\nat a second line");
       return original.compileMulti(...args);
+    },
+  };
+});
+
+// wasm-opt declining from a given pass on is injected the same way: a later decline must not leave a stale warning.
+vi.mock("../src/optimize.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/optimize.js")>();
+  return {
+    ...original,
+    optimizeBinaryAsync: async (...args: Parameters<typeof original.optimizeBinaryAsync>) => {
+      if (injected.optimizeCalls++ >= injected.optimizeDeclinesFromPass) {
+        return { binary: args[0], optimized: false, warning: "injected decline" };
+      }
+      return original.optimizeBinaryAsync(...args);
     },
   };
 });
@@ -91,8 +105,38 @@ describe("#8054 compilePreparedBenchmark", () => {
     expect(build.ok).toBe(true);
     if (!build.ok) return;
     expect(build.optimized).toBe(true);
-    expect(build.binary.length).toBeLessThan(build.unoptimizedBytes);
+    const emitted = await compilePreparedBenchmark(typedEntryProgram(SUM, [{ name: "sum", arity: 1 }]), {
+      target: "standalone",
+    });
+    if (!emitted.ok) throw new Error(emitted.error);
+    expect(build.binary.length).toBeLessThan(emitted.binary.length);
     expect((await exportsOf(build.binary)).sum!(1000)).toBe(499500);
+  }, 60_000);
+
+  it("reports an optimized binary with no warning when only a later wasm-opt pass declines", async () => {
+    const program = typedEntryProgram(SUM, [{ name: "sum", arity: 1 }]);
+    try {
+      injected.optimizeCalls = 0;
+      injected.optimizeDeclinesFromPass = 1;
+      const later = await compilePreparedBenchmark(program, {
+        target: "standalone",
+        optimizeLevel: 4,
+        optimizePasses: 3,
+      });
+      expect(later).toMatchObject({ ok: true, optimized: true });
+      expect(later.ok && later.optimizeWarning).toBeUndefined();
+
+      injected.optimizeCalls = 0;
+      injected.optimizeDeclinesFromPass = 0;
+      const first = await compilePreparedBenchmark(program, {
+        target: "standalone",
+        optimizeLevel: 4,
+        optimizePasses: 3,
+      });
+      expect(first).toMatchObject({ ok: true, optimized: false, optimizeWarning: "injected decline" });
+    } finally {
+      injected.optimizeDeclinesFromPass = Infinity;
+    }
   }, 60_000);
 
   it("returns the refusal instead of a binary when the Prepared path refuses the program", async () => {
@@ -175,8 +219,28 @@ describe("#8054 a workload whose result Number(...) would coerce", () => {
       strategy: "gc-native",
       status: "failed",
       failedPhase: "setup",
-      error: "run() returns a string, which the typed entry would coerce with Number(...)",
+      error: "JS source check: run() returns a string, which the typed entry would coerce with Number(...)",
     });
+  }, 60_000);
+
+  it("runs the JS workload for that check once per source, not once per Wasm lane or run", async () => {
+    const counter = globalThis as { __issue8054Checks?: number };
+    counter.__issue8054Checks = undefined;
+    const def = {
+      name: "inject/counted-check",
+      source:
+        "export function run() { const g: any = globalThis; " +
+        'g.__issue8054Checks = Number(g.__issue8054Checks || 0) + 1; return "4" + "2"; }',
+      js: () => 42,
+      iterations: 1,
+      warmup: 1,
+      skip: ["linear-memory" as const],
+    };
+    for (let run = 0; run < 2; run++) {
+      const results = await runBenchmark(def);
+      expect(results[1]!.error).toMatch(/^JS source check: /);
+    }
+    expect(counter.__issue8054Checks).toBe(1);
   }, 60_000);
 });
 

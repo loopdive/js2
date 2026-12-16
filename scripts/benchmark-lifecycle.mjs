@@ -402,6 +402,29 @@ const INTERNAL_STRATEGIES = new Set(["js", "gc-native", "linear-memory"]);
 const RETIRED_HISTORY_STRATEGIES = new Set(["host-call"]);
 const PREPARED_COMPILER_PATH = "prepared-ir";
 
+/** Timing fields a measured row fills; a paused row has a zero median and leaves the others zero or absent. */
+const ROW_TIMINGS = Object.freeze(["totalMs", "avgMs", "p95Ms"]);
+/** Fields only a measured or failed row may carry: a paused row compiled and ran nothing. */
+const MEASUREMENT_FIELDS = Object.freeze(["status", "error", "failedPhase", "binarySize", "compileMs", "optimizeMs"]);
+
+/** (#8054) A paused row is neither a measurement nor a failure. */
+function assertUnmeasured(row, label) {
+  if (row.medianMs !== 0) throw new Error(`${label}.medianMs must be 0 on a paused row`);
+  for (const field of ROW_TIMINGS) {
+    if (row[field] !== undefined && row[field] !== 0) throw new Error(`${label}.${field} must be 0 on a paused row`);
+  }
+  for (const field of MEASUREMENT_FIELDS) {
+    if (row[field] !== undefined) throw new Error(`${label}.${field} must be absent on a paused row`);
+  }
+}
+
+/** A UTC timestamp exactly as `Date.prototype.toISOString` writes it. */
+function isIsoTimestamp(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
 export function validateInternalSuite(rows) {
   const strategies = new Map();
   validateUniqueRows(
@@ -427,7 +450,9 @@ export function validateInternalSuite(rows) {
       if (!INTERNAL_STRATEGIES.has(row.strategy)) {
         throw new Error(`${label}.strategy must be one of ${[...INTERNAL_STRATEGIES].join(", ")}`);
       }
-      if (row.strategy !== "js" && row.compilerPath !== PREPARED_COMPILER_PATH) {
+      if (row.strategy === "js") {
+        if (row.compilerPath !== undefined) throw new Error(`${label}.compilerPath must be absent on the JS row`);
+      } else if (row.compilerPath !== PREPARED_COMPILER_PATH) {
         throw new Error(`${label}.compilerPath must be "prepared-ir" on a Wasm row`);
       }
       if (row.status === "failed") {
@@ -442,6 +467,7 @@ export function validateInternalSuite(rows) {
         if (typeof row.pausedUntil !== "string" || !/^#\d+$/.test(row.pausedUntil)) {
           throw new Error(`${label}.pausedUntil must name the issue it waits for (#NNNN)`);
         }
+        assertUnmeasured(row, label);
       } else {
         finitePositive(row.medianMs, `${label}.medianMs`);
       }
@@ -466,8 +492,8 @@ export function validateInternalHistory(history) {
   let previous = "";
   for (const [index, point] of history.entries()) {
     const pointLabel = `${label}[${index}]`;
-    if (!point || typeof point.timestamp !== "string" || !Number.isFinite(Date.parse(point.timestamp))) {
-      throw new Error(`${pointLabel}.timestamp must be an ISO date`);
+    if (!point || !isIsoTimestamp(point.timestamp)) {
+      throw new Error(`${pointLabel}.timestamp must be an ISO 8601 UTC timestamp (YYYY-MM-DDTHH:mm:ss.sssZ)`);
     }
     if (point.timestamp < previous) throw new Error(`${pointLabel} is out of timestamp order`);
     previous = point.timestamp;
@@ -486,6 +512,12 @@ export function validateInternalHistory(history) {
           );
         }
       }
+      const measured = new Set(Object.values(point.benchmarks).flatMap((strategies) => Object.keys(strategies ?? {})));
+      for (const strategy of Object.keys(paths)) {
+        if (!measured.has(strategy)) {
+          throw new Error(`${pointLabel}.compilerPaths.${strategy} names a strategy the point does not measure`);
+        }
+      }
       switched = true;
     }
     for (const [name, strategies] of Object.entries(point.benchmarks)) {
@@ -494,8 +526,9 @@ export function validateInternalHistory(history) {
         const known = INTERNAL_STRATEGIES.has(strategy) || (!switched && RETIRED_HISTORY_STRATEGIES.has(strategy));
         if (!known)
           throw new Error(`${rowLabel} is not a measured strategy${switched ? " after the Prepared switch" : ""}`);
-        if (typeof medianMs !== "number" || !Number.isFinite(medianMs) || medianMs < 0) {
-          throw new Error(`${rowLabel} must be a finite non-negative median`);
+        // Failed and paused lanes stay out of the trend series, so every recorded median is a measurement.
+        if (typeof medianMs !== "number" || !Number.isFinite(medianMs) || medianMs <= 0) {
+          throw new Error(`${rowLabel} must be a finite positive median`);
         }
         if (switched && strategy !== "js" && paths?.[strategy] !== PREPARED_COMPILER_PATH) {
           throw new Error(`${rowLabel} follows the Prepared switch but does not name its compile path`);

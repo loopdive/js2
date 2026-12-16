@@ -604,6 +604,31 @@ describe("validateInternalSuite — failed strategy rows (#3904 prerequisite)", 
     expect(() => validateInternalSuite([js, { ...paused, pausedUntil: "later" }])).toThrow(/pausedUntil/);
     expect(() => validateInternalSuite([{ ...js, medianMs: 0, pausedUntil: "#8053" }])).toThrow(/pauses the JS/);
   });
+
+  it("keeps a paused row unmeasured: zero timings, no status, no compile figures", () => {
+    const js = { name: "dom/x", strategy: "js", medianMs: 0.1 };
+    const paused = {
+      name: "dom/x",
+      strategy: "gc-native",
+      compilerPath: "prepared-ir",
+      pausedUntil: "#8053",
+      totalMs: 0,
+      avgMs: 0,
+      medianMs: 0,
+      p95Ms: 0,
+    };
+    expect(() => validateInternalSuite([js, paused])).not.toThrow();
+    expect(() => validateInternalSuite([js, { ...paused, medianMs: 0.5 }])).toThrow(/medianMs must be 0 on a paused/);
+    expect(() => validateInternalSuite([js, { ...paused, p95Ms: 2 }])).toThrow(/p95Ms must be 0 on a paused/);
+    expect(() => validateInternalSuite([js, { ...paused, binarySize: 100 }])).toThrow(/binarySize must be absent/);
+    // `status: "failed"` makes a row a failed one; no other status may ride on a paused row.
+    expect(() => validateInternalSuite([js, { ...paused, status: "skipped" }])).toThrow(/status must be absent/);
+  });
+
+  it("rejects a compile path on the JS reference row, which compiles nothing", () => {
+    const rows = [{ ...ok[0]!, compilerPath: "prepared-ir" }, ok[1]!];
+    expect(() => validateInternalSuite(rows)).toThrow(/compilerPath must be absent on the JS row/);
+  });
 });
 
 // (#8054) The lanes `benchmarks/run.ts` measures, and the trend series that keeps its names across the switch.
@@ -635,7 +660,11 @@ describe("validateInternalSuite / validateInternalHistory — strategy allow-lis
   it("rejects an unlabelled Wasm point after the switch, and a retired lane after it", () => {
     const unlabelled = { timestamp: "2026-12-17T00:00:00.000Z", benchmarks: { b: { "gc-native": 3 } } };
     expect(() => validateInternalHistory([before, after, unlabelled])).toThrow(/does not name its compile path/);
-    const hostCall = { ...after, timestamp: "2026-12-17T00:00:00.000Z", benchmarks: { b: { "host-call": 2 } } };
+    const hostCall = {
+      ...after,
+      timestamp: "2026-12-17T00:00:00.000Z",
+      benchmarks: { b: { "gc-native": 3, "host-call": 2 } },
+    };
     expect(() => validateInternalHistory([before, after, hostCall])).toThrow(/not a measured strategy after the/);
   });
 
@@ -651,5 +680,22 @@ describe("validateInternalSuite / validateInternalHistory — strategy allow-lis
   it("rejects points out of timestamp order and medians that are not numbers", () => {
     expect(() => validateInternalHistory([after, before])).toThrow(/out of timestamp order/);
     expect(() => validateInternalHistory([{ ...before, benchmarks: { b: { js: "1" } } }])).toThrow(/finite/);
+  });
+
+  it("rejects a zero median: failed and paused lanes stay out of the trend series", () => {
+    expect(() => validateInternalHistory([{ ...after, benchmarks: { b: { js: 1, "gc-native": 0 } } }])).toThrow(
+      /finite positive median/,
+    );
+  });
+
+  it("accepts only the timestamp shape toISOString writes", () => {
+    for (const timestamp of ["2026-12-16", "2026-12-16T00:00:00Z", "December 16, 2026", "2026-02-30T00:00:00.000Z"]) {
+      expect(() => validateInternalHistory([{ ...before, timestamp }])).toThrow(/ISO 8601 UTC timestamp/);
+    }
+  });
+
+  it("rejects a compile path for a strategy the point does not measure", () => {
+    const point = { ...after, compilerPaths: { "gc-native": "prepared-ir", "linear-memory": "prepared-ir" } };
+    expect(() => validateInternalHistory([point])).toThrow(/linear-memory names a strategy the point does not measure/);
   });
 });
