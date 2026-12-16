@@ -347,6 +347,12 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  */
 export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
+/**
+ * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
+ * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.
+ */
+export const namesUnheldSymbol = (objects: Pick<ProgramObjects, "namesSymbol" | "realmFamilies">): boolean =>
+  objects.namesSymbol && !objects.realmFamilies.has("symbol");
 /** (#7709) Whether the realm of `program` holds a realm plain object (`Math`, `console`), whose tag is its own. */
 export const holdsRealmObject = (program: LegalizationProgram): boolean =>
   REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));

@@ -38,6 +38,7 @@ import {
   carrierKindOf,
   holdsFamily,
   holdsRealmObject,
+  namesUnheldSymbol,
   objectKinds,
   isSymbolKind,
   type CarrierKind,
@@ -470,8 +471,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
    * binding of its own) refuses here, in the converting function.
    */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
-    if (program.objects.namesSymbol && !admitted.includes("symbol"))
-      gap("ToPrimitive of an object in a program that names 'Symbol'");
+    if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
     return conversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER);
   };
