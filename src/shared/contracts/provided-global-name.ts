@@ -95,6 +95,41 @@ const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** Names the language or host can provide even when the checker has no declaration. */
+export const PROVIDED_GLOBAL_NAMES: ReadonlySet<string> = new Set([...GLOBAL_VALUE_NAMES, ...HOST_GLOBAL_NAMES]);
+
 export function isProvidedGlobalName(name: string): boolean {
-  return GLOBAL_VALUE_NAMES.has(name) || HOST_GLOBAL_NAMES.has(name);
+  return PROVIDED_GLOBAL_NAMES.has(name);
+}
+
+/**
+ * (#7609) The provided names whose presence on a standalone realm's global object its embedder decides (a test262
+ * runner's `print` and `$262`, a browser's `window`), or an optional or later-edition feature (`Intl`, Annex B's
+ * `escape`): nothing proves such a property present or absent until a Script declares the name.
+ */
+export const EMBEDDER_DEPENDENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
+  "console",
+  "$262",
+  "print",
+  "self",
+  "window",
+  "global",
+  "Temporal",
+  "Intl",
+  "escape",
+  "unescape",
+  "SharedArrayBuffer",
+  "Atomics",
+]);
+
+/**
+ * (#7609) The own string keys of a standalone Script's global object that a for-in cannot read from its storage.
+ * `declared`: the Script's declarations (`IrModuleInitPlan.declaredProperties`), enumerable, in creation order, stored
+ * on the object or not. `hidden`: the provided and realm globals the realm does not leave out
+ * (`isUnheldGlobalName`), non-enumerable, each shadowing an inherited key of its name. `uncertain`: the
+ * embedder-dependent names the Script does not declare, whose shadowing nothing proves.
+ */
+export interface GlobalObjectEnumeration {
+  readonly declared: readonly string[];
+  readonly hidden: readonly string[];
+  readonly uncertain: readonly string[];
 }

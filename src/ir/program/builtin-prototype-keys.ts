@@ -10,7 +10,13 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
-import { HOST_ONLY_GLOBAL_NAMES, isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
+import {
+  EMBEDDER_DEPENDENT_GLOBAL_NAMES,
+  HOST_ONLY_GLOBAL_NAMES,
+  PROVIDED_GLOBAL_NAMES,
+  isProvidedGlobalName,
+  type GlobalObjectEnumeration,
+} from "../../shared/contracts/provided-global-name.js";
 import { wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
@@ -417,6 +423,19 @@ export const realmGlobalMayHold = (name: string): boolean =>
     REALM_GLOBAL_NAMES.has(name) ||
     OBJECT_PROTOTYPE_KEYS.has(name) ||
     Object.hasOwn(Object.prototype, name));
+
+/**
+ * (#7609) The enumeration of the global object of a Script declaring `declared`; none where a declaration names a
+ * hidden global, whose existing property the declaration binds without making it enumerable.
+ */
+export function globalObjectEnumeration(declared: readonly string[]): GlobalObjectEnumeration | undefined {
+  const hidden = [...new Set([...REALM_GLOBAL_NAMES, ...PROVIDED_GLOBAL_NAMES])].filter(
+    (name) => !isUnheldGlobalName(name) && !EMBEDDER_DEPENDENT_GLOBAL_NAMES.has(name),
+  );
+  if (declared.some((name) => hidden.includes(name))) return undefined;
+  const uncertain = [...EMBEDDER_DEPENDENT_GLOBAL_NAMES].filter((name) => !declared.includes(name));
+  return { declared, hidden, uncertain };
+}
 
 const accessorKeys = (...intrinsicIds: readonly string[]): ReadonlySet<string> =>
   stringKeys(propertiesOf(intrinsicIds).filter((property) => property.kind === "accessor"));

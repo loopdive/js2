@@ -84,6 +84,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly scriptVarProperty?: (declaration: ts.VariableDeclaration) => boolean;
   /** (#7372 slice 3) The global object's properties a sloppy write of an undeclared name creates. */
   readonly createdProperties?: readonly string[];
+  /** (#7609) The global object's properties the Script's declarations create, in creation order. */
+  readonly declaredProperties?: readonly string[];
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
@@ -546,6 +548,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     invocation: invocationPolicy(executable, input.target, input.deferTopLevelInit, input.called === true),
     gaps: Object.freeze(gaps),
     ...(input.createdProperties?.length ? { createdProperties: Object.freeze([...input.createdProperties]) } : {}),
+    ...(input.declaredProperties?.length ? { declaredProperties: Object.freeze([...input.declaredProperties]) } : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;

@@ -4,6 +4,7 @@
 // sub-checks (the realm costs ~20 s per compile, so sub-checks are batched); node evaluates the same source for the
 // answer, and the Prepared program asserts it: once with node's answer (must return) and once with a wrong one (must
 // throw), so a check that cannot fail is caught.
+import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { expect, vi } from "vitest";
 import * as gc from "../../src/codegen/index.js";
@@ -116,6 +117,21 @@ export const nodeOut = (body: string): string => String(new Function(`${body}\nr
  * = …`), which must reach neither this worker nor a later program.
  */
 export const freshRealmOut = (body: string): string => String(runInNewContext(`${body}\n;String(out);`, {}));
+
+/**
+ * (#8045) node's `out` for the Script `body` in a fresh realm of a process of its own: for a program that enumerates
+ * the global object, to which the vitest worker's V8 flags add an enumerable `gc` in every realm.
+ */
+export const scriptRealmOut = (body: string): string =>
+  execFileSync(
+    process.execPath,
+    [
+      "--no-expose-gc",
+      "-e",
+      'process.stdout.write(String(require("node:vm").runInNewContext(require("node:fs").readFileSync(0, "utf8"))))',
+    ],
+    { input: `${body}\n;out;`, encoding: "utf8" },
+  );
 
 /** `body`'s `out` equals node's (`node`), and a program asserting a wrong `out` throws. */
 export async function agreesWithNode(

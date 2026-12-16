@@ -12,6 +12,7 @@ import {
   buildBuiltinFunctionEntryGet,
   createdKeyMiss,
   findInStorage,
+  testEachKey,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
@@ -265,7 +266,25 @@ export function buildBuiltinFunctionGet(
   };
 }
 export function buildBuiltinFunctionHas(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
-  return { locals: [], body: [get(0), get(1), call(d.lookup), { op: "drop" }] };
+  const body: Instr[] = [get(0), get(1), call(d.lookup), { op: "drop" }];
+  const enumerated = d.objects.find((object) => object.globalEnumeration);
+  if (!enumerated) return { locals: [], body };
+  // (#7609) A declared or hidden key of the enumerated global object is present, stored on it or not; its shape
+  // (`partialObjectShapes`) answers every other key.
+  const { declared, hidden } = enumerated.globalEnumeration!;
+  const present = testEachKey(d.sameValue, 1, [...declared, ...hidden].map(d.text), [
+    { op: "if", blockType: empty, then: [n(1), { op: "return" }] },
+  ]);
+  return {
+    locals: [],
+    body: [
+      get(0),
+      { op: "global.get", index: enumerated.global },
+      call(d.sameValue),
+      { op: "if", blockType: empty, then: present },
+      ...body,
+    ],
+  };
 }
 
 /** Prove a miss over ordinary objects, ending at explicit null or the catalogued Object.prototype.

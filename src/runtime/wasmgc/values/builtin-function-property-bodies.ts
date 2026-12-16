@@ -637,11 +637,13 @@ export function buildBuiltinFunctionWriteOwnStrict(d: BuiltinFunctionPropertyOpe
 }
 /**
  * String's virtual indices precede its stored keys. All other keys use the same ordinary order, including
- * the full unsigned array-index domain and Symbols. An identity-only bag still has unknown keys.
+ * the full unsigned array-index domain and Symbols. An identity-only bag still has unknown keys: (#7609) only the
+ * `stored` list, which a caller completes itself (the for-in walk of the global object), reads its stored ones.
  */
 export function buildBuiltinFunctionOwnKeys(
   d: BuiltinFunctionPropertyOperands,
   stringKeys?: { readonly wrapperTypeIdx: number; readonly anyStrTypeIdx: number; readonly indexKey: FuncHandle },
+  keys: "own" | "stored" = "own",
 ): BuiltinFunctionDefinition {
   const order = (left: number, right: number): Instr[] => [...nonnull(left), ...nonnull(right), call(d.keyBefore)];
   const virtualPrefix: Instr[] =
@@ -698,7 +700,7 @@ export function buildBuiltinFunctionOwnKeys(
       ...(stringKeys ? [{ name: "stringLength", type: { kind: "i32" } } as const] : []),
     ],
     body: [
-      ...abortIfUnmodelled(d, bag(d)),
+      ...(keys === "own" ? abortIfUnmodelled(d, bag(d)) : []),
       ...bag(d),
       { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 1 },
       set(1),
