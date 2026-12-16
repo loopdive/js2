@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { signedNumberComparison } from "../../../shared/contracts/dynamic-operator-helpers.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
@@ -43,11 +44,78 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
     extra.push(helper);
     return target;
   };
+  // Keep the i31 and boxed-double paths in the caller. On other inputs,
+  // share exactly the original primitive predicate and ToNumber continuation.
+  // Never move the Get, a caller-local write or an enclosing branch.
+  const entries = indexPhysicalTypes(mod.types).entries;
+  const numberType = (target: number) => {
+    const fn = mod.functions[target];
+    const type = fn && entries[fn.typeIdx]?.definition;
+    return (
+      type?.kind === "func" &&
+      type.params.length === 1 &&
+      type.params[0]?.kind === "anyref" &&
+      type.results.length === 1 &&
+      type.results[0]?.kind === "f64"
+    );
+  };
+  const shared = new Map<string, { first: Instr[]; target?: number }>();
+  const continuation = (
+    input: Extract<Instr, { op: "local.get" }>,
+    tests: Instr[],
+    predicates: readonly (number | "null")[],
+    op: Extract<Instr, { op: "if" }>,
+    exposed: ReadonlySet<number>,
+  ): Instr[] | undefined => {
+    const tail = op.else!;
+    const [arg, slow, set, get] = tail;
+    if (arg?.op !== "local.get" || arg.index !== input.index || slow?.op !== "call") return;
+    if (
+      tail.length !== 2 &&
+      !(
+        tail.length === 4 &&
+        set?.op === "local.set" &&
+        get?.op === "local.get" &&
+        set.index === get.index &&
+        !exposed.has(set.index)
+      )
+    )
+      return;
+    const convert = index(slow);
+    if (!numberType(slots.unboxNumber) || !numberType(convert)) return;
+    const key = [convert, ...predicates].join(",");
+    const known = shared.get(key);
+    if (!known) {
+      // Only outline repetitions. This array is private to the new conversion.
+      const first: Instr[] = [...tests, op];
+      shared.set(key, { first });
+      return first;
+    }
+    if (known.target === undefined) {
+      const arg0: Instr = { op: "local.get", index: 0 };
+      known.target = append({
+        name: extra.some((fn) => fn.name === "__convert_read_number")
+          ? `__convert_read_number_${extra.length}`
+          : "__convert_read_number",
+        typeIdx: mod.functions[slots.unboxNumber]!.typeIdx,
+        exported: false,
+        locals: [],
+        body: [
+          ...tests.map((test) => (test.op === "local.get" ? arg0 : test)),
+          { ...op, then: [arg0, op.then[1]!], else: [arg0, slow] },
+        ],
+      });
+      const firstInput = known.first[0]!;
+      known.first.splice(0, known.first.length, firstInput, { op: "call", funcIdx: known.target });
+    }
+    return [input, { op: "call", funcIdx: known.target }];
+  };
   const projected = {
     ...mod,
     functions: mod.functions.map((fn) => {
-      const fromProperty = receiverPaths(fn.body, (op) => getters.includes(index(op)));
-      if (!fromProperty) return fn;
+      const paths = receiverPaths(fn.body, (op) => getters.includes(index(op)));
+      if (!paths) return fn;
+      const { fromProperty, exposedReads } = paths;
       const cache = new WeakMap<Instr[], Instr[]>();
       const rewrite = (ops: Instr[]): Instr[] => {
         const hit = cache.get(ops);
@@ -87,15 +155,19 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
             // Match only the disjunction of known pure native primitive tests on the same saved value.
             // The fallback retains the original condition, including its nonnumeric arms.
             let cursor = i - 1;
-            let hasNumber = false;
+            // The reverse walk fixes the order of this left-associated OR chain.
+            const predicates: (number | "null")[] = [];
             const predicate = (): boolean => {
               const test = ops[cursor--];
               const value = ops[cursor--];
               if (value?.op !== "local.get" || value.index !== use.index) return false;
-              if (test?.op === "ref.is_null") return true;
+              if (test?.op === "ref.is_null") {
+                predicates.push("null");
+                return true;
+              }
               if (test?.op !== "call") return false;
               const target = index(test);
-              hasNumber ||= target === slots.isNumber;
+              predicates.push(target);
               return tests.has(target);
             };
             let matched = true;
@@ -106,7 +178,7 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
                 break;
               }
             }
-            if (matched && predicate() && hasNumber && fromProperty(op.then, 0)) {
+            if (matched && predicate() && predicates.includes(slots.isNumber) && fromProperty(op.then, 0)) {
               const first = cursor + 1;
               const old = out.splice(out.length - (i - first));
               const input: Instr = { op: "local.get", index: use.index };
@@ -134,7 +206,7 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
                         { op: "ref.cast", typeIdx: slots.boxedNumber },
                         { op: "struct.get", typeIdx: slots.boxedNumber, fieldIdx: 0 },
                       ],
-                      else: [...old, children(op, rewrite)],
+                      else: continuation(input, old, predicates, op, exposedReads) ?? [...old, children(op, rewrite)],
                     },
                     // Keep the original f64 comparison after either slow conversion at the same branch depth.
                     ...(comparison ? [ops[i + 1]!, ops[i + 2]!] : []),

@@ -135,7 +135,7 @@ it("shares repeated local provenance queries while respecting the remaining sear
   const from = receiverPaths(ops, (call) => {
     visits++;
     return call.funcIdx === 1;
-  });
+  })?.fromProperty;
   expect(from).toBeDefined();
   expect(from!(ops, ops.length - 1)).toBe(true);
   expect(from!(ops, ops.length - 1, 5)).toBe(false);
