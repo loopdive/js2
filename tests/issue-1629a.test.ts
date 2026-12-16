@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 async function run(body: string): Promise<unknown> {
   const src = `export function test(): any {\n${body}\n}`;

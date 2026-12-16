@@ -54,3 +54,11 @@ export {
   preparedRuntimeExecutionJobObservation,
   preparedRuntimeExecutionObservation,
 } from "../src/test262/test262-prepared-runtime.ts";
+
+// (#8054) The one benchmark compile step: the node-only benchmark generators reach the Prepared path through it.
+export {
+  compilePreparedBenchmark,
+  PREPARED_COMPILER_PATH,
+  stripTypes,
+  typedEntryProgram,
+} from "../src/benchmarks/prepared-compile.ts";

@@ -13,7 +13,7 @@
  * and that arrays which DO escape are NOT fused (correctness).
  */
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("#1195 — array-reduce-fusion", () => {
   describe("fusion fires (correctness across n)", () => {

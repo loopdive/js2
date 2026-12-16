@@ -19,8 +19,7 @@
 // SYMMETRIC `emitAlternateStructSetDispatch` (#2659) with `__extern_set` sidecar
 // as the terminal fallback. Prefix returns NEW, postfix returns OLD (§13.4).
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string, fileName = "probe.mjs"): Promise<any> {
   const result: any = await compile(src, { fileName });
@@ -28,7 +27,7 @@ async function run(src: string, fileName = "probe.mjs"): Promise<any> {
   const importObject: any = result.importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   importObject.__setExports?.(instance.exports);
-  return wrapExports(instance.exports, { signatures: result.exportSignatures });
+  return jsFacingExports(result, instance);
 }
 
 describe("#2656 — ++/-- on an any-typed fnctor member writes the slot (no NaN-drop)", () => {

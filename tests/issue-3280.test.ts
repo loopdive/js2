@@ -12,8 +12,7 @@
 // proof (scripts/prove-emit-identity.mjs, IDENTICAL 39/39) is the stronger
 // guarantee; these assertions guard the end-to-end runtime contract.
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string): Promise<Record<string, Function>> {
   const result = await compile(source);

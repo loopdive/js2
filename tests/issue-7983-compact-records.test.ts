@@ -40,7 +40,7 @@ const mutations = `
   var wide = createEntry(13);
   wide.field0 = 100; wide.field1 = 101; wide.field2 = 102;
   wide.field3 = 103; wide.field4 = 104; wide.field5 = 105;
-  note(wide.field5); wide.field6 = 106; note(wide.field5);
+  note(wide.field5); wide.field6 = 106; note(wide.field4); note(wide.field5);
   for (var i = 7; i < 32; i++) wide["field" + i] = 100 + i;
   note(wide.field5); note(wide.field6); note(wide.field31); note(read(wide)); keys(wide);
 
@@ -300,13 +300,17 @@ function counter(mod: WasmModule, name: string) {
 // inside the materializer must never make an all-fallback execution pass this check.
 function observeInlineAccesses(captured: WasmModule) {
   const mod = structuredClone(captured);
-  const record = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$CompactRecord");
-  if (!record) throw new Error("Missing compact record type");
+  const types = indexPhysicalTypes(mod.types).entries;
+  const record = types.find(({ definition }) => definition.name === "$CompactRecord");
+  const tail = types.find(({ definition }) => definition.name === "$CompactRecordTail");
+  if (!record || !tail) throw new Error("Missing compact record or tail type");
   const layout = record.definition.kind === "sub" ? record.definition.type : record.definition;
   if (layout.kind !== "struct") throw new Error("Missing compact record fields");
+  expect(layout.fields.filter((field) => field.name.startsWith("value"))).toHaveLength(7);
   const materialize = mod.functions.find(({ name }) => name === "__materialize_record");
   if (!materialize) throw new Error("Missing compact record materializer");
   const transitions = counter(mod, "transitions");
+  const tails = counter(mod, "tails");
   const reads = counter(mod, "reads");
   const groupedReads = counter(mod, "groupedReads");
   const writes = counter(mod, "writes");
@@ -345,8 +349,18 @@ function observeInlineAccesses(captured: WasmModule) {
       if (op.op === "call" && mod.functions[owner]!.name === "swap" && absoluteFuncIndex(mod, op.funcIdx) === replace) {
         body.splice(i, 0, ...attempts.increment);
       }
-      if ((op.op !== "struct.get" && op.op !== "struct.set") || op.typeIdx !== record.typeIndex) continue;
-      if (!layout.fields[op.fieldIdx]!.name.startsWith("value")) continue;
+      if (op.op === "struct.new" && op.typeIdx === tail.typeIndex) body.splice(i, 0, ...tails.increment);
+      if (op.op !== "struct.get" && op.op !== "struct.set") continue;
+      if (op.typeIdx === record.typeIndex) {
+        if (!layout.fields[op.fieldIdx]!.name.startsWith("value")) continue;
+        // The setter copies the last inline value on overflow. A tail pointer
+        // is also an internal load. Count the value read from the tail itself.
+        if (op.op === "struct.get") {
+          const next = body[i + 1];
+          if (next?.op === "ref.cast" && next.typeIdx === tail.typeIndex) continue;
+          if (mod.functions[owner]!.name.endsWith("source-objects:js.object.set")) continue;
+        }
+      } else if (op.typeIdx !== tail.typeIndex) continue;
       if (op.op === "struct.get" && mod.functions[owner]!.name === "readPair")
         body.splice(i, 0, ...groupedReads.increment);
       if (op.op === "struct.set") {
@@ -380,6 +394,7 @@ function observeInlineAccesses(captured: WasmModule) {
     avoided: (exports.avoided as WebAssembly.Global).value,
     searched: (exports.searched as WebAssembly.Global).value,
     transitions: (exports.transitions as WebAssembly.Global).value,
+    tails: (exports.tails as WebAssembly.Global).value,
   };
 }
 
@@ -395,7 +410,7 @@ async function run(body: string, propertyReadProfiling?: PropertyReadProfiling, 
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = new WebAssembly.Module(result.binary);
+    const mod = new WebAssembly.Module(Uint8Array.from(result.binary));
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     const instance = new WebAssembly.Instance(mod);
     (instance.exports.__module_init as () => void)();
@@ -440,7 +455,7 @@ it("preserves ordinary record behavior across aliases, growth, reflection and in
   checkAllocationSites(captured);
   checkHashReads(captured);
   // The ninth property is read on both sides of adding the tenth. Only the first
-  // read should still hit the inline slot, even before any reflection or growth.
+  // read should still hit the compact tail before the dictionary takes over.
   const observed = observeInlineAccesses(captured);
   expect(observed.reads).toBe(1);
   const pair = captured.functions.find((fn) => fn.name === "readPair");
@@ -458,6 +473,39 @@ it("preserves ordinary record behavior across aliases, growth, reflection and in
   expect(observed.groups).toBe(5);
   expect(observed.avoided).toBeGreaterThan(0);
   expect(observed.searched).toBeGreaterThan(0);
+}, 180_000);
+
+it("moves the seventh value only when the eighth own property is added", async () => {
+  const { captured } = await run(`
+    function seven() {
+      var o = createEntry(1);
+      o.d = 4; o.e = 5; o.f = 6; o.g = null;
+      return o;
+    }
+    function update(o, g, h) { var old = o.g; o.g = g; o.h = h; return old; }
+    var row = seven(), other = seven(), alias = row, token = {};
+    row.g = token; note(alias.g === token);
+    alias.h = 8; note(row.g === token);
+    note(update(alias, 70, 80) === token); note(row.g); note(row.h);
+    row.i = 9; alias.g = 71; note(row.g);
+
+    Object.defineProperty(alias, "h", {
+      get: function() { note("get"); return this.i; },
+      set: function(n) { note(this.g); this.i = n; }
+    });
+    note(update(row, 72, 81)); note(alias.h);
+    delete alias.g; keys(row); row.g = 73; keys(alias);
+
+    Object.defineProperty(Entry.prototype, "h", {
+      set: function(n) { note(this.g); note(n); this.g = 74; }
+    });
+    other.h = 8; note(other.g); keys(other);
+  `);
+  const observed = observeInlineAccesses(captured);
+  // The inherited setter leaves the second object at seven own properties.
+  expect(observed.tails).toBe(1);
+  // The second update sees an accessor and must run both original writes in order.
+  expect(observed.pairWrites).toBe(2);
 }, 180_000);
 
 it("keeps live values and enumeration order through profiled reads and materialization", async () => {

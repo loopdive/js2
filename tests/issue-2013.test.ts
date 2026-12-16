@@ -15,7 +15,7 @@
  * function or a WasmGC closure (bridged via `__call_fn_2`).
  */
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.ts";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string): Promise<unknown> {
   const r = await compileToWasm(src);
