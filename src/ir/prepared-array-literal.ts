@@ -4,16 +4,12 @@
  * at its source: one call of `ARRAY_LITERAL_HELPER` over the literal's length (an elision is a hole and counts, a
  * trailing comma does not), then each present element's index key and value, evaluated left to right onto the carrier
  * (`dynamicStoreOperand`, the one operand route of a stored value). The legalization writes it as ArrayCreate and the
- * defines (`arrayOf`). A spread element needs the iteration protocol: it refuses by name. (#8052) A lane without the
- * native dynamic carrier (linear) has no realm array to write it as: it refuses by name too.
+ * defines (`arrayOf`). A spread element needs the iteration protocol: it refuses by name. Only the native dynamic lane
+ * reaches here: elsewhere the resolver does not give the literal to the realm (#8067).
  */
 import { ts } from "../ts-api.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
-import {
-  dynamicStoreOperand,
-  onPreparedDynamicLane,
-  type FunctionObjectLoweringHost,
-} from "./function-object-lowering.js";
+import { dynamicStoreOperand, type FunctionObjectLoweringHost } from "./function-object-lowering.js";
 import { irDynamic, irVal, type IrValueId } from "./nodes.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { ARRAY_LITERAL_HELPER } from "./program/dynamic-realm-calls.js";
@@ -23,16 +19,11 @@ export function lowerPreparedArrayLiteral(
   host: FunctionObjectLoweringHost,
 ): IrValueId {
   const b = host.builder;
-  const gap = !onPreparedDynamicLane(host)
-    ? "on a lane without the realm's array"
-    : expr.elements.some(ts.isSpreadElement)
-      ? "with a spread element"
-      : undefined;
-  if (gap)
+  if (expr.elements.some(ts.isSpreadElement))
     throw new IrUnsupportedError(
       "array-representation-unsupported",
       "build",
-      `ir/from-ast: array literal ${gap} (${host.funcName})`,
+      `ir/from-ast: array literal with a spread element (${host.funcName})`,
     );
   const length = b.emitConst({ kind: "f64", value: expr.elements.length }, irVal({ kind: "f64" }));
   const entries = expr.elements.flatMap((element, index) =>

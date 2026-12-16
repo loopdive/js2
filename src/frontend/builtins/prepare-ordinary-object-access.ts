@@ -68,6 +68,7 @@ export function prepareOrdinaryObjectAccessResolver(
   declarationOrStatements: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   carries: (expression: ts.Expression) => boolean,
   needsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean,
+  realmOwnsLiterals: boolean,
 ): {
   readonly preparedOrdinaryPropertyRead: (
     expression: ts.PropertyAccessExpression,
@@ -184,9 +185,10 @@ export function prepareOrdinaryObjectAccessResolver(
       return plans.get(expression);
     },
     // (#7354 O1, #7579) The Prepared backend has no closed object struct and no vec: every literal it owns is the
-    // realm's, an ordinary object or an array.
+    // realm's, an ordinary object or an array. (#8067) Only the native dynamic lane has a realm to own it; on
+    // another lane the literal keeps its typed lowering, which the selector admits or refuses.
     preparedRealmLiteral(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression) {
-      return owned && sourceFiles.includes(literal.getSourceFile());
+      return realmOwnsLiterals && owned && sourceFiles.includes(literal.getSourceFile());
     },
   });
 }
