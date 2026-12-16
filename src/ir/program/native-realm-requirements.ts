@@ -417,8 +417,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [],
     pinned: pinnedMembers(WRAPPER_PROTOTYPES),
   },
-  // (#7352) The Array family: `Array` with its static `isArray`; the prototype and its methods as pinned. An array's
-  // `length` throws the realm's RangeError (ArraySetLength), which a caught value can be.
+  // (#7352) The Array family: `Array` with its static `isArray` ((#8083) `from` and `of` only where the program reads
+  // them); the prototype and its methods as pinned. An array's `length` throws the realm's RangeError (ArraySetLength),
+  // which a caught value can be.
   {
     members: familyIntrinsics(["Array"]),
     contracts: ARRAY_CONTRACTS,

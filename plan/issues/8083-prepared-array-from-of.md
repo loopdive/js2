@@ -105,9 +105,25 @@ with IteratorClose has no lowering in the legalization yet), a String's code poi
 (its prototype is identity-only), descriptor reads of %Array%'s own keys (`Array.from-descriptor`, `of.js`: the row
 stays identity-only), cross-realm and global-object files, and front-end refusals (`arguments` beyond its length).
 
-Known gap, not refused: on an abrupt mapper the default array iterator's IteratorClose looks up `return` on
-%ArrayIteratorPrototype%'s chain; a program that adds `return` to `Object.prototype` would see it called, which this
-lowering skips.
+IteratorClose on an abrupt mapper or define (§23.1.2.1, IfAbruptCloseIterator): the default array iterator's `return`
+lies on %IteratorPrototype%'s chain (no program reaches %ArrayIteratorPrototype%), so the step runs under a catch
+(`attempt`) that rethrows the error where HasProperty(%IteratorPrototype%, "return") is false (Object.prototype where
+the program holds no generator) and is otherwise the named abort `Array.from closing an iterator whose \`return\` the
+program defined`: calling it needs the iterator object, which this lowering never builds.
+
+Review follow-ups (fresh-context review, verdict FIX-FIRST, all fixed in this PR):
+
+- `defaultIteratedArray` (for-of's GetIterator precondition, `dynamic-for-of.ts`) is expressed through
+  `iteratorMethodOf` instead of repeating its walk. For-of thereby iterates an ordinary object that inherits the
+  default array iterator (`Object.create(Array.prototype)`, which it aborted on) and throws GetIterator's TypeError for
+  an object or function without `@@iterator` (which it aborted on); a TypedArray stays the named abort (the front
+  end's step reads `length` by [[Get]], the TypedArray iterator by [[ArrayLength]]). ES5 has no for-of; the guard
+  census below is unchanged.
+- `wellKnownSymbolGet` no longer repeats the identity-only walk and the %Array.prototype% walk `iteratorMethodOf`
+  already made: `accessSymbolKey`'s unheld-owner guard is its own function (`unheldOwnersGuard`), and the Get passes
+  the owners it settled.
+- Array.from of a Number or a Boolean stays the named abort: its answer (`[]`) needs a read of the wrapper
+  prototype's chain for `@@iterator` and `length`, which is the same slice as a String's.
 
 Next slices: (1) the iterator protocol (GetIterator, IteratorStep, IteratorClose on abrupt completion) for a program's
 iterator, shared by Array.from and the TypedArray constructor; (2) %TypedArray%.from / of over the same

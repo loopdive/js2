@@ -137,8 +137,8 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
 export function dynamicConstruct(b: Builders, instr: Construct, prototypeMethod?: string): IrInstr[] {
-  const { callee, args } = instr;
-  b.kinds.learn(instr.result!, b.objects);
+  const { callee, args, result } = instr;
+  b.kinds.learn(result!, b.objects);
   const typeError = notConstructor(b, instr);
   return whereFunction(
     b,
@@ -146,7 +146,7 @@ export function dynamicConstruct(b: Builders, instr: Construct, prototypeMethod?
     callee,
     construction(b, instr, callee, args, typeError, prototypeMethod),
     typeError,
-  )(instr.result!);
+  )(result!);
 }
 
 /**

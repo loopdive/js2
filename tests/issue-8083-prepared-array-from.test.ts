@@ -6,8 +6,9 @@
 // (an Array otherwise); Array.of likewise. Any other iterable is the run-time abort by name, which also fixes the
 // TypedArray constructor's reading of a Set as an empty array-like. Each compile takes seconds, so sub-checks are
 // batched.
+import { runInNewContext } from "node:vm";
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -93,6 +94,51 @@ it(
       runnerOptions(),
       "the realm does not hold %Set.prototype%[Symbol.iterator]",
     );
+  },
+  SLOW,
+);
+
+// IteratorClose on an abrupt mapper: a `return` the default array iterator inherits cannot be called without the
+// iterator object, so it is refused by name; an array-like has no iterator to close. node runs each in a fresh realm:
+// they write Object.prototype or %IteratorPrototype%.
+const MAPPER_THROWS = "function () { throw new RangeError(); }";
+const CLOSED = "Array.from closing an iterator whose `return` the program defined";
+
+it(
+  "rethrows an abrupt mapper's error where no `return` is inherited, and closes no array-like",
+  async () =>
+    agreesWithNode(
+      `var log = "";
+try { Array.from([1, 2], ${MAPPER_THROWS}); } catch (e) { log += e.constructor === RangeError; }
+try { Array.from(new Int8Array([1]), ${MAPPER_THROWS}); } catch (e) { log += e.constructor === RangeError; }
+Object.prototype["return"] = function () { log += "R"; return {}; };
+try { Array.from({ length: 2, 0: 1 }, ${MAPPER_THROWS}); } catch (e) { log += e.constructor === RangeError; }
+var out = log;`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  SLOW,
+);
+
+it.each([
+  ["Object.prototype, over an Array", 'Object.prototype["return"] = R;', "Array.from([1, 2], M);"],
+  ["Object.prototype, over a TypedArray", 'Object.prototype["return"] = R;', "Array.from(new Int8Array([1, 2]), M);"],
+  [
+    "%IteratorPrototype%",
+    'function* gen() {}\nObject.getPrototypeOf(Object.getPrototypeOf(gen.prototype))["return"] = R;',
+    "Array.from([1, 2], M);",
+  ],
+  [
+    "Object.prototype, by the mapper itself",
+    "",
+    'Array.from([1, 2], function () { Object.prototype["return"] = R; M(); });',
+  ],
+])(
+  "refuses by name the inherited `return` on %s an abrupt mapper would call",
+  async (_, setup, call) => {
+    const source = `var R = function () { return {}; };\nvar M = ${MAPPER_THROWS};\n${setup}\ntry { ${call} } catch (e) {}`;
+    await abortsAtRunTime(source, runnerOptions(), CLOSED, (program) => runInNewContext(program, {}));
   },
   SLOW,
 );

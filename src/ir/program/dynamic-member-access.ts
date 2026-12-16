@@ -842,7 +842,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
  */
 function accessSymbolKey(
   b: MemberAccessBuilders,
-  { instr, recv, key, mode }: MemberSite,
+  site: MemberSite,
   name: WellKnownSymbolName | undefined,
   result: IrValueId,
   resultType: IrType,
@@ -852,7 +852,33 @@ function accessSymbolKey(
   const prototypes =
     name === undefined ? [...new Set([...b.unheldSymbolKeys.values()].flat())] : (b.unheldSymbolKeys.get(name) ?? []);
   const spelled = name === undefined ? "a Symbol key known only at run time" : `Symbol.${name}`;
-  const guarded = prototypes.reduceRight<(s: IrValueId) => IrInstr[]>(
+  const unresolved = unmodelledKeyPath(b, site.instr, site.recv, site.key, site.mode.kind === "write");
+  return [
+    ...unresolved.instrs,
+    b.branch(
+      unresolved.unmodelled,
+      (r) => abort(`${name === undefined ? "a Symbol" : `a ${spelled}`} key reaches an unmodelled builtin object`, r),
+      unheldOwnersGuard(b, site, spelled, prototypes, resultType, ordinary, abort),
+      result,
+      resultType,
+    ),
+  ];
+}
+
+/**
+ * {@link accessSymbolKey} past its identity-only walk: `ordinary`, unless the walk from the receiver reaches one of
+ * `prototypes` before an own `key`, where the realm left out the property `spelled` names.
+ */
+function unheldOwnersGuard(
+  b: MemberAccessBuilders,
+  { instr, recv, key, mode }: MemberSite,
+  spelled: string,
+  prototypes: readonly string[],
+  resultType: IrType,
+  ordinary: Arm,
+  abort: Abort,
+): Arm {
+  return prototypes.reduceRight<Arm>(
     (otherwise, id) => (s) => {
       const { prototype: proto, precedes, instrs } = keyPathReaches(b, recv, id, key);
       const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[${spelled}]`, out);
@@ -876,23 +902,13 @@ function accessSymbolKey(
     },
     ordinary,
   );
-  const unresolved = unmodelledKeyPath(b, instr, recv, key, mode.kind === "write");
-  return [
-    ...unresolved.instrs,
-    b.branch(
-      unresolved.unmodelled,
-      (r) => abort(`${name === undefined ? "a Symbol" : `a ${spelled}`} key reaches an unmodelled builtin object`, r),
-      guarded,
-      result,
-      resultType,
-    ),
-  ];
 }
 
 /**
  * (#8083) Get(`recv`, `key`) of the well-known symbol `name` (`key` its value), a built-in's own step (GetMethod), into
- * the carrier `result`: the realm's ordinary [[Get]], behind {@link accessSymbolKey}'s aborts for a default the realm
- * omits and for a walk through an identity-only object.
+ * the carrier `result`: the realm's ordinary [[Get]], behind {@link unheldOwnersGuard}'s aborts for a default the realm
+ * omits. The caller has ruled out a walk through an identity-only object (`unmodelledKeyPath`) and one that reaches an
+ * owner in `settled` first.
  */
 export function wellKnownSymbolGet(
   b: MemberAccessBuilders,
@@ -900,11 +916,14 @@ export function wellKnownSymbolGet(
   recv: IrValueId,
   name: WellKnownSymbolName,
   key: IrValueId,
+  settled: readonly string[],
   result: IrValueId,
 ): IrInstr[] {
   const site: MemberSite = { instr, recv, key, mode: { kind: "read", receiver: recv } };
   const get: Arm = (r) => [realmCall("js.object.get", [recv, key, recv], r)];
-  return accessSymbolKey(b, site, name, result, b.carrier, get, (reason, r) => b.abort(instr, reason, r));
+  const owners = (b.unheldSymbolKeys.get(name) ?? []).filter((id) => !settled.includes(id));
+  const abort: Abort = (reason, r) => b.abort(instr, reason, r);
+  return unheldOwnersGuard(b, site, `Symbol.${name}`, owners, b.carrier, get, abort)(result);
 }
 
 /** (#7839) The builders the key-path walks ask for. */
