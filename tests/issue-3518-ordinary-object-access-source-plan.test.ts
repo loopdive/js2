@@ -2,7 +2,15 @@
 import { describe, expect, it } from "vitest";
 import { ts } from "../src/frontend/typescript.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { prepareOrdinaryObjectAccessResolver } from "../src/frontend/builtins/prepare-ordinary-object-access.js";
+import {
+  prepareOrdinaryObjectAccessResolver,
+  type OrdinaryObjectAccessLane,
+} from "../src/frontend/builtins/prepare-ordinary-object-access.js";
+const lane: OrdinaryObjectAccessLane = {
+  carries: () => false,
+  needsDynamicCarrier: () => false,
+  realmOwnsLiterals: false,
+};
 function prepare(source: string, extra: Record<string, string> = {}, name?: string) {
   const ast = analyzeMultiSource({ "./entry.ts": source, ...extra }, "./entry.ts");
   const root = ast.entryFile.statements
@@ -16,7 +24,7 @@ function prepare(source: string, extra: Record<string, string> = {}, name?: stri
   };
   visit(root);
   expect(sites.length).toBeGreaterThan(0);
-  return { ast, sites, resolver: prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, root, () => false) };
+  return { ast, sites, resolver: prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, root, lane) };
 }
 const expected = { key: "value", resultType: { kind: "val", val: { kind: "f64" } } };
 describe("source-owned ordinary property reads", () => {
@@ -103,7 +111,7 @@ describe("source-owned ordinary property reads", () => {
         p.ast.checker,
         p.ast.sourceFiles,
         declaration,
-        () => false,
+        lane,
       ).preparedOrdinaryPropertyRead(clone.sites[0]!),
     ).toBeUndefined();
   });
@@ -117,12 +125,9 @@ describe("source-owned ordinary property reads", () => {
     const access = statement.declarationList.declarations[0]?.initializer;
     if (!access || !ts.isPropertyAccessExpression(access)) throw new Error("missing property read");
     expect(
-      prepareOrdinaryObjectAccessResolver(
-        ast.checker,
-        ast.sourceFiles,
-        [statement],
-        () => false,
-      ).preparedOrdinaryPropertyRead(access),
+      prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, [statement], lane).preparedOrdinaryPropertyRead(
+        access,
+      ),
     ).toEqual(expected);
   });
 });
