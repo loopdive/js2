@@ -1,4 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ts } from "../ts-api.js";
+import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
+import { IrUnsupportedError } from "./outcomes.js";
 
 /**
  * (#7857) Generator selector evidence. A host-free lane has no IR lowering for a sync generator yet (#7850), so its
@@ -28,12 +31,48 @@ export function generatorSelectionRefusal(
   return options?.refusesGeneratorFunctions ? "generator-function" : undefined;
 }
 
-/** (#7850) from-ast lowers a sync generator to `gen.start` / `gen.yield` for the generator producer only when set. */
+/**
+ * (#7850) from-ast lowers a sync generator to `gen.start` / `gen.yield` for the generator producer only when set.
+ * (#8038) `generatorFunctionObject`: the home of the generator's own function object, which `gen.start` reads; a
+ * generator without one refuses by name.
+ */
 export interface IrGeneratorLoweringOptions {
   readonly lowersGeneratorFunctions?: true;
+  readonly generatorFunctionObject?: ModuleBindingGlobal;
 }
 
-/** The generator lowering option: (#7874) set by the Prepared lane that plans native generator frames, wasmgc standalone. */
-export function generatorLoweringOption(nativeFrames: boolean): IrGeneratorLoweringOptions {
-  return nativeFrames ? { lowersGeneratorFunctions: true } : {};
+/**
+ * The generator lowering option: (#7874) set by the Prepared lane that plans native generator frames, wasmgc
+ * standalone, with (#8038) the generator's function object home where it has one.
+ */
+export function generatorLoweringOption(
+  nativeFrames: boolean,
+  functionObject?: ModuleBindingGlobal,
+): IrGeneratorLoweringOptions {
+  if (!nativeFrames) return {};
+  return { lowersGeneratorFunctions: true, ...(functionObject && { generatorFunctionObject: functionObject }) };
 }
+
+/**
+ * (#7850) GeneratorStart runs no body statement: the body runs on the first `next`. (#8038) It hands out the home of
+ * the generator's own function object, as OrdinaryCreateFromConstructor links each generator object to its
+ * `prototype`. A generator whose binding holds no fixed function object (a written binding, a declaration in a module
+ * graph) refuses by name.
+ */
+export function generatorHome(options: IrGeneratorLoweringOptions, name: string): ModuleBindingGlobal {
+  if (options.generatorFunctionObject) return options.generatorFunctionObject;
+  throw new IrUnsupportedError(
+    "type-resolution-unsupported",
+    "build",
+    `generator ${name}: its generator objects need its function object's prototype`,
+  );
+}
+
+/**
+ * (#8038) A sync `function*` declaration, the one generator shape the Prepared path admits as a function value: its
+ * function object gets its own `prototype`, and its call a generator object.
+ */
+export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>
+  ts.isFunctionDeclaration(node) &&
+  node.asteriskToken !== undefined &&
+  !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);

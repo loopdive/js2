@@ -25,7 +25,13 @@ import {
 } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { FAMILY_PRIMITIVES, FUNCTION_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import {
+  FAMILY_PRIMITIVES,
+  FUNCTION_PROTOTYPE_ID,
+  GENERATOR_PROTOTYPE_ID,
+  ITERATOR_PROTOTYPE_ID,
+  REGEXP_PROTOTYPE_ID,
+} from "./builtin-prototype-keys.js";
 import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
@@ -103,8 +109,15 @@ export function unheldSymbolKeyOwners(
   const array = holdsFamily(program, "array") ? ["%Array.prototype%"] : [];
   const string = program.objects.wrappers.has("String") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
+  // (#8038) The generator family's own @@iterator and @@toStringTag properties, and a generator function's inherited
+  // @@toStringTag (%GeneratorFunction.prototype%'s, before %Function.prototype% on its chain).
+  const generator = holdsFamily(program, "generator");
   return new Map<WellKnownSymbolName, readonly string[]>([
-    ["iterator", [...array, ...string]],
+    ["iterator", [...array, ...string, ...(generator ? [ITERATOR_PROTOTYPE_ID] : [])]],
+    [
+      "toStringTag",
+      generator ? [GENERATOR_PROTOTYPE_ID, ...(admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [])] : [],
+    ],
     ["unscopables", array],
     ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],
     [

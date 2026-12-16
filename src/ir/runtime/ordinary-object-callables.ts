@@ -152,6 +152,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.collection-put": declaration("js.object.collection-put", [EXTERNAL, FLAGS, EXTERNAL, EXTERNAL], []),
   "js.object.collection-remove": declaration("js.object.collection-remove", [EXTERNAL, FLAGS], []),
   "js.object.collection-clear": declaration("js.object.collection-clear", [EXTERNAL], []),
+  // (#8038) A resume of a generator object's frame in the mode `selector` (`RESUME_MODE`) with the value it sends:
+  // the value the frame yields or returns; then whether that resume completed the generator.
+  "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
+  "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
   // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
   // [[ProxyHandler]].
   "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),

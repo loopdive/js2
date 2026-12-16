@@ -395,6 +395,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsRealmObject(program) ||
         holdsFamily(program, "regexp") ||
         holdsFamily(program, "collection") ||
+        holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&

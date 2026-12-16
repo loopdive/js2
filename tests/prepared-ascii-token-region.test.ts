@@ -206,6 +206,7 @@ it("keeps the original getter property access and its exact Prepared intent", ()
     ast.entryFile.statements,
     () => false,
     () => false,
+    true,
   );
   expect(ordinary.preparedOrdinaryPropertyRead(stack!)).toEqual({
     key: "stack",

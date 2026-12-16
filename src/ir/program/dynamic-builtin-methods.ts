@@ -32,6 +32,7 @@ import {
   MEMBER_ACCESS_ARM,
   canMakeWrapper,
   holdsFamily,
+  isOrdinaryObject,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -81,6 +82,42 @@ export function identityTest(
  */
 export const receiverKinds = (b: ChainBuilders, receiver: IrValueId, detached: boolean): readonly CarrierKind[] =>
   b.kinds.kindsOf(receiver).filter((kind) => detached || MEMBER_ACCESS_ARM[kind] !== "type-error");
+
+/** `then` where the object `value` carries the realm brand `brand`, else `otherwise`. */
+export const branded =
+  (b: ChainBuilders, value: IrValueId, brand: number, then: Arm, otherwise: Arm): Arm =>
+  (r) => {
+    const test = b.fresh();
+    return [
+      ...b.selectorCall("js.object.has-brand", [value], brand, test),
+      b.branch(test, then, otherwise, r, CARRIER),
+    ];
+  };
+
+/**
+ * `whole` where `value` (of `kinds`) is an object carrying `brand`, else the TypeError `message`: RequireInternalSlot
+ * (§10.1.15), into `result`.
+ */
+export function requireBrand(
+  b: ChainBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  kinds: readonly CarrierKind[],
+  brand: number,
+  message: string,
+  whole: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const mismatch: Arm = (r) => typeErrorAnswer(b, instr, message, r);
+  return b.kindChain(
+    instr,
+    value,
+    result,
+    (kind, r) => (isOrdinaryObject(kind) ? branded(b, value, brand, whole, mismatch)(r) : mismatch(r)),
+    kinds,
+    CARRIER,
+  );
+}
 
 /**
  * The wrappers' method `name` called on `receiver` through `method`, read under that name (read under another name it

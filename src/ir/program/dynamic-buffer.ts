@@ -16,12 +16,11 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { receiverKinds } from "./dynamic-builtin-methods.js";
+import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
-import { isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
-import { CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -35,42 +34,6 @@ export function toIndex(
   if (value === undefined) return [numberConst(0, result)];
   const number = b.fresh();
   return [...b.toNumber(instr, value, number), realmCall("js.object.to-index", [number], result)];
-}
-
-/** `then` where the object `value` carries the realm brand `brand`, else `otherwise`. */
-export const branded =
-  (b: ObjectStaticBuilders, value: IrValueId, brand: number, then: Arm, otherwise: Arm): Arm =>
-  (r) => {
-    const test = b.fresh();
-    return [
-      ...b.selectorCall("js.object.has-brand", [value], brand, test),
-      b.branch(test, then, otherwise, r, CARRIER),
-    ];
-  };
-
-/**
- * `whole` where `value` (of `kinds`) is an object carrying `brand`, else the TypeError `message`: RequireInternalSlot
- * (§10.1.15), into `result`.
- */
-function requireBrand(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId,
-  kinds: readonly CarrierKind[],
-  brand: number,
-  message: string,
-  whole: Arm,
-  result: IrValueId,
-): IrInstr[] {
-  const mismatch: Arm = (r) => typeErrorAnswer(b, instr, message, r);
-  return b.kindChain(
-    instr,
-    value,
-    result,
-    (kind, r) => (isOrdinaryObject(kind) ? branded(b, value, brand, whole, mismatch)(r) : mismatch(r)),
-    kinds,
-    CARRIER,
-  );
 }
 
 /** The statements `present` where the argument `value` is given and not `undefined`, else `absent`. */

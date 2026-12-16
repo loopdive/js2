@@ -612,7 +612,6 @@ export function renameDirectOperands(inst: IrInstr, rename: ReadonlyMap<IrValueI
     case "dyn.undefined":
     case "slot.read":
     case "gen.epilogue":
-    case "gen.start":
     case "try":
     case "labeled.block":
     case "extern.regex":
@@ -839,6 +838,7 @@ export function renameDirectOperands(inst: IrInstr, rename: ReadonlyMap<IrValueI
       return receiver === inst.receiver && value === inst.value ? inst : { ...inst, receiver, value };
     }
     case "await":
+    case "gen.start":
     case "gen.yield": {
       const operand = mapId(rename, inst.operand);
       return operand === inst.operand ? inst : { ...inst, operand };

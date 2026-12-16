@@ -3738,7 +3738,6 @@ export function lowerIrFunctionBody<S, Slot>(
 function collectIrUses(instr: IrInstr): readonly IrValueId[] {
   switch (instr.kind) {
     case "const":
-    case "gen.start":
       return [];
     case "call":
       return instr.args;
@@ -3948,6 +3947,7 @@ function collectIrUses(instr: IrInstr): readonly IrValueId[] {
     // microtask-queue calls; until then they're never emitted by
     // from-ast and never reach the lowerer.
     case "await":
+    case "gen.start":
     case "gen.yield":
       return [instr.operand];
     case "async.return":
