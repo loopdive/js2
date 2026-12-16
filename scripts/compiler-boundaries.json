@@ -351,6 +351,7 @@
         "src/backend/wasmgc/program/compact-record-sites.ts",
         "src/backend/wasmgc/program/compact-record-storage.ts",
         "src/backend/wasmgc/program/compact-records.ts",
+        "src/backend/wasmgc/program/cursor-guard-proofs.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
         "src/backend/wasmgc/program/literal-property-key.ts",
@@ -2579,6 +2580,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/compact-records.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/cursor-guard-proofs.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

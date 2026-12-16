@@ -58,7 +58,9 @@ function checkedMap({ object, state }: NativeReceiverSlots, value: number, map: 
   ];
 }
 
-function liveField(
+/** For a checked map and a hashed key, return only an exact slot. The caller
+ * must still reject tombstones and apply its own descriptor-kind policy. */
+export function hintedPropertyCell(
   { propMap, propEntry, hashedString }: NativeReceiverSlots,
   at: { map: number; cell: number },
   key: number,
@@ -73,6 +75,13 @@ function liveField(
     ...buildExactObjectKeyMatch(propEntry, at.cell, key),
     eqz,
     miss,
+  ];
+}
+
+function liveField(s: NativeReceiverSlots, at: { map: number; cell: number }, key: number): Instr[] {
+  const { propEntry } = s;
+  return [
+    ...hintedPropertyCell(s, at, key),
     ...maskOwnDataEntryFlags(propEntry, at.cell),
     miss,
     get(at.cell),

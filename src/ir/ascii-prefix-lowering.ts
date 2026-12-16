@@ -203,6 +203,9 @@ function emitAsciiTokenRegion(
     locations: literal(plan.locations),
     override: literal(plan.override),
     version: literal(plan.version),
+    preserve: literal(plan.skip?.preserve ?? ""),
+    skip: literal(plan.skip?.method ?? ""),
+    skipSource: literal(plan.skip?.source ?? ""),
   };
   const result = b.emitCall(
     irIntrinsicFuncRef("js.object.try-ascii-token-region"),
@@ -210,6 +213,9 @@ function emitAsciiTokenRegion(
       ...ASCII_TOKEN_REGION_FIELDS.map((name) => operand[name]),
       ...ints(b, plan.words),
       ...ints(b, punctuation?.bitmap ?? [0, 0, 0, 0]),
+      ...ints(b, plan.skip?.consume ?? [0, 0, 0, 0]),
+      ...ints(b, plan.skip?.exit ?? [0, 0, 0, 0]),
+      b.emitConst({ kind: "i32", value: plan.skip ? 1 : 0 }, IR_I32),
     ],
     IR_I32,
   )!;
@@ -243,7 +249,9 @@ function emitAsciiTokenRegion(
   b.emitIfStmt({ cond: admitted, then, else: [] });
 }
 
-/** The specialized source suffix begins after the context and preceding source effect. */
+/** Keep the context producer in source order. A proven skip branch may be
+ * covered by the same transaction. On a miss execution resumes at this
+ * statement with neither the context test nor the advance performed. */
 export function emitAsciiTokenRegionAt(
   statement: ts.Statement,
   cx: {
@@ -259,9 +267,11 @@ export function emitAsciiTokenRegionAt(
   if (cx.returnType?.kind !== "dynamic" || cx.sourceMap || cx.noEarlyReturn || !createsFunctionObjects(cx.resolver))
     return;
   const body = statement.parent;
-  if (!body || !ts.isBlock(body) || body.statements[2] !== statement || body.statements.length !== 6) return;
+  if (!body || !ts.isBlock(body) || body.statements.length !== 6) return;
+  if (body.statements[1] !== statement && body.statements[2] !== statement) return;
   const region = planAsciiTokenRegion(body);
-  if (region?.first === statement) emitAsciiTokenRegion(cx.builder, region, cx.scope, host);
+  if (region && (region.skip ? body.statements[1] : region.first) === statement)
+    emitAsciiTokenRegion(cx.builder, region, cx.scope, host);
 }
 
 /** A successful native scan has the same continuation as the source break. */

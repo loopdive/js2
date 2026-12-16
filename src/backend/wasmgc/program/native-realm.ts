@@ -1022,6 +1022,16 @@ function hasLayoutOpportunity(realm: NativeRealmRequirements): boolean {
   return false;
 }
 
+const cursorFeatures = new Set<NativeSourceObjectFeature>([
+  "js.object.try-array-tail-read",
+  "js.object.try-ascii-token-region",
+  "js.object.scan-ascii-terminator",
+  "js.object.advance-ascii-prefix",
+  "js.object.ascii-switch-exit",
+  "js.object.scan-proven-trivia",
+  "js.object.scan-ascii-word",
+]);
+
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
 export interface EmittedNativeRealmSlots {
   readonly numericCarriers?: NativeNumberSlots;
@@ -1097,6 +1107,9 @@ export function requireCompletedNativeRuntimeSlots(
         }
       : undefined;
   const methods = pack && hasLayoutOpportunity(pack.requirements);
+  const cursors = sourceObjects
+    .filter(({ feature }) => cursorFeatures.has(feature))
+    .map(({ token }) => tx.physicalIndex(token));
   const accessor = methods && invocation && nativeInvocationAccessorCalls(tx, invocation);
   const predicates = [
     number?.dynamicValues?.isUndefined,
@@ -1107,10 +1120,17 @@ export function requireCompletedNativeRuntimeSlots(
     ...(pack &&
       k &&
       invocation?.receiver &&
-      (methods || records) && {
+      (methods || records || cursors.length > 0) && {
         receiverLayout: {
           records,
           recordsOnly: !methods,
+          ...(cursors.length > 0 && {
+            cursor: {
+              functions: cursors,
+              methodBag: k.asciiMethodBag?.typeIndex,
+              sameValue: tx.physicalIndex(k.sameValue.sameValue),
+            },
+          }),
           ...(values &&
             number?.dynamicValues?.toBoolean && {
               fieldTest: {

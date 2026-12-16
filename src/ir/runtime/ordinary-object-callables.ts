@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import {
-  ASCII_TOKEN_REGION_BITMAP,
-  ASCII_TOKEN_REGION_BITMAP_WORDS,
-} from "../../shared/contracts/ascii-token-region.js";
+import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -236,7 +233,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     "js.object.try-ascii-token-region",
     [
       ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNAL),
-      ...Array.from({ length: 2 * ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
+      ...Array.from({ length: ASCII_TOKEN_REGION_PARAMETERS - ASCII_TOKEN_REGION_BITMAP }, () => I32),
     ],
     [I32],
   ),
