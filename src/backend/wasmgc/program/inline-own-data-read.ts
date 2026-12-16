@@ -54,6 +54,20 @@ function ownDataProbe(fast: Block, getter: WasmFunction) {
   return { prefix, successfulRead, scratches };
 }
 
+/** Reuse only the live data hit. Both miss exits now lead to the same slow
+ * continuation. An accessor must still receive the original receiver. */
+export function normalizedOwnRead(fast: Block, getter: WasmFunction): Instr[] {
+  const probe = ownDataProbe(fast, getter);
+  if (!probe) return [];
+  return [
+    {
+      op: "block",
+      blockType: { kind: "empty" },
+      body: [...probe.prefix, ...probe.successfulRead, { op: "return" }],
+    },
+  ];
+}
+
 type Probe = NonNullable<ReturnType<typeof ownDataProbe>>;
 
 function inlineOwnDataReads(
