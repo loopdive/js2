@@ -2,12 +2,12 @@
 
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
-import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 
 import { fusePropertyConsumers, type NativeNumberSlots } from "./fused-property-numbers.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
@@ -16,15 +16,14 @@ import { compactRecords } from "./compact-records.js";
 import { specializeCursorGuards } from "./cursor-guard-proofs.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-interface GuardedReadSlots {
+interface ReadSlots {
+  readonly probes?: readonly number[];
   readonly receiverLayout?: NativeReceiverSlots;
   readonly numbers?: NativeNumberSlots;
   readonly get: number;
-  readonly guard: number;
-  readonly normalize: number;
 }
 
-type PropertyReadSlots = GuardedReadSlots | { readonly get: number; readonly receiverLayout: NativeReceiverSlots };
+type PropertyReadSlots = ReadSlots | (ReadSlots & { readonly guard: number; readonly normalize: number });
 
 const slotsByTypes = new WeakMap<readonly TypeDef[], PropertyReadSlots>();
 const anyref = { kind: "anyref" } as const;
@@ -41,27 +40,6 @@ export function registerPropertyReadSlots(types: readonly TypeDef[], slots: Prop
 export function copyPropertyReadSlots(original: readonly TypeDef[], copy: readonly TypeDef[]): void {
   const slots = slotsByTypes.get(original);
   if (slots) registerPropertyReadSlots(copy, slots);
-}
-
-type Rewrite = (instructions: Instr[]) => Instr[];
-function rewriteChildren(op: Instr, rewrite: Rewrite): Instr {
-  switch (op.op) {
-    case "block":
-    case "loop":
-    case "try_table":
-      return { ...op, body: rewrite(op.body) };
-    case "if":
-      return { ...op, then: rewrite(op.then), ...(op.else && { else: rewrite(op.else) }) };
-    case "try":
-      return {
-        ...op,
-        body: rewrite(op.body),
-        catches: op.catches.map((entry) => ({ ...entry, body: rewrite(entry.body) })),
-        ...(op.catchAll && { catchAll: rewrite(op.catchAll) }),
-      };
-    default:
-      return op;
-  }
 }
 
 /** Move the source read's receiver selection behind the ordinary data-descriptor fast path. */
@@ -95,8 +73,15 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     layout && !layout.recordsOnly
       ? specializeReceiverReads(mod, layout, { get: slots.get, fused }, rewriteChildren)
       : undefined;
-  const direct = (layout: NativeReceiverSlots | undefined) =>
-    withoutSites(specializeCursorGuards(receiverReads(closed, layout)?.module ?? closed, layout, rewriteChildren));
+  const direct = (layout: NativeReceiverSlots | undefined) => {
+    const consumed =
+      slots.numbers && slots.probes?.length
+        ? fusePropertyConsumers(closed, slots.numbers, slots.probes, layout?.object, rewriteChildren)
+        : closed;
+    return withoutSites(
+      specializeCursorGuards(receiverReads(consumed, layout)?.module ?? consumed, layout, rewriteChildren),
+    );
+  };
   if (!("guard" in slots)) return direct(slots.receiverLayout);
 
   const normalizeType = signature(slots.normalize);
@@ -152,8 +137,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   const table = closed.globals.length;
   const diagnosticSlots: Instr[] = [];
   const pairs = new Map<number, Map<number, number>>();
-  const isCall = (op: Instr | undefined, target: number): op is Extract<Instr, { op: "call" }> =>
-    op?.op === "call" && physicalFunctionIndex(closed, op.funcIdx) === target;
+  const isCall = directCallMatcher(closed);
   const isGlobal = (op: Instr | undefined) => op?.op === "global.get" && !closed.globals[op.index]?.mutable;
   const diagnosticSlot = (undefinedMessage: number, nullMessage: number) => {
     let second = pairs.get(undefinedMessage);
@@ -288,8 +272,9 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
       },
     ],
   } satisfies M;
+  const getters = [slots.get, helper, ...(slots.probes ?? [])];
   const consumed = slots.numbers
-    ? fusePropertyConsumers(emitted, slots.numbers, [slots.get, helper], objectTest.typeIdx, rewriteChildren)
+    ? fusePropertyConsumers(emitted, slots.numbers, getters, objectTest.typeIdx, rewriteChildren)
     : emitted;
   // Fingerprint the actual uninstrumented module. Only the remaining original
   // owners contribute profiling sites, never the appended layout helpers.

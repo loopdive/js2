@@ -4648,8 +4648,8 @@ interface LocalNameStorage {
 }
 
 /**
- * (#7291) The role of an owned-append builder slot. A presized builder's loop
- * bound is evaluated here, before the loop, into a sibling f64 slot.
+ * (#7291) The role of an owned-append builder slot; (#8051) a string binding's only, since a dynamic-widened one
+ * appends through the dynamic `+`. A presized builder's loop bound is evaluated here, into a sibling f64 slot.
  */
 function stringBuilderRole(
   declaration: ts.VariableDeclaration | ts.BindingElement,
@@ -4696,7 +4696,7 @@ function bindLocalName(
       const slotIndex = cx.builder.declareSlot(
         name,
         representation.storageType,
-        stringBuilderRole(declaration, name, cx),
+        representation.asType?.kind === "string" ? stringBuilderRole(declaration, name, cx) : {},
       );
       cx.builder.emitSlotWrite(slotIndex, value);
       if (promoteI32Slot) {

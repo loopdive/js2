@@ -1,9 +1,9 @@
 {
-  "generated": "2026-12-15",
+  "generated": "2026-12-16",
   "threshold": 1500,
-  "totalCeiling": 1090359,
+  "totalCeiling": 1096697,
   "files": {
-    "src/backend/wasmgc/resources/native-source-objects.ts": 1517,
+    "src/backend/wasmgc/resources/native-source-objects.ts": 1512,
     "src/codegen-linear/index.ts": 5791,
     "src/codegen-linear/runtime.ts": 4195,
     "src/codegen/any-helpers.ts": 2182,
@@ -72,7 +72,7 @@
     "src/codegen/property-access-dispatch.ts": 5101,
     "src/codegen/property-access.ts": 6193,
     "src/codegen/regexp-standalone.ts": 6468,
-    "src/codegen/registry/imports.ts": 1887,
+    "src/codegen/registry/imports.ts": 1882,
     "src/codegen/stack-balance.ts": 3424,
     "src/codegen/statements/control-flow.ts": 1947,
     "src/codegen/statements/for-of-destructuring.ts": 2954,
@@ -103,7 +103,7 @@
     "src/ir/lower-generic.ts": 4343,
     "src/ir/module-bindings.ts": 2977,
     "src/ir/prepared-component-dependencies.ts": 1781,
-    "src/ir/program-source.ts": 1615,
+    "src/ir/program-source.ts": 1605,
     "src/ir/propagate.ts": 1702,
     "src/ir/runtime/manifest.ts": 2399,
     "src/ir/runtime/verify.ts": 3168,
@@ -111,7 +111,7 @@
     "src/ir/select.ts": 14580,
     "src/package-linker.ts": 2136,
     "src/runtime.ts": 4771,
-    "src/runtime/contracts/native-realm-catalog.ts": 1528,
+    "src/runtime/contracts/native-realm-catalog.ts": 1523,
     "src/runtime/iterator-polyfills.ts": 1516
   }
 }

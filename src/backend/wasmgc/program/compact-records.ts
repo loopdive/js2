@@ -194,6 +194,7 @@ export function compactRecords<M extends PhysicalModuleStorage>(
   for (const [i, kind] of [
     [getter, "get"],
     [fused, "get"],
+    ...(source.fieldRead === undefined ? [] : [[source.fieldRead, "get"] as const]),
     [source.set, "set"],
     ...(source.replace === undefined ? [] : [[source.replace, "replace"] as const]),
     ...slots.initializers.map(

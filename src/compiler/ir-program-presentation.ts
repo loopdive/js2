@@ -929,16 +929,20 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     const get = slots?.find((row) => row.feature === "js.object.get");
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
     const receiverLayout = runtime?.receiverLayout;
-    if (get && guard && normalize?.space === "function")
-      registerPropertyReadSlots(mod.types, {
-        get: get.index,
-        guard: guard.index,
-        normalize: normalize.index,
-        numbers: runtime?.numericCarriers,
-        receiverLayout,
-      });
-    else if (get && receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor))
-      registerPropertyReadSlots(mod.types, { get: get.index, receiverLayout });
+    if (get) {
+      // Numeric consumers need the read identity even when no compact allocation is possible.
+      const probes = slots!
+        .filter(
+          ({ feature }) =>
+            feature === "js.object.try-array-index-read" || feature === "js.object.try-element-field-read",
+        )
+        .map(({ index }) => index);
+      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes };
+      if (guard && normalize?.space === "function")
+        registerPropertyReadSlots(mod.types, { ...reads, guard: guard.index, normalize: normalize.index });
+      else if (probes.length || (receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor)))
+        registerPropertyReadSlots(mod.types, reads);
+    }
   }
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,

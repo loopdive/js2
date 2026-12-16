@@ -4,7 +4,7 @@ import { localGet, localSet, localSlotTable } from "../../../runtime/wasmgc/valu
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { emitFalseFieldTests } from "./literal-field-tests.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { boundFieldValue, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -29,8 +29,7 @@ export function trailingFieldTests(
   if (!reads || !test || fused === undefined || ops.at(-1)?.op !== "return") return;
   const answer = ops.at(-2);
   if (answer?.op !== "local.get" && answer?.op !== "global.get" && answer?.op !== "call") return;
-  const calls = (op: Instr | undefined, target: number) =>
-    op?.op === "call" && physicalFunctionIndex(mod, op.funcIdx) === target;
+  const calls = directCallMatcher(mod);
   let start = ops.length - 2;
   const keys: number[] = [];
   let owner: number | undefined, root: number | undefined;

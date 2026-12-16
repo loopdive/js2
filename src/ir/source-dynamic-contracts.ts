@@ -588,6 +588,7 @@ export function programDynamicContracts(
           (node) => topLevelThis(node) === "script",
           globals,
           scriptReceiverWrites,
+          sourceGoal(startupSources[0]!) === "script",
         )
       : undefined;
   const source = programObjects(
