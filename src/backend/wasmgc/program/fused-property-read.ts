@@ -294,10 +294,11 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     receivers && layout?.fieldTest ? fuseFieldTests(bound, layout, layout.fieldTest, helper, rewriteChildren) : bound;
   const complete = finalize(specializeCursorGuards(fields, layout, rewriteChildren));
   const moved = receivers && passReceiverArguments(complete, receivers.argumentsLayout);
-  // Training fingerprints the same module as plain emission. The profiled
-  // reads follow their method body, never the adapter or duplicated bridge.
+  // Training fingerprints the same module as plain emission. Move the
+  // original sites off adapters, then cover each actual copy independently.
   if (owners && moved) {
-    for (const [original, body] of moved) if (owners.delete(original)) owners.add(body);
+    for (const [original, body] of moved.entries) if (owners.delete(original)) owners.add(body);
+    for (const [wrapper, body] of moved.inlined) if (owners.has(body)) owners.add(wrapper);
   }
   return training
     ? profileOwnDataReads(complete, training, {
