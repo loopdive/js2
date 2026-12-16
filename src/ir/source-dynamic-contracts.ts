@@ -424,6 +424,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller.
      */
     readonly realmBuiltinCaller?: () => boolean;
+    /** (#8071) The program holds the Promise family: module-init ends with the drain of the realm's job queue. */
+    readonly realmJobs?: () => boolean;
     /**
      * (#7471) The helper a `delete` of a member calls: its enclosing code's strictness, the rule a dynamic PutValue's
      * failure follows (unknown code is strict, as there).
@@ -731,6 +733,7 @@ export function programDynamicContracts(
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,
+          realmJobs: () => builtinCaller && source.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
           dynamicForInPlan: () => FOR_IN_PLAN,

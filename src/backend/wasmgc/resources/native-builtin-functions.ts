@@ -118,6 +118,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly regexp?: TypeReservation;
   /** (#7932) Where the realm holds the buffer family: the carrier of an ArrayBuffer and a DataView. */
   readonly buffer?: TypeReservation;
+  /** (#8071) Where the realm holds promises: their carrier. */
+  readonly promise?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
   readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
@@ -232,6 +234,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "regexp",
           "collection",
           "buffer",
+          "promise",
           "algorithms",
           "indexKey",
         ].includes(key),
@@ -294,17 +297,21 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     )
       fail("a keyed collection is not an ordinary carrier with its private entry slots");
   }
-  if (d.buffer) {
-    const shape = d.buffer.object;
-    if (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true)
-      fail("the buffer carrier is not a final subtype of the ordinary carrier");
+  for (const [name, carrier] of [
+    ["buffer", d.buffer],
+    ["promise", d.promise],
+  ] as const) {
+    const shape = carrier?.object;
+    if (shape && (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true))
+      fail(`the ${name} carrier is not a final subtype of the ordinary carrier`);
   }
   const subtyped =
     wrapperSubtypes ||
     d.date !== undefined ||
     d.regexp !== undefined ||
     d.collection !== undefined ||
-    d.buffer !== undefined;
+    d.buffer !== undefined ||
+    d.promise !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
@@ -386,6 +393,7 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.collection) tx.assertTypeReservation(d.collection);
   if (d.regexp) tx.assertTypeReservation(d.regexp);
   if (d.buffer) tx.assertTypeReservation(d.buffer);
+  if (d.promise) tx.assertTypeReservation(d.promise);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
   const holdsString = d.wrappers?.selectors.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")) === true;

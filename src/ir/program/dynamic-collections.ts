@@ -27,6 +27,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   callbackCall,
   getNamed,
+  operand,
   realmCall,
   requiresNew,
   typeErrorAnswer,
@@ -48,13 +49,6 @@ type Algorithm = (
   operands: Operands,
   result: IrValueId,
 ) => IrInstr[];
-
-/** The operand `value`, or `undefined` where the call passes none. */
-function operand(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId | undefined) {
-  if (value !== undefined) return { value, instrs: [] };
-  const absent = b.fresh();
-  return { value: absent, instrs: [b.intrinsic(instr, "js.value.undefined", [], absent)] };
-}
 
 /** `key` with -0 as +0 into `result` (§24.1.3.9 step 5): the one difference between SameValue and SameValueZero. */
 function canonicalKey(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, result: IrValueId): IrInstr[] {

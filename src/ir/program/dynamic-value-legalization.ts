@@ -80,12 +80,16 @@ import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynam
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
   REALM_BUILTIN_CALL_HELPER,
+  REALM_DRAIN_JOBS_HELPER,
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.js";
+import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
+import type { Call } from "./builtin-method-algorithms.js";
+import { drainJobs } from "./dynamic-promise-jobs.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
@@ -177,6 +181,17 @@ function valueUses(
   const indexOf = updatedSlots.size && holdsFamily(program, "array") ? loopIndex : undefined;
   return { useCounts, sourceEntries, guardSourceEntries, indexOf };
 }
+
+/** The front end's helper calls whose algorithm one module writes with the legalization's builders, by symbol. */
+const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: Call) => IrInstr[]> = new Map([
+  [PREPARED_WITH_OBJECT, dynamicWithObject],
+  [IR_DYNAMIC_IN, dynamicHasProperty],
+  [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
+  [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
+  [IR_DYN_STRING_CALL, dynamicStringCall],
+  [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
+  [REALM_DRAIN_JOBS_HELPER, drainJobs],
+]);
 
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
@@ -410,14 +425,10 @@ export function legalizeDynamicValues(
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
-        if (symbol === PREPARED_WITH_OBJECT) return dynamicWithObject(objectStatics, instr);
-        if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
-        if (symbol === IR_DYN_FOR_OF_ARRAY) return dynamicForOfArray(objectStatics, instr);
-        if (symbol === IR_DYN_LENGTH_OF_ARRAY_LIKE) return dynamicLengthOfArrayLike(objectStatics, instr);
-        if (symbol === IR_DYN_STRING_CALL) return dynamicStringCall(objectStatics, instr);
+        const helper = symbol === undefined ? undefined : HELPER_ALGORITHMS.get(symbol);
+        if (helper !== undefined) return helper(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
-        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
         const conversion = symbol === undefined ? undefined : conversions.sharedConversion(instr, symbol);
         if (conversion) return conversion;
         const selector = symbol === undefined ? undefined : sourceRealmSelector(symbol, program.objects);

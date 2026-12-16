@@ -175,6 +175,7 @@ import {
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
@@ -191,7 +192,8 @@ import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/r
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
-export interface NativeSourceObjectDependencies extends CollectionStorageDependencies, ProxyDependencies {
+export interface NativeSourceObjectDependencies
+  extends CollectionStorageDependencies, ProxyDependencies, PromiseDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
@@ -673,6 +675,7 @@ const ROWS = {
   },
   ...COLLECTION_STORAGE_ROWS,
   ...PROXY_ROWS,
+  ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {
     signature: {
       params: [
