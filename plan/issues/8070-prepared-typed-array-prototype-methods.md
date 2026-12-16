@@ -75,6 +75,28 @@ Acceptance:
 
 ## Result
 
-(see below)
+Measured 2026-12-16, census `scripts/ir-census/prepared-census.mts --harness real --jobs 1`, on a loaded shared box.
+Base = clean main 0af7bfaa (`/home/user/wt-base`); branch = this change on the same main. ES5 base = the sample's
+census on main a68dffe5 (`/home/user/lanes/s5-main.fixed.jsonl`).
+
+| Set | Files | Base pass | Branch pass | Pass → not pass |
+| --- | --- | --- | --- | --- |
+| ES2015 `built-ins/TypedArray/prototype/**`, every 3rd | 216 | 6 | 61 | 0 |
+| ES2015 `built-ins/TypedArrayConstructors/**`, every 3rd | 105 | 51 | 51 | 0 |
+| ES5 sample `/home/user/lanes/s5.txt`, whole | 1,200 | 978 | 988 | 0 |
+
+The ten ES5 gains are eval / global-object files: main's commits between a68dffe5 and 0af7bfaa, not this change.
+
+What blocks the subset's other files (branch run, 209 not passing): `Array.from` (24, the harness's `makeArray` behind
+`makeCtorArg`), the constructors' unmodelled `from` / `of` keys (≈26), the run-time abort of a method without an
+algorithm yet (`set` 14, `map` 12, `filter` 10, `slice` 10, `subarray` 10, `copyWithin` 9, `lastIndexOf` 6,
+`reduceRight` 6, `findIndex` 5, …), %TypedArray.prototype%'s remaining keys (`@@iterator`, `@@toStringTag`,
+`toString`: 18), the TypedArray internal methods #7978 refuses (14), and a getter called through a value (7: the
+buffer family's getters have no call rung).
+
+Next slices: (1) `Array.from` over an Array and an array-like with a mapper (most of the method files call the
+harness's `makeCtorArg`); (2) TypedArraySpeciesCreate (the realm constructors' identity, `constructor` read) for
+`slice`, `subarray`, `map`, `filter`; (3) `set`, `copyWithin`, `lastIndexOf`, `reduce`/`reduceRight`, `find*`, `some`
+over the same `Elements` seam; (4) call rungs for the buffer family's getters.
 
 Test: `tests/issue-8070-prepared-typed-array-methods.test.ts`.
