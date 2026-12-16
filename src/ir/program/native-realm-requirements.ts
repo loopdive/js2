@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { KEYED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
+import { PROMISE_RESOLVING_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { globalObjectEnumeration, realmGlobalMayHold } from "./builtin-prototype-keys.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
@@ -377,6 +378,8 @@ const pinnedMembers =
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
+/** (#8071) The Promise family with the resolving functions' built-ins. */
+const PROMISE_HELD = [...familyIntrinsics(["Promise"]), ...Object.values(PROMISE_RESOLVING_FUNCTIONS)];
 /** (#7932) What a realm holding the buffers holds whatever the program reads. */
 const BUFFER_BASE = [
   ...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
@@ -547,8 +550,23 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: familyIntrinsics(["Proxy"]),
     throws: ["%TypeError%"],
   },
-  // (#8040) The Promise family: `Promise`, its prototype and their members, held whole where the IR reads one.
-  { members: familyIntrinsics(["Promise"]), contracts: new Set(), base: familyIntrinsics(["Promise"]) },
+  // (#8040) The Promise family: `Promise`, its prototype and their members, held whole where the IR reads one;
+  // (#8071) with the resolving functions' built-ins and the promise and job contracts.
+  {
+    members: PROMISE_HELD,
+    contracts: new Set([
+      "js.object.create-promise",
+      "js.object.promise-state",
+      "js.object.promise-result",
+      "js.object.promise-settle",
+      "js.object.promise-react",
+      "js.object.promise-claim",
+      "js.object.enqueue-job",
+      "js.object.take-jobs",
+    ]),
+    base: PROMISE_HELD,
+    throws: ["%TypeError%"],
+  },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {

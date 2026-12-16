@@ -9,7 +9,11 @@ import {
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
-import { PROMISE_FAMILY } from "../../shared/contracts/promise-members.js";
+import {
+  NATIVE_PROMISE_METHODS,
+  PROMISE_FAMILY,
+  PROMISE_RESOLVING_FUNCTIONS,
+} from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
@@ -452,6 +456,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "DataView.prototype": DATA_VIEW_METHODS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
+  "Promise.prototype": NATIVE_PROMISE_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -922,7 +927,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...plainObjectIds(REFLECT),
   ...GENERATOR_OBJECT_IDS,
   ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
-  ...familyRows(...PROMISE_FAMILY).map(({ id }) => id),
+  ...promiseRows().map(({ id }) => id),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -1165,6 +1170,13 @@ function familyRows(
       callable(getterId, `get ${getter}`, 0, `get ${prototype}.${getter}`, needs, [], false, "native"),
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
+}
+/** (#8040) §27.2's rows; (#8071) the resolving functions' built-ins, which no property reaches. */
+function promiseRows(): NativeRealmIntrinsic[] {
+  const resolving = Object.entries(PROMISE_RESOLVING_FUNCTIONS).map(([kind, id]) =>
+    callable(id, kind, 1, `Promise ${kind} functions`, [], [], false, "native"),
+  );
+  return [...familyRows(...PROMISE_FAMILY), ...resolving.map((row) => ({ ...row, heldWith: row.id }))];
 }
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 const bigintRows = (): NativeRealmIntrinsic[] =>
@@ -1493,7 +1505,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
     ...bigintRows(),
     ...symbolRows(),
-    ...familyRows(...PROMISE_FAMILY),
+    ...promiseRows(),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
     ...generatorRows(),

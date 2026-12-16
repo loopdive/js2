@@ -4,6 +4,7 @@ import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { generatorMethod } from "./dynamic-generators.js";
+import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
@@ -94,6 +95,8 @@ import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 export interface BuiltinRung {
   readonly name?: string;
   readonly thisless?: boolean;
+  /** (#8071) The realm itself calls it through a value (a job calls a thenable's `then`), whatever the source reads. */
+  readonly realmCalls?: boolean;
   readonly ids: readonly string[];
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
@@ -121,7 +124,7 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
 const identityRung = (
   id: string,
   algorithm: Algorithm,
-  named: Pick<BuiltinRung, "name" | "thisless">,
+  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls">,
 ): BuiltinRung => ({
   ...named,
   ids: [id],
@@ -130,10 +133,11 @@ const identityRung = (
 
 /**
  * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
- * (`ProgramObjects.methodValues`), the only read that reaches it other than the call `x.name(…)`.
+ * (`ProgramObjects.methodValues`), the only read that reaches it other than the call `x.name(…)`, or (#8071) the realm
+ * calls it itself.
  */
-export const heldAsValue = (program: LegalizationProgram, rung: Pick<BuiltinRung, "name">): boolean =>
-  rung.name === undefined || program.objects.methodValues.has(rung.name);
+export const heldAsValue = (program: LegalizationProgram, rung: Pick<BuiltinRung, "name" | "realmCalls">): boolean =>
+  rung.name === undefined || rung.realmCalls === true || program.objects.methodValues.has(rung.name);
 
 function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, IrInstr>): IrValueId {
   const definition = definitions.get(value);
@@ -164,8 +168,8 @@ const ARRAY_ALGORITHMS = {
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
  * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
  * family, (#7933) the keyed collections' methods where it names a collection, (#8038) %GeneratorPrototype%'s where it
- * holds a generator, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it
- * holds the Function family.
+ * holds a generator, (#8071) the Promise family's, the statics it reads as values, and `Function.prototype` (whose call
+ * answers `undefined`) where it holds the Function family.
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
@@ -286,6 +290,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name,
           }),
         )
+      : []),
+    // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
+    ...(holdsFamily(program, "promise")
+      ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
       const native = nativeObjectStatic(value)?.name;

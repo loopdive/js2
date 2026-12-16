@@ -16,11 +16,9 @@ import {
   IR_CLOSURE_PUBLISH_CONSTRUCT,
   IR_CLOSURE_RECEIVER,
   irClosureMethodReference,
-  irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
-import { argumentOf, callSpliced, closureCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { argumentOf, callSpliced, closureCall, realmCall, typeErrorThen, vectorOf } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { numberConst } from "./dynamic-value-types.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
   IS_OBJECT,
@@ -349,17 +347,7 @@ function boundConstruct(b: Builders, instr: Construct, record: IrValueId): Arm {
 /** A site's arguments as an argument vector (`js.closure.vector:N`), or null (none) where it passes none. */
 function siteVector(b: Builders, args: readonly IrValueId[], result: IrValueId): IrInstr[] {
   if (!args.length) return [{ kind: "const", value: { kind: "null", ty: CARRIER }, result, resultType: CARRIER }];
-  const length = b.fresh();
-  return [
-    numberConst(args.length, length),
-    {
-      kind: "call",
-      target: irClosureVectorReference(args.length),
-      args: [length, ...args],
-      result,
-      resultType: CARRIER,
-    },
-  ];
+  return vectorOf(b, args, result);
 }
 
 /**
