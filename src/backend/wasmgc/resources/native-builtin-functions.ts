@@ -24,6 +24,7 @@ import {
 import {
   buildBuiltinFunctionAlgorithmDefinition,
   buildBuiltinFunctionInitializer,
+  readBuiltinRealmGlobal,
   buildBuiltinFunctionMatchDefinition,
   buildBuiltinFunctionLiftedDefinition,
   buildBuiltinFunctionCallDefinition,
@@ -792,19 +793,11 @@ export function fillNativeBuiltinFunctionResources(
     fill(role, buildBuiltinFunctionSlotDefinition(d, slot));
   fill("objectPrototype", {
     locals: [],
-    body: [
-      { op: "call", funcIdx: d.initializer },
-      { op: "global.get", index: d.objectPrototype },
-    ],
+    body: readBuiltinRealmGlobal(d, d.objectPrototype),
   });
   fill("realmIdentity", {
     locals: [],
-    body: [
-      { op: "call", funcIdx: d.initializer },
-      { op: "global.get", index: d.realm },
-      { op: "ref.as_non_null" },
-      { op: "extern.convert_any" },
-    ],
+    body: [...readBuiltinRealmGlobal(d, d.realm), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
   });
   if (pack.unmodelled) tx.fillFunction(pack.unmodelled.dispatch, buildUnmodelledDispatch(d));
   fill("findOwn", buildBuiltinFunctionFindOwn(d));

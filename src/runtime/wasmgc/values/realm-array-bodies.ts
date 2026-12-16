@@ -32,9 +32,8 @@ export interface RealmArrayOperands {
   readonly entryTypeIdx: number;
   readonly mapTypeIdx: number;
   readonly boxedBooleanTypeIdx: number;
-  /** The global holding %Array.prototype%, and the realm's initializer that fills it. */
-  readonly prototype: number;
-  readonly initializer: FuncHandle;
+  /** Read %Array.prototype% after ensuring the realm has initialized. */
+  readonly readPrototype: readonly Instr[];
   readonly createWithPrototype: FuncHandle;
   /** The storage's own-entry find `(object, key) -> entry`, and the kernel's DeleteOwn `(object, key) -> i32`. */
   readonly findOwn: FuncHandle;
@@ -106,8 +105,7 @@ export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
     locals: [{ name: "array", type: { kind: "externref" } }],
     body: [
       ...requireArrayLength(d, 0),
-      call(d.initializer),
-      { op: "global.get", index: d.prototype },
+      ...d.readPrototype,
       ...asOrdinaryObject(d.objectTypeIdx),
       call(d.createWithPrototype),
       tee(array),

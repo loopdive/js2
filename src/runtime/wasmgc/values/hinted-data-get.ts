@@ -2,12 +2,10 @@
 import type { Instr } from "../../../wasm/model/instructions.js";
 import {
   BUILTIN_REALM_INITIALIZED,
-  builtinRoot,
-  hasSourceClosureLayout,
+  branchOnBuiltinMetadata,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
-import { buildClosureRootTest } from "./closure-invocation-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryField, holdsIdentityOnlyObject } from "./builtin-function-property-bodies.js";
@@ -143,16 +141,17 @@ export function buildHintedDataGet(
       op: "block",
       blockType: empty,
       body: [
-        ...buildClosureRootTest(0, d.rootTypeIdx),
+        get(0),
+        { op: "any.convert_extern" },
+        { op: "local.tee", index: base },
+        { op: "ref.test", typeIdx: d.rootTypeIdx },
         { op: "i32.eqz" },
         miss,
         ...ready(),
         ...checkedKey(),
-        get(0),
-        ...hasSourceClosureLayout(d),
-        { op: "i32.eqz" },
-        miss,
-        ...builtinRoot(d),
+        ...branchOnBuiltinMetadata(d, base),
+        get(base),
+        { op: "ref.cast", typeIdx: d.rootTypeIdx },
         ...bag(d.rootTypeIdx),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },

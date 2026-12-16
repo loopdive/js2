@@ -14,7 +14,7 @@ import type {
 import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
 import { NATIVE_ERROR_CONSTRUCTORS, OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
-import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildArrayCreateDefinition,
   buildArrayDefineDefinition,
@@ -146,8 +146,7 @@ export function fillNativeRealmArrays(
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-    prototype: nativeArrayPrototypeGlobal(d.objects),
-    initializer: d.initializer,
+    readPrototype: readBuiltinRealmGlobal(d, nativeArrayPrototypeGlobal(d.objects)),
     createWithPrototype: d.createWithPrototype,
     findOwn: d.findOrdinary,
     deleteOwn: kernel.functions.deleteOwn.handle,
