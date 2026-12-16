@@ -127,3 +127,16 @@ eval") fail on main `a68dffe5` as on this branch (their expected labels predate 
 - `func-*-no-skip-try` (8): the isolated activation grammar admits no `try`/`throw` or member calls.
 - `language/eval-code` stores (`cptn-nrml-expr-*`, `var-env-*`, `global-env-rec-*`) and parse failures: the text
   stores into a caller binding or must throw a SyntaxError at run time.
+
+### Review fixes (adversarial review, FIX-FIRST)
+
+- A strict caller's direct eval inherits a `"use strict";` directive injected into the called script. The completion
+  check now reads the statements the called unit lowers (the emitted source's) and refuses a text whose final
+  statement would be that directive: `"use strict"; eval("")` (also `";"`, `"/* c */"`) no longer completes with
+  `"use strict"`. One predicate, `completesWithUndefined` (`src/frontend/eval/script.ts`), serves the receipt, the
+  lowering's undefined fallback (an invariant error otherwise) and the restored "eval completion with a value has no
+  called unit" invariant.
+- `pairLiteralDynamicCodeSources` takes the `allowActivation` the entry's texts were found with
+  (`test262-prepared-entry.ts` passes it), instead of inferring the standalone rules from the rows: a strict entry's
+  `(0, eval)` text found without them no longer re-numbers the sites (`compileMulti` threw a pairing invariant).
+- `ExactGlobalEvalStatement` is renamed `ExactGlobalEvalCall`; `sharesScriptVar` uses early returns.

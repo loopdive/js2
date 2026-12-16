@@ -8,8 +8,9 @@ import { catchParameterIsRedeclared } from "../shared/var-declaration-lists.js";
 import { resolvesBelowScript } from "./analysis/ast-scope.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 import { mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
-import type { scriptVarProperties } from "./script-var-properties.js";
 import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
+import type { scriptVarProperties } from "./script-var-properties.js";
+
 /** The script vars whose binding is their global property (`scriptVarProperties`). */
 type ScriptVarBindings = Pick<ReturnType<typeof scriptVarProperties>, "names" | "owns" | "resolves">;
 
@@ -85,10 +86,11 @@ function hasConflictingEvalVarUse(
   const functionNames = new Set(
     [...owners].flatMap((file) => file.statements.filter(ts.isFunctionDeclaration).map((fn) => fn.name!.text)),
   );
-  const sharesScriptVar = (name: ts.Identifier) =>
-    !functionNames.has(name.text) &&
-    (scriptVars?.resolves(name) ||
-      (ts.isVariableDeclaration(name.parent) && name.parent.name === name && scriptVars?.owns(name.parent))) === true;
+  const sharesScriptVar = (name: ts.Identifier): boolean => {
+    if (!scriptVars || functionNames.has(name.text)) return false;
+    if (scriptVars.resolves(name)) return true;
+    return ts.isVariableDeclaration(name.parent) && name.parent.name === name && scriptVars.owns(name.parent);
+  };
   return files.some((file) => {
     const published = owners.has(file);
     const visit = (node: ts.Node): true | undefined => {

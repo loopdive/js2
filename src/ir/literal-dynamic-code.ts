@@ -28,6 +28,7 @@ import { ts } from "../ts-api.js";
 import { foldedEvalDeclarationNames } from "../frontend/eval/declaration-names.js";
 import {
   bindsOrEvaluates,
+  completesWithUndefined,
   foldedEvalStaticSyntaxError,
   hasHtmlLikeComment,
   hasScriptOnlyEarlyError,
@@ -141,7 +142,7 @@ export function literalDynamicCodeTexts(
 }
 
 /** Sloppy statement evals predate the standalone extension. Only a completion or an inherited-strict
- * statement needs the extended discovery rules when the compiler pairs and verifies the supplied sources. */
+ * statement needs the extended discovery rules when the compiler verifies the supplied sources. */
 function needsStandaloneGlobalEval(
   rows: readonly { readonly kind: LiteralDynamicCodeKind }[],
   entry: ts.SourceFile,
@@ -154,24 +155,19 @@ function needsStandaloneGlobalEval(
 
 /**
  * Pair the analyzed entry's qualifying sites with the `added` scripts, some of the entry's texts: a site whose text
- * did not join has no row.
+ * did not join has no row. `allowActivation` is the one `literalDynamicCodeTexts` found them with, so both number
+ * the same sites.
  */
 export function pairLiteralDynamicCodeSources(
   entry: ts.SourceFile,
   sourceFiles: readonly ts.SourceFile[],
   added: readonly LiteralDynamicCodeText[],
+  allowActivation = false,
 ): readonly LiteralDynamicCodeSource[] {
   const invalid = (detail: string): never => {
     throw new PreparedIrProgramInvariantError("invalid-prepared-data", `literal dynamic code pairing: ${detail}`);
   };
-  const sites = new Map(
-    qualifyingSites(
-      entry,
-      added.some((row) => isCallerEval(row.kind)),
-      needsStandaloneGlobalEval(added, entry),
-      added.some((row) => row.kind === "lexical-block-eval" || row.kind === "global-var-eval"),
-    ).map((site) => [site.name, site]),
-  );
+  const sites = new Map(qualifyingSites(entry, allowActivation).map((site) => [site.name, site]));
   const byName = new Map(sourceFiles.map((source) => [source.fileName, source]));
   return added.map(({ name }) => {
     const { site, kind } = sites.get(name) ?? invalid(`the analyzed entry has no site for ${name}`);
@@ -698,17 +694,15 @@ function isLexicalList(node: ts.Node): boolean {
 }
 
 /**
- * The text's completion value is its final expression statement's value, or undefined (`lowerModuleInitBody`): every
- * statement is an expression statement, or none is outside a nested function. Only an expression statement completes
- * with a value; every other statement's is empty or undefined (§14 UpdateEmpty).
+ * The text's completion value is what its called unit lowers (`lowerModuleInitBody`): the final expression statement's
+ * value when every statement is one, else undefined. The unit's statements are the emitted source's, with a directive
+ * injected for inherited strictness; that directive is no completion value, so it may not be the final statement.
  */
-function hasStaticCompletion(statements: readonly ts.Statement[]): boolean {
-  return statements.every(ts.isExpressionStatement) || !statements.some(holdsExpressionStatement);
-}
-
-function holdsExpressionStatement(node: ts.Node): boolean {
-  if (ts.isExpressionStatement(node)) return true;
-  return !ts.isFunctionLike(node) && ts.forEachChild(node, holdsExpressionStatement) === true;
+function hasStaticCompletion({ sourceFile, statements }: ParsedEvalScript): boolean {
+  const lowered = sourceFile.statements;
+  return (
+    (lowered.every(ts.isExpressionStatement) && lowered.at(-1) === statements.at(-1)) || completesWithUndefined(lowered)
+  );
 }
 
 /**
@@ -734,7 +728,7 @@ function evalScriptText(
   );
   if (script === undefined || names === undefined) return undefined;
   return !ts.isExternalModule(script.sourceFile) &&
-    (!needsCompletion || hasStaticCompletion(script.statements)) &&
+    (!needsCompletion || hasStaticCompletion(script)) &&
     names.varNames.size === 0 &&
     names.blockFunctionNames.size === 0 &&
     planModuleInitChunks(script.statements.map((node) => ({ node }))).length <= 1

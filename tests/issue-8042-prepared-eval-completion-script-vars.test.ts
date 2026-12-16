@@ -5,7 +5,14 @@
 // var shares the script var's global property.
 import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
+import { requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import {
+  preparedScriptOptions,
+  preparedScriptRefusal,
+  runPreparedScript,
+  TEST262_SCRIPT,
+} from "./helpers/prepared-script-run.js";
 
 const agrees = async (source: string) => {
   expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
@@ -49,7 +56,31 @@ describe("#8042 literal eval completion values", () => {
     ["a discarded indirect eval", 'var n = 0; (0, eval)("if (typeof n !== \\"number\\") throw 1;");'],
     ["an indirect eval from strict code", '"use strict"; if ((0, eval)("1 + 1") !== 2) throw 1;'],
     ["a parenthesized direct eval", 'if ((eval)("1; 2") !== 2) throw 1;'],
+    ["a strict direct eval's final expression", '"use strict"; if (eval("1; 2") !== 2) throw 1;'],
   ])("runs %s as node does", (_label, source) => agrees(source), 30000);
+
+  // The directive a strict caller's text inherits is injected into the called script; it is no completion value.
+  it.each(["", ";", "/* c */"])(
+    "refuses a strict direct eval(%j), whose only statement would be the directive",
+    async (text) => {
+      const source = `"use strict"; var v = eval(${JSON.stringify(text)}); if (v !== undefined) throw 7;`;
+      expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
+      expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toBeTruthy();
+    },
+  );
+
+  // A multi-source compile finds sites without the standalone rules: pairing must number them by the same rules.
+  it("refuses, without a pairing invariant, a strict entry's direct eval beside an indirect one in a multi-source compile", async () => {
+    const result = await compileMultiAfterRpc(
+      { "test.js": '"use strict"; eval("1"); (0, eval)("2");' },
+      "test.js",
+      preparedScriptOptions("test.js", TEST262_SCRIPT),
+    );
+    expect(requiredPreparedEmission(result)).toBeUndefined();
+    expect(result.errors.map(({ message }) => message)).toEqual([
+      "ir/from-ast: eval statement has no eval provider in <module-init>",
+    ]);
+  });
 
   it.each([
     ["an expression statement inside a statement", 'if (eval("if (true) 3;") !== 3) throw 1;'],
