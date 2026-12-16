@@ -114,19 +114,21 @@ else
 
   # (#7707) The queue's selection also runs the Prepared-agreement pins
   # (scripts/prepared-agreement-pins.json, which this script owns) when the
-  # change touches the IR or a named seam: a src-only change can redden them
-  # without touching a test. Only --list adds them, after the changed files and
-  # without repeating one; the pre-push run stays the changed files alone.
+  # change touches one of the manifest's triggers: the IR, a named seam, the
+  # pins' shared helper or the manifest itself. A src-only change can redden
+  # them without touching a test. Only --list adds them, FIRST, so a mass edit
+  # past the per-shard cap drops changed files rather than pins, and without
+  # repeating a changed one; the pre-push run stays the changed files alone.
   if [ "${1:-}" = "--list" ]; then
-    if ! src_out="$(git diff --name-only "$base" -- src/)"; then
-      echo "changed-root-tests: git diff of src/ against $base failed; refusing to pass unchecked." >&2
+    if ! all_out="$(git diff --name-only "$base")"; then
+      echo "changed-root-tests: git diff against $base failed; refusing to pass unchecked." >&2
       exit 1
     fi
-    if ! pins="$(printf '%s\n' "$src_out" | node scripts/lib/prepared-agreement-pins.mjs)"; then
-      echo "changed-root-tests: cannot read scripts/prepared-agreement-pins.json; refusing to pass unchecked." >&2
+    if ! pins="$(printf '%s\n' "$all_out" | node scripts/lib/prepared-agreement-pins.mjs)"; then
+      echo "changed-root-tests: cannot read the pins in scripts/prepared-agreement-pins.json; refusing to pass unchecked." >&2
       exit 1
     fi
-    printf '%s\n%s\n' "$changed" "$pins" | awk 'NF && !seen[$0]++'
+    printf '%s\n%s\n' "$pins" "$changed" | awk 'NF && !seen[$0]++'
     exit 0
   fi
 fi

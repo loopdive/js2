@@ -33,10 +33,10 @@ const REPO_ROOT = resolve(__dirname, "..", "..");
 const SELECTOR = join(REPO_ROOT, "scripts", "hooks", "changed-root-tests.sh");
 const PINS_LIB = join(REPO_ROOT, "scripts", "lib", "prepared-agreement-pins.mjs");
 const FIXTURE_PINS = {
-  triggers: ["src/ir/", "src/checker/oracle.ts"],
+  triggers: ["src/ir/", "src/checker/oracle.ts", "scripts/prepared-agreement-pins.json"],
   files: [
     { path: "tests/pin-a.test.ts", seconds: 1 },
-    { path: "tests/issue-2.test.ts", seconds: 1 },
+    { path: "tests/pin-b.test.ts", seconds: 1 },
   ],
 };
 
@@ -116,6 +116,8 @@ exit "\${PNPM_RC:-0}"
     writeFileSync(join(repo, "scripts", "prepared-agreement-pins.json"), JSON.stringify(FIXTURE_PINS));
     git(repo, "add", "scripts");
     commitFile(repo, "tests/old.test.ts", "main");
+    commitFile(repo, "tests/pin-a.test.ts", "a pin");
+    commitFile(repo, "tests/pin-b.test.ts", "a pin that a branch also changes");
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
     // A merge group of two PRs: neither is on main yet.
     git(repo, "checkout", "-q", "-b", "queue");
@@ -209,13 +211,24 @@ exit "\${PNPM_RC:-0}"
     }
   };
 
-  it("(#7707) --list adds the pins after the changed files when src/ir changes, without repeating one", () => {
-    onSrcBranch("ir-change", ["src/ir/lower.ts"], () => {
+  it("(#7707) --list puts the pins before the changed files when src/ir changes, without repeating one", () => {
+    onSrcBranch("ir-change", ["src/ir/lower.ts", "tests/pin-b.test.ts"], () => {
       expect(select(repo, ["--list"]).stdout.trim().split("\n")).toEqual([
+        "tests/pin-a.test.ts",
+        "tests/pin-b.test.ts",
         "tests/issue-1.test.ts",
         "tests/issue-2.test.ts",
-        "tests/pin-a.test.ts",
       ]);
+    });
+  });
+
+  it("(#7707) fails the selection of any change when a pinned file is missing", () => {
+    onSrcBranch("pin-deleted", [], () => {
+      git(repo, "rm", "-q", "tests/pin-a.test.ts");
+      git(repo, "commit", "-q", "-m", "delete a pin");
+      const r = select(repo, ["--list"]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("pinned file(s) missing: tests/pin-a.test.ts");
     });
   });
 
@@ -234,7 +247,7 @@ exit "\${PNPM_RC:-0}"
     try {
       const r = select(repo, ["--list"]);
       expect(r.status).toBe(1);
-      expect(r.stderr).toContain("cannot read scripts/prepared-agreement-pins.json");
+      expect(r.stderr).toContain("cannot read the pins in scripts/prepared-agreement-pins.json");
     } finally {
       git(repo, "checkout", "--", "scripts/prepared-agreement-pins.json");
     }
@@ -406,7 +419,13 @@ exit "\${PNPM_RC:-0}"
 
   it("(#7707) the real pin manifest names existing root test files within the per-shard budget", () => {
     const manifest = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "prepared-agreement-pins.json"), "utf8"));
-    expect(manifest.triggers).toEqual(["src/ir/", "src/codegen/registry/imports.ts", "src/checker/oracle.ts"]);
+    expect(manifest.triggers).toEqual([
+      "src/ir/",
+      "src/codegen/registry/imports.ts",
+      "src/checker/oracle.ts",
+      "tests/helpers/prepared-node-agreement.ts",
+      "scripts/prepared-agreement-pins.json",
+    ]);
     const paths = manifest.files.map((pin: { path: string }) => pin.path);
     expect(new Set(paths).size).toBe(paths.length);
     for (const path of paths) {

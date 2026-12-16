@@ -9,13 +9,15 @@
 // parks every IR PR). scripts/hooks/changed-root-tests.sh owns it: its `--list` adds the pins. Every other reader
 // (scripts/select-changed-issue-tests.mjs) goes through this module, so the lists cannot drift.
 //
-// CLI: changed paths on stdin, one per line; prints the pins they trigger, one per line.
+// CLI: changed paths on stdin, one per line; prints the pins they trigger, one per line. Exits 1 when a pinned file
+// is missing, whatever changed: the change that deletes or renames a pin fails its own selection, not the next IR PR.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MANIFEST = join(dirname(fileURLToPath(import.meta.url)), "..", "prepared-agreement-pins.json");
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const MANIFEST = join(ROOT, "scripts", "prepared-agreement-pins.json");
 
 /** The manifest: `triggers` (a path, or a directory ending in `/`) and `files` ({ path, seconds }). */
 function readPins() {
@@ -35,6 +37,12 @@ export function pinsFor(changed, manifest = readPins()) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const manifest = readPins();
+  const missing = pinnedPaths(manifest).filter((path) => !existsSync(join(ROOT, path)));
+  if (missing.length) {
+    process.stderr.write(`prepared-agreement-pins: pinned file(s) missing: ${missing.join(", ")}\n`);
+    process.exit(1);
+  }
   const changed = readFileSync(0, "utf8").split("\n").filter(Boolean);
-  for (const path of pinsFor(changed)) process.stdout.write(`${path}\n`);
+  for (const path of pinsFor(changed, manifest)) process.stdout.write(`${path}\n`);
 }

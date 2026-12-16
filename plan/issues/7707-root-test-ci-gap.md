@@ -113,15 +113,19 @@ only errors are bisected. `scripts/issue-tests-gate.mjs` carries `runIntegrityWa
 warnings reaches its diff; a warning does not excuse an error).
 
 **(b)** `scripts/prepared-agreement-pins.json` (16 files, 516 s measured serially, ≈ 172 s per shard on this box) and
-`scripts/lib/prepared-agreement-pins.mjs` (the one reader). `changed-root-tests.sh --list` appends the pins after the
-changed files, without repeating one, when `git diff --name-only <merge-base> -- src/` matches a trigger, and fails
-closed when the manifest cannot be read. The pre-push run (no `--list`) still runs the changed files only, so an IR
-push pays nothing locally; the queue runs the pins. `select-changed-issue-tests.mjs --changed` drops the pins as it
-drops its own `PINNED`. Tests: `tests/hooks/changed-root-tests.test.ts` (#7707 rows, including a check that every
+`scripts/lib/prepared-agreement-pins.mjs` (the one reader). `changed-root-tests.sh --list` puts the pins first, then
+the changed files without repeating a pin, when `git diff --name-only <merge-base>` matches a trigger. Triggers: the
+owner's three (`src/ir/`, `src/codegen/registry/imports.ts`, `src/checker/oracle.ts`) plus, from the review,
+`tests/helpers/prepared-node-agreement.ts` and the manifest itself, so a change that adds a pin runs it. Pins first,
+so a mass edit past the 20-files-per-shard cap drops changed files rather than pins. The selection of every change
+fails when a pinned file is missing (the change that deletes or renames a pin fails, not the next IR PR), and when
+the manifest cannot be read. The pre-push run (no `--list`) still runs the changed files only, so an IR push pays
+nothing locally; the queue runs the pins. `select-changed-issue-tests.mjs --changed` drops the pins as it drops its own `PINNED`. Tests: `tests/hooks/changed-root-tests.test.ts` (#7707 rows, including a check that every
 manifest path exists and the budget holds) and `scripts/select-changed-issue-tests.test.mjs`.
 
-Dry run on this branch: with one `src/ir/*.ts` edited, `--list` printed the branch's changed root test followed by
-the pins; without it, the changed test alone.
+Dry run on this branch with one `src/ir/*.ts` edited: `--list` printed the 16 pins, then the branch's changed root
+test. (The branch adds the manifest, itself a trigger, so the pins print without the edit too; the trigger-less case is
+covered by `tests/hooks/changed-root-tests.test.ts`.)
 
 ### Pins: how they were chosen
 
@@ -189,3 +193,14 @@ git -C /tmp/js2wasm-baselines diff --stat
 git -C /tmp/js2wasm-baselines commit -am "issue-tests: one-time re-bank after #7707 (run $RUN)"
 git -C /tmp/js2wasm-baselines push
 ```
+
+### Review (forked-context `code-review`, high, 2026-12-16)
+
+- Round 1: bisection could no longer locate an `onTaskUpdate` timeout refused in an incomplete batch (each half
+  that completes reclassified it as a warning). Fixed: the halves match warnings too; test added.
+- Round 2: (1) the manifest and the pins' helper did not trigger the pins: fixed (triggers above). (2) a deleted pin
+  would park the next IR PR: fixed (selection fails on a missing pin). (3) pins appended last were dropped first by
+  the per-shard cap: fixed (pins first). (4) an RPC timeout the reporter tags with a file (`[raised while running …]`)
+  is not tolerated: rebutted. Every timeout in runs 46952196604 and 49846026665 is bare, and the owner's decision
+  keeps the tolerance to exactly that error; a tagged one names its file and stays a refusal, like any other tagged
+  error.
