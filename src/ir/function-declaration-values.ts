@@ -69,6 +69,15 @@ export interface CarrierExportProgram {
 }
 
 /**
+ * (#8050) Whether a declaration's `export` leaves the program. Only the entry's exports become the module's exports;
+ * another source's `export` only lets a sibling import it (internal linkage). An input that names no entry
+ * (`DynamicSourceInput.entrySource` is optional) keeps the old answer: every export leaves.
+ */
+export function exportLeavesProgram(declaration: ts.Declaration, program: CarrierExportProgram | undefined): boolean {
+  return program?.entrySource === undefined || declaration.getSourceFile() === program.entrySource;
+}
+
+/**
  * (#7829, #7833) Whether the program's export of a function declaration is its function value: under the
  * carrier-export projection, a synchronous entry declaration without a primitive signature (`primitiveSignature`),
  * which no function export presents. Its export is its home, a global of the dynamic carrier. A declaration with one
