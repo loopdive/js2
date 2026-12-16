@@ -7,8 +7,11 @@ import { buildOwnPropertyBody, buildPropertyIsEnumerableBody } from "../runtime/
 import {
   buildOrdinaryObjectCreateBody,
   buildOrdinaryObjectInsertBody,
-  buildOrdinaryObjectGrowBody,
 } from "../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
+import {
+  buildOrdinaryObjectGrowDefinition,
+  buildOrdinaryObjectReplayGrowDefinition,
+} from "../runtime/wasmgc/values/ordinary-object-storage-definitions.js";
 import { buildObjectGetBody } from "../runtime/wasmgc/values/object-get-bodies.js";
 /**
  * #1472 Phase B / #4397 — Wasm-native open-object semantic provider.
@@ -2493,38 +2496,15 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
 
   // ── $__obj_grow(ref $Object) -> void ─────────────────────────────────────
   //
-  // Double the capacity and rehash live (non-tombstone) entries into a fresh
-  // table. Resets tombstones to 0 and replays entries through __obj_insert
-  // against the NEW table (count reset to 0 first so inserts re-accumulate it).
-  //
-  // params: 0=o(ref $Object)
-  // locals: 1=old(ref $PropMap) 2=newCap 3=i 4=oldLen 5=e(ref null $PropEntry)
-  //         6=inserted(ref null $PropEntry)
-  {
-    const body: Instr[] = buildOrdinaryObjectGrowBody({
-      objectTypeIdx,
-      propMapTypeIdx,
-      propEntryTypeIdx,
-      objInsertIdx,
-      objFindIdx,
-      tombstoneFlag: FLAG_TOMBSTONE,
-      accessorFlag: FLAG_ACCESSOR,
-    });
-    registerNative(
-      "__obj_grow",
-      [objRef],
-      [],
-      [
-        { name: "old", type: propMapRef },
-        { name: "newCap", type: { kind: "i32" } },
-        { name: "i", type: { kind: "i32" } },
-        { name: "oldLen", type: { kind: "i32" } },
-        { name: "e", type: entryRefNull },
-        { name: "inserted", type: entryRefNull },
-      ],
-      body,
-    );
-  }
+  // No-host targets share the Prepared grow, which relocates the entries and so
+  // keeps a non-extensible object's properties. The JS-host lane keeps its
+  // replay grow, bug included, byte-identical (owner decision 2026-12-16, #8043).
+  const growTypes = { objectTypeIdx, propMapTypeIdx, propEntryTypeIdx, tombstoneFlag: FLAG_TOMBSTONE };
+  const grow =
+    ctx.targetProfile.environment === "javascript"
+      ? buildOrdinaryObjectReplayGrowDefinition({ ...growTypes, objInsertIdx, objFindIdx, accessorFlag: FLAG_ACCESSOR })
+      : buildOrdinaryObjectGrowDefinition({ ...growTypes, objHashIdx });
+  registerNative("__obj_grow", [objRef], [], grow.locals, grow.body);
   const objGrowIdx = ctx.funcMap.get("__obj_grow")!;
   // #4504 is a standalone runtime slice.  Keeping the gate here (rather than
   // only at individual callers) prevents descriptor-bearing host/native-first
