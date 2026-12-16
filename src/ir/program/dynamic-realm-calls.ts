@@ -4,7 +4,7 @@
  * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), the test of a
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
  * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}), and a realm
- * constructor's call without `new` ({@link requiresNew}).
+ * constructor's call without `new` ({@link requiresNew}), and (#8071) the catch of what a call throws ({@link attempt}).
  */
 import {
   MATH_ID,
@@ -339,6 +339,30 @@ export const typeErrorAnswer = (
   result: IrValueId,
 ): IrInstr[] =>
   typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(instr, "js.value.undefined", [], result));
+
+/**
+ * (#8071) `body`, and `caught` of the value it throws in its place: the realm's errors and the source's throws share the
+ * program's one exception tag ({@link realmErrorOf}), and an abort is no throw, so none is caught.
+ */
+export function attempt(
+  b: Pick<ObjectStaticBuilders, "fresh" | "slot">,
+  name: string,
+  body: IrInstr[],
+  caught: (error: IrValueId) => IrInstr[],
+): IrInstr {
+  const payloadSlot = b.slot(name, { kind: "externref" });
+  const error = b.fresh();
+  return {
+    kind: "try",
+    body,
+    catchClause: {
+      payloadSlot,
+      body: [{ kind: "slot.read", slotIndex: payloadSlot, result: error, resultType: CARRIER }, ...caught(error)],
+    },
+    result: null,
+    resultType: null,
+  };
+}
 
 /** The TypeError of the realm constructor `name` when `instr` calls it without `new`; `undefined` for a `new`. */
 export const requiresNew = (

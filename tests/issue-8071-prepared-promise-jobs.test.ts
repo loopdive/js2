@@ -103,6 +103,17 @@ print("end");`),
 );
 
 it(
+  "jobs a direct eval enqueues join the script's queue and run after the script",
+  async () =>
+    printsAsNode(`var p = new Promise(function (resolve) { resolve(1); });
+var log = [];
+var value = eval("p.then(function (v) { log.push('eval ' + v); }); 5");
+p.then(function () { print(log.join(",")); });
+print("sync " + value);`),
+  SLOW,
+);
+
+it(
   "a promise of another constructor is the run-time abort by name",
   async () => {
     await abortsAtRunTime(

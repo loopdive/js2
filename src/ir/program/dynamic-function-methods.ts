@@ -191,26 +191,41 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
 
 /**
  * §20.2.3.2 Function.prototype.bind(thisArg, ...args): BoundFunctionCreate of `this` with the call's arguments, whose
- * own `length` (steps 4–6) and `name` (steps 7–9) the realm seeds as it seeds a source function's
- * (`js.object.init-function`; a bound function has no [[Construct]] of its own here, no `prototype` and no own
- * `caller`).
+ * own `length` (steps 4–6) and `name` (steps 7–9) the realm seeds ({@link seedBoundFunction}; a bound function has
+ * no [[Construct]] of its own here).
  */
 function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrInstr[] {
   const { argumentVector: vector } = call;
   const create: Arm = (r) => {
-    const [bound, length, name, nameValue, none, no] = Array.from({ length: 6 }, b.fresh);
+    const [bound, length, name, nameValue] = Array.from({ length: 4 }, b.fresh);
     return [
       closureCall(IR_CLOSURE_BIND, [call.receiver, vector], bound),
       ...boundLength(b, call, vector, length),
       ...boundName(b, call, name),
       carried(name, nameValue),
-      { kind: "const", value: { kind: "i32", value: FUNCTION_CONSTRUCTOR_KIND.none }, result: none, resultType: I32 },
-      { kind: "const", value: { kind: "bool", value: false }, result: no, resultType: BOOLEAN },
-      realmCall("js.object.init-function", [bound, nameValue, length, none, no]),
+      ...seedBoundFunction(b, bound, nameValue, length),
       carried(bound, r),
     ];
   };
   return whereCallable(b, call, create, result);
+}
+
+/**
+ * The realm's seeding of the bound function `bound` with its own `name` (the carrier `nameValue`) and `length`, as it
+ * seeds a source function's (`js.object.init-function`): no [[Construct]], no `prototype`, no own `caller`.
+ */
+export function seedBoundFunction(
+  b: Pick<ObjectStaticBuilders, "fresh">,
+  bound: IrValueId,
+  nameValue: IrValueId,
+  length: IrValueId,
+): IrInstr[] {
+  const [none, no] = [b.fresh(), b.fresh()];
+  return [
+    { kind: "const", value: { kind: "i32", value: FUNCTION_CONSTRUCTOR_KIND.none }, result: none, resultType: I32 },
+    { kind: "const", value: { kind: "bool", value: false }, result: no, resultType: BOOLEAN },
+    realmCall("js.object.init-function", [bound, nameValue, length, none, no]),
+  ];
 }
 
 /**

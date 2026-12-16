@@ -15,7 +15,6 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
-  attempt,
   createResolvingFunctions,
   enqueueReactionJob,
   enqueueThenableJob,
@@ -24,6 +23,7 @@ import {
 import {
   REALM_TYPE_ERROR,
   TO_OBJECT,
+  attempt,
   callbackCall,
   getNamed,
   operand,
@@ -263,9 +263,11 @@ type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId)
 export const PROMISE_ALGORITHMS: readonly {
   readonly id: string;
   readonly name?: string;
+  /** A job calls a thenable's `then` through a value (`BuiltinRung.realmCalls`). */
+  readonly realmCalls?: true;
   readonly algorithm: Algorithm;
 }[] = [
-  { id: realmMethodId("Promise.prototype", "then"), name: "then", algorithm: then },
+  { id: realmMethodId("Promise.prototype", "then"), name: "then", realmCalls: true, algorithm: then },
   { id: realmMethodId("Promise.prototype", "catch"), name: "catch", algorithm: catchMethod },
   { id: PROMISE_RESOLVING_FUNCTIONS.resolve, algorithm: resolveFunction },
   { id: PROMISE_RESOLVING_FUNCTIONS.reject, algorithm: rejectFunction },

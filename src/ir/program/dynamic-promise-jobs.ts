@@ -9,14 +9,21 @@
  * reaction is `[resolve, reject, onFulfilled, onRejected]`: its capability's resolving functions and its handlers,
  * `undefined` where the call of `then` passed none that is callable.
  */
-import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
 import { PROMISE_RESOLVING_FUNCTIONS, PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, argumentOf, callbackCall, closureCall, realmCall, vectorOf } from "./dynamic-realm-calls.js";
-import { I32 } from "./dynamic-value-chains.js";
+import { seedBoundFunction } from "./dynamic-function-methods.js";
+import {
+  argumentCount,
+  argumentOf,
+  attempt,
+  callbackCall,
+  closureCall,
+  realmCall,
+  vectorOf,
+} from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** A thenable job's kind: no settled state, so no reaction job's. */
@@ -42,14 +49,14 @@ export function createResolvingFunctions(
   instr: IrInstr,
   promise: IrValueId,
 ): ResolvingFunctions {
-  const [absent, record, name, nameValue, length, none, no] = Array.from({ length: 7 }, b.fresh);
+  const [absent, record, name, nameValue, length] = Array.from({ length: 5 }, b.fresh);
   const bound = (id: string, result: IrValueId): IrInstr[] => {
     const [target, bindings] = [b.fresh(), b.fresh()];
     return [
       ...b.realmIntrinsic(id, target),
       ...vectorOf(b, [absent, promise, record], bindings),
       closureCall(IR_CLOSURE_BIND, [target, bindings], result),
-      realmCall("js.object.init-function", [result, nameValue, length, none, no]),
+      ...seedBoundFunction(b, result, nameValue, length),
     ];
   };
   const [resolve, reject] = [b.fresh(), b.fresh()];
@@ -62,29 +69,9 @@ export function createResolvingFunctions(
       b.text("", name),
       carried(name, nameValue),
       numberConst(1, length),
-      { kind: "const", value: { kind: "i32", value: FUNCTION_CONSTRUCTOR_KIND.none }, result: none, resultType: I32 },
-      { kind: "const", value: { kind: "bool", value: false }, result: no, resultType: BOOLEAN },
       ...bound(PROMISE_RESOLVING_FUNCTIONS.resolve, resolve),
       ...bound(PROMISE_RESOLVING_FUNCTIONS.reject, reject),
     ],
-  };
-}
-
-/** `body`, and `caught` of the value it throws in its place (the program's exception tag: no abort is caught). */
-export function attempt(
-  b: ObjectStaticBuilders,
-  name: string,
-  body: IrInstr[],
-  caught: (error: IrValueId) => IrInstr[],
-): IrInstr {
-  const payloadSlot = b.slot(name, { kind: "externref" });
-  const error = b.fresh();
-  return {
-    kind: "try",
-    body,
-    catchClause: { payloadSlot, body: [readSlot(payloadSlot, error, CARRIER), ...caught(error)] },
-    result: null,
-    resultType: null,
   };
 }
 

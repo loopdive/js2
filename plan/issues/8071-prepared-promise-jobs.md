@@ -83,10 +83,12 @@ Target structure, each piece beside its siblings:
   the stdout sink.
 - **Catalog**: the two hidden built-ins (`%ThrowTypeError%`'s shape: a callable row no property reaches), held with the
   Promise family; `callsBuiltinsThroughValues` and `bindsFunctions` include the family, so a program holding it has the
-  built-in caller and the bound-function rung. `then`/`catch` get identity rungs flagged `realmCalls` (a job calls
-  `then` as a value even where the source never reads it as one).
+  built-in caller and the bound-function rung. `then`/`catch` get identity rungs; `then`'s is flagged `realmCalls` (a
+  job calls `then` as a value even where the source never reads it as one).
 - **Shared helpers**: `operand` moves from `dynamic-collections.ts` to `dynamic-realm-calls.ts` beside a new
-  `vectorOf` (the argument-vector literal `dynamic-function-operations.ts` wrote inline); the legalization's
+  `vectorOf` (the argument-vector literal `dynamic-function-operations.ts` wrote inline) and `attempt` (the IR `try`
+  both Promise modules write); `bind`'s seeding of a bound function becomes `seedBoundFunction`, which
+  CreateResolvingFunctions calls too (bind's output is byte-identical); the legalization's
   helper-call dispatch becomes one table (`HELPER_ALGORITHMS`) instead of an `if` per helper, which also keeps
   `legalizeDynamicValues` inside its function budget.
 - **Census** `scripts/ir-census/prepared-census.mts`: an async file runs as the worker runs it (drain, stdout markers,
@@ -139,6 +141,14 @@ What blocks the rest of the Promise sample (branch census buckets):
 - 23: the ordinary descriptor plan (`body-shape-rejected`); 11: `%Promise%` own keys after `verifyProperty`
   (`Symbol.species`); 4: `class … extends Promise` (subclass capabilities); 5: nested `var` in module-init.
 
+Review follow-ups (2026-12-16): a direct eval's code is lowered through the completion path, which writes no drain:
+the jobs it enqueues go to the realm's one queue and run in the script's drain after the script, as §9.5 asks (no job
+runs while the script's execution context is on the stack); pinned by the eval case of the test. A Promise constructed
+through a value (`var X = Promise; new X(f)`) is the built-in caller's named abort "call through a value of a built-in
+the realm cannot call". A function an eval creates that reads an outer binding traps on main already (unrelated to
+promises).
+
 Refused by name, as planned: the capability of a constructor other than %Promise%, `catch` on a non-nullish primitive,
 `finally` (the caller's abort), the statics (compile refusal). Next slice: the statics, NewPromiseCapability over any
-constructor (subclass, species), and `catch`/`finally` through GetV.
+constructor (subclass, species), `Promise` constructed through a value (the caller's [[Construct]] of the realm
+constructor), and `catch`/`finally` through GetV.
