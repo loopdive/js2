@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // String.prototype.substring()/slice() with NO arguments must default the
 // missing `end` to the string length and return the whole string

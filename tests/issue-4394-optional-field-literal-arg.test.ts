@@ -18,8 +18,7 @@
  * nothing.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
 /** Compile as JS with `allowJs` so JSDoc `@param` types are honoured — the
  *  configuration the test262 original-harness lane uses. */
@@ -33,22 +32,9 @@ async function runJs(source: string): Promise<string[]> {
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const logged: string[] = [];
-  const imports = buildImports(result.imports, undefined, result.stringPool) as any;
-  const originalLog = console.log;
-  console.log = (...args: unknown[]) => {
-    logged.push(args.map(String).join(" "));
-  };
-  try {
-    const { instance } = await WebAssembly.instantiate(result.binary!, imports);
-    imports.setInstance?.(instance);
-    imports.setExports?.(instance.exports);
-    const exports = instance.exports as Record<string, unknown>;
-    if (typeof exports.__module_init === "function") (exports.__module_init as () => void)();
-  } finally {
-    console.log = originalLog;
-  }
-  return logged;
+  const { instance } = await WebAssembly.instantiate(result.binary!, {});
+  (instance.exports.__module_init as (() => void) | undefined)?.();
+  return readStandaloneStdout(instance);
 }
 
 describe("#4394 — object-literal argument omitting optional fields", () => {
