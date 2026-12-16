@@ -2112,9 +2112,9 @@ export function lowerFunctionAstToIr(
   builder.setFuncKind(funcKind);
 
   const stmts = fn.body.statements;
-  // Constructors and synchronous zero-result bodies have valid empty
-  // completion. Value-returning and async/generator contracts stay explicit.
-  const emptyVoidBody = returnType === null && !isAsync && !isGenerator;
+  // Constructors, synchronous zero-result bodies and (#8038) a lowered generator's have valid empty
+  // completion. Value-returning and async contracts stay explicit.
+  const emptyVoidBody = returnType === null && !isAsync && !eagerGenerator;
   if (!isCtor && !emptyVoidBody && stmts.length < 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 expects at least 1 statement in ${name}`);
   }

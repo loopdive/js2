@@ -315,6 +315,8 @@ export const REALM_BRAND = {
   dataView: 0x10000,
   typedArray: 0x20000,
   arguments: 0x40000,
+  /** (#8038) A generator object's [[GeneratorState]] and frame (`realm-generator-bodies.ts`). */
+  generator: 0x80000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
@@ -386,6 +388,13 @@ export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
 export const SYMBOL_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 /** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, native (`native-realm-symbols.ts`). */
 export const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
+/**
+ * (#8038) §27.5.1: %GeneratorPrototype% and its methods, each a resume of the receiver's frame in its own mode
+ * (`RESUME_MODE`).
+ */
+export const GENERATOR_PROTOTYPE_ID = "%GeneratorPrototype%";
+export const GENERATOR_METHODS = ["next", "return", "throw"] as const;
+export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
 const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
 /**
@@ -411,6 +420,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   "DataView.prototype": DATA_VIEW_METHODS,
+  GeneratorPrototype: GENERATOR_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -879,6 +889,8 @@ const originalValueIntrinsics: readonly string[] = [
   ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
   ...TYPED_ARRAY_ROW_IDS,
   ...plainObjectIds(REFLECT),
+  GENERATOR_PROTOTYPE_ID,
+  ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -1218,6 +1230,30 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /**
+ * (#8038) §27.5.1, in `collectionRows`' shape: %GeneratorPrototype% (its methods; `constructor` and @@toStringTag are
+ * not modelled, so a read of `constructor` aborts instead of missing) and a row per method. Its [[Prototype]] is
+ * %Object.prototype%: the realm holds no %IteratorPrototype%.
+ */
+function generatorRows(): NativeRealmIntrinsic[] {
+  const methods = GENERATOR_METHODS.map((name): Method => [name, 1, ["GeneratorValidate", "GeneratorResume"]]);
+  return [
+    {
+      id: GENERATOR_PROTOTYPE_ID,
+      aliases: [GENERATOR_PROTOTYPE_ID],
+      prototype: objectPrototype,
+      extensible: true,
+      immutablePrototype: false,
+      constructible: false,
+      normativeOptional: false,
+      legacy: false,
+      properties: methodProperties("GeneratorPrototype", methods),
+      identityOnly: [...GENERATOR_METHODS],
+      initialStringKeys: ["constructor", ...GENERATOR_METHODS],
+    },
+    ...members("GeneratorPrototype", methods),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+/**
  * (#7932) §25.1.4-6 and §25.3.2-4, in `regexpRows`' shape: a buffer constructor `ctor` (identity-only: `length`, `name`
  * and `prototype`), the prototype of `owner` (`constructor`, the getters of {@link BUFFER_ACCESSORS} and `methods`; any
  * other string key of the specification is in `initialStringKeys` alone, so a read of it aborts instead of missing)
@@ -1403,6 +1439,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...symbolRows(),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
+    ...generatorRows(),
     ...bufferRows("ArrayBuffer", familyConstructor("ArrayBuffer", 1, ["ToIndex", "AllocateArrayBuffer"])),
     ...bufferRows(
       "DataView",

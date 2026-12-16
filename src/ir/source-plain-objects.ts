@@ -82,12 +82,20 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   );
 };
 
+/** (#8038) A sync `function*` or generator method: calling it creates a generator object. */
+const isSyncGenerator = (node: ts.Node): boolean =>
+  (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isMethodDeclaration(node)) &&
+  node.asteriskToken !== undefined &&
+  !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
  * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
  * object the source spells nowhere, so either one admits the object kind too. `readsScriptProperty`: (#7372 slice 3)
  * a bare name is a property of the global object (`script-var-properties.ts`), so the program reaches that object.
+ * `generatorObjects`: (#8038) a generator object is a realm object (the native lane's frames), so a sync generator
+ * holds the generator family.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -97,6 +105,7 @@ export function programObjects(
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
   codeStrictness?: (node: ts.Node) => boolean,
+  generatorObjects = false,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -209,6 +218,7 @@ export function programObjects(
     }
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
+    if (generatorObjects && isSyncGenerator(node)) realmFamilies.add("generator");
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));

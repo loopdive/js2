@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { RESUME_MODE } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type {
   PreparedFrameFunction,
@@ -25,9 +26,7 @@ import {
   type FrameKind,
 } from "./prepared-frame-dispatch.js";
 
-/** Resume modes, the second resume parameter, next to the shared THROW_MODE. */
-const NEXT = 0;
-const RETURN = 1;
+const { next: NEXT, return: RETURN } = RESUME_MODE;
 /** Frame field 0 outside the plan's state ids. */
 const EXECUTING = -1;
 const COMPLETED = -2;
@@ -39,7 +38,7 @@ function preflightGeneratorFrame(
 ): PreparedFrameFunction {
   preflightFramePlan(plan, r);
   if (r.undefinedSource.kind !== "helper") throw new Error("prepared generator frame requires canonical undefined");
-  assertDistinctMachinery([r.entry, r.resume]);
+  assertDistinctMachinery([r.entry, r.resume, r.step]);
   if (!r.typeError.message.length) throw new Error("prepared generator frame has no re-entrancy message");
   const resumed = new Set(plan.states.flatMap((s) => (s.terminator.kind === "suspend" ? [s.terminator.next] : [])));
   // A throw is delivered by the resumed state's rejected-resume check, which exists only with a resume operation.
@@ -50,7 +49,7 @@ function preflightGeneratorFrame(
 }
 
 function bindGenerator(r: PreparedGeneratorFrameResources): BoundFrame {
-  return bindFrame(r, [r.entry, r.resume, r.typeError.construct, ...r.operations]);
+  return bindFrame(r, [r.entry, r.resume, r.step, r.createGenerator, r.typeError.construct, ...r.operations]);
 }
 
 /**
@@ -108,8 +107,9 @@ function generatorFrameKind(
 }
 
 /**
- * Emit the generator factory and resume into detached outputs. The factory runs state 0, the parameter prologue, up
- * to the start suspend, so a prologue throw leaves the factory.
+ * Emit the generator factory, resume and step into detached outputs. The factory runs state 0, the parameter
+ * prologue, up to the start suspend, so a prologue throw leaves the factory, and (#8038) answers the realm's
+ * generator object over the frame, which resumes it through the step.
  */
 export function emitPreparedGeneratorFrame(
   plan: PreparedFramePlan<PreparedFrameYield>,
@@ -117,7 +117,7 @@ export function emitPreparedGeneratorFrame(
 ): PreparedGeneratorFrameOutput {
   const undefinedValue = preflightGeneratorFrame(plan, r);
   const bound = bindGenerator(r);
-  const { call } = bound;
+  const { call, functionIndex } = bound;
   const resume = emitFrameDispatch(plan, r, bound, 3, generatorFrameKind(r, bound, undefinedValue));
   const frame = plan.values.filter((v) => v.param !== undefined).length;
   const output: PreparedGeneratorFrameOutput = {
@@ -133,12 +133,17 @@ export function emitPreparedGeneratorFrame(
         { op: "drop" },
         { op: "drop" },
         get(frame),
-        { op: "extern.convert_any" },
+        { op: "ref.func", funcIdx: functionIndex(r.step) },
+        call(r.createGenerator),
       ],
     },
     resume: {
       locals: resume.locals,
       body: [...resume.body, { op: "unreachable" }],
+    },
+    step: {
+      locals: [],
+      body: [get(0), { op: "ref.cast", typeIdx: bound.frame }, get(1), get(2), call(r.resume)],
     },
   };
   assertEmissionUnchanged(r, bound, () => {

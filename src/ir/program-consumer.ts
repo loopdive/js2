@@ -1413,6 +1413,7 @@ function materializePhysicalProgram(
       exceptionTag,
       lane: nativePack,
       errors: nativeErrorOwner(realm?.substrate, invocationPack)?.errors,
+      generators: realmInventory?.generators,
       assertAccepted: (): void => {
         if (
           acceptances.get(accepted) !== record ||

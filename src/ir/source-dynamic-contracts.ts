@@ -604,6 +604,7 @@ export function programDynamicContracts(
     isolatedSymbolBinding,
     propertyVars?.resolves,
     input.codeStrictness,
+    nativeDynamicLane(policy),
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);

@@ -36,6 +36,8 @@ import {
   OBJECT_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_ID,
+  GENERATOR_METHODS,
+  GENERATOR_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -188,7 +190,8 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
-export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"];
+/** (#8038) `generator`: the family of %GeneratorPrototype%, which no global names; a generator owner holds it. */
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator";
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -227,6 +230,7 @@ export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 /** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
 export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
 export {
+  GENERATOR_METHODS,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -371,11 +375,15 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
   return stringKeys(propertiesOf(intrinsicIds));
 }
 
-/** The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect. */
-type GatedFamily = "collection" | "reflect";
+/**
+ * The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect,
+ * (#8038) %GeneratorPrototype%.
+ */
+type GatedFamily = "collection" | "reflect" | "generator";
 const GATED_INTRINSICS: ReadonlyMap<string, GatedFamily> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily] => [`%${name}.prototype%`, "collection"]),
   [intrinsicId("Reflect"), "reflect"],
+  [GENERATOR_PROTOTYPE_ID, "generator"],
 ]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
@@ -483,6 +491,7 @@ const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_R
 /** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
 const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter(({ native }) => native.some((method) => method === name));
+const GENERATOR_METHOD_NAMES: ReadonlySet<string> = new Set(GENERATOR_METHODS);
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain
  * object's method (`log` is the console's, and would be Math's too) is held only with its object, (#7933) a keyed
@@ -495,11 +504,13 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
     : [
         ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
         ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
+        ...(GENERATOR_METHOD_NAMES.has(name) ? (["generator"] as const) : []),
       ];
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
   ...KEYED_COLLECTIONS.flatMap(({ native }) => native),
+  ...GENERATOR_METHODS,
 ]);
 
 /** (#7557) The catalog id of a wrapper prototype's method `name` (`%Number.prototype.valueOf%`). */

@@ -19509,6 +19509,21 @@
       "path": "src/ir/program/dynamic-reflect.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-generators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-generator-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-generators.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     }
   ]
 }

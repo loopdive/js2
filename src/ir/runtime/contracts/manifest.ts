@@ -557,6 +557,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.collection-put",
   "js.object.collection-remove",
   "js.object.collection-clear",
+  "js.object.generator-resume",
+  "js.object.generator-done",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -703,6 +705,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.collection-put",
   "native.js.object.collection-remove",
   "native.js.object.collection-clear",
+  "native.js.object.generator-resume",
+  "native.js.object.generator-done",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

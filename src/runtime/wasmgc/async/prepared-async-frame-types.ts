@@ -139,11 +139,16 @@ export interface PreparedFrameResources extends PreparedFrameCommonResources {
 export interface PreparedGeneratorFrameResources extends PreparedFrameCommonResources {
   /** `construct (externref) → externref`; `message` pushes the re-entrancy message as an externref. */
   readonly typeError: { readonly construct: PreparedFrameFunction; readonly message: readonly Instr[] };
+  /** (#8038) The frame's step `(anyref, i32, externref) → (externref, i32)`, its resume over an untyped frame. */
+  readonly step: PreparedFrameHandle<WasmFunction>;
+  /** (#8038) The realm's `(anyref, step) → externref`, which wraps a suspended frame in a generator object. */
+  readonly createGenerator: PreparedFrameFunction;
 }
 
 export interface PreparedGeneratorFrameOutput {
   readonly entry: Pick<WasmFunction, "body" | "locals">;
   readonly resume: Pick<WasmFunction, "body" | "locals">;
+  readonly step: Pick<WasmFunction, "body" | "locals">;
 }
 
 export interface PreparedFrameOutput {

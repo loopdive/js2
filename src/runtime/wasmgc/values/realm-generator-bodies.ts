@@ -1,0 +1,94 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8038) A generator object (§27.5): an ordinary object with three private slots, its function's native frame, that
+ * frame's step `(frame, mode, sent) -> (value, done)` and whether the last resume completed it. Every generator
+ * function has its own frame struct, so the object holds the frame as `anyref` with the one step that casts it back
+ * (`prepared-native-generator-frame.ts`); the frame itself keeps [[GeneratorState]] and throws for a running generator.
+ */
+import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { OBJECT_FIELD } from "./object-layouts.js";
+import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import type { SourceObjectDefinition } from "./source-object-bodies.js";
+
+export const GENERATOR_FIELD = Object.freeze({
+  frame: OBJECT_FIELD.nextSeq + 1,
+  step: OBJECT_FIELD.nextSeq + 2,
+  done: OBJECT_FIELD.nextSeq + 3,
+} as const);
+
+export interface GeneratorOperands {
+  readonly generatorTypeIdx: number;
+  readonly stepTypeIdx: number;
+}
+export interface GeneratorCreateOperands extends GeneratorOperands {
+  readonly objectTypeIdx: number;
+  readonly mapTypeIdx: number;
+  /** The realm's initializer and the global holding %GeneratorPrototype% once it has run. */
+  readonly initializer: FuncHandle;
+  readonly prototype: number;
+  readonly brand: number;
+}
+
+const get = (index: number): Instr => ({ op: "local.get", index });
+const GENERATOR = 0;
+
+/** The generator object in param 0, cast. */
+const generator = (d: GeneratorOperands): Instr[] => [
+  get(GENERATOR),
+  { op: "any.convert_extern" },
+  { op: "ref.cast", typeIdx: d.generatorTypeIdx },
+];
+
+/** `(frame, step) -> generator`: a new generator object over a suspended frame, [[Prototype]] %GeneratorPrototype%. */
+export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDefinition {
+  return {
+    locals: [],
+    body: [
+      { op: "call", funcIdx: d.initializer },
+      { op: "global.get", index: d.prototype },
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: d.objectTypeIdx },
+      ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, d.brand),
+      get(0),
+      get(1),
+      { op: "i32.const", value: 0 },
+      { op: "struct.new", typeIdx: d.generatorTypeIdx },
+      { op: "extern.convert_any" },
+    ],
+  };
+}
+
+/** `(generator, sent, mode) -> value`: one step of the generator's frame, recording whether it completed. */
+export function buildGeneratorResume(d: GeneratorOperands): SourceObjectDefinition {
+  const [VALUE, DONE] = [3, 4];
+  const locals: LocalDef[] = [
+    { name: "value", type: { kind: "externref" } },
+    { name: "done", type: { kind: "i32" } },
+  ];
+  return {
+    locals,
+    body: [
+      ...generator(d),
+      { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.frame },
+      get(2),
+      get(1),
+      ...generator(d),
+      { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.step },
+      { op: "call_ref", typeIdx: d.stepTypeIdx },
+      { op: "local.set", index: DONE },
+      { op: "local.set", index: VALUE },
+      ...generator(d),
+      get(DONE),
+      { op: "struct.set", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.done },
+      get(VALUE),
+    ],
+  };
+}
+
+/** `(generator) -> done`: whether the generator's last resume completed it. */
+export function buildGeneratorDone(d: GeneratorOperands): SourceObjectDefinition {
+  return {
+    locals: [],
+    body: [...generator(d), { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.done }],
+  };
+}

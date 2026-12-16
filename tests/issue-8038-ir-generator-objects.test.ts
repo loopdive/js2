@@ -3,6 +3,8 @@
 // #8038 — the generator producer takes an `if` that does not suspend as one ordinary instruction: the dynamic-value
 // legalization turns nearly every dynamic operation into such an `if` (a kind chain), so before this change almost no
 // real generator body reached the frame. The async profile keeps refusing it (its host-lane plans do not change).
+// Stage 2: a generator object is a realm object over its frame whose %GeneratorPrototype% methods resume it, a
+// non-exported `function*` declaration is admitted, and an empty generator body is lowered.
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -17,7 +19,7 @@ import {
 import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-import { refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -129,6 +131,49 @@ var it = g(9);`;
       const source = `export function* g(a) { var x = 0; if (a) { x = 1; } return x; } g(1);`;
       expect(await refusal(source)).toContain("generator-plan producer cannot represent the complete body of g");
     },
+    SLOW,
+  );
+});
+
+describe("#8038 generator objects on the Prepared path", () => {
+  // A generator body here holds no string: a frame value of type string is the next slice (the issue's gaps).
+  it(
+    "next, return and throw resume the frame and answer iterator results; the call stays lazy",
+    async () =>
+      agreesWithNode(
+        `var log = 0;
+function* g(a) { log = log * 10 + a; yield a; log = log * 10 + 9; yield a + 1; return 7; }
+var it = g(1); var out = log + "|";
+function step(r) { return r.value + ":" + r.done + ","; }
+out += step(it.next()) + step(it.next(5)) + step(it.next()) + step(it.next()) + log;
+var t = g(2); t.next(); var caught;
+try { t.throw("x"); } catch (e) { caught = e; }
+out += "|" + caught + step(t.next());
+var u = g(3); out += "|" + step(u.return(4)) + step(u.next()) + log;
+out += "|" + typeof it + (Object.getPrototypeOf(it) === Object.getPrototypeOf(u)) + (it !== u) + Object.keys(it).length;`,
+      ),
+    SLOW,
+  );
+
+  it(
+    "a %GeneratorPrototype% method throws a TypeError for a receiver that is no generator",
+    async () =>
+      agreesWithNode(
+        `function t(f) { try { f(); return "ok"; } catch (e) { return e.constructor.name; } }
+function* g() { yield 1; }
+var proto = Object.getPrototypeOf(g());
+var out = t(function () { proto.next.call({}); }) + t(function () { proto.return.call(1); }) + t(function () { proto.throw.call([]); }) + t(function () { proto.next.call(g()); });`,
+      ),
+    SLOW,
+  );
+
+  it(
+    "an empty generator body completes on its first resume",
+    async () =>
+      agreesWithNode(
+        `function* g() {}
+var it = g(); var r = it.next(); var out = "" + r.value + r.done + it.next().done;`,
+      ),
     SLOW,
   );
 });

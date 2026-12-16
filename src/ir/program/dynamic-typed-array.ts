@@ -11,7 +11,8 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
-import { branded, toIndex, unlessUndefined } from "./dynamic-buffer.js";
+import { branded } from "./dynamic-builtin-methods.js";
+import { toIndex, unlessUndefined } from "./dynamic-buffer.js";
 import { defaultIteratedArray } from "./dynamic-for-of.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { unmodelledKeyPath } from "./dynamic-member-access.js";
