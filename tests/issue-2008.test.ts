@@ -9,8 +9,7 @@
 // `String.raw` lowers in-module from the (compile-time-known) raw parts instead
 // of routing the opaque struct through the `__tagged_template` host bridge.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string): Promise<unknown> {
   const result = await compile(source, { fileName: "test.ts" });
