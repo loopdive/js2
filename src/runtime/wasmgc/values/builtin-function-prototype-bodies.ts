@@ -4,6 +4,7 @@ import {
   builtinUndefined,
   ensureBuiltinRealm,
   builtinFailure,
+  abortIfGeneratorFunction,
   sourceClosureOrdinal,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
@@ -154,6 +155,16 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               [get(cursor), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }],
               d.rootTypeIdx,
             ),
+            // (#8038) A generator function's `constructor` is %GeneratorFunction.prototype%'s, which the realm does not
+            // hold.
+            ...(d.generatorFunctions
+              ? [
+                  get(1),
+                  ...d.text("constructor"),
+                  call(d.sameValue),
+                  { op: "if", blockType: empty, then: abortIfGeneratorFunction(d, [get(cursor)]) } satisfies Instr,
+                ]
+              : []),
             ...probeBag([{ op: "global.get", index: sourcePrototype.singleton }], sourcePrototype.typeIdx),
             { op: "global.get", index: sourcePrototype.singleton },
             { op: "struct.get", typeIdx: sourcePrototype.typeIdx, fieldIdx: BUILTIN_FUNCTION_PROTOTYPE_FIELD },

@@ -37,10 +37,8 @@ export function sameValueSet(left: ReadonlySet<IrValueId>, right: ReadonlySet<Ir
 
 export function terminatorUses(terminator: IrAsyncTerminator): readonly IrValueId[] {
   switch (terminator.kind) {
-    case "suspend": {
-      const operand = suspendOperand(terminator);
-      return operand === undefined ? [] : [operand];
-    }
+    case "suspend":
+      return [suspendOperand(terminator)];
     case "branch":
       return [terminator.condition];
     case "resolve":

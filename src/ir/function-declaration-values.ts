@@ -33,6 +33,7 @@ import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.
 import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "./nodes.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { emitFunctionObjectInit } from "./function-object-lowering.js";
+import { isSyncGeneratorDeclaration } from "./generator-selection.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "./program/startup.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./planning-identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
@@ -130,7 +131,8 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
  * (`declarationValues`), not by its export's join. (#7737) A Script's declaration that reads its own receiver and is
  * called by name, in the Script or in a certified dynamic source, needs its value too: the dispatcher binds `this`
- * for that call (OrdinaryCallBindThis), which a direct call does not.
+ * for that call (OrdinaryCallBindThis), which a direct call does not. (#8038) So does a sync generator: each of its
+ * calls reads its function object's `prototype` (`generatorFunctionObject` in from-ast).
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -181,6 +183,7 @@ export function declarationsReadAsValues(
           (!multiple || supportsModuleHome(statement)) &&
           ((statement.name !== undefined &&
             (read.has(statement) ||
+              isSyncGeneratorDeclaration(statement) ||
               (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)) ||
               annexBWritesScriptBinding(source, statement.name.text))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
