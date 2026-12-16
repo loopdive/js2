@@ -336,6 +336,7 @@
         "src/backend/wasmgc/resources/native-closures.ts",
         "src/backend/wasmgc/resources/native-resource-declarations.ts",
         "src/backend/wasmgc/program/canonical-gc-types.ts",
+        "src/backend/wasmgc/program/cold-branches.ts",
         "src/backend/wasmgc/program/fused-property-numbers.ts",
         "src/backend/wasmgc/program/fused-property-read.ts",
         "src/backend/wasmgc/program/number-projection.ts",
@@ -2522,6 +2523,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/predicate-flow.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/cold-branches.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
