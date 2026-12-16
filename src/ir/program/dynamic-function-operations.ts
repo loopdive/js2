@@ -137,9 +137,40 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
 export function dynamicConstruct(b: Builders, instr: Construct, prototypeMethod?: string): IrInstr[] {
-  const { callee, args } = instr;
-  const result = instr.result!;
-  b.kinds.learn(result, b.objects);
+  const { callee, args, result } = instr;
+  b.kinds.learn(result!, b.objects);
+  const typeError = notConstructor(b, instr);
+  return whereFunction(
+    b,
+    instr,
+    callee,
+    construction(b, instr, callee, args, typeError, prototypeMethod),
+    typeError,
+  )(result!);
+}
+
+/**
+ * (#8083) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`: the constructor-generic step of
+ * Array.from and Array.of (§23.1.2.1 steps 5.a and 9.a, §23.1.2.3 step 4), where a `this` that is no constructor makes
+ * an Array instead of `new`'s TypeError.
+ */
+export const constructOr = (
+  b: Builders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  otherwise: Arm,
+): Arm => whereFunction(b, instr, callee, construction(b, instr, callee, args, otherwise), otherwise);
+
+/** [[Construct]] of the function value `callee` over `args`, `nonConstructor` where it has none. */
+function construction(
+  b: Builders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  nonConstructor: Arm,
+  prototypeMethod?: string,
+): Arm {
   const direct: Invoke = (fn, object, answer) => [
     {
       kind: "call",
@@ -150,14 +181,14 @@ export function dynamicConstruct(b: Builders, instr: Construct, prototypeMethod?
       resultType: CARRIER,
     },
   ];
-  return whereFunction(
+  return constructChain(
     b,
     instr,
     callee,
-    constructChain(b, instr, callee, ordinaryConstruct(b, instr, callee, direct), (record) =>
-      boundConstruct(b, instr, record),
-    ),
-  )(result);
+    ordinaryConstruct(b, instr, callee, direct),
+    (record) => boundConstruct(b, instr, args, record, nonConstructor),
+    nonConstructor,
+  );
 }
 
 /** [[Construct]]'s call of `fn` with the new `object` as `this`, its result into `answer`. */
@@ -166,13 +197,13 @@ type Invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => IrInstr[]
 const notConstructor = (b: Builders, instr: IrInstr) =>
   throwing(b, "Value is not a constructor", (r) => b.intrinsic(instr, "js.value.undefined", [], r));
 
-/** `then` where `value` is a function value, else IsConstructor's TypeError (without a dispatcher where it holds none). */
+/** `then` where `value` is a function value, else `otherwise` (without a dispatcher where it holds none). */
 const whereFunction =
-  (b: Builders, instr: IrInstr, value: IrValueId, then: Arm): Arm =>
+  (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
-    if (!b.kinds.kindsOf(value).includes("function")) return notConstructor(b, instr)(r);
+    if (!b.kinds.kindsOf(value).includes("function")) return otherwise(r);
     const isFunction = b.holds(instr, value, ["function"]);
-    return [...isFunction.instrs, b.branch(isFunction.cond, then, notConstructor(b, instr), r, CARRIER)];
+    return [...isFunction.instrs, b.branch(isFunction.cond, then, otherwise, r, CARRIER)];
   };
 
 /**
@@ -237,8 +268,8 @@ function ordinaryConstruct(
 }
 
 /**
- * IsConstructor of the function value `callee`: `construct` where it is a source constructor, its TypeError where it
- * has no [[Construct]]; a bound function's is `bound`'s over its record.
+ * IsConstructor of the function value `callee`: `construct` where it is a source constructor, `nonConstructor` where
+ * it has no [[Construct]]; a bound function's is `bound`'s over its record. Symbol and BigInt have one, which throws.
  */
 function constructChain(
   b: Builders,
@@ -246,6 +277,7 @@ function constructChain(
   callee: IrValueId,
   construct: Arm,
   bound: (record: IrValueId) => Arm,
+  nonConstructor: Arm,
 ): Arm {
   const typeError = notConstructor(b, instr);
   // (#7354 G1) Without a source function no dispatcher exists, and a function value is a built-in the realm holds,
@@ -253,7 +285,10 @@ function constructChain(
   const builtin = (r: IrValueId): IrInstr[] => b.abort(instr, "new on a built-in function the realm holds", r);
   const source = (r: IrValueId): IrInstr[] => {
     const test = b.fresh();
-    return [realmCall("js.object.is-constructor", [callee], test), b.branch(test, construct, typeError, r, CARRIER)];
+    return [
+      realmCall("js.object.is-constructor", [callee], test),
+      b.branch(test, construct, nonConstructor, r, CARRIER),
+    ];
   };
   // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
   // its target's (§10.4.1.2), which the dispatcher's call of it is not. Holding `bind`, or any id in `nonConstructors`,
@@ -298,8 +333,10 @@ export function reflectConstruct(
 ): IrInstr[] {
   b.kinds.learn(result, b.objects);
   const bound = () => (r: IrValueId) => b.abort(instr, "Reflect.construct of a bound function", r);
-  const chain = (fn: IrValueId, then: Arm, c: Builders = b) =>
-    whereFunction(c, instr, fn, constructChain(c, instr, fn, then, bound));
+  const chain = (fn: IrValueId, then: Arm, c: Builders = b) => {
+    const typeError = notConstructor(c, instr);
+    return whereFunction(c, instr, fn, constructChain(c, instr, fn, then, bound, typeError), typeError);
+  };
   const construct = withList((list) =>
     ordinaryConstruct(b, instr, target, (fn, object, answer) => callWithList(fn, object)(list)(answer), newTarget),
   );
@@ -331,9 +368,15 @@ export function reflectConstruct(
  * (#7927) A bound function's [[Construct]] (§10.4.1.2): its target's, over the bound arguments followed by the site's,
  * with the target as new.target (the record `[target, boundThis, ...boundArgs]`; the bound `this` is unused). The
  * splice calls a held built-in as [[Call]], so a built-in target is the run-time abort, as is a target that is itself
- * bound.
+ * bound. A target without [[Construct]] is `nonConstructor` (IsConstructor of a bound function is its target's).
  */
-function boundConstruct(b: Builders, instr: Construct, record: IrValueId): Arm {
+function boundConstruct(
+  b: Builders,
+  instr: IrInstr,
+  args: readonly IrValueId[],
+  record: IrValueId,
+  nonConstructor: Arm,
+): Arm {
   return (r) => {
     const target = argumentOf(b, record, 0);
     const site = b.fresh();
@@ -347,8 +390,15 @@ function boundConstruct(b: Builders, instr: Construct, record: IrValueId): Arm {
     const nested = () => (s: IrValueId) => b.abort(instr, "new on a bound function whose target is bound", s);
     return [
       ...target.instrs,
-      ...siteVector(b, instr.args, site),
-      ...constructChain(b, instr, target.value, ordinaryConstruct(b, instr, target.value, spliced), nested)(r),
+      ...siteVector(b, args, site),
+      ...constructChain(
+        b,
+        instr,
+        target.value,
+        ordinaryConstruct(b, instr, target.value, spliced),
+        nested,
+        nonConstructor,
+      )(r),
     ];
   };
 }
