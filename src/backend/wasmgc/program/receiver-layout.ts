@@ -16,6 +16,7 @@ import {
   type NativeReceiverSlots,
   type ReceiverReadTargets,
 } from "./receiver-layout-bodies.js";
+import { trailingFieldTests } from "./chained-field-tests.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
 // Bound the per-object vector, and don't add runtime support for just a handful of reads.
@@ -163,6 +164,7 @@ function rewriteFunction(
   indices: ReadonlyMap<number, number>,
   lookup: (probe: { key: number; owner?: number }) => Instr[],
   helper: HelperSites | undefined,
+  chain: ReturnType<typeof trailingFieldTests>,
   method?: Method,
 ): WasmFunction {
   const locals = [...fn.locals];
@@ -192,6 +194,7 @@ function rewriteFunction(
           layout = local({ kind: "ref_null", typeIdx: slots.propMap });
           layouts.set(op.index, layout);
         }
+        if (ops === fn.body && i === chain?.start) out.push(chain.guard(layout, slot, params + locals.length, locals));
         readValue ??= local({ kind: "anyref" });
         out.push(...bodies.read({ op: "local.get", index: layout }, readValue, op, ops[i + 1]!, ops[i + 2]!, slot));
         i += 3;
@@ -269,6 +272,11 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
     const fn = mod.functions[i]!;
     const signature = types[fn.typeIdx]?.definition;
     if (signature?.kind !== "func") return;
+    const method = methods.get(i);
+    const chain =
+      signature.results.length === 1
+        ? trailingFieldTests(mod, types, slots, targets.fused, fn.body, method?.reads.get(fn.body))
+        : undefined;
     bodies.module.functions[i] = rewriteFunction(
       fn,
       signature.params.length,
@@ -279,7 +287,8 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
       indices,
       lookup,
       helpers.get(i),
-      methods.get(i),
+      chain,
+      method,
     );
   }
   return {

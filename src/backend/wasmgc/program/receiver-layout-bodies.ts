@@ -227,6 +227,17 @@ function bindLayout(
   };
 }
 
+// The unresolved sentinel, retired slots and accessors have a null payload.
+// Only a non-null result proves data without invoking the binder.
+export function boundFieldValue(slots: NativeReceiverSlots, layout: Instr, index: number): Instr[] {
+  return [
+    layout,
+    n(index),
+    { op: "array.get", typeIdx: slots.propMap },
+    field(slots.propEntry, PROP_ENTRY_FIELD.value),
+  ];
+}
+
 /** Allocate only private resources. The global table stays all misses and never roots a JS receiver. */
 export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
   mod: M,
@@ -354,10 +365,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
       // value before JS can observe the entry. A non-null load thus proves a data hit
       // for this bound read only. A null payload can also be data: resolve its kind.
       return [
-        layout,
-        n(index),
-        { op: "array.get", typeIdx: propMap },
-        field(propEntry, PROP_ENTRY_FIELD.value),
+        ...boundFieldValue(slots, layout, index),
         tee(value),
         { op: "ref.is_null" },
         {
