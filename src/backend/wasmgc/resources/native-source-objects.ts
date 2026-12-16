@@ -24,7 +24,7 @@ import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
-import { GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -364,13 +364,17 @@ function sourceFunctionInit(
   methodBagType?: number,
 ) {
   const key = literalKey(tx, dependencies);
+  const kernel = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
+  // (#8038) A realm that holds generator functions holds %GeneratorPrototype%.
+  const generatorPrototype = kernel.objects.find(({ id }) => id === GENERATOR_PROTOTYPE_ID)?.global;
   return buildSourceFunctionInitDefinition({
-    kernel: nativeBuiltinFunctionOperands(tx, dependencies.kernel),
+    kernel,
     create: createOperands(dependencies),
     prototypeKey: key("prototype"),
     constructorKey: key("constructor"),
     callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
     ...(methodBagType !== undefined && { methodBagType }),
+    ...(generatorPrototype !== undefined && { generatorPrototype }),
   });
 }
 const RECORD_SIGNATURES = {

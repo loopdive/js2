@@ -317,6 +317,11 @@ export const REALM_BRAND = {
   arguments: 0x40000,
   /** (#8038) A generator object's [[GeneratorState]] and frame (`realm-generator-bodies.ts`). */
   generator: 0x80000,
+  /**
+   * (#8038) A generator function, on its bag: its [[Prototype]], %GeneratorFunction.prototype%, is not held, so the
+   * kernel aborts a read of it (`source-function-object-bodies.ts`).
+   */
+  generatorFunction: 0x100000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
@@ -389,10 +394,28 @@ export const SYMBOL_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 /** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, native (`native-realm-symbols.ts`). */
 export const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
 /**
- * (#8038) §27.5.1: %GeneratorPrototype% and its methods, each a resume of the receiver's frame in its own mode
- * (`RESUME_MODE`).
+ * (#8038) §27.1.2, §27.5.1: the generator family's objects, and %GeneratorPrototype%'s methods, each a resume of the
+ * receiver's frame in its own mode (`RESUME_MODE`).
  */
 export const GENERATOR_PROTOTYPE_ID = "%GeneratorPrototype%";
+export const ITERATOR_PROTOTYPE_ID = "%IteratorPrototype%";
+/** The family's objects, each of which a program that owns a generator holds. */
+export const GENERATOR_OBJECT_IDS = [ITERATOR_PROTOTYPE_ID, GENERATOR_PROTOTYPE_ID];
+/** §27.1.2 (ES2025 iterator helpers): %IteratorPrototype%'s string keys, none of which the realm models. */
+const ITERATOR_PROTOTYPE_KEYS = [
+  "constructor",
+  "drop",
+  "every",
+  "filter",
+  "find",
+  "flatMap",
+  "forEach",
+  "map",
+  "reduce",
+  "some",
+  "take",
+  "toArray",
+];
 export const GENERATOR_METHODS = ["next", "return", "throw"] as const;
 export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
@@ -889,7 +912,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
   ...TYPED_ARRAY_ROW_IDS,
   ...plainObjectIds(REFLECT),
-  GENERATOR_PROTOTYPE_ID,
+  ...GENERATOR_OBJECT_IDS,
   ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
@@ -1230,26 +1253,38 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /**
- * (#8038) §27.5.1, in `collectionRows`' shape: %GeneratorPrototype% (its methods; `constructor` and @@toStringTag are
- * not modelled, so a read of `constructor` aborts instead of missing) and a row per method. Its [[Prototype]] is
- * %Object.prototype%: the realm holds no %IteratorPrototype%.
+ * (#8038) §27.1.2 and §27.5.1, in `collectionRows`' shape: %IteratorPrototype% and %GeneratorPrototype% (the
+ * [[Prototype]] of every generator function's `prototype`), and a row per method. Unmodelled, so a read of one aborts
+ * instead of missing: %IteratorPrototype%'s members (the iterator helpers, @@iterator) and %GeneratorPrototype%'s
+ * `constructor` (%GeneratorFunction.prototype%, which the realm does not hold). Its @@toStringTag is the IR's
+ * (`dynamic-object-tag.ts`).
  */
 function generatorRows(): NativeRealmIntrinsic[] {
   const methods = GENERATOR_METHODS.map((name): Method => [name, 1, ["GeneratorValidate", "GeneratorResume"]]);
+  const object = (
+    id: string,
+    prototype: string,
+    properties: readonly NativeRealmProperty[],
+    initialStringKeys: readonly string[],
+  ): NativeRealmIntrinsic => ({
+    id,
+    aliases: [id],
+    prototype,
+    extensible: true,
+    immutablePrototype: false,
+    constructible: false,
+    normativeOptional: false,
+    legacy: false,
+    properties,
+    identityOnly: properties.map(({ key }) => key.value),
+    initialStringKeys,
+  });
   return [
-    {
-      id: GENERATOR_PROTOTYPE_ID,
-      aliases: [GENERATOR_PROTOTYPE_ID],
-      prototype: objectPrototype,
-      extensible: true,
-      immutablePrototype: false,
-      constructible: false,
-      normativeOptional: false,
-      legacy: false,
-      properties: methodProperties("GeneratorPrototype", methods),
-      identityOnly: [...GENERATOR_METHODS],
-      initialStringKeys: ["constructor", ...GENERATOR_METHODS],
-    },
+    object(ITERATOR_PROTOTYPE_ID, objectPrototype, [], ITERATOR_PROTOTYPE_KEYS),
+    object(GENERATOR_PROTOTYPE_ID, ITERATOR_PROTOTYPE_ID, methodProperties("GeneratorPrototype", methods), [
+      "constructor",
+      ...GENERATOR_METHODS,
+    ]),
     ...members("GeneratorPrototype", methods),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }

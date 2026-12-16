@@ -4,8 +4,11 @@
  * frame's step `(frame, mode, sent) -> (value, done)` and whether the last resume completed it. Every generator
  * function has its own frame struct, so the object holds the frame as `anyref` with the one step that casts it back
  * (`prepared-native-generator-frame.ts`); the frame itself keeps [[GeneratorState]] and throws for a running generator.
+ * [[GeneratorDone]] records the step's `done`: the frame's own completed state sits behind its per-function type,
+ * which only the step can cast to.
  */
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { kernelGetInto } from "./kernel-get-body.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
@@ -27,6 +30,10 @@ export interface GeneratorCreateOperands extends GeneratorOperands {
   readonly initializer: FuncHandle;
   readonly prototype: number;
   readonly brand: number;
+  /** The kernel's [[Get]] `(object, key, receiver) -> (status, value)`, its `match`, and the key `prototype`. */
+  readonly get: FuncHandle;
+  readonly match: FuncHandle;
+  readonly prototypeKey: readonly Instr[];
 }
 
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -39,18 +46,41 @@ const generator = (d: GeneratorOperands): Instr[] => [
   { op: "ref.cast", typeIdx: d.generatorTypeIdx },
 ];
 
-/** `(frame, step) -> generator`: a new generator object over a suspended frame, [[Prototype]] %GeneratorPrototype%. */
+/**
+ * `(function, frame, step) -> generator`: a new generator object over a suspended frame (§27.5.3.1 step 2,
+ * OrdinaryCreateFromConstructor): its [[Prototype]] is the generator function's `prototype` where that is an ordinary
+ * object, %GeneratorPrototype% where it is no object; a function `prototype` (no ordinary object) is the run-time
+ * abort.
+ */
 export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDefinition {
+  const PROTOTYPE = 3;
+  const object = (value: readonly Instr[]): Instr[] => [
+    ...value,
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+  ];
   return {
-    locals: [],
+    locals: [{ name: "prototype", type: { kind: "externref" } }],
     body: [
       { op: "call", funcIdx: d.initializer },
-      { op: "global.get", index: d.prototype },
+      ...kernelGetInto(d.get, [get(0), ...structuredClone(d.prototypeKey), get(0)], PROTOTYPE),
+      get(PROTOTYPE),
       { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.objectTypeIdx },
+      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "ref", typeIdx: d.objectTypeIdx } },
+        then: object([get(PROTOTYPE)]),
+        else: [
+          get(PROTOTYPE),
+          { op: "call", funcIdx: d.match },
+          { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+          ...object([{ op: "global.get", index: d.prototype }]),
+        ],
+      },
       ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, d.brand),
-      get(0),
       get(1),
+      get(2),
       { op: "i32.const", value: 0 },
       { op: "struct.new", typeIdx: d.generatorTypeIdx },
       { op: "extern.convert_any" },

@@ -37,7 +37,9 @@ import {
   REGEXP_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
+  GENERATOR_OBJECT_IDS,
   GENERATOR_PROTOTYPE_ID,
+  ITERATOR_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -231,6 +233,8 @@ export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
 export {
   GENERATOR_METHODS,
+  GENERATOR_PROTOTYPE_ID,
+  ITERATOR_PROTOTYPE_ID,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -377,13 +381,13 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 
 /**
  * The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect,
- * (#8038) %GeneratorPrototype%.
+ * (#8038) the generator family's objects.
  */
 type GatedFamily = "collection" | "reflect" | "generator";
 const GATED_INTRINSICS: ReadonlyMap<string, GatedFamily> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily] => [`%${name}.prototype%`, "collection"]),
   [intrinsicId("Reflect"), "reflect"],
-  [GENERATOR_PROTOTYPE_ID, "generator"],
+  ...GENERATOR_OBJECT_IDS.map((id): [string, GatedFamily] => [id, "generator"]),
 ]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));

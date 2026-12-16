@@ -17,9 +17,16 @@ import {
   prepareLinearSuspendingIrFunction,
 } from "../src/ir/async-linear-prepare.js";
 import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
-import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { asBlockId, asValueId, irDynamic, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-import { agreesWithNode, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  refusal,
+  runnerOptions,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -35,7 +42,7 @@ function lowered(code: string): IrFunction {
     ownerUnitId: identities.next(fn.name!.text).unitId,
     paramTypeOverrides: [F64],
     returnTypeOverride: null,
-    ...generatorLoweringOption(true),
+    ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
   }).main;
 }
 
@@ -78,11 +85,14 @@ function branching(funcKind: "async" | "generator", suspend: (operand: number, r
 
 describe("#8038 a suspension-free `if` in a generator body", () => {
   it("is one helper, whether it is a value or a statement `if`", () => {
+    // The first helper reads the generator's function object, which the start suspend hands out.
     expect(helperKinds("function* g(n: number) { const m = n > 1 ? n + 1 : 0; yield m; return; }")).toEqual([
+      "global.get",
       "binary",
       "if",
     ]);
     expect(helperKinds("function* g(n: number) { if (n > 1) { Math.sqrt(n); } yield n; return; }")).toEqual([
+      "global.get",
       "binary",
       "if.stmt",
     ]);
@@ -94,8 +104,9 @@ describe("#8038 a suspension-free `if` in a generator body", () => {
   });
 
   it("is refused by the async profile, so the host lane's async plans do not change", () => {
-    const generator = branching("generator", (_operand, result) => ({
+    const generator = branching("generator", (operand, result) => ({
       kind: "gen.start",
+      operand: asValueId(operand),
       result: asValueId(result),
       resultType: EXTERN,
     }));
@@ -173,6 +184,91 @@ var out = t(function () { proto.next.call({}); }) + t(function () { proto.return
       agreesWithNode(
         `function* g() {}
 var it = g(); var r = it.next(); var out = "" + r.value + r.done + it.next().done;`,
+      ),
+    SLOW,
+  );
+});
+
+// The adversarial review's probes: each answer agrees with node, or the program ends at the run-time abort where the
+// realm does not hold what the answer needs (%GeneratorFunction.prototype%, %IteratorPrototype%'s members).
+describe("#8038 generator functions and generator objects have the specification's prototypes", () => {
+  const generators = `function* g(a) { yield 1; }
+function* h() { yield 2; }
+function t(f) { try { return String(f()); } catch (e) { return "E:" + e.constructor.name; } }
+`;
+
+  it(
+    "a generator object inherits its function's own prototype, which inherits %GeneratorPrototype%",
+    async () =>
+      agreesWithNode(
+        `${generators}var GP = Object.getPrototypeOf(g.prototype), it = g();
+var d = Object.getOwnPropertyDescriptor(g, "prototype");
+var out = [typeof g.prototype, Object.getPrototypeOf(it) === g.prototype, it instanceof g, g() instanceof h,
+  Object.getPrototypeOf(it) === Object.getPrototypeOf(h()), GP === Object.getPrototypeOf(h.prototype),
+  g.prototype !== h.prototype, Object.getOwnPropertyNames(g.prototype).length, g.prototype.hasOwnProperty("constructor"),
+  Object.getPrototypeOf(it).hasOwnProperty("next"), GP.hasOwnProperty("next"),
+  Object.getPrototypeOf(GP) === Object.prototype, Object.getPrototypeOf(Object.getPrototypeOf(GP)) === Object.prototype,
+  typeof d.value, d.writable, d.enumerable, d.configurable, delete g.prototype, Object.getOwnPropertyNames(g).join(),
+  t(function () { return new g(); }), g instanceof Function, Function.prototype.isPrototypeOf(g)].join();`,
+      ),
+    SLOW,
+  );
+
+  it(
+    "OrdinaryCreateFromConstructor reads the generator function's prototype at each call",
+    async () =>
+      agreesWithNode(
+        `${generators}var GP = Object.getPrototypeOf(h.prototype);
+g.prototype = { x: 1 }; var a = g();
+g.prototype = 1; var b = g();
+var out = [Object.getPrototypeOf(a).x, Object.getPrototypeOf(b) === GP, GP.next.call(a).value,
+  g.call(null, 3).next().done].join();`,
+        true,
+        // A script without the checker's diagnostics: the source writes a number to `g.prototype`.
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
+    "a generator object's tag is %GeneratorPrototype%'s @@toStringTag",
+    async () =>
+      agreesWithNode(`${generators}var out = [String(g(5)), "" + g(), Object.prototype.toString.call(h())].join();`),
+    SLOW,
+  );
+
+  it(
+    "a %GeneratorPrototype% method reached through a generator's prototype throws a TypeError for another receiver",
+    async () =>
+      agreesWithNode(
+        `${generators}var GP = Object.getPrototypeOf(g.prototype);
+var out = [t(function () { GP.next.call({}); }), t(function () { GP.throw.call({}); }),
+  t(function () { GP.return.call(1); })].join();`,
+      ),
+    SLOW,
+  );
+
+  it.each([
+    ["Object.getPrototypeOf(g)", "Object.getPrototypeOf(g) === Function.prototype"],
+    ["a generator function's constructor", "typeof g.constructor"],
+    ["Object.prototype.toString of a generator function", "Object.prototype.toString.call(g)"],
+    ["%GeneratorPrototype%'s constructor", "typeof g.prototype.constructor"],
+    ["an iterator helper", "typeof g().map"],
+  ])(
+    "ends at the run-time abort for %s, which the realm does not hold",
+    async (_, read) => {
+      // `Function` is read, so a member read of a function is the realm's [[Get]].
+      await abortsAtRunTime(`var F = Function;\n${generators}var out = String(${read});`);
+    },
+    SLOW,
+  );
+
+  it(
+    "a non-finite constant in a generator body is outlined, not plan data",
+    async () =>
+      agreesWithNode(
+        `var c = 0; function* r() { c = NaN; yield Infinity; c = -Infinity; }
+var it = r(); var v = it.next().value; var out = [c !== c, v, it.next().done, c].join();`,
       ),
     SLOW,
   );

@@ -31,7 +31,7 @@ import {
   REGEXP_MATCH_CONTRACTS,
   REALM_MATH_ALGORITHMS,
   GENERATOR_METHODS,
-  GENERATOR_PROTOTYPE_ID,
+  GENERATOR_OBJECT_IDS,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
@@ -231,7 +231,7 @@ function bindsCaughtValue(program: PreparedIrProgram): boolean {
 const ownsGenerator = (program: PreparedIrProgram): boolean =>
   program.ir.functions.some((fn) => fn.asyncPlan?.kind === "generator");
 const GENERATOR_IDS = [
-  GENERATOR_PROTOTYPE_ID,
+  ...GENERATOR_OBJECT_IDS,
   ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
 ];
 /**
@@ -521,7 +521,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(["js.object.symbol-create", "js.object.symbol-description", "js.object.is-symbol"]),
     base: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
   },
-  // (#8038) The generator family: %GeneratorPrototype% with its methods, which every generator object inherits.
+  // (#8038) The generator family: the objects on every generator function's and generator object's chain, and
+  // %GeneratorPrototype%'s methods.
   {
     members: GENERATOR_IDS,
     contracts: new Set(["js.object.generator-resume", "js.object.generator-done"]),

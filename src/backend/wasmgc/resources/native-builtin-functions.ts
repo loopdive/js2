@@ -740,6 +740,7 @@ function operands(
         ),
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
+    ...(owner.dependencies.generator && { generatorFunctions: true as const }),
   };
 }
 /**

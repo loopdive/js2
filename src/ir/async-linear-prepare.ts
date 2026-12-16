@@ -35,6 +35,7 @@ import {
   forEachInstrDeep,
   irTypeEquals,
   irVal,
+  type IrConst,
   type IrFunction,
   type IrInstr,
   type IrSlotDef,
@@ -72,7 +73,7 @@ interface BuiltState {
 type SuspendCause =
   | { readonly awaited: IrValueId }
   | { readonly cause: "yield"; readonly yielded: IrValueId }
-  | { readonly cause: "start" };
+  | { readonly cause: "start"; readonly functionObject: IrValueId };
 /** The plan header of each kind; the default profile's contract is the union of both headers. */
 type PlanContracts = { [P in IrAsyncPlan as P["kind"]]: Pick<P, "kind" | "abi" | "runtimeIntents"> };
 
@@ -118,7 +119,7 @@ export const GENERATOR_SUSPENSION: SuspensionProfile<"generator"> = {
   kind: "generator",
   suspension: (instr, resolve) =>
     instr.kind === "gen.start"
-      ? { cause: "start" }
+      ? { cause: "start", functionObject: resolve(instr.operand) }
       : instr.kind === "gen.yield"
         ? { cause: "yield", yielded: resolve(instr.operand) }
         : null,
@@ -371,6 +372,13 @@ function freeUses(instr: IrInstr): IrValueId[] {
   return [...new Set(collectUses(instr, { deep: true }))].filter((value) => !defined.has(value));
 }
 
+/**
+ * (#8038) Whether a constant can stay in a state's body: a plan holds canonical data only, so a non-finite number
+ * (`NaN`, `Infinity`) is outlined into a helper like any other instruction.
+ */
+const isPlanData = (value: IrConst): boolean =>
+  !("value" in value) || typeof value.value !== "number" || Number.isFinite(value.value);
+
 function valueTypesOf(fn: IrFunction): Map<IrValueId, IrType> {
   const types = new Map(fn.params.map((param) => [param.value, param.type] as const));
   for (const block of fn.blocks) {
@@ -543,9 +551,8 @@ export function prepareLinearSuspendingIrFunction(
         rejected: { kind: "reject" },
         live: [],
       };
-      const operand = suspendOperand(suspend);
-      const operandType = operand === undefined ? undefined : valueTypes.get(operand);
-      if (operand !== undefined && (!operandType || !isSuspendCarrier(operandType))) return null;
+      const operandType = valueTypes.get(suspendOperand(suspend));
+      if (!operandType || !isSuspendCarrier(operandType)) return null;
       currentState = { ...currentState, suspend };
       states[currentState.id] = currentState;
       states.push({
@@ -564,7 +571,7 @@ export function prepareLinearSuspendingIrFunction(
       (profile.suspendFreeIf ? rewriteSuspendFreeIf(sourceInstr, resolve) : null);
     if (!rewritten || rewritten.kind === "slot.read" || rewritten.kind === "slot.write") return null;
     if (rewritten.result !== null && rewritten.resultType === null) return null;
-    if (rewritten.kind === "const") {
+    if (rewritten.kind === "const" && isPlanData(rewritten.value)) {
       currentState.body.push(rewritten);
       continue;
     }

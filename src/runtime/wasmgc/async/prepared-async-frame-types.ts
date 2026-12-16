@@ -49,9 +49,9 @@ export interface PreparedFrameSuspendEdge {
 export interface PreparedFrameAwait extends PreparedFrameSuspendEdge {
   readonly awaited: PreparedFrameOperation;
 }
-/** A generator suspend; without `yielded` it is the start suspend, which yields nothing. */
+/** A generator suspend: a yield's value, or (#8038) the start suspend's function object. */
 export interface PreparedFrameYield extends PreparedFrameSuspendEdge {
-  readonly yielded?: PreparedFrameOperation;
+  readonly yielded: PreparedFrameOperation;
 }
 export type PreparedFrameTerminator<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> =
   | S
@@ -141,7 +141,10 @@ export interface PreparedGeneratorFrameResources extends PreparedFrameCommonReso
   readonly typeError: { readonly construct: PreparedFrameFunction; readonly message: readonly Instr[] };
   /** (#8038) The frame's step `(anyref, i32, externref) → (externref, i32)`, its resume over an untyped frame. */
   readonly step: PreparedFrameHandle<WasmFunction>;
-  /** (#8038) The realm's `(anyref, step) → externref`, which wraps a suspended frame in a generator object. */
+  /**
+   * (#8038) The realm's `(function, anyref, step) → externref`, which wraps a suspended frame in a generator object
+   * linked to the generator function's `prototype`.
+   */
   readonly createGenerator: PreparedFrameFunction;
 }
 

@@ -92,8 +92,7 @@ function generatorFrameKind(
         reject: [...enter(COMPLETED), get(reason), throwTag],
         catches: [],
         suspend(term, e, park) {
-          if (term.yielded) term.yielded(e);
-          else e.undefinedValue();
+          term.yielded(e);
           e.body.push(...park, constant(0), { op: "return" });
         },
         resolve(value, e) {
@@ -109,7 +108,8 @@ function generatorFrameKind(
 /**
  * Emit the generator factory, resume and step into detached outputs. The factory runs state 0, the parameter
  * prologue, up to the start suspend, so a prologue throw leaves the factory, and (#8038) answers the realm's
- * generator object over the frame, which resumes it through the step.
+ * generator object over the frame, which resumes it through the step, linked to the `prototype` of the function object
+ * the start suspend hands out.
  */
 export function emitPreparedGeneratorFrame(
   plan: PreparedFramePlan<PreparedFrameYield>,
@@ -130,7 +130,7 @@ export function emitPreparedGeneratorFrame(
         constant(NEXT),
         { op: "ref.null.extern" },
         call(r.resume),
-        { op: "drop" },
+        // The start suspend hands out the generator's function object.
         { op: "drop" },
         get(frame),
         { op: "ref.func", funcIdx: functionIndex(r.step) },

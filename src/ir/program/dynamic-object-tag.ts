@@ -15,6 +15,7 @@ import {
   BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
+  GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   REALM_BRAND,
   REALM_OBJECT_ROWS,
@@ -57,10 +58,25 @@ export function objectTagOf(
     (kind, r) => {
       if (kind === "object" && program.objects.namesSymbol && !b.admitted.includes("symbol"))
         gap("Object.prototype.toString of an object in a program that names 'Symbol'");
-      return kind === "object" ? objectTag(b, program, instr, value, r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
+      if (kind === "object") return objectTag(b, program, instr, value, r);
+      return kind === "function" && holdsFamily(program, "generator")
+        ? functionTag(b, value, r)
+        : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
     },
     kinds,
   );
+}
+
+/**
+ * (#8038) A function's tag where the program holds generator functions: a generator function's is
+ * %GeneratorFunction.prototype%'s @@toStringTag, which the realm does not hold, so its [[GetPrototypeOf]] (which aborts
+ * for a generator function) comes first; every other function has none.
+ */
+function functionTag(b: ChainBuilders, value: IrValueId, result: IrValueId): IrInstr[] {
+  return [
+    realmCall("js.object.get-prototype-of", [value], b.fresh()),
+    b.text(`[object ${OBJECT_TAG.function}]`, result),
+  ];
 }
 
 /**
@@ -103,6 +119,9 @@ function objectTag(
   ];
   for (const name of prototypeTagged)
     tagged.push({ id: `%${name}.prototype%`, inherited: true, answer: (r) => [b.text(`[object ${name}]`, r)] });
+  // (#8038) §27.5.1.5: %GeneratorPrototype%'s own @@toStringTag.
+  if (holdsFamily(program, "generator"))
+    tagged.push({ id: GENERATOR_PROTOTYPE_ID, inherited: true, answer: (r) => [b.text("[object Generator]", r)] });
   /**
    * `answer`, unless (#7934) the program can name the key and step 15's Get(O, @@toStringTag) finds a tag, which
    * decides: the run-time abort. A tagged object itself is answered before this; its heir, or any other object, may

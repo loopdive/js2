@@ -63,7 +63,7 @@ export function fillPreparedNativeGeneratorFrame(
     },
     createGenerator: bound.bindings.function(
       d.generators.create,
-      [ANY, { kind: "ref_null", typeIdx: d.generators.stepTypeIdx }],
+      [ext, ANY, { kind: "ref_null", typeIdx: d.generators.stepTypeIdx }],
       [ext],
     ),
   });

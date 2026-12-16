@@ -126,23 +126,25 @@ export interface IrYieldSuspend extends IrSuspendBase {
 
 /**
  * GeneratorStart (*suspendedStart*): the entry state runs the parameter prologue and ends in exactly one start
- * suspend, whose target binds the ignored first `next` argument. Generator plans only.
+ * suspend, whose target binds the ignored first `next` argument. Generator plans only. (#8038) It hands out the
+ * generator's function object, whose `prototype` the factory links the new generator object to.
  */
 export interface IrStartSuspend extends IrSuspendBase {
   readonly cause: "start";
+  readonly functionObject: IrValueId;
 }
 
 export type IrAsyncSuspendTerminator = IrAwaitSuspend | IrYieldSuspend | IrStartSuspend;
 
-/** The value a suspend hands out: the awaited or the yielded value. A start suspend has none. */
-export function suspendOperand(terminator: IrAsyncSuspendTerminator): IrValueId | undefined {
+/** The value a suspend hands out: the awaited or the yielded value, or (#8038) a start's function object. */
+export function suspendOperand(terminator: IrAsyncSuspendTerminator): IrValueId {
   switch (terminator.cause) {
     case undefined:
       return terminator.awaited;
     case "yield":
       return terminator.yielded;
     case "start":
-      return undefined;
+      return terminator.functionObject;
   }
 }
 
@@ -159,14 +161,14 @@ export function awaitedOperand(
 
 /**
  * The outbound value of a frame's suspend, by plan kind: an async plan's awaited value, or a generator's yielded value
- * (undefined for its start suspend). The verifier admits no other cause; a frame consumer still refuses one through
+ * or (#8038) its start's function object. The verifier admits no other cause; a frame consumer still refuses one through
  * `refuse`, its own failure path.
  */
 export function planSuspendOperand(
   kind: IrAsyncPlan["kind"],
   terminator: IrAsyncSuspendTerminator,
   refuse: (cause: "await" | "yield" | "start") => never,
-): IrValueId | undefined {
+): IrValueId {
   if (kind === "async-function") return awaitedOperand(terminator, refuse);
   return terminator.cause === undefined ? refuse("await") : suspendOperand(terminator);
 }

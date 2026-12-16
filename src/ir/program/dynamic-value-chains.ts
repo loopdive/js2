@@ -420,9 +420,10 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
               program.objects.argumentsObjects ||
               holdsRealmObject(program) ||
               holdsFamily(program, "collection") ||
-              holdsFamily(program, "buffer")
+              holdsFamily(program, "buffer") ||
+              holdsFamily(program, "generator")
             ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932) a
-              // keyed collection's or a buffer's tag is its prototype's.
+              // keyed collection's or a buffer's tag is its prototype's, (#8038) and a generator object's.
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),

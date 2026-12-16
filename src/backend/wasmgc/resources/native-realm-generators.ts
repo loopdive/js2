@@ -42,7 +42,7 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
     ],
   });
   const create = tx.reserveFunction(`${key}:create`, "__realm_generator_create", {
-    params: [ANY, step],
+    params: [EXT, ANY, step],
     results: [EXT],
   });
   return Object.freeze({
@@ -51,7 +51,7 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
     stepTypeIdx,
     functions: Object.freeze([create]),
     fill(kernel: NativeBuiltinFunctionReservations, layouts: NativeObjectLayoutReservations): void {
-      const { objects, initializer } = nativeBuiltinFunctionOperands(tx, kernel);
+      const { objects, initializer, match, text } = nativeBuiltinFunctionOperands(tx, kernel);
       const prototype = objects.find(({ id }) => id === GENERATOR_PROTOTYPE_ID);
       if (!prototype) throw new Error("native realm generators: %GeneratorPrototype% is not held");
       tx.fillFunction(
@@ -63,6 +63,9 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
           initializer,
           prototype: prototype.global,
           brand: REALM_BRAND.generator,
+          get: kernel.functions.get.handle,
+          match,
+          prototypeKey: text("prototype"),
         }),
       );
     },

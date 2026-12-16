@@ -2395,7 +2395,6 @@ export function directUses(instr: IrInstr): readonly IrValueId[] {
     case "string.const":
     case "slot.read":
     case "gen.epilogue":
-    case "gen.start":
     case "extern.regex":
       return [];
     case "call":
@@ -2559,6 +2558,7 @@ export function directUses(instr: IrInstr): readonly IrValueId[] {
     case "for.loop":
       return [instr.condValue];
     case "await":
+    case "gen.start":
     case "gen.yield":
       return [instr.operand];
     case "async.return":

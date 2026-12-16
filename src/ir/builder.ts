@@ -1678,9 +1678,9 @@ export class IrFunctionBuilder {
     return result;
   }
 
-  /** (#7850) Emit `gen.start` (GeneratorStart); the result is the ignored first `next` argument. */
-  emitGenStart(): IrValueId {
-    return this.emitGenSuspend((result, resultType) => ({ kind: "gen.start", result, resultType }));
+  /** (#7850) Emit `gen.start`, which hands out the function object `fn` (#8038); its result is the first `next`'s. */
+  emitGenStart(fn: IrValueId): IrValueId {
+    return this.emitGenSuspend((result, resultType) => ({ kind: "gen.start", operand: fn, result, resultType }));
   }
 
   /** (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends. */
