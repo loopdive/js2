@@ -3,7 +3,8 @@
 /**
  * #8054 slice 2 — the loadtime assets are Prepared modules. `scripts/lib/host-free-wasm.mjs` is the one way to load
  * them (the size generator publishes it as `loadtime/runtime.js`), and the browser runtime page measures every entry
- * through it: no JS-host imports, `__module_init` run, and DOM entries come back as rows paused until #8053.
+ * through it: no JS-host imports, `__module_init` run, DOM entries come back as rows paused until #8053, and an entry
+ * the size generator could not compile comes back as a failed row.
  */
 
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -71,7 +72,7 @@ describe("#8054 browser runtime page", () => {
   const site = mkdtempSync(resolve(tmpdir(), "issue-8054-runtime-page-"));
   afterAll(() => rmSync(site, { recursive: true, force: true }));
 
-  it("measures host-free entries and keeps paused DOM entries as rows", async () => {
+  it("measures host-free entries and keeps paused and failed entries as rows", async () => {
     const results = resolve(site, "benchmarks", "results");
     mkdirSync(resolve(results, "loadtime"), { recursive: true });
     copyFileSync(resolve(ROOT, "scripts/lib/host-free-wasm.mjs"), resolve(results, "loadtime", "runtime.js"));
@@ -89,6 +90,7 @@ describe("#8054 browser runtime page", () => {
             wasmUrl: "loadtime/sum.wasm",
           },
           { name: "dom", path: "examples/dom.ts", pausedUntil: "#8053" },
+          { name: "refused", path: "examples/refused.ts", status: "failed", error: "Prepared path refused" },
         ],
       }),
     );
@@ -110,11 +112,17 @@ describe("#8054 browser runtime page", () => {
     try {
       const { runBrowserRuntimeBenchmarks } = await import(pathToFileURL(page).href);
       const rows = await runBrowserRuntimeBenchmarks();
-      expect(rows).toHaveLength(2);
+      expect(rows).toHaveLength(3);
       expect(rows[0]).toMatchObject({ name: "sum", path: "examples/sum.ts", runtimeEnvironment: "browser" });
       expect(rows[0].wasmUs).toBeGreaterThan(0);
       expect(rows[0].jsUs).toBeGreaterThan(0);
       expect(rows[1]).toEqual({ name: "dom", path: "examples/dom.ts", pausedUntil: "#8053" });
+      expect(rows[2]).toEqual({
+        name: "refused",
+        path: "examples/refused.ts",
+        status: "failed",
+        error: "Prepared path refused",
+      });
     } finally {
       globalThis.fetch = savedFetch;
       Object.assign(globalThis, saved);

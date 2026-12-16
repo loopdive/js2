@@ -149,10 +149,12 @@ export async function runBrowserRuntimeBenchmarks() {
 
   const results = [];
   for (const entry of entries) {
-    // (#8054) A paused entry (the DOM benchmarks, until #8053) has no assets: it stays a row that says why.
-    if (entry.pausedUntil) {
-      results.push({ name: entry.name, path: entry.path, pausedUntil: entry.pausedUntil });
-      recordProgress({ type: "done", name: entry.name, pausedUntil: entry.pausedUntil });
+    // (#8054) An entry without assets stays a row that says why: paused until an issue lands (the DOM benchmarks,
+    // until #8053), or failed when the size generator could not compile it (the row carries the refusal).
+    if (entry.pausedUntil || entry.status === "failed") {
+      const reason = entry.pausedUntil ? { pausedUntil: entry.pausedUntil } : { status: "failed", error: entry.error };
+      results.push({ name: entry.name, path: entry.path, ...reason });
+      recordProgress({ type: "done", name: entry.name, ...reason });
       continue;
     }
     setStatus(`Measuring ${entry.name}...`);
@@ -171,7 +173,7 @@ export async function runBrowserRuntimeBenchmarks() {
     }
   }
 
-  const measured = results.filter((row) => !row.pausedUntil).length;
+  const measured = results.filter((row) => !row.pausedUntil && row.status !== "failed").length;
   setStatus(`Done. Measured ${measured} browser runtime benchmark${measured === 1 ? "" : "s"}.`);
   const json = JSON.stringify(results, null, 2);
   if (resultEl) resultEl.textContent = json;

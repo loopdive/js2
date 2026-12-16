@@ -636,6 +636,16 @@ class PerfBenchmarkChart extends HTMLElement {
     return `${ratio.toFixed(2).replace(/\.?0+$/, "")}x`;
   }
 
+  /**
+   * (#8054) The bar of a row that has no figures: a failed lane or a lane paused until an issue lands. It is named, so
+   * neither is mistaken for an inapplicable strategy or drawn as a zero ratio. `null` for a measured row.
+   */
+  _unmeasuredBar(row, name) {
+    if (row?.status === "failed") return { name, ratio: 0, label: "failed" };
+    if (typeof row?.pausedUntil === "string") return { name, ratio: 0, label: `paused (${row.pausedUntil})` };
+    return null;
+  }
+
   _formatBytes(bytes) {
     const value = Number(bytes);
     if (!Number.isFinite(value) || value <= 0) return "0 B";
@@ -1314,10 +1324,8 @@ class PerfBenchmarkChart extends HTMLElement {
               (row.medianMs > 0 || row.status === "failed" || typeof row.pausedUntil === "string"),
           )
           .map((row) => {
-            if (row.status === "failed") return { name: row.strategy, ratio: 0, label: "failed" };
-            if (typeof row.pausedUntil === "string") {
-              return { name: row.strategy, ratio: 0, label: `paused (${row.pausedUntil})` };
-            }
+            const unmeasured = this._unmeasuredBar(row, row.strategy);
+            if (unmeasured) return unmeasured;
             if (baselineBad || row.implausible === true) {
               return { name: row.strategy, ratio: 0, label: "unverified" };
             }
@@ -1371,6 +1379,8 @@ class PerfBenchmarkChart extends HTMLElement {
           return;
         }
         ratios = benchmarks.map((b) => {
+          const unmeasured = this._unmeasuredBar(b, b.label || b.name);
+          if (unmeasured) return unmeasured;
           const wasmBytes = b.wasmSizeGzip;
           const jsBytes = b.jsSizeGzip;
           const ratio = wasmBytes / Math.max(jsBytes, 1);
@@ -1383,6 +1393,8 @@ class PerfBenchmarkChart extends HTMLElement {
           return;
         }
         ratios = benchmarks.map((b) => {
+          const unmeasured = this._unmeasuredBar(b, b.name);
+          if (unmeasured) return unmeasured;
           const wasmMs = b.wasmCompileMs;
           const jsMs = b.jsParseMs;
           const ratio = jsMs / Math.max(wasmMs, 0.0001);

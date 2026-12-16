@@ -210,9 +210,10 @@ kernels compile, pass the number and Wasm = JS checks, rows say `compilerPath: "
 ### Plan
 
 - **Size + loadtime** (`scripts/generate-size-benchmarks.ts`): every Wasm module comes from
-  `compilePlaygroundKernel` (`scripts/lib/playground-benchmark-wasm.mjs`, the sidebars' helper over
-  `compilePreparedBenchmark`, standalone, O4 to a fixpoint): the four playground kernels (`bench_<name>`, the example
-  minus `main` and the UI helpers) and the how-it-works fib snippet. The JS side is the same kernel as the ES module the
+  `compileCheckedKernel` (`scripts/lib/playground-benchmark-wasm.mjs`, the sidebars' helper over
+  `compilePreparedBenchmark`, standalone, O4 to a fixpoint, plus the in-process Wasm = JS check): the four playground
+  kernels (`bench_<name>`, the example minus `main` and the UI helpers). The how-it-works fib snippet is paused until
+  #8088 (see the review resolution below). The JS side is the same kernel as the ES module the
   JS lane loads. `dom`, `style`, `calendar` and the how-it-works DOM snippet are rows with `pausedUntil: "#8053"` in
   both `size-benchmarks.json` and `loadtime-benchmarks.json` (no figures, no assets). A Prepared module is host-free:
   `hostJsGzip` / `hostJsParseMs` are 0 and the totals equal the Wasm figures. The generator's own wasm-opt loop, the
@@ -230,6 +231,12 @@ kernels compile, pass the number and Wasm = JS checks, rows say `compilerPath: "
   a clock on Prepared `wasi`; measured below).
 - Code-quality acceptance: no compile or wasm-opt call of its own in the size generator; one host-free instantiation
   helper for node and browser; no JS-host import builder left in the loadtime runtime.
+- **Browser runtime page measures only CPU kernels until #8053.** Before the switch the page measured exactly the
+  `runtimeEnvironment: "browser"` entries, which were the DOM benchmarks. Those are paused rows now, so until #8053
+  the page measures the four CPU kernels (fib, loop, string, array) and reports dom, style and calendar as paused.
+- **`browser-runtime-benchmarks.json` is not validated by the lifecycle**, on purpose: it is not part of the packaged
+  snapshot (`BENCHMARK_ARTIFACT_FILES`), not committed, and nothing on the site reads it. It is the generator's
+  diagnostic copy of the page result. Every row it writes names `prepared-ir`, and paused/failed entries are rows.
 
 ### Result (slice 2)
 
@@ -256,6 +263,27 @@ object is refused as top-level storage); with that block stripped, as the warm v
 modules compile (fib-recursive, array-sum, fib; 0 imports); the warm driver needs `performance` (no clock).
 Detail in #8087.
 
+Re-run after the review fixes (Node 22.23.5, 2026-12-16, artifacts restored afterwards): exit 0 in 25 s; fib 20,018 B,
+loop 95 B, string 7,049 B, array 22,510 B gzip, each checked Wasm = JS; how-it-works fib paused until #8088, the DOM
+entries until #8053; package + validate of the produced set passes. With an `eval` injected into `loop.ts` and the
+size step run as `run-pages-build.mjs` runs it (`execFileSync`, throws on a non-zero exit): exit 0, `loop` published
+as a failed row carrying `Prepared path refused bench_loop (abort-body): … direct call to "eval" …` in both
+artifacts, no `loop` assets, the other kernels measured, and package + validate pass on that set.
+
+### Review (fresh context, verdict FAIL) and resolution
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | PR body claimed a stale-runtime gap in production | Wrong: `scripts/run-pages-build.mjs` runs `generate-size-benchmarks.ts` on every Pages build, so a deploy ships fresh Prepared `runtime.js` and assets. Only a local checkout that has not regenerated them has the gap. PR body and Remaining corrected |
+| 2 | How-it-works fib figure: `stripTypes` leaves `n` untyped, so Prepared keeps the dynamic runtime (20,010 B gzip) next to copy that says "number → f64 throughout" | Row paused until #8088 (new issue: Prepared path infers a typed number for the snippet, or compiles it with its annotations). `website/index.html` renders a paused or failed how-it-works row as "(size paused until #NNNN)" / "(size unavailable)" instead of the older compiler's static fallback; same for the DOM snippet |
+| 3 | One refusal failed the whole Pages deploy | Each entry is caught; a refused or mismatching kernel publishes a failed row (`compilerPath`, `status: "failed"`, `error` = the refusal, the #3904 shape the internal suite uses) in both artifacts, with no assets. Validator, runtime page and chart (`_unmeasuredBar`, shared with the internal-suite chart) accept and render it. Pages step with an injected `eval` refusal: exit 0, failed `loop` row published |
+| 4 | A failed local run deleted committed files | Every row and asset is built in memory first; `writeArtifacts` removes and writes only after that. A run killed mid-compile leaves the tree unchanged |
+| 5 | Size lane published assets without checking Wasm = JS | The check moved from `preparePlaygroundArtifacts` into `compileCheckedKernel`, which the sidebars and the size generator both call |
+| 6 | `toBrowserModuleSource` duplicated `stripTypes`; `toScriptSource` repeated `stripImportsAndExports` | Both removed; the generator uses `stripTypes` (compiler bundle) and the exported `stripImportsAndExports` |
+| 7 | Validator holes | Size and loadtime rows must agree on state per benchmark (measured / failed / paused for the same issue); measured rows require `wasmOptimized: true` and a `wasmOptimizeLevel`; a snapshot that measures no module is rejected; `browser-runtime-benchmarks.json` not validated, reason in the plan |
+| 8 | `benchmark:compare` threw across the switch and would report dropped DOM assets | `preSwitchLanes` finds baseline lanes with no Prepared row; their artifact set and hashes are still checked, their figures are not compared, and the report notes "path switched". A measured module that now fails is a regression; one now paused is a note |
+| 9 | Browser runtime page scope not stated | Plan states it measures only CPU kernels until #8053 |
+
 ### Remaining
 
 - **npm-compat perf lanes** (`scripts/generate-npm-compat-report.mjs`), not switched in this PR. The work, measured in
@@ -270,6 +298,8 @@ Detail in #8087.
   npm-compat tests (#4585, #6660, #6851, #7088) follow. Acorn alone compiles in 166-300 s on Prepared.
 - **Wasmtime hot runtime + module-size rows**: #8087.
 - **Host-call lanes outside `refresh:benchmarks`** (list above, unchanged).
-- Until the next `benchmark-refresh.yml` run regenerates them, the committed size/loadtime artifacts are the ordinary
-  ones; the landing page's live rerun calls `instantiateHostFree`, which the committed `loadtime/runtime.js` lacks, so
-  the rerun button reports the entries as skipped until that refresh lands.
+- **How-it-works fib snippet**: paused until #8088.
+- Production has no stale-runtime gap: every Pages build regenerates the size/loadtime artifacts and `runtime.js`
+  (`scripts/run-pages-build.mjs`). The committed copies stay the ordinary ones until the next `benchmark-refresh.yml`
+  run, so only a local checkout that has not run `pnpm run generate:size-benchmarks` serves a `runtime.js` without
+  `instantiateHostFree`, and its live rerun skips the entries.

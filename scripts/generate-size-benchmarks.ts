@@ -3,8 +3,10 @@
  * Generate module size + cold start benchmarks for the landing page.
  *
  * (#8054) Every Wasm module is compiled on the Prepared whole-program path (`src/benchmarks/prepared-compile.ts`,
- * through `scripts/lib/playground-benchmark-wasm.mjs`): the playground benchmark kernels and the how-it-works fib
- * snippet, host-free on `standalone`. DOM entries wait for #8053 and are published as paused rows.
+ * through `scripts/lib/playground-benchmark-wasm.mjs`), host-free on `standalone`, and checked to compute what its JS
+ * kernel computes. DOM entries wait for #8053 and the how-it-works fib snippet for #8088: both are paused rows. A
+ * kernel the Prepared path refuses is a failed row that carries the refusal; the other rows still publish, so one
+ * refusal does not fail the Pages build that runs this generator (`scripts/run-pages-build.mjs`).
  *
  * For each kernel:
  *   - JS module size (raw + gzip): the kernel as the JS lane loads it
@@ -26,12 +28,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
-import * as ts from "typescript";
-import { PREPARED_COMPILER_PATH } from "./compiler-bundle.mjs";
+import { PREPARED_COMPILER_PATH, stripTypes } from "./compiler-bundle.mjs";
 import {
-  compilePlaygroundKernel,
+  compileCheckedKernel,
   PLAYGROUND_WASM_OPTIMIZE_LEVEL,
   playgroundKernelSource,
+  stripImportsAndExports,
 } from "./lib/playground-benchmark-wasm.mjs";
 import { calibrateBenchmarkBatchSize, timeBenchmarkBatch } from "../benchmarks/timing.ts";
 
@@ -176,29 +178,13 @@ export async function optimizeWasm(binary, options = {}) {
 }
 `;
 
-// ---------------------------------------------------------------------------
-// Inline snippets for the how-it-works section (match what's shown in HTML)
-// ---------------------------------------------------------------------------
-
-const HOW_FIB_JS = `function fibonacci(n) {
-  if (n <= 1) return n;
-  return fibonacci(n - 1) + fibonacci(n - 2);
-}
-
-export function run() {
-  return fibonacci(10);
-}`;
-
-const HOW_FIB_TS = `function fibonacci(n: number): number {
-  if (n <= 1) return n;
-  return fibonacci(n - 1) + fibonacci(n - 2);
-}
-export function run(): number {
-  return fibonacci(10);
-}`;
-
-/** The DOM capability the paused entries wait for. */
+/** The DOM capability the paused DOM entries wait for. */
 const DOM_PAUSED_UNTIL = "#8053";
+/**
+ * The how-it-works fib snippet is untyped once its annotations are stripped, so the Prepared path keeps the dynamic
+ * runtime (about 20 KB gzip) where the page's WAT shows `number` as f64 throughout. It waits for #8088.
+ */
+const HOW_FIB_PAUSED_UNTIL = "#8088";
 
 // ---------------------------------------------------------------------------
 // Benchmark files (playground/examples/benchmarks/)
@@ -229,21 +215,6 @@ function gzip(data: Buffer | Uint8Array): number {
   return zlib.gzipSync(data).byteLength;
 }
 
-/** The kernel as the JS lane loads it: an ES module without type annotations. */
-function toBrowserModuleSource(source: string): string {
-  return ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ES2022,
-    },
-  }).outputText;
-}
-
-/** The same module as a script body, for `new Function` parse timing. */
-function toScriptSource(jsModule: string): string {
-  return jsModule.replace(/^export\s+/gm, "");
-}
-
 /** Measure per-call time in ms using scheduler-sized batches. */
 function timeSync(fn: () => void, iterations = 20): { medianMs: number; batchSize: number } {
   const batchSize = calibrateBenchmarkBatchSize(fn);
@@ -260,17 +231,24 @@ function timeSync(fn: () => void, iterations = 20): { medianMs: number; batchSiz
 
 const round4 = (ms: number) => Math.round(ms * 1e4) / 1e4;
 
-interface PausedEntry {
+interface RowIdentity {
   name: string;
   label: string;
   compilerPath: typeof PREPARED_COMPILER_PATH;
+}
+
+/** A row that waits for a capability: it names the issue and carries no figures. */
+interface PausedEntry extends RowIdentity {
   pausedUntil: string;
 }
 
-interface SizeEntry {
-  name: string;
-  label: string;
-  compilerPath: typeof PREPARED_COMPILER_PATH;
+/** A kernel the Prepared path refused, or whose Wasm disagreed with its JS: the row carries the message (#3904). */
+interface FailedEntry extends RowIdentity {
+  status: "failed";
+  error: string;
+}
+
+interface SizeEntry extends RowIdentity {
   wasmOptimized: true;
   wasmOptimizeLevel: number;
   jsSizeRaw: number;
@@ -288,31 +266,39 @@ interface SizeEntry {
   wasmTotalMs: number;
 }
 
-type LoadtimeEntry =
-  | {
-      name: string;
-      label: string;
-      path: string;
-      exportName: string;
-      jsUrl: string;
-      wasmUrl: string;
-      compilerPath: typeof PREPARED_COMPILER_PATH;
-      wasmOptimized: true;
-      wasmOptimizeLevel: number;
-    }
-  | (PausedEntry & { path: string });
+type UnmeasuredEntry = PausedEntry | FailedEntry;
 
-const loadtimeEntries: LoadtimeEntry[] = [];
+interface LoadtimeEntry extends RowIdentity {
+  path: string;
+  exportName: string;
+  jsUrl: string;
+  wasmUrl: string;
+  wasmOptimized: true;
+  wasmOptimizeLevel: number;
+}
+
+/** One playground benchmark's size row, loadtime row and, when measured, the two assets the loadtime row names. */
+interface BenchmarkResult {
+  size: SizeEntry | UnmeasuredEntry;
+  loadtime: LoadtimeEntry | (UnmeasuredEntry & { path: string });
+  assets?: { jsModule: string; wasm: Uint8Array };
+}
 
 function pausedEntry(name: string, label: string, pausedUntil: string): PausedEntry {
   console.log(` paused until ${pausedUntil}`);
   return { name, label, compilerPath: PREPARED_COMPILER_PATH, pausedUntil };
 }
 
+function failedEntry(name: string, label: string, error: unknown): FailedEntry {
+  const message = String((error as Error)?.message ?? error);
+  console.warn(` failed: ${message.split("\n")[0]}`);
+  return { name, label, compilerPath: PREPARED_COMPILER_PATH, status: "failed", error: message };
+}
+
 /** Sizes and parse/compile times of one kernel: its JS module against its Prepared Wasm module. */
 function measureSizes(name: string, label: string, jsModule: string, wasmBinary: Uint8Array): SizeEntry {
   const jsBuf = Buffer.from(jsModule, "utf8");
-  const scriptSource = toScriptSource(jsModule);
+  const scriptSource = stripImportsAndExports(jsModule);
   const jsParse = timeSync(() => {
     new Function(scriptSource);
   });
@@ -348,96 +334,94 @@ function measureSizes(name: string, label: string, jsModule: string, wasmBinary:
   return entry;
 }
 
-/** One playground benchmark: its kernel (the example minus `main` and the UI helpers), measured and published. */
-async function measureBenchmark(bench: BenchmarkFile): Promise<SizeEntry | PausedEntry> {
+/** One playground benchmark: its kernel (the example minus `main` and the UI helpers), checked and measured. */
+async function measureBenchmark(bench: BenchmarkFile): Promise<BenchmarkResult> {
   if (bench.pausedUntil) {
     const paused = pausedEntry(bench.name, bench.label, bench.pausedUntil);
-    loadtimeEntries.push({ ...paused, path: bench.path });
-    return paused;
+    return { size: paused, loadtime: { ...paused, path: bench.path } };
   }
   const exportName = `bench_${bench.name}`;
-  const kernel = playgroundKernelSource(ROOT, bench.path);
-  const build = await compilePlaygroundKernel(kernel, exportName);
-  const jsModule = toBrowserModuleSource(kernel);
-  emitLoadtimeArtifacts(bench, exportName, jsModule, build.binary);
-  return measureSizes(bench.name, bench.label, jsModule, build.binary);
+  try {
+    const kernel = playgroundKernelSource(ROOT, bench.path);
+    const { binary } = await compileCheckedKernel(kernel, exportName, bench.path);
+    const jsModule = stripTypes(kernel);
+    return {
+      size: measureSizes(bench.name, bench.label, jsModule, binary),
+      loadtime: {
+        name: bench.name,
+        label: bench.label,
+        path: bench.path,
+        exportName,
+        jsUrl: `loadtime/${bench.name}.mjs`,
+        wasmUrl: `loadtime/${bench.name}.wasm`,
+        compilerPath: PREPARED_COMPILER_PATH,
+        wasmOptimized: true,
+        wasmOptimizeLevel: PLAYGROUND_WASM_OPTIMIZE_LEVEL,
+      },
+      assets: { jsModule, wasm: binary },
+    };
+  } catch (error) {
+    const failed = failedEntry(bench.name, bench.label, error);
+    return { size: failed, loadtime: { ...failed, path: bench.path } };
+  }
 }
 
-function emitLoadtimeArtifacts(bench: BenchmarkFile, exportName: string, jsModule: string, wasmBinary: Uint8Array) {
-  for (const dir of [LOADTIME_RESULTS_DIR, LOADTIME_PUBLIC_DIR]) {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${bench.name}.mjs`), jsModule);
-    fs.writeFileSync(path.join(dir, `${bench.name}.wasm`), wasmBinary);
+function writeJson(paths: string[], document: unknown) {
+  for (const file of paths) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(document, null, 2) + "\n");
   }
-  loadtimeEntries.push({
-    name: bench.name,
-    label: bench.label,
-    path: bench.path,
-    exportName,
-    jsUrl: `loadtime/${bench.name}.mjs`,
-    wasmUrl: `loadtime/${bench.name}.wasm`,
-    compilerPath: PREPARED_COMPILER_PATH,
-    wasmOptimized: true,
-    wasmOptimizeLevel: PLAYGROUND_WASM_OPTIMIZE_LEVEL,
+}
+
+/**
+ * Replace the published artifacts with this run's. Only called once every row is built, so an interrupted run leaves
+ * the previous artifacts in place. The loadtime directory holds exactly this run's assets (the lifecycle validator
+ * checks the set).
+ */
+function writeArtifacts(howItWorks: Record<string, UnmeasuredEntry>, results: BenchmarkResult[]) {
+  const timestamp = new Date().toISOString();
+  writeJson([RESULTS_PATH, PUBLIC_PATH], { timestamp, howItWorks, benchmarks: results.map((result) => result.size) });
+  writeJson([LOADTIME_RESULTS_PATH, LOADTIME_PUBLIC_PATH], {
+    timestamp,
+    benchmarks: results.map((result) => result.loadtime),
   });
+  const runtimeSource = `${fs.readFileSync(HOST_FREE_RUNTIME_PATH, "utf8")}\n${LOADTIME_OPTIMIZER_SOURCE}`;
+  for (const dir of [LOADTIME_RESULTS_DIR, LOADTIME_PUBLIC_DIR]) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    for (const { loadtime, assets } of results) {
+      if (!assets) continue;
+      fs.writeFileSync(path.join(dir, `${loadtime.name}.mjs`), assets.jsModule);
+      fs.writeFileSync(path.join(dir, `${loadtime.name}.wasm`), assets.wasm);
+    }
+    fs.writeFileSync(path.join(dir, "runtime.js"), runtimeSource);
+    // The results copy is committed (benchmark-refresh.yml); the public copy is a gitignored build output that only
+    // the Vite dev server needs (#6796).
+    fs.copyFileSync(BINARYEN_BUNDLE_PATH, path.join(dir, "binaryen.js"));
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
-// A refusal throws with the Prepared path's message: the artifacts publish every measured entry or none, like the
-// playground sidebars that compile the same kernels.
 console.log("Generating size benchmarks...\n");
-// The loadtime directory holds exactly this run's assets (the lifecycle validator checks the set).
-for (const dir of [LOADTIME_RESULTS_DIR, LOADTIME_PUBLIC_DIR]) fs.rmSync(dir, { recursive: true, force: true });
-
 console.log("How-it-works snippets:");
 process.stdout.write("  fib ...");
-const fibBuild = await compilePlaygroundKernel(HOW_FIB_TS, "run");
-const fibEntry = measureSizes("fib", "fibonacci", HOW_FIB_JS, fibBuild.binary);
+const fibEntry = pausedEntry("fib", "fibonacci", HOW_FIB_PAUSED_UNTIL);
 process.stdout.write("  dom ...");
 const domEntry = pausedEntry("dom", "DOM append", DOM_PAUSED_UNTIL);
 
 console.log("\nPlayground benchmarks:");
-const benchmarkResults: (SizeEntry | PausedEntry)[] = [];
+const results: BenchmarkResult[] = [];
 for (const bench of BENCHMARKS) {
   process.stdout.write(`  ${bench.name} ...`);
-  benchmarkResults.push(await measureBenchmark(bench));
+  results.push(await measureBenchmark(bench));
 }
 
-const output = {
-  timestamp: new Date().toISOString(),
-  howItWorks: {
-    fib: fibEntry,
-    dom: domEntry,
-  },
-  benchmarks: benchmarkResults,
-};
+writeArtifacts({ fib: fibEntry, dom: domEntry }, results);
+console.log(`\nWrote ${RESULTS_PATH} and ${LOADTIME_RESULTS_PATH}, with copies and loadtime assets for the site`);
 
-fs.mkdirSync(path.dirname(RESULTS_PATH), { recursive: true });
-fs.writeFileSync(RESULTS_PATH, JSON.stringify(output, null, 2) + "\n");
-
-fs.mkdirSync(path.dirname(PUBLIC_PATH), { recursive: true });
-fs.copyFileSync(RESULTS_PATH, PUBLIC_PATH);
-
-const loadtimeOutput = {
-  timestamp: new Date().toISOString(),
-  benchmarks: loadtimeEntries,
-};
-const loadtimeRuntimeSource = `${fs.readFileSync(HOST_FREE_RUNTIME_PATH, "utf8")}\n${LOADTIME_OPTIMIZER_SOURCE}`;
-for (const dir of [LOADTIME_RESULTS_DIR, LOADTIME_PUBLIC_DIR]) fs.mkdirSync(dir, { recursive: true });
-fs.writeFileSync(LOADTIME_RESULTS_PATH, JSON.stringify(loadtimeOutput, null, 2) + "\n");
-fs.writeFileSync(LOADTIME_PUBLIC_PATH, JSON.stringify(loadtimeOutput, null, 2) + "\n");
-fs.writeFileSync(path.join(LOADTIME_RESULTS_DIR, "runtime.js"), loadtimeRuntimeSource);
-fs.writeFileSync(path.join(LOADTIME_PUBLIC_DIR, "runtime.js"), loadtimeRuntimeSource);
-// The results copy is committed (benchmark-refresh.yml); the public copy is a
-// gitignored build output that only the Vite dev server needs (#6796).
-fs.copyFileSync(BINARYEN_BUNDLE_PATH, path.join(LOADTIME_RESULTS_DIR, "binaryen.js"));
-fs.copyFileSync(BINARYEN_BUNDLE_PATH, path.join(LOADTIME_PUBLIC_DIR, "binaryen.js"));
-
-console.log(`\nWrote ${RESULTS_PATH}`);
-console.log(`Copied to ${PUBLIC_PATH}`);
-console.log(`Wrote ${LOADTIME_RESULTS_PATH}`);
-console.log(`Copied to ${LOADTIME_PUBLIC_PATH}`);
-console.log(`Copied Binaryen wasm-opt bundle to loadtime benchmark assets`);
+// Binaryen's Emscripten runtime can leave process.exitCode at 1 after a wasm-opt abort that the Prepared compile
+// caught and turned into a failed row. Every artifact is written by this point, so exit cleanly.
+process.exitCode = 0;
