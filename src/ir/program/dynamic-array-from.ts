@@ -8,18 +8,17 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { ITERATOR_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
 import { ARRAY_ID } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { iteratorMethodOf, type IteratedLength } from "./dynamic-for-of.js";
+import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { constructOr } from "./dynamic-function-operations.js";
-import { forEachArgument, indexLoop, readSlot, slotLoop, successor } from "./dynamic-index-loop.js";
+import { forEachArgument, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, attempt, callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { argumentCount, callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { article, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { article, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 const FROM = "Array.from";
 const LENGTH = "length";
@@ -64,83 +63,44 @@ const defineAt = (array: IrValueId, key: IrValueId, value: IrValueId, descriptor
 /** The value Array.from defines for the value `value` at `index`: `mapfn`'s answer, else `value` itself. */
 type Mapping = (value: IrValueId, index: IrValueId, result: IrValueId) => IrInstr[];
 
-/** What Array.from reads its elements from, and how it maps each. */
-interface Source {
-  readonly items: IrValueId;
-  readonly map: Mapping;
-}
-
-/**
- * Get(`items`, ToString(`index`)), mapped, defined at `index` on `array`; `abrupt` wraps the mapping and the define, the
- * steps whose throw an iterated source closes its iterator on.
- */
+/** `value`, mapped, defined at `index` on `array`. */
 function defineMapped(
   b: ObjectStaticBuilders,
-  { items, map }: Source,
+  map: Mapping,
   array: IrValueId,
   descriptor: IrValueId,
   index: IrValueId,
-  abrupt: (steps: IrInstr[]) => IrInstr[],
+  value: IrValueId,
 ): IrInstr[] {
-  const [key, value, mapped] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    ...indexKey(b, index, key),
-    realmCall("js.object.get", [items, key, items], value),
-    ...abrupt([...map(value, index, mapped), defineAt(array, key, mapped, descriptor)]),
-  ];
+  const [key, mapped] = [b.fresh(), b.fresh()];
+  return [...indexKey(b, index, key), ...map(value, index, mapped), defineAt(array, key, mapped, descriptor)];
 }
 
 /**
- * IteratorClose (§7.4.11) of the default array iterator when `steps` throw (§23.1.2.1 IfAbruptCloseIterator): no
- * program reaches %ArrayIteratorPrototype% (the realm omits every route to it), so a `return` the iterator inherits is
- * one on %IteratorPrototype%'s chain, Object.prototype's alone where the program holds no generator. Its call needs
- * the iterator object, which this lowering never builds: a `return` there is the run-time abort, else the error is
- * rethrown.
- */
-function closingIterator(b: ObjectStaticBuilders, instr: IrInstr, steps: IrInstr[]): IrInstr {
-  return attempt(b, `${FROM} step error`, steps, (error) => {
-    const [prototype, inherited] = [b.fresh(), b.fresh()];
-    const key = namedKey(b, "return");
-    const id = holdsFamily(b.program, "generator") ? ITERATOR_PROTOTYPE_ID : OBJECT_PROTOTYPE_ID;
-    return [
-      ...b.realmIntrinsic(id, prototype),
-      ...key.instrs,
-      realmCall("js.object.has", [prototype, key.key], inherited),
-      statementIf(
-        inherited,
-        b.abort(instr, `${FROM} closing an iterator whose \`return\` the program defined`, b.fresh()),
-      ),
-      { kind: "throw", value: error, result: null, resultType: null },
-    ];
-  });
-}
-
-/**
- * §23.1.2.1 step 5 over a default array iterator: the result constructed without arguments, then an element per step
- * while the index is below the length `length` reads on that step; `length` is Set to the count.
+ * §23.1.2.1 step 5 over an iterator (`values`, which closes it where a step throws): the result constructed without
+ * arguments, then an element per value at the count of those before it; `length` is Set to the count.
  */
 const fromIterated =
-  (b: ObjectStaticBuilders, call: BuiltinCall, source: Source) =>
-  (length: IteratedLength): Arm =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, map: Mapping) =>
+  (values: ValueLoop): Arm =>
   (r) => {
     const [zero, array, descriptor, count] = Array.from({ length: 4 }, b.fresh);
-    const slot = b.slot(`${FROM} index`, { kind: "f64" });
+    const slot = b.slot(`${FROM} count`, { kind: "f64" });
     const lengthKey = namedKey(b, LENGTH);
-    const below = (index: IrValueId, inside: IrValueId): IrInstr[] => {
-      const end = b.fresh();
-      return [
-        ...length(source.items, end),
-        { kind: "binary", op: "f64.lt", lhs: index, rhs: end, result: inside, resultType: BOOLEAN },
-      ];
-    };
     return [
       numberConst(0, zero),
       ...created(b, call, [], zero)(array),
       numberConst(FULL_DATA_DESCRIPTOR, descriptor),
-      ...slotLoop(b, slot, zero, below, (index, next) => [
-        ...defineMapped(b, source, array, descriptor, index, (steps) => [closingIterator(b, call.instr, steps)]),
-        ...successor(b, index, next),
-      ]),
+      writeSlot(slot, zero),
+      ...values((value) => {
+        const [index, next] = [b.fresh(), b.fresh()];
+        return [
+          readSlot(slot, index),
+          ...defineMapped(b, map, array, descriptor, index, value),
+          ...successor(b, index, next),
+          writeSlot(slot, next),
+        ];
+      }),
       readSlot(slot, count),
       ...lengthKey.instrs,
       ...setLength(b, call.instr, FROM, array, lengthKey.key, count),
@@ -150,19 +110,24 @@ const fromIterated =
 
 /** §23.1.2.1 steps 7-13: LengthOfArrayLike once, the result constructed with it, an element per index, `length` Set. */
 const fromArrayLike =
-  (b: ObjectStaticBuilders, call: BuiltinCall, source: Source): Arm =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, items: IrValueId, map: Mapping): Arm =>
   (r) => {
     const [length, boxed, zero, array, descriptor] = Array.from({ length: 5 }, b.fresh);
-    const read = lengthOfArrayLike(b, call.instr, source.items, length);
+    const read = lengthOfArrayLike(b, call.instr, items, length);
     return [
       ...read.instrs,
       b.intrinsic(call.instr, "js.number.box", [length], boxed),
       ...created(b, call, [boxed], length)(array),
       numberConst(FULL_DATA_DESCRIPTOR, descriptor),
       numberConst(0, zero),
-      ...indexLoop(b, `${FROM} index`, zero, length, (index) =>
-        defineMapped(b, source, array, descriptor, index, (steps) => steps),
-      ),
+      ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
+        const [key, value] = [b.fresh(), b.fresh()];
+        return [
+          ...indexKey(b, index, key),
+          realmCall("js.object.get", [items, key, items], value),
+          ...defineMapped(b, map, array, descriptor, index, value),
+        ];
+      }),
       ...setLength(b, call.instr, FROM, array, read.key, length),
       carried(array, r),
     ];
@@ -176,12 +141,11 @@ const fromArrayLike =
 function fromItems(b: ObjectStaticBuilders, call: BuiltinCall, items: IrValueId | undefined, map: Mapping): Arm {
   const { instr } = call;
   if (items === undefined) return (r) => typeErrorAnswer(b, instr, "undefined is not iterable", r);
-  const source: Source = { items, map };
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind === "undefined" || kind === "null") return typeErrorAnswer(b, instr, `${kind} is not iterable`, r);
     if (!isOrdinaryObject(kind) && kind !== "function") return b.abort(instr, `${FROM} over ${article(kind)}`, r);
-    const iterated = fromIterated(b, call, source);
-    return iteratorMethodOf(b, instr, items, kind, FROM, iterated, fromArrayLike(b, call, source))(r);
+    const iterated = fromIterated(b, call, map);
+    return iteratorMethodOf(b, instr, items, kind, FROM, iterated, fromArrayLike(b, call, items, map))(r);
   };
   return (r) => b.kindChain(instr, items, r, arm, b.kinds.kindsOf(items), CARRIER);
 }
