@@ -65,6 +65,7 @@ import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
+import { sourceEntryCandidate } from "./function-value-projection.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
@@ -129,14 +130,15 @@ const identityRung = (
 export const heldAsValue = (program: LegalizationProgram, rung: Pick<BuiltinRung, "name">): boolean =>
   rung.name === undefined || program.objects.methodValues.has(rung.name);
 
+function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, IrInstr>): IrValueId {
+  const definition = definitions.get(value);
+  return definition?.kind === "coerce.to_externref" ? definition.value : value;
+}
+
 /** The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver. */
 function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
-  const uncoerced = (value: IrValueId): IrValueId => {
-    const definition = definitions.get(value);
-    return definition?.kind === "coerce.to_externref" ? definition.value : value;
-  };
-  const callee = definitions.get(uncoerced(call.args[1]!));
-  if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!)) return undefined;
+  const callee = definitions.get(uncoerced(call.args[1]!, definitions));
+  if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
   return constantKeyOf(definitions, callee.key);
 }
 
@@ -296,6 +298,7 @@ export function dynamicPrototypeMethodCall(
   b: ObjectStaticBuilders,
   instr: Call,
   definitions: ReadonlyMap<IrValueId, IrInstr>,
+  guardSourceEntries: boolean,
 ): IrInstr[] | undefined {
   if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
@@ -320,6 +323,10 @@ export function dynamicPrototypeMethodCall(
           ...instr,
           target: irClosureMethodReference(forwarded.length),
           args: [thisArg!, receiver, ...forwarded],
+          // The forwarded target is the saved receiver. Never transfer a hint about the .call method itself.
+          prototypeMethod: guardSourceEntries
+            ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
+            : undefined,
           result,
           resultType: CARRIER,
         },

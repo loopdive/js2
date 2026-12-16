@@ -16,13 +16,13 @@ export function functionValueOperand(instr: IrInstr | undefined): IrValueId | un
     : undefined;
 }
 
-/** A source binding connects a closure allocation and an evaluated callee across
+/** A source binding connects a closure allocation to construction or a forwarded call across
  * independently lowered functions. It predicts a target, never a stable value.
  * The guarded method planner rejects multiple allocations and checks identity
  * on the actual closure before calling its entry. */
-export function constructorCandidate(op: IrInstr | undefined): string | undefined {
+export function sourceEntryCandidate(op: IrInstr | undefined): string | undefined {
   return (op?.kind === "global.get" || op?.kind === "global.set") && op.target.binding.kind === "source"
-    ? "construct|" + irGlobalBindingKey(op.target.binding)
+    ? "source-entry|" + irGlobalBindingKey(op.target.binding)
     : undefined;
 }
 

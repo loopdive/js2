@@ -201,3 +201,30 @@ it("reads live String prototype data and calls a replacement getter with the ori
     freshRealmOut,
   );
 }, 180_000);
+
+it("rechecks the function bag before reading a live inherited property", async () => {
+  await agreesWithNode(
+    `
+      function F() {}
+      function read(f) { return f.added5; }
+      var calls = 0;
+      Function.prototype.added5 = 11;
+      var out = "" + read(F) + ":" + read(F);
+      F.added32 = 1; F.added87 = 2; F.added5 = 17;
+      Function.prototype.added5 = 12;
+      out += ":" + read(Function.prototype) + ":" + read(F);
+      delete F.added5;
+      out += ":" + read(F);
+      Object.defineProperty(Function.prototype, "added5", {configurable: true, get: function() {
+        calls++;
+        if (this !== F) throw 1;
+        Object.defineProperty(F, "added5", {value: null, configurable: true});
+        return 21;
+      }});
+      out += ":" + read(F) + ":" + (read(F) === null) + ":" + calls;
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);

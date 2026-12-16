@@ -105,7 +105,7 @@ import {
   objectKinds,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { constructorCandidate, functionValueOperand, projectedClosure } from "./function-value-projection.js";
+import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
 import {
   carrierClosureSubtype,
@@ -142,7 +142,7 @@ function unadmittedValue(
 
 /** Count reads and associate projected closures with their source binding in the same walk. */
 function valueUses(fn: IrFunction, definitions?: ReadonlyMap<IrValueId, IrInstr>) {
-  let constructors: Map<IrValueId, string | null> | undefined;
+  let sourceEntries: Map<IrValueId, string | null> | undefined;
   const useCounts = new Map<IrValueId, number>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
   for (const block of fn.blocks) {
@@ -152,14 +152,14 @@ function valueUses(fn: IrFunction, definitions?: ReadonlyMap<IrValueId, IrInstr>
         if (instr.kind !== "global.set" || !definitions) return;
         const closure = projectedClosure(instr.value, definitions);
         if (closure === undefined) return;
-        const id = constructorCandidate(instr);
+        const id = sourceEntryCandidate(instr);
         if (!id) return;
-        constructors ??= new Map();
-        constructors.set(closure, constructors.has(closure) ? null : id);
+        sourceEntries ??= new Map();
+        sourceEntries.set(closure, sourceEntries.has(closure) ? null : id);
       });
     collectTerminatorUses(block).forEach(countUse);
   }
-  return { useCounts, constructors };
+  return { useCounts, sourceEntries };
 }
 
 /**
@@ -244,8 +244,8 @@ export function legalizeDynamicValues(
     memberAccess,
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const guardConstructors = program.objects.functions && program.observesNewTarget === false;
-  const { useCounts, constructors } = valueUses(fn, guardConstructors ? definitions : undefined);
+  const guardSourceEntries = program.objects.functions && program.observesNewTarget === false;
+  const { useCounts, sourceEntries } = valueUses(fn, guardSourceEntries ? definitions : undefined);
   const typeofs = typeofComparisons(fn, useCounts);
   // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
   const withSense = (instr: IrInstr, negate: boolean, positive: (result: IrValueId) => IrInstr[]): IrInstr[] => {
@@ -297,7 +297,7 @@ export function legalizeDynamicValues(
   const expand = (instr: IrInstr): readonly IrInstr[] => {
     switch (instr.kind) {
       case "closure.new": {
-        const prototypeMethod = constructors?.get(instr.result!);
+        const prototypeMethod = sourceEntries?.get(instr.result!);
         return [prototypeMethod ? { ...instr, prototypeMethod } : instr];
       }
       case "box":
@@ -366,7 +366,7 @@ export function legalizeDynamicValues(
       case "dyn.construct": {
         const ctor = realmConstructorOf(instr.callee, definitions);
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
-        const candidate = guardConstructors ? constructorCandidate(definitions.get(instr.callee)) : undefined;
+        const candidate = guardSourceEntries ? sourceEntryCandidate(definitions.get(instr.callee)) : undefined;
         // (#7978) A TypedArray constructor reached through a value is constructed as one named in the source.
         return holdsFamily(program, "typedArray") && kinds.kindsOf(instr.callee).includes("function")
           ? constructTypedArrayThroughValue(objectStatics, instr, (r) =>
@@ -412,7 +412,7 @@ export function legalizeDynamicValues(
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
-        const method = dynamicPrototypeMethodCall(objectStatics, instr, definitions);
+        const method = dynamicPrototypeMethodCall(objectStatics, instr, definitions, guardSourceEntries);
         if (method !== undefined) return method;
         // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or
         // (G1) a built-in's run-time abort.

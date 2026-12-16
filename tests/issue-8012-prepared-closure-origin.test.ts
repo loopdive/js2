@@ -26,7 +26,7 @@ const source = `
   if (read(item) !== 8 || read(new String("probe")) !== 2) throw 1;
 `;
 
-function checkRegistration([mod, slots, records, getter, , creator, children]: Parameters<
+function checkRegistration([mod, slots, records, getter, fused, , creator, children]: Parameters<
   typeof sites.specializeRecordAllocations
 >) {
   const init = mod.functions.find((fn) => fn.name === "<module-init>")!;
@@ -51,17 +51,21 @@ function checkRegistration([mod, slots, records, getter, , creator, children]: P
       slots,
       records,
       getter,
+      fused,
       functions.slice(),
       creator,
       children,
     );
   }
-  expect(replay(save - 1, 1, { op: "struct.new", typeIdx: allocation.typeIdx }), "unknown origin").toBe(false);
-  expect(replay(save, 1), "undefined local").toBe(false);
-  expect(replay(i + 3, 0, read, { op: "local.set", index: read.index }), "ambiguous local").toBe(false);
-  expect(replay(i, 1, { op: "ref.func", funcIdx: call.funcIdx }), "reference without initialization").toBe(false);
-  expect(replay(i + 3, 0, read, store), "second binding write").toBe(false);
-  expect(replay(i + 3, 0, read, other), "unrelated binding write").toBe(true);
+  expect(replay(save - 1, 1, { op: "struct.new", typeIdx: allocation.typeIdx }), "unknown origin").toBeUndefined();
+  expect(replay(save, 1), "undefined local").toBeUndefined();
+  expect(replay(i + 3, 0, read, { op: "local.set", index: read.index }), "ambiguous local").toBeUndefined();
+  expect(replay(i, 1, { op: "ref.func", funcIdx: call.funcIdx }), "reference without initialization").toBeUndefined();
+  expect(replay(i + 3, 0, read, store), "second binding write").toBeUndefined();
+  expect(
+    replay(i + 3, 0, read, other)?.layouts.map((keys) => keys.length),
+    "unrelated binding write",
+  ).toEqual([3]);
 }
 
 it.each(["untagged", "method", "constructor"])(
@@ -70,7 +74,7 @@ it.each(["untagged", "method", "constructor"])(
     // A direct new Entry now supplies its own candidate. Isolate the no-tag control
     // and exercise both independent ways the backend can tag this allocation.
     const constructorHint =
-      origin === "untagged" ? vi.spyOn(projection, "constructorCandidate").mockReturnValue(undefined) : undefined;
+      origin === "untagged" ? vi.spyOn(projection, "sourceEntryCandidate").mockReturnValue(undefined) : undefined;
     const hint = vi.spyOn(hints, "prototypeMethodCandidate").mockImplementation((node) => {
       if (
         origin === "method" &&
@@ -85,7 +89,7 @@ it.each(["untagged", "method", "constructor"])(
       const plan = spy.mock.calls.at(-1);
       if (!plan) throw new Error("Missing compact record planning");
       expect(plan[0].functions.some((fn) => fn.name.startsWith("__guarded_method_"))).toBe(origin !== "untagged");
-      expect(spy.mock.results.at(-1)?.value).toBe(true);
+      expect(spy.mock.results.at(-1)?.value?.layouts.map((keys) => keys.length)).toEqual([3]);
       checkRegistration(plan);
     } finally {
       spy.mockRestore();
