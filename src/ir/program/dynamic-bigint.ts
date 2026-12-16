@@ -11,7 +11,7 @@
  * carrier has no exact producer: both are the run-time abort. `new BigInt(v)` is the TypeError (step 1).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { rangeErrorOf, realmCall, syntaxErrorOf, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { rangeErrorAnswer, realmCall, syntaxErrorAnswer, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -28,8 +28,6 @@ export const BIGINT_ABORT = {
   wide: "BigInt(v) of an integral number outside the narrow carrier [-2^63, 2^63)",
 } as const;
 
-const errors = (b: ChainBuilders) => ({ carrier: CARRIER, fresh: b.fresh, text: b.text });
-
 /** The exact format of the BigInt `value` in the f64 radix `radix` (2–36), a carrier, into `result`. */
 const format = (value: IrValueId, radix: IrValueId, result: IrValueId): IrInstr =>
   realmCall("js.object.bigint-to-string", [value, radix], result);
@@ -43,15 +41,19 @@ export function bigintText(b: ChainBuilders, instr: IrInstr, value: IrValueId, r
 /** StringToBigInt of the string `value`: the realm's exact carrier, or the SyntaxError V8 throws. */
 function fromString(b: RealmConstructionBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
   const [parsed, invalid] = [b.fresh(), b.fresh()];
-  const syntaxError: Arm = (r) => {
-    const [text, message] = [b.fresh(), b.fresh()];
-    return [
-      b.intrinsic(instr, "js.value.as_string", [value], text),
-      ...b.framed("Cannot convert ", text, " to a BigInt", message),
-      ...syntaxErrorOf(errors(b), message),
-      b.unreadAnswer(instr, r, CARRIER),
-    ];
-  };
+  const syntaxError: Arm = (r) =>
+    syntaxErrorAnswer(
+      b,
+      instr,
+      (message) => {
+        const text = b.fresh();
+        return [
+          b.intrinsic(instr, "js.value.as_string", [value], text),
+          ...b.framed("Cannot convert ", text, " to a BigInt", message),
+        ];
+      },
+      r,
+    );
   return [
     realmCall("js.object.bigint-from-string", [value], parsed),
     { kind: "unary", op: "ref.is_null", rand: parsed, result: invalid, resultType: BOOLEAN },
@@ -68,17 +70,21 @@ function fromNumber(
   result: IrValueId,
 ): IrInstr[] {
   const [x, floor, whole, magnitude, max, finite, integral] = Array.from({ length: 7 }, b.fresh);
-  const rangeError: Arm = (r) => {
-    const [number, text, message] = [b.fresh(), b.fresh(), b.fresh()];
-    b.kinds.learn(number, [kind]);
-    return [
-      carried(value, number),
-      ...b.stringOf(instr, number, text),
-      ...b.framed("The number ", text, " cannot be converted to a BigInt because it is not an integer", message),
-      ...rangeErrorOf(errors(b), message),
-      b.unreadAnswer(instr, r, CARRIER),
-    ];
-  };
+  const rangeError: Arm = (r) =>
+    rangeErrorAnswer(
+      b,
+      instr,
+      (message) => {
+        const [number, text] = [b.fresh(), b.fresh()];
+        b.kinds.learn(number, [kind]);
+        return [
+          carried(value, number),
+          ...b.stringOf(instr, number, text),
+          ...b.framed("The number ", text, " cannot be converted to a BigInt because it is not an integer", message),
+        ];
+      },
+      r,
+    );
   // The narrow carrier holds [-2^63, 2^63).
   const convert: Arm = (r) => {
     const [low, high, atLeast, below, narrow] = Array.from({ length: 5 }, b.fresh);

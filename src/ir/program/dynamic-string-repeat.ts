@@ -3,7 +3,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { NATIVE_STRING_MAX_LENGTH } from "../core/string-runtime.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, realmErrorAnswer } from "./dynamic-realm-calls.js";
+import { rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
 import { CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 import { stringLength } from "./string-positions.js";
@@ -18,7 +18,7 @@ export function repeat(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVal
   const rangeError =
     (message: string): Arm =>
     (r) =>
-      realmErrorAnswer(b, "js.object.create-range-error", instr, message, r);
+      rangeErrorAnswer(b, instr, message, r);
   const build: Arm = (r) => {
     const count = b.fresh();
     return [
