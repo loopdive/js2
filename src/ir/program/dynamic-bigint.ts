@@ -11,7 +11,7 @@
  * carrier has no exact producer: both are the run-time abort. `new BigInt(v)` is the TypeError (step 1).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { rangeErrorOf, realmCall, syntaxErrorOf, typeErrorThen } from "./dynamic-realm-calls.js";
+import { rangeErrorOf, realmCall, syntaxErrorOf, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -116,7 +116,7 @@ export function dynamicBigIntConstruction(
   args: readonly IrValueId[],
 ): IrInstr[] {
   return instr.kind === "dyn.construct"
-    ? typeErrorThen(errors(b), "BigInt is not a constructor", b.unreadAnswer(instr, instr.result!, CARRIER))
+    ? typeErrorAnswer(b, instr, "BigInt is not a constructor", instr.result!)
     : bigintOf(b, instr, args[0], instr.result!);
 }
 
@@ -130,15 +130,14 @@ export function bigintOf(
   value: IrValueId | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  if (value === undefined)
-    return typeErrorThen(errors(b), "Cannot convert undefined to a BigInt", b.unreadAnswer(instr, result, CARRIER));
+  if (value === undefined) return typeErrorAnswer(b, instr, "Cannot convert undefined to a BigInt", result);
   b.kinds.learn(result, ["bigint"]);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind === "string") return fromString(b, instr, value, r);
     if (kind === "number" || kind === "boolean") return fromNumber(b, instr, value, kind, r);
     if (kind === "bigint") return [carried(value, r)];
     if (MEMBER_ACCESS_ARM[kind] === "type-error")
-      return typeErrorThen(errors(b), `Cannot convert ${kind} to a BigInt`, b.unreadAnswer(instr, r, CARRIER));
+      return typeErrorAnswer(b, instr, `Cannot convert ${kind} to a BigInt`, r);
     return b.abort(instr, BIGINT_ABORT.object, r);
   };
   return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
@@ -172,11 +171,7 @@ export function bigintMethodAnswer(
       result,
       (kind, r) =>
         kind !== "bigint"
-          ? typeErrorThen(
-              errors(b),
-              `BigInt.prototype.${name} requires that 'this' be a BigInt`,
-              b.unreadAnswer(instr, r, CARRIER),
-            )
+          ? typeErrorAnswer(b, instr, `BigInt.prototype.${name} requires that 'this' be a BigInt`, r)
           : name === "valueOf"
             ? [carried(receiver, r)]
             : text(r),

@@ -1452,7 +1452,6 @@ function verifyBlock(
 function collectUses(instr: IrBlock["instrs"][number]): readonly IrValueId[] {
   switch (instr.kind) {
     case "const":
-    case "gen.start":
       return [];
     case "call":
       return instr.args;
@@ -1663,6 +1662,7 @@ function collectUses(instr: IrBlock["instrs"][number]): readonly IrValueId[] {
     // The verifier sees their operands as plain SSA uses; lowering
     // (Phase C, #1373b) will define the per-arm SSA scope.
     case "await":
+    case "gen.start":
     case "gen.yield":
       return [instr.operand];
     case "async.return":

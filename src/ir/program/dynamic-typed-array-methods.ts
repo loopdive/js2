@@ -13,7 +13,7 @@ import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import type { ElementsOf } from "./dynamic-array-like.js";
-import { requireReceiverBrand } from "./dynamic-buffer.js";
+import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";

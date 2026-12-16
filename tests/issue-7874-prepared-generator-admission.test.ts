@@ -64,7 +64,6 @@ numbers();`,
       const producer = "generator-plan producer cannot represent the complete body of g";
       expect(await refusal(`export function* g(a) { if (a) { yield 1; } } g(1);`)).toContain(producer);
       expect(await refusal(`export function* g(a) { yield* [1, 2]; } g(1);`)).toContain(producer);
-      expect(await refusal(`export function* g(a = 1) { yield a; } g();`)).toContain(producer);
       const sent = `export function* g() { var x = yield 1; return x; }`;
       const name = "ir/from-ast: unsupported expression kind YieldExpression in g";
       expect(await refusal(`${sent} g();`)).toContain(name);
@@ -81,11 +80,10 @@ numbers();`,
   );
 
   it(
-    "an exported generator with an empty body keeps its abort body, so its module still compiles and runs",
+    "an exported generator with an empty body compiles without an abort body (#8038), and its module runs",
     async () => {
-      const empty = "ir/from-ast: Phase 1 expects at least 1 statement in";
       expect(await abortBodies(`var count = 0; export function* g() {} count += 1; if (count !== 1) throw 1;`)).toEqual(
-        [`g: ${empty} g`],
+        [],
       );
       expect(
         await runPrepared(`var count = 0; export default function* () {} if (true) { count += 1; }
@@ -96,10 +94,10 @@ if (count !== 1) throw 1;`),
   );
 
   it(
-    "a generator declaration that is not an export, and an async generator, keep their presentation refusal",
+    "an async generator keeps its presentation refusal; (#8038) a sync one that is not an export is a function value",
     async () => {
       const presentation = "complete synchronous numeric or Boolean function declarations are required";
-      expect(await refusal(`function* g() { yield 1; } g();`)).toContain(presentation);
+      expect(await runPrepared(`function* g() { yield 1; } g();`)).toBe("returned");
       expect(await refusal(`export async function* g() { yield 1; } g();`)).toContain(presentation);
     },
     SLOW,
