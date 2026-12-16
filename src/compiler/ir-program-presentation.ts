@@ -399,8 +399,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
           !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) && !node.asteriskToken;
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
-        const leaves = exported && exportLeavesProgram(node, input);
-        if (!presented && (leaves ? exportsAsValue(input.checker, node, input) : ordinary))
+        const hostExport = exported && exportLeavesProgram(node, input);
+        if (!presented && (hostExport ? exportsAsValue(input.checker, node, input) : ordinary))
           declarations.push(Object.freeze({ ...loc, slots: "none" }));
         else if (!presented)
           gap(

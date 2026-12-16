@@ -48,12 +48,13 @@ non-entry export lost the native lane.
 Target structure: one predicate, two readers.
 
 - `exportLeavesProgram(declaration, program)` in `src/ir/function-declaration-values.ts`, next to `exportsAsValue`:
-  only an export of the entry leaves the program; without a known entry (the ordinary pipeline) every export does, so
-  gc and the ordinary pipeline are unchanged.
+  only an export of the entry leaves the program. `DynamicSourceInput.entrySource` is optional (unit tests build
+  contracts without one); such an input keeps the old answer, every export leaves.
 - The presentation's declaration capture (`src/compiler/ir-program-presentation.ts`) asks `exportsAsValue` only for an
   export that leaves; any other `export function` follows the unexported rule (`ordinary`).
-- The contract lane's policy field `exportsAsValue` becomes `hostCalled` (leaves the program and is not exported as
-  its value). The memoised `exportedAsValue` stays, since `declarationsReadAsValues` reads it too.
+- The contract lane's policy field `exportsAsValue` becomes `hostCalled`, the whole question in one place: the
+  declaration has the `export` modifier, its export leaves the program, and it is not exported as its value. The
+  memoised `exportedAsValue` stays, since `declarationsReadAsValues` reads it too.
 
 Quality acceptance: no second "is this export external" test; no new branch in either reader beyond the predicate.
 
@@ -76,3 +77,21 @@ Acceptance:
   `complete synchronous numeric or Boolean function declarations are required` and now compiles.
 - test262 IR path, standalone, `language/module-code` + `language/export` (222 files): 112 pass on base and branch,
   no per-test change.
+- `tests/issue-7354-p-parameter-contracts.test.ts` pinned the old refusal of a call from another module
+  (`complete synchronous numeric or Boolean function declarations are required`). That program now compiles with
+  no abort body and runs as node does; the row became a positive test (a mutated check throws).
+- `check:ir-fallbacks`: OK.
+
+## Review (fresh-context adversarial, 2026-12-16)
+
+Verdict PASS WITH NITS. Probes: a helper's export never becomes a Wasm export; `export default function` in a helper
+works; entry re-exports (`export { f } from`, `export *`) stay refused at the export join; the entry's own
+non-primitive export, async exports and gc stay refused.
+
+| Finding | Resolution |
+|---|---|
+| The "no known entry" branch is dead | Rebutted: `DynamicSourceInput.entrySource` is optional and the #7354 P / Fa unit tests build contracts without it; the comment now says so. |
+| `hostCalled` held only part of the question, the modifier test stayed in `dynamicLane` | Fixed: the modifier test moved into `hostCalled`. |
+| The test did not check that the helper's function stays out of the exports | Fixed: the test asserts the export list is `["run"]` (runtime `__` exports aside). |
+| Refusal labels move between buckets | Checked: `check:ir-fallbacks` OK. |
+| Naming (`leaves`, `names`) | Fixed: `hostExport`, `name`. |

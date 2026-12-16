@@ -10,18 +10,19 @@ const PROGRAMS = [
   {
     helper: "function pick(xs, i) { return xs[i]; }\n",
     entry: `import { pick } from "./helper.mjs";\nexport function run(): number { return Number(pick([1, 2, 3], 2)); }\n`,
-    names: "pick",
+    name: "pick",
     expected: 3,
   },
   {
     helper: "function wrap(o) { return { inner: o }; }\n",
     entry: `import { wrap } from "./helper.mjs";\nexport function run(): number { return Number(wrap(4).inner); }\n`,
-    names: "wrap",
+    name: "wrap",
     expected: 4,
   },
 ];
 
-async function runEntry(helper: string, entry: string): Promise<number> {
+/** The entry's result and the module's exports other than the runtime's own (`__…`): a helper's export never leaks. */
+async function runEntry(helper: string, entry: string): Promise<{ run: number; exports: string[] }> {
   const result = await compileMulti({ "helper.mjs": helper, "entry.ts": entry }, "entry.ts", {
     allowJs: true,
     target: "standalone",
@@ -33,16 +34,17 @@ async function runEntry(helper: string, entry: string): Promise<number> {
   expect(WebAssembly.Module.imports(module)).toEqual([]);
   const exports = new WebAssembly.Instance(module, {}).exports as Record<string, () => number>;
   exports.__module_init?.();
-  return exports.run!();
+  const names = WebAssembly.Module.exports(module).map((entry) => entry.name);
+  return { run: exports.run!(), exports: names.filter((name) => !name.startsWith("__")) };
 }
 
 describe("#8050 — a non-entry `export function` is internal linkage on the Prepared path", () => {
   it(
     "compiles and runs a helper's non-primitive `export function`, as its export-list form does",
     async () => {
-      for (const { helper, entry, names, expected } of PROGRAMS) {
-        expect(await runEntry(`export ${helper}`, entry)).toBe(expected);
-        expect(await runEntry(`${helper}export { ${names} };\n`, entry)).toBe(expected);
+      for (const { helper, entry, name, expected } of PROGRAMS) {
+        expect(await runEntry(`export ${helper}`, entry)).toEqual({ run: expected, exports: ["run"] });
+        expect(await runEntry(`${helper}export { ${name} };\n`, entry)).toEqual({ run: expected, exports: ["run"] });
       }
     },
     SLOW,

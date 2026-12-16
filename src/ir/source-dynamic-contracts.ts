@@ -114,7 +114,7 @@ type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
 /** A program global as the source producer holds it: only its storage type matters here. */
 type SourcePolicy = Pick<RuntimeManifestPolicy, "backend" | "target" | "stringConst">;
-/** The policy a declaration's lane is decided under: with whether the host calls an exported declaration. */
+/** The policy a declaration's lane is decided under: with whether the host calls a declaration (its export leaves). */
 type LanePolicy = SourcePolicy & { readonly hostCalled: (declaration: ts.FunctionDeclaration) => boolean };
 type DynamicLane = "host-async" | "native" | undefined;
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
@@ -170,10 +170,7 @@ function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carri
 function dynamicLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): DynamicLane {
   if (policy.backend !== "wasmgc") return undefined;
   if (hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return policy.target === "host" ? "host-async" : undefined;
-  const hostCalled =
-    declaration !== undefined &&
-    hasModifier(declaration, ts.SyntaxKind.ExportKeyword) &&
-    policy.hostCalled(declaration);
+  const hostCalled = declaration !== undefined && policy.hostCalled(declaration);
   return policy.target === "standalone" && !hostCalled ? "native" : undefined;
 }
 
@@ -537,7 +534,8 @@ export function programDynamicContracts(
     if (answer === undefined) valueExports.set(fn, (answer = exportsAsValue(checker, fn, input)));
     return answer;
   };
-  const hostCalled = (fn: ts.FunctionDeclaration): boolean => exportLeavesProgram(fn, input) && !exportedAsValue(fn);
+  const hostCalled = (fn: ts.FunctionDeclaration): boolean =>
+    hasModifier(fn, ts.SyntaxKind.ExportKeyword) && exportLeavesProgram(fn, input) && !exportedAsValue(fn);
   const policy: LanePolicy = { ...input.policy, hostCalled };
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   const functionObjects = createsFunctionObjects(policy);
