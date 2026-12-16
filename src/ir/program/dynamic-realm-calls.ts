@@ -3,8 +3,8 @@
  * (#7354 O4, O2b) The realm calls the dynamic-value legalization writes: a `js.object.*` contract call
  * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), the test of a
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
- * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}), and a realm
- * constructor's call without `new` ({@link requiresNew}).
+ * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}, and the
+ * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}).
  */
 import {
   MATH_ID,
@@ -232,10 +232,18 @@ export interface RealmErrorBuilders {
  * (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each, or (#7732) the Error
  * constructor whose `js.object.create-error` does (a SyntaxError, held where the Error family is).
  */
-type RealmErrorContract = RealmTypeErrorContract | "js.object.create-range-error" | RealmConstructor<"error">;
+type RealmErrorContract = RealmTypeErrorContract | typeof REALM_RANGE_ERROR | RealmConstructor<"error">;
 /** (#7844) The realm contract that builds a TypeError, which the front end also throws (`throw-type-error.ts`). */
 export type RealmTypeErrorContract = "js.object.create-type-error";
 export const REALM_TYPE_ERROR: RealmTypeErrorContract = "js.object.create-type-error";
+/** The realm contract that builds a RangeError. */
+const REALM_RANGE_ERROR = "js.object.create-range-error";
+
+/**
+ * A realm error's message: a constant, or (#7732) the instructions that write a message computed at run time into the
+ * string value they are given.
+ */
+type RealmErrorMessage = string | ((text: IrValueId) => IrInstr[]);
 
 /**
  * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one
@@ -260,27 +268,24 @@ function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text:
   ];
 }
 
-/** {@link realmErrorOf} with the constant `message`. */
-function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: string): IrInstr[] {
+/** {@link realmErrorOf} with `message`. */
+function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: RealmErrorMessage): IrInstr[] {
   const text = b.fresh();
-  return [b.text(message, text), ...realmErrorOf(b, contract, text)];
+  return [
+    ...(typeof message === "string" ? [b.text(message, text)] : message(text)),
+    ...realmErrorOf(b, contract, text),
+  ];
 }
 
 /** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
 export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
   realmErrorOf(b, REALM_TYPE_ERROR, text);
 
-/** (#7732) A RangeError and a SyntaxError whose message is the string `text` ({@link realmErrorOf}). */
-export const rangeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
-  realmErrorOf(b, "js.object.create-range-error", text);
-export const syntaxErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
-  realmErrorOf(b, realmConstructorId("SyntaxError") as RealmConstructor<"error">, text);
-
 /** {@link realmError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
-export function realmErrorThen(
+function realmErrorThen(
   b: RealmErrorBuilders,
   contract: RealmErrorContract,
-  message: string,
+  message: RealmErrorMessage,
   answer: IrInstr,
 ): IrInstr[] {
   return [...realmError(b, contract, message), answer];
@@ -297,27 +302,42 @@ export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: Ir
 /** ToObject's TypeError message for `undefined` or `null`. */
 export const TO_OBJECT = "Cannot convert undefined or null to object";
 
+type ErrorAnswerBuilders = Pick<ChainBuilders, "fresh" | "text" | "intrinsic">;
+
 /** {@link realmErrorThen} answering `undefined` into `result`: the carrier arm of `instr` that throws `message`. */
-export const realmErrorAnswer = (
-  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+const realmErrorAnswer = (
+  b: ErrorAnswerBuilders,
   contract: RealmErrorContract,
   instr: IrInstr,
-  message: string,
+  message: RealmErrorMessage,
   result: IrValueId,
 ): IrInstr[] =>
   realmErrorThen({ ...b, carrier: CARRIER }, contract, message, b.intrinsic(instr, "js.value.undefined", [], result));
 
-/** {@link realmErrorAnswer} of a TypeError. */
+/** {@link realmErrorAnswer} of a TypeError, a RangeError and (#7732) a SyntaxError. */
 export const typeErrorAnswer = (
-  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  b: ErrorAnswerBuilders,
   instr: IrInstr,
-  message: string,
+  message: RealmErrorMessage,
   result: IrValueId,
 ): IrInstr[] => realmErrorAnswer(b, REALM_TYPE_ERROR, instr, message, result);
+export const rangeErrorAnswer = (
+  b: ErrorAnswerBuilders,
+  instr: IrInstr,
+  message: RealmErrorMessage,
+  result: IrValueId,
+): IrInstr[] => realmErrorAnswer(b, REALM_RANGE_ERROR, instr, message, result);
+export const syntaxErrorAnswer = (
+  b: ErrorAnswerBuilders,
+  instr: IrInstr,
+  message: RealmErrorMessage,
+  result: IrValueId,
+): IrInstr[] =>
+  realmErrorAnswer(b, realmConstructorId("SyntaxError") as RealmConstructor<"error">, instr, message, result);
 
 /** The TypeError of the realm constructor `name` when `instr` calls it without `new`; `undefined` for a `new`. */
 export const requiresNew = (
-  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  b: ErrorAnswerBuilders,
   instr: RealmConstruction,
   name: string,
   result: IrValueId,
