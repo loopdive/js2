@@ -2,7 +2,9 @@ import { isMeasured, type BenchmarkResult, type Strategy } from "./harness.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-const STRATEGIES: Strategy[] = ["js", "host-call", "gc-native", "linear-memory"];
+const STRATEGIES: Strategy[] = ["js", "gc-native", "linear-memory"];
+/** (#8054) The Wasm lanes, all compiled on the Prepared path. */
+const WASM_STRATEGIES: Strategy[] = ["gc-native", "linear-memory"];
 
 interface GroupedRow {
   name: string;
@@ -129,7 +131,8 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
   lines.push("# js2wasm Benchmark Results\n");
   lines.push(`Date: ${new Date().toISOString().split("T")[0]}`);
   lines.push(`Node: ${process.version}`);
-  lines.push(`Platform: ${process.platform} ${process.arch}\n`);
+  lines.push(`Platform: ${process.platform} ${process.arch}`);
+  lines.push("Wasm lanes: Prepared whole-program path (`compilerPath: prepared-ir`, #8054)\n");
 
   // Plausibility warnings (#3898) — surfaced above the numbers, not buried.
   const implausible = results.filter((r) => r.implausible);
@@ -155,15 +158,17 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
 
   // Summary table
   lines.push("## Summary\n");
-  lines.push("| Benchmark | JS | Host-call | GC-native | Linear | Winner |");
-  lines.push("|-----------|-----|-----------|-----------|--------|--------|");
+  lines.push("| Benchmark | JS | GC-native | Linear | Winner |");
+  lines.push("|-----------|-----|-----------|--------|--------|");
   for (const row of rows) {
     const cols = STRATEGIES.map((s) => {
       const r = row.results.get(s);
-      // Three distinct states, and conflating any two of them is a bug that has
+      // Four distinct states, and conflating any two of them is a bug that has
       // already shipped once: "—" not applicable (#3904), "FAILED" ran and broke
-      // (#3904), "⚠" measured but the number is impossible (#3898).
+      // (#3904), "⚠" measured but the number is impossible (#3898), "PAUSED"
+      // waits for a capability (#8054).
       if (!r) return "—"; // deliberately skipped / not applicable
+      if (r.pausedUntil) return `PAUSED (${r.pausedUntil})`;
       if (!isMeasured(r)) return "FAILED";
       return r.implausible ? `⚠ ${fmtMs(r.medianMs)}` : fmtMs(r.medianMs);
     });
@@ -174,7 +179,7 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
   // (#3904) Spell the failures out. "—" means not applicable; a lane listed
   // here ran and broke, and the message is what makes it diagnosable without
   // re-running the suite.
-  const failures = results.filter((r) => !isMeasured(r));
+  const failures = results.filter((r) => r.status === "failed");
   if (failures.length > 0) {
     lines.push("\n## Failed strategies\n");
     lines.push("| Benchmark | Strategy | Phase | Error |");
@@ -190,8 +195,8 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
   const withOps = rows.filter((row) => Array.from(row.results.values()).some((r) => isMeasured(r) && r.opsPerCall));
   if (withOps.length > 0) {
     lines.push("\n## Cost per operation (ns)\n");
-    lines.push("| Benchmark | ops/call | JS | Host-call | GC-native | Linear |");
-    lines.push("|-----------|----------|-----|-----------|-----------|--------|");
+    lines.push("| Benchmark | ops/call | JS | GC-native | Linear |");
+    lines.push("|-----------|----------|-----|-----------|--------|");
     for (const row of withOps) {
       const ops = Array.from(row.results.values()).find((r) => isMeasured(r) && r.opsPerCall)?.opsPerCall;
       const cols = STRATEGIES.map((s) => {
@@ -205,32 +210,22 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
 
   // Speedup vs JS
   lines.push("\n## Speedup vs JS baseline\n");
-  lines.push("| Benchmark | Host-call | GC-native | Linear |");
-  lines.push("|-----------|-----------|-----------|--------|");
+  lines.push("| Benchmark | GC-native | Linear |");
+  lines.push("|-----------|-----------|--------|");
   for (const row of rows) {
-    const hc = speedup(row, "js", "host-call");
     const gc = speedup(row, "js", "gc-native");
     const lm = speedup(row, "js", "linear-memory");
-    lines.push(`| ${row.name} | ${hc} | ${gc} | ${lm} |`);
-  }
-
-  // Speedup: GC-native vs host-call
-  lines.push("\n## GC-native vs Host-call\n");
-  lines.push("| Benchmark | Speedup |");
-  lines.push("|-----------|---------|");
-  for (const row of rows) {
-    const s = speedup(row, "host-call", "gc-native");
-    if (s !== "—") lines.push(`| ${row.name} | ${s} |`);
+    lines.push(`| ${row.name} | ${gc} | ${lm} |`);
   }
 
   // Binary sizes
   const hasSizes = rows.some((r) => Array.from(r.results.values()).some((v) => v.binarySize));
   if (hasSizes) {
     lines.push("\n## Binary sizes\n");
-    lines.push("| Benchmark | Host-call | GC-native | Linear |");
-    lines.push("|-----------|-----------|-----------|--------|");
+    lines.push("| Benchmark | GC-native | Linear |");
+    lines.push("|-----------|-----------|--------|");
     for (const row of rows) {
-      const cols = (["host-call", "gc-native", "linear-memory"] as Strategy[]).map((s) => {
+      const cols = WASM_STRATEGIES.map((s) => {
         const r = measured(row, s);
         return r?.binarySize ? fmtSize(r.binarySize) : "—";
       });
@@ -240,10 +235,10 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
 
   // Compile times
   lines.push("\n## Compile times\n");
-  lines.push("| Benchmark | Host-call | GC-native | Linear |");
-  lines.push("|-----------|-----------|-----------|--------|");
+  lines.push("| Benchmark | GC-native | Linear |");
+  lines.push("|-----------|-----------|--------|");
   for (const row of rows) {
-    const cols = (["host-call", "gc-native", "linear-memory"] as Strategy[]).map((s) => {
+    const cols = WASM_STRATEGIES.map((s) => {
       const r = measured(row, s);
       return r?.compileMs ? fmtMs(r.compileMs) : "—";
     });

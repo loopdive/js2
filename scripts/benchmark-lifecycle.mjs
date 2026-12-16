@@ -286,6 +286,15 @@ function validateRuntimeRows(rows, label, keyOf, expectedMode) {
   });
 }
 
+/** (#8054) The playground sidebar charts measure the Prepared whole-program path and say so on every row. */
+function validatePlaygroundRows(rows, label, expectedMode) {
+  const paths = validateRuntimeRows(rows, label, (row) => row.path, expectedMode);
+  for (const [index, row] of rows.entries()) {
+    if (row.compilerPath !== "prepared-ir") throw new Error(`${label}[${index}].compilerPath must be "prepared-ir"`);
+  }
+  return paths;
+}
+
 function validateWasmtimeRows(rows) {
   const scenariosByName = new Map();
   validateRuntimeRows(rows, "benchmarks/results/wasm-host-wasmtime-hot-runtime.json", (row) =>
@@ -383,31 +392,35 @@ export function validateInternalSuite(rows) {
     "benchmarks/results/latest.json",
     (row) => (typeof row.name === "string" && typeof row.strategy === "string" ? `${row.name}:${row.strategy}` : null),
     (row, label) => {
-      // (#3904 prerequisite) A benchmark strategy that ERRORED is recorded as a
-      // placeholder row — all-zero timings plus `status: "failed"` and an
-      // `error` message — instead of being dropped from the results entirely.
-      // Such a row is legal but carries no timings, so it is exempt from the
-      // positive-median check while still being required to explain itself.
+      // (#3904) A benchmark strategy that ERRORED is recorded as a placeholder
+      // row — all-zero timings plus `status: "failed"` and an `error` message —
+      // instead of being dropped from the results entirely. (#8054) A Wasm lane
+      // of a series that waits for a capability records `pausedUntil` instead.
+      // Neither carries timings, so both are exempt from the positive-median
+      // check while still being required to explain themselves.
       //
       //   absent row  = strategy not applicable (deliberately skipped)
       //   failed row  = strategy is BROKEN
+      //   paused row  = strategy waits for the named issue
       //
       // Only the `js` reference must always produce a real measurement; a
-      // failed JS row means the comparison itself is meaningless.
-      //
-      // This validator change MUST land on `main` BEFORE the harness starts
-      // emitting such rows. `benchmark-refresh.yml` deliberately validates the
-      // candidate snapshot with the BASELINE's copy of this script on
-      // `pull_request` (see the `lifecycle=` selection in that workflow), so a
-      // PR cannot weaken its own gate. The consequence is that an artifact
-      // FORMAT change cannot go green in the same PR that teaches the validator
-      // about it — hence this split.
+      // failed JS row means the comparison itself is meaningless. (#8054) Every
+      // Wasm row names its compile path, and the only one CI measures is the
+      // Prepared whole-program path.
+      if (row.strategy !== "js" && row.compilerPath !== "prepared-ir") {
+        throw new Error(`${label}.compilerPath must be "prepared-ir" on a Wasm row`);
+      }
       if (row.status === "failed") {
         if (row.strategy === "js") {
           throw new Error(`${label} records a failed JS reference row; the JS baseline must always measure`);
         }
         if (typeof row.error !== "string" || row.error.length === 0) {
           throw new Error(`${label}.error must be a non-empty message on a failed row`);
+        }
+      } else if (row.pausedUntil !== undefined) {
+        if (row.strategy === "js") throw new Error(`${label} pauses the JS reference row`);
+        if (typeof row.pausedUntil !== "string" || !/^#\d+$/.test(row.pausedUntil)) {
+          throw new Error(`${label}.pausedUntil must name the issue it waits for (#NNNN)`);
         }
       } else {
         finitePositive(row.medianMs, `${label}.medianMs`);
@@ -510,22 +523,20 @@ function validateCanonicalArtifacts(root) {
   const history = readJson(resultPath(absoluteRoot, "history.json"), "benchmarks/results/history.json");
   if (!Array.isArray(history)) throw new Error("benchmarks/results/history.json must contain an array");
 
-  const playgroundWarmPaths = validateRuntimeRows(
+  const playgroundWarmPaths = validatePlaygroundRows(
     readJson(
       resultPath(absoluteRoot, "playground-benchmark-sidebar.json"),
       "benchmarks/results/playground-benchmark-sidebar.json",
     ),
     "benchmarks/results/playground-benchmark-sidebar.json",
-    (row) => row.path,
     "warm",
   );
-  const playgroundNoJitPaths = validateRuntimeRows(
+  const playgroundNoJitPaths = validatePlaygroundRows(
     readJson(
       resultPath(absoluteRoot, "playground-benchmark-sidebar-no-jit.json"),
       "benchmarks/results/playground-benchmark-sidebar-no-jit.json",
     ),
     "benchmarks/results/playground-benchmark-sidebar-no-jit.json",
-    (row) => row.path,
     "no-jit",
   );
   if (JSON.stringify([...playgroundWarmPaths].sort()) !== JSON.stringify([...playgroundNoJitPaths].sort())) {

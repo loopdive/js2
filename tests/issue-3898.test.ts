@@ -118,14 +118,13 @@ describe("#3898 x #3904 — the report keeps all three lane states apart", () =>
     lane({ name: "string/indexOf", strategy: "gc-native", medianMs: 0.0149466, opsPerCall: 1000, minNsPerOp: 5 }),
     lane({
       name: "string/indexOf",
-      strategy: "host-call",
+      strategy: "linear-memory",
       medianMs: 0,
       opsPerCall: 1000,
       status: "failed",
       error: "illegal cast",
       failedPhase: "warmup",
     }),
-    // linear-memory is absent entirely — deliberately not applicable.
   ];
   flagImplausibleLanes(results);
   const md = generateMarkdown(results);
@@ -286,14 +285,15 @@ describe("#3898 array callback cross-lane checksums", () => {
   );
 
   it("records a real callback benchmark checksum mismatch as a failed lane", async () => {
-    const original = defs.find((def) => def.name === "array/reduce")!;
+    // (#8054) The harness lane is Prepared standalone; forEach is a callback benchmark it compiles and runs.
+    const original = defs.find((def) => def.name === "array/forEach")!;
     const expected = original.js() as number;
     const previousExitCode = process.exitCode;
     try {
       const results = await runBenchmark(
         {
           ...original,
-          name: "probe/array-reduce-mismatch",
+          name: "probe/array-forEach-mismatch",
           iterations: 1,
           warmup: 1,
           js: () => expected + 1,

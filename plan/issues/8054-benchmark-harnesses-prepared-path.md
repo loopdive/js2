@@ -1,0 +1,133 @@
+---
+id: 8054
+title: "Switch the CI benchmark harnesses to the Prepared IR path, series continued"
+status: in-progress
+created: 2026-12-16
+updated: 2026-12-16
+priority: high
+horizon: m
+feasibility: medium
+reasoning_effort: high
+task_type: refactor
+area: ci, benchmarks
+sprint: current
+goal: ir-full-coverage
+parent: 8046
+depends_on: [8049, 8050, 8051, 8052]
+---
+
+# The harness switch
+
+Project-lead decision (2026-12-16, parent #8046): every CI benchmark workflow measures only the Prepared
+whole-program path (`wholeProgram: { kind: "prepared-program-required", version: 1 }`). Series keep their names,
+JS-host series end, DOM series pause until #8053 with an explicit row.
+
+This issue lands in two PRs. **Slice 1** (this PR): the shared compile helper, `benchmarks/run.ts`, and both
+playground sidebar charts. **Slice 2**: size + loadtime (and the browser-runtime rows they feed), Wasmtime hot
+runtime, npm-compat perf lanes. Slice 2's blockers are measured below.
+
+Regression tests: `tests/issue-8054-prepared-benchmark-compile.test.ts`, plus the updated
+`tests/issue-3904.test.ts`, `tests/issue-3898.test.ts`, `tests/benchmark-lifecycle.test.ts`.
+
+## Implementation Plan
+
+Measured on main `5980b8bad8` (2026-12-16, local, 4-core box), using `.tmp` probes and the generators themselves.
+
+**One compile helper: `src/benchmarks/prepared-compile.ts`.** It lives in `src/` because its two kinds of caller
+load the compiler differently: `benchmarks/run.ts` and `generate-npm-compat-report.mjs` import `src/` through tsx;
+the playground, size and Wasmtime generators import `scripts/compiler-bundle.mjs`, which re-exports it (same
+precedent as `src/test262/`). It owns everything a harness must not repeat:
+
+- `compilePreparedBenchmark(program, { target, optimizeLevel?, optimizePasses? })` calls `compileMulti` from
+  `src/test262/test262-prepared-entry.ts` with `allowJs`, the target and the Prepared request. Nothing else:
+  the path refuses `optimize` and `runtimeEvalProvider: false` (measured: both are refusals on standalone, linear
+  and wasi), so wasm-opt runs here via `optimizeBinaryAsync`, optionally to a fixpoint (this folds the three
+  copies of `optimizeBenchmarkWasm` the sidebar/size generators carried).
+- It returns either a binary (`ok: true`, compile/optimize times, whether wasm-opt applied, the abort-site table)
+  or a refusal (`ok: false`, `stage: "refused" | "abort-body" | "host-import"`, the path's own message). An abort
+  body means the path could not lower that function, so it counts as a refusal. Both carry
+  `compilerPath: "prepared-ir"`.
+- The import check runs on the final binary: zero imports on `standalone`/`linear`, only WASI on `wasi`.
+- `stripTypes` (ts.transpileModule, ES2022/ESNext) and `typedEntryProgram(js, exports)` build the program shape
+  of #8046: the workload stays JS in `bench.mjs` behind a typed TS entry whose exports take numbers and return
+  `Number(body(...))`, because JSDoc types nothing on the native lane (#7667).
+
+**`benchmarks/harness.ts`**: `gc-native` → Prepared standalone, `linear-memory` → Prepared linear, O4. `host-call`
+is removed from `Strategy`, the report and the default lanes (its history stays in `history.json`). Every Wasm
+row carries `compilerPath`. A refusal is a `status: "failed"` row in phase `setup` with `<stage>: <message>`; a
+trap at a run-time abort site appends the site (`abortSiteOf`, `scripts/lib/wasm-exn-render.mjs`, reused). The
+DOM defs get `pausedUntil: "#8053"`, which records a row with `pausedUntil` instead of compiling. `deps` (the
+host-import injection channel) is gone with the host lane.
+
+**Validator** (`scripts/benchmark-lifecycle.mjs`): a Wasm row in `latest.json` and every playground sidebar row
+must say `compilerPath: "prepared-ir"`; a paused row must name its issue (`#NNNN`) and may not be the JS row.
+
+**Playground sidebars** (warm and no-JIT): the kernels are compiled, not the DOM `main` and its helpers import
+(`scripts/lib/playground-benchmark-wasm.mjs`, shared by both). This was the existing `--kernels-only` mode; it
+becomes the only mode and the flag goes. The measurement child instantiates host-free
+(`scripts/lib/host-free-wasm.mjs`, no compiler bundle in the no-JIT child) and runs `__module_init`. A refusal
+still fails the generator loudly: the artifact publishes all four charts or none (all four compile today).
+
+**Workflows**: no YAML change in slice 1. `benchmark-refresh.yml` runs `pnpm run refresh:benchmarks`, which calls
+the switched scripts.
+
+Code-quality acceptance: one helper, no harness passes compile options of its own; no duplicated optimize loop
+in the switched generators; no dead host-call path, `deps` field or `--kernels-only` flag left behind.
+
+## Result (slice 1)
+
+Local runs, Node 24.22.3 (CI pins 25.7.0), main `5980b8bad8` + this branch, 2026-12-16.
+
+`benchmarks/run.ts` (full suite, 4 min 15 s; artifacts restored afterwards, not committed):
+
+| Lane | Measured | Failed (refusal recorded) | Paused |
+|---|---|---|---|
+| js | 28 | 0 | 0 |
+| gc-native (Prepared standalone) | 15 | 9 | 4 (DOM, #8053) |
+| linear-memory (Prepared linear) | 0 | 24 | 0 |
+
+gc-native failures: 4 `abort-body` on `js.closure.call` in a program with no function value (#8056, PR #8140 in
+review), 5 traps (`unreachable`; `array/slice` names its abort site, "call of a different builtin through a method
+value"). Linear refusals: empty array escapes before its element type is closed (9), string array literal not in
+#1804 scope (8), `.repeat`/`.substring` not in slice 4 (4), `number[]` vec not registered (3), unresolved parameter
+contract (1), mutable string binding without slot (1). #8052 removed the crash; the refusals are the next layer.
+
+Playground sidebars (all four kernels compile, 0 imports, wasm-opt O4 applied, Wasm = JS value):
+
+| Kernel | warm Wasm / JS (us) | no-JIT Wasm / JS (us) | published legacy warm (2026-11-13) |
+|---|---|---|---|
+| fib | 43,998 / 8,931 | 51,058 / 74,819 | 5,030 / 9,336 |
+| loop | 372 / 468 | 379 / 15,794 | 312 / 312 |
+| string | 9.0 / 6.9 | 11.0 / 29.2 | 0.2 / 3.5 |
+| array | 4,705 / 71 | 2,780 / 607 | 17.7 / 30.5 |
+
+The Prepared numbers are much slower than the legacy series on fib and array: the switch will show as a step in
+the published charts.
+
+Dry run of `benchmark-refresh.yml`'s packaging: `packageSnapshot` + `validateSnapshot` accept the committed
+artifact set with the new `latest.json` and both new sidebar files.
+
+## Remaining (slice 2), measured
+
+- **Size + loadtime** (`generate-size-benchmarks.ts`), and through its loadtime assets the local-only
+  browser-runtime rows: fib/loop/string/array kernels compile on Prepared standalone; `dom`, `style`, `calendar`
+  and the how-it-works DOM snippet need #8053 and need a paused representation in `size-benchmarks.json`.
+  `website/public/benchmarks/runtime-benchmark.js` builds JS-host imports and never calls `__module_init`, so it
+  must learn the host-free shape first.
+- **Wasmtime hot runtime**: 0/5 programs compile. Cold: `top-level global storage needs a number or, on the
+  carrier-export projection, a non-Boolean slot` (all five). Warm driver: `identifier "performance" is not in
+  scope` (no clock on Prepared `wasi`). Further: `string-hash` mutable string binding without slot, `object-ops`
+  property read off its source carrier. Switching now would publish five failed rows, and the generator and the
+  landing page have no failed-row shape yet.
+- **npm-compat perf lanes**: every driver keeps top-level state, which the Prepared path refuses. Acorn probe
+  (`compileMulti`, Prepared standalone, no wasm-opt):
+  - top-level `var`/`const` driver state: refused, `module binding chunks has no exact typed storage`;
+  - state inside the exported function, `export function`, a `+=` string loop, but `checksum += parse(...).body.length`
+    without `Number(...)`: one abort body, `compound assign RHS has no numeric carrier (got dynamic)`;
+  - the same with `checksum += Number(parse(...).body.length)`: 0 abort bodies, 0 imports, checksum 422 = Node,
+    compile 300 s (box loaded), 4.5 MB, median 195 ms per parse (5 runs).
+
+  So two of the four #8046 driver workarounds are still needed (no top-level driver state; `Number(...)` around
+  the accumulated value); `export function` and the `+=` string loop are not. The lane code
+  (`compileStandaloneLane`, `compileNpmCompatPerfLane`, the static-evaluation stage, the opt budget) is its own
+  change.

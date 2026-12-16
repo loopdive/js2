@@ -1,24 +1,33 @@
 /**
  * Benchmark harness for js2wasm.
  *
- * Compares four strategies:
- *   1. Pure JS          — run TypeScript source directly via eval
- *   2. Wasm host-call   — default mode (externref, host imports)
- *   3. Wasm GC-native   — fast mode (WasmGC structs/arrays, no host calls)
- *   4. Wasm linear      — fast + linear memory (future, skipped if unavailable)
+ * Compares three strategies (#8054: every Wasm lane compiles on the Prepared whole-program path):
+ *   1. Pure JS          — the def's JS baseline
+ *   2. Wasm GC-native   — Prepared `standalone` (WasmGC, no host)
+ *   3. Wasm linear      — Prepared `linear` (linear memory, no host)
+ *
+ * The `host-call` lane ended with the JS-host sunset (#8054); its history stays in `history.json`.
  *
  * Usage:
  *   npx tsx benchmarks/run.ts [--suite strings|arrays|dom|mixed] [--filter name]
  */
 
-import { compile, buildImports, instantiateWasm } from "../src/index.js";
+import { abortSiteOf } from "../scripts/lib/wasm-exn-render.mjs";
+import {
+  compilePreparedBenchmark,
+  PREPARED_COMPILER_PATH,
+  type PreparedBenchmarkBinary,
+  type PreparedBenchmarkTarget,
+  stripTypes,
+  typedEntryProgram,
+} from "../src/benchmarks/prepared-compile.js";
 import { calibrateBenchmarkBatchSize, timeBenchmarkBatch } from "./timing.js";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-export type Strategy = "js" | "host-call" | "gc-native" | "linear-memory";
+export type Strategy = "js" | "gc-native" | "linear-memory";
 
 /**
  * Which stage of {@link runStrategy} a failure came from.
@@ -68,6 +77,14 @@ export interface BenchmarkResult {
   error?: string;
   /** (#3904) Stage the failure came from. */
   failedPhase?: FailurePhase;
+  /** (#8054) The compile path a Wasm row was built on; absent on the `js` row, which compiles nothing. */
+  compilerPath?: typeof PREPARED_COMPILER_PATH;
+  /**
+   * (#8054) Present on a Wasm row of a series that is paused until the named issue lands, e.g. `"#8053"` for the
+   * DOM series. Like a failed row it carries no timings; unlike one, nothing is broken: the lane waits for a
+   * capability.
+   */
+  pausedUntil?: string;
 }
 
 /**
@@ -81,29 +98,20 @@ export interface BenchmarkResult {
  * "No measurement" and "an impossible measurement" are different diagnoses.
  */
 export function isMeasured(r: BenchmarkResult): boolean {
-  return r.status !== "failed";
+  return r.status !== "failed" && r.pausedUntil === undefined;
 }
 
 export interface BenchmarkDef {
   name: string;
-  /** TypeScript source exporting a `run` function (no args, returns void | number). */
+  /**
+   * TypeScript source exporting a `run` function (no args, returns void | number). The Wasm lanes measure the
+   * ECMAScript it denotes: the types are stripped and the JS sits behind a typed `run(): number` entry (#8054).
+   */
   source: string;
   /** Number of timed iterations (default 100). */
   iterations?: number;
   /** Warmup iterations (default 5). */
   warmup?: number;
-  /**
-   * Host dependencies for buildImports (e.g. DOM stubs).
-   *
-   * This is the ONLY host-injection channel — every `env.*` import the module
-   * declares is resolved from here. A `declared_global` import (`document`,
-   * `window`, ...) is keyed by the *global's own name*, not by its class, so a
-   * benchmark using `declare const document: Document` needs a `document`
-   * entry, not just a `Document` one (#3904). A previous `extraEnv` field
-   * claimed to inject extra env imports but was never read by the harness; it
-   * was removed rather than left as a trap.
-   */
-  deps?: Record<string, unknown>;
   /**
    * JS-equivalent function to benchmark as baseline.
    *
@@ -139,6 +147,11 @@ export interface BenchmarkDef {
    * a `status: "failed"` row instead (#3904).
    */
   skip?: Strategy[];
+  /**
+   * (#8054) The Wasm lanes of this def wait for the named issue (the DOM series for #8053): each non-skipped Wasm
+   * strategy records a `pausedUntil` row instead of compiling.
+   */
+  pausedUntil?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -175,56 +188,70 @@ function failedRow(name: string, strategy: Strategy, phase: FailurePhase, messag
     status: "failed",
     error: message,
     failedPhase: phase,
+    ...compilerPathOf(strategy),
   };
 }
 
-function failedResult(name: string, strategy: Strategy, phase: FailurePhase, err: unknown): BenchmarkResult {
+function failedResult(
+  name: string,
+  strategy: Strategy,
+  phase: FailurePhase,
+  err: unknown,
+  wasm?: { instance: WebAssembly.Instance; build: PreparedBenchmarkBinary },
+): BenchmarkResult {
   const raw = err instanceof Error ? err.message : String(err);
-  const message = raw.split("\n")[0] ?? raw;
+  // (#7486) A trap at a run-time abort site names the dynamic operation the Prepared path could not perform.
+  const site = wasm && abortSiteOf(wasm.instance, wasm.build.abortSites);
+  const message = (raw.split("\n")[0] ?? raw) + (site ? ` (abort site in ${site.name}: ${site.detail})` : "");
   // Preserve the historical stderr wording so existing greps keep matching.
   const phaseNote = phase === "setup" ? "" : phase === "warmup" ? " (runtime)" : ` (runtime, ${phase})`;
   process.stderr.write(`\n    [${strategy} skipped${phaseNote}: ${message}]\n`);
   return failedRow(name, strategy, phase, message);
 }
 
+/** (#8054) Every Wasm row names the path it was compiled on; the `js` row compiles nothing. */
+function compilerPathOf(strategy: Strategy): Pick<BenchmarkResult, "compilerPath"> {
+  return strategy === "js" ? {} : { compilerPath: PREPARED_COMPILER_PATH };
+}
+
+/** (#8054) A Wasm row of a paused series: no timings, and no failure either. */
+function pausedRow(name: string, strategy: Strategy, pausedUntil: string): BenchmarkResult {
+  process.stderr.write(`\n    [${strategy} paused until ${pausedUntil}]\n`);
+  return {
+    name,
+    strategy,
+    iterations: 0,
+    batchSize: 0,
+    totalMs: 0,
+    avgMs: 0,
+    medianMs: 0,
+    p95Ms: 0,
+    pausedUntil,
+    ...compilerPathOf(strategy),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Compilation cache
 // ---------------------------------------------------------------------------
 
-interface CompiledModule {
-  binary: Uint8Array;
-  imports: any;
-  stringPool: string[];
-  compileMs: number;
-}
+const PREPARED_TARGET: Record<Exclude<Strategy, "js">, PreparedBenchmarkTarget> = {
+  "gc-native": "standalone",
+  "linear-memory": "linear",
+};
 
-const compileCache = new Map<string, CompiledModule>();
+const compileCache = new Map<string, ReturnType<typeof compilePreparedBenchmark>>();
 
-async function compileSource(source: string, fast: boolean, target?: "gc" | "linear"): Promise<CompiledModule> {
-  const optimize = 4;
-  const key = `${fast}:${target ?? "gc"}:O${optimize}:${source}`;
-  const cached = compileCache.get(key);
-  if (cached) return cached;
-
-  const t0 = performance.now();
-  // #6776: `validate: false` keeps compileMs comparable with pre-validation runs.
-  const result = await compile(source, { fast, target, emitWat: false, optimize, validate: false });
-  const compileMs = performance.now() - t0;
-
-  if (!result.success) {
-    throw new Error(
-      `Compilation failed (fast=${fast}, target=${target}):\n` + result.errors.map((e) => `  ${e.message}`).join("\n"),
-    );
+/** The def's workload as JS behind a typed `run(): number` entry, compiled once per target. */
+function compileDef(source: string, target: PreparedBenchmarkTarget): ReturnType<typeof compilePreparedBenchmark> {
+  const key = `${target}:${source}`;
+  let build = compileCache.get(key);
+  if (!build) {
+    const program = typedEntryProgram(stripTypes(source), [{ name: "run", arity: 0 }]);
+    build = compilePreparedBenchmark(program, { target, optimizeLevel: 4 });
+    compileCache.set(key, build);
   }
-
-  const mod: CompiledModule = {
-    binary: result.binary,
-    imports: result.imports,
-    stringPool: result.stringPool,
-    compileMs,
-  };
-  compileCache.set(key, mod);
-  return mod;
+  return build;
 }
 
 // ---------------------------------------------------------------------------
@@ -272,60 +299,33 @@ async function runStrategy(
   let fn: () => unknown;
   let binarySize: number | undefined;
   let compileMs: number | undefined;
+  let wasm: { instance: WebAssembly.Instance; build: PreparedBenchmarkBinary } | undefined;
 
-  try {
-    switch (strategy) {
-      case "js": {
-        fn = def.js;
-        break;
-      }
-
-      case "host-call": {
-        const mod = await compileSource(def.source, false);
-        binarySize = mod.binary.byteLength;
-        compileMs = mod.compileMs;
-        const imports = buildImports(mod.imports, def.deps ?? {}, mod.stringPool);
-        const { instance } = await instantiateWasm(mod.binary, imports.env, imports.string_constants);
-        imports.setInstance?.(instance);
-        const run = (instance.exports as Record<string, Function>).run;
-        if (!run) throw new Error(`No "run" export in host-call module for "${def.name}"`);
-        fn = run as () => unknown;
-        break;
-      }
-
-      case "gc-native": {
-        const mod = await compileSource(def.source, true);
-        binarySize = mod.binary.byteLength;
-        compileMs = mod.compileMs;
-        const imports = buildImports(mod.imports, def.deps ?? {}, mod.stringPool);
-        const { instance } = await instantiateWasm(mod.binary, imports.env, imports.string_constants);
-        imports.setInstance?.(instance);
-        const run = (instance.exports as Record<string, Function>).run;
-        if (!run) throw new Error(`No "run" export in gc-native module for "${def.name}"`);
-        fn = run as () => unknown;
-        break;
-      }
-
-      case "linear-memory": {
-        const mod = await compileSource(def.source, true, "linear");
-        binarySize = mod.binary.byteLength;
-        compileMs = mod.compileMs;
-        const imports = buildImports(mod.imports, def.deps ?? {}, mod.stringPool);
-        const { instance } = await instantiateWasm(mod.binary, imports.env, imports.string_constants);
-        imports.setInstance?.(instance);
-        const run = (instance.exports as Record<string, Function>).run;
-        if (!run) throw new Error(`No "run" export in linear-memory module for "${def.name}"`);
-        fn = run as () => unknown;
-        break;
-      }
+  if (strategy === "js") {
+    fn = def.js;
+  } else if (def.pausedUntil) {
+    return pausedRow(def.name, strategy, def.pausedUntil);
+  } else {
+    // Binaryen's Emscripten wrapper sets a sticky exit code when it rejects an input it then reports as a warning.
+    const exitCode = process.exitCode;
+    const build = await compileDef(def.source, PREPARED_TARGET[strategy]);
+    process.exitCode = exitCode;
+    if (!build.ok) return failedResult(def.name, strategy, "setup", `${build.stage}: ${build.error}`);
+    if (build.optimizeWarning) process.stderr.write(`\n    [${strategy} unoptimized: ${build.optimizeWarning}]\n`);
+    binarySize = build.binary.byteLength;
+    compileMs = build.compileMs;
+    let instance: WebAssembly.Instance | undefined;
+    try {
+      ({ instance } = await WebAssembly.instantiate(build.binary as BufferSource, {}));
+      const exports = instance.exports as Record<string, Function>;
+      exports.__module_init?.();
+      const run = exports.run;
+      if (!run) throw new Error(`No "run" export in ${strategy} module for "${def.name}"`);
+      fn = run as () => unknown;
+    } catch (err) {
+      return failedResult(def.name, strategy, "setup", err, instance && { instance, build });
     }
-  } catch (err) {
-    // Strategy failed to compile / instantiate for this benchmark.
-    // Some optimizer failures (notably Binaryen's Emscripten wrapper) set a
-    // process exit code before throwing. Since this path downgrades the
-    // failure to a recorded-but-unmeasured row, clear that sticky state here.
-    process.exitCode = undefined;
-    return failedResult(def.name, strategy, "setup", err);
+    wasm = { instance, build };
   }
 
   // Warmup
@@ -333,7 +333,7 @@ async function runStrategy(
   try {
     for (let i = 0; i < warmup; i++) lastResult = fn();
   } catch (err) {
-    return failedResult(def.name, strategy, "warmup", err);
+    return failedResult(def.name, strategy, "warmup", err, wasm);
   }
 
   // Cross-lane result assertion (#3898) — after warmup, before timing.
@@ -355,7 +355,7 @@ async function runStrategy(
       timeBenchmarkBatch(fn, batchSize); // warm the calibrated loop before retaining samples
     }
   } catch (err) {
-    return failedResult(def.name, strategy, "calibration", err);
+    return failedResult(def.name, strategy, "calibration", err, wasm);
   }
 
   // Timed runs. Each entry is normalized to one benchmark call, preserving the
@@ -374,7 +374,7 @@ async function runStrategy(
       timings.push(timeBenchmarkBatch(fn, batchSize) / batchSize);
     }
   } catch (err) {
-    return failedResult(def.name, strategy, "mid-loop", err);
+    return failedResult(def.name, strategy, "mid-loop", err, wasm);
   }
 
   timings.sort((a, b) => a - b);
@@ -395,6 +395,7 @@ async function runStrategy(
     opsPerCall: def.opsPerCall,
     nsPerOp: def.opsPerCall ? (medianMs * 1e6) / def.opsPerCall : undefined,
     minNsPerOp: def.minNsPerOp,
+    ...compilerPathOf(strategy),
   };
 }
 
@@ -402,7 +403,7 @@ async function runStrategy(
 // Public API
 // ---------------------------------------------------------------------------
 
-const ALL_STRATEGIES: Strategy[] = ["js", "host-call", "gc-native", "linear-memory"];
+const ALL_STRATEGIES: Strategy[] = ["js", "gc-native", "linear-memory"];
 
 export async function runBenchmark(
   def: BenchmarkDef,
@@ -441,7 +442,9 @@ export async function runSuite(
 
     // Inline summary
     const cols = results.map((r) =>
-      isMeasured(r) ? `${r.strategy}: ${r.medianMs.toFixed(3)}ms` : `${r.strategy}: FAILED`,
+      isMeasured(r)
+        ? `${r.strategy}: ${r.medianMs.toFixed(3)}ms`
+        : `${r.strategy}: ${r.pausedUntil ? `paused until ${r.pausedUntil}` : "FAILED"}`,
     );
     console.log(` ${cols.join("  |  ")}`);
   }

@@ -40,11 +40,17 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import * as ts from "typescript";
-import { buildCompiledImports, compileMulti, instantiateWasm, optimizeBinaryAsync } from "./compiler-bundle.mjs";
+import { PREPARED_COMPILER_PATH } from "./compiler-bundle.mjs";
+import { instantiateKernel } from "./lib/host-free-wasm.mjs";
+import {
+  compilePlaygroundKernel,
+  PLAYGROUND_WASM_OPTIMIZE_LEVEL,
+  playgroundKernelSource,
+} from "./lib/playground-benchmark-wasm.mjs";
 
 // A custom --output never overwrites the published default lane.
 // (#6979) The native regime is the only semantic implementation; the rows keep
@@ -52,16 +58,13 @@ import { buildCompiledImports, compileMulti, instantiateWasm, optimizeBinaryAsyn
 const { values: options } = parseArgs({
   options: {
     output: { type: "string" },
-    "kernels-only": { type: "boolean", default: false },
   },
 });
 const semanticProviders = "native-first";
-if (options["kernels-only"] && !options.output) throw new Error("--kernels-only requires --output");
 const publishDefault = !options.output;
 
 const ROOT = resolve(import.meta.dirname, "..");
 const compilerCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
-const HELPERS_PATH = resolve(ROOT, "website", "playground", "examples", "benchmarks", "helpers.ts");
 const RESULTS_PATH = options.output
   ? resolve(options.output)
   : resolve(ROOT, "benchmarks", "results", "playground-benchmark-sidebar.json");
@@ -77,10 +80,7 @@ const PLAYGROUND_PUBLIC_PATH = resolve(
 const PUBLIC_PATH = resolve(ROOT, "website", "public", "benchmarks", "results", "playground-benchmark-sidebar.json");
 const ARTIFACT_DIR = resolve(ROOT, ".tmp", `warm-bench-${semanticProviders}-${process.pid}`);
 const CHILD_SCRIPT = resolve(import.meta.dirname, "no-jit-bench-child.mjs");
-const COMPILER_BUNDLE_PATH = resolve(import.meta.dirname, "compiler-bundle.mjs");
 const WASM_EXPERIMENTAL_FLAGS = ["--experimental-wasm-stringref", "--experimental-wasm-custom-descriptors"];
-
-const HELPERS_SOURCE = readFileSync(HELPERS_PATH, "utf8");
 
 const BENCHMARKS = [
   { path: "examples/benchmarks/fib.ts", exportName: "bench_fib" },
@@ -176,31 +176,6 @@ function stddev(values) {
   return Math.sqrt(variance);
 }
 
-function bytesEqual(a, b) {
-  if (a.byteLength !== b.byteLength) return false;
-  for (let i = 0; i < a.byteLength; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
-async function optimizeBenchmarkWasm(binary, entryPath) {
-  let optimizedBinary = binary;
-  for (let pass = 0; pass < 4; pass++) {
-    const optResult = await optimizeBinaryAsync(optimizedBinary, { level: 4 });
-    if (!optResult.optimized) {
-      throw new Error(
-        `wasm-opt optimization is required for offline benchmark artifacts (${entryPath}): ${
-          optResult.warning ?? "optimizer returned the original binary"
-        }`,
-      );
-    }
-    if (bytesEqual(optResult.binary, optimizedBinary)) return optimizedBinary;
-    optimizedBinary = optResult.binary;
-  }
-  return optimizedBinary;
-}
-
 function runChild(v8Flags, args) {
   const result = spawnSync(process.execPath, [...WASM_EXPERIMENTAL_FLAGS, ...v8Flags, CHILD_SCRIPT, ...args], {
     cwd: ROOT,
@@ -228,42 +203,12 @@ function smokeTestInProcess(fn) {
 }
 
 async function prepareArtifacts(entry) {
-  const absEntryPath = resolve(ROOT, "website", "playground", entry.path);
-  const fullSource = readFileSync(absEntryPath, "utf8");
-  // The sidebar files also export a DOM-rendering `main`. This explicit mode
-  // compares the unchanged numerical/string kernels in both profiles without
-  // requiring that unrelated UI program to compile under native-first.
-  const source = options["kernels-only"]
-    ? ts
-        .createSourceFile(entry.path, fullSource, ts.ScriptTarget.Latest, true)
-        .statements.filter(
-          (statement) =>
-            !ts.isImportDeclaration(statement) &&
-            !(ts.isFunctionDeclaration(statement) && statement.name?.text === "main"),
-        )
-        .map((statement) => statement.getFullText())
-        .join("\n")
-    : fullSource;
-
-  const result = await compileMulti(
-    {
-      [entry.path]: source,
-      ...(options["kernels-only"] ? {} : { "examples/benchmarks/helpers.ts": HELPERS_SOURCE }),
-    },
-    entry.path,
-  );
-  if (!result.success) {
-    throw new Error(`Compilation failed for ${entry.path}:\n${result.errors.map((e) => e.message).join("\n")}`);
-  }
-  const wasmBinary = await optimizeBenchmarkWasm(result.binary, entry.path);
+  // (#8054) Only the kernels are measured, and only they compile: the Prepared path has no DOM capability (#8053).
+  const source = playgroundKernelSource(ROOT, entry.path);
+  const { binary: wasmBinary } = await compilePlaygroundKernel(source, entry.exportName);
 
   // Quick in-process smoke test — not a measurement, just a sanity gate.
-  const imports = buildCompiledImports(result);
-  const { instance } = await instantiateWasm(wasmBinary, imports.env, imports.string_constants);
-  imports.setInstance?.(instance);
-  const wasmFn = instance.exports[entry.exportName];
-  if (typeof wasmFn !== "function") throw new Error(`Missing wasm export ${entry.exportName}`);
-  const wasmValue = smokeTestInProcess(wasmFn);
+  const wasmValue = smokeTestInProcess(await instantiateKernel(wasmBinary, entry.exportName));
 
   const jsFactorySource = buildJsFactorySource(source, entry.exportName);
   const jsValue = smokeTestInProcess(new Function(jsFactorySource)()[entry.exportName]);
@@ -280,32 +225,17 @@ async function prepareArtifacts(entry) {
   const slug = entry.path.replace(/[^a-z0-9]+/gi, "_");
   const wasmPath = resolve(ARTIFACT_DIR, `${slug}.wasm`);
   const jsSourcePath = resolve(ARTIFACT_DIR, `${slug}.factory.js`);
-  const importsPath = resolve(ARTIFACT_DIR, `${slug}.imports.json`);
 
   writeFileSync(wasmPath, wasmBinary);
   writeFileSync(jsSourcePath, warmJsFactorySource);
-  writeFileSync(
-    importsPath,
-    JSON.stringify({
-      imports: result.imports,
-      stringPool: result.stringPool,
-      adapterManifest: result.adapterManifest,
-      runtimeHelpersPath: COMPILER_BUNDLE_PATH,
-    }),
-  );
 
-  return { wasmPath, jsSourcePath, importsPath };
+  return { wasmPath, jsSourcePath };
 }
 
 async function measureBenchmark(entry) {
-  const { wasmPath, jsSourcePath, importsPath } = await prepareArtifacts(entry);
+  const { wasmPath, jsSourcePath } = await prepareArtifacts(entry);
 
-  const wasmResult = runChild(WASM_WARM_FLAGS, [
-    `--lane=wasm`,
-    `--wasm=${wasmPath}`,
-    `--imports=${importsPath}`,
-    `--export=${entry.exportName}`,
-  ]);
+  const wasmResult = runChild(WASM_WARM_FLAGS, [`--lane=wasm`, `--wasm=${wasmPath}`, `--export=${entry.exportName}`]);
   // `--expect-tier=optimized` makes the child ASSERT that V8 kept the function
   // on its optimizing tier across the whole measurement, rather than assuming
   // it. A warm chart whose JS side quietly fell back to baseline reports a
@@ -327,13 +257,14 @@ async function measureBenchmark(entry) {
   return {
     path: entry.path,
     semanticProviders,
-    workload: options["kernels-only"] ? "kernel-only" : "full-sidebar",
+    workload: "kernel-only",
+    compilerPath: PREPARED_COMPILER_PATH,
     compilerCommit,
     measuredAt: new Date().toISOString(),
     nodeVersion: process.version,
     v8Version: process.versions.v8,
     wasmOptimized: true,
-    wasmOptimizeLevel: 4,
+    wasmOptimizeLevel: PLAYGROUND_WASM_OPTIMIZE_LEVEL,
     mode: "warm",
     jsFlags: JS_WARM_FLAGS,
     wasmFlags: WASM_WARM_FLAGS,
