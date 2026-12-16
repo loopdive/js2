@@ -14,6 +14,7 @@ import { realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { constructWithList } from "./dynamic-function-operations.js";
+import { primitiveBase } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
 import {
@@ -26,6 +27,7 @@ import {
   vectorOf,
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
+import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, numberConst } from "./dynamic-value-types.js";
 
 export const PROMISE_ID = realmConstructorId("Promise")!.id;
@@ -110,8 +112,9 @@ export function capabilityExecutor(
   result: IrValueId,
 ): IrInstr[] {
   const [record, resolve, reject] = args as [IrValueId, IrValueId, IrValueId];
-  const elements = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
-  const unset = elements.map(({ value }) => b.holds(instr, value, ["undefined"]));
+  const [resolveSlot, rejectSlot] = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
+  const resolveUnset = b.holds(instr, resolveSlot.value, ["undefined"]);
+  const rejectUnset = b.holds(instr, rejectSlot.value, ["undefined"]);
   const [first, second] = [b.fresh(), b.fresh()];
   const store: Arm = (r) => [
     numberConst(0, first),
@@ -122,15 +125,33 @@ export function capabilityExecutor(
   ];
   const settled: Arm = (r) => typeErrorAnswer(b, instr, "Promise executor has already been invoked", r);
   return [
-    ...elements.flatMap(({ instrs }) => instrs),
-    ...unset.flatMap(({ instrs }) => instrs),
-    b.branch(unset[0]!.cond, (r) => [b.branch(unset[1]!.cond, store, settled, r, CARRIER)], settled, result, CARRIER),
+    ...resolveSlot.instrs,
+    ...rejectSlot.instrs,
+    ...resolveUnset.instrs,
+    ...rejectUnset.instrs,
+    b.branch(
+      resolveUnset.cond,
+      (r) => [b.branch(rejectUnset.cond, store, settled, r, CARRIER)],
+      settled,
+      result,
+      CARRIER,
+    ),
   ];
 }
 
 /**
+ * Whether no primitive's `then` can be set in this program: it obtains no realm object a primitive reads through
+ * (`primitiveBase`), and pristine Object.prototype and wrapper prototypes own no `then`.
+ */
+const primitivesLackThen = (b: ObjectStaticBuilders): boolean =>
+  Object.entries(MEMBER_ACCESS_ARM).every(
+    ([kind, arm]) => arm !== "primitive" || primitiveBase(b.memberAccess, kind as CarrierKind) === undefined,
+  );
+
+/**
  * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. GetV's ToObject throws for `undefined` and
- * `null`; another primitive's `then` (its wrapper prototype's) is the run-time abort.
+ * `null`; another primitive's `then` is `undefined`, Call's TypeError, where the program cannot set one
+ * ({@link primitivesLackThen}), else the run-time abort.
  */
 export function invokeThen(
   b: ObjectStaticBuilders,
@@ -145,15 +166,12 @@ export function invokeThen(
   const object = holdsObject(b, instr, receiver);
   const nullish = b.holds(instr, receiver, ["undefined", "null"]);
   const invoke: Arm = (r) => [...read.instrs, read.get, ...callbackCall(b, instr, method, then, receiver, args, r)];
+  const primitiveThen: Arm = primitivesLackThen(b)
+    ? (s) => typeErrorAnswer(b, instr, `${method}: the value's then is not a function`, s)
+    : (s) => b.abort(instr, `${method} on a primitive`, s);
   const primitive: Arm = (r) => [
     ...nullish.instrs,
-    b.branch(
-      nullish.cond,
-      (s) => typeErrorAnswer(b, instr, TO_OBJECT, s),
-      (s) => b.abort(instr, `${method} on a primitive`, s),
-      r,
-      CARRIER,
-    ),
+    b.branch(nullish.cond, (s) => typeErrorAnswer(b, instr, TO_OBJECT, s), primitiveThen, r, CARRIER),
   ];
   return [...object.instrs, b.branch(object.cond, invoke, primitive, result, CARRIER)];
 }

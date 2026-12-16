@@ -24,11 +24,11 @@ import {
 } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { indexKey } from "./dynamic-array-like.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callCapability, capabilityOf, invokeThen, newPromiseCapability } from "./dynamic-promise-capability.js";
+import type { PromiseAlgorithm } from "./dynamic-promise.js";
 import { promiseFunction } from "./dynamic-promise-jobs.js";
 import {
   argumentOf,
@@ -43,7 +43,7 @@ import {
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+type Algorithm = PromiseAlgorithm["algorithm"];
 type Static = (typeof NATIVE_PROMISE_STATICS)[number];
 type Combinator = Extract<Static, "all" | "allSettled" | "race">;
 
@@ -167,41 +167,58 @@ function defineElement(b: ObjectStaticBuilders, values: IrValueId, index: IrValu
   ];
 }
 
-/** The element functions each combinator passes to `then` (the capability's `reject` where it names one). */
-const ELEMENT_FUNCTIONS: Readonly<Record<Exclude<Combinator, "race">, readonly PromiseAbstractFunction[]>> = {
-  all: ["allResolveElement"],
-  allSettled: ["allSettledResolveElement", "allSettledRejectElement"],
+/**
+ * An argument of `then` in a combinator's step: the capability's own function, or an element function over the step's
+ * element record (allSettled's with the `status` of its object and the key of its argument, §27.2.4.2.2-3).
+ */
+type Handler =
+  | "resolve"
+  | "reject"
+  | { readonly kind: PromiseAbstractFunction; readonly settled?: readonly [status: string, key: string] };
+type ElementFunction = Exclude<Handler, string>;
+
+const HANDLERS: Readonly<Record<Combinator, readonly Handler[]>> = {
+  all: [{ kind: "allResolveElement" }, "reject"],
+  allSettled: [
+    { kind: "allSettledResolveElement", settled: ["fulfilled", "value"] },
+    { kind: "allSettledRejectElement", settled: ["rejected", "reason"] },
+  ],
+  race: ["resolve", "reject"],
 };
 
-/**
- * One step of PerformPromiseAll / AllSettled (§27.2.4.1.1, §27.2.4.2.1 steps 4.d-k): `undefined` appended at `index`,
- * the element functions over a fresh element record, [[RemainingElements]] up by one; into `handlers`, the arguments
- * of `then`.
- */
-function elementHandlers(
+/** The value of `handler` in a step: the capability's function, or a new element function over `record`. */
+function handlerOf(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  combinator: Exclude<Combinator, "race">,
+  handler: Handler,
+  capability: IrValueId,
+  record: IrValueId,
+): { readonly value: IrValueId; readonly instrs: IrInstr[] } {
+  if (typeof handler === "string") return capabilityOf(b, capability, handler);
+  const fn = b.fresh();
+  return { value: fn, instrs: promiseFunction(b, instr, handler.kind, [record], fn) };
+}
+
+/**
+ * The element record of one step of PerformPromiseAll / AllSettled (§27.2.4.1.1, §27.2.4.2.1 steps 4.d-k) into
+ * `record`: `undefined` appended at `index`, a fresh [[AlreadyCalled]], [[RemainingElements]] up by one.
+ */
+function elementRecord(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
   state: { readonly values: IrValueId; readonly capability: IrValueId; readonly remaining: IrValueId },
   index: IrValueId,
-): { readonly instrs: IrInstr[]; readonly handlers: readonly IrValueId[] } {
-  const [absent, alreadyCalled, boxed, record, count] = Array.from({ length: 5 }, b.fresh);
-  const functions = ELEMENT_FUNCTIONS[combinator].map((kind) => ({ kind, fn: b.fresh() }));
-  const reject = capabilityOf(b, state.capability, "reject");
-  const handlers = functions.map(({ fn }) => fn);
-  return {
-    handlers: handlers.length === 1 ? [handlers[0]!, reject.value] : handlers,
-    instrs: [
-      b.intrinsic(instr, "js.value.undefined", [], absent),
-      ...defineElement(b, state.values, index, absent),
-      ...vectorOf(b, [absent], alreadyCalled, 0),
-      b.intrinsic(instr, "js.number.box", [index], boxed),
-      ...vectorOf(b, [alreadyCalled, boxed, state.values, state.capability, state.remaining], record),
-      ...functions.flatMap(({ kind, fn }) => promiseFunction(b, instr, kind, [record], fn)),
-      ...countRemaining(b, instr, state.remaining, 1, count),
-      ...reject.instrs,
-    ],
-  };
+  record: IrValueId,
+): IrInstr[] {
+  const [absent, alreadyCalled, boxed, count] = Array.from({ length: 4 }, b.fresh);
+  return [
+    b.intrinsic(instr, "js.value.undefined", [], absent),
+    ...defineElement(b, state.values, index, absent),
+    ...vectorOf(b, [absent], alreadyCalled, 0),
+    b.intrinsic(instr, "js.number.box", [index], boxed),
+    ...vectorOf(b, [alreadyCalled, boxed, state.values, state.capability, state.remaining], record),
+    ...countRemaining(b, instr, state.remaining, 1, count),
+  ];
 }
 
 /**
@@ -213,24 +230,27 @@ function combinator(name: Combinator): Algorithm {
   return (b, { instr, receiver: ctor, args }, result) => {
     const iterable = operand(b, instr, args[0]);
     const [capability, promiseResolve, values, empty, one, boxed, remaining] = Array.from({ length: 7 }, b.fresh);
+    const collecting = name !== "race";
     const read = getNamed(b, ctor, "resolve", promiseResolve);
     const callable = b.holds(instr, promiseResolve, ["function"]);
-    const capabilityFn = (field: "resolve" | "reject") => capabilityOf(b, capability, field);
     const state = { values, capability, remaining };
     const step = (value: IrValueId, index: IrValueId): IrInstr[] => {
-      const next = b.fresh();
-      const [onFulfilled, onRejected] = [capabilityFn("resolve"), capabilityFn("reject")];
-      const element =
-        name === "race"
-          ? { instrs: [...onFulfilled.instrs, ...onRejected.instrs], handlers: [onFulfilled.value, onRejected.value] }
-          : elementHandlers(b, instr, name, state, index);
+      const [next, record] = [b.fresh(), b.fresh()];
+      const handlers = HANDLERS[name].map((handler) => handlerOf(b, instr, handler, capability, record));
       return [
         ...callbackCall(b, instr, `Promise.${name}`, promiseResolve, ctor, [value], next),
-        ...element.instrs,
-        ...invokeThen(b, instr, `Promise.${name}`, next, element.handlers, b.fresh()),
+        ...(collecting ? elementRecord(b, instr, state, index, record) : []),
+        ...handlers.flatMap(({ instrs }) => instrs),
+        ...invokeThen(
+          b,
+          instr,
+          `Promise.${name}`,
+          next,
+          handlers.map(({ value: fn }) => fn),
+          b.fresh(),
+        ),
       ];
     };
-    const collecting = name !== "race";
     const perform: Arm = (r) => [
       ...(collecting
         ? [
@@ -272,12 +292,6 @@ function combinator(name: Combinator): Algorithm {
   };
 }
 
-/** The `status` of an allSettled element function's object, and the key of its argument (§27.2.4.2.2-3). */
-const SETTLED: Partial<Record<PromiseAbstractFunction, readonly [status: string, key: string]>> = {
-  allSettledResolveElement: ["fulfilled", "value"],
-  allSettledRejectElement: ["rejected", "reason"],
-};
-
 /** `{ status, [key]: x }`, an allSettled element's object (OrdinaryObjectCreate and two CreateDataProperty). */
 function settledObject(
   b: ObjectStaticBuilders,
@@ -304,38 +318,29 @@ function settledObject(
  * The [[Call]] of an element function (§27.2.4.1.2, §27.2.4.2.2-3) on its record and its argument `x`: once only, the
  * element (`x`, or allSettled's object) stored at its index, then [[RemainingElements]] down by one.
  */
-function elementFunction(kind: PromiseAbstractFunction): Algorithm {
-  const settled = SETTLED[kind];
+function elementFunction({ settled }: ElementFunction): Algorithm {
   return (b, { instr, args }, result) => {
     const [record, x] = args as [IrValueId, IrValueId];
-    const [alreadyCalled, values, capability, remaining] = (
-      ["alreadyCalled", "values", "capability", "remaining"] as const
-    ).map((field) => argumentOf(b, record, ELEMENT[field]));
+    const alreadyCalled = argumentOf(b, record, ELEMENT.alreadyCalled);
+    const values = argumentOf(b, record, ELEMENT.values);
+    const capability = argumentOf(b, record, ELEMENT.capability);
+    const remaining = argumentOf(b, record, ELEMENT.remaining);
     const [claimed, index, element] = Array.from({ length: 3 }, b.fresh);
     return [
-      ...alreadyCalled!.instrs,
-      realmCall("js.object.promise-claim", [alreadyCalled!.value], claimed),
+      ...alreadyCalled.instrs,
+      realmCall("js.object.promise-claim", [alreadyCalled.value], claimed),
       statementIf(claimed, [
         ...numberOf(b, instr, record, ELEMENT.index, index),
-        ...values!.instrs,
-        ...capability!.instrs,
-        ...remaining!.instrs,
+        ...values.instrs,
+        ...capability.instrs,
+        ...remaining.instrs,
         ...(settled ? settledObject(b, settled, x, element) : [carried(x, element)]),
-        ...defineElement(b, values!.value, index, element),
-        ...resolveWhenDone(b, instr, remaining!.value, values!.value, capability!.value),
+        ...defineElement(b, values.value, index, element),
+        ...resolveWhenDone(b, instr, remaining.value, values.value, capability.value),
       ]),
       b.intrinsic(instr, "js.value.undefined", [], result),
     ];
   };
-}
-
-/** A Promise algorithm, by the member a call reads it under (none for an anonymous built-in). */
-export interface PromiseAlgorithm {
-  readonly id: string;
-  readonly name?: string;
-  /** The realm calls it through a value (`BuiltinRung.realmCalls`): a job calls `then`, a combinator `resolve`. */
-  readonly realmCalls?: true;
-  readonly algorithm: Algorithm;
 }
 
 const STATIC_ALGORITHMS: Readonly<Record<Static, Algorithm>> = {
@@ -356,7 +361,13 @@ export const PROMISE_STATIC_ALGORITHMS: readonly PromiseAlgorithm[] = [
       algorithm: STATIC_ALGORITHMS[name],
     }),
   ),
-  ...Object.values(ELEMENT_FUNCTIONS)
+  ...Object.values(HANDLERS)
     .flat()
-    .map((kind): PromiseAlgorithm => ({ id: PROMISE_ABSTRACT_FUNCTIONS[kind].id, algorithm: elementFunction(kind) })),
+    .filter((handler): handler is ElementFunction => typeof handler !== "string")
+    .map(
+      (handler): PromiseAlgorithm => ({
+        id: PROMISE_ABSTRACT_FUNCTIONS[handler.kind].id,
+        algorithm: elementFunction(handler),
+      }),
+    ),
 ];

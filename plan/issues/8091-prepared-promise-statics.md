@@ -111,3 +111,15 @@ What still blocks the family (branch buckets): the ordinary descriptor plan (`bo
 global object reads (`%GlobalObject%` unmodelled, 56, mostly the `*Keyed` proposals); iterables that are not realm
 arrays (49: user iterators, strings); `any`, `try`, `withResolvers` and the `*Keyed` proposals (compile refusals,
 ~85); `%Promise%`'s complete own keys with the @@species getter (16, `verifyProperty`); `class … extends Promise` (~25).
+
+Follow-ups:
+
+- SpeciesConstructor (`then`) skips the read of `Promise[@@species]` while the realm's getter is pristine: where the
+  `constructor` is %Promise% itself it answers %Promise% without calling the getter. A program that redefines
+  `Promise[Symbol.species]` needs that read (with the realm's getter as an ordinary accessor) before this shortcut is
+  safe to keep; until then it is correct only while no program can change the getter.
+- [#8095](8095-ir-shared-require-callable.md): one shared IsCallable-or-TypeError helper for the ~10 inline copies
+  (this PR adds three of them, in the Promise modules).
+- Invoke(v, "then") on a primitive other than `undefined` / `null` (a C.resolve returning one) rejects with Call's
+  TypeError where the program can obtain no realm object a primitive reads through; where it can (it reads
+  `Number.prototype`, holds the Object family, …) it stays the run-time abort `Promise.<name> on a primitive`.

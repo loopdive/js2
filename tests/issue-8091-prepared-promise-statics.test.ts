@@ -85,7 +85,10 @@ try { Promise.all.call(Twice, []); } catch (e) { print("twice " + (e instanceof 
 function Missing(executor) { executor(function () {}); }
 try { Promise.reject.call(Missing, 1); } catch (e) { print("missing " + (e instanceof TypeError)); }
 try { Promise.all.call(function () { throw "ctor"; }, []); } catch (e) { print("ctor " + e); }
-try { Promise.race.call(1, []); } catch (e) { print("non-ctor " + (e instanceof TypeError)); }`),
+try { Promise.race.call(1, []); } catch (e) { print("non-ctor " + (e instanceof TypeError)); }
+function P(executor) { executor(function () {}, function (e) { print("primitive rejected " + (e instanceof TypeError)); }); }
+P.resolve = function (v) { return v; };
+Promise.race.call(P, [7, "s", true]);`),
   SLOW,
 );
 

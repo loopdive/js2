@@ -37,7 +37,7 @@ import {
   vectorOf,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
-import { PROMISE_STATIC_ALGORITHMS, type PromiseAlgorithm } from "./dynamic-promise-statics.js";
+import { PROMISE_STATIC_ALGORITHMS } from "./dynamic-promise-statics.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
@@ -162,19 +162,19 @@ function performThen(
   result: IrValueId,
 ): IrInstr[] {
   const [onFulfilled, onRejected] = [operand(b, instr, args[0]), operand(b, instr, args[1])];
-  const [derived, resolve, reject] = (["promise", "resolve", "reject"] as const).map((field) =>
-    capabilityOf(b, capability, field),
-  );
+  const derived = capabilityOf(b, capability, "promise");
+  const resolve = capabilityOf(b, capability, "resolve");
+  const reject = capabilityOf(b, capability, "reject");
   const [fulfilled, rejected, reaction, pending, isPending, settledWith] = Array.from({ length: 6 }, b.fresh);
   return [
     ...onFulfilled.instrs,
     ...onRejected.instrs,
-    ...derived!.instrs,
-    ...resolve!.instrs,
-    ...reject!.instrs,
+    ...derived.instrs,
+    ...resolve.instrs,
+    ...reject.instrs,
     ...handlerOf(b, instr, onFulfilled.value, fulfilled),
     ...handlerOf(b, instr, onRejected.value, rejected),
-    ...vectorOf(b, [resolve!.value, reject!.value, fulfilled, rejected], reaction),
+    ...vectorOf(b, [resolve.value, reject.value, fulfilled, rejected], reaction),
     numberConst(PROMISE_STATE.pending, pending),
     { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
     statementIf(
@@ -185,7 +185,7 @@ function performThen(
         ...enqueueReactionJob(b, instr, state, reaction, settledWith),
       ],
     ),
-    carried(derived!.value, result),
+    carried(derived.value, result),
   ];
 }
 
@@ -253,6 +253,15 @@ function catchMethod(b: ObjectStaticBuilders, { instr, receiver, args }: Builtin
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...invokeThen(b, instr, "Promise.prototype.catch", receiver, [absent, onRejected.value], result),
   ];
+}
+
+/** A Promise algorithm, by the member a call reads it under (none for an anonymous built-in). */
+export interface PromiseAlgorithm {
+  readonly id: string;
+  readonly name?: string;
+  /** The realm calls it through a value (`BuiltinRung.realmCalls`): a job calls `then`, a combinator `resolve`. */
+  readonly realmCalls?: true;
+  readonly algorithm: (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 }
 
 /** The Promise family's built-in algorithms (`PromiseAlgorithm`), (#8091) the statics' among them. */
