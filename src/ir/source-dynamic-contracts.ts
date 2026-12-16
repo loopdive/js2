@@ -87,7 +87,7 @@ import {
   functionName,
   type ValueDeclaration,
 } from "./function-declaration-values.js";
-import { promiseFulfillment } from "../frontend/function-export-signature.js";
+import { primitiveSignature, promiseFulfillment } from "../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
 import { materializesStableArguments, readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
@@ -648,7 +648,11 @@ export function programDynamicContracts(
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
-    (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
+    // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
+    (declaration, parameter) =>
+      ts.isFunctionDeclaration(declaration)
+        ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
+        : sourceDynamicClosureSignature(policy, declaration as ts.FunctionLikeDeclaration) !== undefined,
   );
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
@@ -904,7 +908,7 @@ function refuseImplicitDynamicFlows(
   aborted: RefusalOwners["aborted"],
   globals: RealmGlobals,
   converts: (call: ts.CallExpression) => boolean,
-  carrierReturns: ReadonlySet<ts.SignatureDeclaration>,
+  landingReturns: ReadonlySet<ts.SignatureDeclaration>,
 ): void {
   const any = checker.getAnyType();
   const visit = (node: ts.Node): void => {
@@ -917,7 +921,7 @@ function refuseImplicitDynamicFlows(
       if (
         contextual !== undefined &&
         contextual !== any &&
-        !landsInCarrier(node, checker, policy, carries, carrierReturns)
+        !landsInCarrier(node, checker, policy, carries, landingReturns)
       )
         throw ownRefusal(
           new IrUnsupportedError(
@@ -1026,7 +1030,7 @@ function landsInCarrier(
   checker: ts.TypeChecker,
   policy: LanePolicy,
   carries: Carries,
-  carrierReturns: ReadonlySet<ts.SignatureDeclaration>,
+  landingReturns: ReadonlySet<ts.SignatureDeclaration>,
 ) {
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
@@ -1034,8 +1038,10 @@ function landsInCarrier(
   if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
-    return owner !== undefined && carrierReturns.has(owner);
+    return owner !== undefined && landingReturns.has(owner);
   }
+  // An arrow's concise body is its returned value.
+  if (ts.isArrowFunction(parent)) return landingReturns.has(parent);
   if (dispatchedArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;
@@ -1090,19 +1096,39 @@ function legalizeSourceDynamicValues(
   const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners));
   if (program.catches) retargeted.forEach((fn) => ownedGap(fn, owners, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
-    // The logical result still names the carrier before legalization lowers it to its physical representation.
-    const carrierReturns = new Set<ts.SignatureDeclaration>();
+    const landingReturns = new Set<ts.SignatureDeclaration>();
     for (const fn of retargeted) {
-      if (fn.resultTypes.length !== 1 || fn.resultTypes[0]?.kind !== "dynamic") continue;
       const owner = owners.declarationOf(fn.unitId);
-      if (!owner || !ts.isFunctionLike(owner)) continue;
-      const annotation = syntacticAnnotation(owner);
-      if (!annotation || annotatedAny(checker, annotation)) carrierReturns.add(owner);
+      if (owner && ts.isFunctionLike(owner) && returnLands(checker, policy, fn, owner)) landingReturns.add(owner);
     }
-    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts, carrierReturns);
+    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts, landingReturns);
   }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
+}
+
+/**
+ * A value `fn` returns lands without a conversion the source wrote: its logical result (named before legalization
+ * lowers the carrier to its physical representation) is the carrier, and no annotation other than `any` types it;
+ * or (#8049) `owner` is a host-called declaration whose primitive signature presents a number, which converts the
+ * returned value with ToNumber at that boundary.
+ */
+function returnLands(
+  checker: ts.TypeChecker,
+  policy: LanePolicy,
+  fn: IrFunction,
+  owner: ts.SignatureDeclaration,
+): boolean {
+  if (fn.resultTypes.length !== 1) return false;
+  if (fn.resultTypes[0]?.kind === "dynamic") {
+    const annotation = syntacticAnnotation(owner);
+    return !annotation || annotatedAny(checker, annotation);
+  }
+  return (
+    ts.isFunctionDeclaration(owner) &&
+    dynamicLane(policy, owner) === undefined &&
+    primitiveSignature(checker, owner)?.result === "number"
+  );
 }
 
 /** A gap is the refusal of the function it was met in. */

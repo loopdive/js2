@@ -2123,7 +2123,7 @@ export function lowerFunctionAstToIr(
   const liftedUnitProvenance: IrDerivedUnitProvenance[] = [];
   const liftedCounter = { value: 0 };
   const ownedStringAppendSymbols = collectOwnedStringAppendSymbols(fn.body, options.checker);
-  const i32PureNames = computeI32PureNames(fn);
+  const i32PureNames = i32PureNamesOf(fn, options.resolver);
   const { i32Slots, emptyArrayInference } = planI32ArrayElements(
     fn,
     mutatedLets,
@@ -3701,6 +3701,14 @@ const IR_I64: IrType = irVal({ kind: "i64" });
  */
 const IR_BOOL: IrType = irBool();
 
+/** (#7687) The resolver widens a non-`const` unannotated local to the carrier: (#8049) never an i32-pure name. */
+function widenedLocal(resolver: IrFromAstResolver | undefined, d: ts.VariableDeclaration): boolean {
+  return !d.type && resolver?.localNeedsDynamicCarrier?.(d) === true;
+}
+function i32PureNamesOf(fn: ts.FunctionLikeDeclaration, resolver: IrFromAstResolver | undefined): I32PureNames {
+  return computeI32PureNames(fn, (d) => (d.parent.flags & ts.NodeFlags.Const) === 0 && widenedLocal(resolver, d));
+}
+
 /** `cx`-bound "is this name an i32-promoted slot right now?" predicate. */
 function promotedI32Probe(cx: LowerCtx): IsPromotedI32 {
   return (id: ts.Identifier): boolean => {
@@ -4492,7 +4500,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   const widenDynamic =
     cx.dynamicStringLocals.has(name) ||
     moduleBinding?.type.kind === "dynamic" ||
-    (!isConst && !d.type && cx.resolver?.localNeedsDynamicCarrier?.(d) === true);
+    (!isConst && widenedLocal(cx.resolver, d));
   const promoteI32Slot =
     annotated === undefined &&
     inferredEmptyArrayHint === undefined &&
@@ -10830,6 +10838,11 @@ function coerceReturnValue(value: IrValueId, cx: LowerCtx, sourceExpression?: ts
       }
       return number;
     }
+    // (#8049) The carrier into a host-called number result converts with ToNumber (`returnLands`), as unary `+` does.
+    if (actualT.kind === "dynamic") {
+      if (sourceExpression) refuseBigIntDynamicOperand(cx, sourceExpression);
+      return cx.builder.emitDynToNumber(value);
+    }
     if (actualV && actualV.kind === "externref") {
       // (#4461 / #3526 F1-S1) Both lanes own a `__unbox_number` with the same
       // `(externref) -> f64` signature; only the PROVIDER differs (host import
@@ -16349,7 +16362,7 @@ function liftNestedFunction(
     dynamicStringLocals: new Set(),
     // (#3758) nested functions get their own independent i32-pure-names set,
     // same reasoning as mutatedLets above.
-    i32PureNames: computeI32PureNames(fn),
+    i32PureNames: i32PureNamesOf(fn, cx.resolver),
     ownedStringAppendSymbols: fn.body ? collectOwnedStringAppendSymbols(fn.body, cx.checker) : new Set<ts.Symbol>(),
     emptyArrayInference: inferEmptyArrayElementTypes(
       fn,
@@ -16557,7 +16570,7 @@ function liftClosureBody(
     dynamicStringLocals: new Set(),
     // (#3758) same independent-per-closure reasoning as mutatedLets above;
     // computeI32PureNames itself no-ops on a non-block (concise) body.
-    i32PureNames: computeI32PureNames(expr),
+    i32PureNames: i32PureNamesOf(expr, cx.resolver),
     ownedStringAppendSymbols: ts.isBlock(body)
       ? collectOwnedStringAppendSymbols(body, cx.checker)
       : new Set<ts.Symbol>(),
