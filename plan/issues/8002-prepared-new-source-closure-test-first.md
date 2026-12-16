@@ -3,7 +3,7 @@ id: 8002
 title: "Prepared `new`: test for a source function first when one built-in identity remains"
 status: done
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-16
 completed: 2026-12-15
 priority: medium
 horizon: s
@@ -111,7 +111,8 @@ After the review of PR #8078 two more changes, both without a byte change:
   to `454fb6f045` (line spans from the TypeScript AST, as `check-func-budget` counts them; `.tmp/r3-8078/spans-*.txt`):
   `constructChain` goes from 45 to 39 lines, `reflectConstruct` from 40 to 38 and `boundConstruct` from 25 to 19. The
   file stays at 471 lines: the helper and its doc comment take the 14 lines the three sites give up. Main `32824118aa`
-  and the merge `2964b7fc60` differ the same way, with the file at 472 lines on both (#8013 added one line).
+  and the merge `2964b7fc60` differ the same way, with the file at 472 lines on both (#8013 added one line). The second
+  merge, `cc56c8b57b` (main `e6d1a5850d`), leaves the file unchanged.
 - Both review fixes were checked against the head before them, `ff450e3e26` against `272b96dfc8` and `454fb6f045`
   against `ff450e3e26` (`.tmp/r3-8078/ab-ff450e3e26/` and `ab-454fb6f045/`; `.tmp/` paths are in the Claude lane's
   worktree): `scripts/prepared-byte-identity.mts` gives the same line for all 805 programs (753 compile, 51 refused, 1
@@ -131,7 +132,7 @@ Census, one warm self-parse of Acorn 8.16.0, raw module (`census-helpers/census.
 moved to `d8b6649902` (10 commits past `8e6d1c1065`; one of them, #7999, changes three files in
 `src/backend/wasmgc/program/`), so the base was measured again on `d8b6649902`; head is that commit plus this change
 (`272b96dfc8`; the review fixes after it leave `acorn.wasm` byte-identical, see above). The census was not re-run on the
-merge of main `2964b7fc60`.
+merges of main, `2964b7fc60` and `cc56c8b57b`.
 
 | Per warm parse | `c44cbb9c41` | `8e6d1c1065` | base `d8b6649902` | head | head − base |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -162,18 +163,23 @@ bound function's target and `Reflect.construct`'s target would still take one. A
 `454fb6f045` (`.tmp/t8002-r2-n22.out`, `.tmp/t8002-r2-n25.out`) and at `2964b7fc60`, the merge of main `32824118aa`
 (`.tmp/r3-8078/t-n22.out`, `t-n25.out`; the same runs pass `tests/issue-7557-function-call.test.ts` 47/47,
 `issue-7979-prepared-reflect` 8/8, `issue-8012-prepared-closure-origin` 3/3 and `issue-8013-prepared-construct-bindings`
-3/3). At the merge, main's `dynamic-function-operations.ts` (the code without this change) fails only the counted case,
-as no layout test is emitted, and the guard `thrown.length >= 0` fails only the fourth (`.tmp/r3-8078/mut-main.out`,
-`mut-ge0.out`; in-memory variants from `vitest.mutant.config.mts`). The counted case and the fourth share one compile
-helper (`emitted`).
+3/3), and again at `cc56c8b57b`, the merge of main `e6d1a5850d` (`t2-n22.out`, `t2-n25.out`).
+`tests/issue-7560-apply.test.ts` (15/16) and `issue-7560-bind.test.ts` (20/22) fail the same three cases at both merges
+and on main without this change (`t7560-main.out` at `32824118aa`, `t2-7560-main.out` at `e6d1a5850d`): each expects a
+run-time abort that main no longer emits. At the first merge, main's `dynamic-function-operations.ts` (the code without
+this change) fails only the counted case, as no layout test is emitted, and the guard `thrown.length >= 0` fails only
+the fourth (`.tmp/r3-8078/mut-main.out`, `mut-ge0.out`; in-memory variants from `vitest.mutant.config.mts`). The counted
+case and the fourth share one compile helper (`emitted`).
 
 Merged path: at `2964b7fc60` and on main `32824118aa`, nine probes (`.tmp/r3-8078/probe-merged.mts`) return node's
 answer, among them `new` through a value in a program that holds `Uint8Array` and `BigInt` (#7978) and a constructor
 saved in a global binding with `BigInt` held (#8013). Their bytes are equal where this change does nothing (both
 built-ins held, neither held) and differ in the seven that hold exactly one, which gain the layout test
-(`probe-merged-head.txt`, `probe-merged-main.txt`).
+(`probe-merged-head.txt`, `probe-merged-main.txt`). Main `e6d1a5850d` and the merge `cc56c8b57b` print the same lines
+(`probe-merged2-*.txt`).
 
 JS environment: two small programs (`new` through a value with `BigInt` held; with `Symbol`, a bound function and an
 arrow function) compiled with the default target give the same bytes on base `d8b6649902` and on `272b96dfc8` (219,521
 and 232,420 bytes, equal SHA-256), and four more give the same SHA-256 on main `32824118aa` and the merge `2964b7fc60`
-(`.tmp/r3-8078/variants-main.txt`, `variants-head.txt`).
+(`.tmp/r3-8078/variants-main.txt`, `variants-head.txt`), as do main `e6d1a5850d` and the merge `cc56c8b57b`
+(`variants2-*.txt`).
