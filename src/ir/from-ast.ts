@@ -73,7 +73,7 @@ import {
 } from "./string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./for-in-lexical.js";
-import { ts, forEachChild } from "../ts-api.js";
+import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./function-member-closure-plan.js";
 import {
   isCommaExpression,
@@ -202,7 +202,7 @@ import { evaluateConstantCondition } from "../codegen/statements/control-flow.js
 import type { IrClassInstanceInitializer } from "./class-instance-initializers.js";
 import { staticMemberBindingIsUnsound } from "./class-overrides.js";
 import { countedStringAppendPlanIsCurrent } from "./analysis/counted-string-append.js";
-import { stringBuilderSlotPlan } from "./string-builder-shape.js";
+import { collectOwnedStringAppendSymbols, stringBuilderSlotPlan } from "./string-builder-shape.js";
 // (#3741) native-i32 slot storage for provably-int32 mutable locals
 import {
   compoundBitwiseToken,
@@ -289,7 +289,7 @@ import {
 } from "./closure-captures.js";
 import { planArrayLiteralSpread } from "./array-spread-shape.js";
 import { objectLiteralDataPropertyName, phase1PropertyName } from "../shared/property-key-fold.js";
-import { collectDynamicStringLocalWidening } from "./dynamic-local-widening.js";
+import { collectDynamicStringLocalWidening, widensLocalToDynamic } from "./dynamic-local-widening.js";
 import { coercibleStandaloneDomArgumentBoundary } from "./dom-boundary.js";
 import { fmodRefFor } from "./fmod-selection.js";
 // #2766 — the counted-loop proofs (pure AST analysis, no codegen state) that port the
@@ -2122,8 +2122,8 @@ export function lowerFunctionAstToIr(
   const lifted: IrFunction[] = [];
   const liftedUnitProvenance: IrDerivedUnitProvenance[] = [];
   const liftedCounter = { value: 0 };
-  const ownedStringAppendSymbols = collectOwnedStringAppendSymbols(fn.body, options.checker);
-  const i32PureNames = i32PureNamesOf(fn, options.resolver);
+  const ownedStringAppendSymbols = collectOwnedStringAppendSymbols(fn.body, options, dynamicStringLocals);
+  const i32PureNames = i32PureNamesOf(fn, options.resolver, dynamicStringLocals);
   const { i32Slots, emptyArrayInference } = planI32ArrayElements(
     fn,
     mutatedLets,
@@ -3555,114 +3555,6 @@ function typedValueEvidence(
   };
 }
 
-/**
- * Prove the narrow, backend-neutral string-builder shape used by the linear
- * append optimization:
- *
- *   let value = "";
- *   for (...) {
- *     value += part;
- *   }
- *
- * The declaration and loop must be adjacent. Within the loop every reference
- * to the exact checker symbol must be the direct LHS of a discarded `+=`;
- * nested-function references are rejected. Later reads are allowed, but later
- * writes are not. This keeps the semantic IR operation `string.concat` while
- * proving that a linear backend may mutate/reallocate the current carrier.
- */
-function collectOwnedStringAppendSymbols(body: ts.Block, checker: ts.TypeChecker | undefined): Set<ts.Symbol> {
-  const proven = new Set<ts.Symbol>();
-  if (!checker) return proven;
-
-  const statements = body.statements;
-  for (let statementIndex = 0; statementIndex + 1 < statements.length; statementIndex++) {
-    const declarationStatement = statements[statementIndex]!;
-    const loopStatement = statements[statementIndex + 1]!;
-    if (!ts.isVariableStatement(declarationStatement)) continue;
-    if (!(declarationStatement.declarationList.flags & ts.NodeFlags.Let)) continue;
-    if (declarationStatement.declarationList.declarations.length !== 1) continue;
-    if (!isIterationStatement(loopStatement)) continue;
-
-    const declaration = declarationStatement.declarationList.declarations[0]!;
-    if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
-    if (!isEmptyStringLiteral(declaration.initializer)) continue;
-    const symbol = checker.getSymbolAtLocation(declaration.name);
-    if (!symbol) continue;
-
-    let appendCount = 0;
-    let loopUsesAreOwnedAppends = true;
-    const visitLoop = (node: ts.Node, nestedFunction = false): void => {
-      const entersNestedFunction =
-        nestedFunction ||
-        (node !== loopStatement &&
-          (ts.isFunctionDeclaration(node) ||
-            ts.isFunctionExpression(node) ||
-            ts.isArrowFunction(node) ||
-            ts.isMethodDeclaration(node)));
-      if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol) {
-        const parent = node.parent;
-        const isDiscardedAppend =
-          !entersNestedFunction &&
-          ts.isBinaryExpression(parent) &&
-          parent.left === node &&
-          parent.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken &&
-          ts.isExpressionStatement(parent.parent);
-        if (!isDiscardedAppend) loopUsesAreOwnedAppends = false;
-        else appendCount++;
-      }
-      forEachChild(node, (child) => visitLoop(child, entersNestedFunction));
-    };
-    visitLoop(loopStatement);
-    if (!loopUsesAreOwnedAppends || appendCount === 0) continue;
-
-    let laterWrite = false;
-    const visitLater = (node: ts.Node): void => {
-      if (ts.isBinaryExpression(node) && ts.isIdentifier(node.left)) {
-        const op = node.operatorToken.kind;
-        if (
-          checker.getSymbolAtLocation(node.left) === symbol &&
-          (op === ts.SyntaxKind.EqualsToken ||
-            (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken))
-        ) {
-          laterWrite = true;
-        }
-      }
-      if (
-        (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-        (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-        ts.isIdentifier(node.operand) &&
-        checker.getSymbolAtLocation(node.operand) === symbol
-      ) {
-        laterWrite = true;
-      }
-      forEachChild(node, visitLater);
-    };
-    for (let laterIndex = statementIndex + 2; laterIndex < statements.length; laterIndex++) {
-      visitLater(statements[laterIndex]!);
-    }
-    if (!laterWrite) proven.add(symbol);
-  }
-  return proven;
-}
-
-function isIterationStatement(statement: ts.Statement): boolean {
-  return (
-    ts.isForStatement(statement) ||
-    ts.isForInStatement(statement) ||
-    ts.isForOfStatement(statement) ||
-    ts.isWhileStatement(statement) ||
-    ts.isDoStatement(statement)
-  );
-}
-
-function isEmptyStringLiteral(expression: ts.Expression): boolean {
-  const unwrapped = ts.isParenthesizedExpression(expression) ? expression.expression : expression;
-  return (
-    (ts.isStringLiteral(unwrapped) || unwrapped.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral) &&
-    (unwrapped as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text.length === 0
-  );
-}
-
 // ---------------------------------------------------------------------------
 // (#3741) Native-i32 slot storage
 //
@@ -3701,12 +3593,13 @@ const IR_I64: IrType = irVal({ kind: "i64" });
  */
 const IR_BOOL: IrType = irBool();
 
-/** (#7687) The resolver widens a non-`const` unannotated local to the carrier: (#8049) never an i32-pure name. */
-function widenedLocal(resolver: IrFromAstResolver | undefined, d: ts.VariableDeclaration): boolean {
-  return !d.type && resolver?.localNeedsDynamicCarrier?.(d) === true;
-}
-function i32PureNamesOf(fn: ts.FunctionLikeDeclaration, resolver: IrFromAstResolver | undefined): I32PureNames {
-  return computeI32PureNames(fn, (d) => (d.parent.flags & ts.NodeFlags.Const) === 0 && widenedLocal(resolver, d));
+/** (#8049) A local in the dynamic carrier (`widensLocalToDynamic`) is never an i32-pure name. */
+function i32PureNamesOf(
+  fn: ts.FunctionLikeDeclaration,
+  resolver: IrFromAstResolver | undefined,
+  widenedStringLocals?: ReadonlySet<string>,
+): I32PureNames {
+  return computeI32PureNames(fn, (d) => widensLocalToDynamic(d, resolver, widenedStringLocals));
 }
 
 /** `cx`-bound "is this name an i32-promoted slot right now?" predicate. */
@@ -4498,9 +4391,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   // Every other hint source wins: an explicit annotation, an empty-array
   // inference and a module binding each pin the representation.
   const widenDynamic =
-    cx.dynamicStringLocals.has(name) ||
-    moduleBinding?.type.kind === "dynamic" ||
-    (!isConst && widenedLocal(cx.resolver, d));
+    moduleBinding?.type.kind === "dynamic" || widensLocalToDynamic(d, cx.resolver, cx.dynamicStringLocals);
   const promoteI32Slot =
     annotated === undefined &&
     inferredEmptyArrayHint === undefined &&
@@ -4648,8 +4539,8 @@ interface LocalNameStorage {
 }
 
 /**
- * (#7291) The role of an owned-append builder slot; (#8051) a string binding's only, since a dynamic-widened one
- * appends through the dynamic `+`. A presized builder's loop bound is evaluated here, into a sibling f64 slot.
+ * (#7291) The role of an owned-append builder slot. A presized builder's loop
+ * bound is evaluated here, before the loop, into a sibling f64 slot.
  */
 function stringBuilderRole(
   declaration: ts.VariableDeclaration | ts.BindingElement,
@@ -4696,7 +4587,7 @@ function bindLocalName(
       const slotIndex = cx.builder.declareSlot(
         name,
         representation.storageType,
-        representation.asType?.kind === "string" ? stringBuilderRole(declaration, name, cx) : {},
+        stringBuilderRole(declaration, name, cx),
       );
       cx.builder.emitSlotWrite(slotIndex, value);
       if (promoteI32Slot) {
@@ -16363,7 +16254,7 @@ function liftNestedFunction(
     // (#3758) nested functions get their own independent i32-pure-names set,
     // same reasoning as mutatedLets above.
     i32PureNames: i32PureNamesOf(fn, cx.resolver),
-    ownedStringAppendSymbols: fn.body ? collectOwnedStringAppendSymbols(fn.body, cx.checker) : new Set<ts.Symbol>(),
+    ownedStringAppendSymbols: fn.body ? collectOwnedStringAppendSymbols(fn.body, cx) : new Set<ts.Symbol>(),
     emptyArrayInference: inferEmptyArrayElementTypes(
       fn,
       cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
@@ -16571,9 +16462,7 @@ function liftClosureBody(
     // (#3758) same independent-per-closure reasoning as mutatedLets above;
     // computeI32PureNames itself no-ops on a non-block (concise) body.
     i32PureNames: i32PureNamesOf(expr, cx.resolver),
-    ownedStringAppendSymbols: ts.isBlock(body)
-      ? collectOwnedStringAppendSymbols(body, cx.checker)
-      : new Set<ts.Symbol>(),
+    ownedStringAppendSymbols: ts.isBlock(body) ? collectOwnedStringAppendSymbols(body, cx) : new Set<ts.Symbol>(),
     emptyArrayInference: inferEmptyArrayElementTypes(
       expr,
       cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
