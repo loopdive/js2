@@ -5,11 +5,14 @@
 // instrumentEntries(bytes) copies a module without imports and makes function i add 1 to the i64 at
 // address 8 × i of one added memory, exported as `__census_memory`, before anything else it does. The
 // counter code takes nothing from the operand stack and leaves nothing on it, and no function, type,
-// global or local index moves, so the copy computes what the original computes. A module whose sections
-// would change meaning under the rewrite is refused with every reason that applies.
+// global or local index moves, so the copy computes what the original computes. That holds for a valid
+// module only, as the added memory can make an invalid one valid; count.mjs compiles the module first and
+// finds the exported function it calls, so the module has functions and an export section to extend. A
+// module whose sections would change meaning under the rewrite is refused with every reason that applies;
+// an active data segment needs a memory, so the memory's refusal covers it.
 
 const HEADER = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
-const SECTION = { custom: 0, import: 2, function: 3, memory: 5, export: 7, code: 10, data: 11 };
+const SECTION = { custom: 0, import: 2, function: 3, memory: 5, export: 7, code: 10 };
 // The non-custom sections in the order the binary format requires (the tag section, 13, precedes globals).
 const ORDER = [1, 2, 3, 4, 5, 13, 6, 7, 8, 9, 12, 10, 11];
 const MEMORY_EXPORT = "__census_memory";
@@ -24,7 +27,6 @@ const REFUSALS = [
   [(s) => s.id === SECTION.import, "it has imports; the census instantiates it without any"],
   [(s) => s.id === SECTION.memory, "it already has a memory; the counters need memory 0"],
   [(s) => s.id === SECTION.export && exportNames(s.payload).includes(MEMORY_EXPORT), `it exports ${MEMORY_EXPORT}`],
-  [(s) => s.id === SECTION.data && hasActiveSegment(s.payload), "an active data segment would overwrite counters"],
   [(s) => s.id === SECTION.custom && s.name.startsWith("metadata.code."), "metadata.code.* addresses code by offset"],
 ];
 
@@ -38,22 +40,17 @@ export function instrumentEntries(bytes) {
   const sections = readSections(bytes);
   const reasons = REFUSALS.filter(([applies]) => sections.some(applies)).map(([, reason]) => reason);
   if (reasons.length > 0) throw refusal(reasons);
-  const functionSection = sections.find((s) => s.id === SECTION.function);
-  const count = functionSection ? reader(functionSection.payload).u32() : 0;
+  const count = reader(sections.find((s) => s.id === SECTION.function).payload).u32();
   const out = sections.map(({ id, payload }) => ({ id, chunks: REWRITES[id]?.(payload) ?? [payload] }));
-  const pages = uleb(Math.max(1, Math.ceil((8 * count) / PAGE_BYTES)));
+  const pages = uleb(Math.ceil((8 * count) / PAGE_BYTES));
   // One memory (vector length 1) of a fixed size (limits flag 1: a minimum and an equal maximum).
   insertSection(out, SECTION.memory, [Uint8Array.of(1, 1), pages, pages]);
-  if (!out.some((s) => s.id === SECTION.export)) {
-    insertSection(out, SECTION.export, withMemoryExport(Uint8Array.of(0)));
-  }
   const encoded = out.flatMap(({ id, chunks }) => [Uint8Array.of(id), uleb(byteLength(chunks)), ...chunks]);
   return { binary: Buffer.concat([HEADER, ...encoded]), functions: functionNames(sections, count) };
 }
 
 /** The sections in order, as { id, payload }; a custom section also carries its `name`. */
 function readSections(bytes) {
-  if (HEADER.some((b, i) => bytes[i] !== b)) throw new Error("census: not a WebAssembly module (version 1)");
   const sections = [];
   const r = reader(bytes, HEADER.length);
   while (r.pos < bytes.length) {
@@ -129,16 +126,6 @@ function exportNames(payload) {
   return names;
 }
 
-/** True when a data section holds an active segment (flags 0 or 2); passive ones (flags 1) are skipped. */
-function hasActiveSegment(payload) {
-  const r = reader(payload);
-  for (let n = r.u32(); n > 0; n--) {
-    if (r.u32() !== 1) return true;
-    r.pos += r.u32();
-  }
-  return false;
-}
-
 /** Every function's index and its name from the name section's function names (subsection 1). */
 function functionNames(sections, count) {
   const functions = Array.from({ length: count }, (_, index) => ({ index, name: "" }));
@@ -152,8 +139,9 @@ function functionNames(sections, count) {
     const end = r.pos + size;
     if (subsection === 1) {
       for (let n = r.u32(); n > 0; n--) {
-        const index = r.u32();
-        functions[index].name = r.name();
+        const [index, name] = [r.u32(), r.name()];
+        // The name section is advisory: engines ignore a name for a function the module does not have.
+        if (index < count) functions[index].name = name;
       }
     }
     r.pos = end;

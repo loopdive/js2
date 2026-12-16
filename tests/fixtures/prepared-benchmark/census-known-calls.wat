@@ -1,0 +1,37 @@
+;; #8014: run enters leaf 10 times, twice 5 times and never not at all. Around the added memory: a table, a
+;; tag, and locals of type index 64 (a two-byte s33 heap type), exnref and v128. run comes first, so the index
+;; order of the entered functions is not their order by entries.
+(module
+  (rec
+    (type $t0 (struct)) (type $t1 (struct)) (type $t2 (struct)) (type $t3 (struct)) (type $t4 (struct))
+    (type $t5 (struct)) (type $t6 (struct)) (type $t7 (struct)) (type $t8 (struct)) (type $t9 (struct))
+    (type $t10 (struct)) (type $t11 (struct)) (type $t12 (struct)) (type $t13 (struct)) (type $t14 (struct))
+    (type $t15 (struct)) (type $t16 (struct)) (type $t17 (struct)) (type $t18 (struct)) (type $t19 (struct))
+    (type $t20 (struct)) (type $t21 (struct)) (type $t22 (struct)) (type $t23 (struct)) (type $t24 (struct))
+    (type $t25 (struct)) (type $t26 (struct)) (type $t27 (struct)) (type $t28 (struct)) (type $t29 (struct))
+    (type $t30 (struct)) (type $t31 (struct)) (type $t32 (struct)) (type $t33 (struct)) (type $t34 (struct))
+    (type $t35 (struct)) (type $t36 (struct)) (type $t37 (struct)) (type $t38 (struct)) (type $t39 (struct))
+    (type $t40 (struct)) (type $t41 (struct)) (type $t42 (struct)) (type $t43 (struct)) (type $t44 (struct))
+    (type $t45 (struct)) (type $t46 (struct)) (type $t47 (struct)) (type $t48 (struct)) (type $t49 (struct))
+    (type $t50 (struct)) (type $t51 (struct)) (type $t52 (struct)) (type $t53 (struct)) (type $t54 (struct))
+    (type $t55 (struct)) (type $t56 (struct)) (type $t57 (struct)) (type $t58 (struct)) (type $t59 (struct))
+    (type $t60 (struct)) (type $t61 (struct)) (type $t62 (struct)) (type $t63 (struct)) (type $t64 (struct)))
+  (type $box (struct (field (mut i32))))
+  (table $table 2 funcref)
+  (elem (table $table) (i32.const 0) func $leaf $twice)
+  (tag $stop (param i32))
+  (global $total (mut i32) (i32.const 0))
+  (func $run (export "run") (result i32) (local $i i32)
+    (global.set $total (i32.const 0))
+    (loop $again
+      (drop (call_indirect $table (result i32) (i32.const 1)))
+      (br_if $again (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (i32.const 5))))
+    (global.get $total))
+  (func $leaf (export "leaf") (result i32)
+    (global.set $total (i32.add (global.get $total) (i32.const 1)))
+    (global.get $total))
+  (func $twice (result i32) (local $box (ref null $box)) (local $wide (ref null $t64)) (local $any anyref)
+    (local $fn (ref func)) (local $w i64) (local $exn exnref) (local $vec v128)
+    (local.set $box (struct.new $box (call $leaf)))
+    (i32.add (struct.get $box 0 (local.get $box)) (call_indirect $table (result i32) (i32.const 0))))
+  (func $never (result i32) (throw $stop (i32.const 1))))
