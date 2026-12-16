@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { createsFunctionObjects, exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
-import { exportsAsValue, isClassValueDeclaration, valueBindingName } from "../ir/function-declaration-values.js";
+import {
+  exportLeavesProgram,
+  exportsAsValue,
+  isClassValueDeclaration,
+  valueBindingName,
+} from "../ir/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../ir/class-values.js";
 import { newTargetParameter } from "../ir/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
@@ -393,7 +398,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const ordinary =
           !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) && !node.asteriskToken;
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
-        if (!presented && (exported ? exportsAsValue(input.checker, node, input) : ordinary))
+        // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
+        const leaves = exported && exportLeavesProgram(node, input);
+        if (!presented && (leaves ? exportsAsValue(input.checker, node, input) : ordinary))
           declarations.push(Object.freeze({ ...loc, slots: "none" }));
         else if (!presented)
           gap(

@@ -83,6 +83,7 @@ import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { isClassMemberDeclaration } from "./class-values.js";
 import {
   declarationsReadAsValues,
+  exportLeavesProgram,
   exportsAsValue,
   functionName,
   type ValueDeclaration,
@@ -113,8 +114,8 @@ type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
 /** A program global as the source producer holds it: only its storage type matters here. */
 type SourcePolicy = Pick<RuntimeManifestPolicy, "backend" | "target" | "stringConst">;
-/** The policy a declaration's lane is decided under: (#7833) with the program's `exportsAsValue`. */
-type LanePolicy = SourcePolicy & { readonly exportsAsValue: (declaration: ts.FunctionDeclaration) => boolean };
+/** The policy a declaration's lane is decided under: with whether the host calls an exported declaration. */
+type LanePolicy = SourcePolicy & { readonly hostCalled: (declaration: ts.FunctionDeclaration) => boolean };
 type DynamicLane = "host-async" | "native" | undefined;
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
@@ -162,9 +163,9 @@ function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carri
 
 /**
  * The lane of `declaration`'s contracts. The native lane is for functions no host calls: an `export` modifier
- * (also `export default`) leaves it here, unless (#7833) the export is the declaration's function value. A function
- * exported by name (`export { f }`) keeps the native contract, and the presentation's export join refuses it unless
- * its export is its value, since its slots are not the host's.
+ * (also `export default`) leaves it here, unless (#7833) the export is the declaration's function value or (#8050)
+ * the export does not leave the program. A function exported by name (`export { f }`) keeps the native contract, and
+ * the presentation's export join refuses it unless its export is its value, since its slots are not the host's.
  */
 function dynamicLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): DynamicLane {
   if (policy.backend !== "wasmgc") return undefined;
@@ -172,7 +173,7 @@ function dynamicLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | u
   const hostCalled =
     declaration !== undefined &&
     hasModifier(declaration, ts.SyntaxKind.ExportKeyword) &&
-    !policy.exportsAsValue(declaration);
+    policy.hostCalled(declaration);
   return policy.target === "standalone" && !hostCalled ? "native" : undefined;
 }
 
@@ -533,7 +534,8 @@ export function programDynamicContracts(
     if (answer === undefined) valueExports.set(fn, (answer = exportsAsValue(checker, fn, input)));
     return answer;
   };
-  const policy: LanePolicy = { ...input.policy, exportsAsValue: exportedAsValue };
+  const hostCalled = (fn: ts.FunctionDeclaration): boolean => exportLeavesProgram(fn, input) && !exportedAsValue(fn);
+  const policy: LanePolicy = { ...input.policy, hostCalled };
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   const functionObjects = createsFunctionObjects(policy);
   const declarationValues = functionObjects
