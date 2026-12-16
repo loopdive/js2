@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -65,16 +66,19 @@ function sizeRow(overrides: Record<string, unknown> = {}) {
   return {
     name: "bench",
     label: "benchmark",
+    compilerPath: "prepared-ir",
+    wasmOptimized: true,
+    wasmOptimizeLevel: 4,
     jsSizeRaw: 1_000,
     jsSizeGzip: 500,
     wasmSizeRaw: 1_000,
     wasmSizeGzip: 500,
-    hostJsGzip: 500,
-    wasmTotalGzip: 1_000,
+    hostJsGzip: 0,
+    wasmTotalGzip: 500,
     jsParseMs: 10,
     wasmCompileMs: 10,
-    hostJsParseMs: 10,
-    wasmTotalMs: 20,
+    hostJsParseMs: 0,
+    wasmTotalMs: 10,
     ...overrides,
   };
 }
@@ -110,6 +114,9 @@ function fixtureRoot(): string {
         exportName: "bench_bench",
         jsUrl: "loadtime/bench.mjs",
         wasmUrl: "loadtime/bench.wasm",
+        compilerPath: "prepared-ir",
+        wasmOptimized: true,
+        wasmOptimizeLevel: 4,
       },
     ],
   });
@@ -431,8 +438,7 @@ describe("benchmark artifact lifecycle", () => {
       Object.assign(document.benchmarks[0], {
         jsParseMs: 0.01,
         wasmCompileMs: 0.01,
-        hostJsParseMs: 0.01,
-        wasmTotalMs: 0.02,
+        wasmTotalMs: 0.01,
       });
     });
     const candidateRoot = fixtureRoot();
@@ -440,8 +446,7 @@ describe("benchmark artifact lifecycle", () => {
       Object.assign(document.benchmarks[0], {
         jsParseMs: 0.01,
         wasmCompileMs: 0.02,
-        hostJsParseMs: 0.02,
-        wasmTotalMs: 0.04,
+        wasmTotalMs: 0.02,
       });
     });
 
@@ -697,5 +702,195 @@ describe("validateInternalSuite / validateInternalHistory — strategy allow-lis
   it("rejects a compile path for a strategy the point does not measure", () => {
     const point = { ...after, compilerPaths: { "gc-native": "prepared-ir", "linear-memory": "prepared-ir" } };
     expect(() => validateInternalHistory([point])).toThrow(/linear-memory names a strategy the point does not measure/);
+  });
+});
+
+// (#8054 slice 2) Size and loadtime rows come from the Prepared path; DOM entries are paused rows.
+describe("size and loadtime artifacts on the Prepared path (#8054)", () => {
+  const sizePath = (root: string) => resolve(root, "benchmarks/results/size-benchmarks.json");
+  const loadtimePath = (root: string) => resolve(root, "benchmarks/results/loadtime-benchmarks.json");
+  const paused = { name: "dom", label: "DOM", compilerPath: "prepared-ir", pausedUntil: "#8053" };
+
+  function withPausedDom(root: string): string {
+    mutateJson(sizePath(root), (document) => {
+      document.howItWorks.dom = paused;
+      document.benchmarks.push(paused);
+    });
+    mutateJson(loadtimePath(root), (document) => {
+      document.benchmarks.push({ ...paused, path: "examples/dom.ts" });
+    });
+    return root;
+  }
+
+  it("packages paused DOM rows without assets or figures, and skips them in comparisons", () => {
+    const baseline = packageFixture(withPausedDom(fixtureRoot()));
+    const report = compareSnapshots(baseline, packageFixture(withPausedDom(fixtureRoot())));
+    expect(report.regressions).toHaveLength(0);
+  });
+
+  it("rejects a paused row that carries figures or assets, or names no issue", () => {
+    const figures = withPausedDom(fixtureRoot());
+    mutateJson(sizePath(figures), (document) => {
+      document.benchmarks[1].wasmSizeGzip = 10;
+    });
+    expect(() => packageFixture(figures)).toThrow(/benchmarks\/dom.wasmSizeGzip must be absent on a paused row/);
+
+    const assets = withPausedDom(fixtureRoot());
+    mutateJson(loadtimePath(assets), (document) => {
+      document.benchmarks[1].wasmUrl = "loadtime/dom.wasm";
+    });
+    expect(() => packageFixture(assets)).toThrow(/wasmUrl must be absent on a paused row/);
+
+    const vague = withPausedDom(fixtureRoot());
+    mutateJson(sizePath(vague), (document) => {
+      document.howItWorks.dom.pausedUntil = "DOM support";
+    });
+    expect(() => packageFixture(vague)).toThrow(/pausedUntil must name the issue/);
+  });
+
+  it("requires the Prepared path on every size and loadtime row, and a host-free module", () => {
+    const ordinarySize = fixtureRoot();
+    mutateJson(sizePath(ordinarySize), (document) => {
+      document.benchmarks[0].compilerPath = "ordinary";
+    });
+    expect(() => packageFixture(ordinarySize)).toThrow(/benchmarks\/bench.compilerPath must be "prepared-ir"/);
+
+    const ordinaryLoadtime = fixtureRoot();
+    mutateJson(loadtimePath(ordinaryLoadtime), (document) => {
+      document.benchmarks[0].compilerPath = "ordinary";
+    });
+    expect(() => packageFixture(ordinaryLoadtime)).toThrow(/benchmarks\[0\].compilerPath must be "prepared-ir"/);
+
+    const hostJs = fixtureRoot();
+    mutateJson(sizePath(hostJs), (document) => {
+      document.benchmarks[0].hostJsGzip = 300;
+    });
+    expect(() => packageFixture(hostJs)).toThrow(/hostJsGzip must be 0 on a host-free module/);
+  });
+
+  const refused = {
+    name: "refused",
+    label: "refused",
+    compilerPath: "prepared-ir",
+    status: "failed",
+    error: "Prepared path refused bench_refused (refused): unsupported",
+  };
+
+  function withRow(root: string, sizeRow: object, loadtimeRow: object): string {
+    mutateJson(sizePath(root), (document) => document.benchmarks.push(sizeRow));
+    mutateJson(loadtimePath(root), (document) => document.benchmarks.push(loadtimeRow));
+    return root;
+  }
+
+  it("publishes a failed row with its refusal, and reports a measured module that now fails", () => {
+    const failed = withRow(fixtureRoot(), refused, { ...refused, path: "examples/refused.ts" });
+    expect(() => packageFixture(failed)).not.toThrow();
+
+    const silent = withRow(fixtureRoot(), { ...refused, error: "" }, { ...refused, path: "examples/refused.ts" });
+    expect(() => packageFixture(silent)).toThrow(/benchmarks\/refused.error must be a non-empty message/);
+
+    const candidate = fixtureRoot();
+    mutateJson(sizePath(candidate), (document) => {
+      document.benchmarks.push(sizeRow({ name: "second" }));
+      document.benchmarks[0] = { ...refused, name: "bench" };
+    });
+    mutateJson(loadtimePath(candidate), (document) => {
+      document.benchmarks.push({ ...document.benchmarks[0], name: "second" });
+      document.benchmarks[0] = { ...refused, name: "bench", path: "examples/bench.ts" };
+    });
+    const report = compareSnapshots(packageFixture(fixtureRoot()), packageFixture(candidate));
+    // The size comparison names the failure once; the loadtime timing and asset comparisons skip the row.
+    expect(report.regressions).toEqual(["size benchmarks/bench: candidate failed: " + refused.error]);
+  });
+
+  it("notes a measured module that is now paused, without a regression", () => {
+    const candidate = fixtureRoot();
+    mutateJson(sizePath(candidate), (document) => {
+      document.benchmarks.push(sizeRow({ name: "second" }));
+      document.benchmarks[0] = { ...paused, name: "bench" };
+    });
+    mutateJson(loadtimePath(candidate), (document) => {
+      document.benchmarks.push({ ...document.benchmarks[0], name: "second" });
+      document.benchmarks[0] = { ...paused, name: "bench", path: "examples/bench.ts" };
+    });
+    const report = compareSnapshots(packageFixture(fixtureRoot()), packageFixture(candidate));
+    expect(report.regressions).toEqual([]);
+    expect(report.notes).toContain("size benchmarks/bench: paused until #8053");
+  });
+
+  it("requires each benchmark in the same state in the size and loadtime artifacts", () => {
+    const mismatch = withRow(fixtureRoot(), paused, { ...paused, pausedUntil: "#9999", path: "examples/dom.ts" });
+    expect(() => packageFixture(mismatch)).toThrow(/same benchmarks, each in the same state/);
+
+    const failedVsPaused = withRow(fixtureRoot(), refused, { ...paused, name: "refused", path: "examples/dom.ts" });
+    expect(() => packageFixture(failedVsPaused)).toThrow(/same benchmarks, each in the same state/);
+  });
+
+  it("rejects a snapshot that measures no module", () => {
+    const nothing = fixtureRoot();
+    mutateJson(sizePath(nothing), (document) => {
+      document.howItWorks = { dom: paused };
+      document.benchmarks = [{ ...paused, name: "bench" }];
+    });
+    mutateJson(loadtimePath(nothing), (document) => {
+      document.benchmarks = [{ ...paused, name: "bench", path: "examples/bench.ts" }];
+    });
+    expect(() => packageFixture(nothing)).toThrow(/measures no module: every row is paused or failed/);
+  });
+
+  it("requires a measured row to name its wasm-opt level", () => {
+    const unoptimized = fixtureRoot();
+    mutateJson(sizePath(unoptimized), (document) => {
+      document.benchmarks[0].wasmOptimized = undefined;
+    });
+    expect(() => packageFixture(unoptimized)).toThrow(/benchmarks\/bench.wasmOptimized must be true/);
+
+    const noLevel = fixtureRoot();
+    mutateJson(loadtimePath(noLevel), (document) => {
+      document.benchmarks[0].wasmOptimizeLevel = undefined;
+    });
+    expect(() => packageFixture(noLevel)).toThrow(/benchmarks\[0\].wasmOptimizeLevel must name the wasm-opt level/);
+  });
+
+  /** Rewrite a packaged snapshot's results into the shape the ordinary pipeline published, and re-hash the manifest. */
+  function preSwitchSnapshot(): string {
+    const snapshot = packageFixture(fixtureRoot());
+    const results = resolve(snapshot, "benchmarks/results");
+    const ordinary = (row: Record<string, unknown>) => {
+      const { compilerPath: _path, ...rest } = row;
+      return rest;
+    };
+    mutateJson(resolve(results, "latest.json"), (rows) => rows.splice(0, rows.length, ...rows.map(ordinary)));
+    for (const file of ["playground-benchmark-sidebar.json", "playground-benchmark-sidebar-no-jit.json"]) {
+      mutateJson(resolve(results, file), (rows) => rows.splice(0, rows.length, ...rows.map(ordinary)));
+    }
+    mutateJson(resolve(results, "size-benchmarks.json"), (document) => {
+      const legacy = (row: Record<string, unknown>) => ({ ...ordinary(row), hostJsGzip: 900, hostJsParseMs: 5 });
+      document.howItWorks.sample = legacy(document.howItWorks.sample);
+      document.benchmarks = document.benchmarks.map(legacy);
+    });
+    mutateJson(resolve(results, "loadtime-benchmarks.json"), (document) => {
+      document.benchmarks = document.benchmarks.map(ordinary);
+    });
+    mutateJson(resolve(results, "benchmark-manifest.json"), (manifest) => {
+      for (const artifact of manifest.artifacts) {
+        const path = resolve(snapshot, artifact.path);
+        artifact.bytes = statSync(path).size;
+        artifact.sha256 = createHash("sha256").update(readFileSync(path)).digest("hex");
+      }
+    });
+    return snapshot;
+  }
+
+  it("reports a path switch instead of comparing lanes the baseline packaged before the Prepared switch", () => {
+    const baseline = preSwitchSnapshot();
+    expect(() => validateSnapshot(baseline)).toThrow(/compilerPath must be "prepared-ir"/);
+
+    const report = compareSnapshots(baseline, packageFixture(fixtureRoot()));
+    expect(report.regressions).toEqual([]);
+    for (const lane of ["internal-suite", "playground-warm", "playground-no-jit", "size-loadtime"]) {
+      expect(report.notes.some((note) => note.startsWith(`${lane}: path switched`))).toBe(true);
+    }
+    expect(report.notes.some((note) => note.startsWith("wasmtime"))).toBe(false);
   });
 });
