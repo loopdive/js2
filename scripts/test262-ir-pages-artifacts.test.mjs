@@ -397,7 +397,7 @@ test("one full_run dispatch runs what the daily schedule runs (#7551)", async ()
   );
   // The legacy half: test262-shard and promotion run on any dispatch without
   // compiler_path_measurement, which full_run must not be combined with.
-  const legacy = workflow.slice(workflow.indexOf("\n  test262-shard:\n"), workflow.indexOf("\n  test262-shard-mg:\n"));
+  const legacy = workflow.slice(workflow.indexOf("\n  test262-shard:\n"), workflow.indexOf("\n  merge-report:\n"));
   assert.match(legacy, /github\.event_name == 'workflow_dispatch' && !inputs\.compiler_path_measurement/);
   await assert.rejects(
     selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true", MEASUREMENT: "true" }),
@@ -863,7 +863,7 @@ test("IR shards keep the actual dynamic full-corpus harness and completion bound
     workflow.indexOf("  test262-ir-measurement-shard:"),
     workflow.indexOf("  merge-ir-measurement:"),
   );
-  const legacy = workflow.slice(workflow.indexOf("  test262-shard:"), workflow.indexOf("  test262-shard-mg:"));
+  const legacy = workflow.slice(workflow.indexOf("  test262-shard:"), workflow.indexOf("  merge-report:"));
   const body = (block) =>
     block.slice(block.indexOf("      - name: Run shard"), block.indexOf("      - name: Upload shard artifacts")).trim();
   assert.equal(body(measurement), body(legacy));
@@ -875,11 +875,9 @@ test("IR shards keep the actual dynamic full-corpus harness and completion bound
   assert.match(measurement, /test262-runner-setup\n\s+with:\n\s+providers: "false"/);
   const setup = fs.readFileSync(join(workflowRoot, ".github/actions/test262-runner-setup/action.yml"), "utf8");
   assert.match(setup, /--external:typescript7 --external:typescript7\/\*/);
-  for (const name of ["test262-canary.yml", "test262-differential.yml"]) {
-    const retired = fs.readFileSync(join(workflowRoot, ".github/workflows", name), "utf8").split("jobs:\n")[1];
-    const jobs = retired.match(/^  [\w-]+:\n    if: false # JS-host Test262 measurement retired/gm) || [];
-    assert.equal(jobs.length, name === "test262-canary.yml" ? 2 : 7);
-  }
+  // (#8057) The retired JS-host canary and differential workflows are deleted.
+  for (const name of ["test262-canary.yml", "test262-differential.yml"])
+    assert.ok(!fs.existsSync(join(workflowRoot, ".github/workflows", name)), name);
 });
 
 test("IR merge validates each shard manifest as its own --manifest", () => {
