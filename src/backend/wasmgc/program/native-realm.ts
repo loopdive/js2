@@ -1119,6 +1119,21 @@ export function requireCompletedNativeRuntimeSlots(
   const set = sourceObjects.find((row) => row.feature === "js.object.set");
   const fieldRead = sourceObjects.find((row) => row.feature === "js.object.try-element-field-read");
   const replace = sourceObjects.find((row) => row.feature === "js.object.try-replace-data-pair");
+  const constructible = sourceObjects.find((row) => row.feature === "js.object.is-constructor");
+  const closureLayout = sourceObjects.find((row) => row.feature === "js.object.has-source-closure-layout");
+  const dynamic = number?.dynamicValues;
+  const construction =
+    k && values && constructible && dynamic?.isFunction && dynamic.isString && dynamic.isUndefined
+      ? {
+          constructible: tx.physicalIndex(constructible.token),
+          closureLayout: closureLayout && tx.physicalIndex(closureLayout.token),
+          isFunction: tx.physicalIndex(dynamic.isFunction),
+          isUndefined: tx.physicalIndex(dynamic.isUndefined),
+          primitive: new Set(
+            tx.physicalIndices([dynamic.isString, values.functions.isNumber, k.booleans.isBoolean, k.bigints.isBigInt]),
+          ),
+        }
+      : undefined;
   const initFunction = sourceObjects.find((row) => row.feature === "js.object.init-function");
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
   const records =
@@ -1127,6 +1142,7 @@ export function requireCompletedNativeRuntimeSlots(
           create: tx.physicalIndex(create.token),
           fresh: tx.physicalIndex(fresh.token),
           initFunction: tx.physicalIndex(initFunction.token),
+          construction,
           prototypeKey: tx.physicalIndex(prototypeKey.global),
           replace: replace && tx.physicalIndex(replace.token),
           fieldRead: fieldRead && tx.physicalIndex(fieldRead.token),

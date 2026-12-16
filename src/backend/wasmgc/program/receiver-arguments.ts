@@ -80,7 +80,7 @@ type View = NonNullable<ReturnType<typeof receiverView>>;
 
 // Require the private method-tag test and both original miss branches.
 // The original dispatcher and the closure argument remain untouched.
-function guardedBridge(block: Block, types: ReturnType<typeof indexPhysicalTypes>["entries"]) {
+export function guardedBridge(block: Block, types: ReturnType<typeof indexPhysicalTypes>["entries"]) {
   const [arg, test, eqz, miss, again, cast, read, tag, ne, wrong] = block.body;
   if (
     block.blockType.kind !== "empty" ||
