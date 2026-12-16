@@ -68,6 +68,7 @@ import {
   type NativeRealmProperty,
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { NATIVE_PROMISE_METHODS } from "../../shared/contracts/promise-members.js";
 
 const propertiesOf = (intrinsicIds: readonly string[]): readonly NativeRealmProperty[] =>
   NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => intrinsicIds.includes(id)).flatMap(({ properties }) => properties);
@@ -531,7 +532,11 @@ const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_R
 /** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
 const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter(({ native }) => native.some((method) => method === name));
-const GENERATOR_METHOD_NAMES: ReadonlySet<string> = new Set(GENERATOR_METHODS);
+/** (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family. */
+const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
+  ["generator", GENERATOR_METHODS],
+  ["promise", NATIVE_PROMISE_METHODS],
+];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain
  * object's method (`log` is the console's, and would be Math's too) is held only with its object, (#7933) a keyed
@@ -544,13 +549,13 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
     : [
         ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
         ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
-        ...(GENERATOR_METHOD_NAMES.has(name) ? (["generator"] as const) : []),
+        ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
       ];
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
   ...KEYED_COLLECTIONS.flatMap(({ native }) => native),
-  ...GENERATOR_METHODS,
+  ...FAMILY_PROTOTYPE_METHODS.flatMap(([, methods]) => methods),
 ]);
 
 /** (#7557) The catalog id of a wrapper prototype's method `name` (`%Number.prototype.valueOf%`). */

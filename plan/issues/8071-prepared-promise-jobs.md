@@ -83,8 +83,9 @@ Target structure, each piece beside its siblings:
   the stdout sink.
 - **Catalog**: the two hidden built-ins (`%ThrowTypeError%`'s shape: a callable row no property reaches), held with the
   Promise family; `callsBuiltinsThroughValues` and `bindsFunctions` include the family, so a program holding it has the
-  built-in caller and the bound-function rung. `then`/`catch` get identity rungs; `then`'s is flagged `realmCalls` (a
-  job calls `then` as a value even where the source never reads it as one).
+  built-in caller and the bound-function rung. `then`/`catch` get identity rungs, held where the source reads their
+  names as values (`familiesOfMethodValue`, gated on the family as %GeneratorPrototype%'s methods are); `then`'s is
+  also flagged `realmCalls` (a job calls `then` as a value even where the source never reads it as one).
 - **Shared helpers**: `operand` moves from `dynamic-collections.ts` to `dynamic-realm-calls.ts` beside a new
   `vectorOf` (the argument-vector literal `dynamic-function-operations.ts` wrote inline) and `attempt` (the IR `try`
   both Promise modules write); `bind`'s seeding of a bound function becomes `seedBoundFunction`, which
@@ -133,6 +134,10 @@ and drain, as the worker does):
 | ES5 guard, 1,200 files (`s5.txt` vs `s5-main.fixed.jsonl`) | 978 | 988 | 0 |
 
 The census change alone does not move the base numbers: base was measured with it too.
+
+After the review follow-ups and the merge of main 6a15c561 (with the generator objects, #8038), 2026-12-16: the
+Promise sample is again 82 pass / 32 fail / 186 compile error (0 lost against the branch before), and the first 300
+files of `s5.txt` pass 242 against 240 in `s5-main.fixed.jsonl`, 0 lost.
 
 What blocks the rest of the Promise sample (branch census buckets):
 

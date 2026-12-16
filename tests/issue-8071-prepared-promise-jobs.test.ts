@@ -80,7 +80,7 @@ print("sync");`),
 );
 
 it(
-  "the resolving functions' shape, then on a value that is no promise, and the constructor's TypeErrors",
+  "the resolving functions' shape, then and catch read as values, and the constructor's TypeErrors",
   async () =>
     printsAsNode(`var fns;
 new Promise(function (resolve, reject) { fns = [resolve, reject]; });
@@ -95,6 +95,7 @@ for (var j = 0; j < values.length; j++) {
   try { Promise.prototype.then.call(values[j]); } catch (e) { parts.push(e instanceof TypeError); }
 }
 try { Promise(function () {}); } catch (e) { parts.push(e instanceof TypeError); }
+Promise.prototype.catch.call({ then: function (onFulfilled, onRejected) { parts.push(onFulfilled, typeof onRejected); } }, print);
 var q = new Promise(function () {});
 parts.push(q.then() instanceof Promise, q.then() !== q, Object.prototype.toString.call(q));
 print(parts.join("|"));
