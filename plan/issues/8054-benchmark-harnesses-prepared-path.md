@@ -71,6 +71,20 @@ still fails the generator loudly: the artifact publishes all four charts or none
 **Workflows**: no YAML change in slice 1. `benchmark-refresh.yml` runs `pnpm run refresh:benchmarks`, which calls
 the switched scripts.
 
+**Failure handling, after the review below.** `compilePreparedBenchmark` never rejects: a throw from
+`compileMulti`, wasm-opt or the import check comes back as `stage: "threw"` with the first line of the message, so
+the harness records a failed row (#3904) and the run continues; the compile cache holds those results, and the
+Binaryen sticky exit code is restored inside the helper. Because the typed entry returns `Number(body())`, the
+harness runs the def's workload once as JS after a successful compile and fails the row when it returns anything but
+a number or nothing; the sidebar generators require a number from the JS kernel and Wasm = JS before measuring.
+
+**Labelling the series switch.** `history.json` points record `compilerPaths` (strategy → `"prepared-ir"`), series
+keep their names; the performance page starts a new segment with a dashed marker at the switch and computes its
+trend delta on the latest path only. `validateInternalHistory` checks the shape, and that every Wasm series after
+the first labelled point stays labelled. `latest.md` publishes the Prepared compile and wasm-opt as two columns.
+Rows still produced by the ordinary pipeline until slice 2 (size, loadtime, browser runtime, Wasmtime runtime)
+carry `compilerPath: "ordinary"`; browser-runtime rows no longer replace Prepared sidebar rows.
+
 Code-quality acceptance: one helper, no harness passes compile options of its own; no duplicated optimize loop
 in the switched generators; no dead host-call path, `deps` field or `--kernels-only` flag left behind.
 
@@ -107,6 +121,47 @@ the published charts.
 Dry run of `benchmark-refresh.yml`'s packaging: `packageSnapshot` + `validateSnapshot` accept the committed
 artifact set with the new `latest.json` and both new sidebar files.
 
+### Re-run after the review (2026-12-16, Node 24.22.3, this branch merged with main `b19e4b43b9`)
+
+Scoped `benchmarks/run.ts` runs (artifacts restored afterwards): `--suite mixed` (5 defs), `--filter indexOf`
+(string/indexOf, array/indexOf), `--suite dom --filter create` (paused row). All exit 0; `latest.json` and the
+regenerated `history.json` pass `validateInternalSuite` / `validateInternalHistory`; the new history point carries
+`compilerPaths: { "gc-native": "prepared-ir" }` (no linear row measured). The performance page, rendered in jsdom on
+that history, draws one switch marker per card and no delta until a second Prepared point exists.
+
+| Benchmark | js | gc-native (compile / wasm-opt) | linear-memory |
+|---|---|---|---|
+| mixed/csv-parse | 0.642 ms | 6.358 ms (2140 / 3704 ms) | refused: string array literal |
+| mixed/text-search | 0.524 ms | abort-body: `js.closure.call` without function value | refused: string array literal |
+| mixed/fibonacci | 0.210 ms | 1.291 ms (388 / 1979 ms) | refused: unresolved parameter contract |
+| mixed/matrix-multiply | 0.260 ms | 19.30 ms (781 / 2734 ms) | refused: `number[]` vec |
+| mixed/sieve | 1.715 ms | 164.4 ms (635 / 2435 ms) | refused: `number[]` vec |
+| string/indexOf | 0.036 ms | 0.057 ms | refused: `.repeat` |
+| array/indexOf | 5.200 ms | 639.5 ms | refused: `number[]` vec |
+| dom/create-elements | 0.107 ms | paused until #8053 | skipped |
+
+Sidebar generators (compiler bundle rebuilt; warm with `--output .tmp/…`, no-JIT artifacts restored): all four
+kernels compile, pass the number and Wasm = JS checks, rows say `compilerPath: "prepared-ir"`.
+
+| Kernel | warm Wasm / JS (us) | no-JIT Wasm / JS (us) |
+|---|---|---|
+| fib | 39,940 / 8,603 | 42,159 / 84,976 |
+| loop | 393 / 336 | 362 / 14,452 |
+| string | 5.1 / 3.7 | 6.9 / 19.1 |
+| array | 2,840 / 45.1 | 3,531 / 513 |
+
+## Review findings (fresh-context review of PR #8166, verdict FAIL) and resolution
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | A compile that throws kills the run; rejected promise cached; exit code not restored | `compilePreparedBenchmark` never rejects (`stage: "threw"`); harness compiles inside its setup try; cache holds results; exit code restored in the helper's wasm-opt step. Test injects a throwing `compileMulti` and checks both Wasm rows fail with `threw: …` and `process.exitCode` is unchanged |
+| 2 | `history.json` has an unlabelled step at the path switch | Points record `compilerPaths`; validator `validateInternalHistory`; the performance page (only reader of the file) breaks the line, marks the switch, deltas on the latest path |
+| 3 | "Compile times" changed meaning | `optimizeMs` recorded; table has compile and wasm-opt columns per lane |
+| 4 | `--strategy host-call` compiles with no target | `ALL_STRATEGIES`/`isStrategy` in the harness; `run.ts` exits 2 on an unknown strategy (tested) |
+| 5 | Validator accepts any strategy | `latest.json` allow-list js / gc-native / linear-memory; history allows `host-call` only before the first labelled point. Playground rows have no strategy field (one Wasm/JS pair per row); their `compilerPath` and `mode` are checked |
+| 6 | Duplicated `prepareArtifacts`; no-JIT lacks the value check; `Number(...)` hides a non-number | `preparePlaygroundArtifacts` in `scripts/lib/playground-benchmark-wasm.mjs` serves both generators with the number and Wasm = JS checks; the harness checks the workload's own JS result type before timing (test with a string-returning `run`) |
+| 7 | Ordinary-pipeline rows published unlabelled | Size, loadtime, browser-runtime and Wasmtime runtime rows carry `compilerPath: "ordinary"`, validator rejects any other value on them; browser-runtime rows stop overwriting Prepared sidebar rows; remaining host lanes listed below |
+
 ## Remaining (slice 2), measured
 
 - **Size + loadtime** (`generate-size-benchmarks.ts`), and through its loadtime assets the local-only
@@ -131,3 +186,10 @@ artifact set with the new `latest.json` and both new sidebar files.
   the accumulated value); `export function` and the `+=` string loop are not. The lane code
   (`compileStandaloneLane`, `compileNpmCompatPerfLane`, the static-evaluation stage, the opt budget) is its own
   change.
+- **Host-call lanes outside `benchmarks/run.ts`** (not part of `refresh:benchmarks`, nothing publishes them):
+  `benchmarks/strings.bench.ts` (3 `host-call` benches), `benchmarks/arrays.bench.ts` (4), `benchmarks/pako-bench.ts`
+  (adler32 `host-call` strategy), and the `buildImports` JS-host instantiation in `bench-harness.ts`, `perf-suite.ts`,
+  `react-reconciler-bench.ts`, `react-scheduler-bench.ts`, `threejs-math-bench.ts`. Each moves to
+  `compilePreparedBenchmark` or is retired.
+- **Wasmtime module-size rows** (`wasm-host-wasmtime-module-size-per-test.json`) mix js2wasm AOT with Javy and
+  StarlingMonkey sizes and are not tagged yet; they switch with the Wasmtime lane.

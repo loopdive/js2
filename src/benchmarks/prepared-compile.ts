@@ -62,8 +62,11 @@ export interface PreparedBenchmarkBinary extends PreparedBenchmarkBuildBase {
 
 export interface PreparedBenchmarkRefusal extends PreparedBenchmarkBuildBase {
   readonly ok: false;
-  /** `refused`: the compile failed; `abort-body`: a function body could not be lowered; `host-import`: not host-free. */
-  readonly stage: "refused" | "abort-body" | "host-import";
+  /**
+   * `refused`: the compile failed; `abort-body`: a function body could not be lowered; `host-import`: not host-free;
+   * `threw`: the compiler, wasm-opt or the module check threw, which is a failed row like any refusal (#3904).
+   */
+  readonly stage: "refused" | "abort-body" | "host-import" | "threw";
   readonly error: string;
 }
 
@@ -113,22 +116,49 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 async function optimize(binary: Uint8Array, level: 1 | 2 | 3 | 4, passes: number) {
-  let current = binary;
-  for (let pass = 0; pass < passes; pass++) {
-    const result = await optimizeBinaryAsync(current, { level });
-    if (!result.optimized) return { binary: current, optimized: pass > 0, warning: result.warning };
-    if (sameBytes(result.binary, current)) break;
-    current = result.binary;
+  // Binaryen's Emscripten wrapper sets a sticky exit code when it rejects an input it then reports as a warning.
+  const exitCode = process.exitCode;
+  try {
+    let current = binary;
+    for (let pass = 0; pass < passes; pass++) {
+      const result = await optimizeBinaryAsync(current, { level });
+      if (!result.optimized) return { binary: current, optimized: pass > 0, warning: result.warning };
+      if (sameBytes(result.binary, current)) break;
+      current = result.binary;
+    }
+    return { binary: current, optimized: true, warning: undefined };
+  } finally {
+    process.exitCode = exitCode;
   }
-  return { binary: current, optimized: true, warning: undefined };
 }
 
+/** Never rejects: whatever goes wrong comes back as a refusal the harness records (#3904). */
 export async function compilePreparedBenchmark(
   program: PreparedBenchmarkProgram,
   options: PreparedBenchmarkOptions,
 ): Promise<PreparedBenchmarkBuild> {
-  const { target } = options;
   const started = performance.now();
+  try {
+    return await buildPrepared(program, options, started);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      compilerPath: PREPARED_COMPILER_PATH,
+      target: options.target,
+      compileMs: performance.now() - started,
+      ok: false,
+      stage: "threw",
+      error: message.split("\n")[0] ?? message,
+    };
+  }
+}
+
+async function buildPrepared(
+  program: PreparedBenchmarkProgram,
+  options: PreparedBenchmarkOptions,
+  started: number,
+): Promise<PreparedBenchmarkBuild> {
+  const { target } = options;
   const result = await compileMulti({ ...program.files }, program.entry, {
     allowJs: true,
     target,

@@ -19,14 +19,8 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
 import { PREPARED_COMPILER_PATH } from "./compiler-bundle.mjs";
-import { instantiateKernel } from "./lib/host-free-wasm.mjs";
-import {
-  compilePlaygroundKernel,
-  PLAYGROUND_WASM_OPTIMIZE_LEVEL,
-  playgroundKernelSource,
-} from "./lib/playground-benchmark-wasm.mjs";
+import { PLAYGROUND_WASM_OPTIMIZE_LEVEL, preparePlaygroundArtifacts } from "./lib/playground-benchmark-wasm.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "playground-benchmark-sidebar-no-jit.json");
@@ -70,20 +64,6 @@ const JS_NO_JIT_FLAGS = ["--jitless", "--no-opt", "--no-turbofan", "--no-sparkpl
 // "no-JIT" framing means "no optimizing tier").
 const WASM_NO_JIT_FLAGS = ["--no-wasm-tier-up", "--liftoff"];
 
-function stripImportsAndExports(source) {
-  return source.replace(/^\s*import\s+[^;]+;\s*$/gm, "").replace(/^export\s+/gm, "");
-}
-
-function buildJsFactorySource(source, exportName) {
-  const transpiled = ts.transpileModule(stripImportsAndExports(source), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.None,
-    },
-  }).outputText;
-  return `${transpiled}\nreturn { ${exportName} };`;
-}
-
 function median(values) {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -113,42 +93,10 @@ function runChild(v8Flags, args) {
   return JSON.parse(lastLine);
 }
 
-function smokeTestInProcess(fn) {
-  // Sanity-check that the wasm export and JS factory both produce the same
-  // result before paying for child-process measurement. Mirrors the in-process
-  // sidebar generator's implicit equivalence assumption.
-  try {
-    return fn();
-  } catch (err) {
-    throw new Error(`benchmark export threw during smoke test: ${err.message || err}`);
-  }
-}
-
-async function prepareArtifacts(entry) {
-  // (#8054) Only the kernels are measured, and only they compile: the Prepared path has no DOM capability (#8053).
-  const source = playgroundKernelSource(ROOT, entry.path);
-  const { binary: wasmBinary } = await compilePlaygroundKernel(source, entry.exportName);
-
-  // Quick in-process smoke test to make sure the wasm + JS factory both produce
-  // a sensible value. This runs under the *normal* (JIT-enabled) parent process
-  // — it's not a measurement, just a sanity gate.
-  smokeTestInProcess(await instantiateKernel(wasmBinary, entry.exportName));
-
-  const jsFactorySource = buildJsFactorySource(source, entry.exportName);
-  smokeTestInProcess(new Function(jsFactorySource)()[entry.exportName]);
-
-  const slug = entry.path.replace(/[^a-z0-9]+/gi, "_");
-  const wasmPath = resolve(ARTIFACT_DIR, `${slug}.wasm`);
-  const jsSourcePath = resolve(ARTIFACT_DIR, `${slug}.factory.js`);
-
-  writeFileSync(wasmPath, wasmBinary);
-  writeFileSync(jsSourcePath, jsFactorySource);
-
-  return { wasmPath, jsSourcePath };
-}
-
 async function measureBenchmark(entry) {
-  const { wasmPath, jsSourcePath } = await prepareArtifacts(entry);
+  const { wasmPath, jsSourcePath } = await preparePlaygroundArtifacts(ROOT, entry, ARTIFACT_DIR, {
+    forceOptimizedJs: false,
+  });
 
   const wasmResult = runChild(WASM_NO_JIT_FLAGS, [`--lane=wasm`, `--wasm=${wasmPath}`, `--export=${entry.exportName}`]);
   const jsResult = runChild(JS_NO_JIT_FLAGS, [

@@ -17,17 +17,25 @@ import {
   compilePreparedBenchmark,
   PREPARED_COMPILER_PATH,
   type PreparedBenchmarkBinary,
+  type PreparedBenchmarkBuild,
   type PreparedBenchmarkTarget,
   stripTypes,
   typedEntryProgram,
 } from "../src/benchmarks/prepared-compile.js";
+import { ts } from "../src/ts-api.js";
 import { calibrateBenchmarkBatchSize, timeBenchmarkBatch } from "./timing.js";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-export type Strategy = "js" | "gc-native" | "linear-memory";
+export const ALL_STRATEGIES = ["js", "gc-native", "linear-memory"] as const;
+
+export type Strategy = (typeof ALL_STRATEGIES)[number];
+
+export function isStrategy(value: string): value is Strategy {
+  return (ALL_STRATEGIES as readonly string[]).includes(value);
+}
 
 /**
  * Which stage of {@link runStrategy} a failure came from.
@@ -49,7 +57,10 @@ export interface BenchmarkResult {
   medianMs: number;
   p95Ms: number;
   binarySize?: number;
+  /** (#8054) The Prepared compile alone; wasm-opt is `optimizeMs`. Before the switch this was one figure for both. */
   compileMs?: number;
+  /** (#8054) wasm-opt on the emitted binary. */
+  optimizeMs?: number;
   /** Primitive operations performed by one `run()` call, if the def declares it (#3898). */
   opsPerCall?: number;
   /** `medianMs` expressed per declared operation, in nanoseconds (#3898). */
@@ -240,10 +251,11 @@ const PREPARED_TARGET: Record<Exclude<Strategy, "js">, PreparedBenchmarkTarget> 
   "linear-memory": "linear",
 };
 
-const compileCache = new Map<string, ReturnType<typeof compilePreparedBenchmark>>();
+/** Results, never rejected promises: `compilePreparedBenchmark` reports a throw as a refusal. */
+const compileCache = new Map<string, Promise<PreparedBenchmarkBuild>>();
 
 /** The def's workload as JS behind a typed `run(): number` entry, compiled once per target. */
-function compileDef(source: string, target: PreparedBenchmarkTarget): ReturnType<typeof compilePreparedBenchmark> {
+function compileDef(source: string, target: PreparedBenchmarkTarget): Promise<PreparedBenchmarkBuild> {
   const key = `${target}:${source}`;
   let build = compileCache.get(key);
   if (!build) {
@@ -252,6 +264,22 @@ function compileDef(source: string, target: PreparedBenchmarkTarget): ReturnType
     compileCache.set(key, build);
   }
   return build;
+}
+
+/**
+ * Why the def's workload cannot stand behind the typed entry's `Number(...)`, or null when it can. The workload is
+ * run once as JS: a number, or nothing for a workload run for its effect, passes; a string or an object would come
+ * out of the Wasm lane coerced, and the cross-lane check (#3898) would compare the coerced value.
+ */
+function nonNumericSourceResult(source: string): string | null {
+  const commonJs = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports: { run?: () => unknown } = {};
+  new Function("exports", commonJs)(exports);
+  const value = exports.run?.();
+  if (value === undefined || typeof value === "number") return null;
+  return `run() returns a ${value === null ? "null" : typeof value}, which the typed entry would coerce with Number(...)`;
 }
 
 // ---------------------------------------------------------------------------
@@ -299,6 +327,7 @@ async function runStrategy(
   let fn: () => unknown;
   let binarySize: number | undefined;
   let compileMs: number | undefined;
+  let optimizeMs: number | undefined;
   let wasm: { instance: WebAssembly.Instance; build: PreparedBenchmarkBinary } | undefined;
 
   if (strategy === "js") {
@@ -306,26 +335,27 @@ async function runStrategy(
   } else if (def.pausedUntil) {
     return pausedRow(def.name, strategy, def.pausedUntil);
   } else {
-    // Binaryen's Emscripten wrapper sets a sticky exit code when it rejects an input it then reports as a warning.
-    const exitCode = process.exitCode;
-    const build = await compileDef(def.source, PREPARED_TARGET[strategy]);
-    process.exitCode = exitCode;
-    if (!build.ok) return failedResult(def.name, strategy, "setup", `${build.stage}: ${build.error}`);
-    if (build.optimizeWarning) process.stderr.write(`\n    [${strategy} unoptimized: ${build.optimizeWarning}]\n`);
-    binarySize = build.binary.byteLength;
-    compileMs = build.compileMs;
+    let build: PreparedBenchmarkBuild | undefined;
     let instance: WebAssembly.Instance | undefined;
     try {
+      build = await compileDef(def.source, PREPARED_TARGET[strategy]);
+      if (!build.ok) return failedResult(def.name, strategy, "setup", `${build.stage}: ${build.error}`);
+      const nonNumeric = nonNumericSourceResult(def.source);
+      if (nonNumeric) return failedResult(def.name, strategy, "setup", nonNumeric);
+      if (build.optimizeWarning) process.stderr.write(`\n    [${strategy} unoptimized: ${build.optimizeWarning}]\n`);
+      binarySize = build.binary.byteLength;
+      compileMs = build.compileMs;
+      optimizeMs = build.optimizeMs;
       ({ instance } = await WebAssembly.instantiate(build.binary as BufferSource, {}));
       const exports = instance.exports as Record<string, Function>;
       exports.__module_init?.();
       const run = exports.run;
       if (!run) throw new Error(`No "run" export in ${strategy} module for "${def.name}"`);
       fn = run as () => unknown;
+      wasm = { instance, build };
     } catch (err) {
-      return failedResult(def.name, strategy, "setup", err, instance && { instance, build });
+      return failedResult(def.name, strategy, "setup", err, instance && build?.ok ? { instance, build } : undefined);
     }
-    wasm = { instance, build };
   }
 
   // Warmup
@@ -392,6 +422,7 @@ async function runStrategy(
     p95Ms: percentile(timings, 95),
     binarySize,
     compileMs,
+    optimizeMs,
     opsPerCall: def.opsPerCall,
     nsPerOp: def.opsPerCall ? (medianMs * 1e6) / def.opsPerCall : undefined,
     minNsPerOp: def.minNsPerOp,
@@ -403,11 +434,9 @@ async function runStrategy(
 // Public API
 // ---------------------------------------------------------------------------
 
-const ALL_STRATEGIES: Strategy[] = ["js", "gc-native", "linear-memory"];
-
 export async function runBenchmark(
   def: BenchmarkDef,
-  strategies: Strategy[] = ALL_STRATEGIES,
+  strategies: readonly Strategy[] = ALL_STRATEGIES,
 ): Promise<BenchmarkResult[]> {
   const results: BenchmarkResult[] = [];
 
@@ -430,7 +459,7 @@ export async function runBenchmark(
 export async function runSuite(
   name: string,
   defs: BenchmarkDef[],
-  strategies: Strategy[] = ALL_STRATEGIES,
+  strategies: readonly Strategy[] = ALL_STRATEGIES,
 ): Promise<BenchmarkResult[]> {
   console.log(`\n=== Suite: ${name} ===\n`);
   const all: BenchmarkResult[] = [];

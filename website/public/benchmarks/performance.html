@@ -547,6 +547,26 @@
         "linear-memory": "#d29922",
       };
 
+      /** (#8054) The compile path of a strategy's rows in one history point; points before the switch omit it. */
+      function compilerPathAt(point, strat) {
+        return point.compilerPaths?.[strat] ?? (strat === "js" ? "js" : "ordinary");
+      }
+
+      function pathSwitchMarker(svgNS, x, height, path) {
+        const line = document.createElementNS(svgNS, "line");
+        line.setAttribute("x1", x.toFixed(1));
+        line.setAttribute("x2", x.toFixed(1));
+        line.setAttribute("y1", "0");
+        line.setAttribute("y2", String(height));
+        line.setAttribute("stroke", "#8b949e");
+        line.setAttribute("stroke-dasharray", "2 3");
+        line.setAttribute("opacity", "0.6");
+        const title = document.createElementNS(svgNS, "title");
+        title.textContent = "Compile path switched to " + path;
+        line.appendChild(title);
+        return line;
+      }
+
       function renderTrends(history, container) {
         if (!history || history.length < 2) return;
 
@@ -586,7 +606,7 @@
               if (!b) continue;
               for (const [strat, ms] of Object.entries(b)) {
                 if (!stratData[strat]) stratData[strat] = [];
-                stratData[strat].push({ idx: i, ms });
+                stratData[strat].push({ idx: i, ms, path: compilerPathAt(history[i], strat) });
               }
             }
 
@@ -677,11 +697,15 @@
               if (pts.length < 2) continue;
               const color = STRAT_COLORS[strat] || "#888";
 
+              // A change of compile path (#8054) starts a new segment and marks the switch: the series keeps its
+              // name, but the two sides measure different compilers.
               let d = "";
               for (let i = 0; i < pts.length; i++) {
                 const x = xScale(pts[i].idx);
                 const y = yScale(pts[i].ms);
-                d += (i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
+                const switched = i > 0 && pts[i].path !== pts[i - 1].path;
+                d += (i === 0 || switched ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
+                if (switched) svg.appendChild(pathSwitchMarker(svgNS, x, H, pts[i].path));
               }
 
               const path = document.createElementNS(svgNS, "path");
@@ -700,7 +724,9 @@
 
             // Match the visual hierarchy: GC-native is the primary trend when available.
             const primaryStrat = stratData["gc-native"] ? "gc-native" : stratData["host-call"] ? "host-call" : "js";
-            const pts = stratData[primaryStrat];
+            // The delta compares runs on the latest compile path only; across a switch it would measure the switch.
+            const latestPath = stratData[primaryStrat]?.at(-1)?.path;
+            const pts = stratData[primaryStrat]?.filter((p) => p.path === latestPath);
             if (pts && pts.length >= 2) {
               const first = pts[0].ms;
               const last = pts[pts.length - 1].ms;
@@ -714,7 +740,11 @@
               const deltaClass = delta < -5 ? "improved" : delta > 5 ? "regressed" : "neutral";
               const deltaText = delta > 0 ? "+" + delta.toFixed(0) + "%" : delta.toFixed(0) + "%";
               meta.appendChild(
-                el("span", { className: "trend-delta " + deltaClass }, deltaText + " (" + primaryStrat + ")"),
+                el(
+                  "span",
+                  { className: "trend-delta " + deltaClass },
+                  deltaText + " (" + primaryStrat + (latestPath === "ordinary" ? "" : ", " + latestPath) + ")",
+                ),
               );
 
               card.appendChild(meta);

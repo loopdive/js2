@@ -590,6 +590,8 @@ function buildRow({
   const row = {
     name: programId,
     scenario,
+    // (#8054) Compiled by the ordinary pipeline until slice 2 of #8054 moves this lane to the Prepared path.
+    compilerPath: "ordinary",
     wasmUs: median(wasmSamplesUs),
     jsUs: median(jsSamplesUs),
     wasmMinUs: min(wasmSamplesUs),

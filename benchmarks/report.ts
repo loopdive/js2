@@ -1,8 +1,7 @@
-import { isMeasured, type BenchmarkResult, type Strategy } from "./harness.js";
+import { ALL_STRATEGIES, isMeasured, type BenchmarkResult, type Strategy } from "./harness.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-const STRATEGIES: Strategy[] = ["js", "gc-native", "linear-memory"];
 /** (#8054) The Wasm lanes, all compiled on the Prepared path. */
 const WASM_STRATEGIES: Strategy[] = ["gc-native", "linear-memory"];
 
@@ -161,7 +160,7 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
   lines.push("| Benchmark | JS | GC-native | Linear | Winner |");
   lines.push("|-----------|-----|-----------|--------|--------|");
   for (const row of rows) {
-    const cols = STRATEGIES.map((s) => {
+    const cols = ALL_STRATEGIES.map((s) => {
       const r = row.results.get(s);
       // Four distinct states, and conflating any two of them is a bug that has
       // already shipped once: "—" not applicable (#3904), "FAILED" ran and broke
@@ -199,7 +198,7 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
     lines.push("|-----------|----------|-----|-----------|--------|");
     for (const row of withOps) {
       const ops = Array.from(row.results.values()).find((r) => isMeasured(r) && r.opsPerCall)?.opsPerCall;
-      const cols = STRATEGIES.map((s) => {
+      const cols = ALL_STRATEGIES.map((s) => {
         const r = measured(row, s);
         if (!r?.nsPerOp) return "—";
         return (r.implausible ? "⚠ " : "") + r.nsPerOp.toFixed(2);
@@ -233,14 +232,15 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
     }
   }
 
-  // Compile times
+  // Compile times. (#8054) The Prepared compile and wasm-opt are separate columns; before the switch one figure
+  // covered both, so the "compile" column alone is not comparable with older reports.
   lines.push("\n## Compile times\n");
-  lines.push("| Benchmark | GC-native | Linear |");
-  lines.push("|-----------|-----------|--------|");
+  lines.push("| Benchmark | GC-native compile | GC-native wasm-opt | Linear compile | Linear wasm-opt |");
+  lines.push("|-----------|-------------------|--------------------|----------------|-----------------|");
   for (const row of rows) {
-    const cols = WASM_STRATEGIES.map((s) => {
+    const cols = WASM_STRATEGIES.flatMap((s) => {
       const r = measured(row, s);
-      return r?.compileMs ? fmtMs(r.compileMs) : "—";
+      return [r?.compileMs, r?.optimizeMs].map((ms) => (ms ? fmtMs(ms) : "—"));
     });
     lines.push(`| ${row.name} | ${cols.join(" | ")} |`);
   }
@@ -302,6 +302,12 @@ export function saveResults(results: BenchmarkResult[], outDir: string): void {
 interface HistoryPoint {
   timestamp: string;
   benchmarks: Record<string, Record<string, number>>; // name → strategy → medianMs
+  /**
+   * (#8054) strategy → the compile path its rows of this run were built on. Series keep their names across the
+   * switch to the Prepared path, so this is what tells a reader where a series changed meaning. Absent on runs
+   * before the switch (ordinary pipeline) and for `js`, which compiles nothing.
+   */
+  compilerPaths?: Record<string, string>;
 }
 
 export function buildHistory(outDir: string): void {
@@ -347,16 +353,22 @@ export function buildHistory(outDir: string): void {
     try {
       const raw: BenchmarkResult[] = JSON.parse(fs.readFileSync(`${outDir}/${file}`, "utf-8"));
       const benchmarks: Record<string, Record<string, number>> = {};
+      const compilerPaths: Record<string, string> = {};
       for (const r of raw) {
         // (#3904) Failed lanes carry medianMs === 0; folding them into the
         // trend series would plot a phantom "infinitely fast" data point.
         if (!isMeasured(r)) continue;
         if (!benchmarks[r.name]) benchmarks[r.name] = {};
         benchmarks[r.name][r.strategy] = r.medianMs;
+        if (r.compilerPath) compilerPaths[r.strategy] = r.compilerPath;
       }
       // Timestamped source files are authoritative for their own point and
       // replace any matching point from the committed aggregate.
-      byTimestamp.set(isoTimestamp, { timestamp: isoTimestamp, benchmarks });
+      byTimestamp.set(isoTimestamp, {
+        timestamp: isoTimestamp,
+        benchmarks,
+        ...(Object.keys(compilerPaths).length > 0 ? { compilerPaths } : {}),
+      });
     } catch {}
   }
 

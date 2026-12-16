@@ -43,14 +43,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import * as ts from "typescript";
 import { PREPARED_COMPILER_PATH } from "./compiler-bundle.mjs";
-import { instantiateKernel } from "./lib/host-free-wasm.mjs";
-import {
-  compilePlaygroundKernel,
-  PLAYGROUND_WASM_OPTIMIZE_LEVEL,
-  playgroundKernelSource,
-} from "./lib/playground-benchmark-wasm.mjs";
+import { PLAYGROUND_WASM_OPTIMIZE_LEVEL, preparePlaygroundArtifacts } from "./lib/playground-benchmark-wasm.mjs";
 
 // A custom --output never overwrites the published default lane.
 // (#6979) The native regime is the only semantic implementation; the rows keep
@@ -92,7 +86,8 @@ const BENCHMARKS = [
 // V8 startup flags for the JS lane:
 //   --allow-natives-syntax      permits the `%`-prefixed native-syntax
 //                               intrinsics the generated JS factory (see
-//                               `buildWarmJsFactorySource`) uses to force its
+//                               `jsFactorySource` in
+//                               `lib/playground-benchmark-wasm.mjs`) uses to force its
 //                               own tier-up via `%OptimizeFunctionOnNextCall`,
 //                               instead of depending on a version-sensitive
 //                               tuning flag like the now-removed
@@ -104,7 +99,7 @@ const BENCHMARKS = [
 //                               background-thread timing variance in when a
 //                               compile actually completes relative to the
 //                               calling code). NOT what fixes the fatal
-//                               crash below; see `buildWarmJsFactorySource`.
+//                               crash; see `jsFactorySource`.
 //
 // NOTE — `--no-maglev` was added here (#3769) on the theory that CI's JS lane
 // was settling on Maglev, and has been REMOVED: that diagnosis was wrong and
@@ -124,43 +119,6 @@ const JS_WARM_FLAGS = ["--allow-natives-syntax", "--no-concurrent-recompilation"
 // analogue of `--always-turbofan`: no baseline-to-optimized transition to be
 // nondeterministic about.
 const WASM_WARM_FLAGS = ["--no-liftoff"];
-
-function stripImportsAndExports(source) {
-  return source.replace(/^\s*import\s+[^;]+;\s*$/gm, "").replace(/^export\s+/gm, "");
-}
-
-function buildJsFactorySource(source, exportName) {
-  const transpiled = ts.transpileModule(stripImportsAndExports(source), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.None,
-    },
-  }).outputText;
-  return `${transpiled}\nreturn { ${exportName} };`;
-}
-
-// Same as `buildJsFactorySource`, but forces the exported (niladic) function
-// to tier up to TurboFan before handing it back — requires the factory to
-// run under `--allow-natives-syntax` (JS_WARM_FLAGS), so this is only used
-// for the artifact written for the child process, never for the in-process
-// smoke test (the parent isn't launched with that flag).
-//
-// `%PrepareFunctionForOptimization` MUST be called before
-// `%OptimizeFunctionOnNextCall` — V8's `CanOptimizeFunction` unconditionally
-// CHECKs `ManualOptimizationTable::IsMarkedForManualOptimization` outside
-// fuzzing mode (`src/runtime/runtime-test.cc`) and V8_Fatal()s ("Check
-// failed: CheckMarkedForManualOptimization") if the function was never
-// registered. Omitting this call happened to not crash on this sandbox's
-// older V8 build but reliably crashed CI's Node v26 build on fib.ts.
-function buildWarmJsFactorySource(source, exportName) {
-  const transpiled = ts.transpileModule(stripImportsAndExports(source), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.None,
-    },
-  }).outputText;
-  return `${transpiled}\n%PrepareFunctionForOptimization(${exportName});\n${exportName}();\n%OptimizeFunctionOnNextCall(${exportName});\n${exportName}();\nreturn { ${exportName} };`;
-}
 
 function median(values) {
   if (values.length === 0) return 0;
@@ -191,49 +149,10 @@ function runChild(v8Flags, args) {
   return JSON.parse(lastLine);
 }
 
-function smokeTestInProcess(fn) {
-  // Sanity-check that the wasm export and JS factory both produce the same
-  // result before paying for child-process measurement. Mirrors the no-jit
-  // sibling's implicit equivalence assumption.
-  try {
-    return fn();
-  } catch (err) {
-    throw new Error(`benchmark export threw during smoke test: ${err.message || err}`);
-  }
-}
-
-async function prepareArtifacts(entry) {
-  // (#8054) Only the kernels are measured, and only they compile: the Prepared path has no DOM capability (#8053).
-  const source = playgroundKernelSource(ROOT, entry.path);
-  const { binary: wasmBinary } = await compilePlaygroundKernel(source, entry.exportName);
-
-  // Quick in-process smoke test — not a measurement, just a sanity gate.
-  const wasmValue = smokeTestInProcess(await instantiateKernel(wasmBinary, entry.exportName));
-
-  const jsFactorySource = buildJsFactorySource(source, entry.exportName);
-  const jsValue = smokeTestInProcess(new Function(jsFactorySource)()[entry.exportName]);
-  if (!Object.is(wasmValue, jsValue)) {
-    throw new Error(`Value mismatch for ${entry.path}: Wasm=${wasmValue}, JS=${jsValue}`);
-  }
-
-  // The artifact handed to the child process forces its own tier-up (see
-  // buildWarmJsFactorySource) — that requires --allow-natives-syntax, which
-  // this (parent) process does not run under, so it's kept separate from the
-  // plain factory used for the smoke test above.
-  const warmJsFactorySource = buildWarmJsFactorySource(source, entry.exportName);
-
-  const slug = entry.path.replace(/[^a-z0-9]+/gi, "_");
-  const wasmPath = resolve(ARTIFACT_DIR, `${slug}.wasm`);
-  const jsSourcePath = resolve(ARTIFACT_DIR, `${slug}.factory.js`);
-
-  writeFileSync(wasmPath, wasmBinary);
-  writeFileSync(jsSourcePath, warmJsFactorySource);
-
-  return { wasmPath, jsSourcePath };
-}
-
 async function measureBenchmark(entry) {
-  const { wasmPath, jsSourcePath } = await prepareArtifacts(entry);
+  const { wasmPath, jsSourcePath } = await preparePlaygroundArtifacts(ROOT, entry, ARTIFACT_DIR, {
+    forceOptimizedJs: true,
+  });
 
   const wasmResult = runChild(WASM_WARM_FLAGS, [`--lane=wasm`, `--wasm=${wasmPath}`, `--export=${entry.exportName}`]);
   // `--expect-tier=optimized` makes the child ASSERT that V8 kept the function

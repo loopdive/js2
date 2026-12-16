@@ -18,6 +18,7 @@ import {
   compareSnapshots,
   packageSnapshot,
   runCli,
+  validateInternalHistory,
   validateInternalSuite,
   validateSnapshot,
 } from "../scripts/benchmark-lifecycle.mjs";
@@ -602,5 +603,53 @@ describe("validateInternalSuite — failed strategy rows (#3904 prerequisite)", 
     expect(() => validateInternalSuite([js, { ...paused, pausedUntil: "#8053" }])).not.toThrow();
     expect(() => validateInternalSuite([js, { ...paused, pausedUntil: "later" }])).toThrow(/pausedUntil/);
     expect(() => validateInternalSuite([{ ...js, medianMs: 0, pausedUntil: "#8053" }])).toThrow(/pauses the JS/);
+  });
+});
+
+// (#8054) The lanes `benchmarks/run.ts` measures, and the trend series that keeps its names across the switch.
+describe("validateInternalSuite / validateInternalHistory — strategy allow-list and compile path (#8054)", () => {
+  const js = { name: "b", strategy: "js", medianMs: 1 };
+
+  it("rejects a strategy run.ts does not measure, including the retired host-call lane", () => {
+    for (const strategy of ["host-call", "gc_native", ""]) {
+      expect(() =>
+        validateInternalSuite([js, { name: "b", strategy, compilerPath: "prepared-ir", medianMs: 1 }]),
+      ).toThrow(/strategy must be one of js, gc-native, linear-memory/);
+    }
+  });
+
+  const before = {
+    timestamp: "2026-11-01T00:00:00.000Z",
+    benchmarks: { b: { js: 1, "host-call": 2, "gc-native": 3 } },
+  };
+  const after = {
+    timestamp: "2026-12-16T00:00:00.000Z",
+    benchmarks: { b: { js: 1, "gc-native": 30 } },
+    compilerPaths: { "gc-native": "prepared-ir" },
+  };
+
+  it("accepts pre-switch points without a compile path and labelled points after it", () => {
+    expect(() => validateInternalHistory([before, after])).not.toThrow();
+  });
+
+  it("rejects an unlabelled Wasm point after the switch, and a retired lane after it", () => {
+    const unlabelled = { timestamp: "2026-12-17T00:00:00.000Z", benchmarks: { b: { "gc-native": 3 } } };
+    expect(() => validateInternalHistory([before, after, unlabelled])).toThrow(/does not name its compile path/);
+    const hostCall = { ...after, timestamp: "2026-12-17T00:00:00.000Z", benchmarks: { b: { "host-call": 2 } } };
+    expect(() => validateInternalHistory([before, after, hostCall])).toThrow(/not a measured strategy after the/);
+  });
+
+  it("rejects a compile path that is not the Prepared one, or one claimed for js", () => {
+    expect(() => validateInternalHistory([{ ...after, compilerPaths: { "gc-native": "ordinary" } }])).toThrow(
+      /must be a Wasm strategy on "prepared-ir"/,
+    );
+    expect(() => validateInternalHistory([{ ...after, compilerPaths: { js: "prepared-ir" } }])).toThrow(
+      /must be a Wasm strategy/,
+    );
+  });
+
+  it("rejects points out of timestamp order and medians that are not numbers", () => {
+    expect(() => validateInternalHistory([after, before])).toThrow(/out of timestamp order/);
+    expect(() => validateInternalHistory([{ ...before, benchmarks: { b: { js: "1" } } }])).toThrow(/finite/);
   });
 });

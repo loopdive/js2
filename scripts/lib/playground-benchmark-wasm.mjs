@@ -8,10 +8,11 @@
  * example minus its imports and `main`. The JS lane runs the same kernels.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as ts from "typescript";
 import { compilePreparedBenchmark, stripTypes, typedEntryProgram } from "../compiler-bundle.mjs";
+import { instantiateKernel } from "./host-free-wasm.mjs";
 
 export const PLAYGROUND_WASM_OPTIMIZE_LEVEL = 4;
 
@@ -53,4 +54,70 @@ export async function compilePlaygroundKernel(kernel, exportName) {
     throw new Error(`wasm-opt optimization is required for ${exportName}: ${build.optimizeWarning ?? "no change"}`);
   }
   return build;
+}
+
+function stripImportsAndExports(source) {
+  return source.replace(/^\s*import\s+[^;]+;\s*$/gm, "").replace(/^export\s+/gm, "");
+}
+
+/**
+ * The JS lane's factory: the kernel as a script returning `{ [exportName] }`. `forceOptimized` makes the factory tier
+ * the export up to TurboFan before returning it (warm chart; needs `--allow-natives-syntax` where it runs, so the
+ * in-process smoke test uses the plain factory).
+ *
+ * `%PrepareFunctionForOptimization` must come before `%OptimizeFunctionOnNextCall`: outside fuzzing mode V8's
+ * `CanOptimizeFunction` CHECKs that the function was marked for manual optimization and V8_Fatal()s otherwise
+ * (`src/runtime/runtime-test.cc`); CI's Node 26 crashed on fib.ts without it.
+ */
+function jsFactorySource(kernel, exportName, forceOptimized) {
+  const transpiled = ts.transpileModule(stripImportsAndExports(kernel), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.None,
+    },
+  }).outputText;
+  const tierUp = forceOptimized
+    ? `%PrepareFunctionForOptimization(${exportName});\n${exportName}();\n%OptimizeFunctionOnNextCall(${exportName});\n${exportName}();\n`
+    : "";
+  return `${transpiled}\n${tierUp}return { ${exportName} };`;
+}
+
+function smokeTest(fn) {
+  try {
+    return fn();
+  } catch (err) {
+    throw new Error(`benchmark export threw during smoke test: ${err.message || err}`);
+  }
+}
+
+/**
+ * Compile one chart entry, check in process that the Wasm export and the JS kernel return the same number, and write
+ * the two artifacts the measurement child loads. The check is a sanity gate, not a measurement: it runs under the
+ * parent's own V8 flags. A JS kernel that returns anything but a number fails here, because the typed entry would
+ * coerce it with `Number(...)` and the two lanes would no longer compute the same thing.
+ *
+ * @param {string} root repository root
+ * @param {{ path: string, exportName: string }} entry
+ * @param {string} artifactDir directory for `<slug>.wasm` and `<slug>.factory.js`
+ * @param {{ forceOptimizedJs: boolean }} options
+ */
+export async function preparePlaygroundArtifacts(root, entry, artifactDir, { forceOptimizedJs }) {
+  const kernel = playgroundKernelSource(root, entry.path);
+  const { binary } = await compilePlaygroundKernel(kernel, entry.exportName);
+
+  const wasmValue = smokeTest(await instantiateKernel(binary, entry.exportName));
+  const jsValue = smokeTest(new Function(jsFactorySource(kernel, entry.exportName, false))()[entry.exportName]);
+  if (typeof jsValue !== "number") {
+    throw new Error(`JS kernel ${entry.exportName} in ${entry.path} returns a ${typeof jsValue}, not a number`);
+  }
+  if (!Object.is(wasmValue, jsValue)) {
+    throw new Error(`Value mismatch for ${entry.path}: Wasm=${wasmValue}, JS=${jsValue}`);
+  }
+
+  const slug = entry.path.replace(/[^a-z0-9]+/gi, "_");
+  const wasmPath = resolve(artifactDir, `${slug}.wasm`);
+  const jsSourcePath = resolve(artifactDir, `${slug}.factory.js`);
+  writeFileSync(wasmPath, binary);
+  writeFileSync(jsSourcePath, jsFactorySource(kernel, entry.exportName, forceOptimizedJs));
+  return { wasmPath, jsSourcePath };
 }
