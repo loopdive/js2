@@ -2,12 +2,13 @@
 
 import { expect, it, vi } from "vitest";
 import * as construction from "../src/backend/wasmgc/program/record-construction.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
-import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { walkInstructionDag, walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -20,7 +21,11 @@ function checkProof(
   const index = functions.findIndex((f) => f.name === "make");
   if (!sites.callers.has(index)) return false;
   const original = functions[index]!;
-  const probe = (change: (body: Instr[], ordinary: Instr[], call: number, bridge: Instr[]) => void) => {
+  const signature = indexPhysicalTypes(mod.types).entries[original.typeIdx]?.definition;
+  if (signature?.kind !== "func") throw new Error("Missing factory signature");
+  const probe = (
+    change: (body: Instr[], ordinary: Instr[], call: number, bridge: Instr[], scratch: () => number) => void,
+  ) => {
     const fn = structuredClone(original);
     let matched = false;
     const input = { ...mod, functions: [...mod.functions] };
@@ -42,7 +47,11 @@ function checkProof(
       input.functions[bridge] = wrapper;
       const block = wrapper.body[0];
       if (block?.op !== "block") throw new Error("Missing guarded bridge");
-      change(fn.body, op.then, i, block.body);
+      change(fn.body, op.then, i, block.body, () => {
+        const next = signature.params.length + fn.locals.length;
+        fn.locals.push({ name: "spill", type: { kind: "i32" } });
+        return next;
+      });
     });
     expect(matched).toBe(true);
     const copy = [...functions];
@@ -57,21 +66,90 @@ function checkProof(
       ops[6] = { op: "call", funcIdx: getter };
     }),
   ).toBe(false);
+  // The actual primitive disjunction must have one default allocation.
+  const allocation = (ops: Instr[]) => {
+    const at = ops.findIndex((op) => op.op === "if");
+    const branch = ops[at];
+    if (branch?.op !== "if" || !branch.else || !ops.slice(5, at).some((o) => o.op === "i32.or"))
+      throw new Error("Missing grouped prototype discriminator");
+    return { at, branch };
+  };
   // A constructor operand cannot refer to a temporary filled by the skipped expansion.
-  for (const slot of [4, 8]) {
+  for (const slot of ["prototype", "receiver"]) {
     expect(
       probe((_body, ops, i) => {
-        const save = ops[slot];
-        if (save?.op !== "local.set" || i <= 11) throw new Error("Missing allocation temporary or argument");
+        const { at } = allocation(ops);
+        const save = ops[slot === "prototype" ? 4 : at + 1];
+        if (save?.op !== "local.set" || i <= at + 4) throw new Error("Missing " + slot + " or argument");
         ops[i - 1] = { op: "local.get", index: save.index };
+      }),
+    ).toBe(false);
+  }
+  // The boolean must be read back from the same private i32 local.
+  for (const same of [true, false]) {
+    expect(
+      probe((_body, ops, _i, _bridge, scratch) => {
+        const { at } = allocation(ops);
+        const index = scratch();
+        ops.splice(at, 0, { op: "local.set", index }, { op: "local.get", index: same ? index : scratch() });
+      }),
+    ).toBe(same);
+  }
+  // Redirect the actual anyref allocation result, including its reload.
+  // The ordinary path would overwrite the callee or an argument before the call.
+  for (const operand of ["callee", "argument"]) {
+    expect(
+      probe((_body, ops, i) => {
+        const { at, branch } = allocation(ops);
+        const use = ops[operand === "callee" ? at + 3 : i - 1];
+        const nested = branch.else?.find((op) => op.op === "if");
+        const arm = nested?.else;
+        const call = arm?.[1];
+        if (
+          use?.op !== "local.get" ||
+          call?.op !== "call" ||
+          call.funcIdx !== sites.factory ||
+          arm?.[2]?.op !== "local.set" ||
+          arm[3]?.op !== "local.get"
+        )
+          throw new Error("Missing ordinary allocation or constructor operand");
+        arm[2].index = use.index;
+        arm[3].index = use.index;
+      }),
+    ).toBe(false);
+  }
+  // An inverted test must select the other arm. Changing both is equivalent.
+  for (const swap of [false, true]) {
+    expect(
+      probe((_body, ops) => {
+        const { at, branch } = allocation(ops);
+        if (swap) [branch.then, branch.else] = [branch.else!, branch.then];
+        ops.splice(at, 0, { op: "i32.eqz" });
+      }),
+    ).toBe(swap);
+  }
+  expect(
+    probe((_body, ops) => {
+      const { at } = allocation(ops);
+      const or = ops.findIndex((op, i) => i < at && op.op === "i32.or");
+      ops[or] = { op: "i32.and" };
+    }),
+  ).toBe(false);
+  for (const change of ["condition", "receiver"]) {
+    expect(
+      probe((_body, ops, i) => {
+        const result = ops.at(-1);
+        const arg = ops[i - 1];
+        if (result?.op !== "if" || !result.else || arg?.op !== "local.get")
+          throw new Error("Missing result discriminator or argument");
+        if (change === "condition") ops.splice(-1, 0, { op: "i32.eqz" });
+        else result.else[0] = arg;
       }),
     ).toBe(false);
   }
   expect(
     probe((_body, ops) => {
-      const branch = ops[7];
-      if (branch?.op !== "if") throw new Error("Missing allocation discriminator");
-      branch.then.push({ op: "br", depth: 0 });
+      allocation(ops).branch.then.push({ op: "br", depth: 0 });
     }),
   ).toBe(false);
   expect(probe((body) => body.push({ op: "return" }))).toBe(false);
@@ -96,6 +174,12 @@ const source = `
   var input = {};
   Object.defineProperty(input, "value", { get: function() { note("arg"); Entry.prototype = 7; return 2; } });
   read(fromInput(input));
+  Object.prototype.tag = "default";
+  Entry.prototype = null; read(make("null", 0, true));
+  Entry.prototype = undefined; read(make("undefined", 0, true));
+  Entry.prototype = "text"; read(make("string", 0, true));
+  Entry.prototype = false; read(make("boolean", 0, true));
+  delete Object.prototype.tag;
   Entry.prototype = { tag: "restored" };
   read(fromInput({ value: 3 }));
 
@@ -144,6 +228,14 @@ function exits(captured: WasmModule) {
   const mod = structuredClone(captured);
   const sites = guardedCalls(mod, "make");
   expect(sites).toHaveLength(1);
+  const factory = mod.functions.find((fn) => fn.name === "make")!;
+  const fallback = mod.functions.findIndex((fn) => fn.name.endsWith("source-objects:js.object.create-default"));
+  expect(fallback).toBeGreaterThanOrEqual(0);
+  let defaults = 0;
+  walkInstructions(factory.body, (op) => {
+    if (op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === fallback) defaults++;
+  });
+  expect(defaults).toBe(1);
   expect(guardedCalls(mod, "fromInput")).toEqual(sites);
   expect(guardedCalls(mod, "replacing")).toEqual([]);
   const fn = mod.functions[sites[0]!]!;
@@ -190,7 +282,7 @@ it("uses the evaluated constructor operands once and recovers after a prototype 
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const wasm = new WebAssembly.Module(result.binary);
+    const wasm = new WebAssembly.Module(Uint8Array.from(result.binary));
     expect(WebAssembly.Module.imports(wasm)).toEqual([]);
     const { exports } = new WebAssembly.Instance(wasm);
     (exports.__module_init as () => void)();
@@ -198,7 +290,7 @@ it("uses the evaluated constructor operands once and recovers after a prototype 
     const captured = emission.mock.calls.at(-1)?.[0];
     if (!captured) throw new Error("Missing Wasm emission");
     expect(verified).toBe(true);
-    expect(exits(captured)).toBe(12111);
+    expect(exits(captured)).toBe(122222111);
   } finally {
     pass.mockRestore();
     emission.mockRestore();
