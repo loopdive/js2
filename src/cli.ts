@@ -60,14 +60,12 @@ Options:
   -o, --out <dir>   Output directory (default: the current working directory).
                     Also accepts --out=<dir>.
   --target <t>      Host/output target — the single host axis (#2736):
-                      web   (default) WasmGC / JS-host browser surface (DOM
-                            ambient globals in scope);
-                      node  a real Node host (Node ambient surface, no DOM);
-                      deno  a real Deno host (Deno ambient surface, no DOM);
-                      wasi  standalone WASI Preview 1 (fd-based host calls).
-                    Also accepts the backend-lowering names gc / linear /
-                    standalone (orthogonal backend choice; gc is the default
-                    backend for web/node/deno).
+                      standalone (default) pure WasmGC, no JS host, no WASI;
+                      wasi  standalone WASI Preview 1 (fd-based host calls);
+                      linear  the linear-memory backend.
+                    The JS-host targets web (DOM ambient globals in scope),
+                    node, deno and gc are still accepted; they leave main with
+                    #8057 (kept on branch js-host-mode).
   --standalone      Shorthand for --target standalone (pure WasmGC, no JS host,
                     no WASI). Forces nativeStrings: true and refuses to emit
                     wasm:js-string or env JS-host imports.
@@ -250,9 +248,8 @@ for (let i = 0; i < args.length; i++) {
     outDir = arg.startsWith("--out=") ? arg.slice("--out=".length) : args[++i];
   } else if (arg === "--target" || arg.startsWith("--target=")) {
     // #2736 — `--target` is the SINGLE host/output axis. It accepts:
-    //   - the host environments: `web` (default), `node`, `deno` — these select
-    //     the ambient global surface (#2528/#2645) and leave the backend at its
-    //     WasmGC/JS-host default;
+    //   - the JS-host environments `web`, `node`, `deno` — these select the
+    //     ambient global surface (#2528/#2645) on the WasmGC/JS-host backend;
     //   - `wasi` — the standalone WASI P1 output ABI (as today);
     //   - the backend-lowering names `gc` / `linear` / `standalone` (kept for
     //     back-compat; they are orthogonal backend choices, not host axes).
@@ -430,6 +427,9 @@ for (let i = 0; i < args.length; i++) {
   }
 }
 
+// (#8089) No target named → standalone; a JS-host environment keeps its gc backend.
+target ??= platform ? "gc" : "standalone";
+
 if (!inputPath) {
   // #6794 — `-v` is --verbose now; point a bare `js2wasm -v` at the version flag.
   const hint = args.includes("-v") ? " (-v is --verbose; use -V or --version for the version)" : "";
@@ -441,7 +441,7 @@ if (!inputPath) {
 // node:fs JS-host imports. Combining them silently violates standalone mode,
 // so reject at parse time.
 if (target === "standalone" && allowFs) {
-  console.error("error: --standalone and --allow-fs are mutually exclusive");
+  console.error("error: --allow-fs needs a JS-host target (--target node); standalone (the default) has no node:fs");
   process.exit(1);
 }
 
@@ -487,7 +487,7 @@ const dir = outDir ? resolve(outDir) : process.cwd();
 
 const compileOptions = {
   ...(optimize ? { optimize } : {}),
-  ...(target ? { target } : {}),
+  target,
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(allowFs ? { allowFs: true } : {}),
@@ -683,14 +683,14 @@ if (!quiet && emittedWasmPath) {
     // configuration" and exits before running anything (#2511).
     console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
   } else {
-    // Default (gc) target emits JS-host imports; needs the generated helper.
+    // The gc (JS-host) target emits JS-host imports; needs the generated helper.
     console.log(
-      `\nThis is a JS-host build (default --target gc) — it needs the generated` +
+      `\nThis is a JS-host build (--target ${platform ?? "gc"}) — it needs the generated` +
         ` ${name}.imports.js helper. To run with Node.js:\n` +
         `  node --experimental-wasm-imported-strings -e "import('./${name}.imports.js')` +
         `.then(async ({ createImports }) => { const { instance } = await WebAssembly.instantiate(` +
         `require('fs').readFileSync('${emittedWasmPath}'), createImports()); /* call instance.exports.* */ })"\n` +
-        `For a pure-Wasm build runnable under Wasmtime, recompile with --standalone.`,
+        `For a pure-Wasm build runnable under Wasmtime, recompile without --target.`,
     );
   }
 }
