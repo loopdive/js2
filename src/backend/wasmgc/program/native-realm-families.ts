@@ -109,7 +109,11 @@ export const holdsFixedProperty = (row: NativeRealmIntrinsic): boolean =>
 export function familyObjects(
   heldRows: readonly NativeRealmIntrinsic[],
   entryOf: (id: string) => string | undefined,
-  { scriptProperties, createdProperties }: Pick<NativeBuiltinObject, "scriptProperties" | "createdProperties">,
+  {
+    scriptProperties,
+    createdProperties,
+    globalEnumeration,
+  }: Pick<NativeBuiltinObject, "scriptProperties" | "createdProperties" | "globalEnumeration">,
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
@@ -122,6 +126,7 @@ export function familyObjects(
       properties: familyProperties(row, entryOf, true),
       ...(row.id === GLOBAL_OBJECT_ID && scriptProperties?.length ? { scriptProperties } : {}),
       ...(row.id === GLOBAL_OBJECT_ID && createdProperties?.length ? { createdProperties } : {}),
+      ...(row.id === GLOBAL_OBJECT_ID && globalEnumeration ? { globalEnumeration } : {}),
       ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),

@@ -96,7 +96,18 @@ export interface IrModuleInitPlan {
    * of an undeclared name creates: absent at instantiation, no ABI global.
    */
   readonly createdProperties?: readonly string[];
+  /**
+   * (#8045) The startup Script's global object keys GlobalDeclarationInstantiation creates (its function and `var`
+   * names), in creation order: every property the Script declares, whether a binding is stored there or not.
+   */
+  readonly declaredProperties?: readonly string[];
 }
+
+/** The fields `plan` holds: the required ones, then the optional ones it carries. */
+export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
+  ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
+  ...["createdProperties", "declaredProperties"].filter((field) => Object.hasOwn(plan, field)),
+];
 
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
 export function runsAtStartup(plan: IrModuleInitPlan): boolean {

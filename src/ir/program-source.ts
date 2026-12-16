@@ -41,7 +41,7 @@ import type { IrProgramCallableBindingRecord } from "./program/callable-bindings
 import { buildIrUnitTypeMap } from "./propagate.js";
 import { buildIrModuleInitPlan } from "./module-init-plan.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "./literal-dynamic-code.js";
-import type { IrModuleInitPlan } from "./program/startup.js";
+import { moduleInitPlanFields, type IrModuleInitPlan } from "./program/startup.js";
 import { prepareSourceGlobals } from "./program-source-globals.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "./ast-lowering-plans.js";
@@ -226,18 +226,7 @@ function sourceMapStartupOccurrences(
   const seenSources = new Set<IrSourceId>();
   const seenUnits = new Set<IrUnitId>();
   for (const plan of startup) {
-    sourceMapCaptureFields(plan, [
-      "sourceId",
-      "unitId",
-      "executable",
-      "bindings",
-      "liveSeeds",
-      "evaluations",
-      "exports",
-      "invocation",
-      "gaps",
-      ...(Object.hasOwn(plan, "createdProperties") ? ["createdProperties"] : []),
-    ]);
+    sourceMapCaptureFields(plan, moduleInitPlanFields(plan));
     const file = identity.sourceFileBySourceId.get(plan.sourceId);
     const unitId = file && identity.moduleInitUnitIdBySourceFile.get(file);
     if (
@@ -1426,6 +1415,7 @@ export function prepareIrProgramSources(
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
           createdProperties: scriptVarProperties?.createdIn(sourceFile, ambientThisMayBeGlobal),
+          declaredProperties: scriptVarProperties?.declaredIn(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
       );
