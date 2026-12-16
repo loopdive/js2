@@ -178,6 +178,20 @@ const whereFunction =
   };
 
 /**
+ * `then` where the function value `value` has a source closure's layout, else `otherwise` (a built-in). A bound function
+ * has that layout too, so every caller rules it out first.
+ */
+const whereSourceClosure =
+  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm, resultType: IrType = CARRIER): Arm =>
+  (r) => {
+    const layout = b.fresh();
+    return [
+      realmCall("js.object.has-source-closure-layout", [value], layout),
+      b.branch(layout, then, otherwise, r, resultType),
+    ];
+  };
+
+/**
  * [[Construct]] of the source function `callee` (§10.2.2) once it passed IsConstructor: OrdinaryCreateFromConstructor
  * reads `prototype` once off `newTarget` (the callee, but (#7979) for `Reflect.construct`) and links the new object to
  * it, `invoke` runs the body with the new object as `this`, and an object result replaces the new object.
@@ -235,32 +249,26 @@ function constructChain(
     return [realmCall("js.object.is-constructor", [callee], test), b.branch(test, construct, typeError, r, CARRIER)];
   };
   // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
-  // its target's (§10.4.1.2), which the dispatcher's call of it is not.
-  // The held builtin identity checks also work in programs that declare no source function objects.
-  const methods =
-    b.program.objects.functions && bindsFunctions(b.program) ? [() => boundFunctionTest(b, callee, bound)] : [];
+  // its target's (§10.4.1.2), which the dispatcher's call of it is not. Holding `bind`, or any id in `nonConstructors`,
+  // installs the built-in caller, which sets `objects.functions`, so neither test below needs that flag.
+  const methods = bindsFunctions(b.program) ? [() => boundFunctionTest(b, callee, bound)] : [];
   // (#7979) With a dispatcher, the source test's bit answers a built-in the catalog does not mark constructible; only
   // the held ones it marks constructible (Symbol and BigInt, whose [[Construct]] throws) need their identity.
-  const thrown = b.program.objects.functions ? b.nonConstructors.filter(isCatalogConstructor) : b.nonConstructors;
-  const identities = (answer: Arm) => thrown.map((id) => () => identityTest(b, instr, id, callee, answer));
-  if (b.program.objects.functions && thrown.length > 1) {
-    // After the bound-function test, a source closure cannot equal any realm builtin. Its own
-    // IsConstructor bit still distinguishes constructors from accessors and arrow functions.
+  const thrown = b.nonConstructors.filter(isCatalogConstructor);
+  if (thrown.length > 0) {
+    // After the bound-function test, a source closure cannot equal any realm builtin, so (#8002) one layout test
+    // spares it even a single identity test. Its IsConstructor bit still rules out accessors and arrow functions.
     methods.push(() => {
-      const [layout, cond] = [b.fresh(), b.fresh()];
+      const cond = b.fresh();
       const no = (r: IrValueId) => [booleanConst(false, r)];
       const yes = (r: IrValueId) => [booleanConst(true, r)];
+      const identities = thrown.map((id) => () => identityTest(b, instr, id, callee, yes));
       return {
-        instrs: [
-          realmCall("js.object.has-source-closure-layout", [callee], layout),
-          b.branch(layout, no, builtinMethodChain(b, identities(yes), no, BOOLEAN), cond, BOOLEAN),
-        ],
+        instrs: whereSourceClosure(b, callee, no, builtinMethodChain(b, identities, no, BOOLEAN), BOOLEAN)(cond),
         cond,
         answer: typeError,
       };
     });
-  } else {
-    methods.push(...identities(typeError));
   }
   return builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER);
 }
@@ -303,14 +311,12 @@ export function reflectConstruct(
   // whose [[Construct]] throws, which `new` answers by identity.
   const checkedNewTarget = (value: IrValueId) => chain(value, sameTarget, { ...b, nonConstructors: [] });
   /** `then` where the target, which passed IsConstructor's source test, is a source closure, not a built-in. */
-  const sourceTarget: Arm = (r) => {
-    const layout = b.fresh();
-    const builtin = (s: IrValueId) => b.abort(instr, "Reflect.construct of a built-in target", s);
-    return [
-      realmCall("js.object.has-source-closure-layout", [target], layout),
-      b.branch(layout, newTarget === undefined ? construct : checkedNewTarget(newTarget), builtin, r, CARRIER),
-    ];
-  };
+  const sourceTarget = whereSourceClosure(
+    b,
+    target,
+    newTarget === undefined ? construct : checkedNewTarget(newTarget),
+    (s) => b.abort(instr, "Reflect.construct of a built-in target", s),
+  );
   return chain(target, sourceTarget)(result);
 }
 
@@ -324,19 +330,13 @@ function boundConstruct(b: Builders, instr: Construct, record: IrValueId): Arm {
   return (r) => {
     const target = argumentOf(b, record, 0);
     const site = b.fresh();
-    const spliced: Invoke = (fn, object, answer) => {
-      const layout = b.fresh();
-      return [
-        realmCall("js.object.has-source-closure-layout", [fn], layout),
-        b.branch(
-          layout,
-          (s) => callSpliced(b, fn, object, record, 2, site, s),
-          (s) => b.abort(instr, "new on a bound built-in function", s),
-          answer,
-          CARRIER,
-        ),
-      ];
-    };
+    const spliced: Invoke = (fn, object, answer) =>
+      whereSourceClosure(
+        b,
+        fn,
+        (s) => callSpliced(b, fn, object, record, 2, site, s),
+        (s) => b.abort(instr, "new on a bound built-in function", s),
+      )(answer);
     const nested = () => (s: IrValueId) => b.abort(instr, "new on a bound function whose target is bound", s);
     return [
       ...target.instrs,
