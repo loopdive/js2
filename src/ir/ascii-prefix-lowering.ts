@@ -180,7 +180,8 @@ function emitAsciiTokenRegion(
   scope: ReadonlyMap<string, ScopeBinding>,
   host: () => FunctionObjectLoweringHost,
 ): void {
-  const receiver = readCarrier(b, scope.get("this"));
+  const binding = scope.get("this");
+  const receiver = readCarrier(b, binding);
   const context = readCarrier(b, scope.get(plan.context.text));
   if (receiver === undefined || context === undefined) return;
   const literal = (key: string) => b.emitCoerceToExternref(b.emitStringConst(key));
@@ -220,7 +221,10 @@ function emitAsciiTokenRegion(
     IR_I32,
   )!;
   const admitted = b.emitBinary("i32.ge_s", result, zero(b), IR_BOOL);
-  const object = b.emitBox(receiver, irDynamic());
+  // Keep the receiver's identity visible to layout analysis. A slot must use the
+  // value captured before the transaction, even if a later read would differ.
+  const object =
+    binding?.kind === "local" && binding.type.kind === "dynamic" ? binding.value : b.emitBox(receiver, irDynamic());
   const call = (access: ts.PropertyAccessExpression, args: readonly IrValueId[]) =>
     callNativeMemberWithValues(b, object, access, args);
   const then = b.collectBodyInstrs(() => {
