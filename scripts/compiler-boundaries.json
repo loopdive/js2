@@ -16285,6 +16285,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-affix-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18742,6 +18747,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-push.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-reverse.ts",
       "state": "clean",
       "layer": "ir-program"
     },
