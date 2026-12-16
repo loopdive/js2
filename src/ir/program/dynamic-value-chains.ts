@@ -14,7 +14,13 @@ import type { IrType } from "../core/types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
-import { toPrimitiveHelper, toPrimitiveVariant, type ToPrimitiveVariant } from "./to-primitive-variants.js";
+import {
+  NUMBER_FALLBACK_HELPER,
+  toPrimitiveHelper,
+  toPrimitiveVariant,
+  toPrimitiveVariantOfHelper,
+  type ToPrimitiveVariant,
+} from "./to-primitive-variants.js";
 import { isArrayLiteralCall, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
@@ -330,6 +336,7 @@ export function chainBuilders(
     concat,
     framed,
     abortText,
+    abortSite,
     abort,
     selectorCall,
     realmIntrinsic,
@@ -445,6 +452,17 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         ])
       : ordinary(result);
   };
+  const conversionCall = (
+    instr: IrInstr,
+    symbol: string,
+    value: IrValueId,
+    result: IrValueId,
+    resultType: IrType,
+  ): IrInstr[] => {
+    const target = irRuntimeFuncRef(symbol);
+    const site = instr.site === undefined ? {} : { site: instr.site };
+    return [{ kind: "call", target, args: [value], result, resultType, ...site }];
+  };
   /**
    * The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. Where
    * the realm holds no `Symbol` the body leaves `@@toPrimitive` unread, so a program that names `Symbol` otherwise (a
@@ -454,9 +472,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     if (program.objects.namesSymbol && !admitted.includes("symbol"))
       gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
-    const target = irRuntimeFuncRef(toPrimitiveHelper(variant));
-    const site = instr.site === undefined ? {} : { site: instr.site };
-    return [{ kind: "call" as const, target, args: [value], result, resultType: CARRIER, ...site }];
+    return conversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER);
   };
   const toStringArm = (
     instr: IrInstr,
@@ -533,6 +549,15 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         ),
       held,
     );
+  // The lifted continuation is shared only by sites with exactly these possible slow kinds.
+  // Leave Symbol protocol checks and shadowed-Symbol refusals in the converting function.
+  const slowNumberKinds = admitted.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
+  const shareNumber =
+    program.sharedToPrimitive &&
+    !program.objects.namesSymbol &&
+    !admitted.includes("symbol") &&
+    slowNumberKinds.includes("function") &&
+    slowNumberKinds.includes("object");
   // ToNumber of the once-evaluated `value`: the primitive unboxer, or an object's or a function's ToPrimitive (any text
   // a built-in method answers is read as a number).
   const toNumber = (
@@ -563,7 +588,18 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       // Test that arm once. Testing for Object would first test the complement of all named
       // kinds, including Function and BigInt, only to test those exceptional kinds again.
       const primitives = held.filter((kind) => TO_NUMBER_ARM[kind] === "unbox");
-      return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), convert, result, F64)];
+      const fallback: Arm = (r) => {
+        if (
+          !shareNumber ||
+          converted.length !== slowNumberKinds.length ||
+          !converted.every((kind, i) => kind === slowNumberKinds[i])
+        )
+          return convert(r);
+        // Keep the program-wide abort id and diagnostic owner at the first conversion site.
+        if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
+        return conversionCall(instr, NUMBER_FALLBACK_HELPER, value, r, F64);
+      };
+      return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
     }
     return [...anyKind(instr, converted, value, cond), branch(cond, convert, (r) => unbox(value, r), result, F64)];
   };
@@ -603,7 +639,13 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       values: converted.map((operand) => operand.value),
     };
   };
-  return { stringOf, keyTextOf, toNumber, primitivesOf, toPrimitiveBody };
+  const sharedConversion = (instr: Extract<IrInstr, { kind: "call" }>, symbol: string): IrInstr[] | undefined => {
+    // All remaining kinds require conversion, so this body skips the unbox split and cannot lift itself.
+    if (symbol === NUMBER_FALLBACK_HELPER) return toNumber(instr, instr.args[0]!, instr.result!, slowNumberKinds);
+    const variant = toPrimitiveVariantOfHelper(symbol);
+    if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
+  };
+  return { stringOf, keyTextOf, toNumber, primitivesOf, sharedConversion };
 }
 
 /**

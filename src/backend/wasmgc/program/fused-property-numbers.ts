@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { signedNumberComparison } from "../../../shared/contracts/dynamic-operator-helpers.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
@@ -13,6 +15,14 @@ export interface NativeNumberSlots {
   readonly unboxNumber: number;
   readonly boxedNumber: number;
   readonly primitiveTests: readonly number[];
+}
+
+// An adjacent constant and comparison consume the conversion's only stack result.
+// Every signed i31 and exact i32 bound is representable without rounding in f64.
+function signedComparison(bound: Instr | undefined, compare: Instr | undefined): Instr[] | undefined {
+  if (bound?.op !== "f64.const" || !Object.is(bound.value, bound.value | 0) || !compare) return;
+  const op = signedNumberComparison(compare.op);
+  return op && [{ ...bound, op: "i32.const" }, { op }];
 }
 
 /** Share one producer scan across consumers. Each checks its own representation at the use. */
@@ -44,7 +54,8 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
         if (hit) return hit;
         const out: Instr[] = [];
         cache.set(ops, out);
-        for (const [i, op] of ops.entries()) {
+        for (let i = 0; i < ops.length; i++) {
+          const op = ops[i]!;
           // A builtin getter proves identity semantics. A property read only suggests
           // the specialization, so it needs a live object check on the evaluated value.
           const right = ops[i - 1];
@@ -99,13 +110,19 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
               const first = cursor + 1;
               const old = out.splice(out.length - (i - first));
               const input: Instr = { op: "local.get", index: use.index };
+              const comparison = signedComparison(ops[i + 1], ops[i + 2]);
               out.push(
                 input,
-                { op: "ref.test", typeIdx: -20 },
+                { op: "ref.test", typeIdx: I31_HEAP_TYPE },
                 {
                   op: "if",
-                  blockType: op.blockType,
-                  then: [input, { op: "ref.cast", typeIdx: -20 }, { op: "i31.get_s" }, { op: "f64.convert_i32_s" }],
+                  blockType: comparison ? { kind: "val", type: { kind: "i32" } } : op.blockType,
+                  then: [
+                    input,
+                    { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
+                    { op: "i31.get_s" },
+                    ...(comparison ?? [{ op: "f64.convert_i32_s" } as const]),
+                  ],
                   else: [
                     input,
                     { op: "ref.test", typeIdx: slots.boxedNumber },
@@ -119,9 +136,12 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
                       ],
                       else: [...old, children(op, rewrite)],
                     },
+                    // Keep the original f64 comparison after either slow conversion at the same branch depth.
+                    ...(comparison ? [ops[i + 1]!, ops[i + 2]!] : []),
                   ],
                 },
               );
+              if (comparison) i += 2;
               continue;
             }
           }

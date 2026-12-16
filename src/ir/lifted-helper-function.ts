@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The derived functions a pass makes for a lowering unit, private to it. (#7557, #7777) A helper function's body is
- * one call of a front-end helper symbol on its own parameters, answering a dynamic value: the dynamic-value
+ * one call of a front-end helper symbol on its own parameters, with a declared result type: the dynamic-value
  * legalization writes the helper's algorithm there, so a program holds that algorithm once however many sites reach it.
  */
 import type { AllocSiteRegistry } from "./alloc-registry.js";
@@ -64,17 +64,18 @@ export function liftFunction(
   return irUnitFuncRef(identity);
 }
 
-/** Lift `name`: `(...parameters) -> helper(...parameters)`, every operand and the result dynamic. */
+/** Lift `name`: `(...parameters) -> helper(...parameters)`, dynamic operands and a dynamic result by default. */
 export function liftHelperFunction(
   cx: LiftedFunctionHost,
   name: string,
   helper: string,
   parameters: readonly string[],
   closure?: IrClosureSignature,
+  resultType: IrType = DYNAMIC,
 ): IrFuncRef {
   const dynamic = parameters.map((parameter) => [parameter, DYNAMIC] as const);
   const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[]) => [
-    builder.emitCall(irRuntimeFuncRef(helper), args, DYNAMIC)!,
+    builder.emitCall(irRuntimeFuncRef(helper), args, resultType)!,
   ];
-  return liftFunction(cx, name, dynamic, [DYNAMIC], fill, closure);
+  return liftFunction(cx, name, dynamic, [resultType], fill, closure);
 }
