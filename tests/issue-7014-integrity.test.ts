@@ -411,6 +411,24 @@ await new Promise(r=>setTimeout(r,20));expect(1).toBe(1)});\n`,
       );
     });
 
+    it("(#7707) locates an RPC timeout refused in an incomplete batch, though each half's run tolerates it", async () => {
+      const timeout = 'Error: [vitest-worker]: Timeout calling "onTaskUpdate"';
+      const calls: string[][] = [];
+      const bisection = { budgetMs: 60_000, spentMs: 0, label: "t", runOnce: fakeRun({ "c.test.js": timeout }, calls) };
+      const incomplete = { ended: new Map(), timedOut: false, runErrors: [timeout] };
+      const labels = await bisectUntaggedErrors(
+        "/r",
+        null,
+        files,
+        [timeout],
+        incomplete,
+        options,
+        bisection,
+        bisection.runOnce,
+      );
+      expect(labels.get(timeout)).toBe("(#7518 bisection: reproduces alone in: c.test.js)");
+    });
+
     it("traces a real untagged run error to its file through runFiles", async () => {
       const root = scratch();
       symlinkSync(join(ROOT, "node_modules"), join(root, "node_modules"), "dir");

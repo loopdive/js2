@@ -569,11 +569,9 @@ async function locateErrorFiles(search, files, keys) {
     const t0 = Date.now();
     const r = await runOnce(root, toRel, part, { ...options, timeoutMs: Math.min(options.timeoutMs, remaining) });
     bisection.spentMs += Date.now() - t0;
-    const seen = new Set(
-      unaccountedRunErrors(r, part)
-        .map(errorKey)
-        .filter((key) => keys.has(key)),
-    );
+    // (#7707) Warnings too: a half whose files all ended reclassifies the batch's RPC timeout as one.
+    const { errors, warnings } = classifyRunErrors(r, part);
+    const seen = new Set([...errors, ...warnings].map(errorKey).filter((key) => keys.has(key)));
     console.log(
       `known-failures-gate: ${bisection.label} bisection: ${part.length} file(s), ${seen.size} of ${keys.size} ` +
         `error(s) reproduced${r.timedOut ? " (TIMED OUT)" : ""}, ${Math.round((Date.now() - t0) / 1000)}s`,
