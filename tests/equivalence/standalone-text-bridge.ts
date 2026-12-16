@@ -53,10 +53,16 @@ const TEXT_KINDS: readonly string[] = ["string", "dynamic"];
 const carriesText = (signature: Signature): boolean =>
   TEXT_KINDS.includes(signature.result) || signature.params.some((kind) => TEXT_KINDS.includes(kind));
 
-/** The prelude a successful build needs appended, or `undefined` when no text can cross its boundary. */
-export function textBridgePrelude(result: CompileResult): string | undefined {
-  if (!result.success) return undefined;
-  return userSignatures(result).some(([, signature]) => carriesText(signature)) ? PRELUDE : undefined;
+/** The same prelude for a JavaScript entry: the TypeScript annotations dropped. */
+const JS_PRELUDE = PRELUDE.replace(/: (?:any|void|number|string)\b/g, "");
+
+/**
+ * The prelude a successful build needs appended, or `undefined` when no text
+ * can cross its boundary. `javascript` selects the annotation-free form.
+ */
+export function textBridgePrelude(result: CompileResult, javascript = false): string | undefined {
+  if (!result.success || !userSignatures(result).some(([, signature]) => carriesText(signature))) return undefined;
+  return javascript ? JS_PRELUDE : PRELUDE;
 }
 
 class TextBridge {

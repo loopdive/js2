@@ -28,8 +28,7 @@ export const STANDALONE_EQUIVALENCE_OPTIONS = { target: "standalone", hostBridge
 export async function compile(source: string, options: CompileOptions = {}): Promise<CompileResult> {
   const resolved = { ...STANDALONE_EQUIVALENCE_OPTIONS, ...options };
   const result = await compileSource(source, resolved);
-  // The prelude is TypeScript; a JavaScript entry keeps its plain build.
-  const prelude = /\.[cm]?js$/.test(resolved.fileName ?? "") ? undefined : textBridgePrelude(result);
+  const prelude = textBridgePrelude(result, /\.[cm]?js$/.test(resolved.fileName ?? ""));
   return prelude ? compileSource(source + prelude, resolved) : result;
 }
 
