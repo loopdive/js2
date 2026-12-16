@@ -25,7 +25,13 @@ import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { OBJECT_TAG, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  OBJECT_TAG,
+  holdsFamily,
+  namesUnheldSymbol,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { CARRIER, STRING } from "./dynamic-value-types.js";
 import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 
@@ -55,7 +61,7 @@ export function objectTagOf(
     value,
     result,
     (kind, r) => {
-      if (kind === "object" && program.objects.namesSymbol && !b.admitted.includes("symbol"))
+      if (kind === "object" && namesUnheldSymbol(program.objects))
         gap("Object.prototype.toString of an object in a program that names 'Symbol'");
       return kind === "object" ? objectTag(b, program, instr, value, r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
     },

@@ -45,9 +45,15 @@ branch, now merged) 224 of the 249-file ES2015 TypedArray subset below stopped a
   length is now `lengthOfArrayLike` (`dynamic-array-like.ts`, ToLength) instead of a bare unbox of `length`, which
   was wrong for an object, negative or non-number `length`.
 - **Reuse:** `isArrayValue` / `arraySpeciesCreate` (`dynamic-array-species.ts`), `wellKnownSymbol`, `b.kindChain`,
-  `b.anyKind`; the gate `b.admitted.includes("symbol")` is the one `arraySpeciesCreate` uses for `@@species`.
-  Where the program holds no Symbol no property can have the key, so the helper answers IsArray itself and the
-  emitted code is unchanged for every program that does not name `Symbol`.
+  `lengthOfArrayLike`; the gate `b.admitted.includes("symbol")` is the one `arraySpeciesCreate` uses for `@@species`.
+  Where the program holds no Symbol no property can have the key, so the helper answers IsArray itself and adds no
+  `@@isConcatSpreadable` read. The ToLength read of a spread item's `length` applies to every concat call, with or
+  without `Symbol`, so the emitted concat code changes for every program that calls it (the full ES5 guard covers it).
+- **Folded duplicates (review):** the Get of a well-known symbol property and its test for `undefined` (or `null`),
+  written in `unlessSymbolProtocol`, `TypedArray.from`'s `@@iterator` read and this helper, becomes one
+  `readSymbolProperty` (`dynamic-symbol.ts`); the test "names `Symbol` but the realm holds none", written three ways
+  (ToPrimitive, Object.prototype.toString, the concat `methodValues` exclusion), becomes `namesUnheldSymbol`
+  (`dynamic-value-kinds.ts`). Both emit the same instructions as before for their existing users.
 - **Removed:** the rung filter. The `methodValues` exclusion narrows to a program that names `Symbol` without
   holding the realm's (a binding of its own): there ToPrimitive of an object refuses at compile time, which a
   detached concat body needs, so a read of `concat` there still answers the builtin without its body.

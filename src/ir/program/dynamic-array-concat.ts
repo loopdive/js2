@@ -8,7 +8,7 @@ import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { closureCall, realmCall, typeError } from "./dynamic-realm-calls.js";
-import { wellKnownSymbol } from "./dynamic-symbol.js";
+import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -30,8 +30,7 @@ function concatSpreadable(
     const [key, flag, absent, truth] = Array.from({ length: 4 }, b.fresh);
     return [
       ...wellKnownSymbol(b, "isConcatSpreadable", key),
-      realmCall("js.object.get", [item, key, item], flag),
-      ...b.anyKind(instr, ["undefined"], flag, absent),
+      ...readSymbolProperty(b, instr, item, key, ["undefined"], flag, absent),
       b.intrinsic(instr, "js.value.to_boolean", [flag], truth),
       { kind: "select", condition: absent, whenTrue: isArray, whenFalse: truth, result: r, resultType: BOOLEAN },
     ];
@@ -114,14 +113,14 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
         numberConst(0, zero),
         numberConst(Number.MAX_SAFE_INTEGER, limit),
         numberConst(FULL_DATA_DESCRIPTOR, descriptor),
-        b.text("length", lengthText),
-        carried(lengthText, lengthKey),
         ...isArrayValue(b, instr, receiver, receiverIsArray),
         arraySpeciesCreate(b, instr, receiver, receiverIsArray, zero, out),
         writeSlot(position, zero),
         ...append(receiver, receiverIsArray),
         ...appendArguments(),
         readSlot(position, end),
+        b.text("length", lengthText),
+        carried(lengthText, lengthKey),
         ...setLength(b, instr, METHOD, out, lengthKey, end),
       ];
     };
