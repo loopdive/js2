@@ -80,14 +80,15 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
        export function main() { return y; }`,
     ];
     for (const source of typed) expect(await abortBodies(source, moduleOptions())).toEqual([]);
-    // `early` runs the chain before `x`'s initializer: `x` is dynamic, and the typed result refuses it by name.
+    // `early` runs the chain before `x`'s initializer: `x` is dynamic, and (#8049) the entry's number signature
+    // converts it with ToNumber.
     expect(
       await abortBodies(
         `export function main() { return g(); }\nfunction g() { return f(); }\nvar early = g();
          function f() { return x; }\nvar x = 1;`,
         moduleOptions(),
       ),
-    ).toEqual(["main: a dynamic value flows into number without a conversion (ReturnStatement)"]);
+    ).toEqual([]);
   });
 
   it("answers the reads proof once per helper, not once per call path", async () => {
@@ -137,15 +138,15 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
       var out = t + s + local();`);
   });
 
-  it("refuses a dynamic value returned from an unannotated exported function by name, as an annotated one", async () => {
-    const flow = "f: a dynamic value flows into number without a conversion (ReturnStatement)";
-    expect(await abortBodies(`var o = { x: 1 }; export function f() { return o.x; }`, moduleOptions())).toEqual([flow]);
+  // (#8049) The export's number signature is the host's: it converts the returned value with ToNumber.
+  it("converts a dynamic value returned from an exported function, unannotated as annotated", async () => {
+    expect(await abortBodies(`var o = { x: 1 }; export function f() { return o.x; }`, moduleOptions())).toEqual([]);
     expect(
       await abortBodies(`var o = { x: 1 }; export function f(): number { return o.x; }`, {
         ...moduleOptions(),
         fileName: "test.ts",
       }),
-    ).toEqual([flow]);
+    ).toEqual([]);
   });
 
   // (#7829) It was refused at the export join; it is now presented as a global of the dynamic-value carrier.
@@ -187,16 +188,17 @@ describe("#7685 internal leaf module var exports", () => {
     expect(probe()).toBe(1);
   });
 
-  it("reports a dynamic internal import returned through a numeric entry signature", async () => {
+  // (#8049) The entry's number signature converts the returned function object with ToNumber: NaN.
+  it("converts a dynamic internal import returned through a numeric entry signature", async () => {
     const result = await program(
       `import { TokenType } from "./leaf.mjs"; export function probe(): number { return TokenType; }`,
       `${leafConstructor} export { TokenType };`,
       true,
     );
     expect(result.errors.map((error) => error.message)).toEqual([]);
-    expect(requiredPreparedAbortBodies(result)).toMatchObject([
-      { name: "probe", detail: "a dynamic value flows into number without a conversion (ReturnStatement)" },
-    ]);
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    const probe = instantiatePreparedArtifact(result).instance.exports.probe as () => number;
+    expect(probe()).toBeNaN();
   });
 
   it("keeps dynamic public forwarding outside the internal ABI", async () => {
