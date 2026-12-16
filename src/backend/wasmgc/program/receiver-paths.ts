@@ -10,11 +10,18 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 export function receiverPaths(body: Instr[], isRead: (op: Extract<Instr, { op: "call" }>) => boolean) {
   const writes = new Map<number, Array<[Instr[], number]>>();
   const visited = new WeakSet<Instr[]>();
+  // A set/get pair can be erased together only if no read observes
+  // a value from a different sequence, including exceptional successors.
+  const exposedReads = new Set<number>();
   let containsGet = false;
   const scan = (ops: Instr[]): void => {
     if (visited.has(ops)) return;
     visited.add(ops);
     for (const [i, op] of ops.entries()) {
+      if (op.op === "local.get") {
+        const previous = ops[i - 1];
+        if (previous?.op !== "local.set" || previous.index !== op.index) exposedReads.add(op.index);
+      }
       if (op.op === "call" && isRead(op)) containsGet = true;
       if (op.op === "local.set" || op.op === "local.tee") {
         const defs = writes.get(op.index) ?? [];
@@ -53,7 +60,7 @@ export function receiverPaths(body: Instr[], isRead: (op: Extract<Instr, { op: "
     );
   };
 
-  return fromProperty;
+  return { fromProperty, exposedReads };
 }
 
 /** Both operands have already been evaluated. The proven arm requires a non-null
