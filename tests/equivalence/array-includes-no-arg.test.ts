@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // §23.1.3.16 takes `searchElement` as an ordinary parameter, so `includes()`
 // with no argument searches for `undefined`. The compiler used to reject the

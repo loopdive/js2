@@ -369,7 +369,16 @@ export function evaluateAsJs(source: string): Record<string, Function> {
  * Test that Wasm output matches native JS output for a set of inputs.
  */
 export async function assertEquivalent(source: string, testCases: { fn: string; args: unknown[]; approx?: boolean }[]) {
-  const wasmExports = await compileToWasm(source);
+  return assertEquivalentWith(compileToWasm, source, testCases);
+}
+
+/** {@link assertEquivalent} with the compile-and-instantiate step supplied (#8057: standalone-helpers.ts). */
+export async function assertEquivalentWith(
+  compileSource: (source: string) => Promise<Record<string, Function>>,
+  source: string,
+  testCases: { fn: string; args: unknown[]; approx?: boolean }[],
+) {
+  const wasmExports = await compileSource(source);
   const jsExports = evaluateAsJs(source);
 
   for (const { fn, args, approx } of testCases) {

@@ -17,7 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileAndRunIRVariant as compileAndRun } from "../helpers/compile.js";
+import { compileAndRunIRVariant as compileAndRun } from "./standalone-helpers.js";
 
 describe("IR slice 10 — TypedArray through IR (#1169j, step B)", () => {
   it("(a) new Uint8Array(N) compiles and instantiates cleanly", async () => {

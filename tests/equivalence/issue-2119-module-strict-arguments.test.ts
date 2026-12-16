@@ -12,7 +12,7 @@
  * filename, no top-level import/export) stay mapped.
  */
 import { describe, it, expect } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 import { analyzeSource } from "../../src/checker/index.js";
 import { isStrictFunction } from "../../src/shared/is-strict-function.js";
 import { ts } from "../../src/ts-api.js";

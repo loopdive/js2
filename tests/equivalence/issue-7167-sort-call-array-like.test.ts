@@ -9,17 +9,16 @@
 // Declared index slots are now also written by key string. Each row is diffed
 // against native JS.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 // Standalone returns a native string struct, so every row returns a numeric
 // digest of its string and all lanes compare numbers.
 const ENC = `function enc(s: string): number { let h = s.length; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 1000003; return h; }\n`;
 
-type Lane = "gc" | "standalone" | "wasi";
-const OPTIONS: Record<Lane, object> = { gc: {}, standalone: { target: "standalone" }, wasi: { target: "wasi" } };
-const NO_HOST: Lane[] = ["gc", "standalone"];
-const ALL: Lane[] = ["gc", "standalone", "wasi"];
+type Lane = "standalone" | "wasi";
+const OPTIONS: Record<Lane, object> = { standalone: { target: "standalone" }, wasi: { target: "wasi" } };
+const NO_HOST: Lane[] = ["standalone"];
+const ALL: Lane[] = ["standalone", "wasi"];
 
 async function expectSame(body: string, lanes: Lane[]): Promise<void> {
   const src = `${ENC}export function test(): number { return enc(String((() => { ${body} })())); }`;

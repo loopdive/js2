@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileAndRunIRVariant as compileAndRun } from "../helpers/compile.js";
+import { compileAndRunIRVariant as compileAndRun } from "./standalone-helpers.js";
 
 describe("IR slice 10 — RegExp through IR (#1169i, step A)", () => {
   it("(a) RegExp literal + .test() returns boolean", async () => {

@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #1025: extend #1021's fix to cover the simple-parameter default guard in
 // closures.ts. Previously the externref branch of emitParamDefaultCheckInline

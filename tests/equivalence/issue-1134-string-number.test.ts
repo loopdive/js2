@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 // #1134 round 3 — string == number / string == boolean loose equality.
 //

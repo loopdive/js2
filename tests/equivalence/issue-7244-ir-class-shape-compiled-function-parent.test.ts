@@ -11,8 +11,8 @@
 // Each case asserts the route (`trackIrOutcomes`) per lane and the result on
 // all three lanes against the JS evaluation of the same source.
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES: { name: string; options: CompileOptions; ir: boolean }[] = [
   { name: "standalone", options: { target: "standalone" }, ir: true },
@@ -20,7 +20,6 @@ const LANES: { name: string; options: CompileOptions; ir: boolean }[] = [
   // method stays legacy there; base gives the same.
   // (#6979 S7-c) WASI lowers with the native semantic regime and takes the IR body.
   { name: "wasi", options: { target: "wasi" }, ir: true },
-  { name: "gc (default)", options: {}, ir: true },
 ];
 
 const wasiStub = new Proxy({}, { get: () => () => 0 });

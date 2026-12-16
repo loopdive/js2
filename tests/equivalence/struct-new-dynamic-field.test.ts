@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 describe("struct.new argument count with dynamically added fields (#571)", () => {
   it("class struct with all declared fields matches struct.new arg count", async () => {
