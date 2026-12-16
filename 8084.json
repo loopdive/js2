@@ -2,9 +2,10 @@
   "id": "8084",
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
-  "status": "in-progress",
+  "status": "done",
   "branch": "codex/guarded-record-construction",
   "claimed_at": "2026-12-16T17:10:17Z",
-  "updated_at": "2026-12-16T17:10:17Z",
-  "write_id": "42453-8crru12i"
+  "updated_at": "2026-12-16T18:00:09Z",
+  "write_id": "73238-ulqzwn4u",
+  "released_at": "2026-12-16T18:00:09Z"
 }
