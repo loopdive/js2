@@ -5,7 +5,7 @@
  */
 import { ts } from "../typescript.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
-import type { FoldedEvalDeclarationNames } from "./declaration-names.js";
+import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { evalCallerCapabilities, SLOPPY_SCRIPT_GOAL, staticEarlyError } from "./early-errors.js";
 

@@ -25,7 +25,7 @@
 import { exactGlobalEvalCall, exactGlobalEvalStatement } from "../eval-call-shape.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
 import { ts } from "../ts-api.js";
-import { foldedEvalDeclarationNames } from "../frontend/eval/declaration-names.js";
+import { foldedEvalDeclarationNames } from "../shared/eval-declaration-names.js";
 import {
   bindsOrEvaluates,
   completesWithUndefined,
