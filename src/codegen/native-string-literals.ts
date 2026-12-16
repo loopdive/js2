@@ -2,7 +2,7 @@
 
 import {
   planNativeStringLiteral,
-  buildOversizedNativeStringLiteral,
+  buildOversizedNativeStringRope,
   type NativeLiteralPlan,
   type StringEncoding,
 } from "../runtime/wasmgc/values/string-literal-bodies.js";
@@ -91,7 +91,7 @@ function ensureOversizedNativeStringLiteralHelper(
   });
 
   const strRef = nativeStringType(ctx);
-  const { body, locals } = buildOversizedNativeStringLiteral(ctx, chunks, globals);
+  const { body, locals } = buildOversizedNativeStringRope(ctx, chunks, globals);
 
   const helperOrdinal = ctx.nativeStrHelpers.size;
   const typeIdx = addFuncType(ctx, [], [strRef]);
