@@ -56,7 +56,7 @@ for (var i = 0; i < cs.length; i++) {
 it(
   "an unmodelled method and an iterable that is no Array are refused by name",
   async () => {
-    await abortsAtRunTime(`function f(a) { a.fill(1); } f(new Int8Array(2));`, runnerOptions());
+    await abortsAtRunTime(`function f(a) { a.sort(); } f(new Int8Array(2));`, runnerOptions());
     await abortsAtRunTime(
       `var o = {}; o[Symbol.iterator] = function () { return [][Symbol.iterator](); }; var a = new Int8Array(o);`,
       runnerOptions(),

@@ -20,13 +20,14 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmMethodId, type RealmConstructor } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
-import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
+import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { defaultIteratedArray } from "./dynamic-for-of.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   callbackCall,
   getNamed,
+  operand,
   realmCall,
   requiresNew,
   typeErrorAnswer,
@@ -48,13 +49,6 @@ type Algorithm = (
   operands: Operands,
   result: IrValueId,
 ) => IrInstr[];
-
-/** The operand `value`, or `undefined` where the call passes none. */
-function operand(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId | undefined) {
-  if (value !== undefined) return { value, instrs: [] };
-  const absent = b.fresh();
-  return { value: absent, instrs: [b.intrinsic(instr, "js.value.undefined", [], absent)] };
-}
 
 /** `key` with -0 as +0 into `result` (§24.1.3.9 step 5): the one difference between SameValue and SameValueZero. */
 function canonicalKey(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, result: IrValueId): IrInstr[] {
@@ -215,17 +209,8 @@ export function collectionMethod(
   call: BuiltinCall,
   result: IrValueId,
 ): IrInstr[] {
-  const { instr, receiver } = call;
-  return requireBrand(
-    b,
-    instr,
-    receiver,
-    receiverKinds(b, receiver, call.detached),
-    COLLECTION_BRAND[collection.name],
-    `Method ${collection.name}.prototype.${name} called on incompatible receiver`,
-    (r) => ALGORITHMS[name](b, collection, call, r),
-    result,
-  );
+  const algorithm: Arm = (r) => ALGORITHMS[name](b, collection, call, r);
+  return requireReceiverBrand(b, call, COLLECTION_BRAND[collection.name], collection.name, name, algorithm, result);
 }
 
 /**

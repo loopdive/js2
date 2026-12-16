@@ -303,7 +303,7 @@ describe("MethodReceiver layout arguments", () => {
     const entry = mod.functions.find((f) => f.name === "leaf__views");
     const bridge = mod.functions.find((f) => f.name === bridgeName + "__views");
     if (!entry || !bridge) throw new Error("No private receiver path");
-    expect(moved).toEqual(new Map([[1, mod.functions.indexOf(entry)]]));
+    expect(moved).toEqual({ entries: new Map([[1, mod.functions.indexOf(entry)]]), inlined: new Map() });
     entry.body.unshift(...increment(3));
     bridge.body.unshift(...increment(4));
     optimized = compile(mod);

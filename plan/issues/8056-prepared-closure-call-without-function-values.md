@@ -182,3 +182,21 @@ A third fresh-context review returned PASS WITH NITS:
 Measurements after the fixes (branch merged with main `b19e4b43`): `check:prepared-bytes` all 805 programs identical
 to main `b19e4b43`; `tests/issue-8056-*` and the nearby 7699, 7700, 7826, 7920, 8055 tests: 42 cases pass; suite
 probe, standalone: 19/24.
+
+### Merge with main (slice refactor)
+
+Main `7461eeb9` landed #8070's Array.prototype.slice, which conflicted in three files. Resolution:
+
+- One HasProperty-then-Get primitive: `presentElement` (`dynamic-array-like.ts`) stays, and main's `copyPresent`
+  (concat's and slice's copy of one element) is built on it instead of repeating the `js.object.has` / `get` pair.
+  Fresh ids are allocated in main's order, so concat and slice compile to the same bytes as on main.
+- `dynamic-array-concat.ts` is main's version (`copyPresent`).
+- `reverse: arrayReverse` takes no `arrayLikeElements`: that parameter lets an algorithm also serve a TypedArray
+  receiver, and %TypedArray.prototype%.reverse is its own algorithm (no HasProperty, no holes). Slice, concat, pop and
+  push take none either.
+- `NATIVE_ARRAY_PROTOTYPE_ALGORITHMS` lists both `slice` and `reverse`.
+
+Measurements on the merge (main `7461eeb9`): `check:prepared-bytes` all 805 programs identical to main;
+`tests/issue-8056-*`, 7700, 7826, 7920, 8055, 8070, 8037: 46 cases pass; test262 IR standalone,
+Array/prototype/{reverse,concat,slice} (158 files): no per-test regression, reverse 4 → 15, concat 47 = 47,
+slice 53 = 53; suite probe, standalone: 20/24.

@@ -37,8 +37,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compile, compileToWasm } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string): Promise<unknown> {
   const exports = await compileToWasm(source);

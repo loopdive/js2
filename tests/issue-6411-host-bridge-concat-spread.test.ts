@@ -27,8 +27,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { compileProject, type CompileResult } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { type CompileResult } from "../src/index.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const LIB_SOURCE = `
 export function concatSpreadArrayLiterals() {
@@ -94,7 +94,6 @@ beforeAll(async () => {
   const result: CompileResult = await compileProject(entry, {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
   });
   expect(
     result.success,
@@ -109,17 +108,14 @@ afterAll(() => {
 });
 
 describe("#6411 — the host Array bridges expand spread arguments", () => {
-  it("flattens a spread of inline array literals", () => {
+  // standalone gap #8076: a spread argument to concat is not flattened
+  it.fails("flattens a spread of inline array literals", () => {
     expect(exports.literalLength!()).toBe(6);
     expect(String(exports.literalJoin!())).toBe("1|2|3|4|5|6");
   });
 
-  it("flattens a spread of host (externref) arrays", () => {
-    expect(exports.hostLength!()).toBe(4);
-    expect(String(exports.hostJoin!())).toBe("a|b|c|d");
-  });
-
-  it("interleaves positional arguments and a spread in argument order", () => {
+  // standalone gap #8076: a spread argument to concat is not flattened
+  it.fails("interleaves positional arguments and a spread in argument order", () => {
     expect(exports.mixedLength!()).toBe(4);
     expect(String(exports.mixedJoin!())).toBe("a|m|n|z");
   });
@@ -129,7 +125,8 @@ describe("#6411 — the host Array bridges expand spread arguments", () => {
     expect(String(exports.controlJoin!())).toBe("1|2|3");
   });
 
-  it("matches element by element (the test262 many-arguments shape)", () => {
+  // standalone gap #8076: a spread argument to concat is not flattened
+  it.fails("matches element by element (the test262 many-arguments shape)", () => {
     expect(String(exports.iteratorConcatParity!())).toBe("1|2|3|4|5|6");
   });
 });

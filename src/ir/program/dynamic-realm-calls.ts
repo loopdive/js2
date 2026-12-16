@@ -4,7 +4,8 @@
  * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), the test of a
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
  * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}, and the
- * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}).
+ * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
+ * (#8071) the catch of what a call throws ({@link attempt}).
  */
 import {
   MATH_ID,
@@ -16,6 +17,7 @@ import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
+  irClosureVectorReference,
   IR_CLOSURE_APPLY_ARGUMENTS,
   IR_CLOSURE_ARGUMENT,
   IR_CLOSURE_ARGUMENT_COUNT,
@@ -85,6 +87,33 @@ export function callbackCall(
     return b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
   const target = irClosureMethodReference(args.length);
   return [{ kind: "call", target, args: [self, callee, ...args], result, resultType: CARRIER }];
+}
+
+/** The operand `value` of a built-in's call, or `undefined` where the call passes none. */
+export function operand(b: Pick<ChainBuilders, "fresh" | "intrinsic">, instr: IrInstr, value: IrValueId | undefined) {
+  if (value !== undefined) return { value, instrs: [] };
+  const absent = b.fresh();
+  return { value: absent, instrs: [b.intrinsic(instr, "js.value.undefined", [], absent)] };
+}
+
+/** A new argument vector of the first `length` of `values` (all of them by default; at least one), into `result`. */
+export function vectorOf(
+  b: { readonly fresh: () => IrValueId },
+  values: readonly IrValueId[],
+  result: IrValueId,
+  length = values.length,
+): IrInstr[] {
+  const count = b.fresh();
+  return [
+    numberConst(length, count),
+    {
+      kind: "call",
+      target: irClosureVectorReference(values.length),
+      args: [count, ...values],
+      result,
+      resultType: CARRIER,
+    },
+  ];
 }
 
 /** The number of arguments in a caller vector as an f64. */
@@ -221,6 +250,12 @@ export function unlessUndefined(
  */
 export const REALM_BUILTIN_CALL_HELPER = "__ir_realm_builtin_call";
 
+/**
+ * (#8071) The front end's helper symbol the initializer of a program holding promises ends with: the legalization
+ * writes it as the drain of the realm's job queue (`dynamic-promise-jobs.ts`).
+ */
+export const REALM_DRAIN_JOBS_HELPER = "__ir_realm_drain_jobs";
+
 /** The builders a synthesized realm error (a TypeError or a RangeError) is written with. */
 export interface RealmErrorBuilders {
   readonly carrier: IrType;
@@ -334,6 +369,30 @@ export const syntaxErrorAnswer = (
   result: IrValueId,
 ): IrInstr[] =>
   realmErrorAnswer(b, realmConstructorId("SyntaxError") as RealmConstructor<"error">, instr, message, result);
+
+/**
+ * (#8071) `body`, and `caught` of the value it throws in its place: the realm's errors and the source's throws share the
+ * program's one exception tag ({@link realmErrorOf}), and an abort is no throw, so none is caught.
+ */
+export function attempt(
+  b: Pick<ObjectStaticBuilders, "fresh" | "slot">,
+  name: string,
+  body: IrInstr[],
+  caught: (error: IrValueId) => IrInstr[],
+): IrInstr {
+  const payloadSlot = b.slot(name, { kind: "externref" });
+  const error = b.fresh();
+  return {
+    kind: "try",
+    body,
+    catchClause: {
+      payloadSlot,
+      body: [{ kind: "slot.read", slotIndex: payloadSlot, result: error, resultType: CARRIER }, ...caught(error)],
+    },
+    result: null,
+    resultType: null,
+  };
+}
 
 /** The TypeError of the realm constructor `name` when `instr` calls it without `new`; `undefined` for a `new`. */
 export const requiresNew = (

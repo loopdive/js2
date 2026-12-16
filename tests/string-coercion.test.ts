@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileAndRunBuildImports as compileAndRun } from "./helpers/compile.js";
+import { compileToWasm as compileAndRun } from "./equivalence/standalone-helpers.js";
 
 describe("string to number coercion", () => {
   it("unary + on string calls parseFloat", async () => {

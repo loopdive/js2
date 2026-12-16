@@ -13,7 +13,7 @@ import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
-import { BOOLEAN, CARRIER, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -71,6 +71,29 @@ export function arrayLikeReceiver(
   const stringObject = isStringObject(b, instr, object);
   return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
 }
+
+/**
+ * What an algorithm Array.prototype shares with (#8070) %TypedArray.prototype% asks of its receiver: the receiver step
+ * (ToObject, or ValidateTypedArray), then `body` of the object whose elements it reads, into `result` (`onString`: as
+ * {@link arrayLikeReceiver}'s, which a TypedArray never is); and that object's length (LengthOfArrayLike, or
+ * [[ArrayLength]]) into the Number `result`.
+ */
+export interface Elements {
+  readonly receive: (
+    body: (object: IrValueId) => Arm,
+    result: IrValueId,
+    onString: Arm | typeof STRING_ELEMENTS,
+  ) => IrInstr[];
+  readonly length: (object: IrValueId, result: IrValueId) => IrInstr[];
+}
+/** The {@link Elements} of the receiver of `call` to the built-in `<prototype>.<method>`. */
+export type ElementsOf = (b: ObjectStaticBuilders, call: BuiltinCall, method: string) => Elements;
+
+/** Array.prototype's: any array-like. */
+export const arrayLikeElements: ElementsOf = (b, call, method) => ({
+  receive: (body, result, onString) => arrayLikeReceiver(b, call, method, onString, body, result),
+  length: (object, result) => lengthOfArrayLike(b, call.instr, object, result).instrs,
+});
 
 /** The instructions of a read of `length`, and the "length" key they build (for a later Set of it). */
 export interface LengthRead {
@@ -172,6 +195,31 @@ export function defineIndex(
 ): IrInstr[] {
   const key = b.fresh();
   return [...indexKey(b, index, key), realmCall("js.object.define-data", [object, key, value, descriptor])];
+}
+
+/**
+ * {@link presentElement} of `source` at ToString(`index`), defined ({@link defineIndex}) on `target` at `index`
+ * shifted by `shift` (`index - from` for slice, `index + start` for concat): their copy of one element.
+ */
+export function copyPresent(
+  b: ObjectStaticBuilders,
+  source: IrValueId,
+  index: IrValueId,
+  target: IrValueId,
+  shift: { readonly op: "f64.add" | "f64.sub"; readonly by: IrValueId },
+  descriptor: IrValueId,
+): IrInstr[] {
+  const key = b.fresh();
+  return [
+    ...indexKey(b, index, key),
+    ...presentElement(b, source, key, (value) => {
+      const at = b.fresh();
+      return [
+        { kind: "binary", op: shift.op, lhs: index, rhs: shift.by, result: at, resultType: F64 },
+        ...defineIndex(b, target, at, value, descriptor),
+      ];
+    }),
+  ];
 }
 
 /** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */

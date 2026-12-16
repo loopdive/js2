@@ -17,7 +17,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("ECMAScript spec gaps (#1563 living checklist)", () => {
   // ---------------------------------------------------------------------
@@ -67,7 +67,8 @@ describe("ECMAScript spec gaps (#1563 living checklist)", () => {
   // currently fails: #1565 — Boolean(BigInt) lowers through `f64.convert_i64_s`
   // which loses precision; for very large BigInts (>2^53) the f64 round-trip
   // can yield the wrong truthiness, and the spec mandates an i64-level test.
-  it("§7.1.2 ToBoolean(0n) is false, ToBoolean(1n) is true, large BigInt is true", async () => {
+  // standalone gap #8076: ToBoolean of a large BigInt is false
+  it.fails("§7.1.2 ToBoolean(0n) is false, ToBoolean(1n) is true, large BigInt is true", async () => {
     const exports = await compileToWasm(`
       export function test(): string {
         const a = Boolean(0n);

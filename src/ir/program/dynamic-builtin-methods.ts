@@ -12,6 +12,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
   ERROR_TO_STRING_ID,
@@ -117,6 +118,24 @@ export function requireBrand(
     kinds,
     CARRIER,
   );
+}
+
+/**
+ * {@link requireBrand} of the receiver of `call` to the built-in `<prototype>.<method>`, with its incompatible-receiver
+ * TypeError: RequireInternalSlot, and (#8070) ValidateTypedArray, which checks no detached or out-of-bounds
+ * TypedArray yet as the realm has no detach and no resizable buffer.
+ */
+export function requireReceiverBrand(
+  b: ChainBuilders,
+  { instr, receiver, detached }: BuiltinCall,
+  brand: number,
+  prototype: string,
+  method: string,
+  whole: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const message = `Method ${prototype}.prototype.${method} called on incompatible receiver`;
+  return requireBrand(b, instr, receiver, receiverKinds(b, receiver, detached), brand, message, whole, result);
 }
 
 /**
@@ -369,9 +388,12 @@ export function boundFunctionTest(
     answer: answer(record),
   };
 }
-/** (#7560) Whether a value of the program may be a bound function: the source spells `bind`. */
+/**
+ * (#7560) Whether a value of the program may be a bound function: the source spells `bind`, or (#8071) it holds the
+ * Promise family, whose resolving functions are bound functions.
+ */
 export const bindsFunctions = (program: LegalizationProgram): boolean =>
-  program.objects.prototypeMethodNames.has("bind");
+  program.objects.prototypeMethodNames.has("bind") || program.objects.realmFamilies.has("promise");
 
 /** The tests in turn, each answering where it holds, else `otherwise`; into the arm's result, of `resultType`. */
 export function builtinMethodChain(

@@ -22,6 +22,8 @@ import {
   type FunctionValueHost,
 } from "./function-declaration-values.js";
 import { emitRealmBuiltinCaller } from "./realm-builtin-caller.js";
+import { irRuntimeFuncRef } from "./callable-bindings.js";
+import { REALM_DRAIN_JOBS_HELPER } from "./program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { IrFuncRef, IrValueId } from "./nodes.js";
 import { IrInvariantError } from "./outcomes.js";
@@ -39,6 +41,8 @@ export interface ModuleInitResolver {
   moduleInitFunctionValues?(): readonly FunctionDeclarationValue[];
   /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */
   realmBuiltinCaller?(): boolean;
+  /** (#8071) The program may enqueue promise jobs: the initializer ends with their drain. */
+  realmJobs?(): boolean;
 }
 
 /** The slice of the `<module-init>` lowering context this module reads and extends. */
@@ -61,6 +65,7 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
 ): readonly IrValueId[] {
   if (!lowerCompletion) {
     lowerModuleInitStatements(statements, cx, lowerStatement);
+    if (cx.resolver?.realmJobs?.() === true) cx.builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
     return [];
   }
   const tail = statements.at(-1);
