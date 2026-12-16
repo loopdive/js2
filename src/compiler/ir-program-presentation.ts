@@ -937,7 +937,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
         numbers: runtime?.numericCarriers,
         receiverLayout,
       });
-    else if (get && receiverLayout && !receiverLayout.recordsOnly)
+    else if (get && receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor))
       registerPropertyReadSlots(mod.types, { get: get.index, receiverLayout });
   }
   const presentation = Object.freeze({

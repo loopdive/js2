@@ -13,6 +13,7 @@ import { fusePropertyConsumers, type NativeNumberSlots } from "./fused-property-
 import { specializeReceiverReads } from "./receiver-layout.js";
 import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
+import { specializeCursorGuards } from "./cursor-guard-proofs.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 interface GuardedReadSlots {
@@ -94,7 +95,8 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     layout && !layout.recordsOnly
       ? specializeReceiverReads(mod, layout, { get: slots.get, fused }, rewriteChildren)
       : undefined;
-  const direct = (layout: NativeReceiverSlots | undefined) => withoutSites(receiverReads(closed, layout)?.module);
+  const direct = (layout: NativeReceiverSlots | undefined) =>
+    withoutSites(specializeCursorGuards(receiverReads(closed, layout)?.module ?? closed, layout, rewriteChildren));
   if (!("guard" in slots)) return direct(slots.receiverLayout);
 
   const normalizeType = signature(slots.normalize);
@@ -297,8 +299,9 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     ? compactRecords(fused, layout, slots.get, helper, fast, rewriteChildren)
     : { module: fused, fast };
   const bound = receivers ? receivers.bindFields(result.module) : result.module;
-  const complete =
+  const fields =
     receivers && layout?.fieldTest ? fuseFieldTests(bound, layout, layout.fieldTest, helper, rewriteChildren) : bound;
+  const complete = specializeCursorGuards(fields, layout, rewriteChildren);
   return training
     ? profileOwnDataReads(complete, training, {
         fast: result.fast,
