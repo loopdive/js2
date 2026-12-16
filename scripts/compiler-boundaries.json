@@ -2511,6 +2511,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/predicate-entries.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/fused-property-numbers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"

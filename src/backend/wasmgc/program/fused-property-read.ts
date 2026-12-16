@@ -2,12 +2,12 @@
 
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
-import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 
 import { fusePropertyConsumers, type NativeNumberSlots } from "./fused-property-numbers.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
@@ -41,27 +41,6 @@ export function registerPropertyReadSlots(types: readonly TypeDef[], slots: Prop
 export function copyPropertyReadSlots(original: readonly TypeDef[], copy: readonly TypeDef[]): void {
   const slots = slotsByTypes.get(original);
   if (slots) registerPropertyReadSlots(copy, slots);
-}
-
-type Rewrite = (instructions: Instr[]) => Instr[];
-function rewriteChildren(op: Instr, rewrite: Rewrite): Instr {
-  switch (op.op) {
-    case "block":
-    case "loop":
-    case "try_table":
-      return { ...op, body: rewrite(op.body) };
-    case "if":
-      return { ...op, then: rewrite(op.then), ...(op.else && { else: rewrite(op.else) }) };
-    case "try":
-      return {
-        ...op,
-        body: rewrite(op.body),
-        catches: op.catches.map((entry) => ({ ...entry, body: rewrite(entry.body) })),
-        ...(op.catchAll && { catchAll: rewrite(op.catchAll) }),
-      };
-    default:
-      return op;
-  }
 }
 
 /** Move the source read's receiver selection behind the ordinary data-descriptor fast path. */
@@ -152,8 +131,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   const table = closed.globals.length;
   const diagnosticSlots: Instr[] = [];
   const pairs = new Map<number, Map<number, number>>();
-  const isCall = (op: Instr | undefined, target: number): op is Extract<Instr, { op: "call" }> =>
-    op?.op === "call" && physicalFunctionIndex(closed, op.funcIdx) === target;
+  const isCall = directCallMatcher(closed);
   const isGlobal = (op: Instr | undefined) => op?.op === "global.get" && !closed.globals[op.index]?.mutable;
   const diagnosticSlot = (undefinedMessage: number, nullMessage: number) => {
     let second = pairs.get(undefinedMessage);
