@@ -11,6 +11,7 @@ import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
 import { PROMISE_FAMILY } from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
+import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 import {
   BUFFER_ACCESSORS,
@@ -1220,6 +1221,18 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
     ...size.map((getter) => callable(getter, "get size", 0, `get ${parent}.size`, [], [], false, "native")),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+/** (#8039) §28.2: the Proxy constructor, which has no `prototype`, and `revocable`, held with it. */
+function proxyRows(): NativeRealmIntrinsic[] {
+  const statics = methodProperties("Proxy", PROXY_STATICS);
+  return [
+    {
+      ...callable(PROXY_ID, "Proxy", PROXY_LENGTH, "Proxy", ["ProxyCreate"], statics, true, "native"),
+      aliases: [PROXY_ID, "Proxy"],
+      identityOnly: ["length", "name", ...PROXY_STATICS.map(([name]) => name)],
+    },
+    ...members("Proxy", PROXY_STATICS),
+  ].map((row) => ({ ...row, heldWith: PROXY_ID }));
+}
 /**
  * (#7932) §25.1.4-6 and §25.3.2-4, in `regexpRows`' shape: a buffer constructor `ctor` (identity-only: `length`, `name`
  * and `prototype`), the prototype of `owner` (`constructor`, the getters of {@link BUFFER_ACCESSORS} and `methods`; any
@@ -1407,6 +1420,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...familyRows(...PROMISE_FAMILY),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
+    ...proxyRows(),
     ...bufferRows("ArrayBuffer", familyConstructor("ArrayBuffer", 1, ["ToIndex", "AllocateArrayBuffer"])),
     ...bufferRows(
       "DataView",
@@ -1482,8 +1496,10 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
       : [],
   ),
   "%Object%",
+  // (#8039) Appended past the second Object selector, so no earlier selector moves.
+  ...proxyRows().map(({ id }) => id),
 ]);
-export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.length - 1;
+export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
 export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([...new Set(NATIVE_INTRINSIC_SELECTORS)]);
 export const realmIntrinsicSelector = (id: string): number => NATIVE_INTRINSIC_SELECTORS.indexOf(id);

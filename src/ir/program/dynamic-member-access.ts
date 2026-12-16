@@ -78,7 +78,9 @@ import {
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
 /** The legalization builders a member access is written with. */
 export interface MemberAccessBuilders
-  extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "splitKinds" | "selectorCall" | "framed"> {
+  extends
+    RealmErrorBuilders,
+    Pick<ChainBuilders, "anyKind" | "splitKinds" | "answeringProxies" | "selectorCall" | "framed"> {
   readonly propertyReadBase?: () => IrFuncRef;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
@@ -131,6 +133,14 @@ export interface MemberAccessBuilders
     ordinary: Arm,
     result: IrValueId,
   ) => IrInstr[];
+  /** (#8039) Where the program holds proxies: what a proxy answers (`dynamic-proxy.ts`). */
+  readonly proxies?: ProxyArms;
+}
+
+/** (#8039) A proxy receiver's member access and its HasProperty (the `in` operator's and Reflect.has's). */
+export interface ProxyArms {
+  readonly access: (site: MemberSite, result: IrValueId, throwTypeError: ThrowTypeError) => IrInstr[];
+  readonly has: (instr: IrInstr, proxy: IrValueId, operand: IrValueId, result: IrValueId) => IrInstr[];
 }
 
 type MemberGet = Extract<IrInstr, { kind: "dyn.member_get" }>;
@@ -147,7 +157,7 @@ type AccessMode =
   | { readonly kind: "write"; readonly value: IrValueId; readonly failure: "ignore" | "throw" | "answer" }
   | { readonly kind: "delete"; readonly strict: boolean };
 /** The access an instruction makes: the instruction (its run-time abort and chain are its), the once-evaluated receiver and key, and its mode. */
-interface MemberSite {
+export interface MemberSite {
   readonly instr: IrInstr;
   readonly recv: IrValueId;
   readonly key: IrValueId;
@@ -167,7 +177,7 @@ const memberSite = (instr: MemberGet | MemberSet): MemberSite =>
     : { instr, recv: instr.recv, key: instr.key, mode: { kind: "read" } };
 
 /** A thrown TypeError with `message` (`typeError`), the arm's unread answer into `result`. */
-type ThrowTypeError = (message: string, result: IrValueId) => IrInstr[];
+export type ThrowTypeError = (message: string, result: IrValueId) => IrInstr[];
 
 /** What sets a read, a write and a delete apart past the receiver chain they share. */
 interface Access {
@@ -280,9 +290,12 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
       // the realm's own [[Get]] / [[Set]]); one it can obtain, it reads through (`primitiveBase`).
       case "primitive":
         return access.primitive(kind, r, throwTypeError);
+      // A proxy is admitted only where the program holds proxies, and so `proxies` is set.
+      case "proxy":
+        return b.proxies!.access(site, r, throwTypeError);
     }
   };
-  return b.kindChain(site.instr, site.recv, result, arm, kinds, access.resultType);
+  return b.answeringProxies.kindChain(site.instr, site.recv, result, arm, kinds, access.resultType);
 }
 
 /** The read of the instruction's key off its once-evaluated receiver into `result`. */
@@ -378,6 +391,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
     kinds.length >= 3 &&
     kinds.includes("object") &&
+    !kinds.includes("proxy") &&
     name !== "arguments" &&
     kinds.every(
       (kind) =>

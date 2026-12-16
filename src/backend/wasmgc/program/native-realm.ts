@@ -27,6 +27,7 @@ import {
   reserveNativeRealmCollections,
   usesCollectionStorage,
 } from "../resources/native-realm-collections.js";
+import { reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
 import {
@@ -625,6 +626,7 @@ function reserveKernelResources(
         collectionSizes,
       )
     : undefined;
+  const proxies = usesProxies(features) ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
   const realmSymbols = reserveNativeRealmSymbols(
     tx,
     key + ":symbols",
@@ -737,6 +739,7 @@ function reserveKernelResources(
     ...(number.dynamicValues?.toBoolean ? { toBoolean: number.dynamicValues.toBoolean } : {}),
     ...(asciiMethodBag ? { asciiMethodBag } : {}),
     ...(collections ? { collections: collections.carrier } : {}),
+    ...(proxies ? { proxies } : {}),
   });
   return {
     equality,
@@ -757,6 +760,7 @@ function reserveKernelResources(
     regexpCompiler,
     regexpAccessors,
     collections,
+    proxies,
     realmSymbols,
     asciiMethodBag,
     lookup,
@@ -863,6 +867,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeSourceObjectTypes(tx, k.sourceObjects),
     ...(k.date ? [k.date] : []),
     ...(k.collections ? [k.collections.carrier] : []),
+    ...(k.proxies ? [k.proxies] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
     ...(indexKeys?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
