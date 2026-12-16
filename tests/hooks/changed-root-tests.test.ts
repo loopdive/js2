@@ -18,6 +18,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -30,6 +31,14 @@ import { dirname, join, resolve } from "node:path";
 
 const REPO_ROOT = resolve(__dirname, "..", "..");
 const SELECTOR = join(REPO_ROOT, "scripts", "hooks", "changed-root-tests.sh");
+const PINS_LIB = join(REPO_ROOT, "scripts", "lib", "prepared-agreement-pins.mjs");
+const FIXTURE_PINS = {
+  triggers: ["src/ir/", "src/checker/oracle.ts"],
+  files: [
+    { path: "tests/pin-a.test.ts", seconds: 1 },
+    { path: "tests/issue-2.test.ts", seconds: 1 },
+  ],
+};
 
 function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -102,6 +111,9 @@ exit "\${PNPM_RC:-0}"
 
     git(repo, "init", "-q", "-b", "main");
     copyFileSync(SELECTOR, join(repo, "scripts", "hooks", "changed-root-tests.sh"));
+    mkdirSync(join(repo, "scripts", "lib"));
+    copyFileSync(PINS_LIB, join(repo, "scripts", "lib", "prepared-agreement-pins.mjs"));
+    writeFileSync(join(repo, "scripts", "prepared-agreement-pins.json"), JSON.stringify(FIXTURE_PINS));
     git(repo, "add", "scripts");
     commitFile(repo, "tests/old.test.ts", "main");
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -184,6 +196,48 @@ exit "\${PNPM_RC:-0}"
       expect.stringMatching(/^exec vitest run tests\/issue-2\.test\.ts /),
     ]);
     expect(select(repo, ["--run-list", join(dir, "missing.txt")]).status).toBe(1);
+  });
+
+  // ── #7707: the Prepared-agreement pins ───────────────────────────────────
+  const onSrcBranch = (name: string, paths: string[], body: () => void) => {
+    git(repo, "checkout", "-q", "-b", name, "queue");
+    try {
+      for (const path of paths) commitFile(repo, path, path);
+      body();
+    } finally {
+      git(repo, "checkout", "-q", "queue");
+    }
+  };
+
+  it("(#7707) --list adds the pins after the changed files when src/ir changes, without repeating one", () => {
+    onSrcBranch("ir-change", ["src/ir/lower.ts"], () => {
+      expect(select(repo, ["--list"]).stdout.trim().split("\n")).toEqual([
+        "tests/issue-1.test.ts",
+        "tests/issue-2.test.ts",
+        "tests/pin-a.test.ts",
+      ]);
+    });
+  });
+
+  it("(#7707) a named seam triggers the pins; other src paths and the pre-push run do not", () => {
+    onSrcBranch("seam-change", ["src/checker/oracle.ts"], () => {
+      expect(select(repo, ["--list"]).stdout).toContain("tests/pin-a.test.ts");
+    });
+    onSrcBranch("other-change", ["src/codegen/other.ts", "src/irx/near-miss.ts"], () => {
+      expect(select(repo, ["--list"]).stdout).not.toContain("tests/pin-a.test.ts");
+    });
+  });
+
+  it("(#7707) fails closed when the pin manifest cannot be read", () => {
+    const manifest = join(repo, "scripts", "prepared-agreement-pins.json");
+    rmSync(manifest);
+    try {
+      const r = select(repo, ["--list"]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("cannot read scripts/prepared-agreement-pins.json");
+    } finally {
+      git(repo, "checkout", "--", "scripts/prepared-agreement-pins.json");
+    }
   });
 
   it("prints nothing and exits 0 when no root test changed", () => {
@@ -348,5 +402,19 @@ exit "\${PNPM_RC:-0}"
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("CHANGED_ROOT_TESTS_JOBS must be a positive integer");
     expect(readFileSync(calls, "utf8")).toBe("");
+  });
+
+  it("(#7707) the real pin manifest names existing root test files within the per-shard budget", () => {
+    const manifest = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "prepared-agreement-pins.json"), "utf8"));
+    expect(manifest.triggers).toEqual(["src/ir/", "src/codegen/registry/imports.ts", "src/checker/oracle.ts"]);
+    const paths = manifest.files.map((pin: { path: string }) => pin.path);
+    expect(new Set(paths).size).toBe(paths.length);
+    for (const path of paths) {
+      expect(path).toMatch(/^tests\/[^/]+\.test\.ts$/);
+      expect(existsSync(join(REPO_ROOT, path)), path).toBe(true);
+    }
+    // About 6 minutes per shard of the queue's three root-tests shards (owner decision, 2026-12-16).
+    const seconds = manifest.files.reduce((sum: number, pin: { seconds: number }) => sum + pin.seconds, 0);
+    expect(seconds).toBeLessThanOrEqual(3 * 6 * 60);
   });
 });

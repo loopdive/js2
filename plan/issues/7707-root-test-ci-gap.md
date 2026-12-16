@@ -1,16 +1,15 @@
 ---
 id: 7707
 title: "CI gap: src-only PRs redden untouched root tests unseen (issue-tests detector blind, queue runs changed files only)"
-status: blocked
+status: in-review
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-16
 priority: high
 feasibility: medium
 reasoning_effort: high
 horizon: s
 sprint: current
 goal: ci-hardening
-blocked_by: owner-decision
 related: [3008, 7518, 7558, 7705, 7706]
 ---
 
@@ -24,8 +23,8 @@ Nothing reported it:
 2. **The post-merge detector** (`.github/workflows/issue-tests.yml`, full root suite in 12 shards against a baseline in
    `loopdive/js2wasm-baselines`) has failed every completed run since at least 2026-11-30 before its diff.
 
-Status `blocked`: plan only. The four decisions below belong to the project owner (CI cost); nothing is implemented
-until they are made.
+The owner answered the four open decisions on 2026-12-16 (below). (a) and (b) are implemented on this branch; the
+one-time baseline re-bank is an owner action after it lands (see "Re-bank procedure").
 
 ## Implementation Plan
 
@@ -84,10 +83,109 @@ Acceptance: (a) a complete run with only RPC timeouts reaches its diff and names
 that reddens a pinned file parks in the queue. Code quality: one manifest read by both selectors; no new workflow job
 unless decision 3 asks for one.
 
-## Open decisions (owner)
+## Owner decisions (Thomas, 2026-12-16 21:06 Berlin)
 
-1. Accept the RPC timeout as a warning when the batch is complete, or make the suspect files yield.
-2. Re-bank the issue-tests baseline once (a) lands; who reviews the ~3.3k-id diff.
-3. The (b) manifest's size and per-shard time budget (suggested: ~15 green files, ~6 min per shard); who greens or
-   drops the remaining red candidates.
-4. Which selector owns the manifest (`changed-root-tests.sh` or `select-changed-issue-tests.mjs`).
+1. **RPC timeout:** in a batch where every file has ended, vitest's `Timeout calling "onTaskUpdate"` is a printed
+   integrity warning, not a refusal, and it is not bisected. It still refuses in an incomplete batch, and so does any
+   other unattributed error. Plan (a) as written.
+2. **Baseline re-bank:** once, after (a) lands. Not by an agent (main is the sole writer of baselines): the owner runs
+   it. The agent checks the new ids for naming drift and documents the procedure (below).
+3. **Pin manifest:** a reviewed `scripts/prepared-agreement-pins.json` of about 15 files green on current main,
+   budgeted at about 6 min per shard; the remaining red candidates are follow-ups (below).
+4. **Ownership:** `changed-root-tests.sh` owns the manifest. Its `--list` adds the pins when the merge-base diff
+   touches `src/ir/**` or the named seams (`src/codegen/registry/imports.ts`, `src/checker/oracle.ts`), deduplicated
+   against the changed files. `select-changed-issue-tests.mjs` reads the same manifest.
+
+## Result
+
+Main had changed the scripts since 12-03 (#7860, #7876, #7894, #7901, #7907: deadlines, round-robin shards, bounded
+bisection); none of it obsoleted the plan. Measured again on run 49846026665 (head 0215001e84, 2026-12-16): all 12
+shards finished; the gate refused on 11 `onTaskUpdate` RPC timeouts plus one `vitest exited 1 … without an
+attributable exit` from a batch with no red file, which is the exit the timeout itself causes.
+
+**(a)** `scripts/known-failures-gate.mjs`: `classifyRunErrors(run, files)` returns `{ errors, warnings }`. A run error
+whose first line is exactly `Error: [vitest-worker]: Timeout calling "onTaskUpdate"` is a warning when every file of
+the batch ended, and then accounts for the exit 1 and `failed` run end. `unaccountedRunErrors` is its `errors`.
+`runFiles` gains `onRunWarning`; one helper (`reportRunErrors`) serves the parallel pass and the serial re-runs, and
+only errors are bisected. `scripts/issue-tests-gate.mjs` carries `runIntegrityWarnings` through the partials and
+`mergePartials` and prints each as a `::warning` before the integrity check. Tests: `tests/issue-7014-integrity.test.ts`
+(complete batch → warning; incomplete → refused; another error beside it → refused; merged partial with only
+warnings reaches its diff; a warning does not excuse an error).
+
+**(b)** `scripts/prepared-agreement-pins.json` (16 files, 516 s measured serially, ≈ 172 s per shard on this box) and
+`scripts/lib/prepared-agreement-pins.mjs` (the one reader). `changed-root-tests.sh --list` appends the pins after the
+changed files, without repeating one, when `git diff --name-only <merge-base> -- src/` matches a trigger, and fails
+closed when the manifest cannot be read. The pre-push run (no `--list`) still runs the changed files only, so an IR
+push pays nothing locally; the queue runs the pins. `select-changed-issue-tests.mjs --changed` drops the pins as it
+drops its own `PINNED`. Tests: `tests/hooks/changed-root-tests.test.ts` (#7707 rows, including a check that every
+manifest path exists and the budget holds) and `scripts/select-changed-issue-tests.test.mjs`.
+
+Dry run on this branch: with one `src/ir/*.ts` edited, `--list` printed the branch's changed root test followed by
+the pins; without it, the changed test alone.
+
+### Pins: how they were chosen
+
+All 22 measured files are green on a detached `origin/main` worktree (9bd67d301c5, 2026-12-16), each run alone with
+the hook's invocation (`--pool=forks --poolOptions.forks.singleFork=true --dangerouslyIgnoreUnhandledErrors
+--no-file-parallelism`, `JS2WASM_EVAL_ENGINE=interpreter`), after the root-tests lane's build steps. The 16 pinned
+cover function values and closures, statements and expressions, object literals, built-in globals and strings. Left
+out to stay inside the budget (green, measured): `prepared-array-push` 85 s, `issue-7564-prepared-math` 88 s,
+`issue-7354-o1-define-property` 88 s, `issue-7354-c2-constructors` 70 s, `issue-7354-l0a-relational` 43 s,
+`issue-7354-w-dynamic-home-conditional` 29 s.
+
+### Follow-ups: red candidates
+
+Of the 257 candidates (`issue-7354-*`, `issue-7487-*`, `issue-7579-*`, importers of
+`tests/helpers/prepared-node-agreement.ts`), these 39 were red in run 49846026665's shard logs (0215001e84; not
+re-run locally). Each needs a fix or stays out of the manifest: issue-7350-b3a-realm-wrapper-constructors,
+issue-7350-slice1-expando-escape, issue-7352-arrays, issue-7354-f0-dead-top-level-bindings,
+issue-7354-fa-function-values, issue-7354-h-script-var-dynamic-home, issue-7354-h2-script-binding-routes,
+issue-7354-h2-written-function-declarations, issue-7354-l0c-annex-b, issue-7354-m-refusals,
+issue-7354-o1-create-and-define-properties, issue-7354-o2-object-values, issue-7354-o2b-to-primitive,
+issue-7354-o5-for-in, issue-7354-str-strings, issue-7354-str2-to-string, issue-7354-t2-non-reference-callee,
+issue-7354-t2-typeof-standard-globals, issue-7354-ty-typeof-comparisons, issue-7354-u-abort-bodies,
+issue-7354-u-prelude, issue-7452-prepared-property-function-value, issue-7486-kind-abort-sites,
+issue-7489-function-caller, issue-7560-apply, issue-7560-bind, issue-7574-object-value, issue-7609-a1-kernel-seal,
+issue-7609-a1-sealed, issue-7666-math-prepared, issue-7687-local-storage-join,
+issue-7717-prepared-computed-arguments, issue-7771-prepared-json-parse, issue-7831-lexical-object-home,
+issue-7833-prepared-export-function-carrier, issue-7928-prepared-dynamic-binding-patterns,
+prepared-abrupt-assignment-rhs, prepared-unresolvable-reads, prepared-unresolvable-updates (all `tests/*.test.ts`).
+
+### Drift check for the re-bank (2026-12-16)
+
+Not a naming drift. Sources: baseline `issue-tests-baseline.json` in js2wasm-baselines (commit d7b661f, 1403 ids in
+477 files) against the 12 shard logs of run 49846026665 (3504 failing ids, 11 unexpected passes; the logs name each
+red file with its failure count).
+
+- The id format (`<file> :: <full test name>`, `scripts/lib/issue-tests-ids.mjs`) has not changed since 2026-10-16.
+- Of 1092 red files, 938 (3047 failing ids) have no baseline id at all, so their ids cannot be renamed baseline ids.
+  154 are red in both; 88 of them with the same count.
+- 323 baseline files are no longer red, and all of them still exist (none renamed or moved).
+- Probe on main (the gate's own `runFiles` + `resultsToIds`): issue-1091, issue-1270, fast-arrays and issue-1767
+  reproduce their baseline ids exactly; async-await and class-method-own-property-shadow (no baseline ids) fail 3 and 5
+  tests under names in the same format.
+
+So the ~3.3k new ids are real new failures (mostly files that went red since the baseline was banked), and the
+re-bank absorbs them as known rot. Its diff deserves a skim for files that should be fixed instead.
+
+### Re-bank procedure (owner)
+
+Prerequisite: the 11 unexpected passes (stale `it.fails` sentinels, #3340) are promoted first. Until then the gate
+exits 1 on them before its diff, and `--update` refuses to write.
+
+```bash
+# 1. After this PR lands: a complete run on main (or take the next cron run).
+gh workflow run issue-tests.yml --ref main
+RUN=<that run's id>            # gh run list -w issue-tests.yml -b main -L 1
+# 2. Its partials and the baselines repo.
+gh run download "$RUN" -p 'issue-tests-partial-*' -D /tmp/issue-tests-partials
+git clone git@github.com:loopdive/js2wasm-baselines.git /tmp/js2wasm-baselines
+# 3. Re-bank from a checkout of that run's head. Refuses on any run error or unexpected pass.
+MERGE_PARTIALS_DIR=/tmp/issue-tests-partials \
+  ISSUE_TESTS_BASELINE=/tmp/js2wasm-baselines/issue-tests-baseline.json \
+  node scripts/issue-tests-gate.mjs --update
+# 4. Review and push.
+git -C /tmp/js2wasm-baselines diff --stat
+git -C /tmp/js2wasm-baselines commit -am "issue-tests: one-time re-bank after #7707 (run $RUN)"
+git -C /tmp/js2wasm-baselines push
+```

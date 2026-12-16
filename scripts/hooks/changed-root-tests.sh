@@ -9,7 +9,9 @@
 # of this one (#7558). Every failure to compute the selection exits 1: a gate
 # that passes having selected nothing because git failed is the defect.
 #
-#   --list             print the selection (one path per line), run nothing
+#   --list             print the selection (one path per line), run nothing;
+#                      for a change to the IR or a named seam it includes the
+#                      Prepared-agreement pins (#7707)
 #   --run-list <file>  run the selection a `--list` call wrote, without
 #                      recomputing it (CI selects once, then runs that list)
 #                      and without a time bound: the caller's job owns that
@@ -110,8 +112,21 @@ else
       grep -vE '^tests/(linear-|c-abi\.|simd|test262-(chunk|vitest))' || true
   )"
 
+  # (#7707) The queue's selection also runs the Prepared-agreement pins
+  # (scripts/prepared-agreement-pins.json, which this script owns) when the
+  # change touches the IR or a named seam: a src-only change can redden them
+  # without touching a test. Only --list adds them, after the changed files and
+  # without repeating one; the pre-push run stays the changed files alone.
   if [ "${1:-}" = "--list" ]; then
-    if [ -n "$changed" ]; then printf '%s\n' "$changed"; fi
+    if ! src_out="$(git diff --name-only "$base" -- src/)"; then
+      echo "changed-root-tests: git diff of src/ against $base failed; refusing to pass unchecked." >&2
+      exit 1
+    fi
+    if ! pins="$(printf '%s\n' "$src_out" | node scripts/lib/prepared-agreement-pins.mjs)"; then
+      echo "changed-root-tests: cannot read scripts/prepared-agreement-pins.json; refusing to pass unchecked." >&2
+      exit 1
+    fi
+    printf '%s\n%s\n' "$changed" "$pins" | awk 'NF && !seen[$0]++'
     exit 0
   fi
 fi
