@@ -4,15 +4,13 @@
 // from the checker's property list. For a class instance that list carried
 // private names, methods and accessors (`#x,y,m` instead of `y`) and put the
 // derived class's fields before the base's; for `{...a, z}` it listed `z`
-// first. Each row is diffed against native JS on the gc (native-first),
+// first. Each row is diffed against native JS on the
 // standalone and wasi lanes. The joined key string is read back one char code
 // at a time so the standalone lane needs no string marshalling.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;
@@ -153,7 +151,7 @@ const NOT_SIMPLE: Record<string, string> = {
 
 // Object/Reflect writers reached through an alias, `.call` or `Reflect.apply`
 // (review round 6). On wasi these programs trap on the base too (pre-existing,
-// outside #7156), so they run on gc and standalone.
+// outside #7156), so they run on standalone only.
 const WRITER_ALIASES: Record<string, string> = {
   "assign destructured from an ObjectConstructor parameter (sorted)": `class P { a = 1; m(): number { return 1; } }\nconst p = new P();\nfunction f({ assign }: ObjectConstructor, src: any): void { assign(p, src); }\nf(Object, { m: () => 2 });\n${sortedKeysOf("p")}`,
   "Function called on a string (sorted)": `class P { a = 1; m(): number { return 1; } }\nconst p = new P();\nconst f = Function("o", "k", "o[k] = 5");\nf(p, "m");\n${sortedKeysOf("p")}`,
@@ -175,7 +173,7 @@ describe("#7156 static for-in unroll lists only own enumerable keys, in order", 
     it(`not simple: ${label}`, () => expectSameOnLanes(body));
   }
   for (const [label, body] of Object.entries(WRITER_ALIASES)) {
-    it(`not simple: ${label} (gc, standalone)`, () =>
+    it(`not simple: ${label} (standalone)`, () =>
       expectSameOnLanes(
         body,
         LANES.filter((l) => l.lane !== "wasi"),
@@ -195,7 +193,7 @@ describe("#7156 static for-in unroll lists only own enumerable keys, in order", 
   // A constructor that returns an object replaces the instance, so `new C()`
   // proves nothing; the chain keeps the old list. On wasi the dynamic result
   // reads wrong on the base too (pre-existing), so that lane is left out.
-  it("not simple: constructor returns another object (gc, standalone)", () =>
+  it("not simple: constructor returns another object (standalone)", () =>
     expectSameOnLanes(
       `class C { a = 1; m(): number { return 1; } constructor() { return { z: 1 } as any; } }\n${keysOf("new C()")}`,
       LANES.filter((l) => l.lane !== "wasi"),
@@ -209,12 +207,12 @@ describe("#7156 static for-in unroll lists only own enumerable keys, in order", 
       LANES,
       "a",
     ));
-  it("values read through the key (gc, standalone)", () =>
+  it("values read through the key (standalone)", () =>
     expectSameOnLanes(
       `class C { #x = 1; y = 2; z = 3; m() {} }\nfunction run(): string { const c = new C(); let s = ""; for (const k in c) s += k + "=" + (c as any)[k] + ";"; return s; }`,
       LANES.filter((l) => l.lane !== "wasi"),
     ));
-  it("declare field assigned in the constructor, values summed (gc, standalone)", () =>
+  it("declare field assigned in the constructor, values summed (standalone)", () =>
     expectSameOnLanes(
       `class C { declare a: number; b = 2; constructor() { this.a = 40; } }\nfunction run(): string { const c = new C(); let n = 0; for (const k in c) n += (c as any)[k]; return String(n); }`,
       LANES.filter((l) => l.lane !== "wasi"),

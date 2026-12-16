@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Array bounds check elimination (#464)", () => {
   it("for-loop with i < arr.length: basic sum", async () => {

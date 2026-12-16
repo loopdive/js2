@@ -7,7 +7,7 @@ import {
   compile,
   readFileSync,
   resolve,
-} from "./helpers.js";
+} from "./standalone-helpers.js";
 
 describe("Arguments object in nested functions (#211)", () => {
   it("arguments.length in nested function", async () => {

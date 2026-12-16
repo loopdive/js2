@@ -356,39 +356,6 @@ export async function compileAndRunTestNumber(src: string): Promise<number> {
 }
 
 /**
- * Cluster Q (6 files — the `tests/equivalence/ir-slice*` IR-vs-legacy pairs):
- * compile with `{ experimentalIR }`, throw `compile failed: <first message>`,
- * instantiate against bare no-op `env.console_log_*` stub imports, then call an
- * arbitrary named export with the given args and return its result. Callers pass
- * `experimentalIR` true/false to compare the IR path against legacy. Byte-for-byte
- * identical to the local `compileAndRun` + `ENV_STUB` these files declared.
- */
-export async function compileAndRunIRVariant(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<string | number | boolean>,
-  experimentalIR: boolean,
-): Promise<unknown> {
-  const r = await compile(source, { experimentalIR });
-  if (!r.success) {
-    throw new Error(`compile failed: ${r.errors[0]?.message ?? "<unknown>"}`);
-  }
-  const imports = buildImports(
-    r.imports,
-    {
-      console_log_number: () => {},
-      console_log_string: () => {},
-      console_log_bool: () => {},
-    },
-    r.stringPool,
-  );
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  imports.setInstance?.(instance); // (#6708) binds the native-string bridge memory
-  const fn = jsFacingExports(r, instance)[fnName] as (...a: unknown[]) => unknown;
-  return fn(...args);
-}
-
-/**
  * Cluster R (2 files — issue-298, var-hoisting): compile with
  * `{ fileName: "test.ts" }`, guard on a non-empty `result.binary` (NOT
  * `result.success` — var hoisting trips a TS "used before assigned" diagnostic

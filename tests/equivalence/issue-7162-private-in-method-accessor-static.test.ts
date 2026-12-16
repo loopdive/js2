@@ -6,11 +6,10 @@
 // brand: the constructor and its prototype answer false, #7160); a static
 // private name is in `v` exactly when `v` IS the declaring constructor (a
 // subclass constructor answers false). Non-objects throw TypeError (#7150).
-// Each row is diffed against native JS on the gc (native-first), standalone
+// Each row is diffed against native JS on the standalone
 // and wasi lanes.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const PRELUDE = `
 class C {
@@ -111,8 +110,8 @@ ROWS.push(
 async function expectSameOnAllLanes(body: string): Promise<void> {
   const src = `${PRELUDE}function value(): number { ${body} }\nexport function test(): number { return value(); }`;
   const expected = evaluateAsJs(src).test!();
-  for (const target of [undefined, "standalone", "wasi"] as const) {
-    const lane = target ?? "gc";
+  for (const target of ["standalone", "wasi"] as const) {
+    const lane = target;
     const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
     expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
     const instance = await instantiateWithRuntime(result);

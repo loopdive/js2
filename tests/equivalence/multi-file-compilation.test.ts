@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compileMulti, compileFiles } from "../../src/index.js";
-import { buildImports } from "./helpers.js";
+import { STANDALONE_EQUIVALENCE_OPTIONS, buildImports } from "./standalone-helpers.js";
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
  * Compile multiple virtual files and run the entry file's exports.
  */
 async function compileAndRunMulti(files: Record<string, string>, entryFile: string) {
-  const result = await compileMulti(files, entryFile);
+  const result = await compileMulti(files, entryFile, STANDALONE_EQUIVALENCE_OPTIONS);
   expect(
     result.success,
     `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}\nWAT:\n${result.wat}`,
@@ -125,7 +125,7 @@ describe("compileFiles (disk-based)", () => {
         }`,
       );
 
-      const result = await compileFiles(join(tmpDir, "main.ts"));
+      const result = await compileFiles(join(tmpDir, "main.ts"), STANDALONE_EQUIVALENCE_OPTIONS);
       expect(
         result.success,
         `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`,

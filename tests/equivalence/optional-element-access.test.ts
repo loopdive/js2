@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #2050 — `a?.[i]` optional element access must short-circuit on a nullish base:
 // the index expression (and its side effects) must NOT evaluate (§13.3.9

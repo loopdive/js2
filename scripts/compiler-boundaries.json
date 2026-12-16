@@ -19536,6 +19536,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-repeat-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-repeat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/shared/contracts/promise-members.ts",
       "state": "clean",
       "layer": "foundation"

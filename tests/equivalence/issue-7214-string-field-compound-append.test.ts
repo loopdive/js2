@@ -4,13 +4,11 @@
 // property compound lowering: the field was ToNumber-ed, `f64.add`-ed, and the
 // writeback stored `ref.null`, so the next read trapped ("dereferencing a null
 // pointer", or "illegal cast" with chained calls). `recv.f = recv.f + rhs`
-// worked. Each row is diffed against native JS on gc, standalone and wasi.
+// worked. Each row is diffed against native JS on standalone and wasi.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;
@@ -28,7 +26,7 @@ function decode(f: (i: number) => unknown): string {
 // The wasi lane stringifies an object operand as "[object Object]" and has no
 // RegExp engine for `/ab/g`, under plain `+` exactly as under `+=`; and the test
 // harness cannot instantiate a wasi module that imports `wasi_snapshot_preview1`
-// (an uncaught user throw). Those rows run on gc and standalone.
+// (an uncaught user throw). Those rows run on standalone only.
 const NO_WASI = new Set([
   "object right operand with toString",
   "throwing valueOf (any) propagates RangeError",
@@ -117,7 +115,7 @@ function run(): string { const c = new C(); c.add('z'); return c.f; }`,
 describe("#7214 compound string append on class fields", () => {
   for (const [name, body] of Object.entries(CASES)) {
     it(name, async () => {
-      await expectSameOnLanes(body, NO_WASI.has(name) ? LANES.slice(0, 2) : LANES);
+      await expectSameOnLanes(body, NO_WASI.has(name) ? LANES.filter((l) => l.lane !== "wasi") : LANES);
     });
   }
 });
