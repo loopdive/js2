@@ -9,9 +9,16 @@ import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
+import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
-import { buildFunctionLengthNameSeed, isConstructorBit, markNotConstructor } from "./builtin-function-bodies.js";
+import {
+  buildFunctionLengthNameSeed,
+  isConstructorBit,
+  markBagFlag,
+  markNotConstructor,
+  readBuiltinRealmGlobal,
+} from "./builtin-function-bodies.js";
+import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
   sourceObjectCreate,
@@ -39,6 +46,21 @@ const prototypeDescriptor = (kind: Instr): Instr[] => [
   { op: "i32.or" },
   { op: "f64.convert_i32_u" },
 ];
+/** Define the data property `key` of the object in local `target`. */
+const defineData = (
+  kernel: BuiltinFunctionPrototypeOperands,
+  target: number,
+  key: readonly Instr[],
+  value: readonly Instr[],
+  descriptor: Instr[],
+): Instr[] => [
+  get(target),
+  ...structuredClone(key),
+  ...value,
+  ...descriptor,
+  { op: "call", funcIdx: kernel.defineDataBody },
+  { op: "drop" },
+];
 /**
  * `js.object.init-function(closure, name, length, constructor, ownsCaller)`: the bag, an ordinary object with a null
  * [[Prototype]] (the closure's own [[Prototype]] is %Function.prototype%, which the kernel answers); then
@@ -55,6 +77,8 @@ export function buildSourceFunctionInitDefinition(d: {
   readonly constructorKey: readonly Instr[];
   readonly callerKey: readonly Instr[];
   readonly methodBagType?: number;
+  /** (#8038) Where the realm holds generator functions: the global of %GeneratorPrototype%. */
+  readonly generatorPrototype?: number;
 }): SourceObjectDefinition {
   const { kernel, methodBagType } = d;
   const bag = methodBagType === undefined ? 5 : 6;
@@ -73,14 +97,6 @@ export function buildSourceFunctionInitDefinition(d: {
           { op: "struct.new", typeIdx: methodBagType },
           { op: "extern.convert_any" },
         ];
-  const define = (target: number, key: readonly Instr[], value: readonly Instr[], descriptor: Instr[]): Instr[] => [
-    get(target),
-    ...structuredClone(key),
-    ...value,
-    ...descriptor,
-    { op: "call", funcIdx: kernel.defineDataBody },
-    { op: "drop" },
-  ];
   return {
     locals: [
       { name: "bag", type: { kind: "externref" } },
@@ -98,22 +114,60 @@ export function buildSourceFunctionInitDefinition(d: {
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: define(bag, d.callerKey, [{ op: "ref.null.extern" }], word(CALLER_DESCRIPTOR)),
+        then: defineData(kernel, bag, d.callerKey, [{ op: "ref.null.extern" }], word(CALLER_DESCRIPTOR)),
       },
-      get(3),
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          ...sourceObjectCreate(d.create),
-          { op: "local.set", index: prototype },
-          ...define(prototype, d.constructorKey, [get(0)], word(CONSTRUCTOR_DESCRIPTOR)),
-          ...define(bag, d.prototypeKey, [get(prototype)], prototypeDescriptor(get(3))),
-        ],
-        else: markNotConstructor(kernel, [get(bag)]),
-      },
+      ...generatorOr(d, bag, prototype, [
+        get(3),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...sourceObjectCreate(d.create),
+            { op: "local.set", index: prototype },
+            ...defineData(kernel, prototype, d.constructorKey, [get(0)], word(CONSTRUCTOR_DESCRIPTOR)),
+            ...defineData(kernel, bag, d.prototypeKey, [get(prototype)], prototypeDescriptor(get(3))),
+          ],
+          else: markNotConstructor(kernel, [get(bag)]),
+        },
+      ]),
     ],
   };
+}
+
+/**
+ * (#8038) `otherwise`, unless the kind is a generator's (§15.5.4 InstantiateGeneratorFunctionObject): then its bag
+ * carries the generator-function brand (its [[Prototype]], %GeneratorFunction.prototype%, which the realm does not hold:
+ * the kernel aborts a read of it, `abortIfGeneratorFunction`), and its writable `prototype` is a fresh object that
+ * inherits %GeneratorPrototype% and has no `constructor`.
+ */
+function generatorOr(
+  d: Parameters<typeof buildSourceFunctionInitDefinition>[0],
+  bag: number,
+  prototype: number,
+  otherwise: Instr[],
+): Instr[] {
+  if (d.generatorPrototype === undefined) return otherwise;
+  const { kernel } = d;
+  return [
+    get(3),
+    { op: "i32.const", value: KIND_GENERATOR },
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [
+        ...markBagFlag(kernel, [get(bag)], REALM_BRAND.generatorFunction),
+        ...readBuiltinRealmGlobal(kernel, d.generatorPrototype),
+        { op: "any.convert_extern" },
+        { op: "ref.cast", typeIdx: kernel.objectTypeIdx },
+        { op: "call", funcIdx: d.create.createWithPrototype },
+        { op: "local.set", index: prototype },
+        ...defineData(kernel, bag, d.prototypeKey, [get(prototype)], prototypeDescriptor(get(3))),
+        ...markNotConstructor(kernel, [get(bag)]),
+      ],
+      else: otherwise,
+    },
+  ];
 }
 
 /** (#7354 O2) `js.object.is-constructor(function) -> i32`: IsConstructor of a function object, its bag's bit. */
