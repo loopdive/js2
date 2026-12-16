@@ -4,41 +4,12 @@
 // queue runs when the script is done. Each program prints through `print` (console.log, the native stdout sink the
 // test262 worker reads); node runs the same source and prints once its microtasks have run, and the lines must agree.
 // Each compile takes seconds, so the sub-checks are batched.
-import { afterEach, expect, it, vi } from "vitest";
-import { captureNativeStdout } from "../scripts/test262-native-drain.mjs";
-import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { afterEach, it, vi } from "vitest";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 600_000;
-const PRINT = "var print = function (value) { console.log(value); };\n";
-
-/** The lines node prints for `body` once its jobs have run. */
-async function nodeLines(body: string): Promise<string[]> {
-  const lines: string[] = [];
-  new Function("print", body)((value: unknown) => lines.push(String(value)));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  return lines;
-}
-
-/** The lines the Prepared program of `body` prints; its initializer drains the jobs. */
-async function preparedLines(body: string): Promise<string[]> {
-  const result = await compileAfterRpc(PRINT + body, runnerOptions());
-  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-  const exports = instantiatePreparedArtifact(result).instance.exports;
-  (exports.__module_init as () => void)();
-  const lines: string[] = [];
-  captureNativeStdout(exports, (line: string) => lines.push(line));
-  return lines;
-}
-
-async function printsAsNode(body: string): Promise<void> {
-  const expected = await nodeLines(body);
-  expect(expected.length).toBeGreaterThan(1);
-  expect(await preparedLines(body)).toEqual(expected);
-}
 
 it(
   "reactions and thenable jobs run in node's order, after the script",
@@ -115,13 +86,27 @@ print("sync " + value);`),
 );
 
 it(
-  "a promise of another constructor is the run-time abort by name",
-  async () => {
-    await abortsAtRunTime(
-      `var p = new Promise(function () {}); p.constructor = function () {}; p.then();`,
-      runnerOptions(),
-      "a promise capability of a constructor other than %Promise%",
-    );
-  },
+  "(#8091) then's capability is its SpeciesConstructor's: a @@species constructor, its executor's TypeErrors",
+  async () =>
+    printsAsNode(`var p = new Promise(function (r) { r(1); });
+p.constructor = function () {};
+p.then(function (v) { print("plain " + v); });
+var q = new Promise(function (r) { r(2); });
+var C = function (executor) { print("C " + executor.length + " " + executor.name.length); executor(function (v) { print("C resolve " + v); }, function () {}); };
+q.constructor = {};
+q.constructor[Symbol.species] = C;
+var d = q.then(function (v) { print("q " + v); return v + 1; });
+print(d instanceof C);
+var bad = new Promise(function () {});
+bad.constructor = 1;
+try { bad.then(); } catch (e) { print("bad " + (e instanceof TypeError)); }
+var twice = new Promise(function () {});
+twice.constructor = {};
+twice.constructor[Symbol.species] = function (executor) { executor(undefined, function () {}); executor(function () {}, function () {}); };
+try { twice.then(); print("twice ok"); } catch (e) { print("twice " + e.constructor.name); }
+var none = new Promise(function () {});
+none.constructor = {};
+none.constructor[Symbol.species] = function (executor) { };
+try { none.then(); } catch (e) { print("none " + (e instanceof TypeError)); }`),
   SLOW,
 );
