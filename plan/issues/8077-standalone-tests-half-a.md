@@ -50,14 +50,13 @@ target is standalone, then fix each one in its own file:
   repo's pattern for known gaps) with a `(#8081)` note; a gap with no
   standalone path at all stays on `target: "gc"` explicitly and is listed as
   blocking slice 3 (#8082).
-- **Harness change (shared, reused).** `textBridgePrelude` gains an
-  annotation-free prelude for a JavaScript entry, so a `.js` / `.mjs` test
-  reads string results through the same bridge a `.ts` test uses (before, a
-  JS entry got no bridge at all).
+- **No harness change.** The JS-entry text bridge and the `compileMulti` /
+  `compileProject` wrappers this slice first needed landed with half B
+  (#8066); this branch takes main's harness.
 
 Acceptance: every touched file passes on main and with the flip patch, with
 no case failing that passed on main before (except the deleted host-only
-ones); the JS-entry equivalence files keep their verdicts.
+ones).
 
 ## Result
 
@@ -81,8 +80,7 @@ patch below.
 
 All 162 edited files were re-run on main and with the flip patch; no case that
 passed on main fails in either tree (cases that already failed on main are
-unchanged). The 40 equivalence files with a JS entry keep their verdicts
-(only the four `knownFailures` rows fail).
+unchanged).
 
 ### Retargeted
 
