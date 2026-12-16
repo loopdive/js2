@@ -14,6 +14,7 @@ import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicObjectConstruction } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { RealmConstruction } from "./dynamic-realm-calls.js";
+import { dynamicPromiseConstruction } from "./dynamic-promise.js";
 import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
 import { dynamicSymbolConstruction } from "./dynamic-symbol.js";
 import { dynamicTypedArrayConstruction } from "./dynamic-typed-array.js";
@@ -53,5 +54,7 @@ export function dynamicRealmConstruction(
       return dynamicTypedArrayConstruction(b, instr, ctor.name, args);
     case "collection":
       return dynamicCollectionConstruction(b, instr, ctor, args);
+    case "promise":
+      return dynamicPromiseConstruction(b, instr, args);
   }
 }

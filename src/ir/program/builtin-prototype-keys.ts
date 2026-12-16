@@ -159,6 +159,7 @@ interface RealmFamilyNames {
   readonly buffer: BufferConstructor;
   readonly typedArray: TypedArrayConstructor;
   readonly symbol: "Symbol";
+  readonly promise: "Promise";
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
@@ -220,6 +221,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("buffer", BUFFER_CONSTRUCTORS),
   ...constructors("typedArray", TYPED_ARRAY_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
+  ...constructors("promise", ["Promise"]),
 ]);
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */

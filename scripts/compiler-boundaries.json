@@ -19509,6 +19509,16 @@
       "path": "src/ir/program/dynamic-reflect.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/shared/contracts/promise-members.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-promise.ts",
+      "state": "clean",
+      "layer": "ir-program"
     }
   ]
 }

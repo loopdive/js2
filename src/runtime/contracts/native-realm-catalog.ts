@@ -9,6 +9,7 @@ import {
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
+import { PROMISE_FAMILY } from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 import {
@@ -879,6 +880,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
   ...TYPED_ARRAY_ROW_IDS,
   ...plainObjectIds(REFLECT),
+  ...familyRows(...PROMISE_FAMILY).map(({ id }) => id),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -1097,13 +1099,9 @@ function dateRows(): NativeRealmIntrinsic[] {
     ...members("Date.prototype", legacy, true),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
-/**
- * A family primitive's rows, in `dateRows`' shape: its constructor (identity-only: `length`, `name` and `prototype`;
- * NewTarget defined is its TypeError), its prototype (an ordinary object without the primitive's data, with its
- * `@@toStringTag`), one row per static and method, and the prototype's native `getters`.
- */
-function familyPrimitiveRows(
-  name: "BigInt" | "Symbol",
+/** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
+function familyRows(
+  name: "BigInt" | "Symbol" | "Promise",
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1128,7 +1126,7 @@ function familyPrimitiveRows(
 }
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 const bigintRows = (): NativeRealmIntrinsic[] =>
-  familyPrimitiveRows(
+  familyRows(
     "BigInt",
     1,
     ["ToPrimitive", "NumberToBigInt", "ToBigInt"],
@@ -1148,7 +1146,7 @@ const bigintRows = (): NativeRealmIntrinsic[] =>
  * and the prototype's `@@toPrimitive` is a symbol key it does not model.
  */
 const symbolRows = (): NativeRealmIntrinsic[] =>
-  familyPrimitiveRows(
+  familyRows(
     "Symbol",
     0,
     ["ToString"],
@@ -1401,6 +1399,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
     ...bigintRows(),
     ...symbolRows(),
+    ...familyRows(...PROMISE_FAMILY),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
     ...bufferRows("ArrayBuffer", familyConstructor("ArrayBuffer", 1, ["ToIndex", "AllocateArrayBuffer"])),
