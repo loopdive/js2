@@ -338,6 +338,8 @@
         "src/backend/wasmgc/program/canonical-gc-types.ts",
         "src/backend/wasmgc/program/fused-property-numbers.ts",
         "src/backend/wasmgc/program/fused-property-read.ts",
+        "src/backend/wasmgc/program/number-projection.ts",
+        "src/backend/wasmgc/program/number-regions.ts",
         "src/backend/wasmgc/program/inline-own-data-read.ts",
         "src/backend/wasmgc/program/module-field-reads.ts",
         "src/backend/wasmgc/program/property-read-profile.ts",
@@ -459,6 +461,7 @@
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
         "src/runtime/wasmgc/values/string-substring-body.ts",
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
+        "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -2522,6 +2525,16 @@
     },
     {
       "path": "src/backend/wasmgc/program/fused-property-read.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/number-projection.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/number-regions.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -16250,6 +16263,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-repeat-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18935,6 +18953,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-repeat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/string-method-algorithms.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19536,14 +19559,19 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/runtime/wasmgc/values/string-repeat-body.ts",
+      "path": "src/ir/program/dynamic-generators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-generator-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
     {
-      "path": "src/ir/program/dynamic-string-repeat.ts",
+      "path": "src/backend/wasmgc/resources/native-realm-generators.ts",
       "state": "clean",
-      "layer": "ir-program"
+      "layer": "backend-wasmgc"
     },
     {
       "path": "src/shared/contracts/promise-members.ts",

@@ -157,15 +157,17 @@ export interface CarrierLocalResolver {
 }
 
 /**
- * Whether a mutable local lives in the dynamic carrier: a widened string local (above), or an unannotated binding
- * whose shared inference needs the carrier (`localNeedsDynamicCarrier`, Prepared). Binding storage and the owned-append
- * proof (#8051) both ask this, so a carrier local is never a string builder.
+ * Whether a mutable (non-`const`) local lives in the dynamic carrier: a widened string local (above), or an
+ * unannotated binding whose shared inference needs the carrier (`localNeedsDynamicCarrier`, Prepared). Binding storage,
+ * the owned-append proof (#8051) and the i32-pure names (#8049) all ask this, so a carrier local is never a string
+ * builder and never an i32 counter.
  */
 export function widensLocalToDynamic(
   declaration: ts.VariableDeclaration,
   resolver: CarrierLocalResolver | undefined,
   widenedStringLocals?: ReadonlySet<string>,
 ): boolean {
+  if ((declaration.parent.flags & ts.NodeFlags.Const) !== 0) return false;
   return (
     (ts.isIdentifier(declaration.name) && widenedStringLocals?.has(declaration.name.text) === true) ||
     (!declaration.type && resolver?.localNeedsDynamicCarrier?.(declaration) === true)

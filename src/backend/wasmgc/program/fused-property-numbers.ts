@@ -7,16 +7,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import type { Instr } from "../../../wasm/model/instructions.js";
 import { readIdentityComparison, receiverPaths } from "./receiver-paths.js";
 
-export interface NativeNumberSlots {
-  readonly methodIdentity?: {
-    readonly strictEq: number;
-    readonly getters: ReadonlySet<number>;
-  };
-  readonly isNumber: number;
-  readonly unboxNumber: number;
-  readonly boxedNumber: number;
-  readonly primitiveTests: readonly number[];
-}
+import type { NativeNumberSlots } from "./number-projection.js";
 
 // An adjacent constant and comparison consume the conversion's only stack result.
 // Every signed i31 and exact i32 bound is representable without rounding in f64.

@@ -66,3 +66,26 @@ Measured 2026-12-16, base `origin/main` `485ea27f9b` vs branch:
 | gc / wasi+nativeStrings / standalone ordinary-pipeline bytes, 30 benchmark sources + 2 carrier probes (`.tmp/gcbytes.mts`) | — | identical |
 | suite probe standalone / linear | 3/24 / 0/24 | identical output |
 | test262 IR standalone sample (228 files: compound-assignment, String.prototype.concat) | 224/228 | 224/228, no per-test change |
+
+### Merge with #8049 (2026-12-16)
+
+Main's #8049 (PR #8149) added `widenedLocal(resolver, d)` in `from-ast.ts`, a second copy of the
+`localNeedsDynamicCarrier` arm of `widensLocalToDynamic`, used by `widenDynamic` and by the new `i32PureNamesOf`
+(a carrier local is never an i32-pure name). The two predicates differ only in the #3795 widened-string-locals arm:
+main tested `cx.dynamicStringLocals.has(name)` separately in `widenDynamic` and left it out of `i32PureNamesOf`.
+That omission changes nothing, because a #3795 local has a string-literal initializer and so is never i32-coerced.
+
+Resolution: `widenedLocal` is removed and `widensLocalToDynamic` is the single predicate. `i32PureNamesOf` asks it
+(the top-level call passes `dynamicStringLocals`; nested functions have none). The non-`const` test that each caller
+repeated moves into the predicate. This is safe for all three callers: `widenDynamic` and `i32PureNamesOf` already
+excluded `const`, and the owned-append proof only looks at `let`.
+
+Measured after the merge, `origin/main` `6ee39994c5` vs the merged branch:
+
+| check | main | branch |
+| --- | --- | --- |
+| `src/ir/from-ast.ts` lines | 16799 | 16689 |
+| `check:prepared-bytes` (804 rows) | — | identical output |
+| suite probe standalone | 15/24 | identical output |
+| test262 IR standalone ES5 sample (249 files: compound-assignment, addition, String.prototype.concat, for) | 211/249 | 211/249, no per-test change |
+| tests 8051, 8049, 7291, 3744 | — | 34/34 pass |
