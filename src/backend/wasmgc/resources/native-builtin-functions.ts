@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { COLLECTION_FIELD } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -23,6 +24,7 @@ import {
 import {
   buildBuiltinFunctionAlgorithmDefinition,
   buildBuiltinFunctionInitializer,
+  readBuiltinRealmGlobal,
   buildBuiltinFunctionMatchDefinition,
   buildBuiltinFunctionLiftedDefinition,
   buildBuiltinFunctionCallDefinition,
@@ -44,7 +46,10 @@ import {
   buildBuiltinFunctionWriteOwnStrict,
   buildBuiltinFunctionOwnKeys,
 } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
-import { buildStringExoticIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
+import {
+  buildStringExoticIndexDefinition,
+  buildStringVirtualOwnDescriptorDefinition,
+} from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringKeyOrderDefinition } from "../../../runtime/wasmgc/values/string-own-keys-body.js";
 import {
   buildBuiltinFunctionLookup,
@@ -80,6 +85,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
   NATIVE_ERROR_CONSTRUCTORS,
+  NATIVE_WRAPPER_CONSTRUCTORS,
   initialObjectStringKeys,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -88,6 +94,8 @@ import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers
 
 export { declareNativeBuiltinFunctionRequests as declareNativeBuiltinFunctionResources };
 export interface NativeBuiltinFunctionDependencies {
+  /** (#7350 B3c) The realm's index-key formatter, where an own-key list or a String object's keys format indices. */
+  readonly indexKey?: FunctionReservation;
   readonly requests: NativeBuiltinFunctionRequests;
   readonly closures: NativeClosureReservations;
   readonly closurePlan: NativeClosureDeclarationPlan;
@@ -100,12 +108,16 @@ export interface NativeBuiltinFunctionDependencies {
   /** (#7354 O2) The program's dispatchers a source getter / setter is called through (`nativeInvocationAccessorCalls`). */
   readonly accessorCalls?: { readonly get: FunctionReservation; readonly set: FunctionReservation };
   /**
-   * (#7561) Where the realm holds a wrapper prototype: #3518's wrappers, subtypes of the ordinary object whose own
-   * properties the plain storage holds (a String object's `length`; its indices are the IR's interim abort).
+   * (#7561) Where the realm holds a wrapper prototype: #3518's wrappers, subtypes of the ordinary object.
+   * A String object's length is stored. The lookup also reads its virtual indices.
    */
   readonly wrappers?: NativeRealmWrappers;
   readonly date?: TypeReservation;
+  /** (#7933) The keyed collections' carrier. */
+  readonly collection?: TypeReservation;
   readonly regexp?: TypeReservation;
+  /** (#7932) Where the realm holds the buffer family: the carrier of an ArrayBuffer and a DataView. */
+  readonly buffer?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
   readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
@@ -158,6 +170,8 @@ export interface NativeBuiltinFunctionReservations {
   readonly requests: NativeBuiltinFunctionRequests;
   readonly entries: readonly Entry[];
   readonly functions: Readonly<Record<FunctionRole, FunctionReservation>>;
+  readonly stringVirtualOwn?: FunctionReservation;
+  readonly indexKey?: FunctionReservation;
   readonly globals: {
     readonly realm: GlobalReservation;
     readonly objectPrototype: GlobalReservation;
@@ -206,7 +220,19 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   if (
     required.some((key) => !Object.hasOwn(d, key)) ||
     Object.keys(d).some(
-      (key) => ![...required, "errorCreate", "accessorCalls", "wrappers", "date", "regexp", "algorithms"].includes(key),
+      (key) =>
+        ![
+          ...required,
+          "errorCreate",
+          "accessorCalls",
+          "wrappers",
+          "date",
+          "regexp",
+          "collection",
+          "buffer",
+          "algorithms",
+          "indexKey",
+        ].includes(key),
     )
   )
     fail("unexpected dependency input");
@@ -257,10 +283,27 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     )
       fail("RegExp is not an ordinary carrier with a private matcher slot");
   }
-  if (
-    ordinary.kind !== "struct" ||
-    (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !wrapperSubtypes && !d.date && !d.regexp)
-  )
+  if (d.collection) {
+    const shape = d.collection.object;
+    if (
+      shape.kind !== "struct" ||
+      shape.superTypeIdx !== objects.typeIndex ||
+      shape.fields.length !== COLLECTION_FIELD.size + 1
+    )
+      fail("a keyed collection is not an ordinary carrier with its private entry slots");
+  }
+  if (d.buffer) {
+    const shape = d.buffer.object;
+    if (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true)
+      fail("the buffer carrier is not a final subtype of the ordinary carrier");
+  }
+  const subtyped =
+    wrapperSubtypes ||
+    d.date !== undefined ||
+    d.regexp !== undefined ||
+    d.collection !== undefined ||
+    d.buffer !== undefined;
+  if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
     dd.closures !== d.closures ||
@@ -313,12 +356,13 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
     ...partialOwnKeys,
   ]),
 ];
-function resourceKeys(requests: NativeBuiltinFunctionRequests): readonly string[] {
+function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
   return [
     key + ":realm-type",
     ...["realm", "object-prototype", "state", "realm-ready"].map((role) => key + ":global:" + role),
     ...functionRoles.map((role) => key + ":function:" + role),
+    ...(holdsString ? [key + ":function:stringVirtualOwn"] : []),
     ...requests.requirements.intrinsics.flatMap((row) =>
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
@@ -333,10 +377,13 @@ export function reserveNativeBuiltinFunctionResources(
 ): NativeBuiltinFunctionReservations {
   if (tx.state !== "reserving") fail("invalid reservation phase");
   if (d.date) tx.assertTypeReservation(d.date);
+  if (d.collection) tx.assertTypeReservation(d.collection);
   if (d.regexp) tx.assertTypeReservation(d.regexp);
+  if (d.buffer) tx.assertTypeReservation(d.buffer);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
-  const keys = Object.freeze(resourceKeys(d.requests));
+  const holdsString = d.wrappers?.selectors.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")) === true;
+  const keys = Object.freeze(resourceKeys(d.requests, holdsString));
   tx.assertReservationKeysAvailable(keys);
   const key = d.requests.requirements.key,
     realmType = tx.reserveType(key + ":realm-type", createBuiltinFunctionRealmType(key + ":realm"));
@@ -422,6 +469,18 @@ export function reserveNativeBuiltinFunctionResources(
       ]),
     ),
   ) as Readonly<Record<FunctionRole, FunctionReservation>>;
+  const stringVirtualOwn = holdsString
+    ? tx.reserveFunction(key + ":function:stringVirtualOwn", key + ":stringVirtualOwn", {
+        params: [
+          {
+            kind: "ref",
+            typeIdx: d.descriptorDependencies.storageDependencies.lookupDependencies.layouts.object.typeIndex,
+          },
+          ext,
+        ],
+        results: [{ kind: "ref_null", typeIdx: entryRef.typeIdx }],
+      })
+    : undefined;
   const globals = Object.freeze({ realm, objectPrototype, state, realmReady });
   const objects = Object.freeze(
     (d.requests.requirements.objects ?? []).map(({ id }) =>
@@ -444,6 +503,8 @@ export function reserveNativeBuiltinFunctionResources(
     requests: d.requests,
     entries: Object.freeze(entries),
     functions,
+    ...(stringVirtualOwn && { stringVirtualOwn }),
+    ...(d.indexKey && { indexKey: d.indexKey }),
     globals,
     objects,
     ...(unmodelled ? { unmodelled } : {}),
@@ -459,6 +520,7 @@ export function reserveNativeBuiltinFunctionResources(
     keys,
     functions: Object.freeze([
       ...Object.values(functions),
+      ...(stringVirtualOwn ? [stringVirtualOwn] : []),
       ...entries.flatMap((row) => [row.algorithm, row.lifted, row.getter]),
       ...(unmodelled ? [unmodelled.dispatch, ...unmodelled.rows.map((row) => row.abort)] : []),
       ...(d.errorCreate ? [d.errorCreate] : []),
@@ -654,6 +716,7 @@ function operands(
     writeOwn: pack.functions.writeOwn.handle,
     getPrototypeOf: pack.functions.getPrototypeOf.handle,
     lookup: pack.functions.lookup.handle,
+    ...(pack.stringVirtualOwn && { stringVirtualOwn: pack.stringVirtualOwn.handle }),
     isExtensible: pack.functions.isExtensible.handle,
     ...(pack.requests.requirements.nonExtensibleObjects && { nonExtensibleObjects: true as const }),
     sameValue: dd.sameValue.sameValue.handle,
@@ -730,19 +793,11 @@ export function fillNativeBuiltinFunctionResources(
     fill(role, buildBuiltinFunctionSlotDefinition(d, slot));
   fill("objectPrototype", {
     locals: [],
-    body: [
-      { op: "call", funcIdx: d.initializer },
-      { op: "global.get", index: d.objectPrototype },
-    ],
+    body: readBuiltinRealmGlobal(d, d.objectPrototype),
   });
   fill("realmIdentity", {
     locals: [],
-    body: [
-      { op: "call", funcIdx: d.initializer },
-      { op: "global.get", index: d.realm },
-      { op: "ref.as_non_null" },
-      { op: "extern.convert_any" },
-    ],
+    body: [...readBuiltinRealmGlobal(d, d.realm), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
   });
   if (pack.unmodelled) tx.fillFunction(pack.unmodelled.dispatch, buildUnmodelledDispatch(d));
   fill("findOwn", buildBuiltinFunctionFindOwn(d));
@@ -752,20 +807,38 @@ export function fillNativeBuiltinFunctionResources(
   fill("defineData", buildBuiltinFunctionDefine(d, "data"));
   fill("defineAccessor", buildBuiltinFunctionDefine(d, "accessor"));
   fill("defineAttributes", buildBuiltinFunctionDefine(d, "attributes"));
-  fill("deleteOwn", buildBuiltinFunctionDeleteOwn(d));
+  fill(
+    "deleteOwn",
+    buildBuiltinFunctionDeleteOwn({
+      ...d,
+      mappedArguments: owner.dependencies.descriptorDependencies.access.uses.some(
+        (use) => use.feature === "js.object.bind-argument",
+      ),
+    }),
+  );
   fill("isExtensible", buildBuiltinFunctionExtensibility(d, false));
   fill("preventExtensions", buildBuiltinFunctionExtensibility(d, true));
   fill("writeOwn", buildBuiltinFunctionWriteOwn(d));
   fill("writeOwnStrict", buildBuiltinFunctionWriteOwnStrict(d));
-  fill(
-    "arrayIndex",
-    buildStringExoticIndexDefinition({
-      anyStrTypeIdx: lookup.strings.layout.anyStrTypeIdx,
-      nativeStrTypeIdx: lookup.strings.layout.nativeStrTypeIdx,
-      nativeStrDataTypeIdx: lookup.strings.layout.nativeStrDataTypeIdx,
-      flattenIdx: lookup.flatten.flatten.handle,
-    }),
-  );
+  const stringLayout = {
+    anyStrTypeIdx: lookup.strings.layout.anyStrTypeIdx,
+    nativeStrTypeIdx: lookup.strings.layout.nativeStrTypeIdx,
+    nativeStrDataTypeIdx: lookup.strings.layout.nativeStrDataTypeIdx,
+    flattenIdx: lookup.flatten.flatten.handle,
+  };
+  fill("arrayIndex", buildStringExoticIndexDefinition(stringLayout));
+  if (pack.stringVirtualOwn) {
+    tx.fillFunction(
+      pack.stringVirtualOwn,
+      buildStringVirtualOwnDescriptorDefinition({
+        ...stringLayout,
+        objectTypeIdx: d.objectTypeIdx,
+        stringObjectTypeIdx: tx.physicalIndex(owner.dependencies.wrappers!.layouts.types.String),
+        propEntryTypeIdx: d.entryTypeIdx,
+        indexIdx: pack.functions.arrayIndex.handle,
+      }),
+    );
+  }
   fill(
     "keyBefore",
     buildStringKeyOrderDefinition({
@@ -774,7 +847,15 @@ export function fillNativeBuiltinFunctionResources(
       arrayIndex: pack.functions.arrayIndex.handle,
     }),
   );
-  fill("ownKeys", buildBuiltinFunctionOwnKeys(d));
+  const stringKeys =
+    pack.stringVirtualOwn && pack.indexKey
+      ? {
+          wrapperTypeIdx: tx.physicalIndex(owner.dependencies.wrappers!.layouts.types.String),
+          anyStrTypeIdx: stringLayout.anyStrTypeIdx,
+          indexKey: pack.indexKey.handle,
+        }
+      : undefined;
+  fill("ownKeys", buildBuiltinFunctionOwnKeys(d, stringKeys));
   fill("lookup", buildBuiltinFunctionLookup(d));
   fill("get", buildBuiltinFunctionGet(d));
   fill("has", buildBuiltinFunctionHas(d));

@@ -5,7 +5,7 @@
 // indices. Parameters bind left to right, a pattern's defaults after the defaults before it. Each compile takes
 // seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -65,6 +65,41 @@ it(
     );
     expect(await refusal(`function g({ a = b }, b) { return a; } var out = g({});`)).toContain(
       "ir/from-ast: a parameter reads a binding in its TDZ (g)",
+    );
+  },
+  SLOW,
+);
+
+it(
+  "catch object bindings shadow outer names, initialize in order and propagate abrupt reads through finally",
+  async () =>
+    agreesWithNode(
+      `
+var f = 17, out = "";
+try { throw { f: 4, nested: {} }; }
+catch ({ f, next = f + 2, nested: { value = next } }) { f++; out += f + ":" + value; }
+out += ":" + f;
+var cause = { get x() { out += "x"; throw 4; }, get y() { out += "y"; } };
+try {
+  try { throw cause; } catch ({ x, y }) { out += "handler"; } finally { out += "!"; }
+} catch (e) { out += e; }
+try { try { throw null; } catch ({}) { out += "handler"; } } catch (e) { out += e.name; }`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "refuses catch initializers that read uninitialized bindings and nested arrays needing arbitrary iteration",
+  async () => {
+    for (const pattern of ["x = typeof x", "x = y, y = 4"]) {
+      expect(await refusal(`var x = 1, y = 2; try { throw {}; } catch ({ ${pattern} }) {}`, runnerOptions())).toContain(
+        "reads a binding in its TDZ",
+      );
+    }
+    expect(await refusal(`try { throw { v: "ab" }; } catch ({ v: [a, b] }) {}`, runnerOptions())).toContain(
+      "destructuring catch param",
     );
   },
   SLOW,

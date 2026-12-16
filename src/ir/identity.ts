@@ -154,6 +154,11 @@ export interface BuildIrUnitInventoryOptions {
   readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
   /** Optional checker used to resolve module edges before the syntactic fallback. */
   readonly checker?: ts.TypeChecker;
+  /**
+   * Every constructor and method of a class directly inside a unit is a terminal unit, whatever the class's shape:
+   * the function-object lane's class value lowers each member from its own declaration (`class-values.ts`).
+   */
+  readonly nestedClassMemberUnits?: boolean;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -1136,7 +1141,9 @@ class SourceInventoryBuilder {
         (ts.isGetAccessorDeclaration(functionalMember) || ts.isSetAccessorDeclaration(functionalMember));
       const promoteNestedOrdinary =
         directNestedClass &&
-        (isBoundedPreparedNestedOrdinaryClass(node) || fieldCallInventoryCandidate) &&
+        (this.options.nestedClassMemberUnits ||
+          isBoundedPreparedNestedOrdinaryClass(node) ||
+          fieldCallInventoryCandidate) &&
         (ts.isConstructorDeclaration(functionalMember) || ts.isMethodDeclaration(functionalMember));
       const promoteNestedMember = promoteNestedAccessor || promoteNestedOrdinary;
 

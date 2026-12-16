@@ -8,21 +8,9 @@ import { readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { indexKey } from "./dynamic-array-like.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { positions, stringLength } from "./string-positions.js";
+import { holdsLiteral } from "./string-operands.js";
 
-/** Append the search and answer whether the flags contain a given ASCII letter. */
-export function hasFlag(b: ObjectStaticBuilders, body: IrInstr[], flags: IrValueId, letter: string): IrValueId {
-  const [text, needle, index] = Array.from({ length: 3 }, b.fresh);
-  const p = positions(b.fresh, body),
-    zero = p.constant(0);
-  body.push(
-    b.text(letter, text),
-    carried(text, needle),
-    realmCall("js.object.string-index-of", [flags, needle, zero], index),
-  );
-  return p.below(p.constant(-1), index);
-}
-
-function setIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
+export function setLastIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
   const ok = b.fresh();
   return [
     realmCall("js.object.set", [regexp, key, value, regexp], ok),
@@ -76,7 +64,7 @@ function advance(
     ...body,
     { kind: "binary", op: "f64.add", lhs: index, rhs: amount, result: next, resultType: F64 },
     b.intrinsic(instr, "js.number.box", [next], boxed),
-    ...setIndex(b, regexp, last.key, boxed),
+    ...setLastIndex(b, regexp, last.key, boxed),
   ];
 }
 
@@ -91,8 +79,8 @@ export function globalMatch(
   result: IrValueId,
 ): IrInstr[] {
   const body: IrInstr[] = [];
-  const u = hasFlag(b, body, flags, "u"),
-    v = hasFlag(b, body, flags, "v");
+  const u = holdsLiteral(b, body, flags, "u"),
+    v = holdsLiteral(b, body, flags, "v");
   const [
     unicode,
     zero,
@@ -125,7 +113,7 @@ export function globalMatch(
     b.intrinsic(instr, "js.number.box", [zero], boxed),
     b.text("lastIndex", keyText),
     carried(keyText, last),
-    ...setIndex(b, regexp, last, boxed),
+    ...setLastIndex(b, regexp, last, boxed),
     realmCall("js.object.create-array", [zero], array),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     numberConst(1, one),

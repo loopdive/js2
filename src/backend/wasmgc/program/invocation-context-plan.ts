@@ -6,6 +6,7 @@ import type { InvocationContextSlots } from "../../../wasm/model/module-records.
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { guardedEntrySites } from "./guarded-prototype-methods.js";
 import { consumesArguments, incomingContext, invocationExpression, usesAfterCall } from "./invocation-scope.js";
 
 export function planInvocationContext(mod: PhysicalModuleStorage, slots: InvocationContextSlots) {
@@ -43,7 +44,7 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
   );
   const ownedBodies = new Map<number, Instr[]>();
   let privateMask = 7;
-  let hasPrototypeMethod = false;
+  const entrySites = slots.sourceMethods && guardedEntrySites(slots.sourceMethods);
   const immutableSignatures = new Set(mod.tags.map((t) => t.typeIdx));
   for (const g of mod.globals)
     walkInstructionDag(g.init, (i) => {
@@ -70,7 +71,7 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
       local[f] = 7;
     }
     const inspect = (i: Instr, mask: number) => {
-      if (i.op === "struct.new" && i.prototypeMethod) hasPrototypeMethod = true;
+      entrySites?.inspect(i);
       if (i.op === "ref.func") addr(i.funcIdx);
       if ("blockType" in i && i.blockType.kind === "type") immutableSignatures.add(i.blockType.typeIdx);
       const callee = target(i);
@@ -157,7 +158,7 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
   }
   return {
     entries,
-    hasPrototypeMethod,
+    entrySites,
     semanticMasks: need.slice(0, n).map((m) => m & privateMask),
     adaptCalls,
     privateMask,

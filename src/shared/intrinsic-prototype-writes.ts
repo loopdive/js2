@@ -44,6 +44,7 @@
 import { forEachChild, ts } from "../ts-api.js";
 import { isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
 import { isBindingSiteName, isStoreTarget, isTypePosition, skipOuterExpressions } from "./binding-writes.js";
+import { isDirectEvalCall } from "./body-references-own-this.js";
 
 export type PatchableIntrinsic = "Array" | "Boolean" | "Function" | "Number" | "Object" | "RegExp" | "String";
 
@@ -135,6 +136,15 @@ export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).dynamicCodeReferences.length > 0;
 }
 
+/** The {@link PrototypeUse.dynamicCodeReferences} that are the callee of a direct `eval(…)` call (§19.2.1.1). */
+export function sourceDirectEvalCallees(sourceFile: ts.SourceFile): readonly ts.Expression[] {
+  return prototypeUse(sourceFile).dynamicCodeReferences.filter((reference) => {
+    let callee: ts.Node = reference;
+    while (ts.isParenthesizedExpression(callee.parent)) callee = callee.parent;
+    return isDirectEvalCall(callee.parent) && callee.parent.expression === callee;
+  });
+}
+
 /**
  * Whether a binding named `name` may be written by a route that is no identifier write of it: code the source does
  * not spell, a reflective route, or a member of that name stored, deleted or defined on any object. A script binding
@@ -214,17 +224,17 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       const name = referencedName(node);
       if (name !== undefined) {
         const reference = node as ts.Expression;
-        if (PATCHABLE.has(name) && !isInertUse(reference)) {
+        if (PATCHABLE.has(name) && !isInertIntrinsicUse(reference)) {
           found.escapes.add(name as PatchableIntrinsic);
           const method = name === "String" ? arrayCallbackMethod(reference) : undefined;
           if (method === undefined) found.mayPatch.add(name as PatchableIntrinsic);
           else callbacks.push({ intrinsic: "String", method });
         }
-        if (GLOBAL_OBJECT_NAMES.has(name) && !isInertUse(reference)) found.globalObjectEscapes = true;
+        if (GLOBAL_OBJECT_NAMES.has(name) && !isInertIntrinsicUse(reference)) found.globalObjectEscapes = true;
         if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference))
           found.dynamicCodeReferences.push(reference);
       }
-      if (node.kind === ts.SyntaxKind.ThisKeyword && !isInertUse(node as ts.Expression))
+      if (node.kind === ts.SyntaxKind.ThisKeyword && !isInertIntrinsicUse(node as ts.Expression))
         found.globalObjectEscapes = true;
       const written = writtenName(node);
       if (written !== undefined) {
@@ -349,7 +359,7 @@ function isPrototypeReadOrOperand(reference: ts.Expression): boolean {
  * `new`, the object of a member access (a computed key only as a literal other
  * than `"prototype"`), and a `typeof`, `instanceof` or equality operand.
  */
-function isInertUse(reference: ts.Expression): boolean {
+export function isInertIntrinsicUse(reference: ts.Expression): boolean {
   const use = outermost(reference);
   const user = use.parent;
   if ((ts.isCallExpression(user) || ts.isNewExpression(user)) && user.expression === use) return true;
@@ -376,17 +386,43 @@ function nameText(node: ts.Node): string | undefined {
   return undefined;
 }
 
-/** The name `node` stores into, deletes or defines: `x.k = v`, `delete x.k`, `k = v`, `Object.defineProperty(x, "k", …)`. */
+/**
+ * The name `node` stores into, deletes or defines: `x.k = v`, `delete x.k`, `k = v`, `Object.defineProperty(x, "k", …)`,
+ * (#8005) `Reflect.set(x, "k", v)`, `Reflect.deleteProperty(x, "k")`.
+ */
 function writtenName(node: ts.Node): string | undefined {
   if (ts.isPropertyAccessExpression(node)) return isOwnWriteTarget(node) ? node.name.text : undefined;
   if (ts.isElementAccessExpression(node)) {
     return isOwnWriteTarget(node) ? nameText(skipOuterExpressions(node.argumentExpression)) : undefined;
   }
   if (ts.isIdentifier(node)) return isOwnWriteTarget(node) ? node.text : undefined;
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+  if (!ts.isCallExpression(node)) return undefined;
+  const callee = node.expression;
+  const defines = ts.isPropertyAccessExpression(callee) && callee.name.text === "defineProperty";
   const key = node.arguments[1];
-  return node.expression.name.text === "defineProperty" && key !== undefined ? nameText(key) : undefined;
+  return (defines || reflectKeyedWrite(callee) !== undefined) && key !== undefined ? nameText(key) : undefined;
 }
+
+/** (#8005) The Reflect functions that write a member by a key operand, by what the write does to the member. */
+const REFLECT_KEYED_WRITERS: Readonly<Record<string, "installs" | "removes">> = {
+  set: "installs",
+  deleteProperty: "removes",
+};
+
+/**
+ * What `node`, `Reflect.set` or `Reflect.deleteProperty` (by any spelling {@link referencedName} reads), does to the
+ * member it writes, if it is one.
+ */
+function reflectKeyedWrite(node: ts.Node): "installs" | "removes" | undefined {
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
+  const name = referencedName(node);
+  return name !== undefined && Object.hasOwn(REFLECT_KEYED_WRITERS, name) && isReflect(node.expression)
+    ? REFLECT_KEYED_WRITERS[name]
+    : undefined;
+}
+
+/** The global `Reflect`, through wrappers. */
+const isReflect = (node: ts.Expression): boolean => referencedName(skipOuterExpressions(node)) === "Reflect";
 
 /** `node` is the name of a member read or write (`o.<name>`), not a spelling of the name itself. */
 function isMemberName(node: ts.Identifier): boolean {
@@ -400,10 +436,12 @@ const DEFINE_NAMES: ReadonlySet<string> = new Set(["defineProperty", "defineProp
  * A member may be installed under a name the source does not spell:
  *   - a store `x[e] = v` or a computed literal key `{ [e]: v }` whose `e` is no
  *     constant;
- *   - `defineProperty` called directly (by any spelling the walk reads:
- *     `Object.defineProperty`, `Object["defineProperty"]`) with a key that is
- *     no constant, or reached any other way (an alias, `.call`, `.apply`), and
- *     `defineProperties` reached other than as a direct call;
+ *   - `defineProperty` or (#8005) `Reflect.set` called directly (by any
+ *     spelling the walk reads: `Object.defineProperty`,
+ *     `Object["defineProperty"]`) with a key that is no constant, or reached
+ *     any other way (an alias, `.call`, `.apply`), and `defineProperties`
+ *     reached other than as a direct call; (#8005) `Reflect` itself other than
+ *     as the object of a member with a literal name or `typeof Reflect`;
  *   - a mention of a built-in that makes keys from data or an exotic object:
  *     `Proxy`, `fromEntries`, and `JSON` other than `typeof JSON` and
  *     `JSON.stringify` (assert.js's value formatter).
@@ -413,22 +451,29 @@ function installsUnspelledMember(node: ts.Node): boolean {
   if (ts.isComputedPropertyName(node)) return !isConstantKey(node.expression);
   const name = referencedName(node);
   if (name === undefined) return false;
-  if (DEFINE_NAMES.has(name)) {
+  if (DEFINE_NAMES.has(name) || reflectKeyedWrite(node) === "installs") {
     const use = outermost(node as ts.Expression);
     const call = use.parent;
     if (!ts.isCallExpression(call) || call.expression !== use) return true;
     const key = call.arguments[1];
-    return name === "defineProperty" && key !== undefined && !isConstantKey(key);
+    return name !== "defineProperties" && key !== undefined && !isConstantKey(key);
+  }
+  if (name === "Reflect" && ts.isIdentifier(node)) {
+    const member = memberOn(node);
+    return !isTypeofOperand(node) && (member === undefined || referencedName(member) === undefined);
   }
   if (name === "Proxy" || name === "fromEntries") return true;
   if (name !== "JSON") return false;
   const use = outermost(node as ts.Expression);
   const user = use.parent;
   return !(
-    ts.isTypeOfExpression(user) ||
+    isTypeofOperand(node as ts.Expression) ||
     (ts.isPropertyAccessExpression(user) && user.expression === use && user.name.text === "stringify")
   );
 }
+
+/** `node` (through wrappers) is the operand of `typeof`. */
+const isTypeofOperand = (node: ts.Expression): boolean => ts.isTypeOfExpression(outermost(node).parent);
 
 /** What a mention of `Object.create` (by any spelling the walk reads) makes from: its prototype, `null` if not called. */
 function createdFrom(node: ts.Node): ts.Expression | null | undefined {

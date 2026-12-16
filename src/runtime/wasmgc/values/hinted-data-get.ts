@@ -1,18 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr } from "../../../wasm/model/instructions.js";
-import type { BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
+import {
+  BUILTIN_REALM_INITIALIZED,
+  branchOnBuiltinMetadata,
+  type BuiltinFunctionDefinition,
+} from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
+import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryField, holdsIdentityOnlyObject } from "./builtin-function-property-bodies.js";
+import { i32Const as n, localGet as get, localSet as set } from "./emit-idioms.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
 const empty = { kind: "empty" } as const;
 
 /** Read a live own data descriptor, or a parent data descriptor after proving the receiver lacks the key. */
@@ -34,12 +37,14 @@ export function buildHintedDataGet(
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
     { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx },
   ];
-  const rejectStringWrapper: Instr[] =
+  const rejectStringWrapper = (): Instr[] =>
     stringWrapperType === undefined ? [] : [get(base), { op: "ref.test", typeIdx: stringWrapperType }, miss];
-  const rejectIdentityOnly = (): Instr[] =>
-    holdsIdentityOnlyObject(d)
-      ? [...objectField(OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }, miss]
-      : [];
+  const rejectIdentityOnly = (): Instr[] => [
+    ...objectField(OBJECT_FIELD.flags),
+    n(BUILTIN_IDENTITY_ONLY_FLAG),
+    { op: "i32.and" },
+    miss,
+  ];
   const returnHintedData = (): Instr => ({
     op: "block",
     blockType: empty,
@@ -63,6 +68,97 @@ export function buildHintedDataGet(
       { op: "return" },
     ],
   });
+  const ready = (): Instr[] => [
+    { op: "global.get", index: d.state },
+    n(BUILTIN_REALM_INITIALIZED),
+    { op: "i32.ne" },
+    miss,
+  ];
+  const checkedKey = (): Instr[] => [
+    get(1),
+    { op: "any.convert_extern" },
+    { op: "local.tee", index: key },
+    { op: "ref.test", typeIdx: hashedStringType },
+    { op: "i32.eqz" },
+    miss,
+  ];
+  const readTable = (): Instr[] => [...objectField(OBJECT_FIELD.props), set(map), returnHintedData()];
+  // A hint miss does not establish absence. Only an unoccupied slot after known
+  // unequal hashes admits a read from the parent.
+  const requireAbsent = (): Instr[] => [
+    get(key),
+    { op: "ref.cast", typeIdx: hashedStringType },
+    { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
+    { op: "local.tee", index: hash },
+    { op: "i32.eqz" },
+    miss,
+    get(hash),
+    set(probe),
+    proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2),
+  ];
+  const ordinary: Instr = {
+    op: "block",
+    blockType: empty,
+    body: [
+      ...ready(),
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "local.tee", index: base },
+      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      { op: "i32.eqz" },
+      miss,
+      ...checkedKey(),
+      ...(holdsIdentityOnlyObject(d) ? rejectIdentityOnly() : []),
+      ...readTable(),
+      // A string wrapper might have a virtual own index, even on an empty-table miss.
+      ...rejectStringWrapper(),
+      ...requireAbsent(),
+      ...objectField(OBJECT_FIELD.proto),
+      { op: "local.tee", index: base },
+      { op: "ref.is_null" },
+      miss,
+      ...rejectStringWrapper(),
+      // An identity-only parent may have unknown keys. Accept only a live data hit.
+      ...readTable(),
+    ],
+  };
+  const body: Instr[] = [ordinary];
+  const parent = d.entries[0];
+  if (parent?.behavior === "function-prototype") {
+    // Source closures store own properties in a bag. Its null prototype is not
+    // the closure's implicit Function.prototype, whose bag must be read live.
+    const bag = (typeIdx: number): Instr[] => [
+      { op: "struct.get", typeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+      { op: "any.convert_extern" },
+      { op: "local.tee", index: base },
+      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      { op: "i32.eqz" },
+      miss,
+      ...rejectIdentityOnly(),
+      ...readTable(),
+    ];
+    body.push({
+      op: "block",
+      blockType: empty,
+      body: [
+        get(0),
+        { op: "any.convert_extern" },
+        { op: "local.tee", index: base },
+        { op: "ref.test", typeIdx: d.rootTypeIdx },
+        { op: "i32.eqz" },
+        miss,
+        ...ready(),
+        ...checkedKey(),
+        ...branchOnBuiltinMetadata(d, base),
+        get(base),
+        { op: "ref.cast", typeIdx: d.rootTypeIdx },
+        ...bag(d.rootTypeIdx),
+        ...requireAbsent(),
+        { op: "global.get", index: parent.singleton },
+        ...bag(parent.typeIdx),
+      ],
+    });
+  }
   return {
     locals: [
       { name: "hintObject", type: { kind: "anyref" } },
@@ -73,56 +169,6 @@ export function buildHintedDataGet(
       { name: "occupiedHash", type: { kind: "i32" } },
       { name: "probe", type: { kind: "i32" } },
     ],
-    body: [
-      {
-        op: "block",
-        blockType: empty,
-        body: [
-          { op: "global.get", index: d.state },
-          n(2),
-          { op: "i32.ne" },
-          miss,
-          get(0),
-          { op: "any.convert_extern" },
-          { op: "local.tee", index: base },
-          { op: "ref.test", typeIdx: d.objectTypeIdx },
-          { op: "i32.eqz" },
-          miss,
-          get(1),
-          { op: "any.convert_extern" },
-          { op: "local.tee", index: key },
-          { op: "ref.test", typeIdx: hashedStringType },
-          { op: "i32.eqz" },
-          miss,
-          ...rejectIdentityOnly(),
-          ...objectField(OBJECT_FIELD.props),
-          set(map),
-          returnHintedData(),
-          // String [[GetOwnProperty]] checks stored own descriptors before virtual indices.
-          // An exact live data hit is final. A table miss cannot prove the property absent.
-          ...rejectStringWrapper,
-          get(key),
-          { op: "ref.cast", typeIdx: hashedStringType },
-          { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
-          { op: "local.tee", index: hash },
-          { op: "i32.eqz" },
-          miss,
-          // A null slot ends the receiver's linear probe chain. Only skip an
-          // occupied slot if its cached string hash proves the key differs.
-          get(hash),
-          set(probe),
-          proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2),
-          ...objectField(OBJECT_FIELD.proto),
-          { op: "local.tee", index: base },
-          { op: "ref.is_null" },
-          miss,
-          ...rejectStringWrapper,
-          ...rejectIdentityOnly(),
-          ...objectField(OBJECT_FIELD.props),
-          set(map),
-          returnHintedData(),
-        ],
-      },
-    ],
+    body,
   };
 }

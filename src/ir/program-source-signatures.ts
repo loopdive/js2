@@ -205,6 +205,7 @@ function functionDeclarationContract(
                 typeNodeToIr(returnNode, unit.displayName))
               : (checkerInferredCallableResult(checker, declaration, unit.displayName) ??
                 dynamic.propagatedResult(declaration, propagated && lowerTypeToIrType(propagated.returnType)));
-  const signature = sourceCallSignature(declaration, params as IrType[], result, isAsync === true, dynamic.resolver);
+  const funcKind = declaration.asteriskToken ? "generator" : isAsync ? "async" : "regular";
+  const signature = sourceCallSignature(declaration, params as IrType[], result, funcKind, dynamic.resolver);
   return { signature, bodyResult: result };
 }

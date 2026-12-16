@@ -18,6 +18,11 @@ export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean 
   return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing)) === 0;
 }
 
+/** A `let` or `const` list: neither a `var` list nor a resource (`using`, `await using`) list. */
+export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
+}
+
 /**
  * (#7377) Which `var` lists a pipeline's module initializer models as script vars:
  *
@@ -56,6 +61,11 @@ const ARRAY_UNSCOPABLES = new Set([
   "values",
 ]);
 
+/** Names for which a native object-environment lookup can use HasProperty alone. */
+export function preparedWithBindingName(name: string): boolean {
+  return !ARRAY_UNSCOPABLES.has(name);
+}
+
 /** TypeScript suppresses symbol-at-location in a with body. A var declaration still
  * belongs to its lexical variable environment, irrespective of where its write lands. */
 export function withVarDeclarationSymbol(
@@ -92,7 +102,7 @@ export function preparedWithVarInitializers(body: ts.Statement): readonly WithVa
     for (const { name, initializer } of statement.declarationList.declarations) {
       if (!ts.isIdentifier(name)) return false;
       if (!initializer) continue;
-      if (ARRAY_UNSCOPABLES.has(name.text) || !isLiteralVarInitializer(initializer)) return false;
+      if (!preparedWithBindingName(name.text) || !isLiteralVarInitializer(initializer)) return false;
       writes.push({ name, initializer });
     }
     return true;
@@ -100,7 +110,7 @@ export function preparedWithVarInitializers(body: ts.Statement): readonly WithVa
   return collect(body) ? writes : undefined;
 }
 
-function isLiteralVarInitializer(value: ts.Expression): boolean {
+export function isLiteralVarInitializer(value: ts.Expression): boolean {
   return (
     ts.isStringLiteralLike(value) ||
     ts.isNumericLiteral(value) ||
@@ -127,7 +137,7 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
     if (ts.isWithStatement(container)) {
       if (model !== "with-for-in-heads" || preparedWithVarInitializers(container.statement) === undefined) return false;
     } else if (!SCRIPT_STATEMENT_CONTAINERS.has(container.kind)) return false;
-    if (ts.isCatchClause(container) && catchParameterIsRedeclared(container, node)) return false;
+    if (ts.isCatchClause(container) && catchParameterIsRedeclared(container, node.declarations)) return false;
   }
   return true;
 }
@@ -205,11 +215,14 @@ const SCRIPT_STATEMENT_CONTAINERS: ReadonlySet<ts.SyntaxKind> = new Set([
 ]);
 
 /**
- * Whether `list` declares a name the catch parameter binds. With a pattern
- * parameter that is an early error (B.3.5 exempts only an identifier), so a
- * match refuses a program that does not compile anyway.
+ * Whether one of `declarations` declares a name the catch parameter binds (B.3.5: a `var` in the catch body that
+ * shares the parameter's name names the parameter there). With a pattern parameter that is an early error (B.3.5
+ * exempts only an identifier), so a match refuses a program that does not compile anyway.
  */
-function catchParameterIsRedeclared(clause: ts.CatchClause, list: ts.VariableDeclarationList): boolean {
+export function catchParameterIsRedeclared(
+  clause: ts.CatchClause,
+  declarations: readonly ts.VariableDeclaration[],
+): boolean {
   const parameter = clause.variableDeclaration?.name;
   if (parameter === undefined) return false;
   const names = (name: ts.BindingName): string[] =>
@@ -217,7 +230,7 @@ function catchParameterIsRedeclared(clause: ts.CatchClause, list: ts.VariableDec
       ? [name.text]
       : name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : names(element.name)));
   const parameterNames = new Set(names(parameter));
-  return list.declarations.some((declaration) => names(declaration.name).some((name) => parameterNames.has(name)));
+  return declarations.some((declaration) => names(declaration.name).some((name) => parameterNames.has(name)));
 }
 
 /** A modelled `var` list (`isModuleInitVarList`) has persistent globals; any other `var` still needs hoisting support. */
@@ -232,7 +245,7 @@ export function moduleInitContainsNestedVar(statements: readonly ts.Statement[],
     ) {
       return false;
     }
-    if (ts.isVariableDeclarationList(node) && (node.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0) {
+    if (ts.isVariableDeclarationList(node) && !isLetOrConstDeclarationList(node)) {
       return true;
     }
     return ts.forEachChild(node, findVarDecl) === true;

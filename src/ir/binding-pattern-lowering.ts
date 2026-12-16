@@ -15,7 +15,7 @@ import type { ts } from "../ts-api.js";
 import type { BindingLeaf, PatternLeafValue, PatternPlan } from "./binding-pattern-plan.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irVal, type IrValueId } from "./nodes.js";
-import { emitThrowTypeErrorAlways } from "./throw-type-error.js";
+import { emitThrowTypeErrorAlways, type TypeErrorMaker } from "./throw-type-error.js";
 
 export interface PatternLoweringHost<Read> {
   readonly builder: IrFunctionBuilder;
@@ -25,6 +25,8 @@ export interface PatternLoweringHost<Read> {
   read(read: Read): IrValueId;
   /** Bind one leaf the way its declaration binds a name. */
   bind(leaf: BindingLeaf, value: IrValueId): void;
+  /** What builds the TypeError of a `null` or `undefined` source. */
+  readonly typeError: TypeErrorMaker;
 }
 
 /** A literal plan reads no source: its `Read` is `never`. */
@@ -37,14 +39,11 @@ export function lowerPatternPlan<Read>(plan: PatternPlan<Read>, host: PatternLow
   const values = plan.evaluations.map((expression) => host.lowerValue(expression));
   for (const step of plan.steps) {
     if (step.kind === "nested") lowerPatternPlan(step.plan, host);
-    else if (step.kind === "throw-type-error") throwTypeError(host.builder);
+    else if (step.kind === "throw-type-error")
+      emitThrowTypeErrorAlways(host.builder, "Cannot destructure 'null' or 'undefined'", host.typeError);
     else if (step.kind === "default") host.bind(step.leaf, host.lowerValue(step.initializer));
     else host.bind(step.leaf, lowerLeafValue(step.value, values, host));
   }
-}
-
-function throwTypeError(builder: IrFunctionBuilder): void {
-  emitThrowTypeErrorAlways(builder, "Cannot destructure 'null' or 'undefined'");
 }
 
 function lowerLeafValue<Read>(

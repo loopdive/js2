@@ -21,6 +21,8 @@ import {
   objectPrototypeMethodId,
   wrapperMethodId,
   type FunctionPrototypeMethod,
+  primitivePrototypeMethod,
+  type FamilyPrimitive,
 } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, closureCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
@@ -36,7 +38,11 @@ import {
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
-import { bigintMethodAnswer, bigintMethodId } from "./dynamic-bigint.js";
+import { bigintMethodAnswer } from "./dynamic-bigint.js";
+import { symbolMethodAnswer } from "./dynamic-symbol.js";
+
+/** (#7732, #7934) A family primitive's `valueOf` / `toString` at a call: thisBigIntValue's, thisSymbolValue's. */
+const FAMILY_METHOD_ANSWERS = { bigint: bigintMethodAnswer, symbol: symbolMethodAnswer } as const;
 
 /** A built-in method a call may reach: whether the method read is it (`instrs` into `cond`), and its answer. */
 export interface BuiltinMethodTest {
@@ -227,7 +233,7 @@ export interface ConversionMethod {
 /**
  * The realm's conversion methods a method read under `name` may be, in the order a call tests them:
  * Error.prototype.toString where a value may be an error, a wrapper prototype's `valueOf` / `toString` where a value
- * may be a wrapper, (#7732) BigInt.prototype's where a value may be a BigInt, (#7574) Object.prototype's where the
+ * may be a wrapper, (#7732, #7934) a family primitive's prototype's where a value may be a BigInt or a Symbol, (#7574) Object.prototype's where the
  * program can obtain the root. The one list OrdinaryToPrimitive,
  * P1's call, the object tag and (#7557) the built-in caller share.
  */
@@ -253,21 +259,25 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
           },
         ]
       : []),
-    ...(holdsFamily(program, "bigint")
-      ? [
-          {
-            ids: [bigintMethodId(name)],
-            test: (b: BuiltinMethodBuilders, call: ConversionCall) =>
-              identityTest(
-                b,
-                call.instr,
-                bigintMethodId(name),
-                call.method,
-                bigintMethodAnswer(b, call.instr, name, call.receiver, thisValueKinds(b, call), call.radix),
-              ),
+    ...(Object.keys(FAMILY_METHOD_ANSWERS) as FamilyPrimitive[])
+      .filter((kind) => holdsFamily(program, kind))
+      .map((kind) => {
+        const id = primitivePrototypeMethod(kind, name)!;
+        return {
+          ids: [id],
+          test: (b: BuiltinMethodBuilders, call: ConversionCall) => {
+            const answer = FAMILY_METHOD_ANSWERS[kind];
+            const { instr, receiver, radix } = call;
+            return identityTest(
+              b,
+              instr,
+              id,
+              call.method,
+              answer(b, instr, name, receiver, thisValueKinds(b, call), radix),
+            );
           },
-        ]
-      : []),
+        };
+      }),
     ...(holdsFamily(program, "object")
       ? [
           {

@@ -2,9 +2,8 @@
 //
 // #7580 — `Object` statics as values on the Prepared path: `defineProperty`, `getOwnPropertyDescriptor`, `create`,
 // `defineProperties` and `getOwnPropertyNames` read as values (identity, `typeof`, `name`, `length`), stored and
-// passed, and called through the value with the direct call's answer whatever the receiver. A folded call reads no
-// static, so no program may change one: a write that would take effect on `Object` is the run-time abort, whatever
-// route reached `Object` (an alias, the root's `constructor`, a descriptor's `value`).
+// passed, and called through the value whatever the receiver. Fixed rows protect calls that bypass lookup.
+// A program that exposes Object and loads its statics as properties can replace them and call the replacements.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
@@ -293,6 +292,32 @@ const F = 'function () { return "f"; }';
 describe("#7580 — a replaced static is never answered by the fold", () => {
   it.each([
     [
+      "defined through a held static on an alias, then called",
+      `var d = Object.defineProperty, O = Object;\nd(O, "create", { value: ${F} });\nvar out = typeof Object.create(null);`,
+    ],
+    [
+      "written through an alias, then called",
+      'var O = Object; O.defineProperty = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
+    ],
+    [
+      "written through a parameter of a called function, then called",
+      `var w = function (x) { x.getOwnPropertyDescriptor = function () { return 5; }; };
+w(Object);
+var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
+    ],
+    [
+      "written through an alias, then read and called",
+      "var O = Object, f = function () { return 1; }; O.create = f;\nvar out = String(Object.create === f) + String(Object.create());",
+    ],
+    [
+      "a static defined on Object by defineProperty",
+      `Object.defineProperty(Object, "getOwnPropertyDescriptor", { value: function () { return "g"; } });
+var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
+    ],
+  ])("uses the current value when %s", async (_label, body) => agrees(body), SLOW);
+
+  it.each([
+    [
       "defined by a defineProperties map on a descriptor's value, then called",
       `${UNSPELLED}Object.defineProperties(e.value, { create: { value: ${F} } });\nvar out = typeof Object.create(null);`,
     ],
@@ -307,40 +332,17 @@ var out = run();`,
       `${UNSPELLED}var C = e.value; C.defineProperty = ${F};\nvar out = String(Object.defineProperty({}, "a", {}));`,
     ],
     [
-      "defined through a held static on an alias, then called",
-      `var d = Object.defineProperty, O = Object;\nd(O, "create", { value: ${F} });\nvar out = typeof Object.create(null);`,
-    ],
-    [
       "defined on the root's constructor, then called",
       `var C = ({}).constructor;\nObject.defineProperty(C, "create", { get: function () { return ${F}; } });\nvar out = typeof Object.create(null);`,
-    ],
-    [
-      "written through an alias, then called",
-      'var O = Object; O.defineProperty = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
-    ],
-    [
-      "written through a parameter of a called function, then called",
-      `var w = function (x) { x.getOwnPropertyDescriptor = function () { return 5; }; };
-w(Object);
-var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
     ],
     [
       "written through the root's constructor, then called",
       'var C = ({}).constructor; C.defineProperty = function () { return "c"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
     ],
-    [
-      "written through an alias, then read and called",
-      "var O = Object, f = function () { return 1; }; O.create = f;\nvar out = String(Object.create === f) + String(Object.create());",
-    ],
     // (#7350) An expando statement on `Object` leaves it pristine: the write itself runs, and aborts.
     [
       "a static written with a literal key on the global",
       'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
-    ],
-    [
-      "a static defined on Object by defineProperty",
-      `Object.defineProperty(Object, "getOwnPropertyDescriptor", { value: function () { return "g"; } });
-var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
     ],
     // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag.
     ["ToString of a static held as a value", "var c = Object.create;\nvar out = String(c);"],
@@ -362,9 +364,9 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
     SLOW,
   );
   it(
-    "refuses a static the realm does not hold, read as a value",
+    "reads an unavailable algorithm as a function value",
     async () => {
-      expect(await refusal("var f = Object.values;\nvar out = typeof f;" + CALLS, runnerOptions())).not.toBe("");
+      await agrees("var f = Object.values; var out = typeof f + f.name + f.length + String(f === Object.values);");
     },
     SLOW,
   );

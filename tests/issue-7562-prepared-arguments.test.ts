@@ -181,7 +181,6 @@ describe("#7562 — arguments.length", () => {
   it.each([
     ["a direct call needing the full arguments object", "function f(a) { return arguments; } var g = f; f(1, 2);"],
     ["a getter's arguments", "var o = { get x() { return arguments.length; } }; o.x;"],
-    ["a destructured formal named `arguments`", "function p({ arguments }) { return arguments; } var g = p; g({});"],
   ])(
     "%s refuses",
     async (_label, source) => {
@@ -232,6 +231,10 @@ describe("#7562 — arguments.length", () => {
 describe("#7562 — first-class arguments with zero formals", () => {
   it.each([
     [
+      "a destructured binding named arguments reads the supplied property",
+      "function p({arguments}){return arguments;} var g=p;var out=String(g({arguments:7}))+':'+typeof g({});",
+    ],
+    [
       "an inner ordinary function writes its own length without changing the enclosing parameter named arguments",
       "function p(arguments) { var q = function() { arguments.length=7;return arguments.length; };return q() + ':' + arguments.length; }" +
         "var g=p;var out=g('abc');",
@@ -249,6 +252,11 @@ describe("#7562 — first-class arguments with zero formals", () => {
         "var out=String(d.value===3 && d.enumerable && d.writable && d.configurable && l.value===1 && !l.enumerable && l.writable && l.configurable && c.value===F && !c.enumerable && c.writable && c.configurable);",
     ],
     [
+      "deleting an index on entry detaches that parameter even if the arguments object and a closure escape",
+      "var f=function(a,b){delete arguments[0];var obj=arguments;return {args:obj,read:function(){return a;}};};" +
+        "var pair=f(3,5);pair.args[0]=17;var out=String(pair.read())+':'+pair.args[1]+':'+pair.args.length;",
+    ],
+    [
       "strict callee shares a throwing accessor and ordinary element mutation preserves identity",
       "var f=function(){'use strict';var a=arguments;arguments.length=4;delete a[0];return arguments;};var a=f(1);" +
         "var d=Object.getOwnPropertyDescriptor(a,'callee');var caught=false;try{a.callee;}catch(e){caught=e instanceof TypeError;}" +
@@ -257,6 +265,10 @@ describe("#7562 — first-class arguments with zero formals", () => {
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
   it.each([
     "(a){return a+arguments;}",
+    "(a,b){delete arguments[0];return b+arguments;}",
+    "(a){if(false)delete arguments[0];return a+arguments;}",
+    "(a){arguments[0]=9;delete arguments[0];return a+arguments;}",
+    "(a,a){delete arguments[0];return a+arguments;}",
     "(a){var g=function(){return a;};return arguments;}",
     "(a){function a(){}return arguments;}",
     "(a){(function(){eval('a=5');})();return arguments;}",

@@ -1,10 +1,10 @@
 ---
 id: 7915
 title: "Native realm: complete intrinsic rows, so a member query on Date.prototype, RegExp.prototype, Math, Object or the global object stops trapping"
-status: backlog
+status: in-progress
 sprint: Backlog
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-12
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -20,7 +20,70 @@ related: [7350, 7739, 7897, 7609, 7561, 7816, 7566]
 
 # #7915: complete intrinsic rows in the native realm
 
-Plan only. The lead reviews it before any code is written.
+S1 landed in #8008. The immutable global values from S4 landed in #8010. The lead approved S2 on 2026-12-12.
+
+### S1 implementation on `838d7d6b`
+
+The Prepared realm now pins the catalogued Date.prototype and RegExp.prototype string methods through the family
+pinning table. The Annex B property `toGMTString` refers to the same function as `toUTCString`. Replacing either
+property preserves the other's value. A method whose algorithm is unavailable still aborts when called.
+
+Both prototype objects retain their partial-row guards. RegExp still lacks `compile` and symbol methods, and Date
+still lacks its symbol method. The existing RegExp fixed-property rules remain in force. New function selectors follow
+the existing Math own-properties selector, so previously compiled Math selections keep their meaning.
+
+The original ES5 descriptor test `15.2.3.3-4-167` reads the RegExp constructor's prototype without a RegExp
+allocation. Its IR contains a read of `prototype` and a descriptor query for `toString`. Pinning now accounts for a
+prototype read through a constructor alias, and for a computed key on an identified constructor. An unrelated
+computed property read does not by itself pin that constructor's methods. An opaque Script-binding read combined
+with an unknown key can still reach the row's named abort.
+
+The 805 Prepared proving programs produced the same outcomes as the base, including 753 byte-identical binaries,
+51 matching refusals and one matching compiler exception. The descriptor, alias, mutation and call witnesses are
+in `tests/issue-7915-intrinsic-method-descriptors.test.ts`. A separate Node 25.9.0 reference run verified all 47
+string-named Date.prototype descriptors available in that engine and 14 RegExp.prototype descriptors (all except
+`compile`) against compiler bundle `3fb3c993`.
+
+The official December 12 ES5 failure ledger identified 92 Date.prototype or RegExp.prototype cases. All 92 failed on
+`838d7d6b` with the original harness. S1 passes 57 of the same files. The remaining 35 produce run-time failures,
+including four that were rerun individually after reaching the parallel compilation time limit.
+
+Across those 92 original-harness binaries, the paired median size increase was 1,374 bytes (median relative
+increase 1.24%). Seven grew by more than 10,000 bytes. The largest absolute increase was 30,136 bytes, from
+306,735 to 336,871 for Annex B `Date/prototype/getYear/B.2.4.js`. The largest percentage increase was 14.87%.
+
+### S2 implementation and measurements against `b2c11020`
+
+Math and Object static methods use their realm function identities in reads and property descriptors. Math’s numeric
+call plans and its function lengths now share the same data. The four Math functions without a numeric intrinsic
+also have descriptor rows. Calls through a saved function value still require an implemented algorithm.
+
+An escaped Object constructor can be mutated when the program contains no folded Object static call. Programs with
+a folded static, or with only an indirect route to the constructor through an unrecognized receiver, retain the fixed
+row. A partially materialized row continues to guard omitted keys. Math holds its constants, symbol tag and method
+identities where the corresponding operations need them.
+
+The real Test262 harness reproduced all 40 Math or Object runtime failures selected from the ES5 ledger. The
+integrated S2 compiler passes 39 of them (24/25 Math and 15/15 Object). The remaining file,
+`language/statements/function/S13.2.1_A5_T2.js`, calls a saved Math.sin function. A separate set of 56 previously
+green IR controls from the landed ledger still passes. The controls cover seven groups of eight distinct files, from
+Math calls to Date/RegExp prototypes and the global value properties. An additional 26 post-ES5 name, length and
+descriptor cases pass. On the baseline, 15 failed at runtime and 11 failed compilation. These three measurements
+cover distinct original files. The historical 322-file list could not be reconstructed.
+
+The 40 paired standalone binaries total 7,427,407 bytes on the baseline and 7,814,429 after S2. All grew. The
+median increase is 12,920 bytes (median relative change 4.27%). In the Math subset the median is 716 bytes, and in
+the Object subset it is 12,929. The largest increase is 21,953 bytes in `15.2.3.5-4-10.js`. The largest percentage
+increase is 20.09% in `15.2.3.5-4-33.js`.
+
+A generic descriptor helper can observe many distinct function objects. Their names, initialization and callable
+identity checks account for much of the growth. The constructor dispatcher had the same size in three inspected
+binaries. Restricting Object's selector to a direct use of its pristine binding removed 13,421 unnecessary bytes
+from the Math descriptor case `15.2.3.6-4-38.js` in the paired pilot. The integrated binary for that case is
+323,209 bytes, up from 301,402 on the baseline.
+
+Across 805 Prepared proving programs, 752 binaries were byte-identical and all 52 refusal/exception outcomes matched.
+The single changed binary holds the Math object for `var g = Math.max;`.
 
 **Line references** are against main `2958a098` (2026-12-07). Measurements name their own base.
 

@@ -11,7 +11,8 @@
 import { ts } from "../ts-api.js";
 import { preparedIrProgramCallableResults } from "./program-callable-contract.js";
 import { someReturnedValue } from "./function-returns.js";
-import type { IrType } from "./core/types.js";
+import type { IrFunction } from "./core/nodes.js";
+import { irDynamic, type IrType } from "./core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "./ast-lowering-plans.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
 import { isClassMemberDeclaration } from "./class-values.js";
@@ -30,20 +31,19 @@ export function sourceCallSignature(
   declaration: ts.FunctionDeclaration,
   params: readonly IrType[],
   bodyResult: IrType | null,
-  isAsync: boolean,
+  funcKind: NonNullable<IrFunction["funcKind"]>,
   resolver: ProgramDynamicContracts["resolver"],
 ): IrDirectCallSignature {
-  const results = preparedIrProgramCallableResults({
-    funcKind: isAsync ? "async" : "regular",
-    resultTypes: bodyResult ? [bodyResult] : [],
-  });
-  const returnType = results[0] ?? null;
+  // (#7874) A generator call answers its generator object, a dynamic value, whatever the body returns.
+  const returnType =
+    funcKind === "generator"
+      ? irDynamic()
+      : (preparedIrProgramCallableResults({ funcKind, resultTypes: bodyResult ? [bodyResult] : [] })[0] ?? null);
   const newTarget = newTargetContract(declaration, onPreparedDynamicLane(resolver));
   if (
     returnType === null &&
     resolver.createsFunctionObjects?.() &&
-    !isAsync &&
-    !declaration.asteriskToken &&
+    funcKind === "regular" &&
     declaration.body &&
     !someReturnedValue(declaration.body, () => true)
   )
@@ -113,6 +113,9 @@ export function prepareSourceDirectCalls(
   /** `inClosure`: the node lies in a closure of the unit, whose calls the call graph does not plan. */
   const visit = (ownerUnitId: IrUnitId, node: ts.Node, inClosure: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.parent.kind === ts.SyntaxKind.SourceFile) return;
+    // (#7961) A class member that is a unit is planned under that unit (below), not the code its class is defined in.
+    const memberUnitId = isClassMemberDeclaration(node) ? identity.unitIdByDeclaration.get(node) : undefined;
+    if (memberUnitId !== undefined && identity.terminalByUnitId.has(memberUnitId)) return;
     const closure = inClosure || ts.isFunctionLike(node);
     if (closure && ts.isCallExpression(node)) plan(ownerUnitId, node);
     ts.forEachChild(node, (child) => visit(ownerUnitId, child, closure));

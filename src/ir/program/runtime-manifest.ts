@@ -144,8 +144,8 @@ export function prepareWholeProgramRuntimeManifest(
     }
     const owner = preparedIrProgramOwner(input, fn.unitId)!;
     const demand = input.demands.get(fn.unitId);
-    if (fn.funcKind === "async" && !fn.asyncPlan) {
-      return invariant(input, fn.unitId, `semantic async plan is missing for ${fn.name}`);
+    if ((fn.funcKind === "async" || fn.funcKind === "generator") && !fn.asyncPlan) {
+      return invariant(input, fn.unitId, `semantic ${fn.funcKind} plan is missing for ${fn.name}`);
     }
     if (!demand) return invariant(input, fn.unitId, `runtime demand scan is missing for ${fn.name}`);
     if (

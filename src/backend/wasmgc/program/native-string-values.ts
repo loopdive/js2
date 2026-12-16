@@ -101,7 +101,7 @@ import {
   type NativeBooleanReservations,
   type NativeBooleanBoxReservations,
 } from "../resources/native-booleans.js";
-
+import { demandsGeneratorFrames, GENERATOR_RUNNING_MESSAGE } from "./native-generator-frames.js";
 import {
   declareNativeDynamicValueResources,
   reserveNativeDynamicValueResources,
@@ -345,10 +345,12 @@ export function planNativeStringValuePhysical(
         closureInvocationKind(instruction.target.binding.symbol) !== undefined
       );
     });
+  const generatorFrames = demandsGeneratorFrames(demands);
   const dynamicValues = selectNativeDynamicValues(
     demands.intrinsics.filter((row) => executable(row.occurrence)).map((row) => row.instruction),
     nativeStringsReachCarrier(demands),
     {
+      undefinedValue: generatorFrames,
       toBoolean: nativeRealmNeedsToBoolean(
         realmRequirements?.description.intrinsics ?? [],
         objectUses.map(({ feature }) => feature),
@@ -435,9 +437,13 @@ export function planNativeStringValuePhysical(
   // Flattening needs the canonical empty literal.
   if (numeric || realmLiterals || output || equality) literals.push({ value: "", encoding: "wtf16" });
   if (invocation) literals.push({ value: "TypeError" }, { value: "Value is not callable" });
+  if (generatorFrames) literals.push({ value: GENERATOR_RUNNING_MESSAGE });
   if (outputRequirements.batchArities.length) literals.push({ value: "undefined" });
   if (realmLiterals) literals.push(...realmLiterals.literals);
-  if (regexpPrograms) for (const program of regexpPrograms) literals.push({ value: program.source });
+  for (const program of regexpPrograms ?? []) {
+    literals.push({ value: program.source });
+    if (program.originalSource !== undefined) literals.push({ value: program.originalSource });
+  }
   const literalRequirements = { key, utf8Storage: options.utf8Storage, literals };
   const values = numeric || realmLiterals ? declareNativeValueResources(entry.id) : undefined;
   const booleanType = values?.declarations.find((row) => row.role[0] === "values" && row.role[1] === "boolean");
@@ -685,7 +691,10 @@ export function reserveNativeStringValueResources(
     rows.push(Object.freeze({ key: reservation.key, space: "function", reservation }));
   census.typePack.types.forEach(type);
   census.globals.forEach((row) => global(row.global));
-  census.functions.forEach((row) => fn(row.function));
+  census.functions.forEach((row) => {
+    fn(row.function);
+    global(row.flatGlobal);
+  });
   if (regexp) {
     type(regexp.words);
     type(regexp.literals.carrier);

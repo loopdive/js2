@@ -6,12 +6,14 @@ import { analyzeEscape } from "./analysis/escape.js";
 import { analyzeEncoding } from "./analysis/encoding.js";
 import type { IrFunction, IrModule } from "./nodes.js";
 import { constantFold } from "./passes/constant-fold.js";
+import { forwardBoxedNumbers } from "./passes/forward-boxed-numbers.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "./passes/gvn-core.js";
 import { deadCode } from "./passes/dead-code.js";
 import { simplifyCFG } from "./passes/simplify-cfg.js";
 import { inlineSmall } from "./passes/inline-small.js";
 import { monomorphize } from "./passes/monomorphize.js";
 import { narrowCounters } from "./passes/narrow-counters.js";
+import { narrowBitwiseResults } from "./passes/narrow-bitwise-results.js";
 import { runTaggedUnions } from "./passes/tagged-unions.js";
 import { batchStringConcat } from "./passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "./runtime/manifest.js";
@@ -55,6 +57,7 @@ export function optimizePreparedIrProgramIr(
   allocations: AllocSiteRegistry,
   controls: IrPreparationControls,
   counters: GvnCounters,
+  runtimePolicies: readonly PreparedIrProgramProducerInput["policy"][] = [input.policy],
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
   const validate = (fn: IrFunction): IrFunction => {
@@ -68,8 +71,16 @@ export function optimizePreparedIrProgramIr(
     return fn;
   };
   const hygiene = (fn: IrFunction): IrFunction => runHygienePassesIr(fn, allocations, controls.gvnMode, counters);
+  const { backend, target, numberBoundary } = input.policy;
+  // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
+  const nativeNumbers =
+    runtimePolicies.length === 1 &&
+    backend === "wasmgc" &&
+    target === "standalone" &&
+    numberBoundary?.box === "native" &&
+    numberBoundary.unbox === "native";
   const hygienic = input.ir.functions.map((fn) => {
-    const clean = hygiene(fn);
+    const clean = hygiene(nativeNumbers ? forwardBoxedNumbers(fn) : fn);
     const narrowed = narrowCounters(clean);
     return validate(narrowed === clean ? clean : hygiene(narrowed));
   });
@@ -109,7 +120,7 @@ export function optimizePreparedIrProgramIr(
     ...inlined,
     ...tagged.module,
     functions: tagged.module.functions.map((fn) => {
-      const optimized = hygiene(fn);
+      const optimized = hygiene(nativeNumbers ? narrowBitwiseResults(fn) : fn);
       return validate(
         batch === "off"
           ? optimized

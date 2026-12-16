@@ -9,10 +9,57 @@ import {
 } from "../shared/binding-writes.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "./builder.js";
-import type { ScopeBinding } from "./from-ast.js";
-import type { IrType, IrValueId } from "./nodes.js";
-import { demoteToLegacy } from "./outcomes.js";
+import { onPreparedDynamicLane } from "./function-object-lowering.js";
+import type { IrFromAstResolver, ScopeBinding } from "./from-ast.js";
+import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "./nodes.js";
+import { demoteToLegacy, type IrUnsupportedCode } from "./outcomes.js";
 import { arrowInheritedBindings } from "./this-binding.js";
+
+interface CaptureCellContext {
+  readonly builder: IrFunctionBuilder;
+  readonly scope: Map<string, ScopeBinding>;
+  readonly funcName: string;
+  readonly resolver?: IrFromAstResolver;
+}
+
+/** The type of a cell holding a value of `type`: a scalar, or (#7354 L0c) on the Prepared lane the dynamic value. */
+function refCellInnerType(type: IrType, cx: CaptureCellContext): IrType | undefined {
+  const scalar = asVal(type);
+  if (scalar) return irVal(scalar);
+  return type.kind === "dynamic" && onPreparedDynamicLane(cx.resolver) ? irDynamic() : undefined;
+}
+
+/** `name`'s local moves into a cell of its type, which this scope's later reads and writes go through. */
+export function bindCapturedLocal(name: string, cx: CaptureCellContext): void {
+  const live = cx.scope.get(name);
+  if (live?.kind !== "local" || live.type.kind === "boxed") return;
+  const inner = refCellInnerType(live.type, cx);
+  if (!inner) return;
+  const cell = cx.builder.emitRefCellNew(live.value, inner);
+  cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner } });
+}
+
+/**
+ * The cell binding a closure's mutable capture of `name` passes. (#7354 L0c) On the Prepared lane it is the binding's
+ * own, made where the binding is (`hoistedBodyNames`, `sharesCell`): a cell made here, in a block or a loop body, would
+ * not be the one the enclosing scope reads. Elsewhere the local moves into a cell here.
+ */
+export function mutableCaptureCell(
+  name: string,
+  code: IrUnsupportedCode,
+  cx: CaptureCellContext,
+): { value: IrValueId; type: IrType } {
+  const live = cx.scope.get(name);
+  if (live?.kind === "local" && live.type.kind !== "boxed" && !onPreparedDynamicLane(cx.resolver)) {
+    if (!refCellInnerType(live.type, cx))
+      demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`);
+    bindCapturedLocal(name, cx);
+  }
+  const cell = cx.scope.get(name);
+  if (cell?.kind !== "local" || cell.type.kind !== "boxed")
+    demoteToLegacy(code, `ir/from-ast: closure mutable capture "${name}" has no cell in scope (${cx.funcName})`);
+  return cell;
+}
 
 /** A function whose body may capture outer bindings. */
 type CapturingFunction =
@@ -134,11 +181,13 @@ export interface NestedCapture {
   readonly mutable: boolean;
   readonly outerValue: IrValueId;
   /** Rehydrate an invocation-time object-property binding, not a value snapshot. */
+  readonly mappedParameter?: true;
   readonly withField?: { readonly name: string; readonly type: IrType };
 }
 
 /** The enclosing binding of a name: a local, a `with` field, a module global (no capture), or another kind. */
 export type CaptureSource =
+  | { readonly kind: "mappedParameter"; readonly cell: IrValueId; readonly type: IrType }
   | { readonly kind: "local"; readonly value: IrValueId; readonly type: IrType }
   | {
       readonly kind: "withField";
@@ -149,11 +198,23 @@ export type CaptureSource =
     }
   | { readonly kind: "moduleGlobal" | "other" };
 
+/** The enclosing binding a closure body's `name` reads, as the capture analysis sees it. */
+function captureSource(binding: ScopeBinding | undefined, builder: IrFunctionBuilder): CaptureSource | undefined {
+  if (binding?.kind === "mappedParameter")
+    return { kind: "mappedParameter", cell: binding.cell, type: builder.typeOf(binding.cell) };
+  if (binding?.kind === "withField") {
+    const { receiver, name: field, type } = binding;
+    return { kind: "withField", receiver, receiverType: builder.typeOf(receiver), field, type };
+  }
+  return binding?.kind === "local" || binding?.kind === "moduleGlobal" ? binding : binding && { kind: "other" };
+}
+
 /** What the capture analysis reads of the enclosing function. */
-export interface CaptureAnalysisHost {
-  readonly checker: ts.TypeChecker | undefined;
+interface CaptureAnalysisHost {
+  readonly checker?: ts.TypeChecker;
   readonly funcName: string;
-  readonly lookup: (name: string) => CaptureSource | undefined;
+  readonly scope: ReadonlyMap<string, ScopeBinding>;
+  readonly builder: IrFunctionBuilder;
 }
 
 /**
@@ -190,7 +251,7 @@ export function analyseClosureCaptures(
       referenced,
       ownParams,
       (name) => {
-        const source = host.lookup(name);
+        const source = captureSource(host.scope.get(name), host.builder);
         return source === undefined ? undefined : source.kind === "local" ? "local" : "other";
       },
       host.funcName,
@@ -201,8 +262,12 @@ export function analyseClosureCaptures(
   const captureOrder: Iterable<string> = orderedCaptureNames ?? referenced;
   for (const name of captureOrder) {
     if (ownParams.has(name)) continue;
-    const binding = host.lookup(name);
+    const binding = captureSource(host.scope.get(name), host.builder);
     if (!binding) continue;
+    if (binding.kind === "mappedParameter") {
+      captures.push({ name, type: binding.type, mutable: false, outerValue: binding.cell, mappedParameter: true });
+      continue;
+    }
     if (binding.kind === "withField") {
       if (binding.receiverType.kind !== "object") {
         demoteToLegacy(
@@ -282,7 +347,9 @@ export function lowerClosureCaptureBindings(
     const cap = captures[i]!;
     const fieldType = captureFieldTypes[i]!;
     const v = builder.emitClosureCap(selfV, i, fieldType);
-    if (cap.withField) {
+    if (cap.mappedParameter) {
+      scope.set(cap.name, { kind: "mappedParameter", cell: v, type: { kind: "dynamic" } });
+    } else if (cap.withField) {
       scope.set(cap.name, {
         kind: "withField",
         receiver: v,

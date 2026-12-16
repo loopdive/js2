@@ -1179,9 +1179,11 @@ function directTopLevelDeclaration(
  */
 function scriptVarHomeOf(
   declaration: IrModuleBindingDeclaration,
-  options: Pick<IrModuleBindingResolverOptions, "scriptVarHome"> | undefined,
+  options: Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome"> | undefined,
 ): IrScriptVarHome | undefined {
-  if (lexicalFlags(declaration) !== 0) return undefined;
+  // (#7953) A lexical pattern leaf holds a [[Get]]'s answer: its home is asked before any typed kind of its checker type.
+  if (lexicalFlags(declaration) !== 0)
+    return ts.isBindingElement(declaration) ? options?.lexicalHome?.(declaration) : undefined;
   // (#7106 lever L2) Every home passes the one rule for a declaration that may never run.
   return bindingValue.reachableScriptVarHome(declaration, options?.scriptVarHome?.(declaration));
 }

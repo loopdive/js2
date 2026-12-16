@@ -1,0 +1,130 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#7932) §25.1 and §25.3, (#7978) §23.2: the names, element types and contracts of the realm's buffer family, which
+ * the catalog (`native-realm-catalog.ts`), the IR and the backend share. Semantic data only.
+ */
+
+/** The buffers, `ArrayBuffer` and `DataView`. */
+export const BUFFER_CONSTRUCTORS = Object.freeze(["ArrayBuffer", "DataView"] as const);
+export type BufferConstructor = (typeof BUFFER_CONSTRUCTORS)[number];
+/** A realm holds the buffers whole: where it holds this prototype, it holds both constructors' rows. */
+export const ARRAY_BUFFER_PROTOTYPE_ID = "%ArrayBuffer.prototype%";
+
+/**
+ * Each element type's size in bytes (§23.2, Table 70): a TypedArray's `BYTES_PER_ELEMENT`, and the bytes a DataView
+ * accessor and an element read and write. An element type's position is the selector the realm's bodies read:
+ * DataView's eight first, then `Uint8Clamped`, which only a TypedArray has.
+ */
+export const ELEMENT_SIZE = Object.freeze({
+  Int8: 1,
+  Uint8: 1,
+  Int16: 2,
+  Uint16: 2,
+  Int32: 4,
+  Uint32: 4,
+  Float32: 4,
+  Float64: 8,
+  Uint8Clamped: 1,
+} as const);
+export type TypedArrayElement = keyof typeof ELEMENT_SIZE;
+export const TYPED_ARRAY_ELEMENTS = Object.freeze(Object.keys(ELEMENT_SIZE) as TypedArrayElement[]);
+export const DATA_VIEW_ELEMENTS = Object.freeze(
+  TYPED_ARRAY_ELEMENTS.filter(
+    (element): element is Exclude<TypedArrayElement, "Uint8Clamped"> => element !== "Uint8Clamped",
+  ),
+);
+export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
+
+/** A DataView accessor is `get` or `set` of one element type. */
+export type DataViewMethod = `${"get" | "set"}${DataViewElement}`;
+/** What each accessor does: its element type's selector, and whether it stores. */
+export const DATA_VIEW_ACCESSES = Object.freeze(
+  Object.fromEntries(
+    DATA_VIEW_ELEMENTS.flatMap((element, selector) => [
+      [`get${element}`, { selector, stores: false }],
+      [`set${element}`, { selector, stores: true }],
+    ]),
+  ),
+) as Readonly<Record<DataViewMethod, { readonly selector: number; readonly stores: boolean }>>;
+export const DATA_VIEW_METHODS = Object.freeze(Object.keys(DATA_VIEW_ACCESSES) as DataViewMethod[]);
+/** The realm contracts the buffers' functions serve. Kept here for the IR and the backend, as the RegExp list is. */
+export const BUFFER_CONTRACTS = Object.freeze([
+  "js.object.to-index",
+  "js.object.create-array-buffer",
+  "js.object.create-data-view",
+  "js.object.data-view-length",
+  "js.object.data-view-get",
+  "js.object.data-view-set",
+] as const);
+export type BufferContract = (typeof BUFFER_CONTRACTS)[number];
+
+/** (#7978) The TypedArray constructors of ES2015, by element type. */
+export type TypedArrayConstructor = `${TypedArrayElement}Array`;
+export const TYPED_ARRAY_CONSTRUCTORS = Object.freeze(
+  TYPED_ARRAY_ELEMENTS.map((element): TypedArrayConstructor => `${element}Array`),
+);
+/**
+ * The TypedArray constructors of later editions the realm does not hold (BigInt elements, ES2020; Float16, ES2025):
+ * the realm's global object has no such property, so `typeof` of the name is "undefined" (the harness's feature test)
+ * and any other read of it is refused by name.
+ */
+export const UNHELD_TYPED_ARRAY_CONSTRUCTORS: ReadonlySet<string> = new Set([
+  "BigInt64Array",
+  "BigUint64Array",
+  "Float16Array",
+]);
+/** %TypedArray% (§23.2.1), the constructors' [[Prototype]]: no global names it. */
+export const TYPED_ARRAY_ID = "%TypedArray%";
+/** A realm holds the TypedArrays whole: where it holds this prototype, it holds every TypedArray row. */
+export const TYPED_ARRAY_PROTOTYPE_ID = "%TypedArray.prototype%";
+/**
+ * The realm contracts the TypedArrays' functions serve: construction, a view's window, the write of a converted
+ * element, the element index a key names on an object (`typed-array-key`, the integer-indexed exotic object's
+ * CanonicalNumericIndexString) and a TypedArray's builtinTag.
+ */
+export const TYPED_ARRAY_CONTRACTS = Object.freeze([
+  "js.object.create-typed-array",
+  "js.object.create-typed-array-view",
+  "js.object.typed-array-length",
+  "js.object.typed-array-set",
+  "js.object.typed-array-key",
+  "js.object.typed-array-tag",
+] as const);
+export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
+export const BUFFER_FAMILY_CONTRACTS = Object.freeze([...BUFFER_CONTRACTS, ...TYPED_ARRAY_CONTRACTS]);
+export type BufferFamilyContract = (typeof BUFFER_FAMILY_CONTRACTS)[number];
+
+/**
+ * The getter-only accessors the realm answers from the object's internal slots, by the constructor whose prototype
+ * holds them: (#7978) every TypedArray inherits %TypedArray.prototype%'s.
+ */
+export const BUFFER_ACCESSORS = Object.freeze({
+  ArrayBuffer: Object.freeze(["byteLength"] as const),
+  DataView: Object.freeze(["buffer", "byteLength", "byteOffset"] as const),
+  TypedArray: Object.freeze(["buffer", "byteLength", "byteOffset", "length"] as const),
+});
+export type BufferAccessorOwner = keyof typeof BUFFER_ACCESSORS;
+export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%get ${owner}.prototype.${name}%`;
+/**
+ * The members of each buffer prototype beyond the modelled ones: catalog data a realm holds no value of. (#7978)
+ * `resize` is not among ArrayBuffer's: no buffer of the realm is resizable, so the property is absent, as the
+ * feature test `ArrayBuffer.prototype.resize` reads it.
+ */
+export const BUFFER_UNMODELLED: Readonly<Record<BufferAccessorOwner, readonly string[]>> = {
+  ArrayBuffer: ["slice", "transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
+  DataView: ["getBigInt64", "getBigUint64", "getFloat16", "setBigInt64", "setBigUint64", "setFloat16"],
+  TypedArray: [
+    ...["at", "copyWithin", "entries", "every", "fill", "filter", "find", "findIndex", "findLast", "findLastIndex"],
+    ...["forEach", "includes", "indexOf", "join", "keys", "lastIndexOf", "map", "reduce", "reduceRight", "reverse"],
+    ...["set", "slice", "some", "sort", "subarray", "toLocaleString", "toReversed", "toSorted", "toString", "values"],
+    "with",
+  ],
+};
+const bufferGetterIds = (owners: readonly BufferAccessorOwner[]): readonly string[] =>
+  owners.flatMap((owner) => BUFFER_ACCESSORS[owner].map((name) => bufferGetterId(owner, name)));
+export const BUFFER_GETTER_IDS = bufferGetterIds(BUFFER_CONSTRUCTORS);
+/** Every row of the TypedArrays: %TypedArray%, the nine constructors, each one's prototype, the getters. */
+export const TYPED_ARRAY_ROW_IDS: readonly string[] = Object.freeze([
+  ...["TypedArray", ...TYPED_ARRAY_CONSTRUCTORS].flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
+  ...bufferGetterIds(["TypedArray"]),
+]);

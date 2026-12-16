@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { createEmptyModule } from "../../src/ir/types.js";
 import { emitBinary } from "../../src/emit/binary.js";
+import { HASHED_STRING_SLOT_HINT_FIELD } from "../../src/runtime/wasmgc/values/string-layouts.js";
 import type { Instr, LocalDef, ValType } from "../../src/wasm/model/instructions.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
 import {
@@ -137,6 +138,10 @@ export interface ObjectWriteRuntime {
   has(object: object, key: object): number;
   get(object: object, key: object, receiver: unknown): [number, unknown];
   entry(object: object, key: object): [number, number, unknown, unknown, unknown];
+  hash(key: object): number;
+  stringSlotHint(key: object): number;
+  entryRef(object: object, key: object): object;
+  tableRef(object: object): object;
   stats(object: object): [number, number, number, number, number];
   flags(object: object, flags: number): void;
   tombstone(object: object, key: object): void;
@@ -194,6 +199,9 @@ export function objectWriteRuntime(
       [extern, extern],
       [i32, i32, extern, extern, extern],
     ],
+    entryRef: [[extern, extern], [extern]],
+    stringSlotHint: [[extern], [i32]],
+    tableRef: [[extern], [extern]],
     stats: [[extern], [i32, i32, i32, i32, i32]],
     flags: [[extern, i32], []],
     tombstone: [[extern, extern], []],
@@ -228,10 +236,8 @@ export function objectWriteRuntime(
       objectTypeIdx: layouts.object.typeIndex,
       propMapTypeIdx: layouts.propMap.typeIndex,
       propEntryTypeIdx: layouts.propEntry.typeIndex,
-      objInsertIdx: pack.insert.handle,
-      objFindIdx: lookup.findOwn.handle,
+      objHashIdx: lookup.hash.handle,
       tombstoneFlag: 128,
-      accessorFlag: 8,
     });
     tx.fillFunction(detachedGrow, { ...definition, body: mutateGrow(definition.body) });
   }
@@ -369,6 +375,18 @@ export function objectWriteRuntime(
       ...(fieldIdx === 2 || fieldIdx === 3 ? [] : [{ op: "extern.convert_any" } as Instr]),
     ]),
   );
+  fill("stringSlotHint", [
+    { op: "local.get", index: 0 },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: strings.layout.hashedStrTypeIdx },
+    { op: "struct.get", typeIdx: strings.layout.hashedStrTypeIdx, fieldIdx: HASHED_STRING_SLOT_HINT_FIELD },
+  ]);
+  fill("entryRef", [...find(), { op: "extern.convert_any" }]);
+  fill("tableRef", [
+    ...object(0),
+    { op: "struct.get", typeIdx: layouts.object.typeIndex, fieldIdx: 1 },
+    { op: "extern.convert_any" },
+  ]);
   fill(
     "stats",
     [2, 3, 4, 5, 1].flatMap((fieldIdx): Instr[] => [
@@ -414,6 +432,7 @@ export function objectWriteRuntime(
       token === pack.createDefault ? "createDefault" : token === pack.createNull ? "createNull" : token.object.name!,
       token,
     );
+  tx.defineExport("export:hash", "hash", lookup.hash);
   tx.defineExport("export:symbol", "symbol", f.symbols.functions.box);
   tx.defineExport("export:error-tag", "errorTag", tag);
   tx.seal();

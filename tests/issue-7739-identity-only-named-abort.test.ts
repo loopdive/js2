@@ -25,7 +25,6 @@ afterEach(() => vi.restoreAllMocks());
 const SLOW = 180_000;
 
 it.each([
-  ["the unmodelled RegExp.prototype toString", "var f = RegExp.prototype.toString;", "%RegExp.prototype%"],
   ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
   // (#7807) Its initial string keys prove a read miss, never a write: the row stays fixed (#7826).
   [
@@ -44,12 +43,7 @@ it.each([
     "%Array.prototype%",
   ],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
-  [
-    "an unmodelled Date.prototype key with a data property of the same name on its parent",
-    "var f = Date.prototype.toString;",
-    "%Date.prototype%",
-  ],
-  ["an unmodelled Date.prototype key", "var f = new Date(0).toISOString;", "%Date.prototype%"],
+  ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
   ["an unmodelled global object key", "var g = this.foo;", "%GlobalObject%"],
   [
     "a call through an identity-only constructor value",

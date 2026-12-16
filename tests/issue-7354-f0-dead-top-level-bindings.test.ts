@@ -270,15 +270,13 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     expect(retained.elided).not.toContain("hidden");
     expect(node(retained.source)).toBe("returned");
     expect(node(custom.replace("seen !== 17", "seen !== 18"))).toBe("threw");
-    // (#7737) A sloppy direct call's receiver is the global object now, so the hook reaches the instanceof refusal.
-    expect(await refusal(custom)).toContain(
-      "dynamic operation instanceof in a program that names 'Symbol' has no Prepared intrinsic",
-    );
+    // (#7737) A sloppy direct call's receiver is the global object now, so the hook is reached. (#7934) `Symbol` is a
+    // realm value: the program compiles, and the hook the realm does not honour ends at the run-time abort.
+    const script = (body: string) => vm.runInNewContext(body, {});
+    await abortsAtRunTime(custom, options(), undefined, script);
     const explicitReceiver = custom.replace("!C()", "!(globalThis instanceof C)");
     expect(node(explicitReceiver)).toBe("returned");
-    expect(await refusal(explicitReceiver)).toContain(
-      "dynamic operation instanceof in a program that names 'Symbol' has no Prepared intrinsic",
-    );
+    await abortsAtRunTime(explicitReceiver, options(), undefined, script);
     const indirect = `var hidden=17; function C(){return this instanceof C}
       var symbolsOf=Object["getOwnProperty"+"Symbols"]; var key=symbolsOf(Object.getPrototypeOf(C))[0];
       Object.defineProperty(C,key,{value:function(v){return v["hid"+"den"]===17}});

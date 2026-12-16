@@ -11,7 +11,6 @@
  * carrier has no exact producer: both are the run-time abort. `new BigInt(v)` is the TypeError (step 1).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { realmMethodId } from "./builtin-prototype-keys.js";
 import { rangeErrorOf, realmCall, syntaxErrorOf, typeErrorThen } from "./dynamic-realm-calls.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
@@ -146,9 +145,6 @@ export function bigintOf(
   };
   return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
 }
-
-/** (#7732) The catalog id of BigInt.prototype's native method `name`. */
-export const bigintMethodId = (name: "toString" | "valueOf"): string => realmMethodId("BigInt.prototype", name);
 
 /**
  * (#7732) BigInt.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisBigIntValue (a BigInt is

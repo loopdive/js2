@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// #7886: planner input for a native generator frame from a source plan with a synthetic ABI. #7874 sets the
-// generator lowering option on the Prepared path and replaces this with `prepareWholeIrProgram` and the real ABI.
+// #7886: planner input for a native generator frame from a source plan with a synthetic ABI. (#7874) The owner's
+// callable contract carries the plan's generator ABI, as the Prepared program's does; the end-to-end programs are in
+// tests/issue-7874-prepared-generator-admission.test.ts.
 import ts from "typescript";
 import { analyzeSource } from "../../src/checker/index.js";
 import { lowerFunctionAstToIr } from "../../src/ir/from-ast.js";
@@ -12,6 +13,7 @@ import type { IrAsyncPlan } from "../../src/ir/core/async-plan.js";
 import { irVal } from "../../src/ir/core/types.js";
 import { asValueId } from "../../src/ir/nodes.js";
 import { preparedIrCallableSignature } from "../../src/ir/program/abi-signatures.js";
+import { callablePlanAbi } from "../../src/ir/program/callable-results.js";
 import { prepareWholeIrProgram } from "../../src/ir/program-preparation.js";
 import type { PreparedIrProgram } from "../../src/ir/program.js";
 import type { PreparedNativeFrameInput } from "../../src/ir/program/prepared-async-frame-contracts.js";
@@ -46,8 +48,8 @@ function donorProgram(): PreparedIrProgram {
 }
 
 /**
- * The synthetic ABI and the owner. `run`'s entry drops its Promise (a generator's primary carries none); `helper`'s
- * row becomes `(externref) → f64`, the callee a synthetic plan calls through `helper`.
+ * The synthetic ABI and the owner. `run`'s entry drops its Promise (`generatorFrameInput` gives it the plan's
+ * generator ABI); `helper`'s row becomes `(externref) → f64`, the callee a synthetic plan calls through `helper`.
  */
 export function generatorFrameAbi() {
   const program = donorProgram();
@@ -96,7 +98,12 @@ export function generatorFrameInput(
   target: "standalone" | "host" = "standalone",
 ): PreparedNativeFrameInput {
   const fn = { ...abi.run, ...main, name: abi.run.name, unitId: abi.run.unitId, asyncPlan: plan };
-  return { ...abi.base, target, fn: { ...fn, asyncRuntime: adapterRuntime(plan, target) } };
+  const abiEntries = abi.base.abiEntries.map((row) =>
+    row.plan.displayName === abi.run.name && row.contract.kind === "callable"
+      ? { ...row, contract: { ...row.contract, ...callablePlanAbi(plan) } }
+      : row,
+  );
+  return { ...abi.base, abiEntries, target, fn: { ...fn, asyncRuntime: adapterRuntime(plan, target) } };
 }
 
 /**

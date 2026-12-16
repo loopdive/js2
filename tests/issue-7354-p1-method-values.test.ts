@@ -99,15 +99,21 @@ describe("#7354 P1 — a call through another value agrees with node", () => {
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
-describe("#7354 P1 — what ends at the run-time abort", () => {
-  it.each([
-    [
-      "a string receiver (the String exotic's own keys)",
-      "function id(v){ return v; } id('abc').hasOwnProperty('length');",
-    ],
-    ["Object.prototype's other keys stay C2-D1's own-or-abort", "var o = {}; String(o.toString);"],
-  ])("%s", (_label, body) => abortsAtRunTime(PRELUDE + body, runnerOptions()), SLOW);
-});
+it(
+  "distinguishes a primitive string's own length and enumerable indices",
+  () =>
+    agrees(`function id(v) { return v; }
+var s = id("abc");
+var out = String(s.hasOwnProperty("length")) + "|" + s.propertyIsEnumerable("length") + "|" +
+  s.hasOwnProperty("0") + "|" + s.propertyIsEnumerable("0") + "|" + s.hasOwnProperty("3");`),
+  SLOW,
+);
+
+it(
+  "Object.prototype's other keys stay C2-D1's own-or-abort",
+  () => abortsAtRunTime(PRELUDE + "var o = {}; String(o.toString);", runnerOptions()),
+  SLOW,
+);
 
 describe("#7354 P1 — a program that creates no function value", () => {
   it(

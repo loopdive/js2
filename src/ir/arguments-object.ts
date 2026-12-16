@@ -12,10 +12,11 @@ import {
   argumentsUsePlan,
   ownArgumentsObjectUse,
   materializesStableArguments,
+  mappedArgumentNames,
 } from "./analysis/ast-scope.js";
 import { irBool } from "./boolean-brand.js";
 import { irDynamic, irVal, type IrClosureSignature, type IrValueId } from "./nodes.js";
-import type { AstToIrOptions } from "./from-ast.js";
+import type { AstToIrOptions, ScopeBinding } from "./from-ast.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import {
   IR_CLOSURE_ARGUMENT_EXTRA,
@@ -71,8 +72,9 @@ export function closureArgumentsObject(
   signature: IrClosureSignature,
   incoming: readonly IrValueId[],
   builder: IrFunctionBuilder,
+  scope: Map<string, ScopeBinding>,
 ): ArgumentsFrame | undefined {
-  if (strict === undefined || !materializesStableArguments(owner)) return;
+  if (strict === undefined || !materializesStableArguments(owner, true)) return;
   requireDynamicIncoming(incoming, builder);
   const callee = builder.emitCoerceToExternref(builder.emitCallablePack(self, signature));
   const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
@@ -84,7 +86,33 @@ export function closureArgumentsObject(
     [argv, callee, strictValue],
     irDynamic(),
   )!;
+  scope.set("arguments", { kind: "local", value, type: irDynamic() });
+  const mapped = mappedArgumentNames(owner);
+  if (strict || !mapped || !mapped.size) return { count, object: { owner, value } };
+  const parameters = new Set<string>();
+  // Duplicate parameter names are resolved before consulting the actual arity (§10.4.4.7).
+  // An absent rightmost duplicate has an independent undefined binding even when an earlier index was supplied.
+  for (let i = incoming.length - 1; i >= 0; i--) {
+    const name = (owner.parameters[i]!.name as ts.Identifier).text;
+    if (!mapped.has(name) || parameters.has(name)) continue;
+    const key = builder.emitCoerceToExternref(builder.emitStringConst(String(i)));
+    const cell = builder.emitCall(
+      irIntrinsicFuncRef("js.object.bind-argument"),
+      [value, key, incoming[i]!],
+      irVal({ kind: "externref" }),
+    )!;
+    parameters.add(name);
+    scope.set(name, { kind: "mappedParameter", cell, type: irDynamic(), bodyVar: owner.body });
+  }
   return { count, object: { owner, value } };
+}
+
+/** The private cell is carried by closures; only these operations expose its JavaScript value to the body. */
+export function readParameter(cell: IrValueId, builder: IrFunctionBuilder): IrValueId {
+  return builder.emitCall(irIntrinsicFuncRef("js.object.read-parameter"), [cell], irDynamic())!;
+}
+export function writeParameter(cell: IrValueId, value: IrValueId, builder: IrFunctionBuilder): void {
+  builder.emitCall(irIntrinsicFuncRef("js.object.write-parameter"), [cell, value], null);
 }
 
 /** The invocation's arguments: the first `count` of its formals' incoming values, followed by `extras`. */

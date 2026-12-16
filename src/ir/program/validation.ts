@@ -18,7 +18,7 @@ import { forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
 import type { IrDeclaredSignature } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { ProgramAbiMap } from "./abi.js";
-import { preparedIrProgramCallableResults } from "./callable-results.js";
+import { callablePlanAbiMismatch, preparedIrProgramCallableResults } from "./callable-results.js";
 import {
   preparedIrCallableSignature,
   preparedIrClassLayoutKey,
@@ -372,11 +372,8 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
       )
     )
       invalid(`body ${fn.unitId} lacks its exact declared ABI`);
-    if (
-      (fn.asyncPlan === undefined) !== (own.contract.promise === undefined) ||
-      (fn.asyncPlan && preparedIrDataKey(fn.asyncPlan.abi) !== preparedIrDataKey(own.contract.promise))
-    )
-      invalid(`body ${fn.unitId} has a contradictory Promise contract`);
+    if (callablePlanAbiMismatch(own.contract, fn.asyncPlan))
+      invalid(`body ${fn.unitId} has a contradictory Promise or generator contract`);
     const buffers = [
       ...fn.blocks.map((block) => block.instrs),
       ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
@@ -401,8 +398,19 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
   const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
+  // Literal Function bodies can contribute a declaration-only unit. They never instantiate a second realm.
+  const bindsRealm = (plan: (typeof program.startup)[number]) =>
+    plan.invocation.kind !== "none" ||
+    plan.executable ||
+    plan.bindings.length !== 0 ||
+    plan.liveSeeds.length !== 0 ||
+    plan.evaluations.length !== 0 ||
+    plan.exports.length !== 0 ||
+    plan.createdProperties !== undefined;
+  const realmPlans = program.startup.filter(bindsRealm);
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
+    const ownsOnlyRealm = source.kind === "entry" && realmPlans.length === 1 && realmPlans[0] === plan;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
     const original = program.inventory.terminalUnits.filter(
       (unit) => unit.sourceId === source.id && unit.kind === "module-init",
@@ -429,7 +437,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
           name.length === 0 ||
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
-          startupScripts.length !== 1
+          (startupScripts.length !== 1 && !ownsOnlyRealm)
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
         scriptProperties.add(name!);
@@ -447,7 +455,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
         created.some((name) => typeof name !== "string" || name.length === 0 || scriptProperties.has(name)) ||
         plan.invocation.target !== "standalone" ||
         plan.invocation.kind === "called" ||
-        program.startup.length !== 1)
+        (program.startup.length !== 1 && !ownsOnlyRealm))
     )
       invalid(`startup source ${source.id} has an invalid created Script property`);
   }

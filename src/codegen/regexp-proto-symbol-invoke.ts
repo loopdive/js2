@@ -45,11 +45,10 @@ import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { ensureLateImport, flushLateImportShifts } from "./expressions/late-imports.js";
 import { buildThrowJsErrorInstrs } from "./js-errors.js";
 import { ensureObjVecBuilders, ensureObjectRuntime, reserveApplyClosure } from "./object-runtime.js";
-import { wellKnownSymbolName } from "./literals.js";
 import { sourceWritesRegExpProtoSymbol } from "./regexp-proto-symbol-writes.js";
 import { compileExpression } from "./shared.js";
 import { coerceType } from "./type-coercion.js";
-import { wellKnownSymbolId } from "../runtime/contracts/well-known-symbols.js";
+import { wellKnownSymbolId, wellKnownSymbolName } from "../runtime/contracts/well-known-symbols.js";
 
 const EXTERNREF: ValType = { kind: "externref" };
 const I32: ValType = { kind: "i32" };

@@ -14,10 +14,10 @@
 // Who owns a refusal (one rule, `ordinaryOwner`): the innermost function expression or script-level function
 // declaration around the refused construct. A refusal inside an arrow, a method, an accessor or a nested declaration
 // belongs to the function around it: those are lowered with their enclosing function, and aborting the enclosing
-// function never runs them either. A refusal with no such owner (top-level code) stays the program's. Async functions
-// and generators refuse before any body is lowered (a declaration in signature planning, an expression in its
-// enclosing function), so none is an owner today; the slice that lowers one must exclude it here, as its call runs no
-// body.
+// function never runs them either. A refusal with no such owner (top-level code) stays the program's. (#7874) A
+// generator declaration owns its refusal like any other: it gets no frame, so the program ends at its call, one step
+// before the resume that would have run the refused body. Async functions refuse before any body is lowered (a
+// declaration in signature planning, an expression in its enclosing function), so none is an owner today.
 
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";

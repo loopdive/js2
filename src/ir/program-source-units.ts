@@ -16,9 +16,11 @@ import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../fronte
 import {
   checkerAny,
   checkerScalar,
+  nativeDynamicLane,
   type ProgramDynamicContracts,
   type RefusalOwners,
 } from "./source-dynamic-contracts.js";
+import { generatorLoweringOption } from "./generator-selection.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
 import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
@@ -195,10 +197,25 @@ function lowerUnitOnce(
           "invalid-prepared-data",
           "nonempty eval completion has no called unit",
         );
+      const varNames = lowering.literalCode.publishingEvalSources.get(called);
+      const declarations = new Map<string, ts.FunctionDeclaration>();
+      if (varNames) {
+        // EvalDeclarationInstantiation uses the last function of each name, in the
+        // source order of those winning declarations.
+        for (const fn of called.statements.filter(ts.isFunctionDeclaration)) {
+          const name = fn.name!.text;
+          declarations.delete(name);
+          declarations.set(name, fn);
+        }
+      }
       return {
         init: unitId ? irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName }) : null,
         completion,
-        varNames: lowering.literalCode.publishingEvalSources.get(called),
+        varNames: varNames && [...varNames].filter((name) => !declarations.has(name)),
+        functions: [...declarations].map(([name, fn]) => ({
+          name,
+          value: sourceCallableUnit(identity, lowering.signatures, fn),
+        })),
       };
     },
     literalFunctionUnit: (site) => {
@@ -253,6 +270,8 @@ function lowerUnitOnce(
     ...(lowering.nativeStringValues ? { stringNumericCoercion: "number-boundary" as const } : {}),
     numericThrow: "number-boundary",
     unselected: true,
+    // (#7874) A generator that owns a refusal gets no frame: it is lowered as before, the abort its whole body.
+    ...generatorLoweringOption(nativeDynamicLane(input.policy) && !abortBodies?.has(declaration)),
     ...(lowering.promiseDelaysBySource ? { promiseDelays: lowering.promiseDelaysBySource.get(source) } : {}),
     ...(family ? { logicalVectorTypes: family.logicalVectorTypes } : {}),
     ...(moduleInit

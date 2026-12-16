@@ -32,9 +32,8 @@ export interface RealmArrayOperands {
   readonly entryTypeIdx: number;
   readonly mapTypeIdx: number;
   readonly boxedBooleanTypeIdx: number;
-  /** The global holding %Array.prototype%, and the realm's initializer that fills it. */
-  readonly prototype: number;
-  readonly initializer: FuncHandle;
+  /** Read %Array.prototype% after ensuring the realm has initialized. */
+  readonly readPrototype: readonly Instr[];
   readonly createWithPrototype: FuncHandle;
   /** The storage's own-entry find `(object, key) -> entry`, and the kernel's DeleteOwn `(object, key) -> i32`. */
   readonly findOwn: FuncHandle;
@@ -49,6 +48,7 @@ export interface RealmArrayOperands {
   readonly unboxNumber: FuncHandle;
   readonly isNumber: FuncHandle;
   readonly anyValueTypeIdx: number;
+  readonly anyStringTypeIdx: number;
   readonly lengthKey: readonly Instr[];
   /** A thrown TypeError / RangeError whose message is a realm literal (`REALM_ARRAY_LITERALS`). */
   readonly throwTypeError: (message: string) => Instr[];
@@ -105,8 +105,7 @@ export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
     locals: [{ name: "array", type: { kind: "externref" } }],
     body: [
       ...requireArrayLength(d, 0),
-      call(d.initializer),
-      { op: "global.get", index: d.prototype },
+      ...d.readPrototype,
       ...asOrdinaryObject(d.objectTypeIdx),
       call(d.createWithPrototype),
       tee(array),
@@ -146,10 +145,11 @@ export function createArrayDataProperty(
 }
 
 /**
- * GetOwnPropertyKeys with type string, returning a fresh realm array; (#7710) `enumerableOnly`: only the keys whose own
- * property is enumerable (EnumerableOwnProperties with kind key). Both read the keys by the realm's own-key walk.
+ * GetOwnPropertyKeys with type string, returning a fresh realm array (`keys: "strings"`); (#7710) only the keys whose
+ * own property is enumerable (EnumerableOwnProperties with kind key, `"enumerable-strings"`); (#8005) every own key,
+ * Symbols included ([[OwnPropertyKeys]], `"all"`). Each reads the keys by the realm's own-key walk.
  */
-export function buildOwnPropertyNamesDefinition(
+export function buildOwnKeyListDefinition(
   d: OwnKeyWalkOperands & {
     readonly createArray: FuncHandle;
     readonly defineArray: FuncHandle;
@@ -158,10 +158,11 @@ export function buildOwnPropertyNamesDefinition(
     readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
-    readonly enumerableOnly: boolean;
+    readonly keys: "strings" | "enumerable-strings" | "all";
   },
 ): Definition {
   const [keys, array, index, key, outputIndex, word] = [1, 2, 3, 4, 5, 6];
+  const enumerableOnly = d.keys === "enumerable-strings";
   const append: Instr[] = [
     ...createArrayDataProperty(d.defineArray, [get(array)], [get(outputIndex), call(d.indexKey)], [get(key)]),
     get(outputIndex),
@@ -182,19 +183,26 @@ export function buildOwnPropertyNamesDefinition(
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
       { name: "outputIndex", type: { kind: "i32" } },
-      ...(d.enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
+      ...(enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
     ],
     body: [
       ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(0)]),
       f64(0),
       call(d.createArray),
       set(array),
-      ...eachOwnKey(d, [get(0)], { keys, index, key, ...(d.enumerableOnly ? { word } : {}) }, [
-        get(key),
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: d.anyStrTypeIdx },
-        { op: "if", blockType: empty, then: d.enumerableOnly ? enumerable : append },
-      ]),
+      ...eachOwnKey(
+        d,
+        [get(0)],
+        { keys, index, key, ...(enumerableOnly ? { word } : {}) },
+        d.keys === "all"
+          ? append
+          : [
+              get(key),
+              { op: "any.convert_extern" },
+              { op: "ref.test", typeIdx: d.anyStrTypeIdx },
+              { op: "if", blockType: empty, then: enumerableOnly ? enumerable : append },
+            ],
+      ),
       get(array),
     ],
   };
@@ -315,7 +323,7 @@ function eachIndexFromNewLength(d: RealmArrayOperands, visit: readonly Instr[]):
   ];
 }
 
-/** ToNumber of the value into `newLength`: a number, Boolean, `null` or `undefined`; any other value aborts. */
+/** ToNumber of the value into `newLength`: a primitive number, string, Boolean, null or undefined. */
 function lengthToNumber(d: RealmArrayOperands): Instr[] {
   const value = get(L.value);
   const boolean: Instr[] = [
@@ -326,12 +334,17 @@ function lengthToNumber(d: RealmArrayOperands): Instr[] {
     { op: "f64.convert_i32_u" },
     set(L.newLength),
   ];
-  const undefinedOrAbort: Instr[] = [
+  const stringOrUndefined: Instr[] = [
     ...buildClosureUndefinedTest(L.value, d.anyValueTypeIdx),
+    value,
+    { op: "any.convert_extern" },
+    { op: "ref.test", typeIdx: d.anyStringTypeIdx },
+    { op: "i32.or" },
     { op: "i32.eqz" },
-    // A string or an object: ToNumber needs the program.
+    // Object conversion can run JavaScript twice; the primitive unboxer cannot perform it.
     { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
-    f64(NaN),
+    value,
+    call(d.unboxNumber),
     set(L.newLength),
   ];
   return [
@@ -352,7 +365,7 @@ function lengthToNumber(d: RealmArrayOperands): Instr[] {
             value,
             { op: "any.convert_extern" },
             { op: "ref.test", typeIdx: d.boxedBooleanTypeIdx },
-            { op: "if", blockType: empty, then: boolean, else: undefinedOrAbort },
+            { op: "if", blockType: empty, then: boolean, else: stringOrUndefined },
           ],
         },
       ],
@@ -493,8 +506,8 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
  * rejections. OrdinarySet checks the receiver’s extensibility before creating a property and its descriptor
  * before updating an existing one.
  *
- * - `length` (its own entry, found as the key's): {@link arraySetLength}. ToNumber of a number, Boolean, `undefined` or
- *   `null` value is the realm's; a string or an object needs the program's ToNumber / ToPrimitive, the run-time abort.
+ * - `length` (its own entry, found as the key's): {@link arraySetLength}. ToNumber of a number, string, Boolean, `undefined` or
+ *   `null` value is the realm's; an object needs the program's ToNumber / ToPrimitive, the run-time abort.
  *   A value that is no array length throws a RangeError.
  * - an array index at or above `length`: rejected where `length` is read only, else `length` becomes index + 1.
  * - any other key: the ordinary define.

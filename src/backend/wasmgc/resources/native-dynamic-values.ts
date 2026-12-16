@@ -24,8 +24,7 @@ import { buildClosureRootTest } from "../../../runtime/wasmgc/values/closure-inv
 import {
   buildExternRefTestBody,
   buildIsUndefinedBody,
-  buildToBooleanBody,
-  buildToBooleanLocals,
+  buildToBooleanDefinition,
 } from "../../../runtime/wasmgc/values/primitive-layouts.js";
 import type {
   NativeDeclaredValType,
@@ -74,13 +73,14 @@ export interface NativeDynamicValueSelection {
 }
 
 /**
- * What the program's realm asks of the dynamic value: (#7739) ToBoolean, which its descriptor conversion and a held
- * RegExp `flags` getter call, and (#7732) whether its BigInts can reach the carrier, so strict equality and that one
- * ToBoolean take their BigInt arms.
+ * What the program's realm and its frames ask of the dynamic value: (#7739) ToBoolean, which its descriptor
+ * conversion and a held RegExp `flags` getter call, (#7732) whether its BigInts can reach the carrier, so strict
+ * equality and that one ToBoolean take their BigInt arms, and (#7874) `undefined`, which a generator frame hands out.
  */
 export interface NativeRealmValueDemand {
   readonly toBoolean: boolean;
   readonly bigInts: boolean;
+  readonly undefinedValue: boolean;
 }
 
 /**
@@ -100,7 +100,7 @@ export function selectNativeDynamicValues(
     strictEqStrings: stringsCarried && has("js.value.strict_eq"),
     stringCompare: has("js.value.string_compare"),
     toBoolean,
-    undefinedValue: has("js.value.undefined"),
+    undefinedValue: realm.undefinedValue || has("js.value.undefined"),
     isUndefined: intrinsics.some(
       (instruction) =>
         instruction.id === "js.extern.is_undefined" &&
@@ -325,11 +325,11 @@ export function fillNativeDynamicValueResources(
   // (#7354 Str) a native string, falsy when empty, and (#7732) the realm's BigInt carriers where they can reach it.
   const carrierStrings = owner.dependencies.strings;
   if (pack.toBoolean)
-    tx.fillFunction(pack.toBoolean, {
-      locals: buildToBooleanLocals(),
-      body: buildToBooleanBody({
+    tx.fillFunction(
+      pack.toBoolean,
+      buildToBooleanDefinition({
         anyValueTypeIdx: values.types.anyValue.typeIndex,
-        internalizeOnce: true,
+        schedule: "boolean-first",
         boxNumberTypeIdx: values.types.boxedNumber.typeIndex,
         boxBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
         bigIntTypeIdx: bigIntArms?.type.typeIndex,
@@ -337,7 +337,7 @@ export function fillNativeDynamicValueResources(
         anyStringTypeIdx:
           carrierStrings.kind === "native-string" ? carrierStrings.stringPack.layout.anyStrTypeIdx : undefined,
       }),
-    });
+    );
   if (pack.undefinedValue)
     tx.fillFunction(pack.undefinedValue, {
       locals: [],

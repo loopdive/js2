@@ -1,17 +1,30 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
+import { profileOwnDataReads } from "./inline-own-data-read.js";
+import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
-interface PropertyReadSlots {
+import { fusePropertyConsumers, type NativeNumberSlots } from "./fused-property-numbers.js";
+import { specializeReceiverReads } from "./receiver-layout.js";
+import { fuseFieldTests } from "./literal-field-tests.js";
+import { compactRecords } from "./compact-records.js";
+import { specializeCursorGuards } from "./cursor-guard-proofs.js";
+import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+interface GuardedReadSlots {
+  readonly receiverLayout?: NativeReceiverSlots;
+  readonly numbers?: NativeNumberSlots;
   readonly get: number;
   readonly guard: number;
   readonly normalize: number;
 }
+
+type PropertyReadSlots = GuardedReadSlots | { readonly get: number; readonly receiverLayout: NativeReceiverSlots };
 
 const slotsByTypes = new WeakMap<readonly TypeDef[], PropertyReadSlots>();
 const anyref = { kind: "anyref" } as const;
@@ -52,25 +65,44 @@ function rewriteChildren(op: Instr, rewrite: Rewrite): Instr {
 }
 
 /** Move the source read's receiver selection behind the ordinary data-descriptor fast path. */
-export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, closed: M): M {
+export function fusePropertyReads<M extends PhysicalModuleStorage>(
+  original: M,
+  closed: M,
+  training?: PropertyReadTrainingRequest<M>,
+): M {
+  const withoutSites = (mod: M = closed) => (training ? profileOwnDataReads(mod, training) : mod);
   const slots = slotsByTypes.get(original.types);
-  if (!slots) return closed;
+  if (!slots || closed.imports.length) return withoutSites();
 
   const entries = indexPhysicalTypes(closed.types).entries;
   const signature = (index: number) => {
-    const type = entries[closed.functions[index]!.typeIdx]?.definition;
+    const fn = closed.functions[index];
+    const type = fn && entries[fn.typeIdx]?.definition;
     return type?.kind === "func" ? type : undefined;
   };
   const getter = closed.functions[slots.get]!;
   const getterType = signature(slots.get);
-  const normalizeType = signature(slots.normalize);
-  const message = normalizeType?.params[1];
-  const otherMessage = normalizeType?.params[2];
   if (
     getterType?.params.length !== 3 ||
     getterType.params.some((param) => param.kind !== "anyref") ||
     getterType.results.length !== 1 ||
-    getterType.results[0]?.kind !== "anyref" ||
+    getterType.results[0]?.kind !== "anyref"
+  )
+    return withoutSites();
+
+  // A direct Get retains its receiver and needs no normalization or diagnostic table.
+  const receiverReads = (mod: M, layout: NativeReceiverSlots | undefined, fused?: number) =>
+    layout && !layout.recordsOnly
+      ? specializeReceiverReads(mod, layout, { get: slots.get, fused }, rewriteChildren)
+      : undefined;
+  const direct = (layout: NativeReceiverSlots | undefined) =>
+    withoutSites(specializeCursorGuards(receiverReads(closed, layout)?.module ?? closed, layout, rewriteChildren));
+  if (!("guard" in slots)) return direct(slots.receiverLayout);
+
+  const normalizeType = signature(slots.normalize);
+  const message = normalizeType?.params[1];
+  const otherMessage = normalizeType?.params[2];
+  if (
     normalizeType?.params.length !== 3 ||
     normalizeType.params[0]?.kind !== "anyref" ||
     normalizeType.results.length !== 1 ||
@@ -79,18 +111,19 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     otherMessage?.kind !== "ref_null" ||
     message.typeIdx !== otherMessage.typeIdx
   )
-    return closed;
+    return withoutSites();
 
   const [fast, ...slow] = getter.body;
-  const [guardInput, objectTest] = closed.functions[slots.guard]!.body;
+  const guardBody = closed.functions[slots.guard]?.body;
+  const [guardInput, objectTest] = guardBody ?? [];
   if (
     guardInput?.op !== "local.get" ||
     guardInput.index !== 0 ||
     objectTest?.op !== "ref.test" ||
-    closed.functions[slots.guard]!.body.length !== 2 ||
+    guardBody?.length !== 2 ||
     fast?.op !== "block"
   )
-    return closed;
+    return withoutSites();
 
   // The hinted read exits its block before looking at properties unless its input is ordinary.
   const [, , , realmMiss, base, stash, test, invert, objectMiss] = fast.body;
@@ -106,14 +139,13 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     objectMiss?.op !== "br_if" ||
     objectMiss.depth !== 0
   )
-    return closed;
+    return withoutSites();
 
-  const movesLocal = (op: Instr) => op.op === "local.get" || op.op === "local.tee" || op.op === "local.set";
   let fastUsesReceiver = false;
   walkInstructionDag([fast], (op) => {
-    if (movesLocal(op) && op.index === 2) fastUsesReceiver = true;
+    if (isLocalAccess(op) && op.index === 2) fastUsesReceiver = true;
   });
-  if (fastUsesReceiver) return closed;
+  if (fastUsesReceiver) return withoutSites();
 
   const helper = closed.functions.length;
   const tableType = entries.length;
@@ -133,7 +165,8 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     diagnosticSlots.push(global(undefinedMessage), global(nullMessage));
     return index;
   };
-  const functions = closed.functions.map((fn) => {
+  const owners = training && new Set<number>();
+  const functions = closed.functions.map((fn, functionIndex) => {
     const reads = new Map<number, number>();
     let containsGuard = false;
     walkInstructionDag(fn.body, (op) => {
@@ -185,6 +218,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
             (key?.op !== "local.get" || key.index !== store.index) &&
             diagnosticSlots.length < 4096
           ) {
+            owners?.add(functionIndex);
             const index = diagnosticSlot(undef.index, nil.index);
             result.push(op, key!, constant(index), { ...get, funcIdx: helper });
             cursor += 5;
@@ -197,11 +231,13 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     };
     return { ...fn, body: rewrite(fn.body) };
   });
-  if (!diagnosticSlots.length) return closed;
+  const layout =
+    slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object ? slots.receiverLayout : undefined;
+  if (!diagnosticSlots.length) return direct(layout);
 
   // Parameter two carries the diagnostic index. Its former receiver moves to the first local.
   const shift = (ops: Instr[]): Instr[] =>
-    ops.map((op) => (movesLocal(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
+    ops.map((op) => (isLocalAccess(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
   const readMessage = (offset: number): Instr[] => [
     global(table),
     local(2),
@@ -234,7 +270,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     ],
     exported: false,
   });
-  return {
+  const emitted = {
     ...closed,
     functions,
     types: [
@@ -251,5 +287,28 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
         init: [...diagnosticSlots, { op: "array.new_fixed", typeIdx: tableType, length: diagnosticSlots.length }],
       },
     ],
-  };
+  } satisfies M;
+  const consumed = slots.numbers
+    ? fusePropertyConsumers(emitted, slots.numbers, [slots.get, helper], objectTest.typeIdx, rewriteChildren)
+    : emitted;
+  // Fingerprint the actual uninstrumented module. Only the remaining original
+  // owners contribute profiling sites, never the appended layout helpers.
+  const receivers = receiverReads(consumed, layout, helper);
+  const fused = receivers?.module ?? consumed;
+  const result = layout?.records
+    ? compactRecords(fused, layout, slots.get, helper, fast, rewriteChildren)
+    : { module: fused, fast };
+  const bound = receivers ? receivers.bindFields(result.module) : result.module;
+  const fields =
+    receivers && layout?.fieldTest ? fuseFieldTests(bound, layout, layout.fieldTest, helper, rewriteChildren) : bound;
+  const complete = specializeCursorGuards(fields, layout, rewriteChildren);
+  return training
+    ? profileOwnDataReads(complete, training, {
+        fast: result.fast,
+        getter,
+        helper,
+        owners: owners!,
+        rewriteChildren,
+      })
+    : complete;
 }

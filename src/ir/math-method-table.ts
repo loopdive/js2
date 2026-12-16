@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The ambient `Math` methods the IR lowers to semantic intrinsics, shared by selection, call-graph closure and the AST→IR builder. */
+import { NUMERIC_MATH_METHODS } from "../shared/contracts/math-methods.js";
 import { ts } from "../ts-api.js";
 import type { IntrinsicId } from "./intrinsics.js";
 import type { IrIntrinsicBackendComposite, IrIntrinsicBackendSequence } from "./nodes.js";
@@ -31,41 +32,7 @@ export type IrMathMethodPlan =
  * Keeping arity here prevents selector/builder drift and preserves ambient-
  * Math identity checks.
  */
-const MATH_METHODS = {
-  abs: { arity: 1, intrinsic: "math.abs", op: "f64.abs" },
-  sqrt: { arity: 1, intrinsic: "math.sqrt", op: "f64.sqrt" },
-  floor: { arity: 1, intrinsic: "math.floor", op: "f64.floor" },
-  fround: { arity: 1, intrinsic: "math.fround", sequence: "f64.fround" },
-  ceil: { arity: 1, intrinsic: "math.ceil", op: "f64.ceil" },
-  clz32: { arity: 1, intrinsic: "math.clz32", composite: "math.clz32" },
-  imul: { arity: 2, intrinsic: "math.imul", composite: "math.imul" },
-  max: { arity: 2, intrinsic: "math.max", composite: "math.max" },
-  min: { arity: 2, intrinsic: "math.min", composite: "math.min" },
-  trunc: { arity: 1, intrinsic: "math.trunc", op: "f64.trunc" },
-  asin: { arity: 1, intrinsic: "math.asin" },
-  acos: { arity: 1, intrinsic: "math.acos" },
-  asinh: { arity: 1, intrinsic: "math.asinh" },
-  acosh: { arity: 1, intrinsic: "math.acosh" },
-  atan: { arity: 1, intrinsic: "math.atan" },
-  atanh: { arity: 1, intrinsic: "math.atanh" },
-  cbrt: { arity: 1, intrinsic: "math.cbrt" },
-  round: { arity: 1, intrinsic: "math.round" },
-  sign: { arity: 1, intrinsic: "math.sign" },
-  sin: { arity: 1, intrinsic: "math.sin" },
-  cos: { arity: 1, intrinsic: "math.cos" },
-  tan: { arity: 1, intrinsic: "math.tan" },
-  sinh: { arity: 1, intrinsic: "math.sinh" },
-  cosh: { arity: 1, intrinsic: "math.cosh" },
-  tanh: { arity: 1, intrinsic: "math.tanh" },
-  exp: { arity: 1, intrinsic: "math.exp" },
-  expm1: { arity: 1, intrinsic: "math.expm1" },
-  log: { arity: 1, intrinsic: "math.log" },
-  log10: { arity: 1, intrinsic: "math.log10" },
-  log1p: { arity: 1, intrinsic: "math.log1p" },
-  log2: { arity: 1, intrinsic: "math.log2" },
-  pow: { arity: 2, intrinsic: "math.pow" },
-  atan2: { arity: 2, intrinsic: "math.atan2" },
-} satisfies Record<string, IrMathMethodPlan>;
+const MATH_METHODS = NUMERIC_MATH_METHODS satisfies Record<string, IrMathMethodPlan>;
 
 /** The table with a null prototype, so an inherited name (`toString`, `constructor`) is no method of it. */
 export const IR_MATH_METHOD_TABLE: Readonly<typeof MATH_METHODS & Record<string, IrMathMethodPlan | undefined>> =

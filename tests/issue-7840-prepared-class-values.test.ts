@@ -3,8 +3,9 @@
 // #7840 (step 1 of #7838) — on the standalone Prepared path a class is a value: a function object over its
 // constructor unit with an ordinary prototype that holds its methods, made at the class statement (or where a class
 // expression is evaluated). Methods, constructors and implicit constructors compile through `lowerFunctionAstToIr` and
-// run as node runs them. What the step does not take is refused at select, by name: accessors and static members
-// (#7841), computed keys, nesting, TDZ reads and the inner name (#7842). (#7844) A call without `new` throws.
+// run as node runs them. What the step does not take is refused at select, by name: nesting, TDZ reads and the inner
+// name (#7842). (#7844) A call without `new` throws. (#7961) Accessors, static members and literal computed keys are
+// defined: tests/issue-7961-prepared-class-elements.test.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as directCalls from "../src/ir/program-source-direct-calls.js";
 import { agreesWithNode, preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
@@ -142,16 +143,6 @@ out += new g().m() + "," + (new C().constructor === g);
     SLOW,
   );
 
-  it(
-    "refuses a nested class expression whose constructor the unit inventory gives no unit",
-    async () => {
-      expect(await refusal("var D = class { constructor(a) { this.a = a; } };\nnew D(1);")).toContain(
-        "has a member the unit inventory gives no unit of its own",
-      );
-    },
-    SLOW,
-  );
-
   // (#7844) #7840's holes, closed: a key built at run time reaches the constructor without `new`, and the TypeError
   // comes before its body runs. Each program throws in node (the TypeError), so `r === 7` never holds.
   it.each([
@@ -188,9 +179,6 @@ if (r === 7) throw 1;
   );
 
   it.each([
-    ["a static method", "class C { static m() {} }\nnew C();", "has a static method (#7841)"],
-    ["an accessor", "class C { get x() { return 1; } }\nnew C();", "has an accessor (#7841)"],
-    ["a literal computed key", "class C { ['m']() {} }\nnew C();", "has a computed key (#7842)"],
     ["a generator method", "class C { *g() {} }\nnew C();", "has a generator method"],
     ["an async method", "class C { async m() {} }\nnew C();", "has an async method"],
     ["a field", "class C { x = 1; }\nnew C();", "has a field"],

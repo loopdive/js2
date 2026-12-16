@@ -1,18 +1,38 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 O3) The code strictness the compiler hands the Prepared source producer (`IrProgramSourceInput`): the
- * answer the ordinary pipeline's `irFunctionCodeStrictness` gives (ECMA-262 §11.2.2), so both pipelines lower a
- * unit under one rule. A source file stands for its script or module code, and (#7471) any other node for the code
+ * source answer for the actual entry goal (ECMA-262 §11.2.2). A source file stands for its script or module code, and (#7471) any other node for the code
  * that encloses it.
  */
-import type { ts } from "../ts-api.js";
+import { ts } from "../ts-api.js";
 import type { CompileOptions } from "../index.js";
-import { isStrictContext } from "../shared/is-strict-function.js";
+import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
+import { isModuleSourceFile } from "../shared/is-strict-function.js";
+import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
 import { exportCarrierProjection } from "../ir/source-dynamic-contracts.js";
 
 /** `inferModuleStrictArguments` is the compile option: whether a top-level `import`/`export` makes code strict. */
 export function preparedCodeStrictness(inferModuleStrictArguments: boolean | undefined): (node: ts.Node) => boolean {
-  return (node) => isStrictContext(node, inferModuleStrictArguments);
+  // Strictness is inherited through every enclosing function, including block-bodied arrows.
+  // Only consecutive StringLiteral expression statements form a directive prologue.
+  return (node) => {
+    for (let scope: ts.Node | undefined = node; scope; scope = scope.parent) {
+      if (ts.isClassDeclaration(scope) || ts.isClassExpression(scope)) return true;
+      if (ts.isSourceFile(scope))
+        return (
+          evalBodyHasUseStrictDirective(scope.statements) ||
+          (inferModuleStrictArguments !== false && isModuleSourceFile(scope))
+        );
+      if (
+        (ts.isArrowFunction(scope) || isReceiverBindingFunction(scope)) &&
+        scope.body &&
+        ts.isBlock(scope.body) &&
+        evalBodyHasUseStrictDirective(scope.body.statements)
+      )
+        return true;
+    }
+    return false;
+  };
 }
 
 /** The entry's explicit source goal; undefined when the options leave it to the source. */

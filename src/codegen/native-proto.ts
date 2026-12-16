@@ -51,7 +51,7 @@ import { addFuncType, getOrRegisterVecType, taCtorKindOf } from "./registry/type
 import { addStringConstantGlobal } from "./registry/imports.js";
 import { stringConstantExternrefInstrs } from "./native-strings.js";
 import { ensureSymbolCarrier } from "./symbol-native.js";
-import { wellKnownSymbolName } from "./literals.js"; // (#5142) @@<id> → "[Symbol.x]" display name
+import { wellKnownSymbolName } from "../runtime/contracts/well-known-symbols.js"; // (#5142) @@<id> → "[Symbol.x]" display name
 // (#4491 T9) `constructor` is an own data property of every builtin prototype and
 // is deliberately NOT in `memberCsv`; the companion gets it from the #4200 carrier.
 import { pushCompanionConstructorSeed } from "./builtin-proto-constructor-seed.js";

@@ -27,6 +27,7 @@ import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-functi
 export interface RealmFamilyProperty {
   readonly key: string | number;
   readonly value:
+    | { readonly kind: "undefined" }
     | { readonly kind: "string"; readonly value: string }
     | { readonly kind: "number"; readonly value: number }
     | { readonly kind: "intrinsic"; readonly id: string }
@@ -134,12 +135,16 @@ export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
   });
 }
 
+type RealmSeedOperands = RealmFamilyOperands & { readonly undefinedGlobal: number };
+
 /**
  * The externref of `property`'s value; (#7489) an accessor's getter's, then its setter's, or (#7739) for a getter-only
  * one the descriptor body's absent-setter slot (`ref.null.extern`, not JavaScript `undefined`).
  */
-function value(d: RealmFamilyOperands, property: RealmFamilyProperty): Instr[] {
+function value(d: RealmSeedOperands, property: RealmFamilyProperty): Instr[] {
   switch (property.value.kind) {
+    case "undefined":
+      return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
     case "string":
       return d.text(property.value.value);
     case "number":
@@ -165,7 +170,7 @@ function symbolKey(box: FuncHandle | undefined, id: number): Instr[] {
 }
 
 /** Define `property` on the storage `target` leaves. */
-function define(d: RealmFamilyOperands, target: readonly Instr[], property: RealmFamilyProperty): Instr[] {
+function define(d: RealmSeedOperands, target: readonly Instr[], property: RealmFamilyProperty): Instr[] {
   const accessor = property.value.kind === "accessor";
   return [
     ...target,
@@ -182,7 +187,7 @@ function define(d: RealmFamilyOperands, target: readonly Instr[], property: Real
  * defined on it, (#7350 B3a) the identity mark on the bag of each identity-only member and (#7609) on each
  * identity-only object, and (#7580) the fixed mark on each fixed member's bag and (#7826) on each fixed object.
  */
-export function realmFamilySeed(d: RealmFamilyOperands & { readonly undefinedGlobal: number }): Instr[] {
+export function realmFamilySeed(d: RealmSeedOperands): Instr[] {
   const bag = (entry: RealmFamilyOperands["entries"][number]): Instr[] => [
     global(entry.singleton),
     { op: "ref.as_non_null" },

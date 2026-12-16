@@ -2,7 +2,6 @@
 
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -16,34 +15,35 @@ interface Carrier {
   readonly field: number;
 }
 type MethodTarget = Resources["targets"][number];
-function methodSites(functions: readonly WasmFunction[]) {
-  const allocations = new Map<string, Allocation>();
-  const ambiguous = new Set<string>();
+
+/** Context lifting preserves the identity of closure allocations and calls. Collect
+ * the exact sites during planning, including shared instruction sequences. */
+export function guardedEntrySites(resources: Resources) {
+  const allocations = new Map<string, Allocation | null>();
   const uses = new Map<string, Set<Extract<Instr, { op: "call" }>>>();
-  for (const fn of functions)
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "struct.new" && op.prototypeMethod) {
-        const { id } = op.prototypeMethod;
-        if (allocations.has(id) && allocations.get(id) !== op) ambiguous.add(id);
-        allocations.set(id, op);
-      }
-      if (op.op === "call" && op.prototypeMethod) {
-        const sites = uses.get(op.prototypeMethod) ?? new Set();
-        sites.add(op);
-        uses.set(op.prototypeMethod, sites);
-      }
-    });
-  return { allocations, ambiguous, uses };
+  function inspect(op: Instr) {
+    if (op.op === "struct.new" && op.sourceClosure?.method) {
+      const id = op.sourceClosure.method;
+      const previous = allocations.get(id);
+      // A repeated visit to one site is harmless. Two distinct sites retire the hint.
+      allocations.set(id, previous === undefined || previous === op ? op : null);
+    }
+    if (op.op === "call" && op.prototypeMethod) {
+      const sites = uses.get(op.prototypeMethod) ?? new Set();
+      sites.add(op);
+      uses.set(op.prototypeMethod, sites);
+    }
+  }
+  return { resources, allocations, uses, inspect };
 }
 
 /** Only the closed GC projection reaches here, after the three ambient invocation slots have become explicit.
  * A private immutable tag identifies the lifted code. No JavaScript closure or receiver is rooted by a cache. */
-export function guardPrototypeMethods<M extends PhysicalModuleStorage>(
+export function guardSourceEntries<M extends PhysicalModuleStorage>(
   mod: M,
-  resources: Resources,
+  { resources, allocations, uses }: ReturnType<typeof guardedEntrySites>,
   masks: readonly number[],
 ): M {
-  const { allocations, ambiguous, uses } = methodSites(mod.functions);
   if (!allocations.size || !uses.size) return mod;
   const targets = new Map(resources.targets.map((t) => [physicalFunctionIndex(mod, t.handle), t]));
   const dispatchers = new Map(resources.dispatchers.map((t) => [physicalFunctionIndex(mod, t.handle), t]));
@@ -55,8 +55,8 @@ export function guardPrototypeMethods<M extends PhysicalModuleStorage>(
   let nextType = entries.length;
   for (const [id, allocation] of allocations) {
     const sites = uses.get(id);
-    if (!sites || ambiguous.has(id)) continue;
-    const hint = allocation.prototypeMethod!;
+    if (!sites || !allocation) continue;
+    const hint = allocation.sourceClosure!;
     const index = physicalFunctionIndex(mod, hint.target);
     const target = targets.get(index);
     if (!target || target.allocation !== allocation.typeIdx) continue;

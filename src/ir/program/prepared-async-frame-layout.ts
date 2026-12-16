@@ -13,6 +13,7 @@ import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepare
 import { irCallableBindingKey, irUnitCallableBindingId, irUnitFuncRef } from "../core/callable-bindings.js";
 import { preparedIrCallableSignature } from "./abi-signatures.js";
 import { ext } from "../../shared/contracts/frame-auxiliaries.js";
+import { callablePlanAbiMismatch } from "./callable-results.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { preparedHostAsyncDynamicCarrier } from "./host-async-dynamic.js";
 import type { PreparedIrAbiEntry } from "./prepared-contracts.js";
@@ -177,15 +178,13 @@ export function primary(
   if (!own || own.plan.slotPolicy !== "required" || own.plan.slotSpace !== "function")
     return gap("missing primary callable ABI");
   const contract = abiCallable(own);
-  // #7874 authenticates the generator ABI; until then a generator entry must only carry no Promise.
-  const generator = runtime.plan.kind === "generator";
-  const result = generator ? "generator" : "Promise";
+  const result = runtime.plan.kind === "generator" ? "generator" : "Promise";
   if (
     contract.ref.binding.kind !== "unit" ||
     contract.ref.binding.unitId !== input.fn.unitId ||
     contract.params.length !== input.fn.params.length ||
     contract.params.some((p, i) => !irTypeEquals(p, input.fn.params[i]!.type)) ||
-    (generator ? contract.promise !== undefined : preparedIrDataMismatch(contract.promise, runtime.plan.abi)) ||
+    callablePlanAbiMismatch(contract, runtime.plan) ||
     contract.results.length !== 1 ||
     scalar(contract.results[0]!, `primary ${result} result`, mode).kind !== "externref"
   )

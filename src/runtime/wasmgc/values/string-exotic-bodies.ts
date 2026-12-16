@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
@@ -10,11 +11,13 @@ export interface StringExoticIndexBindings {
   readonly nativeStrDataTypeIdx: number;
   readonly flattenIdx: number;
 }
-export interface StringVirtualDescriptorBindings extends StringExoticIndexBindings {
+interface StringIndexValueBindings extends StringExoticIndexBindings {
+  readonly indexIdx: number;
+}
+export interface StringVirtualDescriptorBindings extends StringIndexValueBindings {
   readonly objectTypeIdx: number;
   readonly stringObjectTypeIdx: number;
   readonly propEntryTypeIdx: number;
-  readonly indexIdx: number;
 }
 export interface StringOwnDescriptorBindings {
   readonly propEntryTypeIdx: number;
@@ -132,6 +135,65 @@ export function buildStringExoticIndexDefinition(input: StringExoticIndexBinding
   };
 }
 
+function stringIndexLocals(d: StringIndexValueBindings): LocalDef[] {
+  return [
+    { name: "payload", type: { kind: "ref", typeIdx: d.anyStrTypeIdx } },
+    { name: "index", type: { kind: "i64" } },
+    { name: "flat", type: { kind: "ref", typeIdx: d.nativeStrTypeIdx } },
+  ];
+}
+
+/** Both readers put StringData in local 2 and receive the canonical key in parameter 1. */
+function prepareIndexView(d: StringIndexValueBindings, absent: () => Instr[]): Instr[] {
+  return [
+    get(1),
+    { op: "call", funcIdx: d.indexIdx },
+    { op: "local.tee", index: 3 },
+    get(2),
+    { op: "struct.get", typeIdx: d.anyStrTypeIdx, fieldIdx: 0 },
+    { op: "i64.extend_i32_u" },
+    { op: "i64.ge_u" }, // The missing-key sentinel of -1 is also out of bounds.
+    { op: "if", blockType: { kind: "empty" }, then: absent() },
+    get(2),
+    { op: "call", funcIdx: d.flattenIdx },
+    set(4),
+  ];
+}
+
+function indexView(d: StringIndexValueBindings): Instr[] {
+  return [
+    integer(1),
+    get(4),
+    { op: "struct.get", typeIdx: d.nativeStrTypeIdx, fieldIdx: 1 },
+    get(3),
+    { op: "i32.wrap_i64" },
+    { op: "i32.add" },
+    get(4),
+    { op: "struct.get", typeIdx: d.nativeStrTypeIdx, fieldIdx: 2 },
+    { op: "struct.new", typeIdx: d.nativeStrTypeIdx },
+  ];
+}
+
+/** A primitive's own indexed code unit, or undefined when prototype lookup must continue. */
+export function buildStringPrimitiveIndexDefinition(
+  input: StringIndexValueBindings,
+  undefinedValue: Instr[],
+): { locals: LocalDef[]; body: Instr[] } {
+  const d = capture(input, [...stringKeys, "indexIdx"]);
+  return {
+    locals: stringIndexLocals(d),
+    body: [
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: d.anyStrTypeIdx },
+      set(2),
+      ...prepareIndexView(d, () => [...undefinedValue, { op: "return" }]),
+      ...indexView(d),
+      { op: "extern.convert_any" },
+    ],
+  };
+}
+
 /**
  * (ordinary Object, canonical PropertyKey) -> nullable virtual PropEntry.
  * Only the genuine String subtype has [[StringData]]. A present entry contains
@@ -143,48 +205,23 @@ export function buildStringVirtualOwnDescriptorDefinition(input: StringVirtualDe
   body: Instr[];
 } {
   const d = capture(input, [...stringKeys, "objectTypeIdx", "stringObjectTypeIdx", "propEntryTypeIdx", "indexIdx"]);
-  const absent: Instr[] = [{ op: "ref.null", typeIdx: d.propEntryTypeIdx }, { op: "return" }];
+  const absent = (): Instr[] => [{ op: "ref.null", typeIdx: d.propEntryTypeIdx }, { op: "return" }];
   return {
-    locals: [
-      { name: "payload", type: { kind: "ref", typeIdx: d.anyStrTypeIdx } },
-      { name: "index", type: { kind: "i64" } },
-      { name: "flat", type: { kind: "ref", typeIdx: d.nativeStrTypeIdx } },
-    ],
+    locals: stringIndexLocals(d),
     body: [
       get(0),
       { op: "ref.test", typeIdx: d.stringObjectTypeIdx },
       { op: "i32.eqz" },
-      { op: "if", blockType: { kind: "empty" }, then: structuredClone(absent) },
-      get(1),
-      { op: "call", funcIdx: d.indexIdx },
-      { op: "local.tee", index: 3 },
-      { op: "i64.const", value: -1n },
-      { op: "i64.eq" },
-      { op: "if", blockType: { kind: "empty" }, then: structuredClone(absent) },
+      { op: "if", blockType: { kind: "empty" }, then: absent() },
       get(0),
       { op: "ref.cast", typeIdx: d.stringObjectTypeIdx },
       { op: "struct.get", typeIdx: d.stringObjectTypeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
       set(2),
-      get(3),
-      get(2),
-      { op: "struct.get", typeIdx: d.anyStrTypeIdx, fieldIdx: 0 },
-      { op: "i64.extend_i32_u" },
-      { op: "i64.ge_u" },
-      { op: "if", blockType: { kind: "empty" }, then: structuredClone(absent) },
-      get(2),
-      { op: "call", funcIdx: d.flattenIdx },
-      set(4),
+      ...prepareIndexView(d, absent),
       get(1),
       { op: "any.convert_extern" }, // descriptor key
-      integer(1),
-      get(4),
-      { op: "struct.get", typeIdx: d.nativeStrTypeIdx, fieldIdx: 1 },
-      get(3),
-      { op: "i32.wrap_i64" },
-      { op: "i32.add" },
-      get(4),
-      { op: "struct.get", typeIdx: d.nativeStrTypeIdx, fieldIdx: 2 },
-      { op: "struct.new", typeIdx: d.nativeStrTypeIdx }, // immutable length-one view
+      { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+      ...indexView(d),
       integer(2),
       integer(0), // flags: enumerable; virtual entries have no creation sequence
       { op: "ref.null", typeIdx: -18 },

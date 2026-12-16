@@ -8,7 +8,8 @@ import { outermostParenthesized, stripParens } from "../shared/binding-writes.js
 import type { IrFunctionBuilder } from "./builder.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "./from-ast.js";
-import { asVal, irDynamic, type IrType, type IrValueId } from "./nodes.js";
+import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
+import { WELL_KNOWN_SYMBOL_IDS } from "../runtime/contracts/well-known-symbols.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { ts } from "../ts-api.js";
 
@@ -73,7 +74,11 @@ export function nativeIteratorReceiver(type: IrType, key: ts.Expression, cx: Mem
 /** The proven iterator key reaches the object kernel in its native Symbol representation. */
 export function emitIteratorKey(expr: ts.Expression, cx: MemberKeyContext): IrValueId | undefined {
   return preparedIteratorKey(expr, cx)
-    ? cx.builder.emitCall(irIntrinsicFuncRef("js.object.symbol-iterator"), [], irDynamic())!
+    ? cx.builder.emitCall(
+        irIntrinsicFuncRef("js.object.well-known-symbol"),
+        [cx.builder.emitConst({ kind: "i32", value: WELL_KNOWN_SYMBOL_IDS.iterator }, irVal({ kind: "i32" }))],
+        irDynamic(),
+      )!
     : undefined;
 }
 

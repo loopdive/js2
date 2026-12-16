@@ -123,10 +123,11 @@ export function collectNativePromiseSourceCensus(
     }
   });
   const required =
-    demands.owners.some((owner) => owner.projectedFunction.asyncPlan !== undefined) ||
+    demands.owners.some((owner) => owner.projectedFunction.asyncPlan?.kind === "async-function") ||
     projection.prepared.manifest.providers.some(
       (provider) =>
-        provider.feature.startsWith("promise.") ||
+        // (#7874) A generator plan boxes its numbers through the number bridge and holds no Promise.
+        (provider.feature.startsWith("promise.") && provider.feature !== "promise.number.bridge") ||
         provider.feature.startsWith("scheduler.") ||
         provider.feature === "async.native.delay" ||
         provider.feature === "async.native.all",

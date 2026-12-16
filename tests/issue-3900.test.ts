@@ -51,6 +51,8 @@ const CASES = [
   "ßẞ", // ß ẞ
   "ǅǆǄ", // ǅ ǆ Ǆ title/digraph
   "ᾀ", // ᾀ
+  // Vithkuqi letters in the holes between the old overlapping stride-two runs.
+  "\u{10572}\u{10599}\u{10574}\u{1059B}",
   // ── Final_Sigma (context-sensitive) ──
   "Σ",
   "ΑΣ", // ΑΣ  → final
@@ -97,6 +99,23 @@ describe("#3900 ASCII fast path in native case conversion", () => {
       expect(describeFailure(code)).toBe("");
     }, 120_000);
   }
+
+  it("uses Unicode 17 mappings and Final_Sigma context in standalone Wasm", async () => {
+    const source = `export function check(input: number): number {
+      let s = String.fromCharCode(input);
+      if (s.toLowerCase() !== "\uA7CF") return 1;
+      if ((s + "Σ").toLowerCase() !== "\uA7CFς") return 2;
+      if (("ΑΣ" + s).toLowerCase() !== "ασ\uA7CF") return 3;
+      return 0;
+    }`;
+    const result = await compile(source, { target: "standalone" });
+    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+    expect(result.imports).toEqual([]);
+    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    const check = instance.exports.check as (input: number) => number;
+    expect(check(0xa7ce)).toBe(0);
+    expect(check(0x41)).toBe(1);
+  });
 
   it("keeps the Unicode tables out of the hot function body", async () => {
     // The tables are ~9.3 KB of `i32.const` operands. Before #3900 they were

@@ -20,6 +20,7 @@ import {
   ifSameValue,
   testEachKey,
   type AccessorCallOperands,
+  type StorageLookupOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
@@ -114,6 +115,19 @@ export function buildSourceObjectInheritsDefinition(d: {
   };
 }
 
+/**
+ * `js.object.get-prototype-of(object) -> externref`: [[GetPrototypeOf]] of an ordinary or function object, one step of
+ * the heterogeneous walk (`buildBuiltinFunctionParentStep`). A link the realm cannot name aborts rather than answer a
+ * wrong object: an unmodelled carrier, or a null link not marked as a known null (the global object's, JSON's).
+ */
+export function buildSourceObjectGetPrototypeOfDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
+  const abort: Instr[] = [{ op: "unreachable" }];
+  return {
+    locals: [{ name: "next", type: { kind: "externref" } }],
+    body: [...buildBuiltinFunctionParentStep(d, 0, 1, abort, abort), { op: "local.get", index: 1 }],
+  };
+}
+
 /** Whether the projected prototype, an identity-only object, or a fixed write receiver
  * prevents resolving this key. An absent prototype argument asks only about the object marks.
  * No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */
@@ -180,20 +194,15 @@ type SourceObjectSetOperands = Pick<
   BuiltinFunctionPrototypeOperands,
   | "lookup"
   | "state"
-  | "stringWrapperType"
   | "mapTypeIdx"
   | "hashedStringType"
-  | "findOrdinary"
-  | "findOwn"
-  | "objects"
   | "defineData"
   | "bag"
-  | "entryTypeIdx"
-  | "objectTypeIdx"
   | "isExtensible"
   | "nonExtensibleObjects"
   | "unmodelled"
 > &
+  StorageLookupOperands &
   AccessorCallOperands;
 /**
  * (#7354 O3) `js.object.set(object, key, value, receiver)`: OrdinarySet (§10.1.9.2) over the kernel's own-property find

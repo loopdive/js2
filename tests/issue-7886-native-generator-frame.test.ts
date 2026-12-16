@@ -204,7 +204,7 @@ describe("#7886 native generator frame", () => {
     expect([k.unbox(sent), sentDone]).toEqual([9, 1]);
   });
 
-  it("refuses a plan of the other kind and a generator entry that carries a Promise", () => {
+  it("refuses a plan of the other kind and a generator entry that carries a Promise or another generator ABI", () => {
     const generator = generatorFrameInput(abi, synthPlan());
     expect(planPreparedNativeAsyncFrame(generator)).toMatchObject({
       kind: "unsupported",
@@ -223,10 +223,15 @@ describe("#7886 native generator frame", () => {
           : row,
       ),
     };
-    expect(planPreparedNativeGeneratorFrame(withPromise)).toMatchObject({
-      kind: "unsupported",
-      detail: "primary callable ABI is not the exact generator signature",
-    });
+    const withoutGeneratorAbi = {
+      ...generator,
+      abiEntries: abi.base.abiEntries,
+    };
+    for (const input of [withPromise, withoutGeneratorAbi])
+      expect(planPreparedNativeGeneratorFrame(input)).toMatchObject({
+        kind: "unsupported",
+        detail: "primary callable ABI is not the exact generator signature",
+      });
   });
 
   // The owner's funcKind matches the planner in both cases; only the plan kind check refuses them.

@@ -1,6 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { expect, it, vi } from "vitest";
+import { abortIfUnmodelled } from "../src/runtime/wasmgc/values/builtin-function-property-bodies.js";
+import * as hints from "../src/runtime/wasmgc/values/hinted-data-get.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
 
 it("keeps the original getter receiver after an own data shadow is removed", async () => {
   await agreesWithNode(
@@ -82,8 +90,70 @@ it("rechecks cached properties after a colliding key reuses a deleted slot", asy
   );
 }, 180_000);
 
-it("refuses an omitted Date.prototype method even though its parent has the same key", async () => {
-  await abortsAtRunTime(`var out = typeof Date.prototype.toString;`, runnerOptions(), undefined, freshRealmOut);
+it("looks up exec after subject coercion installs and removes a RegExp shadow", async () => {
+  await agreesWithNode(
+    `
+      var re = /a/, conversions = 0, calls = 0;
+      var subject = { toString: function () {
+        if (++conversions === 1) {
+          re.exec = function (text) {
+            if (this !== re || text !== "a" || conversions !== 1) throw 1;
+            calls++;
+            return null;
+          };
+        } else delete re.exec;
+        return "a";
+      } };
+      var out = "" + re.test("a") + ":" + re.test(subject) + ":" + re.test(subject);
+      if (conversions !== 2 || calls !== 1) throw 2;
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);
+
+const unmodelledRegExp = /:builtins:unmodelled:%RegExp\.prototype%$/;
+
+it("uses the hinted data hit on a partially modelled RegExp prototype", async () => {
+  const source = `var re = /a/; if (typeof re.exec !== "function" || re.exec !== re.exec) throw 1;`;
+  expect(await runPrepared(source, runnerOptions())).toBe("returned");
+
+  // At a successful hint only, ask the realm to identify a marked holder by its named trap.
+  const build = hints.buildHintedDataGet;
+  const spy = vi.spyOn(hints, "buildHintedDataGet").mockImplementation((d, entry, base, found) =>
+    build(d, entry, base, () => [
+      ...abortIfUnmodelled(d, [
+        { op: "local.get", index: base },
+        { op: "ref.cast", typeIdx: d.objectTypeIdx },
+      ]),
+      ...found(),
+    ]),
+  );
+  try {
+    expect(await abortsAtRunTime(source, runnerOptions())).toMatch(unmodelledRegExp);
+  } finally {
+    spy.mockRestore();
+  }
+}, 180_000);
+
+it("refuses an omitted RegExp.prototype method before a replacement of the same name on its parent", async () => {
+  const frame = await abortsAtRunTime(
+    `Object.prototype.compile = function () { return 73; }; var out = typeof /a/.compile;`,
+    runnerOptions(),
+    undefined,
+    freshRealmOut,
+  );
+  expect(frame).toMatch(unmodelledRegExp);
+}, 180_000);
+
+it("reads the held Date method before the identically named method on its parent", async () => {
+  await agreesWithNode(
+    `var out = typeof Date.prototype.toString + ":" + (Date.prototype.toString === Object.prototype.toString);`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
 }, 180_000);
 
 it("honors an own descriptor beyond a cluster of colliding keys before reading the parent", async () => {
@@ -125,6 +195,33 @@ it("reads live String prototype data and calls a replacement getter with the ori
       out += ":" + read(s) + ":" + read(wrapper);
       delete String.prototype.marker;
       out += ":" + typeof read(s) + ":" + s.length + ":" + wrapper.length;
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);
+
+it("rechecks the function bag before reading a live inherited property", async () => {
+  await agreesWithNode(
+    `
+      function F() {}
+      function read(f) { return f.added5; }
+      var calls = 0;
+      Function.prototype.added5 = 11;
+      var out = "" + read(F) + ":" + read(F);
+      F.added32 = 1; F.added87 = 2; F.added5 = 17;
+      Function.prototype.added5 = 12;
+      out += ":" + read(Function.prototype) + ":" + read(F);
+      delete F.added5;
+      out += ":" + read(F);
+      Object.defineProperty(Function.prototype, "added5", {configurable: true, get: function() {
+        calls++;
+        if (this !== F) throw 1;
+        Object.defineProperty(F, "added5", {value: null, configurable: true});
+        return 21;
+      }});
+      out += ":" + read(F) + ":" + (read(F) === null) + ":" + calls;
     `,
     true,
     runnerOptions(),

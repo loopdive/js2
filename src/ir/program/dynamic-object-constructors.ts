@@ -13,7 +13,7 @@
  * the run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { WRAPPER_OF_PRIMITIVE, realmConstructorId } from "./builtin-prototype-keys.js";
+import { WRAPPER_OF_PRIMITIVE, isFamilyPrimitive, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   realmCall,
@@ -22,7 +22,7 @@ import {
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
-import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, OBJECT_TAG, article, type CarrierKind } from "./dynamic-value-kinds.js";
 
 /**
  * ToObject (§7.1.18) of `value` held as `kind`, into `result`: an object is itself, a string, number or Boolean its
@@ -53,10 +53,12 @@ export function dynamicObjectConstruction(
   const value = args[0];
   const empty = (r: IrValueId): IrInstr[] => [realmCall("js.object.create-default", [], r)];
   if (value === undefined) return empty(instr.result!);
-  // (#7732) A BigInt has no wrapper object on this path.
+  // (#7732, #7934) A BigInt and a Symbol have no wrapper object on this path.
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
     toObjectOf(b, value, kind, r)?.instrs ??
-    (kind === "bigint" ? b.abort(instr, "Object(v) of a BigInt: BigInt objects are not implemented", r) : empty(r));
+    (isFamilyPrimitive(kind)
+      ? b.abort(instr, `Object(v) of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r)
+      : empty(r));
   return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
 }
 

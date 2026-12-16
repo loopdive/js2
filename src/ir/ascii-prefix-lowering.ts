@@ -9,6 +9,7 @@ import {
 import { ts } from "../ts-api.js";
 import {
   planAsciiPrefix,
+  type planAsciiSwitch,
   planAsciiTerminatedLoop,
   planAsciiTokenRegion,
   planAsciiWordEnd,
@@ -179,7 +180,8 @@ function emitAsciiTokenRegion(
   scope: ReadonlyMap<string, ScopeBinding>,
   host: () => FunctionObjectLoweringHost,
 ): void {
-  const receiver = readCarrier(b, scope.get("this"));
+  const binding = scope.get("this");
+  const receiver = readCarrier(b, binding);
   const context = readCarrier(b, scope.get(plan.context.text));
   if (receiver === undefined || context === undefined) return;
   const literal = (key: string) => b.emitCoerceToExternref(b.emitStringConst(key));
@@ -202,6 +204,9 @@ function emitAsciiTokenRegion(
     locations: literal(plan.locations),
     override: literal(plan.override),
     version: literal(plan.version),
+    preserve: literal(plan.skip?.preserve ?? ""),
+    skip: literal(plan.skip?.method ?? ""),
+    skipSource: literal(plan.skip?.source ?? ""),
   };
   const result = b.emitCall(
     irIntrinsicFuncRef("js.object.try-ascii-token-region"),
@@ -209,11 +214,17 @@ function emitAsciiTokenRegion(
       ...ASCII_TOKEN_REGION_FIELDS.map((name) => operand[name]),
       ...ints(b, plan.words),
       ...ints(b, punctuation?.bitmap ?? [0, 0, 0, 0]),
+      ...ints(b, plan.skip?.consume ?? [0, 0, 0, 0]),
+      ...ints(b, plan.skip?.exit ?? [0, 0, 0, 0]),
+      b.emitConst({ kind: "i32", value: plan.skip ? 1 : 0 }, IR_I32),
     ],
     IR_I32,
   )!;
   const admitted = b.emitBinary("i32.ge_s", result, zero(b), IR_BOOL);
-  const object = b.emitBox(receiver, irDynamic());
+  // Keep the receiver's identity visible to layout analysis. A slot must use the
+  // value captured before the transaction, even if a later read would differ.
+  const object =
+    binding?.kind === "local" && binding.type.kind === "dynamic" ? binding.value : b.emitBox(receiver, irDynamic());
   const call = (access: ts.PropertyAccessExpression, args: readonly IrValueId[]) =>
     callNativeMemberWithValues(b, object, access, args);
   const then = b.collectBodyInstrs(() => {
@@ -242,7 +253,9 @@ function emitAsciiTokenRegion(
   b.emitIfStmt({ cond: admitted, then, else: [] });
 }
 
-/** The specialized source suffix begins after the context and preceding source effect. */
+/** Keep the context producer in source order. A proven skip branch may be
+ * covered by the same transaction. On a miss execution resumes at this
+ * statement with neither the context test nor the advance performed. */
 export function emitAsciiTokenRegionAt(
   statement: ts.Statement,
   cx: {
@@ -258,9 +271,11 @@ export function emitAsciiTokenRegionAt(
   if (cx.returnType?.kind !== "dynamic" || cx.sourceMap || cx.noEarlyReturn || !createsFunctionObjects(cx.resolver))
     return;
   const body = statement.parent;
-  if (!body || !ts.isBlock(body) || body.statements[2] !== statement || body.statements.length !== 6) return;
+  if (!body || !ts.isBlock(body) || body.statements.length !== 6) return;
+  if (body.statements[1] !== statement && body.statements[2] !== statement) return;
   const region = planAsciiTokenRegion(body);
-  if (region?.first === statement) emitAsciiTokenRegion(cx.builder, region, cx.scope, host);
+  if (region && (region.skip ? body.statements[1] : region.first) === statement)
+    emitAsciiTokenRegion(cx.builder, region, cx.scope, host);
 }
 
 /** A successful native scan has the same continuation as the source break. */
@@ -298,4 +313,36 @@ export function emitAsciiTerminatedFor(
     IR_BOOL,
   )!;
   b.emitIfStmt({ cond: finished, then: [], else: b.collectBodyInstrs(ordinary) });
+}
+
+/** A proved exit bypasses the original condition after the runtime publishes the cursor. */
+export function lowerAsciiSwitchPlan(
+  b: IrFunctionBuilder,
+  receiver: IrValueId,
+  plan: NonNullable<ReturnType<typeof planAsciiSwitch>>,
+  original: () => IrValueId,
+): IrValueId {
+  const { trivia } = plan;
+  const keys = [plan.position, plan.input];
+  if (trivia)
+    keys.push(
+      trivia.options,
+      trivia.locations,
+      trivia.callback,
+      trivia.lineMethod,
+      trivia.lineSource,
+      trivia.blockMethod,
+      trivia.blockSource,
+    );
+  const exit = b.emitCall(
+    irIntrinsicFuncRef(trivia ? "js.object.scan-proven-trivia" : "js.object.ascii-switch-exit"),
+    [
+      b.emitCoerceToExternref(receiver),
+      ...keys.map((value) => b.emitCoerceToExternref(b.emitStringConst(value))),
+      ...ints(b, [...plan.consume, ...plan.exit]),
+    ],
+    IR_I32,
+  )!;
+  const known = b.emitBinary("i32.ne", exit, zero(b), IR_BOOL);
+  return b.emitIfElseValue(known, () => b.emitConst({ kind: "bool", value: false }, IR_BOOL), original, IR_BOOL);
 }

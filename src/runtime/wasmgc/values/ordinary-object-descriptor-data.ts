@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import { buildDescriptorCurrentLookup, buildStringCompatibleDescriptorReturn } from "./string-exotic-define-body.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import {
@@ -327,6 +328,15 @@ export function buildOrdinaryObjectDataDescriptorBody(
             },
           ],
         },
+        ...(d.mappedArguments
+          ? [
+              ...descriptorFlagBit(9, HOST_WRITABLE_SPECIFIED),
+              ...descriptorFlagBit(9, FLAG_WRITABLE),
+              { op: "i32.eqz" } as Instr,
+              { op: "i32.and" } as Instr,
+              { op: "if", blockType: { kind: "empty" }, then: detachMappedArgument(propEntryTypeIdx, 11) } as Instr,
+            ]
+          : []),
         // merged in place — return O.
         { op: "local.get", index: 0 },
         { op: "return" },

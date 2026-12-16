@@ -236,3 +236,27 @@ it("recovers from a slot hint left on a tombstone for a reinserted key", async (
     emission.mockRestore();
   }
 });
+
+it("passes a property value to arithmetic once across number and conversion cases", async () => {
+  const functions = await run(`
+    function numeric(value) { return +value.field; }
+    var order = "";
+    var target = { field: 4 };
+    var out = String(numeric(target));
+    target.field = -0;
+    out += ":" + (1 / numeric(target));
+    target.field = -1.25;
+    out += ":" + numeric(target);
+    Object.defineProperty(target, "field", {get: function() {
+      order += "g";
+      return {
+        valueOf: function() { order += "v"; return this; },
+        toString: function() { order += "s"; return "17"; }
+      };
+    }});
+    out += ":" + numeric(target) + ":" + order;
+  `);
+  const numeric = functions.find((body) => body.startsWith("$numeric "));
+  expect(numeric).toBeDefined();
+  expect(numeric).toContain("i31.get_s");
+});

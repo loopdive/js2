@@ -12,7 +12,7 @@ export const NOT_COERCIBLE = "Cannot convert undefined or null to object";
  * What builds the TypeError: the native `__new_TypeError`, or (#7844) on the Prepared path the realm's contract, whose
  * error a source `catch` reads as a dynamic value (the legalization's own `realmErrorOf` throws the same).
  */
-type TypeErrorMaker = "__new_TypeError" | RealmTypeErrorContract;
+export type TypeErrorMaker = "__new_TypeError" | RealmTypeErrorContract;
 
 /** `throw new TypeError(message)` through `maker`. */
 function emitThrowTypeError(builder: IrFunctionBuilder, message: string, maker: TypeErrorMaker): void {
@@ -50,8 +50,13 @@ export function emitThrowTypeErrorIf(
  * a terminator: the code after it still binds, so what the selector admitted
  * after the throwing step stays well-formed.
  */
-export function emitThrowTypeErrorAlways(builder: IrFunctionBuilder, message: string): void {
-  emitThrowTypeErrorIf(builder, builder.emitConst({ kind: "bool", value: true }, irVal({ kind: "i32" })), message);
+export function emitThrowTypeErrorAlways(
+  builder: IrFunctionBuilder,
+  message: string,
+  maker: TypeErrorMaker = "__new_TypeError",
+): void {
+  const always = builder.emitConst({ kind: "bool", value: true }, irVal({ kind: "i32" }));
+  emitThrowTypeErrorIf(builder, always, message, maker);
 }
 
 /** `if (Type(value) is not Object) throw new TypeError(message)`, for a `dynamic` value: neither an object nor a function. */
