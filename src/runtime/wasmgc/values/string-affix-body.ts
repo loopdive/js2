@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import { counterLoopInstrs, i32Const, localGet, localSet, localTee } from "./emit-idioms.js";
+import { clampToLength, counterLoopInstrs, i32Const, localGet, localSet, localTee } from "./emit-idioms.js";
 import { castFlatReads, flatStringParams } from "./string-flat-params.js";
 import {
   NATIVE_STR_FIELD_DATA,
   NATIVE_STR_FIELD_LEN,
   NATIVE_STR_FIELD_OFF,
+  nativeStrField,
   type NativeStringLayout,
 } from "./string-layouts.js";
-import { clampToLength } from "./string-substring-body.js";
 
 /** Where the search string is anchored: at `position` (startsWith) or ending at it (endsWith). */
 export type StringAffix = "start" | "end";
@@ -45,10 +45,7 @@ export function buildStringAffixDefinition(
   );
   const [source, search] = params.sources;
   const { position, length, searchLength, start, i, sourceData, searchData, sourceOff, searchOff } = params.slots;
-  const field = (string: number, fieldIdx: number): Instr[] => [
-    localGet(string),
-    { op: "struct.get", typeIdx: flat, fieldIdx },
-  ];
+  const field = (string: number, fieldIdx: number): Instr[] => nativeStrField(string, flat, fieldIdx);
   const unit = (array: number, offset: number): Instr[] => [
     localGet(array),
     localGet(offset),

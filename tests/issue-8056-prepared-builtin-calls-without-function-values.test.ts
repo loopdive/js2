@@ -57,6 +57,20 @@ var out = te(function () { Array.prototype.reverse.call("ab"); })
   + te(function () { Array.prototype.reverse.call(new String("xyz")); })
   + typeof one + one + typeof none + none.length;`,
     ],
+    [
+      // The brand test reserves the RegExp storage, which needs the `lastIndex` literal even where no RegExp is made.
+      "a program that names RegExp.prototype or RegExp but makes no RegExp: affix and includes on a dynamic string",
+      `var p = RegExp.prototype; var q = RegExp; var s = ["xy"][0];
+var out = [s.startsWith("x"), s.endsWith("y"), s.includes("z"), typeof p, typeof q].join();`,
+    ],
+    [
+      // IsRegExp (§7.2.8): %RegExp.prototype% itself has the realm's @@match, so it is the TypeError, not a search.
+      "%RegExp.prototype% and an heir of it as the search are the TypeError",
+      `function te(g) { try { g(); return "none"; } catch (e) { return e instanceof TypeError ? "TE" : "other"; } }
+var out = te(function () { "a".includes(Object.getPrototypeOf(/a/)); })
+  + te(function () { "a".startsWith(RegExp.prototype); })
+  + te(function () { "a".endsWith(Object.create(RegExp.prototype)); });`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 
   // IsRegExp (§7.2.8) reads an object's own @@match first: in a program that names Symbol, any object argument may hold

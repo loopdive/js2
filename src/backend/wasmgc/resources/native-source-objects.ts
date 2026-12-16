@@ -543,8 +543,11 @@ const ROWS = {
     binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
     literals: ["lastIndex"],
   },
+  // (#8056) Serving the brand test reserves the RegExp storage, whose `create` writes `lastIndex`: a program that holds
+  // the family only through RegExp.prototype or the constructor creates no RegExp, but the storage still needs the key.
   "js.object.is-regexp": {
     binds: ({ regexp }) => regexp?.isRegExp ?? fail("missing RegExp storage"),
+    literals: ["lastIndex"],
   },
   // (#7699) The flags, the run-time compile and its SyntaxError, then the object `create-regexp` builds.
   "js.object.construct-regexp": {

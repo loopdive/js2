@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { clampToLength } from "./emit-idioms.js";
 import { castFlatReads, flatStringParams } from "./string-flat-params.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
@@ -20,27 +21,6 @@ export function buildFlatStringView(
     { op: "i32.add" },
     ...backing,
     { op: "struct.new", typeIdx },
-  ];
-}
-
-/**
- * The i32 in local `position` clamped to `[0, length]`, pushed: `max(0, min(position, length))`. Leaves `position`
- * holding `max(0, position)`.
- */
-export function clampToLength(position: number, length: number): Instr[] {
-  return [
-    { op: "local.get", index: position },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: position },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    { op: "select" },
-    { op: "local.tee", index: position },
-    { op: "local.get", index: length },
-    { op: "local.get", index: position },
-    { op: "local.get", index: length },
-    { op: "i32.lt_s" },
-    { op: "select" },
   ];
 }
 

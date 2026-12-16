@@ -15,6 +15,7 @@ import {
 } from "./regexp-carrier-layouts.js";
 import { i32Const as int, localGet as get, localSet as set } from "./emit-idioms.js";
 import { regExpFlagSet } from "./regexp-shared-instrs.js";
+import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_LEN, NATIVE_STR_FIELD_OFF, nativeStrField } from "./string-layouts.js";
 import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
 import { andThen, eqz, sel } from "./regexp-pattern-compiler/dsl.js";
 
@@ -107,9 +108,9 @@ export function emitRegExpBuiltinExec(
     ...field(regexp, carrier, RE_FIELD_PROG),
     ...field(regexp, carrier, RE_FIELD_CLASS_TABLE),
     get(slots),
-    ...field(subject, flatString, 2), // UTF-16 array
-    ...field(subject, flatString, 1), // offset
-    ...field(subject, flatString, 0), // length
+    ...nativeStrField(subject, flatString, NATIVE_STR_FIELD_DATA),
+    ...nativeStrField(subject, flatString, NATIVE_STR_FIELD_OFF),
+    ...nativeStrField(subject, flatString, NATIVE_STR_FIELD_LEN),
     get(stateful),
     {
       op: "if",

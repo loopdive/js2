@@ -71,14 +71,20 @@ compiles.
   - The rows' new needs are row flags, not new arms: `rejectsRegExp` (IsRegExp's TypeError before any argument
     converts) and the answer kinds `boolean` / `found`. `nativeRow`'s boxing is one `unboxed` helper that makes the
     box operand in the positions buffer and names the box intrinsic; `found` is `-1 < index` (`p.below`).
-  - The affix body uses the runtime idioms (`emit-idioms.ts`: `localGet`/`localSet`/`localTee`, `counterLoopInstrs`)
-    and the `NATIVE_STR_FIELD_*` indices; its clamp to `[0, len]` is `clampToLength`, shared with
-    `string-substring-body.ts` (byte-identical there).
-- `dynamic-regexp-test.ts`: `unlessIsRegExp`, next to `unlessRegExpHeir`. It tests `namesSymbol` first (any object
-  may hold its own @@match, which IsRegExp reads first: the abort, as `regexpReplace` does outside its family gate),
-  then the RegExp family, then the realm brand through `byRegExpBrand` (realm RegExp → TypeError, other object →
-  `unlessRegExpHeir`, else the string search). `byRegExpBrand` is `split`'s former inline brand dispatch, which
-  `regExpSplit` now calls (byte-identical); the file's private `regexpTypeError` copy of `typeErrorAnswer` is removed.
+  - The affix body uses the runtime idioms (`emit-idioms.ts`: `localGet`/`localSet`/`localTee`, `counterLoopInstrs`,
+    and `clampToLength`, the clamp to `[0, len]` shared with `string-substring-body.ts`) and reads `$NativeString`
+    fields through `nativeStrField` (`string-layouts.ts`), which the repeat body, `nativeStringBoundsInstrs` and
+    `regexp-test-body.ts` share (all byte-identical).
+- `dynamic-regexp-test.ts`: one IsRegExp (§7.2.8) for the realm that cannot name Symbol.match, `isRegExp`: a realm
+  RegExp, %RegExp.prototype% itself, or an object inheriting it (`isRealmRegExp` or `hasDefaultRegExpMatch`).
+  RegExp construction (`dynamic-regexp-construction.ts`) and the string methods' `unlessIsRegExp` both call it.
+  `unlessIsRegExp` tests `namesSymbol` first (any object may hold its own @@match, which IsRegExp reads first: the
+  abort, as `regexpReplace` does outside its family gate), then the RegExp family, then `isRegExp` (TypeError, else
+  the string search). `byRegExpBrand` is `split`'s former inline brand dispatch, which `regExpSplit` now calls
+  (byte-identical); the file's private `regexpTypeError` copy of `typeErrorAnswer` is removed.
+- `native-source-objects.ts`: the `js.object.is-regexp` row reserves the `lastIndex` literal. Serving the brand test
+  reserves the RegExp storage, whose `create` writes `lastIndex`; a program that holds the family only through
+  `RegExp.prototype` or `RegExp` and makes no RegExp had no other row that reserved it.
 - `src/ir/program/dynamic-array-reverse.ts` (sibling of `dynamic-array-pop.ts`): §23.1.3.26 over any array-like, on
   the shared steps of `dynamic-array-like.ts` (`arrayLikeReceiver`, `lengthOfArrayLike`, `indexKey`, `setOrThrow`,
   `deleteOrThrow`, and the new `presentElement`: HasProperty, then Get and a continuation where present) and
@@ -94,8 +100,8 @@ HasProperty-then-Get.
 
 ## Result
 
-Regression test: `tests/issue-8056-prepared-builtin-calls-without-function-values.test.ts` (6 programs checked against
-node, and one abort check: an object argument in a program that names Symbol). The original 5 programs fail on main
+Regression test: `tests/issue-8056-prepared-builtin-calls-without-function-values.test.ts` (8 programs checked against
+node, and one abort check: an object argument in a program that names Symbol; the second review added two programs). The original 5 programs fail on main
 `8705b0ba`. The review added the String-receiver `reverse` program and the abort check; the abort check also passes
 before the fix, because a program that spells `match` holds the RegExp family (`source-plain-objects.ts`), so the old
 family-first order could not reach the string search with an own @@match: it guards the spec order, not a reproduced
@@ -123,3 +129,31 @@ Suite probe (`benchmarks/suites`, JS form, standalone), 2026-12-16, main `0af7bf
 
 `check:prepared-bytes`: empty diff against main `0af7bfaa` over the proving programs (the concat, split, substring
 and RegExp refactors are byte-identical).
+
+### Second review (2026-12-16)
+
+A second fresh-context review returned FAIL; each finding is fixed:
+
+| finding | resolution |
+| --- | --- |
+| Claim then throw: `var p = RegExp.prototype; var s = ["xy"][0]; s.endsWith("y")` crashed program emission (`native strings: missing literal "lastIndex"`) | The `js.object.is-regexp` row reserves `lastIndex`: the brand test reserves the RegExp storage, whose `create` writes it, and no other row did in a program that makes no RegExp. Probed: `RegExp.prototype` named (all three methods), `RegExp` named, `"a".startsWith(RegExp.prototype)` crashed before; a `/x/` literal, `Symbol` named, `Symbol` plus `RegExp.prototype` compiled before and still do. Test case added. |
+| IsRegExp missed %RegExp.prototype% itself (`"a".includes(Object.getPrototypeOf(/a/))` trapped where node throws TypeError), and rebuilt IsRegExp beside construction's | One `isRegExp` in `dynamic-regexp-test.ts` (`isRealmRegExp` or `hasDefaultRegExpMatch`, now private), called by RegExp construction and `unlessIsRegExp`. An heir is now the TypeError (IsRegExp only reads @@match), not the abort. Test case added (prototype, `RegExp.prototype`, an heir). |
+| `kind === "object" \|\| kind === "function"` beside `OBJECT_KINDS`; two object predicates | `unlessIsRegExp` uses `objectKinds` (the predicate `holdsObject` uses); `byRegExpBrand` is no longer on this path. |
+| `clampToLength` in `string-substring-body.ts` | Moved to `emit-idioms.ts`, written with `localGet`/`localTee`/`i32Const`. |
+| Three `$NativeString` field readers | `nativeStrField(local, nativeStrTypeIdx, fieldIdx)` in `string-layouts.ts`, used by the affix, repeat and RegExp exec bodies and `nativeStringBoundsInstrs`. |
+| `unlessLongString` took the call and a `two` to compare against | Takes `instr` and makes its own constant. |
+
+Measurements after the fixes (local, 2026-12-16, branch merged with main `5980b8ba`):
+
+- `check:prepared-bytes`: all 805 programs identical to main `5980b8ba`.
+- test262, IR path, standalone, 252 files (the four directories above plus every 8th of `built-ins/RegExp`, 159
+  files), main `5980b8ba` vs branch: no pass → non-pass. `startsWith` 4 → 20 / 21, `endsWith` 2 → 26 / 27, `includes`
+  3 → 25 / 27, `reverse` 4 → 15 / 18, RegExp 98 → 98 / 159. One `fail` → `compile_timeout`
+  (`RegExp/match-indices/indices-groups-properties.js`) under load; run alone it is `fail` on both.
+- Suite probe, standalone: 19/24.
+- `tests/issue-8056-*` (9 cases) and the nearby 7699, 7700, 7826, 7920, 8055 tests (33 cases) pass.
+
+Left open (pre-existing on main, not this PR's path): `String.prototype.split` with %RegExp.prototype% itself as the
+separator still takes the string search (`unlessRegExpHeir` tests inheritance only; `regexpReplace` checks the
+identity separately).
+

@@ -6,6 +6,7 @@ import {
   NATIVE_STR_FIELD_DATA,
   NATIVE_STR_FIELD_LEN,
   NATIVE_STR_FIELD_OFF,
+  nativeStrField,
   type NativeStringLayout,
 } from "./string-layouts.js";
 
@@ -35,7 +36,7 @@ export function buildStringRepeatDefinition(
   );
   const s = params.sources[0]!;
   const { count, total, filled, data } = params.slots;
-  const field = (fieldIdx: number): Instr[] => [localGet(s), { op: "struct.get", typeIdx: flat, fieldIdx }];
+  const field = (fieldIdx: number): Instr[] => nativeStrField(s, flat, fieldIdx);
   /** min(a, b) of two i32 values pushed by `a` and `b`. */
   const min = (a: Instr[], b: Instr[]): Instr[] => [...a, ...b, ...a, ...b, { op: "i32.lt_s" }, { op: "select" }];
   const copy: Instr = { op: "array.copy", dstTypeIdx: dataType, srcTypeIdx: dataType };

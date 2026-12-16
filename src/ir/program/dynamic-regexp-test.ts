@@ -17,7 +17,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
 import { realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
-import { holdsFamily, holdsRegExpExec } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec, objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
@@ -199,9 +199,8 @@ function flagsAnswer(b: ObjectStaticBuilders, flags: IrValueId, expected: number
 
 /**
  * (#8056) IsRegExp(`value`) (§7.2.8) is `method`'s TypeError, else `plain`. Only an object can be one. Where the program
- * names Symbol, any object may hold its own @@match, which decides first: the abort. Otherwise a realm RegExp is one,
- * an heir of %RegExp.prototype% reads the realm's @@match (the abort, {@link unlessRegExpHeir}), and without the RegExp
- * family no object is either.
+ * names Symbol, any object may hold its own @@match, which decides first: the abort. Otherwise {@link isRegExp} decides,
+ * and without the RegExp family no object is one.
  */
 export function unlessIsRegExp(
   b: ObjectStaticBuilders,
@@ -210,20 +209,24 @@ export function unlessIsRegExp(
   value: IrValueId | undefined,
   plain: Arm,
 ): Arm {
-  if (value === undefined || !b.kinds.kindsOf(value).some((kind) => kind === "object" || kind === "function"))
-    return plain;
-  const unsupported = methodAbort(b, instr, method);
+  if (value === undefined || objectKinds(b.kinds.kindsOf(value)).length === 0) return plain;
   if (b.program.objects.namesSymbol)
     return (r) => {
       const object = holdsObject(b, instr, value);
-      const ownMatch = unsupported("with an object argument where the program may define its @@match");
+      const ownMatch = methodAbort(
+        b,
+        instr,
+        method,
+      )("with an object argument where the program may define its @@match");
       return [...object.instrs, b.branch(object.cond, ownMatch, plain, r, CARRIER)];
     };
   if (!holdsFamily(b.program, "regexp")) return plain;
   const regexp: Arm = (r) =>
     typeErrorAnswer(b, instr, `First argument to ${method} must not be a regular expression`, r);
-  return (r) =>
-    byRegExpBrand(b, instr, value, regexp, unlessRegExpHeir(b, value, unsupported, "match", plain), plain, r);
+  return (r) => {
+    const [branded, matches] = [b.fresh(), b.fresh()];
+    return [...isRegExp(b, instr, value, branded, matches), b.branch(matches, regexp, plain, r, CARRIER)];
+  };
 }
 
 /** `branded` where `value` is a realm RegExp, `unbranded` where it is another object, else `plain`. */
@@ -416,11 +419,27 @@ function builtinExec<C extends MatchContract>(
 }
 
 /**
- * In the realm that cannot name Symbol.match, the original @@match method is
- * present on %RegExp.prototype% itself and on ordinary objects inheriting it.
- * A program can inherit this method without allocating a branded RegExp.
+ * IsRegExp(`value`) (§7.2.8) into `result` in the realm that cannot name Symbol.match, and whether `value` is a realm
+ * RegExp into `branded`: the original @@match is present on a realm RegExp, on %RegExp.prototype% itself and on an
+ * ordinary object inheriting it, which a program reaches without allocating a branded RegExp.
  */
-export function hasDefaultRegExpMatch(
+export function isRegExp(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  branded: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const inherited = b.fresh();
+  return [
+    ...isRealmRegExp(b, instr, value, branded),
+    ...hasDefaultRegExpMatch(b, instr, value, inherited),
+    { kind: "binary", op: "i32.or", lhs: branded, rhs: inherited, result, resultType: BOOLEAN },
+  ];
+}
+
+/** Whether `pattern` is %RegExp.prototype% or an object inheriting it, into `result`. */
+function hasDefaultRegExpMatch(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   pattern: IrValueId,

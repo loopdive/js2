@@ -52,6 +52,7 @@ export function arrayReverse(b: ObjectStaticBuilders, call: BuiltinCall, result:
   const reverse = (object: IrValueId) => (r: IrValueId) => {
     const [length, one, two, last, half, middle, zero] = Array.from({ length: 7 }, b.fresh);
     const swapped: Arm = (s) => [
+      numberConst(2, two),
       { kind: "binary", op: "f64.div", lhs: length, rhs: two, result: half, resultType: F64 },
       { kind: "unary", op: "f64.floor", rand: half, result: middle, resultType: F64 },
       numberConst(1, one),
@@ -62,31 +63,30 @@ export function arrayReverse(b: ObjectStaticBuilders, call: BuiltinCall, result:
     ];
     return [
       ...lengthOfArrayLike(b, instr, object, length).instrs,
-      numberConst(2, two),
-      ...unlessLongString(b, call, object, length, two, swapped)(r),
+      ...unlessLongString(b, instr, object, length, swapped)(r),
     ] satisfies IrInstr[];
   };
   return arrayLikeReceiver(b, call, METHOD, undefined, reverse, result);
 }
 
 /**
- * `swapped` of `object`, except a String object of `length` at least `two`: its first Set (step 7.h) fails on a
+ * `swapped` of `object`, except a String object of `length` at least 2: its first Set (step 7.h) fails on a
  * non-writable character, the TypeError ({@link stringMutation}); a shorter one has no pair to swap.
  */
 function unlessLongString(
   b: ObjectStaticBuilders,
-  { instr }: BuiltinCall,
+  instr: IrInstr,
   object: IrValueId,
   length: IrValueId,
-  two: IrValueId,
   swapped: Arm,
 ): Arm {
   if (!b.program.objects.mayHoldStringObjects) return swapped;
   return (r) => {
-    const [pairs, long] = [b.fresh(), b.fresh()];
+    const [two, pairs, long] = [b.fresh(), b.fresh(), b.fresh()];
     const stringObject = isStringObject(b, instr, object);
     return [
       ...stringObject.instrs,
+      numberConst(2, two),
       { kind: "binary", op: "f64.ge", lhs: length, rhs: two, result: pairs, resultType: BOOLEAN },
       { kind: "binary", op: "i32.and", lhs: stringObject.string, rhs: pairs, result: long, resultType: BOOLEAN },
       b.branch(long, stringMutation(b, instr, METHOD), swapped, r, CARRIER),
