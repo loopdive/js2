@@ -13,8 +13,7 @@ import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import type { ElementsOf } from "./dynamic-array-like.js";
-import { receiverKinds } from "./dynamic-builtin-methods.js";
-import { requireBrand } from "./dynamic-buffer.js";
+import { requireReceiverBrand } from "./dynamic-buffer.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -25,23 +24,23 @@ import { carried, numberConst } from "./dynamic-value-types.js";
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 
 /** ValidateTypedArray (§23.2.4.4) of the receiver of `call` to `method`, then `whole`, into `result`. */
-function validateTypedArray(
+const validateTypedArray = (
   b: ObjectStaticBuilders,
-  { instr, receiver, detached }: BuiltinCall,
+  call: BuiltinCall,
   method: string,
   whole: Arm,
   result: IrValueId,
-): IrInstr[] {
-  const message = `Method %TypedArray%.prototype.${method} called on incompatible receiver`;
-  const kinds = receiverKinds(b, receiver, detached);
-  return requireBrand(b, instr, receiver, kinds, REALM_BRAND.typedArray, message, whole, result);
-}
+) => requireReceiverBrand(b, call, REALM_BRAND.typedArray, "%TypedArray%", method, whole, result);
 
 /** The receiver's [[ArrayLength]], a Number, into `result`. */
 const arrayLength = (object: IrValueId, result: IrValueId): IrInstr =>
   realmCall("js.object.typed-array-count", [object], result);
 
-/** A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. */
+/**
+ * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. `receive`
+ * has no `onString` case, as ValidateTypedArray answers a String's TypeError before any element is read. Only the
+ * algorithms that create no result take it: filter's ArraySpeciesCreate is TypedArraySpeciesCreate here (§23.2.4.1).
+ */
 const typedArrayElements: ElementsOf = (b, call, method) => ({
   receive: (body, result) => validateTypedArray(b, call, method, body(call.receiver), result),
   length: (object, result) => [arrayLength(object, result)],

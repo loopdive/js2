@@ -49,6 +49,8 @@ export function truncatedNumber(
 /**
  * The relative index of `value` into `result` (e.g. §23.1.3.28 steps 4-5): ToIntegerOrInfinity of it, counted from
  * `length` where it is negative, clamped to `[0, length]`; 0 for an absent `value`, as for `undefined`.
+ * String.prototype's positions take the same step on i32 (`relative` in `string-positions.ts`): a string's length fits
+ * an i32 and its positions are already integers there, while an array-like's length is a Number up to 2^53 - 1.
  */
 export function relativeIndex(
   b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic">,

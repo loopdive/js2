@@ -12,7 +12,7 @@ import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
-import { BOOLEAN, CARRIER, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -176,6 +176,30 @@ export function defineIndex(
 ): IrInstr[] {
   const key = b.fresh();
   return [...indexKey(b, index, key), realmCall("js.object.define-data", [object, key, value, descriptor])];
+}
+
+/**
+ * HasProperty(`source`, ToString(`index`)), and where present Get of it, then {@link defineIndex} on `target` at
+ * `index` shifted by `shift` (`index - from` for slice, `index + start` for concat): their copy of one element.
+ */
+export function copyPresent(
+  b: ObjectStaticBuilders,
+  source: IrValueId,
+  index: IrValueId,
+  target: IrValueId,
+  shift: { readonly op: "f64.add" | "f64.sub"; readonly by: IrValueId },
+  descriptor: IrValueId,
+): IrInstr[] {
+  const [key, present, value, at] = Array.from({ length: 4 }, b.fresh);
+  return [
+    ...indexKey(b, index, key),
+    realmCall("js.object.has", [source, key], present),
+    statementIf(present, [
+      realmCall("js.object.get", [source, key, source], value),
+      { kind: "binary", op: shift.op, lhs: index, rhs: shift.by, result: at, resultType: F64 },
+      ...defineIndex(b, target, at, value, descriptor),
+    ]),
+  ];
 }
 
 /** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */

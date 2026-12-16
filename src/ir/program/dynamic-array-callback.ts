@@ -12,7 +12,8 @@ import { BOOLEAN, CARRIER, F64, booleanConst, numberConst, statementIf } from ".
 /**
  * §23.1.3.15 / §23.1.3.6 / §23.1.3.8, and (#8070) §23.2.3.15 / §23.2.3.9 over `elementsOf`. Snapshot length before
  * checking IsCallable, then inspect each live property; filter creates its result (ArraySpeciesCreate) after the check
- * and before the first visit.
+ * and before the first visit. Filter takes only `arrayLikeElements`: a TypedArray's filter creates its result by
+ * TypedArraySpeciesCreate instead.
  */
 export const arrayCallback =
   (method: Method, elementsOf: ElementsOf) =>

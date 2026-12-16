@@ -33,9 +33,9 @@ function it could not call ("call through a value of a built-in the realm cannot
 
 Measured on main 0af7bfaa (2026-12-16), census `scripts/ir-census/prepared-census.mts --harness real` of every third
 ES2015 file under `built-ins/TypedArray/prototype/` and `built-ins/TypedArrayConstructors/` (321 files,
-`.tmp/subset.txt`): see Result for the buckets. Of the 646 ES2015 files under `TypedArray/prototype/`, 492 of 962 in
-the two directories do not call the harness's `makeCtorArg` (which needs `Array.from`); about eight per method are the
-identity tests (`length`, `name`, `prop-desc`, `invoked-as-func`, `invoked-as-method`, `this-is-not-object`,
+`.tmp/subset.txt`): see Result for the buckets. The two directories hold 962 ES2015 files, 646 of them under
+`TypedArray/prototype/`; 492 of the 962 do not call the harness's `makeCtorArg` (which needs `Array.from`). About eight
+files per method are the identity tests (`length`, `name`, `prop-desc`, `invoked-as-func`, `invoked-as-method`, `this-is-not-object`,
 `this-is-not-typedarray-instance`, `not-a-constructor`), which need the method to be a function value whose call
 validates its receiver.
 
@@ -53,15 +53,21 @@ validates its receiver.
   [[ArrayLength]]). `arrayIndexOf`, `arrayJoin` and `arrayCallback` (forEach, every, filter) take one; Array.prototype
   passes `arrayLikeElements`, %TypedArray.prototype% `typedArrayElements`. No algorithm is copied per family.
 - **Relative indices** (`dynamic-number-steps.ts`): `relativeIndex` / `relativeEnd` (ToIntegerOrInfinity counted from
-  the end, clamped); indexOf's private `startIndex` becomes `relativeIndex`.
+  the end, clamped); indexOf's private `startIndex` becomes `relativeIndex`. String.prototype's `relative`
+  (`string-positions.ts`) stays a separate step on purpose: it works on i32 positions, as a string's length fits an
+  i32, while an array-like's length is a Number up to 2^53 - 1, so the two cannot share one representation.
 - **%TypedArray.prototype%** (`dynamic-typed-array-methods.ts`, new, beside `dynamic-typed-array.ts`):
-  ValidateTypedArray (`requireBrand` from `dynamic-buffer.ts`, DataView's RequireInternalSlot), then `every`,
+  ValidateTypedArray (`requireReceiverBrand` from `dynamic-buffer.ts`, shared with DataView's RequireInternalSlot), then `every`,
   `forEach`, `indexOf`, `join` (the shared algorithms) or `fill` (ToNumber once, relative start and end,
   `typed-array-set`); every other method is the run-time abort `%TypedArray%.prototype.<name> on a TypedArray` after
   the validation. One rung per method in `heldBuiltinRungs`, where the realm holds the TypedArray family.
 - **Array.prototype.slice** (`dynamic-array-slice.ts`, new, beside concat): relative start and end,
   ArraySpeciesCreate of the distance (`arraySpeciesCreate`, whose length is now a parameter), each present element
-  defined at its offset, `length` Set.
+  defined at its offset (`copyPresent` in `dynamic-array-like.ts`, concat's copy step too), `length` Set.
+- **Not yet checked: detached and out-of-bounds TypedArrays.** ValidateTypedArray and `typed-array-count` test only
+  the brand and read the window, because the realm has no detach and no resizable buffer. When either lands, the
+  receiver check (`requireReceiverBrand`) must add IsTypedArrayOutOfBounds and `typed-array-count` must answer 0 for
+  an out-of-bounds view.
 
 Acceptance:
 

@@ -73,6 +73,24 @@ export function requireBrand(
   );
 }
 
+/**
+ * {@link requireBrand} of the receiver of `call` to the built-in `<prototype>.<method>`: DataView.prototype's
+ * RequireInternalSlot, (#8070) %TypedArray.prototype%'s ValidateTypedArray. Neither checks a detached or out-of-bounds
+ * TypedArray yet: the realm has no detach and no resizable buffer.
+ */
+export function requireReceiverBrand(
+  b: ObjectStaticBuilders,
+  { instr, receiver, detached }: BuiltinCall,
+  brand: number,
+  prototype: string,
+  method: string,
+  whole: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const message = `Method ${prototype}.prototype.${method} called on incompatible receiver`;
+  return requireBrand(b, instr, receiver, receiverKinds(b, receiver, detached), brand, message, whole, result);
+}
+
 /** The statements `present` where the argument `value` is given and not `undefined`, else `absent`. */
 export function unlessUndefined(
   b: ObjectStaticBuilders,
@@ -137,10 +155,11 @@ export function dynamicBufferConstruction(
  */
 export function dataViewMethod(
   b: ObjectStaticBuilders,
-  { instr, receiver, args, detached }: BuiltinCall,
+  call: BuiltinCall,
   name: DataViewMethod,
   result: IrValueId,
 ): IrInstr[] {
+  const { instr, receiver, args } = call;
   const { selector, stores } = DATA_VIEW_ACCESSES[name];
   const [byteOffset, value, littleEndian] = stores ? args : [args[0], undefined, args[1]];
   const access: Arm = (r) => {
@@ -164,7 +183,5 @@ export function dataViewMethod(
           b.intrinsic(instr, "js.number.box", [answer], r),
         ];
   };
-  const message = `Method DataView.prototype.${name} called on incompatible receiver`;
-  const kinds = receiverKinds(b, receiver, detached);
-  return requireBrand(b, instr, receiver, kinds, REALM_BRAND.dataView, message, access, result);
+  return requireReceiverBrand(b, call, REALM_BRAND.dataView, "DataView", name, access, result);
 }
