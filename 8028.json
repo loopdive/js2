@@ -1,11 +1,10 @@
 {
   "id": "8028",
-  "assignee": "",
+  "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
-  "status": "reserved",
-  "branch": "",
-  "reserved_at": "2026-12-16T00:33:21Z",
-  "updated_at": "2026-12-16T00:33:21Z",
-  "write_id": "51478-bim1jwn9",
-  "pr_scan": "ok"
+  "status": "in-progress",
+  "branch": "codex/8028-prepared-literal-field-values",
+  "claimed_at": "2026-12-16T00:34:31Z",
+  "updated_at": "2026-12-16T00:34:31Z",
+  "write_id": "52957-6yfgqcer"
 }
