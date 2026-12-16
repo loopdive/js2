@@ -122,6 +122,14 @@ export const NATIVE_STR_FIELD_LEN = 0;
 export const NATIVE_STR_FIELD_OFF = 1;
 export const NATIVE_STR_FIELD_DATA = 2;
 
+/** Field `fieldIdx` of the `$NativeString` (type `nativeStrTypeIdx`) in local `local`, pushed. */
+export function nativeStrField(local: number, nativeStrTypeIdx: number, fieldIdx: number): Instr[] {
+  return [
+    { op: "local.get", index: local },
+    { op: "struct.get", typeIdx: nativeStrTypeIdx, fieldIdx },
+  ];
+}
+
 /** `data = flat.data; start = flat.off; end = flat.off + flat.len`: the code units of the flat string in `flat`. */
 export function nativeStringBoundsInstrs(
   nativeStrTypeIdx: number,
@@ -130,10 +138,7 @@ export function nativeStringBoundsInstrs(
   start: number,
   end: number,
 ): Instr[] {
-  const field = (fieldIdx: number): Instr[] => [
-    { op: "local.get", index: flat },
-    { op: "struct.get", typeIdx: nativeStrTypeIdx, fieldIdx },
-  ];
+  const field = (fieldIdx: number): Instr[] => nativeStrField(flat, nativeStrTypeIdx, fieldIdx);
   return [
     ...field(NATIVE_STR_FIELD_DATA),
     { op: "local.set", index: data },

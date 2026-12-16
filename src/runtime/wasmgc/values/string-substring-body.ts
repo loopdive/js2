@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { clampToLength } from "./emit-idioms.js";
 import { castFlatReads, flatStringParams } from "./string-flat-params.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
@@ -59,35 +60,10 @@ export function buildStringSubstringDefinition(
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
     { op: "local.set", index: sLen },
 
-    // Clamp start: max(0, min(start, sLen))
-    { op: "local.get", index: start },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: start },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    { op: "select" },
-    { op: "local.tee", index: start }, // start = max(0, start)
-    { op: "local.get", index: sLen },
-    { op: "local.get", index: start },
-    { op: "local.get", index: sLen },
-    { op: "i32.lt_s" },
-    { op: "select" },
-    { op: "local.set", index: start }, // start = min(start, sLen)
-
-    // Clamp end: max(0, min(end, sLen))
-    { op: "local.get", index: end },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: end },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    { op: "select" },
-    { op: "local.tee", index: end }, // end = max(0, end)
-    { op: "local.get", index: sLen },
-    { op: "local.get", index: end },
-    { op: "local.get", index: sLen },
-    { op: "i32.lt_s" },
-    { op: "select" },
-    { op: "local.set", index: end }, // end = min(end, sLen)
+    ...clampToLength(start, sLen),
+    { op: "local.set", index: start },
+    ...clampToLength(end, sLen),
+    { op: "local.set", index: end },
 
     // Swap if start > end (JS substring semantics)
     { op: "local.get", index: start },

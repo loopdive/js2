@@ -69,6 +69,27 @@ export const localTee = (index: number): Instr => ({ op: "local.tee", index });
 export const i32Const = (value: number): Instr => ({ op: "i32.const", value });
 export const f64Const = (value: number): Instr => ({ op: "f64.const", value });
 
+/**
+ * The i32 in local `position` clamped to `[0, length]`, pushed: `max(0, min(position, length))`. Leaves `position`
+ * holding `max(0, position)`.
+ */
+export function clampToLength(position: number, length: number): Instr[] {
+  return [
+    localGet(position),
+    i32Const(0),
+    localGet(position),
+    i32Const(0),
+    { op: "i32.gt_s" },
+    { op: "select" },
+    localTee(position),
+    localGet(length),
+    localGet(position),
+    localGet(length),
+    { op: "i32.lt_s" },
+    { op: "select" },
+  ];
+}
+
 /** (#7700) `if (cond) { then } else { otherwise }` over the i32 on the stack, leaving nothing. */
 export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
   return { op: "if", blockType: { kind: "empty" }, then, else: otherwise };
