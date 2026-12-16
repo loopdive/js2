@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
+import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided-global-name.js";
 import type { NativeClosureDeclarationRequirements } from "./native-closures.js";
 import {
   nativeArgumentVectorReservationInventory,
@@ -77,6 +78,8 @@ export interface NativeBuiltinObject {
   readonly scriptProperties?: readonly string[];
   /** (#7372 slice 3) Keys of the global object no realm property answers: a miss of one is an ordinary miss. */
   readonly createdProperties?: readonly string[];
+  /** (#8045) With the global object, where a for-in can walk it: its own keys beyond those stored on it. */
+  readonly globalEnumeration?: GlobalObjectEnumeration;
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
@@ -263,6 +266,8 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     if (!validGlobalKeys(object, object.scriptProperties, [])) fail("invalid Script global property allocation");
     if (!validGlobalKeys(object, object.createdProperties, object.scriptProperties ?? []))
       fail("invalid created Script global property");
+    if (object.globalEnumeration && !validGlobalEnumeration(object, object.globalEnumeration))
+      fail("invalid Script global enumeration");
   }
   if (input.intrinsics[0]?.behavior !== "function-prototype")
     fail("Function.prototype must establish the realm anchor");
@@ -290,6 +295,21 @@ function validGlobalKeys(
           !disjointFrom.includes(name) &&
           !object.properties.some(({ key }) => name === key),
       ))
+  );
+}
+/**
+ * (#8045) The global object's enumeration: valid declared Script keys holding every stored Script key, and distinct
+ * hidden names apart from them and the created keys. A hidden name may be a stored catalog key.
+ */
+function validGlobalEnumeration(object: NativeBuiltinObject, { declared, hidden }: GlobalObjectEnumeration) {
+  const { scriptProperties = [], createdProperties = [] } = object;
+  const names = [...declared, ...hidden];
+  return (
+    validGlobalKeys(object, declared, []) &&
+    Array.isArray(hidden) &&
+    new Set(names).size === names.length &&
+    hidden.every((name) => typeof name === "string" && name.length > 0 && !createdProperties.includes(name)) &&
+    scriptProperties.every((name) => declared.includes(name))
   );
 }
 function freezeData<T>(value: T): T {

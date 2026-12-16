@@ -164,11 +164,9 @@ export function buildOrdinaryObjectInsertBody(
             // sealed/preventExtensions/frozen object refuses NEW keys per ES
             // §10.4.7 [[DefineOwnProperty]] extensibility check — sloppy no-op
             // (strict throw deferred to #1473). Updates of existing keys are
-            // unaffected (they take the update-in-place branch below). The
-            // direct backend's __obj_grow still replays live entries through
-            // here, so on a non-extensible receiver that grow would refuse
-            // them; the Prepared grow relocates entries without this gate
-            // (#7821).
+            // unaffected (they take the update-in-place branch below). Grows
+            // relocate entries without this gate (#7821, #8043), except the
+            // JS-host lane's replay grow ({@link buildOrdinaryObjectGrowBody}).
             { op: "ref.is_null" },
             {
               op: "if",
@@ -234,7 +232,14 @@ export function buildOrdinaryObjectInsertBody(
   ];
 }
 
-/** Rehash preserves entry order and both accessor halves; replacing props invalidates caches. */
+/**
+ * JS-host (gc) lane only: rehash by replaying live entries through `__obj_insert`.
+ * Preserves entry order and both accessor halves; replacing props invalidates caches.
+ * It loses every entry of a non-extensible object (the insert refuses new keys),
+ * which the no-host targets avoid with `buildOrdinaryObjectGrowDefinition`. Owner
+ * decision 2026-12-16 (#8043): gc keeps this body, byte-identical, until the
+ * JS-host lane is retired; delete it then.
+ */
 export function buildOrdinaryObjectGrowBody(resources: OrdinaryObjectGrowResources): Instr[] {
   const {
     objectTypeIdx,

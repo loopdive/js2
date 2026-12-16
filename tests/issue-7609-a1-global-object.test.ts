@@ -5,7 +5,13 @@
 // the runtime refusal on global keys it cannot resolve. Each agreement run checks that a wrong answer throws.
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  scriptRealmOut,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -93,10 +99,21 @@ describe("#7609 A1 — script-level this is the global object", () => {
   it.each([
     ["a read through a var holding it", "var o = {}; var g = this; var v = g.x;"],
     ["a read through a closure's capture", "var g = this; var f = function(){ return g.x; }; var v = f();"],
-    ["a for-in over it", "var o = {}; var n = 0; for (var k in this) n++;"],
   ])(
     "ends %s at the run-time abort",
     (_label, source) => abortsAtRunTime(source, runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+    SLOW,
+  );
+  // (#8045) Its declarations and the keys writes create are known, so a for-in enumerates it.
+  it(
+    "answers a for-in over it",
+    () =>
+      agreesWithNode(
+        'var o = {}; var out = ""; for (var k in this) out += k + ",";',
+        true,
+        runnerOptions(),
+        scriptRealmOut,
+      ),
     SLOW,
   );
 });
