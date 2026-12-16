@@ -11,6 +11,7 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 
 import { fusePropertyConsumers, type NativeNumberSlots } from "./fused-property-numbers.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
+import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
@@ -295,7 +296,9 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   const result = layout?.records
     ? compactRecords(fused, layout, slots.get, helper, fast, rewriteChildren)
     : { module: fused, fast };
-  const complete = receivers ? receivers.bindFields(result.module) : result.module;
+  const bound = receivers ? receivers.bindFields(result.module) : result.module;
+  const complete =
+    receivers && layout?.fieldTest ? fuseFieldTests(bound, layout, layout.fieldTest, helper, rewriteChildren) : bound;
   return training
     ? profileOwnDataReads(complete, training, {
         fast: result.fast,

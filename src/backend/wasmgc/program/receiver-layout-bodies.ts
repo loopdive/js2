@@ -36,6 +36,7 @@ export interface NativeReceiverSlots {
     readonly undefinedGlobal: number;
   };
   readonly recordsOnly?: boolean;
+  readonly fieldTest?: { readonly truth: number; readonly boolean: number };
   readonly getter?: { readonly call: number; readonly match: number; readonly source: number };
   readonly createWithPrototype: number;
   readonly findOwn: number;

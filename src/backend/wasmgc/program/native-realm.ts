@@ -1111,6 +1111,13 @@ export function requireCompletedNativeRuntimeSlots(
         receiverLayout: {
           records,
           recordsOnly: !methods,
+          ...(values &&
+            number?.dynamicValues?.toBoolean && {
+              fieldTest: {
+                truth: tx.physicalIndex(number.dynamicValues.toBoolean),
+                boolean: values.types.boxedBoolean.typeIndex,
+              },
+            }),
           ...(accessor && {
             getter: {
               call: tx.physicalIndex(accessor.get),
