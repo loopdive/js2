@@ -59,8 +59,10 @@ export const KINDS_OF_TYPEOF: ReadonlyMap<string, readonly CarrierKind[]> = new 
  * root), (#7732, #7934) a realm contract (a BigInt and a Symbol are realm carriers: the realm's own carrier test), the
  * null test, or (an ordinary object, (#7354 G1) an error included) none of the other kinds' tests. (#8039) A proxy is
  * a realm carrier of its own; every other table gives it an object's row. A chain gives a proxy to a site's arm only
- * where the site answers proxies (`answersProxies`); a realm operation reached otherwise fails its ordinary-object
- * cast, a trap, not an answer.
+ * where the site answers proxies (`answeringProxies`); every other IR site is the named abort. A realm body that a
+ * proxy reaches past those sites (through a function value's call, as a callback's answer, in a property a realm body
+ * reads) tests "is an object" as an ordinary object or a closure: it reads the proxy as a non-object, a wrong answer
+ * (#8064).
  */
 export const KIND_TEST: Readonly<
   Record<CarrierKind, IntrinsicId | "ref.is_null" | "complement" | { readonly realm: OrdinaryObjectRuntimeFeature }>

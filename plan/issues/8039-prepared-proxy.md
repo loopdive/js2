@@ -54,9 +54,10 @@ Target structure, each piece beside its siblings:
   realm test `js.object.is-proxy`, an object, its member access arm `proxy`), admitted only where the program holds
   the Proxy family, so a program that does not name Proxy has the same kinds as before.
 - `src/ir/program/dynamic-value-chains.ts`: the one gate. `kindChain` and `splitKinds` give the proxy kind to a site
-  only where it says it answers it (`answersProxies`); everywhere else a proxy is the named run-time abort
-  `<operation> of a Proxy`. So no existing arm reads a proxy as an ordinary object, without editing the 59 chain
-  sites. `abortAs` is the abort with an unread answer of any result type, which the gate and the proxy module share.
+  only where the site uses the named variant `answeringProxies` (the same two chains); everywhere else a proxy is the
+  named run-time abort `<operation> of a Proxy`. So no existing arm reads a proxy as an ordinary object, without
+  editing the 59 chain sites. `unreadAnswer` is the one unread answer of a result type (after a throw or an abort),
+  which `abortAs`, the proxy module and the BigInt module share.
 - `src/ir/program/dynamic-proxy.ts` (new, ir-program): the construction (§28.2.1.1) and one parameterised internal
   method (`internalMethod`: handler and target, GetMethod, Call, or forward to the target) that [[Get]], [[Set]],
   [[HasProperty]] and [[Delete]] instantiate, with the invariant checks of §10.5.7-10.5.10 written as two shared
@@ -68,6 +69,9 @@ Target structure, each piece beside its siblings:
   budget).
 - `src/ir/realm-static-call.ts`: a Proxy's target and handler, and a member of a literal handler, are carriers
   whatever the lib types them (the flow rule's exemption the RegExp arguments have).
+
+Not reused: the legacy standalone `$Proxy` / `$ProxyTraps` (`src/codegen/object-runtime-prototype.ts`). The IR has
+its own carrier, because the legacy one is tied to the direct-AST runtime's object layout and trap dispatch.
 
 Reuse: the forward of [[Get]] and [[Delete]] is the member access itself (`computedMemberAccess` on the target, with
 the proxy as [[Get]]'s Receiver), HasProperty's forward is `hasProperty`; the trap call is `callbackCall`; ToPropertyKey
@@ -127,7 +131,8 @@ Known gap, the next slice: the realm's own bodies test "is an object" as "an ord
 bodies without passing a gated IR site: through a function value call (`f.call(proxy)`), as a callback's result, or
 stored in a property that a realm body later reads. That body then reads the proxy as a non-object. Fixing this
 means one realm-side predicate for "is an object" that knows the proxy carrier, so the realm can answer it or abort
-by name. It is a realm change across about 30 body sites, so it is filed as its own slice rather than folded in here.
+by name. It is a realm change across about 30 body sites, so it is filed as its own slice:
+[#8064](8064-realm-is-object-knows-proxy.md).
 
 Not answered yet (next slices, in measured order): ordinary operations on a proxy (`ownKeys`,
 `getOwnPropertyDescriptor`, `defineProperty`, `getPrototypeOf`, `isExtensible`, `preventExtensions`), then

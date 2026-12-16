@@ -11,6 +11,7 @@ import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { irTypeIsBoolean } from "../boolean-brand.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
@@ -276,82 +277,89 @@ export function chainBuilders(
    */
   const realmIntrinsic = (id: string, result: IrValueId): IrInstr[] =>
     selectorCall("js.object.intrinsic", [], realmIntrinsicSelector(id), result);
+  /**
+   * (#8039) An answer of `resultType` no code reads, into `result`: after a thrown error or a run-time abort. A
+   * carrier's is `undefined`.
+   */
+  const unreadAnswer = (instr: IrInstr, result: IrValueId, resultType: IrType): IrInstr => {
+    if (resultType === CARRIER) return intrinsic(instr, "js.value.undefined", [], result);
+    if (irTypeIsBoolean(resultType)) return booleanConst(false, result);
+    return resultType.kind === "val" && resultType.val.kind === "f64" ? numberConst(0, result) : i32Const(0, result);
+  };
   /** (#8039) {@link abort}, its unread answer of `resultType` into `result`. */
   const abortAs = (instr: IrInstr, reason: string, result: IrValueId, resultType: IrType): IrInstr[] => {
     if (resultType.kind === "string") return abortText(instr, reason, result);
     if (resultType.kind !== "val" || resultType.val.kind === "externref") return abort(instr, reason, result);
-    const { val } = resultType;
-    const unread =
-      val.kind === "f64"
-        ? numberConst(0, result)
-        : "boolean" in val
-          ? booleanConst(false, result)
-          : i32Const(0, result);
-    return [...abortText(instr, reason, fresh()), unread];
+    return [...abortText(instr, reason, fresh()), unreadAnswer(instr, result, resultType)];
   };
   /**
    * (#8039) The abort of an operation whose site does not answer a proxy: a site answers one only where it says so
-   * (`answersProxies`), so no operation reads a proxy as the ordinary object it is not.
+   * (`answeringProxies`), so no IR site reads a proxy as the ordinary object it is not.
    */
   const proxyAbort = (instr: IrInstr, result: IrValueId, resultType: IrType): IrInstr[] =>
     abortAs(instr, `${instr.kind} of a Proxy`, result, resultType);
-  // A value per admitted kind of the once-evaluated `value`: a chain of tag tests in `KIND_ORDER`, the last kind
-  // untested (the chain is total over the kinds), each arm answering into its own value; (#8039) a proxy's is the
-  // abort unless the site `answersProxies`.
-  const kindChain = (
-    instr: IrInstr,
-    value: IrValueId,
-    result: IrValueId,
-    arm: (kind: CarrierKind, result: IrValueId) => IrInstr[],
-    of: readonly CarrierKind[] = admitted,
-    resultType: IrType = STRING,
-    answersProxies = false,
-  ): IrInstr[] => {
-    const [kind, ...rest] = of;
-    const armOf = (r: IrValueId) =>
-      kind === "proxy" && !answersProxies ? proxyAbort(instr, r, resultType) : arm(kind!, r);
-    if (rest.length === 0) return armOf(result);
-    const cond = fresh();
-    return [
-      ...kindTest(instr, kind!, value, cond, TEST_RESULT),
-      branch(cond, armOf, (r) => kindChain(instr, value, r, arm, rest, resultType, answersProxies), result, resultType),
-    ];
+  /**
+   * The per-kind chains: (#8039) a proxy's arm is the abort unless the site `answersProxies` (the builders'
+   * `answeringProxies`).
+   */
+  const kindChains = (answersProxies: boolean) => {
+    // A value per admitted kind of the once-evaluated `value`: a chain of tag tests in `KIND_ORDER`, the last kind
+    // untested (the chain is total over the kinds), each arm answering into its own value.
+    const kindChain = (
+      instr: IrInstr,
+      value: IrValueId,
+      result: IrValueId,
+      arm: (kind: CarrierKind, result: IrValueId) => IrInstr[],
+      of: readonly CarrierKind[] = admitted,
+      resultType: IrType = STRING,
+    ): IrInstr[] => {
+      const [kind, ...rest] = of;
+      const armOf = (r: IrValueId) =>
+        kind === "proxy" && !answersProxies ? proxyAbort(instr, r, resultType) : arm(kind!, r);
+      if (rest.length === 0) return armOf(result);
+      const cond = fresh();
+      return [
+        ...kindTest(instr, kind!, value, cond, TEST_RESULT),
+        branch(cond, armOf, (r) => kindChain(instr, value, r, arm, rest, resultType), result, resultType),
+      ];
+    };
+    /**
+     * `inside` where the once-evaluated `value` (of `held`) is a kind `test` accepts, else `outside` over the kinds it
+     * rejects: one test, or none where every kind falls on one side.
+     */
+    const splitKinds = (
+      instr: IrInstr,
+      value: IrValueId,
+      test: (kind: CarrierKind) => boolean,
+      inside: Arm,
+      outside: (rejected: readonly CarrierKind[]) => Arm,
+      result: IrValueId,
+      resultType: IrType,
+      held: readonly CarrierKind[] = kinds.kindsOf(value),
+    ): IrInstr[] => {
+      if (!answersProxies && held.includes("proxy")) {
+        const [is, others] = [fresh(), held.filter((kind) => kind !== "proxy")];
+        const split: Arm = (r) => splitKinds(instr, value, test, inside, outside, r, resultType, others);
+        if (others.length === 0) return proxyAbort(instr, result, resultType);
+        return [
+          ...kindTest(instr, "proxy", value, is, TEST_RESULT),
+          branch(is, (r) => proxyAbort(instr, r, resultType), split, result, resultType),
+        ];
+      }
+      const accepted = held.filter(test);
+      const rejected = held.filter((kind) => !test(kind));
+      if (rejected.length === 0) return inside(result);
+      if (accepted.length === 0) return outside(rejected)(result);
+      const is = fresh();
+      return [...anyKind(instr, accepted, value, is), branch(is, inside, outside(rejected), result, resultType)];
+    };
+    return { kindChain, splitKinds };
   };
+  const { kindChain, splitKinds } = kindChains(false);
+  const answeringProxies = kindChains(true);
   /** (#7354 Str2) `typeof value`'s answer string into `result`; (#8039) a proxy's is "object". */
   const typeofText = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] =>
-    kindChain(instr, value, result, (kind, r) => [text(TYPEOF_NAME[kind], r)], admitted, STRING, true);
-  /**
-   * `inside` where the once-evaluated `value` (of `held`) is a kind `test` accepts, else `outside` over the kinds it
-   * rejects: one test, or none where every kind falls on one side. (#8039) A proxy is first the abort unless the site
-   * `answersProxies`.
-   */
-  const splitKinds = (
-    instr: IrInstr,
-    value: IrValueId,
-    test: (kind: CarrierKind) => boolean,
-    inside: Arm,
-    outside: (rejected: readonly CarrierKind[]) => Arm,
-    result: IrValueId,
-    resultType: IrType,
-    held: readonly CarrierKind[] = kinds.kindsOf(value),
-    answersProxies = false,
-  ): IrInstr[] => {
-    if (!answersProxies && held.includes("proxy")) {
-      const [is, others] = [fresh(), held.filter((kind) => kind !== "proxy")];
-      const split: Arm = (r) => splitKinds(instr, value, test, inside, outside, r, resultType, others);
-      if (others.length === 0) return proxyAbort(instr, result, resultType);
-      return [
-        ...kindTest(instr, "proxy", value, is, TEST_RESULT),
-        branch(is, (r) => proxyAbort(instr, r, resultType), split, result, resultType),
-      ];
-    }
-    const accepted = held.filter(test);
-    const rejected = held.filter((kind) => !test(kind));
-    if (rejected.length === 0) return inside(result);
-    if (accepted.length === 0) return outside(rejected)(result);
-    const is = fresh();
-    return [...anyKind(instr, accepted, value, is), branch(is, inside, outside(rejected), result, resultType)];
-  };
+    answeringProxies.kindChain(instr, value, result, (kind, r) => [text(TYPEOF_NAME[kind], r)]);
   return {
     kinds,
     admitted,
@@ -370,10 +378,12 @@ export function chainBuilders(
     abortText,
     abortSite,
     abort,
+    unreadAnswer,
     abortAs,
     selectorCall,
     realmIntrinsic,
     kindChain,
+    answeringProxies,
     typeofText,
     valueCount: () => valueCount,
   };

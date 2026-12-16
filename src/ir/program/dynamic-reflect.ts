@@ -12,7 +12,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
-import { PROXY_TRAPS } from "../../shared/contracts/proxy.js";
+import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   hasProperty,
@@ -57,9 +57,10 @@ const onTarget =
     const [first, ...operands] = padded.values as [IrValueId, ...IrValueId[]];
     const target = b.fresh();
     b.kinds.learn(target, objectKinds(b.kinds.kindsOf(first)));
+    const { splitKinds } = PROXY_TRAPS.includes(name as ProxyTrap) ? b.answeringProxies : b;
     return [
       ...padded.instrs,
-      ...b.splitKinds(
+      ...splitKinds(
         instr,
         first,
         (kind) => IS_OBJECT[kind],
@@ -67,8 +68,6 @@ const onTarget =
         () => (r) => typeErrorAnswer(b, instr, `Reflect.${name} called on non-object`, r),
         result,
         CARRIER,
-        b.kinds.kindsOf(first),
-        Object.hasOwn(PROXY_TRAPS, name),
       ),
     ];
   };

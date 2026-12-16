@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8039) The Prepared realm's proxy carrier (§10.5): a struct of its own, no ordinary object, holding
- * [[ProxyTarget]] and [[ProxyHandler]]. A realm operation that is not a proxy's own and meets one
- * fails its ordinary-object cast instead of reading an empty object; the IR dispatches the internal methods it
- * answers before any such operation (`dynamic-proxy.ts`).
+ * [[ProxyTarget]] and [[ProxyHandler]]. The IR dispatches the internal methods it answers before any realm operation
+ * (`dynamic-proxy.ts`). A realm body that casts to an ordinary object traps on a proxy, but one that first tests "is an
+ * object" (an ordinary object or a closure) reads it as a non-object, a wrong answer (#8064).
  */
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";

@@ -78,7 +78,9 @@ import {
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
 /** The legalization builders a member access is written with. */
 export interface MemberAccessBuilders
-  extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "splitKinds" | "selectorCall" | "framed"> {
+  extends
+    RealmErrorBuilders,
+    Pick<ChainBuilders, "anyKind" | "splitKinds" | "answeringProxies" | "selectorCall" | "framed"> {
   readonly propertyReadBase?: () => IrFuncRef;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
@@ -120,7 +122,6 @@ export interface MemberAccessBuilders
     arm: (kind: CarrierKind, result: IrValueId) => IrInstr[],
     kinds: readonly CarrierKind[],
     resultType: IrType,
-    answersProxies?: boolean,
   ) => IrInstr[];
   /**
    * (#7978) Where the program holds TypedArrays: the [[Set]] of a value that may be no Number, which converts it where
@@ -176,7 +177,7 @@ const memberSite = (instr: MemberGet | MemberSet): MemberSite =>
     : { instr, recv: instr.recv, key: instr.key, mode: { kind: "read" } };
 
 /** A thrown TypeError with `message` (`typeError`), the arm's unread answer into `result`. */
-type ThrowTypeError = (message: string, result: IrValueId) => IrInstr[];
+export type ThrowTypeError = (message: string, result: IrValueId) => IrInstr[];
 
 /** What sets a read, a write and a delete apart past the receiver chain they share. */
 interface Access {
@@ -289,12 +290,12 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
       // the realm's own [[Get]] / [[Set]]); one it can obtain, it reads through (`primitiveBase`).
       case "primitive":
         return access.primitive(kind, r, throwTypeError);
-      // The chain answers a proxy here only where the program holds proxies (`proxies`).
+      // A proxy is admitted only where the program holds proxies, and so `proxies` is set.
       case "proxy":
         return b.proxies!.access(site, r, throwTypeError);
     }
   };
-  return b.kindChain(site.instr, site.recv, result, arm, kinds, access.resultType, b.proxies !== undefined);
+  return b.answeringProxies.kindChain(site.instr, site.recv, result, arm, kinds, access.resultType);
 }
 
 /** The read of the instruction's key off its once-evaluated receiver into `result`. */

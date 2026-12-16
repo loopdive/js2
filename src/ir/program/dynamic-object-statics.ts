@@ -134,7 +134,7 @@ export function hasProperty(
 ): IrInstr[] {
   const { proxies } = b.memberAccess;
   if (proxies === undefined) return ordinaryHasProperty(b, instr, receiver, operand, result);
-  return b.splitKinds(
+  return b.answeringProxies.splitKinds(
     instr,
     receiver,
     (kind) => kind === "proxy",
@@ -142,8 +142,6 @@ export function hasProperty(
     () => (r) => ordinaryHasProperty(b, instr, receiver, operand, r),
     result,
     BOOLEAN,
-    b.kinds.kindsOf(receiver),
-    true,
   );
 }
 
