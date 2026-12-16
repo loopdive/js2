@@ -111,6 +111,7 @@ import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
+import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/wasmgc/values/string-affix-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
@@ -468,6 +469,16 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
 });
 /** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
+/** (#8056) startsWith's and endsWith's comparison at a clamped position, one body per anchor. */
+const stringAffixRow = (affix: StringAffix): Row => ({
+  signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
+  body: ({ kernel, flatten }, tx) =>
+    buildStringAffixDefinition(
+      nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+      flatten.flatten.handle,
+      affix,
+    ),
+});
 const stringCaseRow: Row = {
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel }, tx, _helpers, [fn]) => ({
@@ -810,6 +821,8 @@ const ROWS = {
       return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
+  "js.object.string-starts-with": stringAffixRow("start"),
+  "js.object.string-ends-with": stringAffixRow("end"),
   "js.object.string-primitive-index": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => {

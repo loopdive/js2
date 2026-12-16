@@ -326,6 +326,7 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "every",
   "filter",
   "concat",
+  "reverse",
 ] as const;
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
@@ -374,6 +375,9 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "substr",
   "substring",
   "concat",
+  "includes",
+  "startsWith",
+  "endsWith",
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
 /** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */

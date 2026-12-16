@@ -78,6 +78,7 @@ import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
+import { arrayReverse } from "./dynamic-array-reverse.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /**
@@ -151,6 +152,7 @@ const ARRAY_ALGORITHMS = {
   forEach: arrayCallback("forEach"),
   every: arrayCallback("every"),
   filter: arrayCallback("filter"),
+  reverse: arrayReverse,
 };
 
 /**

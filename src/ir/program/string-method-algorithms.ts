@@ -16,8 +16,9 @@ import { stringConcat } from "./dynamic-string-concat.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { regexpMatchOrSearch, regexpReplace } from "./dynamic-regexp-test.js";
+import { regexpMatchOrSearch, regexpReplace, unlessIsRegExp } from "./dynamic-regexp-test.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
 import { argumentString } from "./string-operands.js";
@@ -40,8 +41,13 @@ interface NativeStringMethod {
   readonly args: readonly Argument[];
   readonly defaultLocaleOnly?: boolean;
   readonly native: OrdinaryObjectRuntimeFeature;
-  /** What the callable answers: a string, an index (an i32) or a code unit (a Number, NaN past the end). */
-  readonly answer: "string" | "index" | "code-unit";
+  /**
+   * What the callable answers: a string, an index (an i32), a code unit (a Number, NaN past the end), a Boolean (an
+   * i32), or an index whose answer is whether it was found (`found`, at least 0).
+   */
+  readonly answer: "string" | "index" | "code-unit" | "boolean" | "found";
+  /** (#8056) IsRegExp(first argument) is the TypeError before any argument converts (§22.1.3.8 steps 3–4). */
+  readonly rejectsRegExp?: true;
   /** The callable's operands after the string where they are not the converted arguments themselves. */
   readonly operands?: (p: Positions, args: readonly IrValueId[], length: IrValueId) => IrValueId[];
 }
@@ -100,6 +106,16 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   split: { algorithm: split },
   // §22.1.3.5 (`dynamic-string-concat.ts`).
   concat: { algorithm: stringConcat },
+  // (#8056) §22.1.3.8: StringIndexOf from the clamped position finds the search string.
+  includes: { rejectsRegExp: true, args: ["string", "position"], native: "js.object.string-index-of", answer: "found" },
+  // (#8056) §22.1.3.24 / §22.1.3.7: the callable clamps the position and compares the code units there.
+  startsWith: {
+    rejectsRegExp: true,
+    args: ["string", "position"],
+    native: "js.object.string-starts-with",
+    answer: "boolean",
+  },
+  endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */
@@ -111,7 +127,7 @@ export function stringMethod(
 ): IrInstr[] {
   const method = METHODS[name];
   const run = (r: IrValueId): IrInstr[] =>
-    "algorithm" in method ? method.algorithm(b, call, r) : nativeRow(b, call, method, r);
+    "algorithm" in method ? method.algorithm(b, call, r) : nativeRow(b, call, name, method, r);
   return requireObjectCoercible(b, call, name, run, result);
 }
 
@@ -139,13 +155,19 @@ function requireObjectCoercible(
 }
 
 /** A native row: the receiver's ToString, the arguments' conversions, then the row's realm callable. */
-function nativeRow(b: ObjectStaticBuilders, call: BuiltinCall, method: NativeStringMethod, r: IrValueId): IrInstr[] {
+function nativeRow(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: NativeStringPrototypeAlgorithm,
+  method: NativeStringMethod,
+  r: IrValueId,
+): IrInstr[] {
   const [text, ref] = [b.fresh(), b.fresh()];
-  const body: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
+  const receiver: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
   if (method.defaultLocaleOnly && call.args[0] !== undefined) {
     const absent = b.holds(call.instr, call.args[0], ["undefined"]);
     return [
-      ...body,
+      ...receiver,
       ...absent.instrs,
       b.branch(
         absent.cond,
@@ -156,15 +178,37 @@ function nativeRow(b: ObjectStaticBuilders, call: BuiltinCall, method: NativeStr
       ),
     ];
   }
-  const p = positions(b.fresh, body);
-  const args = method.args.map((kind, index) => argument(b, p, body, call.instr, kind, call.args[index]));
-  // Only a row that combines positions reads the length; the other rows' callables bound the positions themselves.
-  const operands = method.operands?.(p, args, p.length(text)) ?? args;
-  const answer = method.answer === "string" ? r : b.fresh();
-  body.push(realmCall(method.native, [ref, ...operands], answer));
-  if (method.answer === "string") return body;
-  const number = method.answer === "index" ? p.asNumber(answer) : answer;
-  return [...body, b.intrinsic(call.instr, "js.number.box", [number], r)];
+  const row: Arm = (result) => {
+    const body: IrInstr[] = [];
+    const p = positions(b.fresh, body);
+    const args = method.args.map((kind, index) => argument(b, p, body, call.instr, kind, call.args[index]));
+    // Only a row that combines positions reads the length; the other rows' callables bound the positions themselves.
+    const operands = method.operands?.(p, args, p.length(text)) ?? args;
+    const answer = method.answer === "string" ? result : b.fresh();
+    body.push(realmCall(method.native, [ref, ...operands], answer));
+    if (method.answer === "string") return body;
+    // `boxed` appends its position arithmetic to `body` (`p`'s buffer) first.
+    const box = boxed(b, call.instr, p, method.answer, answer, result);
+    return [...body, ...box];
+  };
+  const converted = method.rejectsRegExp
+    ? unlessIsRegExp(b, call.instr, `String.prototype.${name}`, call.args[0], row)
+    : row;
+  return [...receiver, ...converted(r)];
+}
+
+/** The callable's non-string `answer` as the carrier `result`: a Number or a Boolean. */
+function boxed(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  p: Positions,
+  kind: Exclude<NativeStringMethod["answer"], "string">,
+  answer: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  if (kind === "boolean") return [b.intrinsic(instr, "js.boolean.box", [answer], result)];
+  if (kind === "found") return [b.intrinsic(instr, "js.boolean.box", [p.not(p.below(answer, p.constant(0)))], result)];
+  return [b.intrinsic(instr, "js.number.box", [kind === "index" ? p.asNumber(answer) : answer], result)];
 }
 
 /** The converted argument `value` (absent: `undefined`) of `kind`: its conversion appended to `body`, `p`'s buffer. */

@@ -15,7 +15,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
-import { realmCall, typeErrorThen, unlessUndefined } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer, typeErrorThen, unlessUndefined } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { holdsFamily, holdsRegExpExec } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
@@ -204,6 +204,38 @@ function regexpTypeError(
   result: IrValueId,
 ): IrInstr[] {
   return typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(instr, "js.value.undefined", [], result));
+}
+
+/**
+ * (#8056) IsRegExp(`value`) (§7.2.8) is `method`'s TypeError, else `plain`. Only an object can be one: a realm RegExp
+ * is, an heir of %RegExp.prototype% reads its @@match (the abort, {@link unlessRegExpHeir}), and where the program names
+ * a Symbol an object's own @@match may decide it (the abort). Without the RegExp family no object is either.
+ */
+export function unlessIsRegExp(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  method: string,
+  value: IrValueId | undefined,
+  plain: Arm,
+): Arm {
+  if (value === undefined || !holdsFamily(b.program, "regexp") || !b.kinds.kindsOf(value).includes("object"))
+    return plain;
+  const unsupported = methodAbort(b, instr, method);
+  const regexp: Arm = (r) =>
+    typeErrorAnswer(b, instr, `First argument to ${method} must not be a regular expression`, r);
+  const onObject: Arm = b.program.objects.namesSymbol
+    ? unsupported("with an object argument where the program may define its @@match")
+    : (r) => {
+        const isRegExp = b.fresh();
+        return [
+          realmCall("js.object.is-regexp", [value], isRegExp),
+          b.branch(isRegExp, regexp, unlessRegExpHeir(b, value, unsupported, "match", plain), r, CARRIER),
+        ];
+      };
+  return (r) => {
+    const object = b.holds(instr, value, ["object"]);
+    return [...object.instrs, b.branch(object.cond, onObject, plain, r, CARRIER)];
+  };
 }
 
 /**
