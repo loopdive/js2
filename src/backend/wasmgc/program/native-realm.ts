@@ -4,7 +4,7 @@ import {
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
-import type { NativeNumberSlots } from "./fused-property-numbers.js";
+import type { NativeNumberSlots } from "./number-projection.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
   TYPED_ARRAY_PROTOTYPE_ID,

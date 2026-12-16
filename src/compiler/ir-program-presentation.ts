@@ -45,6 +45,7 @@ import {
   verifyDataObservation,
   type DataObservation,
 } from "./prepared-finalization-observations.js";
+import { copyNumberSlots, registerNumberSlots } from "../backend/wasmgc/program/number-projection.js";
 import { copyPropertyReadSlots, registerPropertyReadSlots } from "../backend/wasmgc/program/fused-property-read.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
 
@@ -925,6 +926,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
     const normalize = normalizer && emittedProgramBindingIndex(emission, irUnitCallableBindingId(normalizer.id));
     const runtime = emittedNativeRealmSlots(emission);
+    if (runtime?.numericCarriers) registerNumberSlots(mod.types, runtime.numericCarriers);
     const slots = runtime?.sourceObjects;
     const get = slots?.find((row) => row.feature === "js.object.get");
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
@@ -1306,6 +1308,7 @@ function copyModuleData(module: WasmModule): WasmModule {
     return result;
   };
   const output = copy(module) as WasmModule;
+  copyNumberSlots(module.types, output.types);
   copyPropertyReadSlots(module.types, output.types);
   return output;
 }

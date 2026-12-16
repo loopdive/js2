@@ -338,6 +338,8 @@
         "src/backend/wasmgc/program/canonical-gc-types.ts",
         "src/backend/wasmgc/program/fused-property-numbers.ts",
         "src/backend/wasmgc/program/fused-property-read.ts",
+        "src/backend/wasmgc/program/number-projection.ts",
+        "src/backend/wasmgc/program/number-regions.ts",
         "src/backend/wasmgc/program/inline-own-data-read.ts",
         "src/backend/wasmgc/program/module-field-reads.ts",
         "src/backend/wasmgc/program/property-read-profile.ts",
@@ -2523,6 +2525,16 @@
     },
     {
       "path": "src/backend/wasmgc/program/fused-property-read.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/number-projection.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/number-regions.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -19557,19 +19569,9 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/string-repeat-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
       "path": "src/backend/wasmgc/resources/native-realm-generators.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
-    },
-    {
-      "path": "src/ir/program/dynamic-string-repeat.ts",
-      "state": "clean",
-      "layer": "ir-program"
     },
     {
       "path": "src/shared/contracts/promise-members.ts",
