@@ -1264,6 +1264,7 @@ const ROWS = {
         ownKeys: kernel.functions.ownKeys.handle,
         ownDescriptor: kernel.functions.ownDescriptor.handle,
         anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
       }),
   },
   "js.object.key-list-length": {
