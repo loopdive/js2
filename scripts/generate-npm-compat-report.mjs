@@ -10,8 +10,9 @@
 // compile/validate/differential-correctness data (each already does this,
 // no need to duplicate that logic) and adds head-to-head perf comparisons of
 // the compiled Wasm export against the SAME pinned package running natively
-// under Node. The explicit JS-host and standalone lanes distinguish whether
-// Node or Wasm owns the benchmark driver and repeated-call loop.
+// under Node. Both perf lanes compile the package and its driver on the
+// Prepared whole-program path (#8054); Wasm owns the repeated-call loop, and
+// the static and runtime-dynamic lanes differ in when the input is known.
 //
 // Scope: only packages with a real, committed, reproducible dogfood harness.
 // mustache/diff/dayjs were probed

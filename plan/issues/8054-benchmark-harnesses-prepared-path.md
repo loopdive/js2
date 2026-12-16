@@ -256,3 +256,38 @@ Acceptance: CI runs no JS-host perf lane and no ordinary-pipeline compile in thi
 is a failed row with the refusal. Code quality: one lane pipeline, no duplicated compile/measure arms, no dead JS-host
 branches or flags left.
 
+
+## Result (slice 3)
+
+Local `--perf-only --no-write` runs of the generator on this branch (`abe86dc47a`, base #8166), Node 22.23.5, 4-core box
+shared with another agent, 2026-12-16. Times are wall clock; "compile" is Prepared compile plus wasm-opt (plus the
+static stage for Acorn's static lane). No artifact written.
+
+| Package | Lane | Status | Compile (Prepared / total) | Binary (raw → O4) | Checksum Wasm / Node | Wasm / Node per op | Wasm speed vs V8 |
+|---|---|---|---|---|---|---|---|
+| acorn | standalone-dynamic | measured | 219 s / 340 s | 4.79 MB → 4.85 MB | 422 / 422 | 80.9 ms / 10.5 ms | 12.5 % |
+| acorn | standalone (static fold) | measured | stage 4.79 MB, run once 2.4 s; residual 0.1 s / 227 s | 117 B → 74 B | 422 / 422 | residual `iterations * 422` | n/a (folded) |
+| clsx | standalone | measured | 2.7 s / 6.7 s | 70.7 KB → 59.1 KB | 7 / 7 | 0.17 µs / 0.03 µs | 14.5 % |
+| clsx | standalone-dynamic | measured | 1.5 s / 4.7 s | 71.3 KB → 60.1 KB | 14 / 14 | 0.37 µs / 0.07 µs | 18.7 % |
+| uuid (generic graph) | both | failed (compile-error) | 0.6 s | — | — | — | `refused: module binding byteToHex has no exact typed storage: unsupported` |
+| cookie | both | failed (compile-error) | 0.7 s | — | — | — | `refused: ir/from-ast: property assignment on closure()->dynamic is not in slice 4 (<module-init>__closure_3)` |
+
+Every lane record carries `compilerPath: "prepared-ir"`, all measured binaries have 0 imports, the history point carries
+`compilerPath` and `optimizationLevels: { standalone: 4 }`. Acorn's O4 took 115 s.
+
+Tests: the eight files listed at the top pass, except two failures that are on main `8705b0ba37` as well (checked there):
+`issue-4585` "reuses the ambient parseInt slot" (a JS-host compile returns `NaN` and imports no `env.parseInt`) and
+`dogfood/npm-compat-upstream-sources` "refuse missing adapter results" (a workflow text pin).
+
+## Remaining after slice 3
+
+- Most packages refuse on the Prepared path before the driver matters (list in the slice 3 plan); each is a failed row
+  with its refusal until the IR covers it.
+- Generic specs that need a namespace or default import (lodash, webpack, moment, jest, stylelint, tailwindcss) will
+  refuse on "identifier … is not in scope" even once their package compiles: an import binding other than a named one
+  is not visible inside a Prepared function body.
+- The website's npm-compat card still has a JS-host speed column; it shows no value now. History charts start a
+  `prepared-ir` segment only where the reader looks at `compilerPath` (not wired yet).
+- Rows carried forward from earlier reports (stale packages) keep their ordinary-pipeline standalone rows without
+  `compilerPath` until the package is measured again.
+- Slice 2 items (Wasmtime lanes, host-call benches outside `run.ts`, Wasmtime module-size rows) are unchanged.
