@@ -704,10 +704,13 @@ export interface IrInstrGenSetReturn extends IrInstrBase {
  * *suspendedStart*), so a prologue throw happens at the call and the body runs
  * on the first `next`. The result is the ignored first `next` argument.
  * Exists only between from-ast and the generator producer, which turns it
- * into the plan's start suspend.
+ * into the plan's start suspend. (#8038) `operand` is the generator's own
+ * function object, which the start hands out: the generator object's
+ * [[Prototype]] is its `prototype` (OrdinaryCreateFromConstructor).
  */
 export interface IrInstrGenStart extends IrInstrBase {
   readonly kind: "gen.start";
+  readonly operand: IrValueId;
 }
 
 /**
