@@ -4,6 +4,7 @@ import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builti
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
 import {
   localGet as get,
+  localSet as set,
   localTee as tee,
   localSlotTable,
   i32Const as n,
@@ -31,10 +32,93 @@ const eqz: Instr = { op: "i32.eqz" };
 const ret: Instr = { op: "return" };
 type FieldTest = NonNullable<NativeReceiverSlots["fieldTest"]>;
 
+function checkedMap({ object, state }: NativeReceiverSlots, value: number, map: number): Instr[] {
+  return [
+    get(value),
+    { op: "ref.test", typeIdx: object },
+    eqz,
+    miss,
+    { op: "global.get", index: state },
+    n(BUILTIN_REALM_INITIALIZED),
+    { op: "i32.ne" },
+    miss,
+    get(value),
+    { op: "ref.cast", typeIdx: object },
+    field(object, OBJECT_FIELD.flags),
+    n(BUILTIN_IDENTITY_ONLY_FLAG),
+    { op: "i32.and" },
+    miss,
+    // Lazy records have no ordinary map yet. Let the original reader handle them.
+    get(value),
+    { op: "ref.cast", typeIdx: object },
+    field(object, OBJECT_FIELD.props),
+    tee(map),
+    { op: "ref.is_null" },
+    miss,
+  ];
+}
+
+function liveField(
+  { propMap, propEntry, hashedString }: NativeReceiverSlots,
+  at: { map: number; cell: number },
+  key: number,
+): Instr[] {
+  return [
+    get(at.map),
+    ...buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "array.len" }, n(1), { op: "i32.sub" }]),
+    { op: "array.get", typeIdx: propMap },
+    tee(at.cell),
+    { op: "ref.is_null" },
+    miss,
+    ...buildExactObjectKeyMatch(propEntry, at.cell, key),
+    eqz,
+    miss,
+    ...maskOwnDataEntryFlags(propEntry, at.cell),
+    miss,
+    get(at.cell),
+    field(propEntry, PROP_ENTRY_FIELD.value),
+  ];
+}
+
+/** Emit inside an empty block. Only null and boxed false fall through.
+ * The caller verified each literal key. No JS can run between the probes,
+ * so the map stays live even as the scratch value is reused for each field. */
+export function emitFalseFieldTests(
+  slots: NativeReceiverSlots,
+  test: FieldTest,
+  at: { value: number; map: number; cell: number; key: number },
+  keys: readonly number[],
+): Instr[] {
+  const out = checkedMap(slots, at.value, at.map);
+  const nestedMiss: Instr = { op: "br_if", depth: 1 };
+  for (const index of keys) {
+    out.push(
+      { op: "global.get", index },
+      { op: "ref.cast", typeIdx: slots.hashedString },
+      set(at.key),
+      ...liveField(slots, at, at.key),
+      tee(at.value),
+      { op: "ref.is_null" },
+      eqz,
+      ifEmpty([
+        get(at.value),
+        { op: "ref.test", typeIdx: test.boolean },
+        eqz,
+        nestedMiss,
+        get(at.value),
+        { op: "ref.cast", typeIdx: test.boolean },
+        field(test.boolean, 0),
+        nestedMiss,
+      ]),
+    );
+  }
+  return out;
+}
+
 /** Only exact live own data can bypass the original Get. No observable code runs
  * before a miss. A hit returns the live value or its current truth value. */
 function reader(s: NativeReceiverSlots, test: FieldTest | undefined, fused: number, typeIdx: number): WasmFunction {
-  const { object, propMap, propEntry, hashedString } = s;
+  const { propMap, propEntry } = s;
   const { at, locals } = localSlotTable(3, {
     map: { name: "map", type: nullable(propMap) },
     cell: { name: "cell", type: nullable(propEntry) },
@@ -63,44 +147,7 @@ function reader(s: NativeReceiverSlots, test: FieldTest | undefined, fused: numb
       {
         op: "block",
         blockType: { kind: "empty" },
-        body: [
-          get(0),
-          { op: "ref.test", typeIdx: object },
-          eqz,
-          miss,
-          { op: "global.get", index: s.state },
-          n(BUILTIN_REALM_INITIALIZED),
-          { op: "i32.ne" },
-          miss,
-          get(0),
-          { op: "ref.cast", typeIdx: object },
-          field(object, OBJECT_FIELD.flags),
-          n(BUILTIN_IDENTITY_ONLY_FLAG),
-          { op: "i32.and" },
-          miss,
-          // Lazy records have no ordinary map yet. Let the original reader handle them.
-          get(0),
-          { op: "ref.cast", typeIdx: object },
-          field(object, OBJECT_FIELD.props),
-          tee(at.map),
-          { op: "ref.is_null" },
-          miss,
-          get(at.map),
-          ...buildObjectHintedIndex(hashedString, 1, [get(at.map), { op: "array.len" }, n(1), { op: "i32.sub" }]),
-          { op: "array.get", typeIdx: propMap },
-          tee(at.cell),
-          { op: "ref.is_null" },
-          miss,
-          ...buildExactObjectKeyMatch(propEntry, at.cell, 1),
-          eqz,
-          miss,
-          ...maskOwnDataEntryFlags(propEntry, at.cell),
-          miss,
-          get(at.cell),
-          field(propEntry, PROP_ENTRY_FIELD.value),
-          ...convertHit,
-          ret,
-        ],
+        body: [...checkedMap(s, 0, at.map), ...liveField(s, at, 1), ...convertHit, ret],
       },
       get(0),
       get(1),
