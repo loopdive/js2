@@ -894,7 +894,11 @@ function packageSpecifierFor(setup) {
 }
 
 const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-report.mjs");
-/** Wall-clock budget of one generic package lane's child: its Prepared compile, wasm-opt and measurement. */
+/**
+ * Wall-clock budget of one generic package lane's child: its Prepared compile, wasm-opt and measurement. The child's
+ * fixed cost (tsx start, resolve, a refusing Prepared compile) measured at most 33 s (#8054); raise it per package from
+ * a measured child time once a graph compiles and overruns.
+ */
 const PERF_LANE_BUDGET_MS = 120_000;
 
 /**

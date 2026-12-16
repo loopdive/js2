@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.ts";
+import { compileMulti } from "../src/test262/test262-prepared-entry.ts";
 import { resolvedDriverProgram } from "../scripts/lib/npm-compat-driver-program.mjs";
 import {
   buildNpmCompatPerfDriver,
@@ -93,6 +94,30 @@ export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations) {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("rejects import edges whose importer or target is not a supplied source", async () => {
+    const files = {
+      "./main.js": 'import { x } from "dep";\nexport const y = x;\n',
+      "./dep.js": "export const x = 1;\n",
+    };
+    const request = (projectResolutions: unknown) =>
+      compileMulti(files, "./main.js", {
+        target: "standalone",
+        allowJs: true,
+        wholeProgram: { kind: "prepared-program-required", version: 1 },
+        projectResolutions: projectResolutions as Record<string, Record<string, string>>,
+      });
+    await expect(request({ "./main.js": { dep: "./missing.js" } })).rejects.toThrow(
+      "test262 prepared entry: projectResolutions target of ./main.js -> dep is not a supplied source",
+    );
+    await expect(request({ "./other.js": { dep: "./dep.js" } })).rejects.toThrow(
+      "test262 prepared entry: projectResolutions importer is not a supplied source: ./other.js",
+    );
+    await expect(request({ "./main.js": { dep: 7 } })).rejects.toThrow("is not a supplied source");
+    await expect(request({ "./main.js": null })).rejects.toThrow(
+      "test262 prepared entry: projectResolutions of ./main.js must be a record",
+    );
   });
 
   it("labels a refusal of the driver's own default or namespace binding as the driver's (#8093)", () => {

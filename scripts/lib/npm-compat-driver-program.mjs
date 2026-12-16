@@ -24,7 +24,8 @@ export function packageDriverProgram(packageFileName, packageSource, driver, exp
  * typed TS entry under its own key.
  */
 export function resolvedDriverProgram(root, lane, driver) {
-  const driverPath = join(root, `.js2-npm-compat-perf-${lane}.mjs`);
+  // The process id keeps two concurrent runs on one package install from overwriting each other's driver.
+  const driverPath = join(root, `.js2-npm-compat-perf-${lane}-${process.pid}.mjs`);
   writeFileSync(driverPath, driver);
   try {
     const resolver = new ModuleResolver(root, { allowJs: true, target: "standalone" });

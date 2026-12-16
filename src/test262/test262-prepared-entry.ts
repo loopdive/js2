@@ -153,6 +153,22 @@ function sourceGraph(files: Record<string, string>, entryFile: string): Record<s
   if (!names.has(normalizeMultiFileName(entryFile))) invalidRequest("entry absent from source graph");
   return copy;
 }
+/** (#8054) Every import edge joins two supplied sources: an importer or target outside the graph is a malformed request. */
+function checkProjectResolutions(resolutions: unknown, files: Record<string, string>): void {
+  if (resolutions === undefined) return;
+  const names = new Set(Object.keys(files).map(normalizeMultiFileName));
+  const supplied = (name: unknown): boolean => typeof name === "string" && names.has(normalizeMultiFileName(name));
+  if (resolutions === null || typeof resolutions !== "object") invalidRequest("projectResolutions must be a record");
+  for (const [importer, targets] of Object.entries(resolutions)) {
+    if (!supplied(importer)) invalidRequest(`projectResolutions importer is not a supplied source: ${importer}`);
+    if (targets === null || typeof targets !== "object")
+      invalidRequest(`projectResolutions of ${importer} must be a record`);
+    for (const [specifier, target] of Object.entries(targets)) {
+      if (!supplied(target))
+        invalidRequest(`projectResolutions target of ${importer} -> ${specifier} is not a supplied source`);
+    }
+  }
+}
 
 /** The frontend must retain EVERY supplied root, including unreachable fixtures. */
 function completeAnalyzedGraph(
@@ -486,6 +502,7 @@ function present(
   unlowerableBodies: UnlowerableBodies = "abort",
 ): CompileResult {
   const exactFiles = sourceGraph(files, entryFile);
+  checkProjectResolutions(options.projectResolutions, exactFiles);
   const profile = resolveCompileTargetProfile(options);
   if (options.backend !== undefined && options.backend !== profile.backend)
     return adapterRefusal(entryFile, "prepared-backend-target-mismatch", "explicit backend contradicts resolved target");

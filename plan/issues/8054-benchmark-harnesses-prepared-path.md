@@ -286,7 +286,7 @@ No reviewer agent could be spawned from this session: the adversarial review is 
 | # | Finding | Resolution |
 |---|---|---|
 | 1 (high) | `resolvedDriverProgram` flattened the file graph but dropped the importer → specifier → target edges `compileProject` keeps (#3654), so a bare specifier such as `import { twice } from "dep"` failed (`direct call to "twice" has no exact AST-site plan`) | `keyedProjectGraph` (`src/resolve.ts`) now keys a resolved graph and its edges for both `compileProject` and the generator (the duplicate loop in `compileProject` is gone). `PreparedBenchmarkProgram.projectResolutions` reaches the Prepared entry through a new `Test262CompileOptions.projectResolutions`, which `present` hands to `analyzeMultiSource`. The driver programs moved to `scripts/lib/npm-compat-driver-program.mjs`; test "a package graph resolved on disk keeps its bare-specifier edges" (two packages, `pkg` imports `dep` by name) compiles and returns 9, and refuses without the edges |
-| 2 | `hostBlocked`, from the ordinary package-entry compile, still chose in-process vs child | `resolveStandalonePerfLanes({ bounded })`; a refresh always measures a generic lane in the bounded child (`bounded: !perfOnly`, budget `PERF_LANE_BUDGET_MS` = 120 s, the value every run used); the `report` parameter is gone from `perfNpmCompatPackage`. #6660 test updated |
+| 2 | `hostBlocked`, from the ordinary package-entry compile, still chose in-process vs child | `resolveStandalonePerfLanes({ bounded })`; a refresh always measures a generic lane in the bounded child (`bounded: !perfOnly`, budget `PERF_LANE_BUDGET_MS` = 120 s); the `report` parameter is gone from `perfNpmCompatPackage`. #6660 test updated. (Corrected by the second review: on main only a host-blocked package ran in the child, with its package-entry harness budget (120 s default, 180 s workloads, 600 s typescript); an unblocked one ran in process, unbudgeted. The budget rule and its measurement are below.) |
 | 3 | `npm-compat-chart.js` ignored the history points' `compilerPath` | A series breaks where the compile path changes (line and fill per segment) and a dashed marker titled "Compile path switched to prepared-ir" marks the switch. `pathSegments` mirrors `performance.html`'s, which lives in a classic inline script and cannot be imported. Test `tests/issue-8054-npm-compat-chart-path-switch.test.ts` |
 | 4 | Driver-shape refusals ("identifier `__pkg` … is not in scope") blamed the package | `labelDriverShapeRefusal` prefixes `driver: ` when the refusal names the spec's default or namespace binding; issue #8093 filed for the IR gap |
 | 5 | A setup failure was labelled `compilerPath: "prepared-ir"` | `failedLane` omits `compilerPath` for a failure in a harness phase before any compile (`phase: "setup"` or `"resolve"`) |
@@ -302,6 +302,17 @@ styled-components hits too). So no first refusal measured today was caused by th
 `--perf-only` runs: uuid (`byteToHex` storage), marked (#7842), react-dom (`module` storage), cookie
 (closure property assignment) fail as before.
 
+## Second review of slice 3 (fresh context, verdict PASS WITH NITS) and resolution
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | The 120 s child budget was not "what every run used" (see the correction above); every generic lane of a refresh now pays a child: tsx cold start, resolve, Prepared compile, wasm-opt (75 % of the budget) and measurement | Measured (2026-12-16, this branch with main `22c24b2586`, Node 22.23.5, 4-core box, otherwise idle). Lane child alone (`--perf-only --lane standalone-static --lane-budget-ms 120000`, the command the parent spawns): uuid 16.4 s, lodash-es 15.0 s, three 15.6 s (two or three run at once), jsdom 33.2 s, typescript 32.0 s; Prepared refusal after 0.8-14.4 s in each. A whole refresh of uuid's static lane (`--only uuid --no-write --lane standalone-static`, the package entry plus the child) took 43 s. Rule: the budget stays 120 s, sized for the child's fixed cost (≤ 33 s measured) plus a Prepared compile of a small graph; no generic package compiles on the Prepared path today, so no measurement asks for more. When one compiles and overruns, its row names the overrun phase (`laneBudgetOverrun`), and the budget is raised for that package from its measured child time, as #6742's ladder already trades `-O` level for time inside it |
+| 2 | Acorn runs in process, unbudgeted, as on main | Kept: its Prepared compile plus O4 measured 219-340 s, so a bound would need ~600 s and a runner slower than this box could lose the only measured large row. Listed under Remaining |
+| 3 | `projectResolutions` reached `buildProjectModuleResolutionLookup` unchecked | `checkProjectResolutions` (`src/test262/test262-prepared-entry.ts`) runs beside `sourceGraph`: every importer and target must be a string naming a supplied source, else `invalidRequest`. Test "rejects import edges whose importer or target is not a supplied source" |
+| 4 | The website's JS-host view looked current | The toggle reads "JS host (ended)" with a title when the current report has no JS-host lane. Test in `tests/issue-8054-npm-compat-chart-path-switch.test.ts` |
+| 5 | #6702 and #6876 cite removed flags | Dated notes added (`--inspect-wat`, `--lane js-host`) |
+| 6 | Concurrent local runs share the driver file name | The driver file name carries `process.pid` |
+
 ## Remaining after slice 3
 
 - Most packages refuse on the Prepared path before the driver matters (list in the slice 3 plan); each is a failed row
@@ -311,7 +322,9 @@ styled-components hits too). So no first refusal measured today was caused by th
   is not visible inside a Prepared function body (#8093). The row says `driver: …`.
 - react's driver refuses `identifier "version" is not in scope`: a named import of a CommonJS package read as a value,
   not a call. Not labelled as the driver's; not investigated.
-- The website's npm-compat card still has a JS-host speed column; it shows no value now.
+- The website's npm-compat card still has a JS-host speed column; it shows no value now, and the toggle says "(ended)".
+- Acorn's lanes (and the cheap clsx and cookie lanes) run in the generator's process with no wall-clock budget, as on
+  main: Acorn's Prepared compile plus O4 takes 219-340 s here. A hang there stalls the refresh until the job timeout.
 - Rows carried forward from earlier reports (stale packages) keep their ordinary-pipeline standalone rows without
   `compilerPath` until the package is measured again.
 - Slice 2 items (Wasmtime lanes, host-call benches outside `run.ts`, Wasmtime module-size rows) are unchanged.

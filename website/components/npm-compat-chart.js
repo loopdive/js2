@@ -764,6 +764,8 @@ class NpmCompatChart extends HTMLElement {
     ];
     const compiling = pkgs.filter((p) => p.compile?.success).length;
     const validating = pkgs.filter((p) => p.validation?.validates).length;
+    // (#8054) A report with no JS-host lane comes from after that lane ended: its view shows history only.
+    const jsHostEnded = !pkgs.some((p) => (p.perf?.lanes ?? (p.perf ? { jsHost: p.perf } : {})).jsHost);
     const metric = (v, l) => `<div class="metric"><span class="value">${v}</span><span class="label">${l}</span></div>`;
     const packageGroup = (group) => {
       const count = group.packages.length;
@@ -807,7 +809,9 @@ class NpmCompatChart extends HTMLElement {
           <div class="toolbar-controls">
             <span class="baseline-key"><span></span>Node baseline</span>
             <div class="toggle-group global-target-toggle" aria-label="Wasm runtime for all package charts">
-              <button type="button" data-target-value="host" aria-pressed="false">JS host</button>
+              <button type="button" data-target-value="host" aria-pressed="false"${
+                jsHostEnded ? ' title="The JS-host lane is no longer measured: history only"' : ""
+              }>JS host${jsHostEnded ? " (ended)" : ""}</button>
               <button type="button" data-target-value="standalone" aria-pressed="true">Standalone</button>
             </div>
             <div class="toolbar-option">
