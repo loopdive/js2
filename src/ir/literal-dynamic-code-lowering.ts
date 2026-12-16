@@ -27,7 +27,8 @@ export interface LiteralDynamicCodeResolver {
   ): { callee: IrFuncRef; returnType: IrType | null; inputs: readonly ts.Identifier[] } | undefined;
   /**
    * (#7363 A2) The module-init of the called script that holds this direct eval's literal text
-   * (`literal-dynamic-code.ts`): `null` when the text runs nothing; undefined when the call has no such script.
+   * (`literal-dynamic-code.ts`): `null` when the text runs nothing, its completion then undefined; undefined when the
+   * call has no such script.
    */
   literalEvalCalledInit?(call: ts.CallExpression):
     | {
@@ -76,7 +77,8 @@ export function lowerLiteralDynamicCodeSite(
       defineEvalGlobal(cx.builder, target, key, emitSourceCallableObject(cx, value, name));
     }
     for (const name of evaluationSite.varNames ?? []) declareEvalGlobalVar(cx.builder, name);
-    return init ? cx.builder.emitCall(init, [], completion ? irDynamic() : null) : null;
+    if (init) return cx.builder.emitCall(init, [], completion ? irDynamic() : null);
+    return completion ? cx.builder.emitDynUndefined() : null;
   }
   // (#7487) CreateDynamicFunction's function object, named "anonymous"; a fresh one each time the site runs.
   const unit = cx.resolver?.literalFunctionUnit?.(site);

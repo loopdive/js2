@@ -120,7 +120,7 @@ it("authenticates the called block independently of the caller function's parame
   const [row] = literalDynamicCodeTexts("test.js", entry, true);
   expect(row?.kind).toBe("lexical-eval");
   const ast = analyzeMultiSource({ "test.js": entry, [row!.name]: row!.text }, "test.js", undefined, { allowJs: true });
-  const pairs = pairLiteralDynamicCodeSources(ast.entryFile, ast.sourceFiles, [row!]);
+  const pairs = pairLiteralDynamicCodeSources(ast.entryFile, ast.sourceFiles, [row!], true);
   const receipt = verifyLiteralDynamicCodeSources(pairs, ast.sourceFiles, ast.entryFile, true);
   expect(receipt.calledSources.has(pairs[0]!.source)).toBe(true);
   expect(receipt.callerEvalFunctions.size).toBe(0);
