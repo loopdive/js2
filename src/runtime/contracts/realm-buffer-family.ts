@@ -80,7 +80,7 @@ export const TYPED_ARRAY_PROTOTYPE_ID = "%TypedArray.prototype%";
 /**
  * The realm contracts the TypedArrays' functions serve: construction, a view's window, the write of a converted
  * element, the element index a key names on an object (`typed-array-key`, the integer-indexed exotic object's
- * CanonicalNumericIndexString) and a TypedArray's builtinTag.
+ * CanonicalNumericIndexString), a TypedArray's builtinTag and (#8070) its [[ArrayLength]] (`typed-array-count`).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",
@@ -89,6 +89,7 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-set",
   "js.object.typed-array-key",
   "js.object.typed-array-tag",
+  "js.object.typed-array-count",
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([...BUFFER_CONTRACTS, ...TYPED_ARRAY_CONTRACTS]);
@@ -113,18 +114,30 @@ export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%ge
 export const BUFFER_UNMODELLED: Readonly<Record<BufferAccessorOwner, readonly string[]>> = {
   ArrayBuffer: ["slice", "transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
   DataView: ["getBigInt64", "getBigUint64", "getFloat16", "setBigInt64", "setBigUint64", "setFloat16"],
-  TypedArray: [
-    ...["at", "copyWithin", "entries", "every", "fill", "filter", "find", "findIndex", "findLast", "findLastIndex"],
-    ...["forEach", "includes", "indexOf", "join", "keys", "lastIndexOf", "map", "reduce", "reduceRight", "reverse"],
-    ...["set", "slice", "some", "sort", "subarray", "toLocaleString", "toReversed", "toSorted", "toString", "values"],
-    "with",
-  ],
+  TypedArray: ["toString"],
 };
+/**
+ * (#8070) %TypedArray.prototype%'s methods (§23.2.3) and their `length`: each a function value of the realm, whose
+ * call validates its receiver (ValidateTypedArray). `toString` is %Array.prototype.toString% itself, a key alone.
+ */
+export const TYPED_ARRAY_METHOD_LENGTHS = Object.freeze({
+  ...{ at: 1, copyWithin: 2, entries: 0, every: 1, fill: 1, filter: 1, find: 1, findIndex: 1, findLast: 1 },
+  ...{ findLastIndex: 1, forEach: 1, includes: 1, indexOf: 1, join: 1, keys: 0, lastIndexOf: 1, map: 1, reduce: 1 },
+  ...{ reduceRight: 1, reverse: 0, set: 1, slice: 2, some: 1, sort: 1, subarray: 2, toLocaleString: 0 },
+  ...{ toReversed: 0, toSorted: 1, values: 0, with: 2 },
+} as const);
+export type TypedArrayMethod = keyof typeof TYPED_ARRAY_METHOD_LENGTHS;
+export const TYPED_ARRAY_METHODS = Object.freeze(Object.keys(TYPED_ARRAY_METHOD_LENGTHS) as TypedArrayMethod[]);
 const bufferGetterIds = (owners: readonly BufferAccessorOwner[]): readonly string[] =>
   owners.flatMap((owner) => BUFFER_ACCESSORS[owner].map((name) => bufferGetterId(owner, name)));
 export const BUFFER_GETTER_IDS = bufferGetterIds(BUFFER_CONSTRUCTORS);
-/** Every row of the TypedArrays: %TypedArray%, the nine constructors, each one's prototype, the getters. */
-export const TYPED_ARRAY_ROW_IDS: readonly string[] = Object.freeze([
+/** The rows a realm holding the TypedArrays holds whole: %TypedArray%, the nine constructors, their prototypes, the getters. */
+export const TYPED_ARRAY_BASE_IDS: readonly string[] = Object.freeze([
   ...["TypedArray", ...TYPED_ARRAY_CONSTRUCTORS].flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   ...bufferGetterIds(["TypedArray"]),
+]);
+/** Every row of the TypedArrays: the base and (#8070) %TypedArray.prototype%'s methods, held as the program reads them. */
+export const TYPED_ARRAY_ROW_IDS: readonly string[] = Object.freeze([
+  ...TYPED_ARRAY_BASE_IDS,
+  ...TYPED_ARRAY_METHODS.map((name) => `%TypedArray.prototype.${name}%`),
 ]);

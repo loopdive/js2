@@ -20,8 +20,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { compileProject } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -42,7 +41,6 @@ async function runProject(files: Record<string, string>, entry = "entry.ts"): Pr
   const result = await compileProject(join(root, entry), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
     platform: "node",
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -82,9 +80,9 @@ describe("typeof on a numerically-used parameter", () => {
   it("still takes the numeric arms when an argument IS supplied", async () => {
     const files = {
       "mod.js": `export function f(size) ${GUARD_BODY}\n`,
-      "entry.ts": `import { f } from "./mod.js";\nexport function test(): any { return [f(5), f(0), f(-1)]; }`,
+      "entry.ts": `import { f } from "./mod.js";\nexport function test(): any { return [f(5), f(0), f(-1)].join(","); }`,
     };
-    expect(await runProject(files)).toEqual(["n", "zero", "zero"]);
+    expect(await runProject(files)).toBe("n,zero,zero");
   });
 
   it("leaves a purely numeric parameter narrowed", async () => {
@@ -92,8 +90,8 @@ describe("typeof on a numerically-used parameter", () => {
     // the gate did not widen every numerically-used parameter.
     expect(
       await runProject({
-        "entry.ts": `function g(n) { if (n <= 0) return "zero"; return "n"; }\nexport function test(): any { return [g(1), g(0)]; }`,
+        "entry.ts": `function g(n) { if (n <= 0) return "zero"; return "n"; }\nexport function test(): any { return [g(1), g(0)].join(","); }`,
       }),
-    ).toEqual(["n", "zero"]);
+    ).toBe("n,zero");
   });
 });

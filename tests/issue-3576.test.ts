@@ -13,8 +13,7 @@
 // These guards are self-contained (no test262 submodule dependency): they
 // reproduce the exact nested-rest-tag-with-tdz-capture shape.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function compileGc(src: string) {
   return (await compile(src, { fileName: "test.ts", skipSemanticDiagnostics: true } as any)) as any;

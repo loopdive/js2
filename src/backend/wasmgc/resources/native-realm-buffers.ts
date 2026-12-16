@@ -39,6 +39,7 @@ import {
   type TypedArrayAccess,
 } from "../../../runtime/wasmgc/values/realm-typed-array-access.js";
 import {
+  buildTypedArrayCountDefinition,
   buildTypedArrayCreateDefinition,
   buildTypedArrayGetDefinition,
   buildTypedArrayLengthDefinition,
@@ -87,6 +88,7 @@ const TYPED_ARRAY_BODIES: Readonly<
   "js.object.typed-array-set": buildTypedArraySetDefinition,
   "js.object.typed-array-key": buildTypedArrayKeyDefinition,
   "js.object.typed-array-tag": buildTypedArrayTagDefinition,
+  "js.object.typed-array-count": buildTypedArrayCountDefinition,
 };
 const declared = (types: readonly IrType[]): ValType[] => types.map((type) => asVal(type)!);
 const declaration = (feature: OrdinaryObjectRuntimeFeature) =>

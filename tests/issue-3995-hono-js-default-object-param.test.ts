@@ -2,8 +2,7 @@
 // #3995 — untyped JS object defaults must not close an arrow parameter's ABI.
 
 import { describe, expect, it } from "vitest";
-import { compileMulti } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compileMulti, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 describe("#3995 Hono JavaScript default object parameter", () => {
   it("accepts a narrower caller-supplied property map", async () => {

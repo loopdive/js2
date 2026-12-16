@@ -38,10 +38,10 @@
 // with the fix reverted.
 
 import { afterEach, describe, expect, it } from "vitest";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
 import { getCompileProfile, refreshCompileProfileConfig, resetCompileProfile } from "../src/compile-profile.js";
-import { compile, type CompileResult } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { type CompileResult } from "../src/index.js";
 
 // Register the statement/expression delegates used by generateModule.
 import "../src/codegen/expressions.js";
@@ -63,7 +63,7 @@ afterEach(() => {
  * Compile and run top-level code, capturing what `console.log` printed.
  *
  * `deferTopLevelInit` exports `__module_init` instead of running the statements
- * from the wasm `start` section, so the host imports are wired before top-level
+ * from the wasm `start` section, so the instance exists before top-level
  * code runs — the same arrangement `scripts/diff-test.ts` uses, which is the
  * harness the original report came from.
  */
@@ -77,21 +77,9 @@ async function printedBy(source: string, fileName: string): Promise<string> {
   expect(result.success, `${fileName} compiled`).toBe(true);
   expect(WebAssembly.validate(result.binary), `${fileName} validates`).toBe(true);
 
-  const lines: string[] = [];
-  const realLog = console.log;
-  console.log = (...args: unknown[]): void => {
-    lines.push(args.map((a) => (typeof a === "object" ? JSON.stringify(a) : String(a))).join(" "));
-  };
-  try {
-    const built = buildImports(result.imports, {}, result.stringPool);
-    const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
-    built.setInstance?.(instance);
-    const moduleInit = (instance.exports as Record<string, unknown>).__module_init;
-    if (typeof moduleInit === "function") (moduleInit as () => void)();
-  } finally {
-    console.log = realLog;
-  }
-  return lines.join("\n");
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  (instance.exports as Record<string, () => void>).__module_init?.();
+  return readStandaloneStdout(instance).join("\n");
 }
 
 interface Case {

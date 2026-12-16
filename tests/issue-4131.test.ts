@@ -25,11 +25,9 @@
  * B.3.3.1 step 3 path and fail on a compiler that lacks the write-back.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
-async function runJs(source: string): Promise<unknown[]> {
-  const out: unknown[] = [];
+async function runJs(source: string): Promise<string[]> {
   const result = await compile(source, {
     allowJs: true,
     fileName: "/issue-4131.js",
@@ -38,16 +36,9 @@ async function runJs(source: string): Promise<unknown[]> {
     hostBridge: "always",
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const imports = buildImports(
-    result.imports ?? [],
-    { console: { log: (v: unknown) => out.push(v), warn: () => {}, error: () => {} } },
-    result.stringPool ?? [],
-  );
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setInstance?.(instance);
-  imports.setExports?.(instance.exports as Record<string, Function>);
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
   (instance.exports as Record<string, () => void>).__module_init?.();
-  return out;
+  return readStandaloneStdout(instance);
 }
 
 describe("#4131 Annex B B.3.3.1 step 3 — update an EXISTING var binding", () => {

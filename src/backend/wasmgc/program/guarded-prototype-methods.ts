@@ -6,6 +6,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { predicateFlow } from "./predicate-flow.js";
 import { movePredicate, predicateShape, type PredicateShape } from "./predicate-entries.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 
@@ -243,7 +244,12 @@ export function guardSourceEntries<M extends PhysicalModuleStorage>(
     }
     return out;
   }
-  for (const [i, fn] of mod.functions.entries()) functions[i] = { ...fn, body: rewrite(fn.body) };
+  const flow = helpers && predicateFlow(mod, helpers, (op) => !!calls.get(op)?.plan.shape?.result);
+  for (const [i, fn] of mod.functions.entries()) {
+    const sig = entries[fn.typeIdx]?.definition;
+    const source = flow && sig?.kind === "func" ? flow(fn, sig.params.length) : fn;
+    functions[i] = { ...source, body: rewrite(source.body) };
+  }
   methods.finish();
   const names = new Set(functions.map((fn) => fn.name));
   for (const [i, { entry, shape, sig }] of plans) {
