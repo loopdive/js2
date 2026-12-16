@@ -52,6 +52,30 @@ const mutations = `
   Object.defineProperty(Flags.prototype, "e", { set: function(v) { note(v); keys(this); } });
   keys(createFlags());
 
+  function readPair(o) { var label = o.label, amount = o.amount; note(label); note(amount); }
+  function reassign(o) { var label = o.label; o = o.amount; note(label); note(o.label); }
+  var live = createEntry(41);
+  readPair(live);
+  live.label = "edited"; readPair(live);
+  live.amount = createEntry(43); reassign(live);
+
+  // The first slot agrees, but the second belongs to a different key.
+  function Reordered(n) { this.label = "other"; this.done = false; this.amount = n; }
+  function createReordered(n) { return new Reordered(n); }
+  readPair(createReordered(54));
+
+  var changed = createEntry(19), step = 0;
+  Object.defineProperty(changed, "label", { get: function() {
+    note(++step);
+    if (step === 1) this.amount = 78;
+    if (step === 3) throw 83;
+    return "getter";
+  }});
+  readPair(changed);
+  Object.defineProperty(changed, "amount", { get: function() { note("second"); throw 82; } });
+  try { readPair(changed); } catch (e) { note(e); }
+  try { readPair(changed); } catch (e) { note(e); }
+
   function Other() {}
   function createOther() { return new Other(); }
   function inherit(p) { return Object.create(p); }
@@ -248,6 +272,7 @@ function checkAllocationSites(mod: WasmModule) {
   for (const [name, selected] of [
     ["createEntry", true],
     ["createFlags", true],
+    ["createReordered", true],
     ["inherit", false],
     ["createOther", false],
     ["make", false],
@@ -283,6 +308,7 @@ function observeInlineAccesses(captured: WasmModule) {
   if (!materialize) throw new Error("Missing compact record materializer");
   const transitions = counter(mod, "transitions");
   const reads = counter(mod, "reads");
+  const groupedReads = counter(mod, "groupedReads");
   const writes = counter(mod, "writes");
   const attempts = counter(mod, "attempts");
   const pairWrites = counter(mod, "pairWrites");
@@ -321,6 +347,8 @@ function observeInlineAccesses(captured: WasmModule) {
       }
       if ((op.op !== "struct.get" && op.op !== "struct.set") || op.typeIdx !== record.typeIndex) continue;
       if (!layout.fields[op.fieldIdx]!.name.startsWith("value")) continue;
+      if (op.op === "struct.get" && mod.functions[owner]!.name === "readPair")
+        body.splice(i, 0, ...groupedReads.increment);
       if (op.op === "struct.set") {
         const name = mod.functions[owner]!.name;
         if (owner === replace) body.splice(i, 0, ...pairWrites.increment);
@@ -343,6 +371,7 @@ function observeInlineAccesses(captured: WasmModule) {
   (exports.__module_init as () => void)();
   return {
     reads: (exports.reads as WebAssembly.Global).value,
+    groupedReads: (exports.groupedReads as WebAssembly.Global).value,
     writes: (exports.writes as WebAssembly.Global).value,
     attempts: (exports.attempts as WebAssembly.Global).value,
     triples: (exports.triples as WebAssembly.Global).value,
@@ -414,6 +443,10 @@ it("preserves ordinary record behavior across aliases, growth, reflection and in
   // read should still hit the inline slot, even before any reflection or growth.
   const observed = observeInlineAccesses(captured);
   expect(observed.reads).toBe(1);
+  const pair = captured.functions.find((fn) => fn.name === "readPair");
+  expect(pair?.locals.filter((local) => local.name === "readGroupOwner")).toHaveLength(1);
+  // Only the two calls on the original layout can read both slots directly.
+  expect(observed.groupedReads).toBe(4);
   expect(observed.writes).toBeGreaterThanOrEqual(6);
   expect(observed.transitions).toBeGreaterThan(0);
   // All five calls in swap must reach the pair probe. Only the first can
