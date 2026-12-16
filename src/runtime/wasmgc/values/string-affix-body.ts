@@ -1,7 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { counterLoopInstrs, i32Const, localGet, localSet, localTee } from "./emit-idioms.js";
 import { castFlatReads, flatStringParams } from "./string-flat-params.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import {
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_LEN,
+  NATIVE_STR_FIELD_OFF,
+  type NativeStringLayout,
+} from "./string-layouts.js";
+import { clampToLength } from "./string-substring-body.js";
 
 /** Where the search string is anchored: at `position` (startsWith) or ending at it (endsWith). */
 export type StringAffix = "start" | "end";
@@ -38,86 +45,57 @@ export function buildStringAffixDefinition(
   );
   const [source, search] = params.sources;
   const { position, length, searchLength, start, i, sourceData, searchData, sourceOff, searchOff } = params.slots;
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const set = (index: number): Instr => ({ op: "local.set", index });
   const field = (string: number, fieldIdx: number): Instr[] => [
-    get(string),
+    localGet(string),
     { op: "struct.get", typeIdx: flat, fieldIdx },
   ];
   const unit = (array: number, offset: number): Instr[] => [
-    get(array),
-    get(offset),
-    get(i),
+    localGet(array),
+    localGet(offset),
+    localGet(i),
     { op: "i32.add" },
     { op: "array.get_u", typeIdx: dataType },
   ];
-  const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
+  const answer = (value: number): Instr[] => [i32Const(value), { op: "return" }];
   const body: Instr[] = [
-    ...field(source!, 0),
-    set(length),
-    ...field(search!, 0),
-    set(searchLength),
-    // position = min(max(position, 0), length)
-    get(position),
-    { op: "i32.const", value: 0 },
-    get(position),
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    { op: "select" },
-    { op: "local.tee", index: position },
-    get(length),
-    get(position),
-    get(length),
-    { op: "i32.lt_s" },
-    { op: "select" },
-    ...(affix === "start" ? [] : [get(searchLength), { op: "i32.sub" } as const]),
-    { op: "local.tee", index: start },
+    ...field(source!, NATIVE_STR_FIELD_LEN),
+    localSet(length),
+    ...field(search!, NATIVE_STR_FIELD_LEN),
+    localSet(searchLength),
+    ...clampToLength(position, length),
+    ...(affix === "start" ? [] : [localGet(searchLength), { op: "i32.sub" } as const]),
+    localTee(start),
     // The search must fit: start >= 0 and start + searchLength <= length.
-    { op: "i32.const", value: 0 },
+    i32Const(0),
     { op: "i32.lt_s" },
-    get(start),
-    get(searchLength),
+    localGet(start),
+    localGet(searchLength),
     { op: "i32.add" },
-    get(length),
+    localGet(length),
     { op: "i32.gt_s" },
     { op: "i32.or" },
     { op: "if", blockType: { kind: "empty" }, then: answer(0) },
-    ...field(source!, 2),
-    set(sourceData),
-    ...field(search!, 2),
-    set(searchData),
-    ...field(source!, 1),
-    get(start),
+    ...field(source!, NATIVE_STR_FIELD_DATA),
+    localSet(sourceData),
+    ...field(search!, NATIVE_STR_FIELD_DATA),
+    localSet(searchData),
+    ...field(source!, NATIVE_STR_FIELD_OFF),
+    localGet(start),
     { op: "i32.add" },
-    set(sourceOff),
-    ...field(search!, 1),
-    set(searchOff),
-    {
-      op: "block",
-      blockType: { kind: "empty" },
+    localSet(sourceOff),
+    ...field(search!, NATIVE_STR_FIELD_OFF),
+    localSet(searchOff),
+    ...counterLoopInstrs({
+      i,
+      bound: [localGet(searchLength)],
       body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            get(i),
-            get(searchLength),
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            ...unit(sourceData, sourceOff),
-            ...unit(searchData, searchOff),
-            { op: "i32.ne" },
-            { op: "if", blockType: { kind: "empty" }, then: answer(0) },
-            get(i),
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            set(i),
-            { op: "br", depth: 0 },
-          ],
-        },
+        ...unit(sourceData, sourceOff),
+        ...unit(searchData, searchOff),
+        { op: "i32.ne" },
+        { op: "if", blockType: { kind: "empty" }, then: answer(0) },
       ],
-    },
-    { op: "i32.const", value: 1 },
+    }),
+    i32Const(1),
   ];
   return { locals: params.locals, body: [...params.preamble, ...castFlatReads(body, flat)] };
 }

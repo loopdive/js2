@@ -54,8 +54,6 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
     add,
     sub,
     below,
-    /** The Boolean negation of `condition`. */
-    not: unary("i32.eqz", BOOLEAN),
     min,
     max,
     /** The length of the native string `text`. */

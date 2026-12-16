@@ -24,6 +24,27 @@ export function buildFlatStringView(
 }
 
 /**
+ * The i32 in local `position` clamped to `[0, length]`, pushed: `max(0, min(position, length))`. Leaves `position`
+ * holding `max(0, position)`.
+ */
+export function clampToLength(position: number, length: number): Instr[] {
+  return [
+    { op: "local.get", index: position },
+    { op: "i32.const", value: 0 },
+    { op: "local.get", index: position },
+    { op: "i32.const", value: 0 },
+    { op: "i32.gt_s" },
+    { op: "select" },
+    { op: "local.tee", index: position },
+    { op: "local.get", index: length },
+    { op: "local.get", index: position },
+    { op: "local.get", index: length },
+    { op: "i32.lt_s" },
+    { op: "select" },
+  ];
+}
+
+/**
  * O(1) substring of a native string between two positions, each clamped to `[0, len]` and swapped when reversed (the
  * §22.1.3.25 tail every substring-like method reduces to): a view sharing the backing array.
  */
@@ -59,35 +80,10 @@ export function buildStringSubstringDefinition(
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
     { op: "local.set", index: sLen },
 
-    // Clamp start: max(0, min(start, sLen))
-    { op: "local.get", index: start },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: start },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    { op: "select" },
-    { op: "local.tee", index: start }, // start = max(0, start)
-    { op: "local.get", index: sLen },
-    { op: "local.get", index: start },
-    { op: "local.get", index: sLen },
-    { op: "i32.lt_s" },
-    { op: "select" },
-    { op: "local.set", index: start }, // start = min(start, sLen)
-
-    // Clamp end: max(0, min(end, sLen))
-    { op: "local.get", index: end },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: end },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    { op: "select" },
-    { op: "local.tee", index: end }, // end = max(0, end)
-    { op: "local.get", index: sLen },
-    { op: "local.get", index: end },
-    { op: "local.get", index: sLen },
-    { op: "i32.lt_s" },
-    { op: "select" },
-    { op: "local.set", index: end }, // end = min(end, sLen)
+    ...clampToLength(start, sLen),
+    { op: "local.set", index: start },
+    ...clampToLength(end, sLen),
+    { op: "local.set", index: end },
 
     // Swap if start > end (JS substring semantics)
     { op: "local.get", index: start },

@@ -3,11 +3,18 @@ import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js"
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, defineIndex, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import {
+  arrayLikeReceiver,
+  defineIndex,
+  indexKey,
+  lengthOfArrayLike,
+  presentElement,
+  setLength,
+} from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { closureCall, realmCall, typeError } from "./dynamic-realm-calls.js";
+import { closureCall, typeError } from "./dynamic-realm-calls.js";
 import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -78,15 +85,16 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
           statementIf(
             spread,
             indexLoop(b, "concat source index", zero, count, (index) => {
-              const [key, has, element, target] = Array.from({ length: 4 }, b.fresh);
+              const key = b.fresh();
               return [
                 ...indexKey(b, index, key),
-                realmCall("js.object.has", [item, key], has),
-                statementIf(has, [
-                  realmCall("js.object.get", [item, key, item], element),
-                  { kind: "binary", op: "f64.add", lhs: start, rhs: index, result: target, resultType: F64 },
-                  ...define(target, element),
-                ]),
+                ...presentElement(b, item, key, (element) => {
+                  const target = b.fresh();
+                  return [
+                    { kind: "binary", op: "f64.add", lhs: start, rhs: index, result: target, resultType: F64 },
+                    ...define(target, element),
+                  ];
+                }),
               ];
             }),
             define(start, item),

@@ -190,9 +190,8 @@ function nativeRow(
     const answer = method.answer === "string" ? result : b.fresh();
     body.push(realmCall(method.native, [ref, ...operands], answer));
     if (method.answer === "string") return body;
-    // `boxed` appends its position arithmetic to `body` (`p`'s buffer) first.
-    const box = boxed(b, call.instr, p, method.answer, answer, result);
-    return [...body, ...box];
+    const [intrinsic, value] = unboxed(p, method.answer, answer);
+    return [...body, b.intrinsic(call.instr, intrinsic, [value], result)];
   };
   const converted = method.rejectsRegExp
     ? unlessIsRegExp(b, call.instr, `String.prototype.${name}`, call.args[0], row)
@@ -200,18 +199,15 @@ function nativeRow(
   return [...receiver, ...converted(r)];
 }
 
-/** The callable's non-string `answer` as the carrier `result`: a Number or a Boolean. */
-function boxed(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
+/** The box intrinsic, and its operand made in `p`'s buffer, of the callable's non-string `answer`. */
+function unboxed(
   p: Positions,
   kind: Exclude<NativeStringMethod["answer"], "string">,
   answer: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  if (kind === "boolean") return [b.intrinsic(instr, "js.boolean.box", [answer], result)];
-  if (kind === "found") return [b.intrinsic(instr, "js.boolean.box", [p.not(p.below(answer, p.constant(0)))], result)];
-  return [b.intrinsic(instr, "js.number.box", [kind === "index" ? p.asNumber(answer) : answer], result)];
+): readonly ["js.boolean.box" | "js.number.box", IrValueId] {
+  if (kind === "boolean") return ["js.boolean.box", answer];
+  if (kind === "found") return ["js.boolean.box", p.below(p.constant(-1), answer)];
+  return ["js.number.box", kind === "index" ? p.asNumber(answer) : answer];
 }
 
 /** The converted argument `value` (absent: `undefined`) of `kind`: its conversion appended to `body`, `p`'s buffer. */

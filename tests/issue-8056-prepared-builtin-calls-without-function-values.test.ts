@@ -5,7 +5,7 @@
 // value`): the realm held none of them, so only a dispatcher could have called them. Each is now a realm algorithm the
 // call answers by name. Each program is checked against node (tests/helpers/prepared-node-agreement.ts).
 import { describe, it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
@@ -49,5 +49,27 @@ var out = te(function () { "a".startsWith(/a/); }) + te(function () { "a".includ
   + te(function () { "a".endsWith(/a/); }) + te(function () { String.prototype.endsWith.call(null, "a"); })
   + "a/a/".includes("/a/") + a.join();`,
     ],
+    [
+      "reverse on a String: length 2 or more is the TypeError at the first Set, a shorter one answers its wrapper",
+      `function te(g) { try { g(); return "none"; } catch (e) { return e instanceof TypeError ? "TE" : "other"; } }
+var one = Array.prototype.reverse.call("a"); var none = Array.prototype.reverse.call(new String(""));
+var out = te(function () { Array.prototype.reverse.call("ab"); })
+  + te(function () { Array.prototype.reverse.call(new String("xyz")); })
+  + typeof one + one + typeof none + none.length;`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
+
+  // IsRegExp (§7.2.8) reads an object's own @@match first: in a program that names Symbol, any object argument may hold
+  // one, so it is the run-time abort, never a string search (which would answer `true` here).
+  it(
+    "an object argument in a program that names Symbol is not a string search",
+    async () => {
+      await abortsAtRunTime(
+        `var o = {}; o[Symbol.match] = true; o.toString = function () { return "a"; };
+var out; try { out = "a".startsWith(o); } catch (e) { out = e instanceof TypeError; }`,
+        runnerOptions(),
+      );
+    },
+    SLOW,
+  );
 });

@@ -2,7 +2,8 @@
 /**
  * The steps the Array.prototype algorithms (`NATIVE_ARRAY_PROTOTYPE_ALGORITHMS`) share over any array-like `this`:
  * ToObject of the receiver, LengthOfArrayLike (whose read of `length` CreateListFromArrayLike shares,
- * `dynamic-function-methods.ts`), the key of an index, and Set / DeletePropertyOrThrow with `true`.
+ * `dynamic-function-methods.ts`), the key of an index, the visit of a possibly absent element, and Set /
+ * DeletePropertyOrThrow with `true`.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -140,6 +141,24 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
   return [
     { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: text, resultType: STRING },
     carried(text, key),
+  ];
+}
+
+/**
+ * HasProperty(`object`, `key`), then where it holds Get(`object`, `key`) and `present` of the value, else `absent`: an
+ * Array.prototype algorithm's visit of a possibly absent element.
+ */
+export function presentElement(
+  b: ObjectStaticBuilders,
+  object: IrValueId,
+  key: IrValueId,
+  present: (value: IrValueId) => IrInstr[],
+  absent: IrInstr[] = [],
+): IrInstr[] {
+  const [has, value] = [b.fresh(), b.fresh()];
+  return [
+    realmCall("js.object.has", [object, key], has),
+    statementIf(has, [realmCall("js.object.get", [object, key, object], value), ...present(value)], absent),
   ];
 }
 

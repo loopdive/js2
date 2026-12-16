@@ -69,43 +69,57 @@ compiles.
     (`src/runtime/wasmgc/values/string-affix-body.ts`, `flatStringParams` like its siblings): clamp the position,
     check the search fits, compare code units. O(search length), no scan.
   - The rows' new needs are row flags, not new arms: `rejectsRegExp` (IsRegExp's TypeError before any argument
-    converts) and the answer kinds `boolean` / `found`. `nativeRow`'s boxing moves into one `boxed` helper.
-- `dynamic-regexp-test.ts`: `unlessIsRegExp`, next to `isRealmRegExp` / `unlessRegExpHeir`, which it reuses (a realm
-  RegExp is the TypeError, an heir of RegExp.prototype the abort, and in a program that names a Symbol an object's own
-  @@match the abort, as `split` does).
+    converts) and the answer kinds `boolean` / `found`. `nativeRow`'s boxing is one `unboxed` helper that makes the
+    box operand in the positions buffer and names the box intrinsic; `found` is `-1 < index` (`p.below`).
+  - The affix body uses the runtime idioms (`emit-idioms.ts`: `localGet`/`localSet`/`localTee`, `counterLoopInstrs`)
+    and the `NATIVE_STR_FIELD_*` indices; its clamp to `[0, len]` is `clampToLength`, shared with
+    `string-substring-body.ts` (byte-identical there).
+- `dynamic-regexp-test.ts`: `unlessIsRegExp`, next to `unlessRegExpHeir`. It tests `namesSymbol` first (any object
+  may hold its own @@match, which IsRegExp reads first: the abort, as `regexpReplace` does outside its family gate),
+  then the RegExp family, then the realm brand through `byRegExpBrand` (realm RegExp → TypeError, other object →
+  `unlessRegExpHeir`, else the string search). `byRegExpBrand` is `split`'s former inline brand dispatch, which
+  `regExpSplit` now calls (byte-identical); the file's private `regexpTypeError` copy of `typeErrorAnswer` is removed.
 - `src/ir/program/dynamic-array-reverse.ts` (sibling of `dynamic-array-pop.ts`): §23.1.3.26 over any array-like, on
   the shared steps of `dynamic-array-like.ts` (`arrayLikeReceiver`, `lengthOfArrayLike`, `indexKey`, `setOrThrow`,
-  `deleteOrThrow`) and `indexLoop`; registered in `ARRAY_ALGORITHMS`.
-- `string-positions.ts`: `not`.
+  `deleteOrThrow`, and the new `presentElement`: HasProperty, then Get and a continuation where present) and
+  `indexLoop`; `length − 1` is made once, outside the per-pair body. A String object of length ≥ 2 is
+  `stringMutation`'s TypeError (its first Set fails on a non-writable character), a shorter one is answered as is.
+  `presentElement` also replaces `dynamic-array-concat.ts`'s inline copy (byte-identical); `dynamic-array-callback.ts`
+  (split across its `Visitor`) and `dynamic-array-index-of.ts` (a Boolean-valued branch) have other shapes and stay.
 
 **Acceptance.** The two benchmarks no longer stop at `js.closure.call`; test262 `String.prototype.{startsWith,endsWith,
 includes}` and `Array.prototype.reverse` (ES5) on the IR path do not regress; a reduced regression test agrees with
-node. Code quality: rows in the existing shape, one parameterised affix body, no second IsRegExp.
+node. Code quality: rows in the existing shape, one parameterised affix body, no second IsRegExp, no second
+HasProperty-then-Get.
 
 ## Result
 
-Regression test: `tests/issue-8056-prepared-builtin-calls-without-function-values.test.ts` (5 programs checked against
-node; fails 5/5 on base, passes 5/5 on the branch).
+Regression test: `tests/issue-8056-prepared-builtin-calls-without-function-values.test.ts` (6 programs checked against
+node, and one abort check: an object argument in a program that names Symbol). The original 5 programs fail on main
+`8705b0ba`. The review added the String-receiver `reverse` program and the abort check; the abort check also passes
+before the fix, because a program that spells `match` holds the RegExp family (`source-plain-objects.ts`), so the old
+family-first order could not reach the string search with an own @@match: it guards the spec order, not a reproduced
+wrong answer.
 
-test262, IR path, standalone, local run 2026-12-16 on `8705b0ba` (93 files), no pass → non-pass:
+test262, IR path, standalone, local run 2026-12-16 (93 files, branch head after the review fixes merged with main
+`0af7bfaa`), against the branch before the fixes (`54d8cb82`): no pass → non-pass; one compile_error → fail
+(`reverse/length-exceeding-integer-limit-with-proxy.js`).
 
-| directory | base pass | branch pass |
+| directory | main `8705b0ba` pass | branch pass |
 | --- | --- | --- |
 | `String/prototype/startsWith` (21) | 3 | 20 |
-| `String/prototype/endsWith` (27) | 1 | 25 |
-| `String/prototype/includes` (28) | 1 | 24 |
-| `Array/prototype/reverse` (16) | 4 | 15 |
+| `String/prototype/endsWith` (27) | 1 | 26 |
+| `String/prototype/includes` (27) | 1 | 25 |
+| `Array/prototype/reverse` (18) | 4 | 15 |
 
 Remaining: the three `return-abrupt-from-searchstring-regexp-test.js` files hit the named @@match abort (the harness
-names a Symbol), two `length.js` compile timeouts (10 s, a loaded box), and reverse's Proxy / resizable-buffer /
-`get_if_present_with_delete` (an accessor deleting during the walk) cases.
+names a Symbol); `includes/String.prototype.includes_lengthProp.js` is refused at compile (`.includes on string is not
+in slice 2`); reverse's `resizable-buffer.js` (compile), `length-exceeding-integer-limit-with-proxy.js` and
+`get_if_present_with_delete.js` (aborts).
 
-Suite probe (`benchmarks/suites`, JS form, standalone), base vs branch: 3/24 → 4/24.
+Suite probe (`benchmarks/suites`, JS form, standalone), 2026-12-16, main `0af7bfaa` vs branch: 15/24 → 19/24
+(`array/reverse`, `mixed/text-search`, `string/includes`, `string/startsWith-endsWith`, each from
+`js.closure.call:N in a program that creates no function value` to PASS).
 
-| benchmark | before | after |
-| --- | --- | --- |
-| string/startsWith-endsWith | `js.closure.call:1 in a program that creates no function value` | **PASS** |
-| array/reverse | `js.closure.call:0 in a program that creates no function value` | `a dynamic value flows into number without a conversion (ReturnStatement)` (#8049) |
-
-`check:prepared-bytes`: empty diff against base over the 805 proving programs. `mixed/text-search` was not measured
-(it needs the #8049 experiment).
+`check:prepared-bytes`: empty diff against main `0af7bfaa` over the proving programs (the concat, split, substring
+and RegExp refactors are byte-identical).

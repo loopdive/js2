@@ -472,7 +472,6 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
 });
-/** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
 /** (#8056) startsWith's and endsWith's comparison at a clamped position, one body per anchor. */
 const stringAffixRow = (affix: StringAffix): Row => ({
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
@@ -483,6 +482,7 @@ const stringAffixRow = (affix: StringAffix): Row => ({
       affix,
     ),
 });
+/** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
 const stringCaseRow: Row = {
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel }, tx, _helpers, [fn]) => ({
