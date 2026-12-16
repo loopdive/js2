@@ -318,9 +318,10 @@ function collectionIterableOperand(node: ts.Expression, globals: RealmGlobals): 
  * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
  * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp, (#7732)
- * BigInt, (#7934) Symbol, (#8040) Promise or (#7932) buffer constructor argument, or (#7933) a keyed collection's
- * iterable ({@link collectionIterableOperand}). RegExp reads ordinary pattern and flags object fields through runtime
- * ToString. Array distinguishes a single numeric length from element values using their runtime kinds.
+ * BigInt, (#7934) Symbol, (#8040) Promise or (#7932) buffer constructor argument, (#8039) a Proxy's target or handler
+ * or a member of a literal handler (its traps take carriers), or (#7933) a keyed collection's iterable
+ * ({@link collectionIterableOperand}). RegExp reads ordinary pattern and flags object fields through runtime ToString.
+ * Array distinguishes a single numeric length from element values using their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
   if (collectionIterableOperand(node, globals)) return true;
@@ -337,7 +338,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     const family = realmConstructorId(call.expression.text)?.family;
     if (
       family === "error" ||
-      (family === "regexp" && depth <= 1) ||
+      ((family === "regexp" || family === "proxy") && depth <= 1) ||
       (depth === 0 &&
         (family === "date" ||
           family === "array" ||

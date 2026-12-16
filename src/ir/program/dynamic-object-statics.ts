@@ -19,6 +19,7 @@ import {
   CARRIER,
   booleanConst,
   carried,
+  holdsObject,
   type Arm,
   type ChainBuilders,
   type Conversion,
@@ -111,7 +112,7 @@ export function toPropertyKey(
  */
 export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [receiver, operand] = instr.args as readonly [IrValueId, IrValueId];
-  const valid = b.holds(instr, receiver, b.admitted.filter(served));
+  const valid = holdsObject(b, instr, receiver);
   const lookup = (r: IrValueId) => hasProperty(b, instr, receiver, operand, r);
   const invalid = (r: IrValueId) =>
     typeErrorThen({ ...b, carrier: CARRIER }, "Cannot use 'in' operator on a non-object", booleanConst(false, r));
@@ -122,9 +123,29 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
 
 /**
  * HasProperty(receiver, ToPropertyKey(operand)) of the object `receiver` into the Boolean `result`: the `in`
- * operator's and (#7979) Reflect.has's lookup.
+ * operator's and (#7979) Reflect.has's lookup; (#8039) a proxy's [[HasProperty]] where the program holds proxies.
  */
 export function hasProperty(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  receiver: IrValueId,
+  operand: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const { proxies } = b.memberAccess;
+  if (proxies === undefined) return ordinaryHasProperty(b, instr, receiver, operand, result);
+  return b.answeringProxies.splitKinds(
+    instr,
+    receiver,
+    (kind) => kind === "proxy",
+    (r) => proxies.has(instr, receiver, operand, r),
+    () => (r) => ordinaryHasProperty(b, instr, receiver, operand, r),
+    result,
+    BOOLEAN,
+  );
+}
+
+function ordinaryHasProperty(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   receiver: IrValueId,
