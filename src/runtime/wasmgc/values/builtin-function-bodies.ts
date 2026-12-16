@@ -249,7 +249,7 @@ const OBJECT_FLAGS_FIELD = 4;
  * legacy codegen's positive `OBJ_FLAG_CONSTRUCTOR` (0x20, `builtin-callable-brand.ts`) brands its own objects, not this
  * realm's.
  */
-const NOT_CONSTRUCTOR = 0x40;
+export const NOT_CONSTRUCTOR = 0x40;
 /** The bag the externref `bag` leaves, as the realm's `$Object`. */
 function bagObject(kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">, bag: readonly Instr[]): Instr[] {
   return [...bag, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: kernel.objectTypeIdx }];

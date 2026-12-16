@@ -31,6 +31,13 @@ export interface NativeReceiverSlots {
     readonly fresh: number;
     readonly initFunction: number;
     readonly prototypeKey: number;
+    readonly construction?: {
+      readonly constructible: number;
+      readonly closureLayout?: number;
+      readonly isFunction: number;
+      readonly isUndefined: number;
+      readonly primitive: ReadonlySet<number>;
+    };
     readonly replace?: number;
     readonly fieldRead?: number;
     readonly set: number;

@@ -11,6 +11,7 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { specializeConstructors } from "./record-construction.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
 import { groupRecordReads } from "./compact-record-reads.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
@@ -208,6 +209,7 @@ export function compactRecords<M extends PhysicalModuleStorage>(
   }
   const sites = specializeRecordAllocations(mod, slots, source, getter, fused, functions, creator, children);
   if (!sites) return old;
+  specializeConstructors(mod, slots, getter, functions, sites);
   for (const i of sites.readers) {
     const fn = functions[i]!;
     const sig = table[fn.typeIdx]?.definition;
