@@ -103,6 +103,11 @@ main `a68dffe5`, branch = this issue on that base.
 | Measurement | Base | Branch | pass → not-pass |
 |---|---|---|---|
 | 200 evenly spaced ES2015 files of the 1,310 above (`.tmp/subset.txt`) | 184 compile_error, 16 skip | identical statuses and refusal texts | 0 |
+| ES5 sample (`/home/user/lanes/s5.txt`), **first 155 of 1,200 only**; base = `s5-main.jsonl` (main `a68dffe5`), `s5.jsonl` for its missing rows | 132 pass | 132 pass (4 child crashes under memory pressure re-run alone: all pass) | 0 |
 
+The ES5 run was cut at 155 files: the shared box ran at load 33-38 on 4 cores, about 3 files a minute, and its
+other runs were killed for memory. The full sample remains to be run before the PR. By construction no ES5 file can
+change: the new arm runs only under the generator profile, which only a `function*` owner reaches, and `freeUses`
+equals the old shallow use list for every instruction without a buffer, the only ones the async profile admits.
 As planned, no test262 status changes: every subset row stops at gate 1 or 1′ before the producer runs. The yield of
 this slice is the probe above (14 of 28 bodies past gate 2) and is realised only with gates 3, 4 and 1.
