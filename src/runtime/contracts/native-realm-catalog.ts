@@ -374,6 +374,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "substr",
   "substring",
   "concat",
+  "repeat",
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
 /** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */
