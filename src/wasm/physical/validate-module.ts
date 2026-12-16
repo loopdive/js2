@@ -166,6 +166,12 @@ export function physicalFunctionIndex(module: PhysicalModuleStorage, handle: Fun
   return handle;
 }
 
+/** Match direct calls against a resolved function index, including stable reservation handles. */
+export function directCallMatcher(module: PhysicalModuleStorage) {
+  return (op: Instr | undefined, target: number): op is Extract<Instr, { op: "call" }> =>
+    op?.op === "call" && physicalFunctionIndex(module, op.funcIdx) === target;
+}
+
 /** Every index an instruction names resolves to a resource of the kind the opcode needs. */
 export function assertPhysicalInstructions(
   module: PhysicalModuleStorage,

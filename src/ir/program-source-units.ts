@@ -13,6 +13,7 @@ import { ts } from "../ts-api.js";
 import { staticRegExpPairEngineCompiles } from "../regexp-compiler/static-pair.js";
 import type { BlockFunctionHomes } from "./annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../frontend/boolean-return-boundary.js";
+import { completesWithUndefined } from "../frontend/eval/script.js";
 import {
   checkerAny,
   checkerScalar,
@@ -194,10 +195,10 @@ function lowerUnitOnce(
       if (!called) return undefined;
       const unitId = identity.moduleInitUnitIdBySourceFile.get(called);
       const completion = lowering.literalCode.completionSources.has(called);
-      if (completion && !unitId)
+      if (completion && !unitId && !completesWithUndefined(called.statements))
         throw new PreparedIrProgramInvariantError(
           "invalid-prepared-data",
-          "nonempty eval completion has no called unit",
+          "an eval completion with a value has no called unit",
         );
       const varNames = lowering.literalCode.publishingEvalSources.get(called);
       const declarations = new Map<string, ts.FunctionDeclaration>();

@@ -6,13 +6,15 @@
  * from-ast types a local from the value it is created with (or its syntactic annotation, never a JSDoc tag:
  * `syntacticAnnotation`) unless the resolver hook `localNeedsDynamicCarrier` widens it: a hoisted `var` (read before
  * it is written), a local stored into again whose first value has no typed slot on the lane, and a local a later
- * store of which is evidently the dynamic value. The join is typed-or-dynamic only: a typed store of another type
- * (`var n = 0; n = "s"`) is still refused by name, by from-ast, and so is a dynamic store there is no evidence for
- * (a member of a value the checker types, a script `var`'s dynamic home, a function's dynamic result).
+ * store of which may be the dynamic value as its function shows (provenance's `in-function` question). (#8049) That
+ * covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+` concatenates, so the local must hold the
+ * value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores a number and never widens. The join is
+ * typed-or-dynamic only: a typed store of another type (`var n = 0; n = "s"`) is still refused by name, by from-ast,
+ * and so is a dynamic store only the program shows (a script `var`'s dynamic home, a function's dynamic result).
  *
  * The locals whose stores pass values among themselves are answered together, as the least fixpoint over them: all
- * start assumed typed, and one that is then evidently dynamic leaves the assumption, until none does. A typed copy
- * cycle (`t = a + b; a = b; b = t`) so stays typed, and one dynamic value anywhere in it widens all of it.
+ * start assumed typed, and one that then may hold the dynamic value leaves the assumption, until none does. A typed
+ * copy cycle (`t = a + b; a = b; b = t`) so stays typed, and one dynamic value anywhere in it widens all of it.
  */
 import { ts } from "../ts-api.js";
 import type { IdentifierWrite } from "../shared/binding-writes.js";
@@ -20,13 +22,13 @@ import { preparedOtherWrites } from "./module-binding-script-var.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
 import { isHoistedVar } from "./function-hoisting.js";
 
-/** A local's answer: `evident`, its value is known to be the dynamic value; `carrier`, from-ast widens it. */
+/** A local's answer: `carries`, its value may be the dynamic value; `carrier`, from-ast widens it. */
 export interface LocalStorage {
-  readonly evident: boolean;
+  readonly carries: boolean;
   readonly carrier: boolean;
 }
 
-const TYPED: LocalStorage = { evident: false, carrier: false };
+const TYPED: LocalStorage = { carries: false, carrier: false };
 
 /** What a pass of the fixpoint does not change about a local. */
 interface LocalFacts {
@@ -40,17 +42,17 @@ interface LocalFacts {
 
 export interface SourceDynamicLocals {
   /** A read of the local inside a value being answered: a local not answered yet joins the locals being solved. */
-  readonly evident: (declaration: ts.VariableDeclaration) => boolean;
+  readonly carries: (declaration: ts.VariableDeclaration) => boolean;
   /** The local's answer. */
   readonly storage: (declaration: ts.VariableDeclaration) => LocalStorage;
 }
 
-/** The locals of a program. `initialEvident` answers an initializer, `storeEvident` a store. */
+/** The locals of a program. `initialCarries` answers an initializer, `storeCarries` a store. */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
   dynamicCarrier: boolean,
-  initialEvident: (initializer: ts.Expression) => boolean,
-  storeEvident: (write: IdentifierWrite) => boolean,
+  initialCarries: (initializer: ts.Expression) => boolean,
+  storeCarries: (write: IdentifierWrite) => boolean,
 ): SourceDynamicLocals {
   const answers = new Map<ts.VariableDeclaration, LocalStorage>();
   // The locals being solved, in joining order, and those of them still assumed typed.
@@ -69,11 +71,11 @@ export function sourceDynamicLocals(
     };
   };
   const answer = ({ declaration, hoisted, slotlessRewritten, stores }: LocalFacts): LocalStorage => {
-    const carrier = dynamicCarrier && (hoisted || slotlessRewritten || stores.some(storeEvident));
+    const carrier = dynamicCarrier && (hoisted || slotlessRewritten || stores.some(storeCarries));
     const { initializer } = declaration;
     // Without an initializer a local starts as `undefined`; a for-in or for-of head is bound by its loop.
     const unbound = initializer === undefined && !isLoopHead(declaration);
-    return { carrier, evident: carrier || unbound || (initializer !== undefined && initialEvident(initializer)) };
+    return { carrier, carries: carrier || unbound || (initializer !== undefined && initialCarries(initializer)) };
   };
   const join = (declaration: ts.VariableDeclaration, members: LocalFacts[]): void => {
     assumedTyped.add(declaration);
@@ -91,7 +93,7 @@ export function sourceDynamicLocals(
         for (const member of members) {
           const storage = answer(member);
           solved.set(member.declaration, storage);
-          if (storage.evident && assumedTyped.delete(member.declaration)) changed = true;
+          if (storage.carries && assumedTyped.delete(member.declaration)) changed = true;
         }
       }
     } finally {
@@ -105,15 +107,15 @@ export function sourceDynamicLocals(
     if (!answers.has(declaration)) solve(declaration);
     return answers.get(declaration)!;
   };
-  const evident = (declaration: ts.VariableDeclaration): boolean => {
-    if (solving === undefined || answers.has(declaration)) return storage(declaration).evident;
+  const carries = (declaration: ts.VariableDeclaration): boolean => {
+    if (solving === undefined || answers.has(declaration)) return storage(declaration).carries;
     if (syntacticAnnotation(declaration) !== undefined || assumedTyped.has(declaration)) return false;
     // Not assumed typed and not answered: one of the locals being solved that left the assumption, or a new one.
     if (solving.some((member) => member.declaration === declaration)) return true;
     join(declaration, solving);
     return false;
   };
-  return { evident, storage };
+  return { carries, storage };
 }
 
 function isLoopHead(declaration: ts.VariableDeclaration): boolean {

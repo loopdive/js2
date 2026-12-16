@@ -73,6 +73,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-index-read": declaration("js.object.try-array-index-read", [EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.try-element-field-read": declaration("js.object.try-element-field-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-own-data": declaration("js.object.try-copy-own-data", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-four-own-data": declaration(
     "js.object.try-copy-four-own-data",
@@ -154,6 +156,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // the value the frame yields or returns; then whether that resume completed the generator.
   "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
+  // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
+  // [[ProxyHandler]].
+  "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),
+  "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
@@ -288,6 +296,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-last-index-of": declaration("js.object.string-last-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
   // (#7693) The substring between two positions, clamped to the string and ordered.
   "js.object.string-substring": declaration("js.object.string-substring", [EXTERNAL, I32, I32], [EXTERNAL]),
+  // (#8055) `count` copies of a string; the caller validated the count and the result length.
+  "js.object.string-repeat": declaration("js.object.string-repeat", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
   "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),

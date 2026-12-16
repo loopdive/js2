@@ -14,16 +14,15 @@
 // answers must agree.
 import { describe, expect, it } from "vitest";
 import { irOutcomesAfterEngineRejection } from "../../src/compiler/validation.js";
-import { compile, type CompileError, type CompileOptions } from "../../src/index.js";
+import { type CompileError, type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs } from "./standalone-helpers.js";
 import type { IrObservedOutcome } from "../../src/ir/outcomes.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
 
 type Lane = { name: string; options: CompileOptions };
 const LANES: Lane[] = [
   { name: "standalone", options: { target: "standalone" } },
   { name: "wasi", options: { target: "wasi" } },
   { name: "utf8Storage", options: { target: "standalone", utf8Storage: true } },
-  { name: "gc (default)", options: {} },
 ];
 
 /** Stub every non-host import (WASI) so the module instantiates; `main` never calls them. */
@@ -41,10 +40,7 @@ async function runMain(source: string, lane: Lane): Promise<unknown> {
   const hard = result.errors.filter((e) => e.severity !== "warning");
   expect(result.success, hard.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const instance =
-    lane.name === "gc (default)"
-      ? await instantiateWithRuntime(result)
-      : (await WebAssembly.instantiate(result.binary, stubImports(result.binary))).instance;
+  const { instance } = await WebAssembly.instantiate(result.binary, stubImports(result.binary));
   const exports = instance.exports as Record<string, () => unknown>;
   exports.__module_init?.();
   return exports.main!();

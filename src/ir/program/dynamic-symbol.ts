@@ -51,6 +51,23 @@ export const wellKnownSymbol = (
   result: IrValueId,
 ): IrInstr[] => b.selectorCall(WELL_KNOWN_SYMBOL, [], WELL_KNOWN_SYMBOL_IDS[name], result);
 
+/**
+ * Get(`object`, `key`) into `value`, a well-known symbol's property, and into `absent` whether it is one of
+ * `absentKinds`: the values that leave the operation on its ordinary path.
+ */
+export const readSymbolProperty = (
+  b: Pick<ChainBuilders, "anyKind">,
+  instr: IrInstr,
+  object: IrValueId,
+  key: IrValueId,
+  absentKinds: readonly CarrierKind[],
+  value: IrValueId,
+  absent: IrValueId,
+): IrInstr[] => [
+  realmCall("js.object.get", [object, key, object], value),
+  ...b.anyKind(instr, absentKinds, value, absent),
+];
+
 /** The well-known symbol the member `name` of the realm's `Symbol` is, if it is one. */
 export const wellKnownSymbolNamed = (name: string): WellKnownSymbolName | undefined =>
   wellKnownSymbolId(name) === undefined ? undefined : (name as WellKnownSymbolName);
@@ -273,8 +290,7 @@ export function unlessSymbolProtocol(
   const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
   return [
     ...wellKnownSymbol(b, name, key),
-    realmCall("js.object.get", [object, key, object], method),
-    ...b.anyKind(instr, ["undefined", "null"], method, absent),
+    ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
     b.branch(
       absent,
       ordinary,

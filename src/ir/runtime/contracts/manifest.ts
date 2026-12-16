@@ -454,6 +454,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.try-array-push-one",
   "js.object.try-array-pop",
   "js.object.try-array-tail-read",
+  "js.object.try-array-index-read",
+  "js.object.try-element-field-read",
   "js.object.try-copy-own-data",
   "js.object.try-copy-four-own-data",
   "js.object.try-replace-data-pair",
@@ -519,6 +521,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.string-char-code-at",
   "js.object.string-last-index-of",
   "js.object.string-substring",
+  "js.object.string-repeat",
   "js.object.string-to-lower",
   "js.object.string-to-upper",
   "js.object.string-trim",
@@ -559,6 +562,10 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.collection-clear",
   "js.object.generator-resume",
   "js.object.generator-done",
+  "js.object.is-proxy",
+  "js.object.proxy-create",
+  "js.object.proxy-target",
+  "js.object.proxy-handler",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -602,6 +609,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.try-array-push-one",
   "native.js.object.try-array-pop",
   "native.js.object.try-array-tail-read",
+  "native.js.object.try-array-index-read",
+  "native.js.object.try-element-field-read",
   "native.js.object.try-copy-own-data",
   "native.js.object.try-copy-four-own-data",
   "native.js.object.try-replace-data-pair",
@@ -667,6 +676,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.string-char-code-at",
   "native.js.object.string-last-index-of",
   "native.js.object.string-substring",
+  "native.js.object.string-repeat",
   "native.js.object.string-to-lower",
   "native.js.object.string-to-upper",
   "native.js.object.string-trim",
@@ -707,6 +717,10 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.collection-clear",
   "native.js.object.generator-resume",
   "native.js.object.generator-done",
+  "native.js.object.is-proxy",
+  "native.js.object.proxy-create",
+  "native.js.object.proxy-target",
+  "native.js.object.proxy-handler",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

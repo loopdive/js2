@@ -26,7 +26,12 @@ import {
 } from "../shared/binding-writes.js";
 import { everyYieldedValue } from "./analysis/carrier-expression.js";
 import { readsGlobalThisObject } from "./builtin-global-binding.js";
-import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
+import {
+  holdsRegExpExec,
+  namesUnheldSymbol,
+  type ProgramObjects,
+  type RegExpMatchPart,
+} from "./program/dynamic-value-kinds.js";
 import { parseRegExpLiteralText } from "../shared/regexp-static.js";
 import {
   nativeObjectStaticCall,
@@ -278,8 +283,9 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  // The symbol-free concat algorithm cannot serve a call here. A read of the property alone still returns the builtin.
-  if (namesSymbol) methodValues.delete("concat");
+  // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
+  // concat's body needs. A read of the property alone still returns the builtin.
+  if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
   // (#7978) A TypedArray is a view on an ArrayBuffer, which `buffer` reads.
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer");

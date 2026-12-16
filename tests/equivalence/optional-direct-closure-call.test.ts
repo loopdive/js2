@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("optional direct closure call (call_ref funcref fix)", () => {
   it("fn?.() on a locally-defined closure", async () => {

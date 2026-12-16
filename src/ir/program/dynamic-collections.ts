@@ -24,7 +24,14 @@ import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import { defaultIteratedArray } from "./dynamic-for-of.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, getNamed, realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import {
+  callbackCall,
+  getNamed,
+  realmCall,
+  requiresNew,
+  typeErrorAnswer,
+  type RealmConstruction,
+} from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -308,8 +315,8 @@ export function dynamicCollectionConstruction(
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;
-  if (instr.kind !== "dyn.construct")
-    return typeErrorAnswer(b, instr, `Constructor ${ctor.name} requires 'new'`, result);
+  const withoutNew = requiresNew(b, instr, ctor.name, result);
+  if (withoutNew) return withoutNew;
   const [iterable] = args;
   const create = (r: IrValueId) => b.selectorCall("js.object.create-collection", [], ctor.selector, r);
   if (iterable === undefined) return create(result);

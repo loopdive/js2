@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #1968 — [].join(...) must return "" not "null" (resultTmp was init'd to a null
 // externref, which downstream string consumers stringify as "null").

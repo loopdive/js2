@@ -111,6 +111,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.indexOf%",
       "%String.prototype.lastIndexOf%",
       "%String.prototype.match%",
+      "%String.prototype.repeat%",
       "%String.prototype.replace%",
       "%String.prototype.search%",
       "%String.prototype.slice%",
@@ -178,6 +179,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Symbol.prototype.toString%",
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
+      // (#8040) Promise: the constructor's TypeErrors
+      "%Promise%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",
@@ -222,6 +225,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%GeneratorPrototype.next%",
       "%GeneratorPrototype.return%",
       "%GeneratorPrototype.throw%",
+      // (#8039) the Proxy constructor (`revocable` is a function object without an algorithm yet)
+      "%Proxy%",
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",

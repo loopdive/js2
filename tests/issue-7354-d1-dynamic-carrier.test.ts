@@ -171,6 +171,14 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     expect(await run(source)).toBe(13);
   });
 
+  // (#8049) The exported entry's number signature is the host's: it converts a returned dynamic value with ToNumber at
+  // that boundary (a string too), directly or (#7687) through an unannotated local stored the dynamic value.
+  it("converts a dynamic value returned through the entry's number signature with ToNumber", async () => {
+    expect(await run(main("return id(3);"))).toBe(3);
+    expect(await run(main('return id("4");'))).toBe(4);
+    expect(await run(main("let n = 0; n = id(1); return n;"))).toBe(1);
+  });
+
   it("legalizes a program whose only `any` contract is a result", async () => {
     expect(
       await run("function one(): any { return 1; }\nexport function main(): number { return one() === 1 ? 1 : 0; }"),
@@ -181,7 +189,6 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     // The one rule: an `any` expression whose contextual type is not `any` crosses into that type with no
     // conversion the source wrote, and the Prepared path has no checked unbox yet.
     ["a typed result", "function f(v: any): number { return v; }\n", "return f(3);", flow("number", "ReturnStatement")],
-    ["a typed result of main", "", "return id(3);", flow("number", "ReturnStatement")],
     [
       "a typed result in a branch",
       "function f(c: boolean, v: any): number { if (c) return v; return 2; }\n",
@@ -206,14 +213,6 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
       "",
       "const n: number = id(1); return n;",
       "local 'n' annotated as f64 but initializer is dynamic",
-    ],
-    // (#7687) An unannotated local stored the dynamic value lives on the carrier; the annotated result is the typed
-    // position now.
-    [
-      "a typed result through a local stored into",
-      "",
-      "let n = 0; n = id(1); return n;",
-      flow("number", "ReturnStatement"),
     ],
     [
       "a typed local through a conditional",

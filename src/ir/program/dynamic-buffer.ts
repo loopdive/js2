@@ -18,7 +18,7 @@ import {
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
 import { carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -88,8 +88,8 @@ export function dynamicBufferConstruction(
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;
-  if (instr.kind !== "dyn.construct")
-    return typeErrorAnswer(b, instr, `Constructor ${ctor.name} requires 'new'`, result);
+  const withoutNew = requiresNew(b, instr, ctor.name, result);
+  if (withoutNew) return withoutNew;
   return ctor.name === "ArrayBuffer" ? arrayBuffer(b, instr, args, result) : dataView(b, instr, args, result);
 }
 
