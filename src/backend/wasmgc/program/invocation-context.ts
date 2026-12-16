@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
@@ -94,22 +95,6 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
       memo.set(ops, out);
       for (let op of ops) {
         switch (op.op) {
-          case "block":
-          case "loop":
-          case "try_table":
-            op = { ...op, body: body(op.body) };
-            break;
-          case "if":
-            op = { ...op, then: body(op.then), ...(op.else && { else: body(op.else) }) };
-            break;
-          case "try":
-            op = {
-              ...op,
-              body: body(op.body),
-              catches: op.catches.map((c) => ({ ...c, body: body(c.body) })),
-              ...(op.catchAll && { catchAll: body(op.catchAll) }),
-            };
-            break;
           case "local.get":
           case "local.set":
           case "local.tee":
@@ -159,6 +144,8 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
             out.push({ op: "local.set", index }, ...pass(need), { op: "local.get", index });
             break;
           }
+          default:
+            op = rewriteChildren(op, body);
         }
         out.push(op);
       }
@@ -222,5 +209,7 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
     exports,
     ...(startFuncIdx !== undefined && { startFuncIdx }),
   };
-  return privateMask === 7 && plan.entrySites ? guardSourceEntries(lifted, plan.entrySites, functionMasks) : lifted;
+  return privateMask === 7 && plan.entrySites
+    ? guardSourceEntries(lifted, plan.entrySites, functionMasks, slots.booleanDemand)
+    : lifted;
 }

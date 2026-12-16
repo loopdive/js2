@@ -341,6 +341,7 @@
         "src/backend/wasmgc/program/inline-own-data-read.ts",
         "src/backend/wasmgc/program/module-field-reads.ts",
         "src/backend/wasmgc/program/property-read-profile.ts",
+        "src/backend/wasmgc/program/inherited-layout-pair.ts",
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
@@ -360,6 +361,7 @@
         "src/backend/wasmgc/program/receiver-layout-bodies.ts",
         "src/backend/wasmgc/program/receiver-layout.ts",
         "src/backend/wasmgc/program/receiver-paths.ts",
+        "src/backend/wasmgc/program/receiver-writes.ts",
         "src/backend/wasmgc/program/native-string-values.ts",
         "src/backend/wasmgc/program/native-number-format.ts",
         "src/backend/wasmgc/resources/native-number-ryu.ts",
@@ -2509,6 +2511,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/predicate-entries.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/fused-property-numbers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2530,6 +2537,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/property-read-profile.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/inherited-layout-pair.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -2625,6 +2637,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/receiver-paths.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/receiver-writes.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -6367,7 +6384,7 @@
       "nextBoundary": "Pure eval-source syntax over a foreign SourceFile (#7363), shared by the legacy fold and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
     },
     {
-      "path": "src/frontend/eval/declaration-names.ts",
+      "path": "src/shared/eval-declaration-names.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -14351,6 +14368,14 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/passes/project-truth.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8036",
+      "nextBoundary": "Truth projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
     },
     {
       "path": "src/ir/passes/simplify-cfg.ts",
