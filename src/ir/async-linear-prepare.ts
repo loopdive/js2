@@ -32,6 +32,7 @@ import {
   asBlockId,
   asVal,
   collectUses,
+  forEachInstrDeep,
   irTypeEquals,
   irVal,
   type IrFunction,
@@ -82,6 +83,11 @@ export interface SuspensionProfile<K extends IrAsyncPlan["kind"] = IrAsyncPlan["
   readonly suspension: (instr: IrInstr, resolve: (value: IrValueId) => IrValueId) => SuspendCause | null;
   /** Whether a resumed (fulfilled or sent) value, or the completion value, may have this type. */
   readonly resumeCarrier: (type: IrType) => boolean;
+  /**
+   * (#8038) Whether an `if` that does not suspend is one ordinary instruction ({@link rewriteSuspendFreeIf}). An
+   * async function's is not: the host lane prepares its plans, whose output this producer must not change.
+   */
+  readonly suspendFreeIf: boolean;
   /** `crossings`: the built plan's values and states, which decide its number-bridge intent. */
   contract(completionType: IrType | null, crossings: PlanCrossings): PlanContracts[K];
 }
@@ -90,6 +96,7 @@ export const ASYNC_SUSPENSION: SuspensionProfile<"async-function"> = {
   kind: "async-function",
   suspension: (instr, resolve) => (instr.kind === "await" ? { awaited: resolve(instr.operand) } : null),
   resumeCarrier: isResumeCarrier,
+  suspendFreeIf: false,
   contract(completionType, crossings) {
     return {
       kind: this.kind,
@@ -116,6 +123,7 @@ export const GENERATOR_SUSPENSION: SuspensionProfile<"generator"> = {
         ? { cause: "yield", yielded: resolve(instr.operand) }
         : null,
   resumeCarrier: (type) => isResumeCarrier(type) || irTypeEquals(type, EXTERNREF),
+  suspendFreeIf: true,
   contract(completionType, crossings) {
     return { kind: this.kind, abi: generatorAbi(completionType), runtimeIntents: generatorRuntimeIntents(crossings) };
   },
@@ -317,6 +325,52 @@ function rewriteInstruction(instr: IrInstr, resolve: (value: IrValueId) => IrVal
   }
 }
 
+/**
+ * (#8038) A value or statement `if` none of whose branches suspends, reads or writes a slot of the function, or leaves
+ * it (the dynamic-value legalization's kind chains, a conditional, a pattern's checks), rewritten as one ordinary
+ * instruction: its helper runs the branch. A `throw` in a branch leaves through the helper's call, as a throwing call
+ * does.
+ */
+function rewriteSuspendFreeIf(instr: IrInstr, resolve: (value: IrValueId) => IrValueId): IrInstr | null {
+  if (instr.kind !== "if" && instr.kind !== "if.stmt") return null;
+  const branch = (buffer: readonly IrInstr[]): IrInstr[] | null => {
+    const rewritten: IrInstr[] = [];
+    for (const nested of buffer) {
+      const next =
+        nested.kind === "throw"
+          ? { ...nested, value: resolve(nested.value) }
+          : nested.kind === "slot.read" || nested.kind === "slot.write"
+            ? null
+            : (rewriteInstruction(nested, resolve) ?? rewriteSuspendFreeIf(nested, resolve));
+      if (!next) return null;
+      rewritten.push(next);
+    }
+    return rewritten;
+  };
+  const [then, otherwise] = [branch(instr.then), branch(instr.else)];
+  if (!then || !otherwise) return null;
+  const cond = resolve(instr.cond);
+  return instr.kind === "if"
+    ? {
+        ...instr,
+        cond,
+        then,
+        thenValue: resolve(instr.thenValue),
+        else: otherwise,
+        elseValue: resolve(instr.elseValue),
+      }
+    : { ...instr, cond, then, else: otherwise };
+}
+
+/** The values `instr` reads and does not define: its operands, and the outer values its branches read. */
+function freeUses(instr: IrInstr): IrValueId[] {
+  const defined = new Set<IrValueId>();
+  forEachInstrDeep(instr, (nested) => {
+    if (nested.result !== null) defined.add(nested.result);
+  });
+  return [...new Set(collectUses(instr, { deep: true }))].filter((value) => !defined.has(value));
+}
+
 function valueTypesOf(fn: IrFunction): Map<IrValueId, IrType> {
   const types = new Map(fn.params.map((param) => [param.value, param.type] as const));
   for (const block of fn.blocks) {
@@ -351,7 +405,7 @@ function makeHelper(
   instr: IrInstr,
   valueTypes: ReadonlyMap<IrValueId, IrType>,
 ): DerivedHelper | null {
-  const uses = [...new Set(collectUses(instr))];
+  const uses = freeUses(instr);
   const params = uses.map((value, index) => {
     const type = valueTypes.get(value);
     if (!type) return null;
@@ -505,7 +559,9 @@ export function prepareLinearSuspendingIrFunction(
       continue;
     }
 
-    const rewritten = rewriteInstruction(sourceInstr, resolve);
+    const rewritten =
+      rewriteInstruction(sourceInstr, resolve) ??
+      (profile.suspendFreeIf ? rewriteSuspendFreeIf(sourceInstr, resolve) : null);
     if (!rewritten || rewritten.kind === "slot.read" || rewritten.kind === "slot.write") return null;
     if (rewritten.result !== null && rewritten.resultType === null) return null;
     if (rewritten.kind === "const") {
