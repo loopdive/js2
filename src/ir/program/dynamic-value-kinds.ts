@@ -371,6 +371,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsRealmObject(program) ||
         holdsFamily(program, "regexp") ||
         holdsFamily(program, "collection") ||
+        holdsFamily(program, "promise") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&
@@ -413,6 +414,8 @@ export function carrierKindOf(
   if (
     feature === "js.object.get" ||
     feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.try-array-index-read" ||
+    feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-tail-read"
   )
     return "dynamic";

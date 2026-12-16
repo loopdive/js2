@@ -31,7 +31,7 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
   mod: M,
   slots: NativeNumberSlots,
   getters: readonly number[],
-  object: number,
+  object: number | undefined,
   children: (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr,
 ): M {
   const tests = new Set([slots.isNumber, ...slots.primitiveTests]);
@@ -134,7 +134,7 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
               out.push({ ...op, funcIdx: builtin });
               continue;
             }
-            if (fromProperty(ops, i - 1)) {
+            if (object !== undefined && fromProperty(ops, i - 1)) {
               field ??= append(readIdentityComparison(type, { kind: "guarded", object, strictEq: identity.strictEq }));
               out.push({ ...op, funcIdx: field });
               continue;
