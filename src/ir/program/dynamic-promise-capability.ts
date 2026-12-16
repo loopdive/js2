@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8091) What the Promise family's prototype methods and statics share beyond the jobs: NewPromiseCapability of any
- * constructor (§27.2.1.5) with its GetCapabilitiesExecutor built-in, and Invoke(value, "then", …) (§7.3.20).
+ * constructor (§27.2.1.5) with its GetCapabilitiesExecutor built-in, Invoke(value, "then", …) (§7.3.20) and (#8096)
+ * a promise's SpeciesConstructor (§7.3.22), which `then` and `finally` read.
  *
  * A PromiseCapability record is an argument vector `[promise, resolve, reject]` ({@link CAPABILITY}). %Promise%'s is
  * made in place: a new promise and its resolving functions, which is what its [[Construct]] with the executor
@@ -28,7 +29,8 @@ import {
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
-import { CARRIER, numberConst } from "./dynamic-value-types.js";
+import { wellKnownSymbol } from "./dynamic-symbol.js";
+import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 export const PROMISE_ID = realmConstructorId("Promise")!.id;
 
@@ -190,4 +192,41 @@ export function callCapability(
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...callbackCall(b, instr, "Promise capability", fn.value, absent, [argument], b.fresh()),
   ];
+}
+
+/**
+ * SpeciesConstructor(`promise`, %Promise%) (§7.3.22) into `result`: %Promise% where `constructor` is `undefined`, is
+ * %Promise% itself (whose @@species getter answers it) or has an `undefined` or `null` @@species; a `constructor` that
+ * is no object is a TypeError.
+ */
+export function speciesConstructor(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  promise: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [ctor, key, species] = Array.from({ length: 3 }, b.fresh);
+  const read = getNamed(b, promise, "constructor", ctor);
+  const intrinsic: Arm = (r) => b.realmIntrinsic(PROMISE_ID, r);
+  const unset = (value: IrValueId, kinds: readonly CarrierKind[], otherwise: Arm): Arm => {
+    const test = b.holds(instr, value, kinds);
+    return (r) => [...test.instrs, b.branch(test.cond, intrinsic, otherwise, r, CARRIER)];
+  };
+  const fromSpecies: Arm = (r) => [
+    ...wellKnownSymbol(b, "species", key),
+    realmCall("js.object.get", [ctor, key, ctor], species),
+    ...unset(species, ["undefined", "null"], (s) => [carried(species, s)])(r),
+  ];
+  const object = holdsObject(b, instr, ctor);
+  const defined: Arm = (r) => [
+    ...object.instrs,
+    b.branch(
+      object.cond,
+      builtinMethodChain(b, [() => identityTest(b, instr, PROMISE_ID, ctor, intrinsic)], fromSpecies, CARRIER),
+      (s) => typeErrorAnswer(b, instr, "The promise's constructor is not an object", s),
+      r,
+      CARRIER,
+    ),
+  ];
+  return [...read.instrs, read.get, ...unset(ctor, ["undefined"], defined)(result)];
 }

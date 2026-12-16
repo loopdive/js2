@@ -264,7 +264,10 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
-/** (#7354 G1) The Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors. */
+/**
+ * (#7354 G1) The Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors and (#8096)
+ * AggregateError (§20.5.7.1).
+ */
 export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
   "Error",
   "EvalError",
@@ -273,6 +276,7 @@ export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
   "SyntaxError",
   "TypeError",
   "URIError",
+  "AggregateError",
 ] as const);
 export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
 /**
@@ -662,21 +666,29 @@ const globalObjectRow: NativeRealmIntrinsic = {
   legacy: false,
   properties: globalValueProperties,
 };
+const ERROR_REQUIRES = [
+  "OrdinaryCreateFromConstructor",
+  "ToString",
+  "CreateNonEnumerableDataPropertyOrThrow",
+  "InstallErrorCause",
+];
 /**
- * (#7354 G1) §20.5.1-20.5.3, §20.5.6: a constructor (length 1, own `prototype` read only; a NativeError's
- * [[Prototype]] is %Error%) and its prototype object (`constructor`, `name`, `message` "", and Error.prototype's
- * `toString`; [[Prototype]] %Object.prototype% for Error.prototype, %Error.prototype% for the others).
+ * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7: a constructor (length 1, AggregateError's 2 with its
+ * IterableToList of `errors`; own `prototype` read only; a NativeError's and AggregateError's [[Prototype]] is %Error%)
+ * and its prototype object (`constructor`, `name`, `message` "", and Error.prototype's `toString`; [[Prototype]]
+ * %Object.prototype% for Error.prototype, %Error.prototype% for the others).
  */
 function errorRows(name: NativeErrorConstructor): NativeRealmIntrinsic[] {
   const id = `%${name}%`,
     prototype = `%${name}.prototype%`,
-    base = name === "Error";
+    base = name === "Error",
+    aggregate = name === "AggregateError";
   const ctor = callable(
     id,
     name,
-    1,
+    aggregate ? 2 : 1,
     name,
-    ["OrdinaryCreateFromConstructor", "ToString", "CreateNonEnumerableDataPropertyOrThrow", "InstallErrorCause"],
+    aggregate ? [...ERROR_REQUIRES, "IterableToList", "CreateArrayFromList"] : ERROR_REQUIRES,
     [reference("prototype", prototype, false, false)],
     true,
     "native",
