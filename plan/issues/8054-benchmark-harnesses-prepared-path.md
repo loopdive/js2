@@ -275,9 +275,11 @@ static stage for Acorn's static lane). No artifact written.
 Every lane record carries `compilerPath: "prepared-ir"`, all measured binaries have 0 imports, the history point carries
 `compilerPath` and `optimizationLevels: { standalone: 4 }`. Acorn's O4 took 115 s.
 
-Tests: the eight files listed at the top pass, except two failures that are on main `8705b0ba37` as well (checked there):
-`issue-4585` "reuses the ambient parseInt slot" (a JS-host compile returns `NaN` and imports no `env.parseInt`) and
-`dogfood/npm-compat-upstream-sources` "refuse missing adapter results" (a workflow text pin).
+Tests: the files listed at the top pass (pre-push hook, each alone). `issue-4585` "reuses the ambient parseInt slot"
+failed on main `8705b0ba37` too: parseInt is native since #6708 (no `env.parseInt` import), and the test called the raw
+export with a JS string, which reads `NaN`; it now checks for no ambient import and calls through `wrapCompiledExports`.
+`dogfood/npm-compat-upstream-sources` "refuse missing adapter results" (a workflow text pin) fails on main and here alike.
+No reviewer agent could be spawned from this session: the adversarial review is still owed before the hold is released.
 
 ## Remaining after slice 3
 
