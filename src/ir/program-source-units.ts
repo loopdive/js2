@@ -21,7 +21,7 @@ import {
   type ProgramDynamicContracts,
   type RefusalOwners,
 } from "./source-dynamic-contracts.js";
-import { generatorLoweringOption } from "./generator-selection.js";
+import { generatorLoweringOption, isSyncGeneratorDeclaration } from "./generator-selection.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
 import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
@@ -135,6 +135,12 @@ function lowerUnitOnce(
 ): LoweredSourceUnit {
   const { input, identity, dynamicContracts } = lowering;
   const source = identity.sourceFileBySourceId.get(unit.sourceId)!;
+  // A home as this unit reads it.
+  const unitBinding = (global: SourceUnitLowering["globals"][number]): ModuleBindingGlobal => ({
+    ...global.binding,
+    ownerUnitId: unit.id,
+    ...(lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
+  });
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
     const shorthand =
       ts.isExternalModule(source) && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
@@ -152,11 +158,7 @@ function lowerUnitOnce(
     if (!global) return undefined;
     if (writeValue && (imported || !global.identity.mutable))
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
-    return {
-      ...global.binding,
-      ownerUnitId: unit.id,
-      ...(lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
-    };
+    return unitBinding(global);
   };
   const resolver: IrFromAstResolver = {
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
@@ -250,6 +252,9 @@ function lowerUnitOnce(
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
   const sourceRoots = population ?? declaration;
+  const generatorHome = isSyncGeneratorDeclaration(declaration)
+    ? lowering.globalByDeclaration.get(declaration)
+    : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
   const signature = lowering.signatures.get(unit.id);
   const lowered = lowerFunctionAstToIr(declaration, {
@@ -272,7 +277,11 @@ function lowerUnitOnce(
     numericThrow: "number-boundary",
     unselected: true,
     // (#7874) A generator that owns a refusal gets no frame: it is lowered as before, the abort its whole body.
-    ...generatorLoweringOption(nativeDynamicLane(input.policy) && !abortBodies?.has(declaration)),
+    // (#8038) Its call reads its own function object, held by an unwritten home.
+    ...generatorLoweringOption(
+      nativeDynamicLane(input.policy) && !abortBodies?.has(declaration),
+      generatorHome && !generatorHome.identity.mutable ? unitBinding(generatorHome) : undefined,
+    ),
     ...(lowering.promiseDelaysBySource ? { promiseDelays: lowering.promiseDelaysBySource.get(source) } : {}),
     ...(family ? { logicalVectorTypes: family.logicalVectorTypes } : {}),
     ...(moduleInit

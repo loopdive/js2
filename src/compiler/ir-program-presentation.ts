@@ -390,10 +390,10 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
         const presented = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
-        const ordinary =
-          !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) && !node.asteriskToken;
+        // (#8038) A sync generator is a function value too: its call answers a generator object.
+        const synchronous = !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
-        if (!presented && (exported ? exportsAsValue(input.checker, node, input) : ordinary))
+        if (!presented && (exported ? exportsAsValue(input.checker, node, input) : synchronous))
           declarations.push(Object.freeze({ ...loc, slots: "none" }));
         else if (!presented)
           gap(
