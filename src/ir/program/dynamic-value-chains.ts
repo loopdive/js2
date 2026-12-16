@@ -11,7 +11,6 @@ import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { irTypeIsBoolean } from "../boolean-brand.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
@@ -283,7 +282,7 @@ export function chainBuilders(
    */
   const unreadAnswer = (instr: IrInstr, result: IrValueId, resultType: IrType): IrInstr => {
     if (resultType === CARRIER) return intrinsic(instr, "js.value.undefined", [], result);
-    if (irTypeIsBoolean(resultType)) return booleanConst(false, result);
+    if (resultType === BOOLEAN) return booleanConst(false, result);
     return resultType.kind === "val" && resultType.val.kind === "f64" ? numberConst(0, result) : i32Const(0, result);
   };
   /** (#8039) {@link abort}, its unread answer of `resultType` into `result`. */
@@ -464,9 +463,10 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
               program.objects.argumentsObjects ||
               holdsRealmObject(program) ||
               holdsFamily(program, "collection") ||
-              holdsFamily(program, "buffer")
-            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932) a
-              // keyed collection's or a buffer's tag is its prototype's.
+              holdsFamily(program, "buffer") ||
+              holdsFamily(program, "promise")
+            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932,
+              // #8040) a keyed collection's, a buffer's or a Promise's tag is its prototype's.
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),

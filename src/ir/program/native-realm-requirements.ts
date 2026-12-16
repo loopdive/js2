@@ -527,6 +527,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: familyIntrinsics(["Proxy"]),
     throws: ["%TypeError%"],
   },
+  // (#8040) The Promise family: `Promise`, its prototype and their members, held whole where the IR reads one.
+  { members: familyIntrinsics(["Promise"]), contracts: new Set(), base: familyIntrinsics(["Promise"]) },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {

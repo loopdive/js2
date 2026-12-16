@@ -16,7 +16,8 @@
 // no host import at all, so in standalone/WASI it is the ONLY way any host —
 // JS, wasmtime or another Wasm module — can read a payload it caught through
 // `__exn_tag`. It is kept for a module whose source throws; see
-// `stripHostBridgeExports`.
+// `stripHostBridgeExports`. (#8059) The `__stdout_*` readout is kept for the
+// same reason when the source prints.
 //
 // Because exports are GC roots, wasm-opt can strip none of what they pin — a
 // standalone module that used one array and threw once shipped ~21 kB of
@@ -168,6 +169,10 @@ export function stripHostBridgeExports(ctx: CodegenContext): number {
     // publishes the lite body (compiler-synthesized `$Error_struct` / string
     // payloads only, no number formatter), so the #4034 floor is unaffected.
     if (ex.name.startsWith("__exn_render_")) return true;
+    // (#8059) Same argument for the stdout readout: the sink exists only when
+    // the source prints, and `__stdout_prepare`/`__stdout_char` are the only way
+    // an embedder (the playground's browser embedder, wasmtime) sees that output.
+    if (ex.name.startsWith("__stdout_")) return true;
     return !isHostBridgeExportName(ex.name);
   });
   return before - mod.exports.length;
