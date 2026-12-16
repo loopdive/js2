@@ -3,7 +3,8 @@
  * (#7354 O4, O2b) The realm calls the dynamic-value legalization writes: a `js.object.*` contract call
  * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), the test of a
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
- * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}).
+ * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}), and a realm
+ * constructor's call without `new` ({@link requiresNew}).
  */
 import {
   MATH_ID,
@@ -304,6 +305,15 @@ export const typeErrorAnswer = (
   result: IrValueId,
 ): IrInstr[] =>
   typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(instr, "js.value.undefined", [], result));
+
+/** The TypeError of the realm constructor `name` when `instr` calls it without `new`; `undefined` for a `new`. */
+export const requiresNew = (
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  instr: RealmConstruction,
+  name: string,
+  result: IrValueId,
+): IrInstr[] | undefined =>
+  instr.kind === "dyn.construct" ? undefined : typeErrorAnswer(b, instr, `Constructor ${name} requires 'new'`, result);
 
 /**
  * A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. `resultType`: the
