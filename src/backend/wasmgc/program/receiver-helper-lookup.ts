@@ -130,14 +130,18 @@ export function helperLayout(start: number) {
 
     const direct = own.size ? append(false) : -1;
     const inherited = parents.size ? append(true) : -1;
-    const resolve = ({ key, owner }: { key: number; owner?: number }): Instr[] => [
+    type Probe = { key: number; owner?: number };
+    const slotOf = ({ key, owner }: Probe) => (owner === undefined ? own : parents).get(key)!;
+    const resolve = ({ key, owner }: Probe): Instr[] => [
       { op: "global.get", index: key },
       { op: "ref.cast", typeIdx: slots.hashedString },
-      n((owner === undefined ? own : parents).get(key)!),
+      n(slotOf({ key, owner })),
       ...(owner === undefined ? [] : [get(owner)]),
       { op: "call", funcIdx: owner === undefined ? direct : inherited },
     ];
-    return { resolve, direct };
+    return { resolve, direct, slotOf, receiver, resolved: field };
   }
   return { reserve, emit, size: () => size };
 }
+
+export type HelperLookup = ReturnType<ReturnType<typeof helperLayout>["emit"]>;
