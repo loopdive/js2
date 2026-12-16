@@ -119,7 +119,11 @@ import {
   buildParseIntDefinition,
   type ParseNumberBindings,
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
-import { builtinTypeError, hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import {
+  builtinTypeError,
+  hasSourceClosureLayout,
+  readBuiltinRealmGlobal,
+} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   nativeBuiltinFunctionOperands,
   nativeBuiltinFunctionSingletonBinding,
@@ -253,10 +257,7 @@ function heldObject(tx: PhysicalModuleReservations, kernel: NativeBuiltinFunctio
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   const object = d.objects.find((row) => row.id === id);
   return object
-    ? [
-        { op: "call", funcIdx: d.initializer },
-        { op: "global.get", index: object.global },
-      ]
+    ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
@@ -957,10 +958,7 @@ const ROWS = {
       if (!object) fail("global binding requires a held global object");
       return {
         locals: [],
-        body: [
-          { op: "call", funcIdx: kernel.functions.initialize.handle },
-          { op: "global.get", index: tx.physicalIndex(object.global) },
-        ],
+        body: readBuiltinRealmGlobal(nativeBuiltinFunctionOperands(tx, kernel), tx.physicalIndex(object.global)),
       };
     },
   },
@@ -1153,12 +1151,7 @@ const ROWS = {
             : kernel.entries.some((entry) => entry.id === id);
         if (held) return [{ op: "call", funcIdx: binding(id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
-        return (
-          object && [
-            { op: "call", funcIdx: d.initializer },
-            { op: "global.get", index: object.global },
-          ]
-        );
+        return object && readBuiltinRealmGlobal(d, object.global);
       };
       const intrinsicValues = NATIVE_VALUE_INTRINSICS.flatMap((id) => {
         const instrs = value(id);

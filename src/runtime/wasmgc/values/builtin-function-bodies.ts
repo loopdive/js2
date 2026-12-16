@@ -110,6 +110,13 @@ export function ensureBuiltinRealm(d: Pick<BuiltinFunctionBodyOperands, "state" 
     { op: "if", blockType: { kind: "empty" }, then: [call(d.initializer)] },
   ];
 }
+/** A held object may only be read directly after bootstrap has finished. Reload the live global on every read. */
+export function readBuiltinRealmGlobal(
+  d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">,
+  index: number,
+): Instr[] {
+  return [...ensureBuiltinRealm(d), global(index)];
+}
 export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): Instr[] {
   return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
 }
@@ -142,6 +149,16 @@ export function sourceClosureOrdinal(d: { readonly entries: readonly unknown[] }
 export function hasSourceClosureLayout(d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">): Instr[] {
   return [{ op: "call", funcIdx: d.match }, { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "i32.eq" }];
 }
+/** After a closure-root proof, leave the current block for any builtin metadata layout,
+ * including unauthenticated carriers. Only the fallthrough is a source closure. */
+export function branchOnBuiltinMetadata(d: Pick<BuiltinFunctionBodyOperands, "entries">, candidate: number): Instr[] {
+  const metadataTypes = new Set(d.entries.map((entry) => entry.metadataTypeIdx));
+  return [...metadataTypes].flatMap((typeIdx): Instr[] => [
+    get(candidate),
+    { op: "ref.test", typeIdx },
+    { op: "br_if", depth: 0 },
+  ]);
+}
 /**
  * The function-object ordinal of a value: a builtin entry's (1..n) when it is that entry's own singleton of this
  * realm, {@link sourceClosureOrdinal} for a source closure, 0 otherwise. A source closure is the closure root without
@@ -149,7 +166,6 @@ export function hasSourceClosureLayout(d: Pick<BuiltinFunctionBodyOperands, "mat
  * layout can coincide with it (`requireSourceMetadataSeparation`), so the exclusion keeps forgeries out of both arms.
  */
 export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
-  const metadataTypes = [...new Set(d.entries.map((entry) => entry.metadataTypeIdx))];
   return {
     locals: [{ name: "candidate", type: { kind: "anyref" } }],
     body: [
@@ -164,15 +180,7 @@ export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperan
       {
         op: "block",
         blockType: { kind: "empty" },
-        body: [
-          ...metadataTypes.flatMap((typeIdx): Instr[] => [
-            get(1),
-            { op: "ref.test", typeIdx },
-            { op: "br_if", depth: 0 },
-          ]),
-          { op: "i32.const", value: sourceClosureOrdinal(d) },
-          { op: "return" },
-        ],
+        body: [...branchOnBuiltinMetadata(d, 1), { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "return" }],
       },
       ...d.entries.flatMap((entry, index): Instr[] => [
         get(1),
@@ -564,14 +572,16 @@ export function buildBuiltinFunctionSlotDefinition(
           get(0),
           { op: "any.convert_extern" },
           { op: "ref.test", typeIdx: d.objectTypeIdx },
-          { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "return" }] },
+          // Match used to ensure the realm even for an ordinary owner. A poisoned realm still throws.
+          { op: "if", blockType: { kind: "empty" }, then: [...ensureBuiltinRealm(d), get(0), { op: "return" }] },
         ]
       : [];
   const body: Instr[] = [
+    ...ordinaryBag,
     get(0),
     call(d.match),
     { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: [...ordinaryBag, ...builtinFailure(d)] },
+    { op: "if", blockType: { kind: "empty" }, then: builtinFailure(d) },
   ];
   body.push(...builtinRoot(d), {
     op: "struct.get",
