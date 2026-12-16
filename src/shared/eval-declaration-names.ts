@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The declared names of an eval Script (§19.2.1.3), shared by the legacy fold and the IR's literal eval. */
-import { ts } from "../typescript.js";
+import { ts } from "../ts-api.js";
 
 export function addFoldedEvalBindingNames(name: ts.BindingName, names: Set<string>): void {
   if (ts.isIdentifier(name)) {

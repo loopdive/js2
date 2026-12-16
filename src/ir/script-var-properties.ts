@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
-import { scriptGlobalDeclarationKeys } from "../frontend/eval/declaration-names.js";
+import { scriptGlobalDeclarationKeys } from "../shared/eval-declaration-names.js";
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import { isModuleInitVarList } from "../shared/var-declaration-lists.js";
