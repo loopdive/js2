@@ -27,7 +27,11 @@ playground sidebar charts. **Slice 2**: size + loadtime (and the browser-runtime
 runtime, npm-compat perf lanes. Slice 2's blockers are measured below.
 
 Regression tests: `tests/issue-8054-prepared-benchmark-compile.test.ts`, `tests/issue-8054-loadtime-host-free.test.ts`
-(slice 2), plus the updated `tests/issue-3904.test.ts`, `tests/issue-3898.test.ts`, `tests/benchmark-lifecycle.test.ts`.
+(slice 2), plus the updated `tests/issue-3904.test.ts`, `tests/issue-3898.test.ts`, `tests/benchmark-lifecycle.test.ts`. Slice 3 (npm-compat perf
+lanes): `tests/issue-8054-npm-compat-prepared-lanes.test.ts`, plus the updated `tests/npm-compat-performance-specs.test.ts`,
+`tests/issue-5385-npm-native-first-lane.test.ts`, `tests/issue-6851-npm-compat-native-lane-bounded-child.test.ts`,
+`tests/issue-3781-npm-perf-lanes.test.ts`, `tests/issue-4666-npm-perf-pairing.test.ts`,
+`tests/issue-4585-npm-compat-refresh-resilience.test.ts`, `tests/npm-compat-partials.test.ts`.
 
 ## Implementation Plan
 
@@ -313,3 +317,123 @@ artifacts, no `loop` assets, the other kernels measured, and package + validate 
   (`scripts/run-pages-build.mjs`). The committed copies stay the ordinary ones until the next `benchmark-refresh.yml`
   run, so only a local checkout that has not run `pnpm run generate:size-benchmarks` serves a `runtime.js` without
   `instantiateHostFree`, and its live rerun skips the entries.
+
+## Slice 3 plan: npm-compat perf lanes (`scripts/generate-npm-compat-report.mjs`)
+
+Measured on this branch (base #8166 `48353de6e7`, 2026-12-16, local probes in `.tmp`):
+
+- Acorn, Prepared standalone, driver importing `./acorn.mjs`, state inside the exported function, `Number(...)` around
+  the accumulated value: compiles in 226 s, 4.79 MB raw, 0 imports, checksum 422 = Node.
+- The generic driver's binding prelude (`const __pkgNs = { parse }` and the `__pkg.x(...)` calls) is refused inside a
+  function: an object built from named imports, a namespace import and a default import binding are all
+  "identifier … is not in scope"; only a direct call of a named import compiles. Measured on a two-line clsx-shaped
+  package: the direct-call driver compiles and matches Node in both lanes.
+- Packages refuse first on their own code: uuid (`module binding byteToHex has no exact typed storage`), redux
+  (rest/default param), hono/axios/three/tailwindcss/jest/stylelint (an async function declaration), lodash-es,
+  moment, marked, lit, styled-components, cookie (each its own refusal).
+
+Structure:
+
+- **One lane pipeline.** `measurePreparedLane(lane)` replaces `compileStandaloneLane`, `compileNpmCompatPerfLane`,
+  `runStatic` and `runDynamic` (four copies of compile → instantiate → checksum → measure). A lane is data: input mode,
+  sample op, Prepared program, optional static-operation export, optional runtime seed, the Node operation.
+  `buildPreparedLaneBinary` compiles through `compilePreparedBenchmark` (no wasm-opt there) and then runs the existing
+  #6742 budget ladder `optimizeStandaloneLaneBinary` on the raw binary; Acorn's static fold (`foldStaticOperation`)
+  compiles the stage and the residual through the same helper.
+- **Programs.** Bespoke lanes (Acorn, clsx, cookie): `typedEntryProgram(driver)` plus the package file
+  (`packageDriverProgram`). Generic lanes: `resolvedDriverProgram` resolves the driver's file graph with
+  `ModuleResolver`/`resolveAllImports` (standalone options, as `compileProject` does) and hands every file plus the typed
+  entry to the Prepared entry.
+- **Drivers** (`tests/dogfood/npm-compat-perf-specs.mjs`): one export `__npmCompatStandaloneBenchmark` per lane
+  (`(iterations)` / `(iterations, seed)`), state inside it, `Number(...)` around each operation, operations call the
+  imported bindings directly (`bindingPrelude` removed). The unused `__npmCompatStaticOperation` of the generic driver
+  goes.
+- **Records.** Every lane record carries `compilerPath: "prepared-ir"`; a refusal is a failed lane
+  (`compile-error`/`host-import-error`, diagnostic `<stage>: <message>`), never an ordinary-pipeline compile; a run-time
+  abort names its site. `performanceMethodology` and each history point carry `compilerPath`; chart rows too.
+- **JS-host lane ends.** `--lane js-host`, its four bespoke probes, `runHost`, the host import object, the
+  host-only diagnostics (`--diagnostics-only`, `--inspect-boundaries`, `--inspect-result-floor`,
+  `--inspect-constant-floor`) and the ordinary-pipeline inspection flags (`--inspect-wat`, `--inspect-ir`,
+  `--inspect-imports`, `--linked-standalone`) go; `measureJsHostPerf`, `resolveNativeFirstPerfLane` and the JS-host child
+  lane go from `scripts/lib/npm-compat-perf.mjs`. `npmPerfRows` drops the `jsHost` row; the history backfill still reads
+  `jsHost` of earlier reports. Lit's JS-host-only probe is replaced by the generic lane. The per-package
+  `compileOptions` (one entry, `allowFs`) no longer reach a compile: the Prepared helper takes no options.
+- **Workflow.** `npm-compat-refresh.yml` passes no `--lane`; `both` now means the two standalone lanes. No YAML change.
+
+Acceptance: CI runs no JS-host perf lane and no ordinary-pipeline compile in this generator; each lane record says
+`compilerPath: "prepared-ir"`; Acorn's dynamic lane and both clsx lanes measure with checksum = Node; a refusing package
+is a failed row with the refusal. Code quality: one lane pipeline, no duplicated compile/measure arms, no dead JS-host
+branches or flags left.
+
+
+## Result (slice 3)
+
+Local `--perf-only --no-write` runs of the generator on this branch (`abe86dc47a`, base #8166), Node 22.23.5, 4-core box
+shared with another agent, 2026-12-16. Times are wall clock; "compile" is Prepared compile plus wasm-opt (plus the
+static stage for Acorn's static lane). No artifact written.
+
+| Package | Lane | Status | Compile (Prepared / total) | Binary (raw → O4) | Checksum Wasm / Node | Wasm / Node per op | Wasm speed vs V8 |
+|---|---|---|---|---|---|---|---|
+| acorn | standalone-dynamic | measured | 219 s / 340 s | 4.79 MB → 4.85 MB | 422 / 422 | 80.9 ms / 10.5 ms | 12.5 % |
+| acorn | standalone (static fold) | measured | stage 4.79 MB, run once 2.4 s; residual 0.1 s / 227 s | 117 B → 74 B | 422 / 422 | residual `iterations * 422` | n/a (folded) |
+| clsx | standalone | measured | 2.7 s / 6.7 s | 70.7 KB → 59.1 KB | 7 / 7 | 0.17 µs / 0.03 µs | 14.5 % |
+| clsx | standalone-dynamic | measured | 1.5 s / 4.7 s | 71.3 KB → 60.1 KB | 14 / 14 | 0.37 µs / 0.07 µs | 18.7 % |
+| uuid (generic graph) | both | failed (compile-error) | 0.6 s | — | — | — | `refused: module binding byteToHex has no exact typed storage: unsupported` |
+| cookie | both | failed (compile-error) | 0.7 s | — | — | — | `refused: ir/from-ast: property assignment on closure()->dynamic is not in slice 4 (<module-init>__closure_3)` |
+
+Every lane record carries `compilerPath: "prepared-ir"`, all measured binaries have 0 imports, the history point carries
+`compilerPath` and `optimizationLevels: { standalone: 4 }`. Acorn's O4 took 115 s.
+
+Tests: the files listed at the top pass (pre-push hook, each alone). `issue-4585` "reuses the ambient parseInt slot"
+failed on main `8705b0ba37` too: parseInt is native since #6708 (no `env.parseInt` import), and the test called the raw
+export with a JS string, which reads `NaN`; it now checks for no ambient import and calls through `wrapCompiledExports`.
+`dogfood/npm-compat-upstream-sources` "refuse missing adapter results" (a workflow text pin) fails on main and here alike.
+No reviewer agent could be spawned from this session: the adversarial review is still owed before the hold is released.
+
+## Review of slice 3 (fresh context, verdict FAIL) and resolution
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 (high) | `resolvedDriverProgram` flattened the file graph but dropped the importer → specifier → target edges `compileProject` keeps (#3654), so a bare specifier such as `import { twice } from "dep"` failed (`direct call to "twice" has no exact AST-site plan`) | `keyedProjectGraph` (`src/resolve.ts`) now keys a resolved graph and its edges for both `compileProject` and the generator (the duplicate loop in `compileProject` is gone). `PreparedBenchmarkProgram.projectResolutions` reaches the Prepared entry through a new `Test262CompileOptions.projectResolutions`, which `present` hands to `analyzeMultiSource`. The driver programs moved to `scripts/lib/npm-compat-driver-program.mjs`; test "a package graph resolved on disk keeps its bare-specifier edges" (two packages, `pkg` imports `dep` by name) compiles and returns 9, and refuses without the edges |
+| 2 | `hostBlocked`, from the ordinary package-entry compile, still chose in-process vs child | `resolveStandalonePerfLanes({ bounded })`; a refresh always measures a generic lane in the bounded child (`bounded: !perfOnly`, budget `PERF_LANE_BUDGET_MS` = 120 s); the `report` parameter is gone from `perfNpmCompatPackage`. #6660 test updated. (Corrected by the second review: on main only a host-blocked package ran in the child, with its package-entry harness budget (120 s default, 180 s workloads, 600 s typescript); an unblocked one ran in process, unbudgeted. The budget rule and its measurement are below.) |
+| 3 | `npm-compat-chart.js` ignored the history points' `compilerPath` | A series breaks where the compile path changes (line and fill per segment) and a dashed marker titled "Compile path switched to prepared-ir" marks the switch. `pathSegments` mirrors `performance.html`'s, which lives in a classic inline script and cannot be imported. Test `tests/issue-8054-npm-compat-chart-path-switch.test.ts` |
+| 4 | Driver-shape refusals ("identifier `__pkg` … is not in scope") blamed the package | `labelDriverShapeRefusal` prefixes `driver: ` when the refusal names the spec's default or namespace binding; issue #8093 filed for the IR gap |
+| 5 | A setup failure was labelled `compilerPath: "prepared-ir"` | `failedLane` omits `compilerPath` for a failure in a harness phase before any compile (`phase: "setup"` or `"resolve"`) |
+| 6 | Open issues cited removed generator flags | Dated note in #3780, #4121, #6879, #7016, #6849 |
+| 7 | The #4585 parseInt test change is off-topic | Kept: the same file's other test pins this PR's generator, so the pre-push hook runs the whole file, and main's parseInt test fails on main `aecce7f1c2` (`expected [] to have a length of 1`). #6742's test now also pins the deleted #3781 receipt edge: the Flatten omission counts at O4 only, and no other O4 warning does |
+
+Re-measured with and without the edges (static lane, Node 24, 2026-12-16, this branch with main `aecce7f1c2`):
+marked, react, react-dom, hono, lodash, lodash-es, axios, uuid, redux, styled-components, moment and three refuse
+identically either way, on their own code; react-dom (1 bare edge), axios (54) and styled-components (4) have bare
+edges but refuse before them. Only lit changed: without the edges, `class I evaluates its extends clause at its
+definition`; with them, `export CSSResult has no local binding the Prepared path plans` (the re-export gap
+styled-components hits too). So no first refusal measured today was caused by the harness except lit's. Generator
+`--perf-only` runs: uuid (`byteToHex` storage), marked (#7842), react-dom (`module` storage), cookie
+(closure property assignment) fail as before.
+
+## Second review of slice 3 (fresh context, verdict PASS WITH NITS) and resolution
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | The 120 s child budget was not "what every run used" (see the correction above); every generic lane of a refresh now pays a child: tsx cold start, resolve, Prepared compile, wasm-opt (75 % of the budget) and measurement | Measured (2026-12-16, this branch with main `22c24b2586`, Node 22.23.5, 4-core box, otherwise idle). Lane child alone (`--perf-only --lane standalone-static --lane-budget-ms 120000`, the command the parent spawns): uuid 16.4 s, lodash-es 15.0 s, three 15.6 s (two or three run at once), jsdom 33.2 s, typescript 32.0 s; Prepared refusal after 0.8-14.4 s in each. A whole refresh of uuid's static lane (`--only uuid --no-write --lane standalone-static`, the package entry plus the child) took 43 s. Rule: the budget stays 120 s, sized for the child's fixed cost (≤ 33 s measured) plus a Prepared compile of a small graph; no generic package compiles on the Prepared path today, so no measurement asks for more. When one compiles and overruns, its row names the overrun phase (`laneBudgetOverrun`), and the budget is raised for that package from its measured child time, as #6742's ladder already trades `-O` level for time inside it |
+| 2 | Acorn runs in process, unbudgeted, as on main | Kept: its Prepared compile plus O4 measured 219-340 s, so a bound would need ~600 s and a runner slower than this box could lose the only measured large row. Listed under Remaining |
+| 3 | `projectResolutions` reached `buildProjectModuleResolutionLookup` unchecked | `checkProjectResolutions` (`src/test262/test262-prepared-entry.ts`) runs beside `sourceGraph`: every importer and target must be a string naming a supplied source, else `invalidRequest`. Test "rejects import edges whose importer or target is not a supplied source" |
+| 4 | The website's JS-host view looked current | The toggle reads "JS host (ended)" with a title when the current report has no JS-host lane. Test in `tests/issue-8054-npm-compat-chart-path-switch.test.ts` |
+| 5 | #6702 and #6876 cite removed flags | Dated notes added (`--inspect-wat`, `--lane js-host`) |
+| 6 | Concurrent local runs share the driver file name | The driver file name carries `process.pid` |
+
+## Remaining after slice 3
+
+- Most packages refuse on the Prepared path before the driver matters (list in the slice 3 plan); each is a failed row
+  with its refusal until the IR covers it.
+- Generic specs that need a namespace or default import (lodash, webpack, moment, jest, stylelint, tailwindcss) will
+  refuse on "identifier … is not in scope" even once their package compiles: an import binding other than a named one
+  is not visible inside a Prepared function body (#8093). The row says `driver: …`.
+- react's driver refuses `identifier "version" is not in scope`: a named import of a CommonJS package read as a value,
+  not a call. Not labelled as the driver's; not investigated.
+- The website's npm-compat card still has a JS-host speed column; it shows no value now, and the toggle says "(ended)".
+- Acorn's lanes (and the cheap clsx and cookie lanes) run in the generator's process with no wall-clock budget, as on
+  main: Acorn's Prepared compile plus O4 takes 219-340 s here. A hang there stalls the refresh until the job timeout.
+- Rows carried forward from earlier reports (stale packages) keep their ordinary-pipeline standalone rows without
+  `compilerPath` until the package is measured again.
+- Slice 2 items (Wasmtime lanes, host-call benches outside `run.ts`, Wasmtime module-size rows) are unchanged.

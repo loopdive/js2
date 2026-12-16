@@ -39,3 +39,10 @@ numbers). Where the time goes is not measured yet.
 
 - Profile one op (`--inspect-wat` / a sampling profiler) and name the top
   three cost centres with numbers; file or fix the largest.
+
+## Note (2026-12-16): generator flag removed in #8054
+
+`scripts/generate-npm-compat-report.mjs` no longer has `--inspect-wat` (#8054 slice 3 moved the npm-compat perf lanes
+to the Prepared path). `--inspect-binary <path>` still writes a lane's unoptimized binary, and `--profile-runtime wasm`
+still profiles a lane; WAT of the ordinary pipeline comes from compiling the package entry with the public API
+(`compileProject(entry, { emitWat: true })`), outside the generator.
