@@ -33,7 +33,7 @@ Where a finding was already tracked, it is listed below instead of filed again.
 | #7939 `JSON.parse(s).a.b` throws TypeError when the chain starts on the call | bug | high |
 | #7940 JSON.stringify writes an undefined-valued property as `null` | bug | medium |
 | #7941 Runtime TypeError escapes WASI `_start` without a message | bug | medium |
-| #8043 Growing a sealed / non-extensible object's property table deletes all its properties (direct pipeline, gc and standalone; found in the #8001 review, 2026-12-16) | bug | high |
+| #8043 Growing a sealed / non-extensible object's property table deletes all its properties (direct pipeline, gc and standalone; found in the #8001 review, 2026-12-16). Fixed for standalone in PR #8134, which carries the issue file; gc keeps the bug by owner decision 2026-12-16 | bug | high |
 | #7942 Split `from-ast.ts` / `select.ts` / `integration.ts`; subfolders for `src/codegen/` | code quality | high |
 | #7943 Docs and issue-corpus drift (ROADMAP, repo name, `id: $NEW`, stale claims) | docs / process | medium |
 | #7944 Embeddable compile API for edge hosts (Mosaic file registry) | feature | medium |
