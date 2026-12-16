@@ -271,8 +271,9 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  // The symbol-free concat algorithm cannot serve a call here. A read of the property alone still returns the builtin.
-  if (namesSymbol) methodValues.delete("concat");
+  // A `Symbol` binding of the program's own refuses ToPrimitive (`toPrimitive`), which String.prototype.concat's
+  // ToString of an object needs. A read of `concat` there holds no concat as a value; the read still returns it.
+  if (namesSymbol && !realmFamilies.has("symbol")) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
   // (#7978) A TypedArray is a view on an ArrayBuffer, which `buffer` reads.
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer");

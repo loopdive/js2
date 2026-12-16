@@ -349,6 +349,14 @@ export function objectStatic(
         result,
         CARRIER,
       );
+    case "is": {
+      // §20.1.2.10: SameValue(O1, O2), which converts neither operand.
+      const same = b.fresh();
+      return [
+        realmCall("js.object.same-value", [first, second], same),
+        b.intrinsic(instr, "js.boolean.box", [same], result),
+      ];
+    }
     case "freeze":
     case "seal":
     case "preventExtensions": {
