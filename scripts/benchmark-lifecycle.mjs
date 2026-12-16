@@ -286,6 +286,25 @@ function validateRuntimeRows(rows, label, keyOf, expectedMode) {
   });
 }
 
+/** (#8054) The playground sidebar charts measure the Prepared whole-program path and say so on every row. */
+function validatePlaygroundRows(rows, label, expectedMode) {
+  const paths = validateRuntimeRows(rows, label, (row) => row.path, expectedMode);
+  for (const [index, row] of rows.entries()) {
+    if (row.compilerPath !== "prepared-ir") throw new Error(`${label}[${index}].compilerPath must be "prepared-ir"`);
+  }
+  return paths;
+}
+
+/**
+ * (#8054) Size, load-time and Wasmtime rows are still compiled by the ordinary pipeline (slice 2 of #8054 moves
+ * them). A row says so; artifacts from before the tag carry no `compilerPath`.
+ */
+function assertOrdinaryRow(row, label) {
+  if (row.compilerPath !== undefined && row.compilerPath !== "ordinary") {
+    throw new Error(`${label}.compilerPath must be "ordinary" until #8054 slice 2 moves this lane`);
+  }
+}
+
 function validateWasmtimeRows(rows) {
   const scenariosByName = new Map();
   validateRuntimeRows(rows, "benchmarks/results/wasm-host-wasmtime-hot-runtime.json", (row) =>
@@ -295,6 +314,7 @@ function validateWasmtimeRows(rows) {
     if (row.scenario !== "cold" && row.scenario !== "warm") {
       throw new Error(`benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}].scenario must be cold or warm`);
     }
+    assertOrdinaryRow(row, `benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}]`);
     if (!scenariosByName.has(row.name)) scenariosByName.set(row.name, new Set());
     scenariosByName.get(row.name).add(row.scenario);
     finitePositive(row.javyUs, `benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}].javyUs`);
@@ -376,6 +396,35 @@ function validateWasmtimeModuleSizeRows(rows) {
   }
 }
 
+/** (#8054) The lanes `benchmarks/run.ts` measures; `Strategy` in `benchmarks/harness.ts` is the same list. */
+const INTERNAL_STRATEGIES = new Set(["js", "gc-native", "linear-memory"]);
+/** A lane that ended with the JS-host sunset (#8054): it stays readable in history points from before the switch. */
+const RETIRED_HISTORY_STRATEGIES = new Set(["host-call"]);
+const PREPARED_COMPILER_PATH = "prepared-ir";
+
+/** Timing fields a measured row fills; a paused row has a zero median and leaves the others zero or absent. */
+const ROW_TIMINGS = Object.freeze(["totalMs", "avgMs", "p95Ms"]);
+/** Fields only a measured or failed row may carry: a paused row compiled and ran nothing. */
+const MEASUREMENT_FIELDS = Object.freeze(["status", "error", "failedPhase", "binarySize", "compileMs", "optimizeMs"]);
+
+/** (#8054) A paused row is neither a measurement nor a failure. */
+function assertUnmeasured(row, label) {
+  if (row.medianMs !== 0) throw new Error(`${label}.medianMs must be 0 on a paused row`);
+  for (const field of ROW_TIMINGS) {
+    if (row[field] !== undefined && row[field] !== 0) throw new Error(`${label}.${field} must be 0 on a paused row`);
+  }
+  for (const field of MEASUREMENT_FIELDS) {
+    if (row[field] !== undefined) throw new Error(`${label}.${field} must be absent on a paused row`);
+  }
+}
+
+/** A UTC timestamp exactly as `Date.prototype.toISOString` writes it. */
+function isIsoTimestamp(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
 export function validateInternalSuite(rows) {
   const strategies = new Map();
   validateUniqueRows(
@@ -383,25 +432,29 @@ export function validateInternalSuite(rows) {
     "benchmarks/results/latest.json",
     (row) => (typeof row.name === "string" && typeof row.strategy === "string" ? `${row.name}:${row.strategy}` : null),
     (row, label) => {
-      // (#3904 prerequisite) A benchmark strategy that ERRORED is recorded as a
-      // placeholder row — all-zero timings plus `status: "failed"` and an
-      // `error` message — instead of being dropped from the results entirely.
-      // Such a row is legal but carries no timings, so it is exempt from the
-      // positive-median check while still being required to explain itself.
+      // (#3904) A benchmark strategy that ERRORED is recorded as a placeholder
+      // row — all-zero timings plus `status: "failed"` and an `error` message —
+      // instead of being dropped from the results entirely. (#8054) A Wasm lane
+      // of a series that waits for a capability records `pausedUntil` instead.
+      // Neither carries timings, so both are exempt from the positive-median
+      // check while still being required to explain themselves.
       //
       //   absent row  = strategy not applicable (deliberately skipped)
       //   failed row  = strategy is BROKEN
+      //   paused row  = strategy waits for the named issue
       //
       // Only the `js` reference must always produce a real measurement; a
-      // failed JS row means the comparison itself is meaningless.
-      //
-      // This validator change MUST land on `main` BEFORE the harness starts
-      // emitting such rows. `benchmark-refresh.yml` deliberately validates the
-      // candidate snapshot with the BASELINE's copy of this script on
-      // `pull_request` (see the `lifecycle=` selection in that workflow), so a
-      // PR cannot weaken its own gate. The consequence is that an artifact
-      // FORMAT change cannot go green in the same PR that teaches the validator
-      // about it — hence this split.
+      // failed JS row means the comparison itself is meaningless. (#8054) Every
+      // Wasm row names its compile path, and the only one CI measures is the
+      // Prepared whole-program path.
+      if (!INTERNAL_STRATEGIES.has(row.strategy)) {
+        throw new Error(`${label}.strategy must be one of ${[...INTERNAL_STRATEGIES].join(", ")}`);
+      }
+      if (row.strategy === "js") {
+        if (row.compilerPath !== undefined) throw new Error(`${label}.compilerPath must be absent on the JS row`);
+      } else if (row.compilerPath !== PREPARED_COMPILER_PATH) {
+        throw new Error(`${label}.compilerPath must be "prepared-ir" on a Wasm row`);
+      }
       if (row.status === "failed") {
         if (row.strategy === "js") {
           throw new Error(`${label} records a failed JS reference row; the JS baseline must always measure`);
@@ -409,6 +462,12 @@ export function validateInternalSuite(rows) {
         if (typeof row.error !== "string" || row.error.length === 0) {
           throw new Error(`${label}.error must be a non-empty message on a failed row`);
         }
+      } else if (row.pausedUntil !== undefined) {
+        if (row.strategy === "js") throw new Error(`${label} pauses the JS reference row`);
+        if (typeof row.pausedUntil !== "string" || !/^#\d+$/.test(row.pausedUntil)) {
+          throw new Error(`${label}.pausedUntil must name the issue it waits for (#NNNN)`);
+        }
+        assertUnmeasured(row, label);
       } else {
         finitePositive(row.medianMs, `${label}.medianMs`);
       }
@@ -418,6 +477,64 @@ export function validateInternalSuite(rows) {
   );
   for (const [name, available] of strategies) {
     if (!available.has("js")) throw new Error(`Internal benchmark ${name} is missing its JS reference row`);
+  }
+}
+
+/**
+ * (#8054) `history.json` is the trend series. A point records `compilerPaths` (strategy → path) from the switch to
+ * the Prepared path on, so the step in a series is labelled; a point without it predates the switch. Once a point
+ * names the Prepared path, every later point must too, for every Wasm strategy it measures.
+ */
+export function validateInternalHistory(history) {
+  const label = "benchmarks/results/history.json";
+  if (!Array.isArray(history)) throw new Error(`${label} must contain an array`);
+  let switched = false;
+  let previous = "";
+  for (const [index, point] of history.entries()) {
+    const pointLabel = `${label}[${index}]`;
+    if (!point || !isIsoTimestamp(point.timestamp)) {
+      throw new Error(`${pointLabel}.timestamp must be an ISO 8601 UTC timestamp (YYYY-MM-DDTHH:mm:ss.sssZ)`);
+    }
+    if (point.timestamp < previous) throw new Error(`${pointLabel} is out of timestamp order`);
+    previous = point.timestamp;
+    if (!point.benchmarks || typeof point.benchmarks !== "object" || Array.isArray(point.benchmarks)) {
+      throw new Error(`${pointLabel}.benchmarks must contain an object`);
+    }
+    const paths = point.compilerPaths;
+    if (paths !== undefined) {
+      if (!paths || typeof paths !== "object" || Array.isArray(paths)) {
+        throw new Error(`${pointLabel}.compilerPaths must contain an object`);
+      }
+      for (const [strategy, path] of Object.entries(paths)) {
+        if (strategy === "js" || !INTERNAL_STRATEGIES.has(strategy) || path !== PREPARED_COMPILER_PATH) {
+          throw new Error(
+            `${pointLabel}.compilerPaths.${strategy} must be a Wasm strategy on "${PREPARED_COMPILER_PATH}"`,
+          );
+        }
+      }
+      const measured = new Set(Object.values(point.benchmarks).flatMap((strategies) => Object.keys(strategies ?? {})));
+      for (const strategy of Object.keys(paths)) {
+        if (!measured.has(strategy)) {
+          throw new Error(`${pointLabel}.compilerPaths.${strategy} names a strategy the point does not measure`);
+        }
+      }
+      switched = true;
+    }
+    for (const [name, strategies] of Object.entries(point.benchmarks)) {
+      for (const [strategy, medianMs] of Object.entries(strategies ?? {})) {
+        const rowLabel = `${pointLabel}.benchmarks.${name}.${strategy}`;
+        const known = INTERNAL_STRATEGIES.has(strategy) || (!switched && RETIRED_HISTORY_STRATEGIES.has(strategy));
+        if (!known)
+          throw new Error(`${rowLabel} is not a measured strategy${switched ? " after the Prepared switch" : ""}`);
+        // Failed and paused lanes stay out of the trend series, so every recorded median is a measurement.
+        if (typeof medianMs !== "number" || !Number.isFinite(medianMs) || medianMs <= 0) {
+          throw new Error(`${rowLabel} must be a finite positive median`);
+        }
+        if (switched && strategy !== "js" && paths?.[strategy] !== PREPARED_COMPILER_PATH) {
+          throw new Error(`${rowLabel} follows the Prepared switch but does not name its compile path`);
+        }
+      }
+    }
   }
 }
 
@@ -445,6 +562,7 @@ function sizeEntries(document, label) {
   for (const [key, row] of rows) {
     if (keys.has(key)) throw new Error(`${label} contains duplicate size row: ${key}`);
     keys.add(key);
+    assertOrdinaryRow(row, `${label}.${key}`);
     for (const metric of [
       "jsSizeRaw",
       "jsSizeGzip",
@@ -492,6 +610,7 @@ function loadtimeArtifactPaths(root, document) {
     if (!row || typeof row.name !== "string" || row.name.length === 0) throw new Error(`${label}.name is missing`);
     if (names.has(row.name)) throw new Error(`Duplicate loadtime benchmark: ${row.name}`);
     names.add(row.name);
+    assertOrdinaryRow(row, label);
     paths.push(safeLoadtimeAsset(root, row.jsUrl, ".mjs", `${label}.jsUrl`));
     paths.push(safeLoadtimeAsset(root, row.wasmUrl, ".wasm", `${label}.wasmUrl`));
   }
@@ -507,25 +626,22 @@ function validateCanonicalArtifacts(root) {
   const latest = readJson(resultPath(absoluteRoot, "latest.json"), "benchmarks/results/latest.json");
   validateInternalSuite(latest);
 
-  const history = readJson(resultPath(absoluteRoot, "history.json"), "benchmarks/results/history.json");
-  if (!Array.isArray(history)) throw new Error("benchmarks/results/history.json must contain an array");
+  validateInternalHistory(readJson(resultPath(absoluteRoot, "history.json"), "benchmarks/results/history.json"));
 
-  const playgroundWarmPaths = validateRuntimeRows(
+  const playgroundWarmPaths = validatePlaygroundRows(
     readJson(
       resultPath(absoluteRoot, "playground-benchmark-sidebar.json"),
       "benchmarks/results/playground-benchmark-sidebar.json",
     ),
     "benchmarks/results/playground-benchmark-sidebar.json",
-    (row) => row.path,
     "warm",
   );
-  const playgroundNoJitPaths = validateRuntimeRows(
+  const playgroundNoJitPaths = validatePlaygroundRows(
     readJson(
       resultPath(absoluteRoot, "playground-benchmark-sidebar-no-jit.json"),
       "benchmarks/results/playground-benchmark-sidebar-no-jit.json",
     ),
     "benchmarks/results/playground-benchmark-sidebar-no-jit.json",
-    (row) => row.path,
     "no-jit",
   );
   if (JSON.stringify([...playgroundWarmPaths].sort()) !== JSON.stringify([...playgroundNoJitPaths].sort())) {

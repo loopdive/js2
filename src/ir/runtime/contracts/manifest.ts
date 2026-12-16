@@ -522,6 +522,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.string-char-code-at",
   "js.object.string-last-index-of",
   "js.object.string-substring",
+  "js.object.string-starts-with",
+  "js.object.string-ends-with",
   "js.object.string-repeat",
   "js.object.string-to-lower",
   "js.object.string-to-upper",
@@ -567,6 +569,14 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.proxy-create",
   "js.object.proxy-target",
   "js.object.proxy-handler",
+  "js.object.create-promise",
+  "js.object.promise-state",
+  "js.object.promise-result",
+  "js.object.promise-settle",
+  "js.object.promise-react",
+  "js.object.promise-claim",
+  "js.object.enqueue-job",
+  "js.object.take-jobs",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -678,6 +688,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.string-char-code-at",
   "native.js.object.string-last-index-of",
   "native.js.object.string-substring",
+  "native.js.object.string-starts-with",
+  "native.js.object.string-ends-with",
   "native.js.object.string-repeat",
   "native.js.object.string-to-lower",
   "native.js.object.string-to-upper",
@@ -723,6 +735,14 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.proxy-create",
   "native.js.object.proxy-target",
   "native.js.object.proxy-handler",
+  "native.js.object.create-promise",
+  "native.js.object.promise-state",
+  "native.js.object.promise-result",
+  "native.js.object.promise-settle",
+  "native.js.object.promise-react",
+  "native.js.object.promise-claim",
+  "native.js.object.enqueue-job",
+  "native.js.object.take-jobs",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

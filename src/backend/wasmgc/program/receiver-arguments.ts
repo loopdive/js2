@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { isLocalAccess, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import {
+  isLocalAccess,
+  rewriteChildren,
+  walkChildren,
+  walkInstructionDag,
+} from "../../../wasm/model/instruction-walk.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -75,7 +80,7 @@ type View = NonNullable<ReturnType<typeof receiverView>>;
 
 // Require the private method-tag test and both original miss branches.
 // The original dispatcher and the closure argument remain untouched.
-function guardedBridge(block: Block, types: ReturnType<typeof indexPhysicalTypes>["entries"]) {
+export function guardedBridge(block: Block, types: ReturnType<typeof indexPhysicalTypes>["entries"]) {
   const [arg, test, eqz, miss, again, cast, read, tag, ne, wrong] = block.body;
   if (
     block.blockType.kind !== "empty" ||
@@ -357,5 +362,79 @@ export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArg
       ],
     };
   }
-  return entries;
+  // Fold small bit-producing methods into the existing checked hit. The
+  // public entry still serves arbitrary receivers and first-class calls.
+  const inlined = new Map<number, number>();
+  for (const [id, wrapper] of wrappers) {
+    const bridge = bridges.get(id)!;
+    const entry = entries.get(bridge.entry)!;
+    const view = views.get(bridge.entry)!;
+    const replacement = inlinePredicate(functions[wrapper]!, bridge.sig, functions[entry]!, view.sig, entry, target);
+    if (!replacement) continue;
+    functions[wrapper] = replacement;
+    inlined.set(wrapper, entry);
+  }
+  return { entries, inlined };
+}
+
+// Inline only a tail hit returning an unboxed bit. Preserve the receiver
+// check, closure cast and dynamic miss. Additional wrapper locals are fresh
+// on every invocation, so no loop reset or rewriting of returns is needed.
+function inlinePredicate(
+  wrapper: WasmFunction,
+  caller: FuncTypeDef,
+  method: WasmFunction,
+  callee: FuncTypeDef,
+  entry: number,
+  target: Target,
+): WasmFunction | undefined {
+  const block = wrapper.body[0];
+  if (
+    block?.op !== "block" ||
+    caller.results.length !== 1 ||
+    caller.results[0]?.kind !== "i32" ||
+    callee.results.length !== 1 ||
+    callee.results[0]?.kind !== "i32" ||
+    block.body.at(-1)?.op !== "return" ||
+    target(block.body.at(-2)) !== entry ||
+    method.locals.length > 16 ||
+    (method.body.at(-1)?.op !== "unreachable" && method.body.at(-1)?.op !== "return")
+  )
+    return;
+  // The self argument must be unused. Evaluate its original checked cast
+  // regardless. Every other argument (including the layout) must be a
+  // simple, read-only local. No operand, call or mutation is reordered.
+  const n = callee.params.length + 1,
+    m = caller.params.length + 1;
+  const args = block.body.slice(12, -2);
+  if (!local(block.body[10], 1) || block.body[11]?.op !== "ref.cast" || args.length !== n - 1) return;
+  const map = [-1];
+  for (const arg of args) {
+    if (arg.op !== "local.get" || arg.index >= m) return;
+    map.push(arg.index);
+  }
+  // A shared arm is encoded at every use. Bound the number of emitted
+  // instructions, even for an exponentially shared graph.
+  const pending = [method.body];
+  let budget = 80;
+  while (pending.length) {
+    for (const op of pending.pop()!) {
+      if (
+        --budget < 0 ||
+        "depth" in op ||
+        op.op === "br_table" ||
+        op.op === "try" ||
+        op.op === "try_table" ||
+        op.op === "return_call" ||
+        op.op === "return_call_ref" ||
+        op.op === "loop"
+      )
+        return;
+      if (isLocalAccess(op) && (op.index === 0 || (op.index < n && op.op !== "local.get"))) return;
+      walkChildren(op, (child) => pending.push(child));
+    }
+  }
+  const hit = remap(method.body, (l) => (l < n ? map[l]! : m + l - n));
+  const body: Instr[] = [...block.body.slice(0, 12), { op: "drop" }, ...hit];
+  return { ...wrapper, locals: method.locals, body: [{ ...block, body }, ...wrapper.body.slice(1)] };
 }

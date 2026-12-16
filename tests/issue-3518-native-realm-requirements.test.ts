@@ -77,6 +77,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.getOwnPropertyNames%",
       "%Object.getPrototypeOf%",
       "%Object.hasOwn%",
+      "%Object.is%",
       "%Object.isExtensible%",
       "%Object.isFrozen%",
       "%Object.isSealed%",
@@ -186,6 +187,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get Symbol.prototype.description%",
       // (#8040) Promise: the constructor's TypeErrors
       "%Promise%",
+      // (#8071) then, catch and the resolving functions' built-ins
+      "%Promise.prototype.catch%",
+      "%Promise.prototype.then%",
+      "%PromiseResolveFunctions%",
+      "%PromiseRejectFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",

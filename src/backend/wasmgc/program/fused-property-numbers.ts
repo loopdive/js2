@@ -125,7 +125,12 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
               out.push({ ...op, funcIdx: builtin });
               continue;
             }
-            if (object !== undefined && fromProperty(ops, i - 1)) {
+            // A parameter on the right can supply the object witness too.
+            // Test its actual value after the property read, even when mutated.
+            const sig = entries[fn.typeIdx]?.definition;
+            const parameter =
+              right?.op === "local.get" && sig?.kind === "func" && sig.params[right.index]?.kind === "anyref";
+            if (object !== undefined && (fromProperty(ops, i - 1) || (parameter && fromProperty(ops, i - 2)))) {
               field ??= append(readIdentityComparison(type, { kind: "guarded", object, strictEq: identity.strictEq }));
               out.push({ ...op, funcIdx: field });
               continue;

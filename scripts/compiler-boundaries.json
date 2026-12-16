@@ -359,6 +359,7 @@
         "src/backend/wasmgc/program/literal-field-tests.ts",
         "src/backend/wasmgc/program/literal-property-key.ts",
         "src/backend/wasmgc/program/receiver-arguments.ts",
+        "src/backend/wasmgc/program/record-construction.ts",
         "src/backend/wasmgc/program/receiver-helper-lookup.ts",
         "src/backend/wasmgc/program/receiver-helper-sites.ts",
         "src/backend/wasmgc/program/receiver-layout-bodies.ts",
@@ -2520,6 +2521,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/predicate-flow.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/fused-property-numbers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2631,6 +2637,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/receiver-arguments.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-construction.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -16274,6 +16285,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-affix-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18735,6 +18751,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-reverse.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-number-format-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19616,6 +19637,21 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-proxies.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/ir/program/dynamic-promise-jobs.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-promise-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-promises.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

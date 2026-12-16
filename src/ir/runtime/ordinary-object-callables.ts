@@ -163,6 +163,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
   "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
+  // (#8071) A promise (§27.2.6): a new pending one, its state (-1 for any other value), its result, its settlement
+  // (answering the reactions it held), a reaction's append and an [[AlreadyResolved]] record's claim; and the realm's
+  // job queue: a job's append and the queued jobs taken whole (null for none).
+  "js.object.create-promise": declaration("js.object.create-promise", [], [EXTERNAL]),
+  "js.object.promise-state": declaration("js.object.promise-state", [EXTERNAL], [FLAGS]),
+  "js.object.promise-result": declaration("js.object.promise-result", [EXTERNAL], [EXTERNAL]),
+  "js.object.promise-settle": declaration("js.object.promise-settle", [EXTERNAL, FLAGS, EXTERNAL], [EXTERNAL]),
+  "js.object.promise-react": declaration("js.object.promise-react", [EXTERNAL, EXTERNAL], []),
+  "js.object.promise-claim": declaration("js.object.promise-claim", [EXTERNAL], [BOOLEAN]),
+  "js.object.enqueue-job": declaration("js.object.enqueue-job", [EXTERNAL], []),
+  "js.object.take-jobs": declaration("js.object.take-jobs", [], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
@@ -297,6 +308,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-last-index-of": declaration("js.object.string-last-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
   // (#7693) The substring between two positions, clamped to the string and ordered.
   "js.object.string-substring": declaration("js.object.string-substring", [EXTERNAL, I32, I32], [EXTERNAL]),
+  // (#8056) Whether the search string occurs at, or ends at, a position clamped to the string.
+  "js.object.string-starts-with": declaration("js.object.string-starts-with", [EXTERNAL, EXTERNAL, I32], [BOOLEAN]),
+  "js.object.string-ends-with": declaration("js.object.string-ends-with", [EXTERNAL, EXTERNAL, I32], [BOOLEAN]),
   // (#8055) `count` copies of a string; the caller validated the count and the result length.
   "js.object.string-repeat": declaration("js.object.string-repeat", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),

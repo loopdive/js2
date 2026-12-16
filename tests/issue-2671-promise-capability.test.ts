@@ -26,8 +26,7 @@
 // under #2976 (per-reference closure identity) — see the issue files.
 
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function runHost(source: string, fn = "test"): Promise<unknown> {
   const result = await compile(source, { fileName: "t.ts" });

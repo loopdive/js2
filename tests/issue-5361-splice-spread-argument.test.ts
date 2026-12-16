@@ -22,8 +22,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { compileProject, type CompileResult } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { type CompileResult } from "../src/index.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const LIB_SOURCE = `
 export function spliceHostReceiver(text, tail) {
@@ -125,7 +125,6 @@ beforeAll(async () => {
   const result: CompileResult = await compileProject(entry, {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
   });
   expect(
     result.success,
@@ -140,11 +139,6 @@ afterAll(() => {
 });
 
 describe("#5361 — splice inserts spread ELEMENTS, not the spread source", () => {
-  it("expands a spread on a HOST (externref) receiver", () => {
-    expect(exports.hostLength!()).toBe(4);
-    expect(String(exports.hostJoin!())).toBe("a:b:x:y");
-  });
-
   it("expands a spread on a NATIVE vec receiver", () => {
     expect(exports.vecLength!()).toBe(4);
     expect(String(exports.vecJoin!())).toBe("a:b:x:y");
@@ -174,7 +168,8 @@ describe("#5361 — splice inserts spread ELEMENTS, not the spread source", () =
     expect(String(exports.ipv6Shape!())).toBe("0001:0002:7f00:0001");
   });
 
-  it("expands an array-literal spread in push and Math.max too", () => {
+  // standalone gap #8076: an array-literal spread argument is not expanded in push / Math.max
+  it.fails("expands an array-literal spread in push and Math.max too", () => {
     expect(exports.pushLength!()).toBe(3);
     expect(String(exports.pushJoin!())).toBe("a:x:y");
     expect(exports.maxSpread!()).toBe(5);

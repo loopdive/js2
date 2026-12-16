@@ -1326,11 +1326,23 @@ class PerfBenchmarkChart extends HTMLElement {
         // its own loop. Render it as a named "unverified" bar instead of a
         // ratio. If the JS baseline itself is implausible, it is the
         // denominator of every bar in the chart, so no bar here is meaningful.
+        //
+        // (#8054) A fourth state: a lane paused until a capability lands
+        // records `pausedUntil` and no timings. It is named, like a failed
+        // lane, so a pause is not mistaken for an inapplicable strategy.
         const baselineBad = jsRow.implausible === true;
         ratios = filtered
-          .filter((row) => row?.strategy && row.strategy !== "js" && (row.medianMs > 0 || row.status === "failed"))
+          .filter(
+            (row) =>
+              row?.strategy &&
+              row.strategy !== "js" &&
+              (row.medianMs > 0 || row.status === "failed" || typeof row.pausedUntil === "string"),
+          )
           .map((row) => {
             if (row.status === "failed") return { name: row.strategy, ratio: 0, label: "failed" };
+            if (typeof row.pausedUntil === "string") {
+              return { name: row.strategy, ratio: 0, label: `paused (${row.pausedUntil})` };
+            }
             if (baselineBad || row.implausible === true) {
               return { name: row.strategy, ratio: 0, label: "unverified" };
             }

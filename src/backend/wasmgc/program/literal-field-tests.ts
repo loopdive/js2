@@ -32,7 +32,7 @@ const eqz: Instr = { op: "i32.eqz" };
 const ret: Instr = { op: "return" };
 type FieldTest = NonNullable<NativeReceiverSlots["fieldTest"]>;
 
-function checkedMap({ object, state }: NativeReceiverSlots, value: number, map: number): Instr[] {
+export function checkedMap({ object, state }: NativeReceiverSlots, value: number, map: number): Instr[] {
   return [
     get(value),
     { op: "ref.test", typeIdx: object },
@@ -78,7 +78,7 @@ export function hintedPropertyCell(
   ];
 }
 
-function liveField(s: NativeReceiverSlots, at: { map: number; cell: number }, key: number): Instr[] {
+export function liveField(s: NativeReceiverSlots, at: { map: number; cell: number }, key: number): Instr[] {
   const { propEntry } = s;
   return [
     ...hintedPropertyCell(s, at, key),

@@ -403,14 +403,11 @@ function prepareSourceBuiltinResolvers(
       roots,
       pristineBuiltinGlobal(input.checker, input.sourceFiles),
     ),
-    ...prepareOrdinaryObjectAccessResolver(
-      input.checker,
-      input.sourceFiles,
-      roots,
-      provenance.carries,
-      provenance.localNeedsDynamicCarrier,
-      nativeDynamicLane(input.policy),
-    ),
+    ...prepareOrdinaryObjectAccessResolver(input.checker, input.sourceFiles, roots, {
+      carries: provenance.carries,
+      needsDynamicCarrier: provenance.localNeedsDynamicCarrier,
+      realmOwnsLiterals: nativeDynamicLane(input.policy),
+    }),
     ...(input.policy.target === "standalone" && input.policy.backend === "wasmgc"
       ? {
           ...prepareObjectCreateResolver(input.checker, input.sourceFiles, roots),

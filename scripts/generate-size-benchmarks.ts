@@ -432,9 +432,16 @@ function timeSync(fn: () => void, iterations = 20): { medianMs: number; batchSiz
   return { medianMs, batchSize };
 }
 
+/**
+ * (#8054) These rows still come from the ordinary pipeline: the switch to the Prepared path is slice 2 of #8054.
+ * Every row says so, so the published size and load-time data is not read as Prepared output.
+ */
+const ORDINARY_COMPILER_PATH = "ordinary";
+
 interface SizeEntry {
   name: string;
   label: string;
+  compilerPath: typeof ORDINARY_COMPILER_PATH;
   wasmOptimized: boolean;
   wasmOptimizeLevel: number;
   jsSizeRaw: number;
@@ -459,6 +466,7 @@ interface LoadtimeEntry {
   exportName: string;
   jsUrl: string;
   wasmUrl: string;
+  compilerPath: typeof ORDINARY_COMPILER_PATH;
   wasmOptimized: boolean;
   wasmOptimizeLevel: number;
   runtimeEnvironment: "node" | "browser";
@@ -546,6 +554,7 @@ async function measureSizes(name: string, label: string, jsSrc: string, tsSrc: s
   return {
     name,
     label,
+    compilerPath: ORDINARY_COMPILER_PATH,
     wasmOptimized: true,
     wasmOptimizeLevel: 4,
     jsSizeRaw,
@@ -628,6 +637,7 @@ async function measureMultiSizes(name: string, label: string, entryPath: string)
   return {
     name,
     label,
+    compilerPath: ORDINARY_COMPILER_PATH,
     wasmOptimized: true,
     wasmOptimizeLevel: 4,
     jsSizeRaw,
@@ -683,6 +693,7 @@ function emitLoadtimeArtifacts(
     exportName: `bench_${name}`,
     jsUrl: jsRel,
     wasmUrl: wasmRel,
+    compilerPath: ORDINARY_COMPILER_PATH,
     wasmOptimized: true,
     wasmOptimizeLevel: 4,
     runtimeEnvironment: name === "dom" || name === "style" ? "browser" : "node",

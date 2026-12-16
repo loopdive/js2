@@ -61,14 +61,22 @@ function isPlainMemberRead(reference: ts.Identifier): boolean {
   );
 }
 
+/** What the program's lane decides about the values {@link prepareOrdinaryObjectAccessResolver} plans. */
+export interface OrdinaryObjectAccessLane {
+  /** Whether `expression` stores the dynamic value (#7354 W). */
+  readonly carries: (expression: ts.Expression) => boolean;
+  /** Whether the local `declaration` lives in the dynamic carrier (#7354 L0c). */
+  readonly needsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
+  /** (#8067) Whether the realm owns the program's literals: only the native dynamic lane has one. */
+  readonly realmOwnsLiterals: boolean;
+}
+
 /** Exact source intent only. The packet's actual object/descriptor/Get graph grants runtime authority. */
 export function prepareOrdinaryObjectAccessResolver(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   declarationOrStatements: ts.FunctionLikeDeclaration | readonly ts.Statement[],
-  carries: (expression: ts.Expression) => boolean,
-  needsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean,
-  realmOwnsLiterals: boolean,
+  { carries, needsDynamicCarrier, realmOwnsLiterals }: OrdinaryObjectAccessLane,
 ): {
   readonly preparedOrdinaryPropertyRead: (
     expression: ts.PropertyAccessExpression,
@@ -186,7 +194,8 @@ export function prepareOrdinaryObjectAccessResolver(
     },
     // (#7354 O1, #7579) The Prepared backend has no closed object struct and no vec: every literal it owns is the
     // realm's, an ordinary object or an array. (#8067) Only the native dynamic lane has a realm to own it; on
-    // another lane the literal keeps its typed lowering, which the selector admits or refuses.
+    // another lane the literal keeps its typed lowering, which refuses a literal the lane cannot represent (linear
+    // has no struct or vec for it: `IrUnsupportedError` in `from-ast.ts`, the unit's abort body).
     preparedRealmLiteral(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression) {
       return realmOwnsLiterals && owned && sourceFiles.includes(literal.getSourceFile());
     },

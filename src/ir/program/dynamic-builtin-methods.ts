@@ -388,9 +388,12 @@ export function boundFunctionTest(
     answer: answer(record),
   };
 }
-/** (#7560) Whether a value of the program may be a bound function: the source spells `bind`. */
+/**
+ * (#7560) Whether a value of the program may be a bound function: the source spells `bind`, or (#8071) it holds the
+ * Promise family, whose resolving functions are bound functions.
+ */
 export const bindsFunctions = (program: LegalizationProgram): boolean =>
-  program.objects.prototypeMethodNames.has("bind");
+  program.objects.prototypeMethodNames.has("bind") || program.objects.realmFamilies.has("promise");
 
 /** The tests in turn, each answering where it holds, else `otherwise`; into the arm's result, of `resultType`. */
 export function builtinMethodChain(

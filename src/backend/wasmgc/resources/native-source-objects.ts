@@ -111,6 +111,7 @@ import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
+import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/wasmgc/values/string-affix-body.js";
 import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
@@ -176,6 +177,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
@@ -193,7 +195,7 @@ import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies
-  extends CollectionStorageDependencies, GeneratorStorageDependencies, ProxyDependencies {
+  extends CollectionStorageDependencies, GeneratorStorageDependencies, ProxyDependencies, PromiseDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
@@ -477,6 +479,16 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
 });
+/** (#8056) startsWith's and endsWith's comparison at a clamped position, one body per anchor. */
+const stringAffixRow = (affix: StringAffix): Row => ({
+  signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
+  body: ({ kernel, flatten }, tx) =>
+    buildStringAffixDefinition(
+      nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+      flatten.flatten.handle,
+      affix,
+    ),
+});
 /** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
 const stringCaseRow: Row = {
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -532,8 +544,11 @@ const ROWS = {
     binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
     literals: ["lastIndex"],
   },
+  // (#8056) Serving the brand test reserves the RegExp storage, whose `create` writes `lastIndex`: a program that holds
+  // the family only through RegExp.prototype or the constructor creates no RegExp, but the storage still needs the key.
   "js.object.is-regexp": {
     binds: ({ regexp }) => regexp?.isRegExp ?? fail("missing RegExp storage"),
+    literals: ["lastIndex"],
   },
   // (#7699) The flags, the run-time compile and its SyntaxError, then the object `create-regexp` builds.
   "js.object.construct-regexp": {
@@ -680,6 +695,7 @@ const ROWS = {
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
   ...PROXY_ROWS,
+  ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {
     signature: {
       params: [
@@ -822,6 +838,8 @@ const ROWS = {
       return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
+  "js.object.string-starts-with": stringAffixRow("start"),
+  "js.object.string-ends-with": stringAffixRow("end"),
   "js.object.string-repeat": {
     signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) =>
