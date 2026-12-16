@@ -2,8 +2,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile, compileMulti } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compileMulti } from "../src/index.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function instantiate(result: Awaited<ReturnType<typeof compile>>) {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -272,7 +272,7 @@ describe("#1058 runtime namespace member calls", () => {
         `,
       },
       "./entry.ts",
-      { resolve: { consumerDrivenBarrels: true } },
+      { resolve: { consumerDrivenBarrels: true }, target: "standalone", hostBridge: "always" },
     );
 
     const exports = await instantiate(result);
@@ -298,7 +298,7 @@ describe("#1058 runtime namespace member calls", () => {
         `,
       },
       "./entry.ts",
-      { resolve: { consumerDrivenBarrels: true } },
+      { resolve: { consumerDrivenBarrels: true }, target: "standalone", hostBridge: "always" },
     );
 
     const exports = await instantiate(result);
