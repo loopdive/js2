@@ -350,6 +350,7 @@
         "src/backend/wasmgc/program/compact-record-sites.ts",
         "src/backend/wasmgc/program/compact-record-storage.ts",
         "src/backend/wasmgc/program/compact-records.ts",
+        "src/backend/wasmgc/program/literal-field-tests.ts",
         "src/backend/wasmgc/program/literal-property-key.ts",
         "src/backend/wasmgc/program/receiver-helper-lookup.ts",
         "src/backend/wasmgc/program/receiver-helper-sites.ts",
@@ -2571,6 +2572,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/compact-records.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/literal-field-tests.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

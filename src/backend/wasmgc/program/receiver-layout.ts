@@ -25,10 +25,27 @@ type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
 type Bodies = ReturnType<typeof createReceiverLayoutBodies>;
 
 interface Method {
-  receiver: number;
+  receiver: number | undefined;
   // A call instruction can be shared by sequences with different operands. Identify the
   // complete read by its instruction array and offset, never just by call identity.
   reads: WeakMap<Instr[], Map<number, number>>;
+}
+
+// Limit argument specialization to repeated roots of chains. A plain leaf can
+// instead share a compact shape check or feed a typed consumer directly.
+function usedAsBase(ops: Instr[], i: number, mod: PhysicalModuleStorage, targets: ReceiverReadTargets): boolean {
+  const save = ops[i + 1],
+    next = ops[i + 2],
+    call = ops[i + 5];
+  return (
+    save?.op === "local.set" &&
+    next?.op === "local.get" &&
+    next.index === save.index &&
+    ops[i + 3]?.op === "global.get" &&
+    ops[i + 4]?.op === "i32.const" &&
+    call?.op === "call" &&
+    physicalFunctionIndex(mod, call.funcIdx) === targets.fused
+  );
 }
 
 function collectMethod(
@@ -36,49 +53,69 @@ function collectMethod(
   slots: NativeReceiverSlots,
   targets: ReceiverReadTargets,
   fn: WasmFunction,
+  params: readonly ValType[],
   frequencies: Map<number, number>,
 ): Method | undefined {
   const [arg, receiver, save] = fn.body;
-  if (
-    arg?.op !== "local.get" ||
-    receiver?.op !== "call" ||
-    physicalFunctionIndex(mod, receiver.funcIdx) !== slots.receiver ||
-    save?.op !== "local.set"
-  )
-    return;
-  const receiverLocal = save.index;
+  const receiverLocal =
+    arg?.op === "local.get" &&
+    receiver?.op === "call" &&
+    physicalFunctionIndex(mod, receiver.funcIdx) === slots.receiver &&
+    save?.op === "local.set"
+      ? save.index
+      : undefined;
+  if (receiverLocal === undefined && !params.some((p) => p.kind === "anyref")) return;
   const seen = new WeakSet<Instr[]>();
   const reads = new WeakMap<Instr[], Map<number, number>>();
-  const keys: number[] = [];
+  const candidates: { ops: Instr[]; start: number; base: number; key: number }[] = [];
+  const counts = new Map<number, Map<number, number>>();
+  const assigned = new Set<number>();
   let writes = 0;
   function scan(ops: Instr[]): void {
     if (seen.has(ops)) return;
     seen.add(ops);
     for (const [i, op] of ops.entries()) {
-      if ((op.op === "local.set" || op.op === "local.tee") && op.index === receiverLocal) writes++;
+      if (op.op === "local.set" || op.op === "local.tee") {
+        if (op.index === receiverLocal) writes++;
+        if (op.index < params.length) assigned.add(op.index);
+      }
       walkChildren(op, scan);
       if (op.op !== "call") continue;
       const base = ops[i - 3],
         key = ops[i - 2],
         third = ops[i - 1];
-      if (base?.op !== "local.get" || base.index !== receiverLocal || key?.op !== "global.get") continue;
+      if (base?.op !== "local.get" || key?.op !== "global.get") continue;
+      if (base.index !== receiverLocal && params[base.index]?.kind !== "anyref") continue;
       // The fused call carries diagnostics. Ordinary Get carries the receiver
       // used by an accessor, which must be the same value as the lookup base.
       const target = physicalFunctionIndex(mod, op.funcIdx);
       if (target === targets.get) {
-        if (third?.op !== "local.get" || third.index !== receiverLocal) continue;
+        if (third?.op !== "local.get" || third.index !== base.index) continue;
       } else if (target !== targets.fused || third?.op !== "i32.const") continue;
       if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) continue;
-      let sites = reads.get(ops);
-      if (!sites) reads.set(ops, (sites = new Map()));
-      sites.set(i - 3, key.index);
-      keys.push(key.index);
+      if (base.index !== receiverLocal && !usedAsBase(ops, i, mod, targets)) continue;
+      candidates.push({ ops, start: i - 3, base: base.index, key: key.index });
+      if (base.index !== receiverLocal) {
+        let keys = counts.get(base.index);
+        if (!keys) counts.set(base.index, (keys = new Map()));
+        keys.set(key.index, (keys.get(key.index) ?? 0) + 1);
+      }
     }
   }
   scan(fn.body);
-  if (writes !== 1 || !keys.length) return;
-  for (const key of keys) frequencies.set(key, (frequencies.get(key) ?? 0) + 1);
-  return { receiver: receiverLocal, reads };
+  let eligible = false;
+  for (const { ops, start, base, key } of candidates) {
+    if (base === receiverLocal) {
+      if (writes !== 1) continue;
+      frequencies.set(key, (frequencies.get(key) ?? 0) + 1);
+    } else if (assigned.has(base) || (counts.get(base)?.get(key) ?? 0) < 2) continue;
+    // Arguments borrow existing method slots only. They never grow or displace the layout.
+    let sites = reads.get(ops);
+    if (!sites) reads.set(ops, (sites = new Map()));
+    sites.set(start, key);
+    eligible = true;
+  }
+  if (eligible) return { receiver: receiverLocal, reads };
 }
 
 function structuralWrite(op: Instr, slots: NativeReceiverSlots): op is Extract<Instr, { op: "struct.set" }> {
@@ -130,7 +167,8 @@ function rewriteFunction(
 ): WasmFunction {
   const locals = [...fn.locals];
   const local = (type: ValType) => params + locals.push({ name: "rv" + locals.length, type }) - 1;
-  let layout: number | undefined, readValue: number | undefined;
+  const layouts = new Map<number, number>();
+  let readValue: number | undefined;
   const memo = new WeakMap<Instr[], Instr[]>();
   const rewrite = (ops: Instr[]): Instr[] => {
     const existing = memo.get(ops);
@@ -148,8 +186,12 @@ function rewriteFunction(
         // Preserve the actual base, its null check, and the evaluated key. Replace only the callee.
         out.push(op, ops[i + 1]!, ops[i + 2]!, ...lookup(probe));
         i += 3;
-      } else if (slot !== undefined) {
-        layout ??= local({ kind: "ref_null", typeIdx: slots.propMap });
+      } else if (slot !== undefined && op.op === "local.get") {
+        let layout = layouts.get(op.index);
+        if (layout === undefined) {
+          layout = local({ kind: "ref_null", typeIdx: slots.propMap });
+          layouts.set(op.index, layout);
+        }
         readValue ??= local({ kind: "anyref" });
         out.push(...bodies.read({ op: "local.get", index: layout }, readValue, op, ops[i + 1]!, ops[i + 2]!, slot));
         i += 3;
@@ -172,7 +214,10 @@ function rewriteFunction(
   };
   const body = rewrite(fn.body);
   if (!helper && locals.length === fn.locals.length) return fn;
-  if (layout !== undefined && method) body.splice(3, 0, ...bodies.view(method.receiver, layout));
+  // The method receiver is available after its three-op prologue. Arguments are live at entry.
+  for (const [owner, layout] of layouts) {
+    body.splice(method?.receiver === undefined ? 0 : 3, 0, ...bodies.view(owner, layout));
+  }
   return { ...fn, body, locals };
 }
 
@@ -198,7 +243,9 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
   const frequencies = new Map<number, number>();
   const methods = new Map<number, Method>();
   for (const [i, fn] of mod.functions.entries()) {
-    const method = collectMethod(mod, slots, targets, fn, frequencies);
+    const type = types[fn.typeIdx]?.definition;
+    if (type?.kind !== "func") continue;
+    const method = collectMethod(mod, slots, targets, fn, type.params, frequencies);
     if (method) methods.set(i, method);
   }
   if ([...frequencies.values()].reduce((a, b) => a + b, 0) < MIN_READS) return;
