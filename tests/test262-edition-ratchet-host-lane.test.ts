@@ -351,49 +351,12 @@ describe("#6786 — the js-host lane refuses (exit 2) rather than compare nothin
   });
 });
 
-describe("#6786 — wired into the required `merge shard reports` check", () => {
-  const lines = readFileSync(join(ROOT, ".github", "workflows", "test262-sharded.yml"), "utf-8").split("\n");
-  const lineOf = (needle: string) => lines.findIndex((l) => l.includes(needle));
-  const block = (nameLine: string) => {
-    const start = lineOf(nameLine);
-    expect(start, `step not found: ${nameLine}`).toBeGreaterThanOrEqual(0);
-    let end = start + 1;
-    while (end < lines.length && !/^ {6}- name: /.test(lines[end] ?? "")) end++;
-    return lines.slice(start, end).join("\n");
-  };
-  const GATE = "- name: Host completed-edition per-row gate (#6786)";
-  const DEFERRED = '- name: "Fail on host completed-edition breach (deferred, #6786)"';
-  const CHECKOUT = "- name: Check out test262 for the edition classifier";
+describe("#6786 — the host workflow wiring is retired with the JS-host lane (#8057)", () => {
+  const workflow = readFileSync(join(ROOT, ".github", "workflows", "test262-sharded.yml"), "utf-8");
 
-  it("runs the host lane against the host baseline, non-fatal at its own position", () => {
-    const b = block(GATE);
-    expect(b).toContain("id: host_completed_rows");
-    expect(b).toContain("if: env.HOST_RAN == 'true'");
-    expect(b).toContain("continue-on-error: true");
-    expect(b).toContain("--host-lane");
-    expect(b).toContain("--results merged-reports/test262-results-merged.jsonl");
-    expect(b).toContain('--compare "$BASE"');
-  });
-
-  it("re-raises any failure later, so the required check still blocks the queue", () => {
-    const b = block(DEFERRED);
-    // continue-on-error rewrites the CONCLUSION; the OUTCOME is the real result.
-    expect(b).toContain("steps.host_completed_rows.outcome == 'failure'");
-    expect(b).toContain("always()");
-    expect(b).toMatch(/exit 1/);
-    expect(b).not.toContain("continue-on-error");
-    expect(lineOf(DEFERRED)).toBeGreaterThan(lineOf(GATE));
-  });
-
-  it("checks test262 out for a host-only merge_group too, before the gate", () => {
-    expect(block(CHECKOUT)).toContain("env.HOST_RAN == 'true'");
-    expect(lineOf(CHECKOUT)).toBeLessThan(lineOf(GATE));
-  });
-
-  it("both halves live in the `merge shard reports` job", () => {
-    const job = lineOf("  merge-report:");
-    const nextJob = lines.findIndex((l, i) => i > job && /^ {2}[a-z0-9-]+:$/.test(l));
-    expect(lineOf(GATE)).toBeGreaterThan(job);
-    expect(lineOf(DEFERRED)).toBeLessThan(nextJob);
+  it("no longer runs the host completed-edition gate in `merge shard reports`", () => {
+    expect(workflow).not.toContain("- name: Host completed-edition per-row gate (#6786)");
+    expect(workflow).not.toContain("host_completed_rows");
+    expect(workflow).not.toContain("--host-lane");
   });
 });

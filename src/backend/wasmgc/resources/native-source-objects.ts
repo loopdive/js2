@@ -112,6 +112,7 @@ import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/str
 import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
 import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/wasmgc/values/string-affix-body.js";
+import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
@@ -825,6 +826,14 @@ const ROWS = {
   },
   "js.object.string-starts-with": stringAffixRow("start"),
   "js.object.string-ends-with": stringAffixRow("end"),
+  "js.object.string-repeat": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) =>
+      buildStringRepeatDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+      ),
+  },
   "js.object.string-primitive-index": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => {

@@ -12,11 +12,9 @@
 // The constructor (`typeof C`), `C.prototype` and a provable `new` of the
 // static class keep the fold too.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;
@@ -119,17 +117,17 @@ const NON_INSTANCE: Record<string, [string, string, readonly string[]]> = {
   "JSON.parse(...) as A": [
     `${AB}\nfunction run(): string { const p = JSON.parse('{"a":5,"b":6}') as A; return Object.keys(p).join() + String(p.hasOwnProperty("a")) + String(p.hasOwnProperty("b")) + String("b" in p); }`,
     "atruefalsefalse",
-    ["gc", "standalone", "wasi"],
+    ["standalone", "wasi"],
   ],
   "an any returned into A": [
     `${AB}\nfunction mk(): any { return { a: 1, q: 2 }; }\nfunction run(): string { const q: A = mk(); const ks: string[] = Object.keys(q); return Object.keys(q).join() + ks.length; }`,
     "a1",
-    ["gc", "standalone", "wasi"],
+    ["standalone", "wasi"],
   ],
   "Object.getPrototypeOf(new A()) as A": [
     `${AB}\nfunction run(): string { const r = Object.getPrototypeOf(new A()) as A; return String(Object.keys(r).length); }`,
     "1",
-    ["gc", "standalone", "wasi"],
+    ["standalone", "wasi"],
   ],
 };
 

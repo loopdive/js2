@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("typeIdxToStructName reverse map (#638)", () => {
   it("object destructuring resolves struct via reverse map", async () => {

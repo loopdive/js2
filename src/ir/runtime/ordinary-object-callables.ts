@@ -289,6 +289,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8056) Whether the search string occurs at, or ends at, a position clamped to the string.
   "js.object.string-starts-with": declaration("js.object.string-starts-with", [EXTERNAL, EXTERNAL, I32], [BOOLEAN]),
   "js.object.string-ends-with": declaration("js.object.string-ends-with", [EXTERNAL, EXTERNAL, I32], [BOOLEAN]),
+  // (#8055) `count` copies of a string; the caller validated the count and the result length.
+  "js.object.string-repeat": declaration("js.object.string-repeat", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
   "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),

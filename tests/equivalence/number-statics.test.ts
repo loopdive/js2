@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Number static methods (#938)", () => {
   it("Number.isNaN(NaN) returns true", async () => {

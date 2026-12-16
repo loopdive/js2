@@ -22,6 +22,7 @@ export function scriptVarProperties(
   globals: RealmGlobals,
   scriptReceiverWrites: boolean,
   scriptGoal: boolean,
+  evalGlobalNames: ReadonlySet<string>,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
@@ -32,7 +33,8 @@ export function scriptVarProperties(
   const receiverSymbols = new Set<ts.Symbol>();
   const receiverProperties = new Map<string, boolean>();
   if (!script.isDeclarationFile) {
-    const observed = new Set<string>();
+    // (#8042) A global eval's var of the same name is the script var's property: it reads and writes its storage.
+    const observed = new Set<string>(evalGlobalNames);
     const receiverWrites = new Map<string, Set<ts.Node>>();
     const otherMemberUses = new Set<string>();
     let dynamicScope = false;

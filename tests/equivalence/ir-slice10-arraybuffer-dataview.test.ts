@@ -20,7 +20,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../../src/index.js";
+import { compile } from "./standalone-helpers.js";
 import { buildImports } from "../../src/runtime.js";
 
 const ENV_STUB = {

@@ -25,7 +25,13 @@ import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { OBJECT_TAG, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  OBJECT_TAG,
+  holdsFamily,
+  namesUnheldSymbol,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { CARRIER, STRING } from "./dynamic-value-types.js";
 import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 
@@ -55,7 +61,7 @@ export function objectTagOf(
     value,
     result,
     (kind, r) => {
-      if (kind === "object" && program.objects.namesSymbol && !b.admitted.includes("symbol"))
+      if (kind === "object" && namesUnheldSymbol(program.objects))
         gap("Object.prototype.toString of an object in a program that names 'Symbol'");
       return kind === "object" ? objectTag(b, program, instr, value, r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
     },
@@ -95,11 +101,12 @@ function objectTag(
         inherited: true,
         answer: (r) => [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
       });
-  // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25: a collection or buffer prototype's own
-  // @@toStringTag.
+  // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5: a collection, buffer
+  // or Promise prototype's own @@toStringTag.
   const prototypeTagged = [
     ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
     ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
+    ...(holdsFamily(program, "promise") ? ["Promise"] : []),
   ];
   for (const name of prototypeTagged)
     tagged.push({ id: `%${name}.prototype%`, inherited: true, answer: (r) => [b.text(`[object ${name}]`, r)] });

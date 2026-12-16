@@ -38,6 +38,7 @@ import {
   carrierKindOf,
   holdsFamily,
   holdsRealmObject,
+  namesUnheldSymbol,
   objectKinds,
   isSymbolKind,
   type CarrierKind,
@@ -420,9 +421,10 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
               program.objects.argumentsObjects ||
               holdsRealmObject(program) ||
               holdsFamily(program, "collection") ||
-              holdsFamily(program, "buffer")
-            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932) a
-              // keyed collection's or a buffer's tag is its prototype's.
+              holdsFamily(program, "buffer") ||
+              holdsFamily(program, "promise")
+            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932,
+              // #8040) a keyed collection's, a buffer's or a Promise's tag is its prototype's.
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),
@@ -469,8 +471,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
    * binding of its own) refuses here, in the converting function.
    */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
-    if (program.objects.namesSymbol && !admitted.includes("symbol"))
-      gap("ToPrimitive of an object in a program that names 'Symbol'");
+    if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
     return conversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER);
   };

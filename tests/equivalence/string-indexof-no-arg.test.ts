@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // §22.1.3.9 runs `ToString(searchString)`, so `indexOf()` with no argument
 // searches for the string "undefined". In the gc (JS-host) lane the absent

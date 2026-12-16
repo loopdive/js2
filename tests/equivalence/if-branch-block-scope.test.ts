@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #2064 — block-scoped (let/const) declarations inside if/else branch blocks
 // must not leak into the enclosing scope. compileIfStatement iterated branch

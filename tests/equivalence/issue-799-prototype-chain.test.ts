@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("#799 Prototype chain — Object.prototype methods on class instances", () => {
   it("class instance toString()", () => {

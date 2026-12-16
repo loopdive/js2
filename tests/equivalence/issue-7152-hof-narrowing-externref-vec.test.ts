@@ -6,15 +6,13 @@
 // took the checker's type, so the loop's externref→`$AnyValue` cast handed the
 // predicate null and `typeof k === "number"` / `k !== "a"` trapped
 // ("dereferencing a null pointer"). Each row is diffed against native JS on
-// the gc (native-first), standalone and wasi lanes.
+// the standalone and wasi lanes.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const FILL = `const keys = [];\nfor (const k in { c: 1, a: 2 }) keys.push(k);\nkeys.push(3); keys.push(1);\n`;
 
 const LANES = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;

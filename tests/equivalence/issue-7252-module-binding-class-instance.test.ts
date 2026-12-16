@@ -9,11 +9,11 @@
 // IR cases must also take the IR body for `<module-init>`, and the refused
 // cases must keep it legacy.
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions, type CompileResult } from "../../src/index.js";
+import { type CompileOptions, type CompileResult } from "../../src/index.js";
+import { compile } from "./standalone-helpers.js";
 import { buildImports } from "../../src/runtime.js";
 
 const LANES: { readonly name: string; readonly options: CompileOptions }[] = [
-  { name: "gc (default)", options: {} },
   { name: "standalone", options: { target: "standalone" } },
   { name: "wasi", options: { target: "wasi" } },
 ];

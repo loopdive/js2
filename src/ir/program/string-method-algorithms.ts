@@ -13,6 +13,7 @@ import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/nat
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { stringConcat } from "./dynamic-string-concat.js";
+import { repeat } from "./dynamic-string-repeat.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -116,6 +117,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
     answer: "boolean",
   },
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
+  // §22.1.3.18 (`dynamic-string-repeat.ts`).
+  repeat: { algorithm: repeat },
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */

@@ -25,8 +25,7 @@
 // pre-existing reason. The comparison against native JS is kept: each case is
 // evaluated with `evaluateAsJs` and the two answers must agree.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs } from "./helpers.js";
+import { compile, evaluateAsJs } from "./standalone-helpers.js";
 
 /** Compile `source` standalone, run `main`, and assert it equals native JS. */
 async function assertStandaloneEquivalent(source: string): Promise<void> {
