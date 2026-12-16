@@ -9,6 +9,8 @@ import {
   BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
   BUFFER_GETTER_IDS,
+  TYPED_ARRAY_BASE_IDS,
+  TYPED_ARRAY_PROTOTYPE_ID,
   TYPED_ARRAY_ROW_IDS,
   DATE_ID,
   DATE_PROTOTYPE_ID,
@@ -487,11 +489,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     throws: ["%SyntaxError%"],
   },
   // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
-  // their views are on.
+  // their views are on; (#8070) %TypedArray.prototype%'s methods as the program reads them.
   {
     members: TYPED_ARRAY_ROW_IDS,
     contracts: new Set(TYPED_ARRAY_CONTRACTS),
-    base: [...BUFFER_BASE, ...TYPED_ARRAY_ROW_IDS],
+    base: [...BUFFER_BASE, ...TYPED_ARRAY_BASE_IDS],
+    pinned: (uses) => pinDataMethods(uses)(TYPED_ARRAY_PROTOTYPE_ID, "computed"),
   },
   // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and
   // methods as pinned, with the prototype's `size` getter.

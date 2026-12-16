@@ -50,9 +50,9 @@ export const branded =
 
 /**
  * `whole` where `value` (of `kinds`) is an object carrying `brand`, else the TypeError `message`: RequireInternalSlot
- * (§10.1.15), into `result`.
+ * (§10.1.15), (#8070) ValidateTypedArray's too, into `result`.
  */
-function requireBrand(
+export function requireBrand(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   value: IrValueId,

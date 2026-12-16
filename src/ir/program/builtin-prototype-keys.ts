@@ -29,6 +29,7 @@ import {
   BIGINT_PROTOTYPE_METHODS,
   BUFFER_CONSTRUCTORS,
   TYPED_ARRAY_CONSTRUCTORS,
+  TYPED_ARRAY_METHODS,
   UNHELD_TYPED_ARRAY_CONSTRUCTORS,
   DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
@@ -340,6 +341,8 @@ export { BUFFER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
 export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
+/** (#8070) %TypedArray.prototype%'s methods. */
+export type { TypedArrayMethod } from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * (#7732, #7934) The primitive kinds whose prototype comes with their realm family rather than as a wrapper's: the kind
@@ -510,6 +513,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
   dataView: DATA_VIEW_METHODS,
+  typedArray: TYPED_ARRAY_METHODS,
   bigint: "BigInt",
   symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,

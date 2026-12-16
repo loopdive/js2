@@ -71,6 +71,29 @@ export function arrayLikeReceiver(
   return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
 }
 
+/**
+ * What an algorithm Array.prototype shares with (#8070) %TypedArray.prototype% asks of its receiver: the receiver step
+ * (ToObject, or ValidateTypedArray), then `body` of the object whose elements it reads, into `result` (`onString`: as
+ * {@link arrayLikeReceiver}'s, which a TypedArray never is); and that object's length (LengthOfArrayLike, or
+ * [[ArrayLength]]) into the Number `result`.
+ */
+export interface Elements {
+  readonly receive: (
+    body: (object: IrValueId) => Arm,
+    result: IrValueId,
+    onString: Arm | typeof STRING_ELEMENTS,
+  ) => IrInstr[];
+  readonly length: (object: IrValueId, result: IrValueId) => IrInstr[];
+}
+/** The {@link Elements} of the receiver of `call` to the built-in `<prototype>.<method>`. */
+export type ElementsOf = (b: ObjectStaticBuilders, call: BuiltinCall, method: string) => Elements;
+
+/** Array.prototype's: any array-like. */
+export const arrayLikeElements: ElementsOf = (b, call, method) => ({
+  receive: (body, result, onString) => arrayLikeReceiver(b, call, method, onString, body, result),
+  length: (object, result) => lengthOfArrayLike(b, call.instr, object, result).instrs,
+});
+
 /** The instructions of a read of `length`, and the "length" key they build (for a later Set of it). */
 export interface LengthRead {
   readonly instrs: IrInstr[];

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The integer steps on a Number that the Array.prototype algorithms and CreateListFromArrayLike
- * (`dynamic-function-methods.ts`) share: the truncation of a converted value and its clamp at 0.
+ * (`dynamic-function-methods.ts`) share: the truncation of a converted value, its clamp at 0 and a relative index.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -30,7 +30,7 @@ export function nonNegative(
 
 /**
  * ToNumber(`value`) truncated toward zero, into `result`. It is not ToIntegerOrInfinity (§7.1.5): NaN stays NaN and
- * -0 stays -0, because every caller clamps the result next ({@link nonNegative}, or indexOf's start) and that clamp
+ * -0 stays -0, because every caller clamps the result next ({@link nonNegative}, or {@link relativeIndex}) and that clamp
  * answers both.
  */
 export function truncatedNumber(
@@ -44,4 +44,62 @@ export function truncatedNumber(
     ...b.toNumber(instr, value, converted),
     { kind: "unary", op: "f64.trunc", rand: converted, result, resultType: F64 },
   ];
+}
+
+/**
+ * The relative index of `value` into `result` (e.g. §23.1.3.28 steps 4-5): ToIntegerOrInfinity of it, counted from
+ * `length` where it is negative, clamped to `[0, length]`; 0 for an absent `value`, as for `undefined`.
+ */
+export function relativeIndex(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic">,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  length: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  if (value === undefined) return [numberConst(0, result)];
+  const [whole, zero, negative] = [b.fresh(), b.fresh(), b.fresh()];
+  // At least 0 either way (NaN and -0 included); a whole value past `length` is `length`.
+  const within = (moved: (into: IrValueId) => IrInstr) => (r: IrValueId) => {
+    const at = b.fresh();
+    return [moved(at), ...nonNegative(b, at, r)];
+  };
+  const fromEnd = within((at) => ({
+    kind: "binary",
+    op: "f64.add",
+    lhs: length,
+    rhs: whole,
+    result: at,
+    resultType: F64,
+  }));
+  const fromStart = within((at) => b.intrinsic(instr, "math.min", [whole, length], at));
+  return [
+    ...truncatedNumber(b, instr, value, whole),
+    numberConst(0, zero),
+    { kind: "binary", op: "f64.lt", lhs: whole, rhs: zero, result: negative, resultType: BOOLEAN },
+    b.branch(negative, fromEnd, fromStart, result, F64),
+  ];
+}
+
+/**
+ * The relative end of `value` (e.g. §23.1.3.28 step 5): `length` where it is absent or `undefined`, else its
+ * {@link relativeIndex}, whose ToNumber of `undefined` calls nothing.
+ */
+export function relativeEnd(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic" | "holds">,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  length: IrValueId,
+): { readonly instrs: IrInstr[]; readonly end: IrValueId } {
+  if (value === undefined) return { instrs: [], end: length };
+  const [index, end] = [b.fresh(), b.fresh()];
+  const missing = b.holds(instr, value, ["undefined"]);
+  return {
+    instrs: [
+      ...relativeIndex(b, instr, value, length, index),
+      ...missing.instrs,
+      { kind: "select", condition: missing.cond, whenTrue: length, whenFalse: index, result: end, resultType: F64 },
+    ],
+    end,
+  };
 }

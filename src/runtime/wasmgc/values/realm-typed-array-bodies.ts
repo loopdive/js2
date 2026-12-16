@@ -327,3 +327,8 @@ export function buildTypedArrayTagDefinition(d: RealmTypedArrayOperands): Defini
     )((_, element) => d.text(tagOf(element))),
   };
 }
+
+/** (#8070) `js.object.typed-array-count(typedArray) -> length`: its [[ArrayLength]], a Number. */
+export function buildTypedArrayCountDefinition(d: RealmTypedArrayOperands): Definition {
+  return { locals: [], body: [...elementCount(d, carrierOf(d, 0)), { op: "f64.convert_i32_u" }] };
+}

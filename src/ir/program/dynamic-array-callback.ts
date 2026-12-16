@@ -2,7 +2,7 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, defineIndex, indexKey, lengthOfArrayLike, STRING_ELEMENTS } from "./dynamic-array-like.js";
+import { defineIndex, indexKey, STRING_ELEMENTS, type ElementsOf } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, indexSearch, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -10,32 +10,34 @@ import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.
 import { BOOLEAN, CARRIER, F64, booleanConst, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /**
- * §23.1.3.15 / §23.1.3.6 / §23.1.3.8. Snapshot length before checking IsCallable, then inspect each live property;
- * filter creates its result (ArraySpeciesCreate) after the check and before the first visit.
+ * §23.1.3.15 / §23.1.3.6 / §23.1.3.8, and (#8070) §23.2.3.15 / §23.2.3.9 over `elementsOf`. Snapshot length before
+ * checking IsCallable, then inspect each live property; filter creates its result (ArraySpeciesCreate) after the check
+ * and before the first visit.
  */
 export const arrayCallback =
-  (method: Method) =>
+  (method: Method, elementsOf: ElementsOf) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const {
       instr,
       args: [callback, thisArg],
     } = call;
+    const elements = elementsOf(b, call, method);
     const invalid = (r: IrValueId) => typeErrorAnswer(b, instr, "Array callback is not callable", r);
     const iterate =
       (object: IrValueId) =>
       (r: IrValueId): IrInstr[] => {
         const length = b.fresh();
-        const read = lengthOfArrayLike(b, instr, object, length);
-        if (callback === undefined) return [...read.instrs, ...invalid(r)];
+        const read = elements.length(object, length);
+        if (callback === undefined) return [...read, ...invalid(r)];
         const callable = b.holds(instr, callback, ["function"]);
         const visits = visitor(b, instr, object, callback, thisArg);
         return [
-          ...read.instrs,
+          ...read,
           ...callable.instrs,
           b.branch(callable.cond, (s) => METHODS[method](b, instr, visits, length, s), invalid, r, CARRIER),
         ];
       };
-    return arrayLikeReceiver(b, call, method, STRING_ELEMENTS, iterate, result);
+    return elements.receive(iterate, result, STRING_ELEMENTS);
   };
 
 /** The visit of one index: Has, then for a present element Get and the callback's call. */
