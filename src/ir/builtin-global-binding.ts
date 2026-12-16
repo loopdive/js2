@@ -35,7 +35,12 @@ import {
   type MemberWrite,
   type NameBinding,
 } from "./realm-member-writes.js";
-import { REALM_GLOBAL_NAMES, isUnheldGlobalName, realmGlobalMayHold } from "./program/builtin-prototype-keys.js";
+import {
+  REALM_GLOBAL_NAMES,
+  inheritedGlobalKey,
+  isUnheldGlobalName,
+  realmGlobalMayHold,
+} from "./program/builtin-prototype-keys.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
@@ -286,9 +291,11 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
  * How a read of a name the program binds nowhere resolves (§9.1.1.4 the global Environment Record, whose object record
  * is the global object): `"absent"` where no code can create it, so `typeof` is "undefined" and a read throws a
  * ReferenceError; `"global-object"` where code may create it as a property of the global object, so the read asks that
- * object when it runs (§9.1.1.2.1 HasBinding is HasProperty).
+ * object when it runs (§9.1.1.2.1 HasBinding is HasProperty); (#7586) `"object-prototype"` for a key the global object
+ * inherits from `Object.prototype` ({@link inheritedGlobalKey}) under the proof of `"absent"`: no code can shadow or
+ * replace it, so the read is that built-in property's value. Where code may, the read has no answer here.
  */
-export type UnboundGlobalName = "absent" | "global-object";
+export type UnboundGlobalName = "absent" | "global-object" | "object-prototype";
 
 interface BuiltinGlobalFacts {
   readonly pristine: (identifier: ts.Identifier) => boolean;
@@ -357,21 +364,24 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
       return (identifier) => {
         const name = identifier.text;
         const file = identifier.getSourceFile();
+        const inherited = inheritedGlobalKey(name);
         const unbound =
           !visible.has(name) &&
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
-          !realmGlobalMayHold(name) &&
+          (inherited || !realmGlobalMayHold(name)) &&
           // (#7978) A provided global the realm does not hold is unbound where only the lib declares it.
           (!hasBinding(identifier) || (isUnheldGlobalName(name) && libOnly(identifier))) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
-        if (
+        const unwritten =
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
-          !mayWriteKey(name, closedSites)
-        )
-          return "absent";
+          !mayWriteKey(name, closedSites);
+        // A compound or update write of a resolvable inherited name creates its own global property, so the
+        // inherited answer also needs the name unbound and unassigned everywhere, as `pristine` does.
+        if (inherited) return unwritten && !bindings.has(name) ? "object-prototype" : undefined;
+        if (unwritten) return "absent";
         return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },

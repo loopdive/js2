@@ -439,6 +439,16 @@ export function globalObjectEnumeration(declared: readonly string[]): GlobalObje
     : { declared, hidden: STANDALONE_GLOBAL_NAMES };
 }
 
+/**
+ * (#7586) Whether the realm's global object holds `name` only through its [[Prototype]]: a key of `Object.prototype`
+ * that no provided or realm global owns ({@link realmGlobalMayHold}'s other answers).
+ */
+export const inheritedGlobalKey = (name: string): boolean =>
+  OBJECT_PROTOTYPE_KEYS.has(name) &&
+  !isUnheldGlobalName(name) &&
+  !isProvidedGlobalName(name) &&
+  !REALM_GLOBAL_NAMES.has(name);
+
 const accessorKeys = (...intrinsicIds: readonly string[]): ReadonlySet<string> =>
   stringKeys(propertiesOf(intrinsicIds).filter((property) => property.kind === "accessor"));
 
