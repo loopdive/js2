@@ -270,9 +270,13 @@ function isMember(node: ts.Expression): node is ts.PropertyAccessExpression | ts
   return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 }
 
-/** (#8049) An array or object literal, or a function value: on this lane always the realm's (`preparedRealmLiteral`). */
+/**
+ * (#8049) An array literal (on this lane always the realm's, `preparedRealmLiteral`: its elements are read through the
+ * realm) or a function value. Not an object literal: a data-only one's member reads are planned typed
+ * (`preparedOrdinaryPropertyRead`), and any other's is a member of a value that does not carry in its function.
+ */
 function isRealmValue(node: ts.Expression): boolean {
-  return ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node) || isFunctionOrClassExpression(node);
+  return ts.isArrayLiteralExpression(node) || isFunctionOrClassExpression(node);
 }
 
 function isFunctionOrClassExpression(node: ts.Expression): boolean {

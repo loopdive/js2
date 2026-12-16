@@ -255,6 +255,29 @@ function sourceBooleanResult(
     : undefined;
 }
 
+/** Whether `expression` has the all-dynamic signature ({@link sourceDynamicClosureSignature}), which it may refuse. */
+function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclaration): boolean {
+  const objectMember = isObjectLiteralMethod(expression) || ts.isAccessor(expression);
+  const objectClosure = objectMember || ownedByDescriptorLiteral(expression);
+  return (
+    nativeDynamicLane(policy) &&
+    (ts.isFunctionExpression(expression) ||
+      ts.isFunctionDeclaration(expression) ||
+      ts.isArrowFunction(expression) ||
+      objectMember) &&
+    !(
+      objectClosure && dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native"
+    ) &&
+    expression.type === undefined &&
+    expression.asteriskToken === undefined &&
+    !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
+    expression.parameters.every(
+      (parameter) =>
+        parameter.type === undefined && parameter.dotDotDotToken === undefined && parameter.questionToken === undefined,
+    )
+  );
+}
+
 /**
  * (#7354 Fa) A function expression or arrow whose parameters and result carry no TypeScript annotation is a function value
  * with P's all-dynamic signature on the native lane: every parameter and the result are the dynamic value. Its
@@ -270,28 +293,8 @@ function sourceDynamicClosureSignature(
   policy: LanePolicy,
   expression: ts.FunctionLikeDeclaration,
 ): IrClosureSignature | undefined {
-  const method = isObjectLiteralMethod(expression);
-  const objectMember = method || ts.isAccessor(expression);
-  const objectClosure = objectMember || ownedByDescriptorLiteral(expression);
-  if (
-    !nativeDynamicLane(policy) ||
-    !(
-      ts.isFunctionExpression(expression) ||
-      ts.isFunctionDeclaration(expression) ||
-      ts.isArrowFunction(expression) ||
-      objectMember
-    ) ||
-    (objectClosure && dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native") ||
-    expression.type !== undefined ||
-    expression.asteriskToken !== undefined ||
-    hasModifier(expression, ts.SyntaxKind.AsyncKeyword) ||
-    expression.parameters.some(
-      (parameter) =>
-        parameter.type !== undefined || parameter.dotDotDotToken !== undefined || parameter.questionToken !== undefined,
-    )
-  )
-    return undefined;
-  if (method && referencesSuper(expression))
+  if (!allDynamicClosure(policy, expression)) return undefined;
+  if (isObjectLiteralMethod(expression) && referencesSuper(expression))
     throw new IrUnsupportedError("body-shape-rejected", "build", "object literal super needs a home-object plan");
   const defaultParamStart = expression.parameters.findIndex((parameter) => parameter.initializer !== undefined);
   return {
@@ -653,7 +656,7 @@ export function programDynamicContracts(
     (declaration, parameter) =>
       ts.isFunctionDeclaration(declaration)
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
-        : sourceDynamicClosureSignature(policy, declaration as ts.FunctionLikeDeclaration) !== undefined,
+        : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>

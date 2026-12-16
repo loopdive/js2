@@ -94,8 +94,9 @@ A value may be the dynamic value in its function when:
 - it reads a dynamic parameter, a declaration's (the parameter contract) or, new, a closure's (its all-dynamic
   `sourceDynamicClosureSignature`);
 - it reads a local the fixpoint widens;
-- new: it is the realm's value (`isRealmValue`): an array or object literal, or a function value. On this lane these
-  are always the realm's (`preparedRealmLiteral`).
+- new: it is the realm's value (`isRealmValue`): an array literal (on this lane always the realm's,
+  `preparedRealmLiteral`) or a function value. An object literal is not: a data-only one's member reads are planned
+  typed (`preparedOrdinaryPropertyRead`), so they keep their local f64.
 - new: it is what the dispatcher answers (`dispatcherResult`), which is either:
   - a member or element read of a receiver that may be the dynamic value (or of the ambient `this`), or
   - the result of a method call whose receiver the checker's type does not describe. A described receiver is a binding
@@ -215,7 +216,43 @@ The sample has 876 ES5 files: 300 targeted at member, element and compound-assig
 **Pre-existing failures, identical on main:** `issue-7354-h` ×3, `issue-7354-h2-*` ×16, `issue-7354-u-prelude` ×1,
 `issue-7687` ×2.
 
+### Adversarial review (fresh context, given the diff and this plan)
+
+The review was asked to prove the goal not met. It returned five findings:
+
+1. **The ToNumber arm in `coerceReturnValue` is unconditional.** Rebutted with evidence. Before, a carrier reaching
+   an f64 result fell through unconverted to invalid IR, so the arm changes only returns that could not compile.
+   Selection still decides: the flow rule refuses every return into `number` that `returnLands` does not admit. The
+   reviewer's shapes were probed (an annotated-parameter arrow, an annotated-result closure, a class method in a
+   script): each is refused on main and on the branch by its own earlier rule, or returns JS's value. The gc output
+   is byte-identical.
+2. **The conversion is in the body, so an internal caller of a host-called number export sees ToNumber.** This is
+   acknowledged and left open. The value differs from JS only where the checker's `number` is false at run time, and
+   those functions were abort bodies before. The real fix is a dynamic result with the conversion in the export
+   wrapper: #8050 (non-entry exports) and a follow-up for the entry. BigInt literals are refused at select before
+   they reach this boundary.
+3. **An object literal made its members carry, boxing an f64 local** (`n = o.x`). Fixed: object literals left
+   `isRealmValue`. The test pins `picked:f64`.
+4. **The closure-parameter callback could throw** (`sourceDynamicClosureSignature` refuses a `super` method). Fixed:
+   the non-throwing predicate `allDynamicClosure` answers provenance, and the signature keeps the refusal. The
+   reviewer's shape did not reproduce an escaped throw. The test row pins its abort to its owner.
+5. **Destructuring and for-of stores do not widen.** Left open below. These are not regressions: main and the
+   branch abort them alike (`for-of init shape unexpected`).
+
+After fixes 3 and 4:
+
+- the suite is still 15/24;
+- the area tests pass, apart from the pre-existing failures listed above;
+- check:prepared-bytes is row-for-row the same as before them;
+- on the 300-file targeted test262 slice, 277 pass / 12 compile_error / 11 fail, against main's 276 / 12 / 11 + 1
+  compile_timeout (the same load-sensitive test, which passes here).
+
 ### Left open
+
+- **Destructuring and for-of stores** (`[s] = arr`, `for (s of arr)`). Under `in-function`, `element` and
+  `property` writes answer false. They should answer the same question of their iterable or object.
+- **Internal callers of a host-called number declaration** see its ToNumber. This needs a dynamic result and a
+  conversion in the export wrapper (#8050, then the entry).
 
 - **A module-global receiver** (`src[0]` where `src` is a top-level `var`). Its home is a program-wide answer, so a
   local stored from it still refuses.
