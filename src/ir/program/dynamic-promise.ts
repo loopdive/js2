@@ -7,7 +7,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
 /** `new Promise(executor)` or `Promise(executor)` at `instr`, into its result. */
@@ -17,8 +17,8 @@ export function dynamicPromiseConstruction(
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;
-  if (instr.kind !== "dyn.construct")
-    return typeErrorAnswer(b, instr, "Promise constructor cannot be invoked without 'new'", result);
+  const withoutNew = requiresNew(b, instr, "Promise", result);
+  if (withoutNew) return withoutNew;
   const notCallable = (r: IrValueId) => typeErrorAnswer(b, instr, "Promise resolver is not a function", r);
   const [executor] = args;
   if (executor === undefined) return notCallable(result);

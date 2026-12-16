@@ -3,7 +3,8 @@
  * (#8040) §27.2: the Promise constructor (length 1) with its statics and Promise.prototype's methods, each with its
  * `length` and the abstract operations it performs, in the specification's order. The catalog's rows
  * (`native-realm-catalog.ts`, `familyRows`) read this one table. No member has an algorithm on the Prepared path yet:
- * each is a function object whose call is the realm's named run-time abort.
+ * a prototype method is a function object whose call is the realm's named run-time abort; the statics are not reachable
+ * as values yet (the constructor row holds no static).
  */
 type Member = readonly [name: string, length: number, requires: readonly string[]];
 

@@ -55,7 +55,9 @@ Target structure, each piece beside its siblings:
   as a carrier (`realm-static-call.ts`, so the lib's executor signature does not bind it).
 
 Reuse: `familyRows`, `familyConstructor`, `typeErrorAnswer`, `holds`, the abort builder; no new runtime body, no new
-contract, no backend change.
+contract, no backend change. The TypeError of a realm constructor's call without `new` was written out in each
+family (collections, buffers, TypedArrays); it is one helper, `requiresNew` in `dynamic-realm-calls.ts`, next to
+`typeErrorAnswer`, and Promise uses it (the existing families' message text and emitted code are unchanged).
 
 Refused by name:
 
@@ -107,3 +109,7 @@ objects with a record (the bound function's shape, `IR_CLOSURE_BIND`), `then`/`c
 with NewPromiseCapability over `%Promise%`, a job queue the realm stores and an exported `__drain_microtasks` whose
 body the legalization writes (it calls program closures), and `print` into the native stdout sink for the async
 harness. Then `all`/`race` and the species lookups.
+
+`Promise.prototype.then` on a receiver that is not a promise is the run-time abort today; IsPromise fails there before
+any capability is made, so it should throw the TypeError of §27.2.5.4 step 2 instead (the brand check every realm
+method's receiver already has).
