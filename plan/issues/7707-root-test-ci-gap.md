@@ -105,7 +105,8 @@ attributable exit` from a batch with no red file, which is the exit the timeout 
 
 **(a)** `scripts/known-failures-gate.mjs`: `classifyRunErrors(run, files)` returns `{ errors, warnings }`. A run error
 whose first line is exactly `Error: [vitest-worker]: Timeout calling "onTaskUpdate"` is a warning when every file of
-the batch ended, and then accounts for the exit 1 and `failed` run end. `unaccountedRunErrors` is its `errors`.
+the batch ended and no ended file holds an assertion without a final verdict (`passed`, `failed`, `skipped`,
+`todo`), and then accounts for the exit 1 and `failed` run end.
 `runFiles` gains `onRunWarning`; one helper (`reportRunErrors`) serves the parallel pass and the serial re-runs, and
 only errors are bisected. `scripts/issue-tests-gate.mjs` carries `runIntegrityWarnings` through the partials and
 `mergePartials` and prints each as a `::warning` before the integrity check. Tests: `tests/issue-7014-integrity.test.ts`
@@ -114,12 +115,13 @@ warnings reaches its diff; a warning does not excuse an error).
 
 **(b)** `scripts/prepared-agreement-pins.json` (16 files, 516 s measured serially, ≈ 172 s per shard on this box) and
 `scripts/lib/prepared-agreement-pins.mjs` (the one reader). `changed-root-tests.sh --list` puts the pins first, then
-the changed files without repeating a pin, when `git diff --name-only <merge-base>` matches a trigger. Triggers: the
-owner's three (`src/ir/`, `src/codegen/registry/imports.ts`, `src/checker/oracle.ts`) plus, from the review,
-`tests/helpers/prepared-node-agreement.ts` and the manifest itself, so a change that adds a pin runs it. Pins first,
-so a mass edit past the 20-files-per-shard cap drops changed files rather than pins. The selection of every change
-fails when a pinned file is missing (the change that deletes or renames a pin fails, not the next IR PR), and when
-the manifest cannot be read. The pre-push run (no `--list`) still runs the changed files only, so an IR push pays
+the changed files without repeating a pin, when `git diff --no-renames --name-only <merge-base>` matches a trigger
+(without rename detection a file renamed out of a trigger path still counts there). Triggers: the owner's three
+(`src/ir/`, `src/codegen/registry/imports.ts`, `src/checker/oracle.ts`) plus, from the review, every `tests/` helper a
+pin imports, directly or not (a manifest test checks it), and the manifest itself, so a change that adds a pin runs
+it. The 20-files-per-shard cap counts changed files only: the pins in a shard's list run on top. The selection of
+every change fails when a pinned file or a file trigger is missing (the change that deletes or renames one fails, not
+the next IR PR), and when the manifest cannot be read. The pre-push run (no `--list`) still runs the changed files only, so an IR push pays
 nothing locally; the queue runs the pins. `select-changed-issue-tests.mjs --changed` drops the pins as it drops its own `PINNED`. Tests: `tests/hooks/changed-root-tests.test.ts` (#7707 rows, including a check that every
 manifest path exists and the budget holds) and `scripts/select-changed-issue-tests.test.mjs`.
 
@@ -204,3 +206,9 @@ git -C /tmp/js2wasm-baselines push
   is not tolerated: rebutted. Every timeout in runs 46952196604 and 49846026665 is bare, and the owner's decision
   keeps the tolerance to exactly that error; a tagged one names its file and stays a refusal, like any other tagged
   error.
+- Round 3 (fresh-context review, 2026-12-16): F1 pins shared the per-shard cap: the cap now counts changed files
+  only. F2 rename detection hid a file renamed out of a trigger: `--no-renames`, and a missing file trigger fails the
+  selection. F3 an RPC timeout excused exit 1 even when an ended file held a pending assertion: it is then refused.
+  F4 the pin CLI compared an unresolved argv path: `realpathSync`. F5 the pins' other helpers did not trigger:
+  every transitive `tests/` helper is a trigger, checked by a test. F6 test-only wrapper and inaccurate comments
+  removed, tests tightened. F7 `ci.yml` notes that `--list` runs the runner's preinstalled node.

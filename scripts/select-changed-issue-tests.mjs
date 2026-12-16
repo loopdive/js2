@@ -168,8 +168,9 @@ try {
 }
 
 const max = Number(arg("--max") ?? 15);
-// Pinned files already run in the fatal step; do not pay for them twice. (#7707) Nor for the Prepared-agreement
-// pins, which the queue's root-tests lane runs (scripts/hooks/changed-root-tests.sh owns that manifest).
+// Pinned files already run in the fatal step; do not pay for them twice. (#7707) Nor for a changed
+// Prepared-agreement pin: the queue's root-tests lane (scripts/hooks/changed-root-tests.sh) runs every changed root
+// test file, and never drops a pin under its per-shard cap.
 const alreadyRun = new Set([...PINNED, ...pinnedPaths()]);
 const selected = [...new Set(changed)].filter((file) => existsSync(file) && !alreadyRun.has(file)).sort();
 const capped = selected.slice(0, max);

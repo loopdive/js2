@@ -142,6 +142,9 @@ jobs:
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'root-tests' && github.event_name == 'merge_group'
         # A failed merge-base or diff fails this step (fail closed). Each shard
         # selects the same list and runs every third file of it (#7563).
+        # (#7707) `--list` runs node (scripts/lib/prepared-agreement-pins.mjs)
+        # BEFORE "Setup Node and pnpm", which this step's output gates: it uses
+        # the runner's preinstalled node, and needs no dependency.
         env:
           SHARD: ${{ matrix.shard }}
         run: |
@@ -606,7 +609,8 @@ jobs:
         # own gate (#1659) and linear-*/c-abi/simd* run in `linear-tests`.
         # Mass edits (>20 files per shard, e.g. a repo-wide reformat) run the
         # shard's first 20 and list the rest as not run (#6783 — they used to
-        # skip outright); `issue-tests-gate` runs every root file once its
+        # skip outright); the Prepared-agreement pins run on top and never
+        # count against the 20 (#7707); `issue-tests-gate` runs every root file once its
         # baseline is seeded.
         # (#7558) Runs in the merge queue, not on the PR: the pre-push hook runs
         # the same selector locally, and this is the gate for pushes without

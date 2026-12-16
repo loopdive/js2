@@ -9,11 +9,13 @@
 // parks every IR PR). scripts/hooks/changed-root-tests.sh owns it: its `--list` adds the pins. Every other reader
 // (scripts/select-changed-issue-tests.mjs) goes through this module, so the lists cannot drift.
 //
-// CLI: changed paths on stdin, one per line; prints the pins they trigger, one per line. Exits 1 when a pinned file
-// is missing, whatever changed: the change that deletes or renames a pin fails its own selection, not the next IR PR.
+// CLI: changed paths on stdin, one per line; prints the pins they trigger, one per line. `--all` prints every pin
+// and reads nothing (changed-root-tests.sh exempts them from its per-shard cap). Exits 1 when a pinned file or a
+// file trigger is missing, whatever changed: the change that deletes or renames one fails its own selection, not the
+// next IR PR, and a renamed trigger cannot leave the pins silently unfired.
 
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -29,6 +31,11 @@ export function pinnedPaths(manifest = readPins()) {
   return manifest.files.map((pin) => pin.path);
 }
 
+/** The changed paths on stdin, one per line. */
+function readStdinPaths() {
+  return readFileSync(0, "utf8").split("\n").filter(Boolean);
+}
+
 /** The pinned test paths when any of `changed` matches a trigger, else none. */
 export function pinsFor(changed, manifest = readPins()) {
   const triggers = (path) =>
@@ -36,13 +43,15 @@ export function pinsFor(changed, manifest = readPins()) {
   return changed.some(triggers) ? pinnedPaths(manifest) : [];
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const manifest = readPins();
-  const missing = pinnedPaths(manifest).filter((path) => !existsSync(join(ROOT, path)));
+  const missing = [...pinnedPaths(manifest), ...manifest.triggers.filter((trigger) => !trigger.endsWith("/"))].filter(
+    (path) => !existsSync(join(ROOT, path)),
+  );
   if (missing.length) {
-    process.stderr.write(`prepared-agreement-pins: pinned file(s) missing: ${missing.join(", ")}\n`);
+    process.stderr.write(`prepared-agreement-pins: pinned or trigger file(s) missing: ${missing.join(", ")}\n`);
     process.exit(1);
   }
-  const changed = readFileSync(0, "utf8").split("\n").filter(Boolean);
-  for (const path of pinsFor(changed, manifest)) process.stdout.write(`${path}\n`);
+  const paths = process.argv[2] === "--all" ? pinnedPaths(manifest) : pinsFor(readStdinPaths(), manifest);
+  for (const path of paths) process.stdout.write(`${path}\n`);
 }

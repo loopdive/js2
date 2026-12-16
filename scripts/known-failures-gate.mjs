@@ -467,6 +467,9 @@ const errorKey = (error) => error.split("\n", 1)[0];
  */
 const WORKER_RPC_TIMEOUT = 'Error: [vitest-worker]: Timeout calling "onTaskUpdate"';
 
+/** (#7707) The assertion verdicts scripts/lib/known-failures-reporter.mjs writes for a test that ran to its end. */
+const FINAL_ASSERTION_STATUSES = new Set(["passed", "failed", "skipped", "todo"]);
+
 /**
  * Unassociated errors cannot be banked as known test failures. An incomplete
  * crashed batch still follows the existing per-file recovery route; an exit
@@ -475,13 +478,18 @@ const WORKER_RPC_TIMEOUT = 'Error: [vitest-worker]: Timeout calling "onTaskUpdat
  * (#7707, owner decision 2026-12-16) Once every selected file has ended, each file's verdict is in, so a worker RPC
  * timeout is a `warning`, not an error: it is printed, not refused and not bisected, and it accounts for the exit 1
  * and the `failed` run end it causes. changed-root-tests.sh ignores it the same way
- * (--dangerouslyIgnoreUnhandledErrors). In an incomplete batch it stays an error, as does every other unattributed
- * error. Returns { errors, warnings }.
+ * (--dangerouslyIgnoreUnhandledErrors). It stays an error in an incomplete batch, and in one where an ended file
+ * still holds an assertion with no final verdict (pending, or a status the reporter does not name): there the timeout
+ * may have cut a verdict short, so it cannot explain the exit 1. Every other unattributed error stays an error too.
+ * Returns { errors, warnings }.
  */
 export function classifyRunErrors(run, files) {
   const reported = run.runErrors || [];
   const complete = files.every((file) => run.ended.has(file));
-  const tolerated = (error) => complete && errorKey(error) === WORKER_RPC_TIMEOUT;
+  const settled = [...run.ended.values()].every((entry) =>
+    (entry.assertionResults || []).every((assertion) => FINAL_ASSERTION_STATUSES.has(assertion.status)),
+  );
+  const tolerated = (error) => complete && settled && errorKey(error) === WORKER_RPC_TIMEOUT;
   const warnings = reported.filter(tolerated);
   const errors = reported.filter((error) => !tolerated(error));
   const fileFailed = [...run.ended.values()].some((entry) => entry.status === "failed");
@@ -497,11 +505,6 @@ export function classifyRunErrors(run, files) {
     }
   }
   return { errors, warnings };
-}
-
-/** The errors of `classifyRunErrors` alone: what a bisection run is matched against. */
-export function unaccountedRunErrors(run, files) {
-  return classifyRunErrors(run, files).errors;
 }
 
 /**

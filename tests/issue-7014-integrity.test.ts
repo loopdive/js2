@@ -3,13 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, exist
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import {
-  bisectUntaggedErrors,
-  classifyRunErrors,
-  makeToRel,
-  runFiles,
-  unaccountedRunErrors,
-} from "../scripts/known-failures-gate.mjs";
+import { bisectUntaggedErrors, classifyRunErrors, makeToRel, runFiles } from "../scripts/known-failures-gate.mjs";
 import { resultsToIds } from "../scripts/lib/issue-tests-ids.mjs";
 import KnownFailuresReporter from "../scripts/lib/known-failures-reporter.mjs";
 
@@ -71,40 +65,42 @@ describe("#7014 detector integrity beyond assertion verdicts", () => {
 
   it("an attributed assertion failure accounts for the normal Vitest exit 1", () => {
     expect(
-      unaccountedRunErrors(
+      classifyRunErrors(
         run({
           ended: new Map([[file, entry([fail])]]),
           code: 1,
           runEnd: "failed",
         }),
         [file],
-      ),
+      ).errors,
     ).toEqual([]);
   });
 
   it("rejects a nonzero terminal after all passing file results", () => {
-    expect(unaccountedRunErrors(run({ code: 1, runEnd: "failed" }), [file]).join("\n")).toMatch(/exited 1/);
+    expect(classifyRunErrors(run({ code: 1, runEnd: "failed" }), [file]).errors.join("\n")).toMatch(/exited 1/);
   });
 
   it("retains an unhandled error even when the terminal exit is zero", () => {
-    expect(unaccountedRunErrors(run({ runErrors: ["unhandled rejection"] }), [file])).toEqual(["unhandled rejection"]);
+    expect(classifyRunErrors(run({ runErrors: ["unhandled rejection"] }), [file]).errors).toEqual([
+      "unhandled rejection",
+    ]);
   });
 
   it("does not turn recoverable in-flight loss into an unaccounted terminal", () => {
     expect(
-      unaccountedRunErrors(run({ ended: new Map(), code: null, runEnd: undefined, timedOut: true }), [file]),
+      classifyRunErrors(run({ ended: new Map(), code: null, runEnd: undefined, timedOut: true }), [file]).errors,
     ).toEqual([]);
   });
 
   it("does not discard actual unhandled errors from an incomplete batch", () => {
-    expect(unaccountedRunErrors(run({ ended: new Map(), runErrors: ["unhandled rejection"] }), [file])).toEqual([
+    expect(classifyRunErrors(run({ ended: new Map(), runErrors: ["unhandled rejection"] }), [file]).errors).toEqual([
       "unhandled rejection",
     ]);
   });
 
   it("rejects missing completion and interruption after every file ended", () => {
-    expect(unaccountedRunErrors(run({ runEnd: undefined }), [file]).join("\n")).toMatch(/completion record/);
-    expect(unaccountedRunErrors(run({ runEnd: "interrupted" }), [file]).join("\n")).toMatch(/interrupted/);
+    expect(classifyRunErrors(run({ runEnd: undefined }), [file]).errors.join("\n")).toMatch(/completion record/);
+    expect(classifyRunErrors(run({ runEnd: "interrupted" }), [file]).errors.join("\n")).toMatch(/interrupted/);
   });
 
   describe("#7707 a worker RPC timeout after every file ended is a warning", () => {
@@ -120,6 +116,22 @@ describe("#7014 detector integrity beyond assertion verdicts", () => {
     it("still refuses it in an incomplete batch", () => {
       const incomplete = run({ ...timedOutRpc, ended: new Map() });
       expect(classifyRunErrors(incomplete, [file])).toEqual({ errors: [rpcTimeout], warnings: [] });
+    });
+
+    it("still refuses it when an ended file holds an assertion with no final verdict", () => {
+      for (const status of ["pending", "mystery"]) {
+        const cut = { ...pass, fullName: "cut short", status };
+        const unsettled = run({
+          ...timedOutRpc,
+          ended: new Map([[file, { ...entry([pass, cut]), status: "passed" }]]),
+        });
+        const { errors, warnings } = classifyRunErrors(unsettled, [file]);
+        expect(warnings).toEqual([]);
+        expect(errors[0]).toBe(rpcTimeout);
+        expect(errors.join("\n")).toMatch(/exited 1 .* without an attributable exit/);
+      }
+      const settled = run({ ...timedOutRpc, ended: new Map([[file, { ...entry([pass]), status: "passed" }]]) });
+      expect(classifyRunErrors(settled, [file])).toEqual({ errors: [], warnings: [rpcTimeout] });
     });
 
     it("still refuses every other unattributed error beside it", () => {
