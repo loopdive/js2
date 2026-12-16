@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { TypeDef } from "../model/module-records.js";
 import type { ValType } from "../model/instructions.js";
+import { structuralToken } from "./type-tokens.js";
 
 export interface PhysicalTypeEntry {
   readonly typeIndex: number;
@@ -144,4 +145,26 @@ export function planPhysicalTypeSection(
       throw new Error("canonical runtime rec-group merged with an adjacent type");
   }
   return { groups };
+}
+
+/**
+ * A key per physical type that is equal for two types exactly when Wasm GC's isorecursive canonicalization makes
+ * them one type, so one `ref.test` covers both. A type outside a recursive group is keyed by its structure, naming
+ * each referenced type by that type's key; a member of a recursive group keeps a key of its own, which may only keep
+ * apart types the engine would merge.
+ */
+export function runtimeTypeKeys(
+  table: PhysicalTypeTable,
+  forcedGroups: ReadonlyArray<readonly [number, number]> = [],
+): readonly string[] {
+  const keys: string[] = [];
+  for (const { start, end, recursive } of planPhysicalTypeSection(table, forcedGroups).groups)
+    for (let index = start; index <= end; index++)
+      keys[index] = recursive
+        ? `rec${index}`
+        : structuralToken(table.entries[index]!.definition, {
+            localOf: (target) => (target === index ? 0 : undefined),
+            outside: (target) => `(${keys[target]})`,
+          });
+  return keys;
 }

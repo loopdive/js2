@@ -12,10 +12,9 @@ import {
 import tsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
 import * as ts from "typescript";
 import "./ts-lib-files.js";
-import { compile, compileMulti } from "../../src/index.js";
+import { compile, compileMulti, type CompileResult } from "../../src/index.js";
 import { optimizeBinaryAsync } from "../../src/optimize.js";
-import { buildImports } from "../../src/runtime.js";
-import { instantiatePlaygroundModule } from "./runtime-wiring.js";
+import { browserDomRoot, instantiateStandalone, type StandaloneInstance } from "./standalone-embedder.js";
 import { WasmTreemap, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-treemap.js";
 import type { WasmData, WasmSection, WasmFunctionBody, ByteSpan } from "./wasm-treemap.js";
 import { LayoutManager, clearSavedLayout, getDefaultLayout, getMobileDefaultLayout } from "./layout.js";
@@ -2244,7 +2243,7 @@ async function buildCompileResultForEditorSource(source: string) {
       : "example.ts";
   const normalizedSource = normalizeBenchmarkHelperImport(source, entryPath);
   if (!isBenchmarkProjectPath(t262ActivePath) && !usesBenchmarkHelpers(normalizedSource)) {
-    return await compile(normalizedSource);
+    return await compile(normalizedSource, { target: "standalone" });
   }
   return await compileMulti(
     {
@@ -2252,6 +2251,7 @@ async function buildCompileResultForEditorSource(source: string) {
       "examples/benchmarks/helpers.ts": BENCH_HELPERS_SOURCE,
     },
     entryPath,
+    { target: "standalone" },
   );
 }
 
@@ -3694,41 +3694,7 @@ function watLineForNode(name: string, fullPath: string): { start: number; end: n
 // (Old tab management removed — handled by LayoutManager)
 
 // ─── Compile helpers ────────────────────────────────────────────────────
-const DOM_EXTERN_CLASSES = new Set([
-  "Document",
-  "Window",
-  "HTMLElement",
-  "HTMLInputElement",
-  "HTMLButtonElement",
-  "HTMLCollection",
-  "Element",
-  "Node",
-  "NodeList",
-  "DOMTokenList",
-  "EventTarget",
-  "CSSStyleDeclaration",
-]);
-
-function detectDomUsage(result: ReturnType<typeof compile>): boolean {
-  if (
-    result.imports.some((imp) => imp.intent.type === "extern_class" && DOM_EXTERN_CLASSES.has(imp.intent.className))
-  ) {
-    return true;
-  }
-
-  if (
-    result.imports.some(
-      (imp) =>
-        imp.intent.type === "declared_global" && (imp.intent.name === "document" || imp.intent.name === "window"),
-    )
-  ) {
-    return true;
-  }
-
-  return result.imports.some((imp) => imp.name === "__get_globalThis" && result.stringPool.includes("document"));
-}
-
-function generateModularOutput(result: ReturnType<typeof compile>): string {
+function generateModularOutput(result: CompileResult): string {
   const dts = result.dts ?? "";
   const helper = (result.importsHelper ?? "").trim();
   const needsDeps = /\bcreateImports\s*\(\s*deps\s*\)/.test(helper);
@@ -3758,7 +3724,7 @@ function generateModularOutput(result: ReturnType<typeof compile>): string {
 import { compile } from "js2wasm";
 import source from "./example.ts?raw";
 
-const result = await compile(source);
+const result = await compile(source, { target: "standalone" });
 
 if (!result.success) {
   throw new Error(
@@ -3767,11 +3733,7 @@ if (!result.success) {
 }
 
 const imports = ${importsCall};
-const { instance } = await WebAssembly.instantiate(
-  result.binary,
-  imports,
-  { builtins: ["js-string"], importedStringConstants: "string_constants" },
-);
+const { instance } = await WebAssembly.instantiate(result.binary, imports);
 
 ${exports}
 `;
@@ -4223,11 +4185,11 @@ function setupEditorHandlers(ed: monaco.editor.IStandaloneCodeEditor) {
 }
 
 // ─── Compile / Run ──────────────────────────────────────────────────────
-let lastResult: ReturnType<typeof compile> | null = null;
+let lastResult: CompileResult | null = null;
 let hasCompiledOnce = false;
 let autoCycleTimer: ReturnType<typeof setInterval> | null = null;
 
-function hasExportedMain(result: ReturnType<typeof compile>): boolean {
+function hasExportedMain(result: CompileResult): boolean {
   return result.hasMain === true;
 }
 
@@ -4318,63 +4280,30 @@ async function compileOnly() {
   syncT262FailureAnnotations();
 }
 
-function buildEnv(
-  result: ReturnType<typeof compile>,
-  log: (msg: string) => void,
-  previewRoot?: HTMLElement,
-): ReturnType<typeof buildImports> {
-  const doc = previewRoot
-    ? {
-        get body() {
-          return previewRoot;
-        },
-        createElement: document.createElement.bind(document),
-        querySelector: document.querySelector.bind(document),
-        querySelectorAll: document.querySelectorAll.bind(document),
-        getElementById: document.getElementById.bind(document),
-        getElementsByClassName: document.getElementsByClassName.bind(document),
-        getElementsByTagName: document.getElementsByTagName.bind(document),
-        addEventListener: document.addEventListener.bind(document),
-        removeEventListener: document.removeEventListener.bind(document),
-        dispatchEvent: document.dispatchEvent.bind(document),
-      }
-    : document;
+/** Output of the running program is read from its stdout sink until the next Run. */
+let stdoutPoll: ReturnType<typeof setInterval> | null = null;
 
-  const sandboxGlobal = previewRoot
-    ? (() => {
-        const sandbox = Object.create(globalThis) as Record<string, unknown>;
-        Object.defineProperties(sandbox, {
-          document: { value: doc, configurable: true, enumerable: true, writable: true },
-          performance: { value: performance, configurable: true, enumerable: true, writable: true },
-          globalThis: { value: sandbox, configurable: true, enumerable: true, writable: true },
-          self: { value: sandbox, configurable: true, enumerable: true, writable: true },
-          window: { value: sandbox, configurable: true, enumerable: true, writable: true },
-        });
-        return sandbox;
-      })()
-    : globalThis;
-
-  // Build closed env from the compiler-generated manifest.
-  // The deps object provides declared globals (document, window, performance).
-  const imports = buildImports(
-    result.imports,
+/**
+ * Instantiate a standalone program with the playground's explicit capabilities
+ * (#8059): `domRoot` stands in for `document.body`, plus the browser clock and
+ * timers. The embedder refuses any other import.
+ */
+function instantiateInPlayground(
+  result: CompileResult,
+  domRoot: HTMLElement,
+  onStdout: (line: string) => void,
+  binary: Uint8Array = result.binary,
+): Promise<StandaloneInstance> {
+  return instantiateStandalone(
+    result,
     {
-      document: doc,
-      window: sandboxGlobal,
-      performance: performance,
-      globalThis: sandboxGlobal,
+      dom: browserDomRoot(domRoot),
+      dateNow: () => Date.now(),
+      timers: { setTimeout, clearTimeout, setInterval, clearInterval },
+      onStdout,
     },
-    result.stringPool,
+    binary,
   );
-  const env = imports.env;
-
-  // Override console_log variants to redirect to the playground's console panel
-  env.console_log_number = (v: number) => log(String(v));
-  env.console_log_string = (v: string) => log(String(v));
-  env.console_log_bool = (v: number) => log(v ? "true" : "false");
-  env.console_log_externref = (v: unknown) => log(String(v));
-
-  return imports;
 }
 
 async function runOnly() {
@@ -4384,6 +4313,10 @@ async function runOnly() {
   consolePre.textContent = "";
   errorsPre.textContent = "";
   previewPanel.innerHTML = "";
+  if (stdoutPoll !== null) {
+    clearInterval(stdoutPoll);
+    stdoutPoll = null;
+  }
 
   // Use compile-time metadata to determine execution intent (#907)
   const hasMain = result.hasMain === true;
@@ -4395,45 +4328,32 @@ async function runOnly() {
     return;
   }
 
-  // For non-WASI programs without main(), top-level code is wired into the
-  // Wasm `start` section by the compiler (#907). It runs automatically during
-  // `WebAssembly.instantiate()` — no need for a synthesized main() or an
-  // explicit `_start` call from the host.
-
-  const usesDom = detectDomUsage(result);
+  // Top-level code runs from the Wasm `start` section during instantiation (#907).
+  const usesDom = (result.capabilityRequirements ?? []).some(({ id }) => id === "dom");
   const logs: string[] = [];
-
-  const imports = buildEnv(
-    result,
-    (msg) => {
-      logs.push(msg);
-      consolePre.textContent = logs.join("\n");
-    },
-    usesDom ? (previewPanel as HTMLElement) : undefined,
-  );
-
-  let wasmExports: Record<string, any> | undefined;
-  try {
-    const { instance, nativeBuiltins } = await instantiatePlaygroundModule(result.binary as BufferSource, imports);
-
-    wasmExports = instance.exports as Record<string, any>;
-    if (typeof wasmExports.main === "function") {
-      const returnValue = wasmExports.main();
-      if (returnValue !== undefined) logs.push(`→ ${returnValue}`);
-    } else if (typeof wasmExports._start === "function") {
-      // WASI-target binaries export `_start` as their entry point — call it
-      // explicitly. Non-WASI module-init programs run init via the start
-      // section during instantiation and don't expose `_start`.
-      wasmExports._start();
-      logs.push("Executed top-level statements via _start().");
-    } else if (hasTopLevel) {
-      // Top-level code already executed during instantiation via start section.
-      logs.push("Executed top-level statements during module instantiation.");
-    } else {
-      logs.push("No exported main() or _start() found in Wasm module.");
-    }
-
+  const log = (msg: string) => {
+    logs.push(msg);
     consolePre.textContent = logs.join("\n");
+  };
+
+  let program: StandaloneInstance | undefined;
+  try {
+    program = await instantiateInPlayground(result, previewPanel as HTMLElement, log);
+    const wasmExports = program.exports;
+    if (typeof wasmExports.main === "function") {
+      const returnValue = (wasmExports.main as () => unknown)();
+      program.flushStdout();
+      // An async main returns an opaque Wasm promise; only primitives are shown.
+      if (returnValue !== undefined && !(returnValue instanceof Object)) log(`→ ${returnValue}`);
+    } else if (hasTopLevel) {
+      program.flushStdout();
+      log("Executed top-level statements during module instantiation.");
+    } else {
+      log("No exported main() found in Wasm module.");
+    }
+    // Timer and DOM-event callbacks keep printing after main returns.
+    stdoutPoll = setInterval(program.flushStdout, 100);
+
     if (usesDom && typeof wasmExports.main === "function") showOutputPanel("preview");
     else showOutputPanel("console");
 
@@ -4443,48 +4363,12 @@ async function runOnly() {
       autoCycleTimer = null;
     }
     if (typeof wasmExports.nextDemo === "function") {
-      const nd = wasmExports.nextDemo;
+      const nd = wasmExports.nextDemo as () => void;
       autoCycleTimer = setInterval(() => nd(), 8000);
     }
   } catch (e) {
-    let msg: string;
-    if (e instanceof WebAssembly.Exception) {
-      // Extract exception payload via __exn_tag export
-      const tag = wasmExports?.__exn_tag;
-      if (tag) {
-        try {
-          const payload = e.getArg(tag, 0);
-          const payloadText =
-            typeof payload === "string"
-              ? payload
-              : payload instanceof Error
-                ? (payload.stack ?? payload.message)
-                : payload?.message
-                  ? String(payload.message)
-                  : payload === null
-                    ? "null"
-                    : payload === undefined
-                      ? "undefined"
-                      : String(payload);
-          msg = [`Wasm exception payload: ${payloadText}`, String(e)].join("\n");
-        } catch {
-          msg = e.stack ?? String(e);
-        }
-      } else {
-        msg = e.stack ?? String(e);
-      }
-    } else {
-      if (e instanceof Error) {
-        msg = e.stack ?? e.message;
-      } else if (e === null) {
-        msg = "null (non-Error exception)";
-      } else if (e === undefined) {
-        msg = "undefined (non-Error exception)";
-      } else {
-        msg = `${String(e)} (non-Error exception)`;
-      }
-    }
-    errorsPre.textContent = `Runtime: ${msg}`;
+    const message = program ? program.describeError(e) : e instanceof Error ? (e.stack ?? e.message) : String(e);
+    errorsPre.textContent = `Runtime: ${message}`;
     showOutputPanel("errors");
   }
 }
@@ -4560,10 +4444,9 @@ async function runBenchmark() {
     log("Binaryen optimization skipped.");
   }
 
-  const imports = buildEnv(lastResult, () => {});
-  const { instance, nativeBuiltins } = await instantiatePlaygroundModule(optResult.binary as BufferSource, imports);
-  log(`wasm:js-string → ${nativeBuiltins ? "native builtins" : "JS polyfill"}`);
-  const wasmExports = instance.exports as Record<string, Function>;
+  // The Wasm side renders nothing: a detached element is its dom@1 root.
+  const program = await instantiateInPlayground(lastResult, document.createElement("div"), () => {}, optResult.binary);
+  const wasmExports = program.exports as Record<string, Function>;
 
   // Discover bench_* exports
   const benchNames = Object.keys(wasmExports)
@@ -4716,7 +4599,6 @@ async function runBenchmark() {
 
   const lines: string[] = [
     optimizationStatus,
-    `wasm:js-string -> ${nativeBuiltins ? "native builtins" : "JS polyfill"}`,
     "",
     "Benchmark" + " ".repeat(nameW - 9 + 2) + "  WASM          JS        Ratio     n",
     "\u2500".repeat(nameW + 52),

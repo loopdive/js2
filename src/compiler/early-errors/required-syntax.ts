@@ -1,0 +1,104 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ts } from "../../ts-api.js";
+import type { EarlyErrorContext } from "./context.js";
+
+type RegisterCheck = (
+  kinds: readonly ts.SyntaxKind[],
+  check: (context: EarlyErrorContext, node: ts.Node) => void,
+) => void;
+
+/**
+ * (#4621 D) A node the parser INVENTED to recover from missing source. TypeScript
+ * marks these with a zero-width extent (`pos === end`); they carry no text and no
+ * symbol. `EndOfFileToken` is the one legitimate zero-width node.
+ */
+function nodeIsParserSynthesizedMissing(node: ts.Node): boolean {
+  return node.pos === node.end && node.kind !== ts.SyntaxKind.EndOfFileToken;
+}
+
+/** Grammar with required AST children, even when TS1109 itself is tolerated. */
+export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
+  // (#4621 D) §14.12.1 — `switch ( Expression ) CaseBlock` and
+  // `CaseClause : case Expression : StatementList`. Neither expression is
+  // optional, so `switch () {}` and `case :` are SyntaxErrors.
+  //
+  // TypeScript DOES report both ("Expression expected.", code 1109) but that code
+  // sits in `TOLERATED_SYNTAX_CODES` (compiler.ts) — #537 downgraded it to a
+  // warning because the TS-mode parser raises it for several patterns that are
+  // valid JavaScript. The blanket tolerance also swallowed these two genuine
+  // grammar violations, so `language/statements/switch/S12.11_A3_T{1,4}` compiled,
+  // RAN, and tripped their own `$DONOTEVALUATE()` sentinel instead of failing to
+  // parse. Re-raise exactly the two recovered shapes here, on the same discipline
+  // the 1121/1489/1487/1488 octal checks use for their own tolerated codes.
+  //
+  // This is a syntactic test on the RECOVERED AST, not a re-parse: the parser
+  // leaves a zero-width invented Identifier in the missing expression's place, a
+  // shape no well-formed source can produce.
+  on([ts.SyntaxKind.SwitchStatement], (ctx, node) => {
+    if (ts.isSwitchStatement(node) && nodeIsParserSynthesizedMissing(node.expression)) {
+      ctx.addError(node, "Expression expected: a switch statement requires a discriminant");
+    }
+  });
+
+  on([ts.SyntaxKind.CaseClause], (ctx, node) => {
+    if (ts.isCaseClause(node) && nodeIsParserSynthesizedMissing(node.expression)) {
+      ctx.addError(node, "Expression expected: a case clause requires a test expression");
+    }
+  });
+
+  // (#6864) Parentheses require an expression, even when TS1109 is tolerated.
+  on([ts.SyntaxKind.ParenthesizedExpression], (ctx, node) => {
+    if (ts.isParenthesizedExpression(node) && nodeIsParserSynthesizedMissing(node.expression)) {
+      ctx.errors.push({
+        message: "Expression expected: a parenthesized expression requires an expression",
+        ...ctx.pos(node),
+        severity: "error",
+        file: ctx.sourceFile.fileName,
+      });
+    }
+  });
+
+  // The parser leaves a zero-width node where one of these statements needs a
+  // condition, body, or separator. An omitted for head component uses undefined.
+  on([ts.SyntaxKind.IfStatement], (ctx, node) => {
+    if (
+      ts.isIfStatement(node) &&
+      (nodeIsParserSynthesizedMissing(node.expression) || nodeIsParserSynthesizedMissing(node.thenStatement))
+    ) {
+      ctx.addError(node, "Expression or statement expected in if statement");
+    }
+  });
+
+  on([ts.SyntaxKind.ForStatement], (ctx, node) => {
+    if (ts.isForStatement(node) && node.initializer && nodeIsParserSynthesizedMissing(node.initializer)) {
+      ctx.addError(node.initializer, "Expression or semicolon expected in for statement");
+    }
+  });
+
+  on([ts.SyntaxKind.DeleteExpression, ts.SyntaxKind.TypeOfExpression, ts.SyntaxKind.VoidExpression], (ctx, node) => {
+    if (
+      (ts.isDeleteExpression(node) || ts.isTypeOfExpression(node) || ts.isVoidExpression(node)) &&
+      nodeIsParserSynthesizedMissing(node.expression)
+    ) {
+      ctx.addError(node, "Expression expected after unary operator");
+    }
+  });
+
+  const binaryOnlyExpressionStarts = new Set([
+    ts.SyntaxKind.AsteriskToken,
+    ts.SyntaxKind.AmpersandToken,
+    ts.SyntaxKind.InKeyword,
+    ts.SyntaxKind.InstanceOfKeyword,
+  ]);
+
+  on([ts.SyntaxKind.BinaryExpression], (ctx, node) => {
+    if (!ts.isBinaryExpression(node) || !nodeIsParserSynthesizedMissing(node.left)) return;
+    const operator = node.operatorToken.kind;
+    if (
+      (ts.isExpressionStatement(node.parent) && binaryOnlyExpressionStarts.has(operator)) ||
+      (ts.isThrowStatement(node.parent) && operator === ts.SyntaxKind.EqualsToken)
+    ) {
+      ctx.addError(node, "Expression expected before binary operator");
+    }
+  });
+}

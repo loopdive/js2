@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports, wrapExports } from "../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 // (#6789) Regression of #2025: `const m = obj.m; m()` on an object-literal
 // method that reads `this` trapped with an uncatchable "dereferencing a null
@@ -12,10 +11,8 @@ import { buildImports, wrapExports } from "../src/runtime.js";
 async function exportsOf(src: string): Promise<Record<string, () => unknown>> {
   const result = await compile(src);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setInstance?.(instance);
-  return wrapExports(instance, { signatures: result.exportSignatures }) as Record<string, () => unknown>;
+  const instance = await instantiateWithRuntime(result);
+  return instance.exports as Record<string, any> as Record<string, () => unknown>;
 }
 
 describe("#6789 extracted method with absent receiver throws a catchable TypeError", () => {

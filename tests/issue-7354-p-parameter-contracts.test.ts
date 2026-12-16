@@ -173,56 +173,57 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
     expect(await run(source.replace("!== 1", "!== 2"))).toBe("threw");
   });
 
-  // The native lane is for functions no host calls (`dynamicLane`): an `export` modifier leaves it, and a function
-  // exported by name keeps the native contract, which the export join refuses.
+  // The native lane is for functions no host calls (`dynamicLane`). (#7829, #7833) On the standalone carrier-export
+  // projection no host calls an exported function with an untyped parameter: by name or by the `export` modifier, its
+  // export is its function value, so its parameter keeps the dynamic contract and the export is a global.
   it.each([
-    [
-      "a function exported by name",
-      "function f(x) { return x; }\nexport { f };",
-      "source unit, export ABI and actual function-space export must join exactly",
-    ],
-    [
-      "a function exported under another name",
-      "function f(x) { return x; }\nexport { f as g };",
-      "source unit, export ABI and actual function-space export must join exactly",
-    ],
-    [
-      "an exported default function",
-      "export default function f(x) { return x; }",
-      "complete synchronous numeric or Boolean function declarations are required",
-    ],
-  ])("refuses %s with an untyped parameter", async (_name, source, message) => {
-    expect(await refusal(source)).toContain(message);
+    ["a function exported by name", "function f(x) { return x; }\nexport { f };", "f"],
+    ["a function exported under another name", "function f(x) { return x; }\nexport { f as g };", "g"],
+    ["an exported default function", "export default function f(x) { return x; }", "default"],
+  ])("exports %s with an untyped parameter as its function value", async (_name, source, name) => {
+    const result = await compile(`${source}\nvar c = 0;\nif (c !== 0) throw 1;\n`, options());
+    expect(messages(result)).toEqual([]);
+    expect(WebAssembly.Module.exports(new WebAssembly.Module(result.binary))).toContainEqual({ name, kind: "global" });
   });
 
   it("keeps the gc target without a dynamic carrier: an untyped parameter used only from top level has no contract", async () => {
     expect(await refusal(`${ID}if (id(1) !== 1) throw 1;`, "gc")).toContain("unresolved parameter contract");
   });
 
-  // The contract reads no call site, so a caller in another source cannot unsettle it; today a cross-source call
-  // to such a function is refused before it would matter (a script has no AST-site plan for it, and an exported
-  // function with an untyped parameter has no host contract).
-  it.each([
-    [
-      "a call from another script",
-      {
-        "./a.js": "function h(v) { return v === 0; }\nif (h(0.5) !== false) throw 1;",
-        "./b.js": "if (h(true) !== false) throw 2;",
-      },
-      'direct call to "h" has no exact AST-site plan',
-    ],
-    [
-      "a call from another module",
-      {
-        "./a.js": "export function h(v) { return v === 0; }\nexport var x = h(0.5) ? 1 : 0;",
-        "./b.js": 'import { h } from "./a.js";\nexport var y = h(true) ? 1 : 0;',
-      },
-      "complete synchronous numeric or Boolean function declarations are required",
-    ],
-  ])("refuses %s", async (_name, files, message) => {
+  // The contract reads no call site, so a caller in another source cannot unsettle it. A cross-script call to such a
+  // function is refused before it would matter (a script has no AST-site plan for it).
+  it("refuses a call from another script", async () => {
+    const files = {
+      "./a.js": "function h(v) { return v === 0; }\nif (h(0.5) !== false) throw 1;",
+      "./b.js": "if (h(true) !== false) throw 2;",
+    };
     const result = await compileMulti(files, "./b.js", options());
     expect(result.success).toBe(false);
-    expect(messages(result).join("\n")).toContain(message);
+    expect(messages(result).join("\n")).toContain('direct call to "h" has no exact AST-site plan');
+  });
+
+  // (#8050) A non-entry module's `export function` is internal linkage: its untyped parameter keeps the dynamic
+  // contract, and a call from the entry passes the dynamic value.
+  it("runs a call from another module with the dynamic contract", async () => {
+    const files = (check: string) => ({
+      "./a.js": "export function h(v) { return v === 0; }\nexport var x = h(0.5) ? 1 : 0;",
+      "./b.js": `import { h } from "./a.js";\nexport var y = h(true) ? 1 : 0;\nif (${check}) throw 2;`,
+    });
+    for (const [check, outcome] of [
+      ["y !== 0", "returned"],
+      ["y !== 1", "threw"],
+    ] as const) {
+      const result = await compileMulti(files(check), "./b.js", options());
+      expect(messages(result)).toEqual([]);
+      let ran: string = "returned";
+      try {
+        const exports = new WebAssembly.Instance(new WebAssembly.Module(result.binary), {}).exports;
+        (exports.__module_init as (() => void) | undefined)?.();
+      } catch {
+        ran = "threw";
+      }
+      expect(ran).toBe(outcome);
+    }
   });
 });
 

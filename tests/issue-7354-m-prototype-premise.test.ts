@@ -1,18 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7354 M1, C1 — the closed-world premise a member read of a primitive rests on: no Prepared program can obtain a
-// built-in prototype as a value, so no code can change one, and a primitive's member read may answer what the
-// specification's pristine prototypes answer (src/ir/program/dynamic-member-access.ts, `MEMBER_ACCESS_ARM`
-// "primitive"). Each route to a prototype refuses by its exact text here, or (#7354 C2, C2-D1) where a kind beside it
-// answers, ends at the run-time abort before any prototype is a value.
-//
-// The slice that makes any of these routes compile (`Object.getPrototypeOf`, a wrapper or Object as a value, ...) must
-// reintroduce a program-wide gate on the primitive arm, or populate the realm's prototypes and read through them.
-// (#7354 G1) The Error family is a value now, and no route from it reaches one of these prototypes (the rows below).
-// (#7350 B3a) So are `String`, `Number` and `Boolean`, whose `prototype` refuses by name (a static read) or aborts.
-import { describe, expect, it } from "vitest";
+// #7354 M1, C1 — primitive reads can only assume pristine prototypes where the program
+// cannot obtain them. Routes to unsupported prototypes must still refuse or abort.
+// For reachable prototypes, exercise the actual realm identity instead (#7979).
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
-import { abortBodies, abortsAtRunTime } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, abortsAtRunTime, agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -26,21 +19,21 @@ const options = (): Test262CompileOptions =>
     allowJs: true,
   }) as Test262CompileOptions;
 
-const notInScope = (name: string) => `ir/from-ast: identifier "${name}" is not in scope in f`;
+afterEach(() => vi.restoreAllMocks());
+
 // (#7561) A wrapper prototype is obtainable (`String.prototype`, `new String(…)`): a primitive of that kind then reads
 // through the realm's prototype (tests/issue-7561-wrappers.test.ts). (#7352) So is `Array.prototype`, which is on no
 // primitive's and no function's chain (tests/issue-7352-arrays.test.ts). (#7574) So is `Object.prototype`, which every
 // primitive reads through where it is (tests/issue-7574-object-value.test.ts). (#7557) So is `Function.prototype`
 // (tests/issue-7557-function-call.test.ts). Every other built-in prototype is not.
-describe("#7354 M1 — no Prepared program obtains a built-in prototype", () => {
+describe("#7354 M1 — Prepared access to built-in prototypes", () => {
+  it("Reflect.getPrototypeOf returns the realm's Object.prototype for a plain object", async () => {
+    const source = "function f(){ return Reflect.getPrototypeOf({}); }";
+    expect(await abortBodies(source + " f();")).toEqual([]);
+    await agreesWithNode(source + ' var out = f() === Object.prototype ? "same" : "different";');
+  }, 180_000);
+
   it.each([
-    [
-      "Object.getPrototypeOf",
-      "function f(){ return Object.getPrototypeOf(1); } f();",
-      "dynamic operation Object.getPrototypeOf is not reachable on this path yet (#7350 B3bc) has no Prepared intrinsic",
-    ],
-    ["Reflect.getPrototypeOf", "function f(){ return Reflect.getPrototypeOf({}); } f();", notInScope("Reflect")],
-    ["globalThis", "function f(){ return globalThis; } f();", notInScope("globalThis")],
     [
       "a number literal's constructor",
       "function f(){ return (1).constructor; } f();",
@@ -79,5 +72,9 @@ describe("#7354 M1 — no Prepared program obtains a built-in prototype", () => 
       `the Error family's ${route}`,
       `var fv = function(){ return 1; }; fv(); function f(){ return ${route}; } f();`,
     ]),
+    // (#7930) Object.getPrototypeOf answers a primitive only through a wrapper prototype the program already obtains.
+    ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],
+    // (#7608) globalThis is a value; its [[Prototype]] is a link the realm does not name.
+    ["the global object's prototype", "function f(){ return Object.getPrototypeOf(globalThis); } f();"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
 });

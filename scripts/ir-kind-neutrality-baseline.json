@@ -1,17 +1,17 @@
 {
-  "generated": "2026-10-25",
+  "generated": "2026-12-07",
   "populationRule": "A kind is in scope iff it is the `readonly kind` discriminant of a top-level `export interface` that is an arm of the `IrInstr` or `IrTerminator` union in src/ir/nodes.ts. Excluded: the symbolic-reference types IrFuncRef/IrGlobalRef/IrTypeRef (kinds func/global/type) and every inline union member of a payload type. See scripts/check-ir-kind-neutrality.mjs.",
   "ratchet": {
     "unresolved": 3,
     "jsInCore": 0
   },
   "counts": {
-    "total": 99,
+    "total": 101,
     "neutral": 55,
-    "js": 41,
+    "js": 43,
     "unresolved": 3,
     "core": 58,
-    "dialect": 41,
+    "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
   },
@@ -411,6 +411,20 @@
       "declaredAt": "src/ir/core/dialect/js.ts#IrInstrGenSetReturn",
       "why": "Records a generator's return completion value.",
       "evidence": ["src/ir/core/dialect/js.ts#b35369a5830c"]
+    },
+    "gen.start": {
+      "verdict": "js",
+      "where": "dialect",
+      "declaredAt": "src/ir/core/dialect/js.ts#IrInstrGenStart",
+      "why": "GeneratorStart: a generator function's body waits for the first `next` (§27.5.3.1).",
+      "evidence": ["src/ir/core/dialect/js.ts#65820622f5ed"]
+    },
+    "gen.yield": {
+      "verdict": "js",
+      "where": "dialect",
+      "declaredAt": "src/ir/core/dialect/js.ts#IrInstrGenYield",
+      "why": "`yield`: suspends a generator and resumes with the value `next` sends (§27.5.3.7).",
+      "evidence": ["src/ir/core/dialect/js.ts#39c3f17a1298"]
     },
     "gen.yieldStar": {
       "verdict": "js",

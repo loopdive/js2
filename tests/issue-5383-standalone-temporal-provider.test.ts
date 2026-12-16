@@ -2120,23 +2120,17 @@ describe("#5383 S3 the pre-warm step and the CI job", () => {
     expect(script).toContain("JS2WASM_TEST262_TEMPORAL_STANDALONE");
   });
 
-  it("the workflow builds the standalone provider SOFT and the host one HARD", () => {
+  it("the workflow builds the standalone provider SOFT; the retired host build is gone (#8057)", () => {
     const workflow = readRepoFile(".github", "workflows", "test262-sharded.yml");
-    expect(workflow).toContain("node scripts/prewarm-temporal-provider.mjs --target host");
+    expect(workflow).not.toContain("node scripts/prewarm-temporal-provider.mjs --target host");
     expect(workflow).toContain("node scripts/prewarm-temporal-provider.mjs --target standalone");
     // The standalone step must be `continue-on-error`: no standalone baseline
     // was ever measured with a provider, so a failed build is a no-op for the
-    // numbers and must not block the merge queue. The host step must NOT be —
-    // the published baseline IS measured with the host provider.
+    // numbers and must not block the merge queue.
     const standaloneStep = workflow.slice(workflow.indexOf("Build and stamp the provider (standalone)"));
     expect(standaloneStep.slice(0, 400)).toContain("continue-on-error: true");
-    const hostStep = workflow.slice(
-      workflow.indexOf("Build and stamp the provider (host)"),
-      workflow.indexOf("Build and stamp the provider (standalone)"),
-    );
-    expect(hostStep).not.toContain("continue-on-error");
-    // …and the host guarantee is still asserted somewhere, now explicitly.
-    expect(workflow).toContain("test -f .test262-cache/temporal/prewarm.json");
+    expect(workflow).not.toContain("Build and stamp the provider (host)");
+    expect(workflow).not.toContain("test -f .test262-cache/temporal/prewarm.json");
   });
 
   it("every shard cell downloads the provider directory, standalone included", () => {
@@ -2144,14 +2138,14 @@ describe("#5383 S3 the pre-warm step and the CI job", () => {
     // A lane that cannot SEE the artifact can never link it. Both shard jobs
     // used to skip the download on standalone cells.
     expect(workflow).not.toMatch(/Download compiled Temporal provider \(#5353\)\n\s+if:/);
-    // Three downloads: `test262-shard` (since #7537 through the shared
-    // runner-setup action) and `test262-shard-mg` (both lanes), plus the
-    // host-only honest-audit shard, which reads the same artifact.
-    expect(workflow.match(/Download compiled Temporal provider \(#5353\)/g)?.length).toBe(2);
+    // `test262-shard` downloads it through the shared runner-setup action
+    // (#7537); the retired `test262-shard-mg` and host honest-audit shards that
+    // carried inline copies are deleted (#8057).
+    expect(workflow.match(/Download compiled Temporal provider \(#5353\)/g)).toBeNull();
     const setup = readRepoFile(".github", "actions", "test262-runner-setup", "action.yml");
     // In the action the only condition is the explicit providers opt-in.
     expect(setup).toMatch(/Download compiled Temporal provider \(#5353\)\n\s+if: inputs\.providers == 'true'\n/);
-    const shard = workflow.slice(workflow.indexOf("  test262-shard:\n"), workflow.indexOf("  test262-shard-mg:\n"));
+    const shard = workflow.slice(workflow.indexOf("  test262-shard:\n"), workflow.indexOf("  merge-report:\n"));
     expect(shard).toMatch(/test262-runner-setup\n\s+with:\n\s+providers: "true"/);
     // And the directory is always uploadable, even when the soft build failed —
     // `download-artifact` fails hard on a missing artifact, which would turn

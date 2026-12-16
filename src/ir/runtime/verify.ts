@@ -47,6 +47,7 @@ import type { TagDomain } from "../core/tag-domain.js";
 import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
+import { PLAN_FUNC_KIND } from "../core/async-plan.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -410,9 +411,8 @@ export function verifyIrFunction(
   const defs = new Set<IrValueId>();
 
   if (func.asyncPlan) {
-    if (func.funcKind !== "async") {
-      errors.push({ message: "asyncPlan requires funcKind=async", func: func.name });
-    }
+    const kind = PLAN_FUNC_KIND[func.asyncPlan.kind];
+    if (func.funcKind !== kind) errors.push({ message: `asyncPlan requires funcKind=${kind}`, func: func.name });
     if (func.asyncPlan.ownerUnitId !== func.unitId) {
       errors.push({ message: "asyncPlan ownerUnitId does not match its IrFunction", func: func.name });
     }
@@ -1662,6 +1662,8 @@ function collectUses(instr: IrBlock["instrs"][number]): readonly IrValueId[] {
     // The verifier sees their operands as plain SSA uses; lowering
     // (Phase C, #1373b) will define the per-arm SSA scope.
     case "await":
+    case "gen.start":
+    case "gen.yield":
       return [instr.operand];
     case "async.return":
       return [instr.value];
@@ -2158,6 +2160,8 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "gen.yieldStar": { skip: "resolver-typed: delegation carrier chosen by the generator lowering" },
   "gen.setReturn": { skip: "resolver-typed: return-slot carrier chosen by the generator lowering" },
   await: { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
+  "gen.start": { skip: "resolver-typed: split into a generator plan start suspend before lowering (#7850)" },
+  "gen.yield": { skip: "resolver-typed: split into a generator plan yield suspend before lowering (#7850)" },
   "async.return": { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
   "async.throw": { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
 

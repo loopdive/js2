@@ -8,6 +8,8 @@
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { buildApplyDecimalExp, type DecimalPowerResources } from "./decimal-scale-bodies.js";
 import { buildDecimalMantissa } from "./string-number-bodies.js";
+import { nativeStringBoundsInstrs } from "./string-layouts.js";
+import { skipLeadingWhitespace } from "./string-whitespace.js";
 import {
   C_PLUS,
   C_MINUS,
@@ -16,7 +18,6 @@ import {
   C_NINE,
   C_UC_X,
   C_LC_X,
-  isWsBody,
   emitInfinityCheck,
   emitExponent,
   emitDigitValue,
@@ -99,34 +100,7 @@ export function buildParseFloatDefinition(
     { op: "i32.const", value: 0 },
     { op: "local.set", index: PF_SAW },
 
-    // --- skip leading whitespace ---
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            // if i>=len break
-            { op: "local.get", index: PF_I },
-            { op: "local.get", index: PF_LEN },
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            ...getC,
-            // if !ws break
-            ...isWsBody(PF_C),
-            { op: "i32.eqz" },
-            { op: "br_if", depth: 1 },
-            { op: "local.get", index: PF_I },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: PF_I },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
+    ...skipLeadingWhitespace(strDataTypeIdx, PF_DATA, PF_I, PF_LEN, PF_C),
 
     // --- optional sign ---
     { op: "local.get", index: PF_I },
@@ -262,17 +236,7 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
   const body: Instr[] = [
     ...bindings.flatString(L_ANY),
     { op: "local.set", index: L_FLAT },
-    { op: "local.get", index: L_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
-    { op: "local.set", index: L_DATA },
-    { op: "local.get", index: L_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
-    { op: "local.set", index: L_I }, // i = off
-    { op: "local.get", index: L_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
-    { op: "local.get", index: L_I },
-    { op: "i32.add" },
-    { op: "local.set", index: L_LEN }, // len = off + len
+    ...nativeStringBoundsInstrs(strTypeIdx, L_FLAT, L_DATA, L_I, L_LEN),
     { op: "f64.const", value: 1 },
     { op: "local.set", index: L_SIGN },
     { op: "f64.const", value: 0 },
@@ -293,32 +257,7 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
       else: [{ op: "local.get", index: 1 }, { op: "i32.trunc_sat_f64_s" }, { op: "local.set", index: L_RADIX }],
     },
 
-    // skip whitespace
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            { op: "local.get", index: L_I },
-            { op: "local.get", index: L_LEN },
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            ...getC,
-            ...isWsBody(L_C),
-            { op: "i32.eqz" },
-            { op: "br_if", depth: 1 },
-            { op: "local.get", index: L_I },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: L_I },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
+    ...skipLeadingWhitespace(strDataTypeIdx, L_DATA, L_I, L_LEN, L_C),
 
     // optional sign
     { op: "local.get", index: L_I },

@@ -26,6 +26,16 @@ export function wellKnownSymbolId(name: string): number | undefined {
 }
 
 /**
+ * (#5142) Reverse of {@link wellKnownSymbolId}: the JavaScript spelling of a well-known symbol id (`7` → `"match"`),
+ * derived from the table so a new well-known symbol needs no second mapping.
+ */
+export function wellKnownSymbolName(id: number): WellKnownSymbolName | undefined {
+  return (Object.keys(WELL_KNOWN_SYMBOL_IDS) as WellKnownSymbolName[]).find(
+    (name) => WELL_KNOWN_SYMBOL_IDS[name] === id,
+  );
+}
+
+/**
  * Well-known-symbol id of a `@@` member key, or undefined for an ordinary string member. Both spellings occur:
  * `@@<id>` (the glue CSVs) and `@@<name>` (`resolveComputedKeyExpression`'s, e.g. `@@iterator`).
  */

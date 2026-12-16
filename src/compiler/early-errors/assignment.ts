@@ -5,6 +5,12 @@
 // threading an EarlyErrorContext through the mutually-recursive validators.
 import { ts } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
+import {
+  isCallExpressionTarget,
+  isInvalidAssignmentTarget,
+  isStrictMode,
+  STRICT_RESERVED_WORDS,
+} from "./predicates.js";
 
 /**
  * Validate an ArrayLiteralExpression used as an assignment pattern (LHS of =, for-of, for-in).
@@ -179,4 +185,26 @@ export function validateAssignmentTarget(ctx: EarlyErrorContext, expr: ts.Expres
     const meta = target.keywordToken === ts.SyntaxKind.ImportKeyword ? "import.meta" : "new.target";
     ctx.addError(expr, `Invalid destructuring assignment target '${meta}'`);
   }
+}
+
+export function validateForInOfTarget(ctx: EarlyErrorContext, node: ts.ForInStatement | ts.ForOfStatement): void {
+  const lhs = node.initializer;
+  if (ts.isVariableDeclarationList(lhs)) return;
+  const strict = isStrictMode(node);
+  if (isInvalidAssignmentTarget(lhs, /* allowDestructuring */ true) && !(isCallExpressionTarget(lhs) && !strict)) {
+    ctx.addError(lhs, "Invalid left-hand side in for-in/for-of");
+  }
+  if (
+    ts.isForInStatement(node) &&
+    ts.isIdentifier(lhs) &&
+    (strict || (!ctx.scriptTopLevel && ts.isExternalModule(ctx.sourceFile)))
+  ) {
+    if (STRICT_RESERVED_WORDS.has(lhs.text)) {
+      ctx.addError(lhs, `'${lhs.text}' is a reserved word in strict mode and cannot be used as an identifier`);
+    } else {
+      validateAssignmentTarget(ctx, lhs, true);
+    }
+  }
+  if (ts.isArrayLiteralExpression(lhs)) validateArrayAssignmentPattern(ctx, lhs, strict);
+  else if (ts.isObjectLiteralExpression(lhs)) validateObjectAssignmentPattern(ctx, lhs, strict);
 }

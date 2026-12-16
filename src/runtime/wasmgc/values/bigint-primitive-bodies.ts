@@ -13,7 +13,16 @@ export function buildBigIntPrimitiveType(): StructTypeDef {
 }
 
 export function buildBoxBigIntBody(bigIntStructIdx: number): Instr[] {
-  return [{ op: "local.get", index: 0 }, { op: "struct.new", typeIdx: bigIntStructIdx }, { op: "extern.convert_any" }];
+  return boxBigIntInstrs(bigIntStructIdx, 0);
+}
+
+/** The narrow carrier of the i64 in `local`, as `externref`. */
+export function boxBigIntInstrs(bigIntStructIdx: number, local: number): Instr[] {
+  return [
+    { op: "local.get", index: local },
+    { op: "struct.new", typeIdx: bigIntStructIdx },
+    { op: "extern.convert_any" },
+  ];
 }
 
 export function buildTypeofBigIntBody(bigIntStructIdx: number): Instr[] {

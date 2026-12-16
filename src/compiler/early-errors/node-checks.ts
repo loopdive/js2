@@ -7,6 +7,7 @@
 // importing the shared predicate / rule helpers, so behaviour is identical.
 import { ts, forEachChild } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
+import { registerRequiredSyntaxChecks } from "./required-syntax.js";
 import {
   collectBindingNames,
   collectBindingNamesWithDuplicateCheck,
@@ -37,8 +38,13 @@ import {
   isStatementPosition,
   isStrictMode,
   isUsingDeclarationStatement,
+  STRICT_RESERVED_WORDS,
 } from "./predicates.js";
-import { validateArrayAssignmentPattern, validateObjectAssignmentPattern } from "./assignment.js";
+import {
+  validateArrayAssignmentPattern,
+  validateForInOfTarget,
+  validateObjectAssignmentPattern,
+} from "./assignment.js";
 import {
   checkDuplicateDefaultClause,
   checkDuplicateLexicalDeclarations,
@@ -124,25 +130,6 @@ const COMPOUND_ASSIGNMENT_OPS = [
   ts.SyntaxKind.BarBarEqualsToken,
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ];
-
-const STRICT_RESERVED_WORDS = new Set([
-  "implements",
-  "interface",
-  // (#6491 r2) `let` completes §13.1.1's strict-mode list. It was the only
-  // member missing, and it is the one the corpus actually exercises:
-  // `var let = 1` (`future-reserved-words/let-strict.js`) and `class let {}` /
-  // `var C = class let {}` (`{statements,expressions}/class/class-name-ident-let.js`,
-  // strict because a ClassDeclaration's body and name are always strict code).
-  // Safe against false positives by construction: a `let` DECLARATION parses as
-  // a keyword, not an Identifier node, so only `let` used AS a name reaches
-  // here, and property names / labels are already excluded above.
-  "let",
-  "package",
-  "private",
-  "protected",
-  "public",
-  "static",
-]);
 
 /**
  * (#6491 r2) Is `node` the BindingIdentifier an import introduces?
@@ -299,21 +286,8 @@ on([ts.SyntaxKind.BinaryExpression], (ctx, node) => {
   }
 });
 
-// Check for-in/for-of with non-simple assignment target as LHS
 on([ts.SyntaxKind.ForInStatement, ts.SyntaxKind.ForOfStatement], (ctx, node) => {
-  if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && !ts.isVariableDeclarationList(node.initializer)) {
-    const lhs = node.initializer as ts.Expression;
-    const isCallTarget = isCallExpressionTarget(lhs);
-    if (isInvalidAssignmentTarget(lhs, /* allowDestructuring */ true) && !(isCallTarget && !isStrictMode(node))) {
-      ctx.addError(node.initializer, "Invalid left-hand side in for-in/for-of");
-    }
-    // When LHS is an array or object literal, validate it as AssignmentPattern
-    if (ts.isArrayLiteralExpression(lhs)) {
-      validateArrayAssignmentPattern(ctx, lhs, isStrictMode(node));
-    } else if (ts.isObjectLiteralExpression(lhs)) {
-      validateObjectAssignmentPattern(ctx, lhs, isStrictMode(node));
-    }
-  }
+  if (ts.isForInStatement(node) || ts.isForOfStatement(node)) validateForInOfTarget(ctx, node);
 });
 
 // Check duplicate parameters in strict mode functions
@@ -566,54 +540,7 @@ on([ts.SyntaxKind.SourceFile, ts.SyntaxKind.Block], (ctx, node) => {
   }
 });
 
-/**
- * (#4621 D) A node the parser INVENTED to recover from missing source. TypeScript
- * marks these with a zero-width extent (`pos === end`); they carry no text and no
- * symbol. `EndOfFileToken` is the one legitimate zero-width node.
- */
-function nodeIsParserSynthesizedMissing(node: ts.Node): boolean {
-  return node.pos === node.end && node.kind !== ts.SyntaxKind.EndOfFileToken;
-}
-
-// (#4621 D) §14.12.1 — `switch ( Expression ) CaseBlock` and
-// `CaseClause : case Expression : StatementList`. Neither expression is
-// optional, so `switch () {}` and `case :` are SyntaxErrors.
-//
-// TypeScript DOES report both ("Expression expected.", code 1109) but that code
-// sits in `TOLERATED_SYNTAX_CODES` (compiler.ts) — #537 downgraded it to a
-// warning because the TS-mode parser raises it for several patterns that are
-// valid JavaScript. The blanket tolerance also swallowed these two genuine
-// grammar violations, so `language/statements/switch/S12.11_A3_T{1,4}` compiled,
-// RAN, and tripped their own `$DONOTEVALUATE()` sentinel instead of failing to
-// parse. Re-raise exactly the two recovered shapes here, on the same discipline
-// the 1121/1489/1487/1488 octal checks use for their own tolerated codes.
-//
-// This is a syntactic test on the RECOVERED AST, not a re-parse: the parser
-// leaves a zero-width invented Identifier in the missing expression's place, a
-// shape no well-formed source can produce.
-on([ts.SyntaxKind.SwitchStatement], (ctx, node) => {
-  if (ts.isSwitchStatement(node) && nodeIsParserSynthesizedMissing(node.expression)) {
-    ctx.addError(node, "Expression expected: a switch statement requires a discriminant");
-  }
-});
-
-on([ts.SyntaxKind.CaseClause], (ctx, node) => {
-  if (ts.isCaseClause(node) && nodeIsParserSynthesizedMissing(node.expression)) {
-    ctx.addError(node, "Expression expected: a case clause requires a test expression");
-  }
-});
-
-// (#6864) Parentheses require an expression, even when TS1109 is tolerated.
-on([ts.SyntaxKind.ParenthesizedExpression], (ctx, node) => {
-  if (ts.isParenthesizedExpression(node) && nodeIsParserSynthesizedMissing(node.expression)) {
-    ctx.errors.push({
-      message: "Expression expected: a parenthesized expression requires an expression",
-      ...ctx.pos(node),
-      severity: "error",
-      file: ctx.sourceFile.fileName,
-    });
-  }
-});
+registerRequiredSyntaxChecks(on);
 
 // Check 'with' statement — SyntaxError in strict mode (all modules are strict)
 on([ts.SyntaxKind.WithStatement], (ctx, node) => {

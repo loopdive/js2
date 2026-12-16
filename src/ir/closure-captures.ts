@@ -1,10 +1,65 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { forEachChild, ts } from "../ts-api.js";
-import { isLexicalBindingWrite, isNonReferenceName, varDeclaratorWrittenNames } from "../shared/binding-writes.js";
+import {
+  identifierValueSymbol,
+  isLexicalBindingWrite,
+  isNonReferenceName,
+  varDeclaratorWrittenNames,
+} from "../shared/binding-writes.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
-import type { IrType, IrValueId } from "./nodes.js";
-import { demoteToLegacy } from "./outcomes.js";
+import type { IrFunctionBuilder } from "./builder.js";
+import { onPreparedDynamicLane } from "./function-object-lowering.js";
+import type { IrFromAstResolver, ScopeBinding } from "./from-ast.js";
+import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "./nodes.js";
+import { demoteToLegacy, type IrUnsupportedCode } from "./outcomes.js";
+import { arrowInheritedBindings } from "./this-binding.js";
+
+interface CaptureCellContext {
+  readonly builder: IrFunctionBuilder;
+  readonly scope: Map<string, ScopeBinding>;
+  readonly funcName: string;
+  readonly resolver?: IrFromAstResolver;
+}
+
+/** The type of a cell holding a value of `type`: a scalar, or (#7354 L0c) on the Prepared lane the dynamic value. */
+function refCellInnerType(type: IrType, cx: CaptureCellContext): IrType | undefined {
+  const scalar = asVal(type);
+  if (scalar) return irVal(scalar);
+  return type.kind === "dynamic" && onPreparedDynamicLane(cx.resolver) ? irDynamic() : undefined;
+}
+
+/** `name`'s local moves into a cell of its type, which this scope's later reads and writes go through. */
+export function bindCapturedLocal(name: string, cx: CaptureCellContext): void {
+  const live = cx.scope.get(name);
+  if (live?.kind !== "local" || live.type.kind === "boxed") return;
+  const inner = refCellInnerType(live.type, cx);
+  if (!inner) return;
+  const cell = cx.builder.emitRefCellNew(live.value, inner);
+  cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner } });
+}
+
+/**
+ * The cell binding a closure's mutable capture of `name` passes. (#7354 L0c) On the Prepared lane it is the binding's
+ * own, made where the binding is (`hoistedBodyNames`, `sharesCell`): a cell made here, in a block or a loop body, would
+ * not be the one the enclosing scope reads. Elsewhere the local moves into a cell here.
+ */
+export function mutableCaptureCell(
+  name: string,
+  code: IrUnsupportedCode,
+  cx: CaptureCellContext,
+): { value: IrValueId; type: IrType } {
+  const live = cx.scope.get(name);
+  if (live?.kind === "local" && live.type.kind !== "boxed" && !onPreparedDynamicLane(cx.resolver)) {
+    if (!refCellInnerType(live.type, cx))
+      demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`);
+    bindCapturedLocal(name, cx);
+  }
+  const cell = cx.scope.get(name);
+  if (cell?.kind !== "local" || cell.type.kind !== "boxed")
+    demoteToLegacy(code, `ir/from-ast: closure mutable capture "${name}" has no cell in scope (${cx.funcName})`);
+  return cell;
+}
 
 /** A function whose body may capture outer bindings. */
 type CapturingFunction =
@@ -86,37 +141,35 @@ export function isCapturedByOrdinaryDescriptor(
   return captured;
 }
 
-/** Free lexical bindings needed by descendants must cross the enclosing environment. */
-function collectTransitiveClosureCaptures(
-  descendant: ts.Node,
-  enclosing: ts.Node,
-  checker: ts.TypeChecker,
-): { readonly referenced: Set<string>; readonly written: Set<string> } {
+function declaredInside(declaration: ts.Node, fn: CapturingFunction): boolean {
+  for (let node = declaration.parent; node; node = node.parent) if (node === fn) return true;
+  return false;
+}
+
+/** Names read or written outside the closure, including those its descendants need. */
+export function collectFreeBindings(
+  roots: readonly ts.Node[],
+  fn: CapturingFunction,
+  checker: ts.TypeChecker | undefined,
+) {
   const referenced = new Set<string>();
   const written = new Set<string>();
-  const declaredInside = (declaration: ts.Node): boolean => {
-    for (let node: ts.Node | undefined = declaration; node; node = node.parent) if (node === enclosing) return true;
-    return false;
-  };
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node)) {
-      const parent = node.parent;
-      const symbol =
-        ts.isShorthandPropertyAssignment(parent) && parent.name === node
-          ? checker.getShorthandAssignmentValueSymbol(parent)
-          : checker.getSymbolAtLocation(node);
-      // Property labels and named members are not lexical environment reads.
-      if (symbol && symbol.flags & (ts.SymbolFlags.Variable | ts.SymbolFlags.Function | ts.SymbolFlags.Class)) {
-        const declarations = symbol.declarations;
-        if (declarations?.length && declarations.every((declaration) => !declaredInside(declaration))) {
-          referenced.add(node.text);
-          if (isLexicalBindingWrite(node)) written.add(node.text);
-        }
-      }
+  const visit = (node: ts.Node, nested: boolean): void => {
+    if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
+      const symbol = checker && identifierValueSymbol(checker, node);
+      const lexical = ts.SymbolFlags.Variable | ts.SymbolFlags.Function | ts.SymbolFlags.Class;
+      // Descendants transport only proven free bindings. In this body an unresolved
+      // name can still refer to a dynamically scoped outer binding.
+      if (nested && (!symbol?.declarations?.length || !(symbol.flags & lexical))) return;
+      if (symbol?.declarations?.some((declaration) => declaredInside(declaration, fn))) return;
+      referenced.add(node.text);
+      if (isLexicalBindingWrite(node)) written.add(node.text);
     }
-    forEachChild(node, visit);
+    const descendant =
+      nested || ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+    forEachChild(node, (child) => visit(child, descendant));
   };
-  visit(descendant);
+  for (const root of roots) visit(root, false);
   return { referenced, written };
 }
 
@@ -128,11 +181,13 @@ export interface NestedCapture {
   readonly mutable: boolean;
   readonly outerValue: IrValueId;
   /** Rehydrate an invocation-time object-property binding, not a value snapshot. */
+  readonly mappedParameter?: true;
   readonly withField?: { readonly name: string; readonly type: IrType };
 }
 
 /** The enclosing binding of a name: a local, a `with` field, a module global (no capture), or another kind. */
 export type CaptureSource =
+  | { readonly kind: "mappedParameter"; readonly cell: IrValueId; readonly type: IrType }
   | { readonly kind: "local"; readonly value: IrValueId; readonly type: IrType }
   | {
       readonly kind: "withField";
@@ -143,11 +198,23 @@ export type CaptureSource =
     }
   | { readonly kind: "moduleGlobal" | "other" };
 
+/** The enclosing binding a closure body's `name` reads, as the capture analysis sees it. */
+function captureSource(binding: ScopeBinding | undefined, builder: IrFunctionBuilder): CaptureSource | undefined {
+  if (binding?.kind === "mappedParameter")
+    return { kind: "mappedParameter", cell: binding.cell, type: builder.typeOf(binding.cell) };
+  if (binding?.kind === "withField") {
+    const { receiver, name: field, type } = binding;
+    return { kind: "withField", receiver, receiverType: builder.typeOf(receiver), field, type };
+  }
+  return binding?.kind === "local" || binding?.kind === "moduleGlobal" ? binding : binding && { kind: "other" };
+}
+
 /** What the capture analysis reads of the enclosing function. */
-export interface CaptureAnalysisHost {
-  readonly checker: ts.TypeChecker | undefined;
+interface CaptureAnalysisHost {
+  readonly checker?: ts.TypeChecker;
   readonly funcName: string;
-  readonly lookup: (name: string) => CaptureSource | undefined;
+  readonly scope: ReadonlyMap<string, ScopeBinding>;
+  readonly builder: IrFunctionBuilder;
 }
 
 /**
@@ -165,36 +232,16 @@ export function analyseClosureCaptures(
   host: CaptureAnalysisHost,
   orderedCaptureNames?: readonly string[],
 ): NestedCapture[] {
-  const referenced = new Set<string>();
-  const written = new Set<string>();
   const ownParams = new Set<string>();
   if (ts.isFunctionExpression(fn) && fn.name) ownParams.add(fn.name.text);
   for (const p of fn.parameters) {
     for (const name of collectPatternBindingNames(p.name)) ownParams.add(name);
   }
 
-  const visit = (node: ts.Node): void => {
-    // Descendants lower separately, but their free outer bindings must first
-    // be transported through this closure's environment.
-    if (node !== fn && (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node))) {
-      if (host.checker) {
-        const transitive = collectTransitiveClosureCaptures(node, fn, host.checker);
-        transitive.referenced.forEach((name) => referenced.add(name));
-        transitive.written.forEach((name) => written.add(name));
-      }
-      return;
-    }
-    if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
-      referenced.add(node.text);
-      // (#6992) Every write form, destructuring and for-in/for-of heads included.
-      if (isLexicalBindingWrite(node)) written.add(node.text);
-    }
-    forEachChild(node, visit);
-  };
-  for (const parameter of fn.parameters) {
-    if (parameter.initializer) visit(parameter.initializer);
-  }
-  if (fn.body) visit(fn.body);
+  const roots: ts.Node[] = fn.parameters.flatMap((p) => (p.initializer ? [p.initializer] : []));
+  if (fn.body) roots.push(fn.body);
+  const { referenced, written } = collectFreeBindings(roots, fn, host.checker);
+  if (ts.isArrowFunction(fn)) for (const name of arrowInheritedBindings(fn)) referenced.add(name);
 
   const outerWrites = collectOuterWrites(fn);
 
@@ -204,7 +251,7 @@ export function analyseClosureCaptures(
       referenced,
       ownParams,
       (name) => {
-        const source = host.lookup(name);
+        const source = captureSource(host.scope.get(name), host.builder);
         return source === undefined ? undefined : source.kind === "local" ? "local" : "other";
       },
       host.funcName,
@@ -215,8 +262,12 @@ export function analyseClosureCaptures(
   const captureOrder: Iterable<string> = orderedCaptureNames ?? referenced;
   for (const name of captureOrder) {
     if (ownParams.has(name)) continue;
-    const binding = host.lookup(name);
+    const binding = captureSource(host.scope.get(name), host.builder);
     if (!binding) continue;
+    if (binding.kind === "mappedParameter") {
+      captures.push({ name, type: binding.type, mutable: false, outerValue: binding.cell, mappedParameter: true });
+      continue;
+    }
     if (binding.kind === "withField") {
       if (binding.receiverType.kind !== "object") {
         demoteToLegacy(
@@ -280,6 +331,33 @@ function validateExactCapturePlan(
     if (lookup(name) !== "local") {
       // invariant (producer-promise): the prepared exact proof promised this shape — #4502.
       throw new Error(`ir/from-ast: exact closure capture "${name}" is not a local in scope (${funcName})`);
+    }
+  }
+}
+
+/** Bind each captured field of a lifted closure before installing its own arguments binding. */
+export function lowerClosureCaptureBindings(
+  captures: readonly NestedCapture[],
+  captureFieldTypes: readonly IrType[],
+  selfV: IrValueId,
+  builder: IrFunctionBuilder,
+  scope: Map<string, ScopeBinding>,
+): void {
+  for (let i = 0; i < captures.length; i++) {
+    const cap = captures[i]!;
+    const fieldType = captureFieldTypes[i]!;
+    const v = builder.emitClosureCap(selfV, i, fieldType);
+    if (cap.mappedParameter) {
+      scope.set(cap.name, { kind: "mappedParameter", cell: v, type: { kind: "dynamic" } });
+    } else if (cap.withField) {
+      scope.set(cap.name, {
+        kind: "withField",
+        receiver: v,
+        name: cap.withField.name,
+        type: cap.withField.type,
+      });
+    } else {
+      scope.set(cap.name, { kind: "local", value: v, type: fieldType });
     }
   }
 }

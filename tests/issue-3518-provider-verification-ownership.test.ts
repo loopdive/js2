@@ -419,7 +419,9 @@ describe("canonical provider identities and catalogs", () => {
       );
       expect(NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(5);
       expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(1);
-      expect(ORDINARY_OBJECT_RUNTIME_PROVIDERS).toHaveLength(8);
+      // The ordinary-object catalog grows with each object operation the IR admits (#7354 M1 onward), so its
+      // providers' positions are read from the catalogs, not counted.
+      expect(ORDINARY_OBJECT_RUNTIME_PROVIDERS.length).toBeGreaterThan(0);
       const semanticProviders = callables.SEMANTIC_CALLABLE_RUNTIME_PROVIDERS;
       expect(Object.isFrozen(semanticProviders)).toBe(true);
       const canonicalProviders = [
@@ -428,7 +430,6 @@ describe("canonical provider identities and catalogs", () => {
         ...ORDINARY_OBJECT_RUNTIME_PROVIDERS,
       ];
       for (const [index, provider] of canonicalProviders.entries()) expect(semanticProviders[index]).toBe(provider);
-      expect(canonicalProviders).toHaveLength(14);
       expect(NUMBER_REMAINDER_RUNTIME_PROVIDERS).toHaveLength(2);
       expect(Object.isFrozen(NUMBER_REMAINDER_RUNTIME_PROVIDERS)).toBe(true);
       expect(NUMBER_REMAINDER_RUNTIME_PROVIDERS.map((provider) => [provider.id, provider.feature])).toEqual([
@@ -436,7 +437,7 @@ describe("canonical provider identities and catalogs", () => {
         ["backend.js.number.remainder.early-magnitude", "js.number.remainder.early-magnitude"],
       ]);
       for (const [index, provider] of NUMBER_REMAINDER_RUNTIME_PROVIDERS.entries()) {
-        expect(semanticProviders[14 + index]).toBe(provider);
+        expect(semanticProviders[canonicalProviders.length + index]).toBe(provider);
         expect(callables.semanticCallableProviderMismatch(provider)).toBeUndefined();
         expect(provider.supportedBackends).toEqual(["linear", "wasmgc"]);
         const altered: RuntimeProviderDefinition = { ...provider, supportedBackends: ["wasmgc"] };

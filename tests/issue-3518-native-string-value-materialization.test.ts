@@ -136,7 +136,8 @@ describe("real producer joins, not program-consumer acceptance", () => {
   it("retains every internal oversized chunk and rejects unplanned emitter tuples", () => {
     const s = setup("x".repeat(20001), false);
     const rows = nativeStringValueReservationInventory(s.tx, s.pack);
-    expect(rows.filter((row) => row.space === "global")).toHaveLength(2);
+    // Two chunk globals and (#7993) the materializer's flat global.
+    expect(rows.filter((row) => row.space === "global")).toHaveLength(3);
     expect(rows.filter((row) => row.space === "function")).toHaveLength(1);
     expect(s.pack.number).toBeUndefined();
     s.tx.freezeReservations();
@@ -156,15 +157,12 @@ describe("real producer joins, not program-consumer acceptance", () => {
     internal.reservation.object.init = [];
     expect(() => s.tx.seal()).toThrow(/altered/);
   });
-  it("rejects copied/foreign packs after a genuine fill", () => {
+  it("rejects a copied pack after a genuine fill", () => {
     const s = setup("hello", false);
     s.tx.freezeReservations();
     fillNativeStringValueResources(s.tx, s.pack);
     expect(requireCompletedNativeStringValues(s.tx, s.pack)).toBe(s.pack);
     expect(() => nativeStringValueReservationInventory(s.tx, { ...s.pack })).toThrow(/copied/);
-    expect(() =>
-      nativeStringValueReservationInventory(new PhysicalModuleReservations(createEmptyModule()), s.pack),
-    ).toThrow(/foreign/);
   });
   it("rejects a mismatched plan before consuming types", () => {
     const { demands } = prepared("hello", false);

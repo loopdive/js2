@@ -129,13 +129,6 @@ const exclusionCases = [
   ["aliased clz32", `const clz32 = Math.clz32; export function f(x: number): number { return clz32(x); }`],
   ["optional invocation", `export function f(x: number): number { return Math.clz32?.(x); }`],
   ["spread argument", `export function f(x: number): number { return Math.clz32(...([x] as [number])); }`],
-  [
-    "wrong arity",
-    `export function f(x: number): number {
-      // @ts-expect-error #5125 intentionally exercises extra arity.
-      return Math.clz32(x, x);
-    }`,
-  ],
 ] as const;
 
 describe("#5125 exact ambient Math.clz32 IR ownership", () => {

@@ -8,7 +8,7 @@ import { createDerivedIrUnitId } from "../shared/contracts/identity-values.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
 import { INTRINSIC_SIGNATURE_VERSION } from "./core/intrinsic-vocabulary.js";
 import { NUMBER_BOUNDARY_POLICY_DISABLED, type NumberBoundaryPolicy } from "./runtime/manifest.js";
-import { prepareLinearSuspendingIrFunction } from "./async-linear-prepare.js";
+import { ASYNC_SUSPENSION, prepareLinearSuspendingIrFunction } from "./async-linear-prepare.js";
 import {
   asBlockId,
   asValueId,
@@ -802,7 +802,7 @@ export function prepareSuspendingIrFunction(
     // exact proof still succeeds.  B2 takes ownership only after that route
     // declines (for example, when a mutable slot crosses the await).
     prepareSingleAwaitIrFunction(fn, numberBoundary) ??
-    prepareLinearSuspendingIrFunction(fn) ??
+    prepareLinearSuspendingIrFunction(fn, ASYNC_SUSPENSION) ??
     prepareZeroSuspensionNullRejection(fn)
   );
 }

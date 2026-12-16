@@ -15,7 +15,8 @@ import {
 } from "./native-string-literals.js";
 import {
   buildStringCopyTreeDefinition,
-  buildStringFlattenDefinition,
+  buildStringFlattenEntryDefinition,
+  buildStringFlattenNonFlatDefinition,
 } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import { buildStringUtf8ToFlatDefinition } from "../../../runtime/wasmgc/values/string-utf8-decode-bodies.js";
 import type {
@@ -73,6 +74,15 @@ export function declareNativeStringFlattenResources(
     name: "__str_flatten",
     signature: { params: [ref(keys.any)], results: [ref(keys.flat)] },
   });
+  // This cache-aware constructor materializes a flat string for a non-flat input.
+  // The __new_* convention keeps allocation out of the flat entry under the default -O4 profile.
+  declarations.push({
+    key: `${key}:non-flat`,
+    role: ["flatten", "non-flat"],
+    space: "function",
+    name: "__new_flat_string_if_needed",
+    signature: { params: [ref(keys.any)], results: [ref(keys.flat)] },
+  });
   return freezeNativeResourceRecipe({
     declarations,
     reservationSteps: declarations.map((row) => ({
@@ -89,6 +99,7 @@ export interface NativeStringFlattenReservations {
   readonly copyTree: FunctionReservation;
   readonly utf8Decoder: FunctionReservation | null;
   readonly flatten: FunctionReservation;
+  readonly nonFlat: FunctionReservation;
   readonly emptyLiteral: GlobalReservation;
 }
 interface Owner {
@@ -119,6 +130,7 @@ export function requireNativeStringFlattenReservations(
       pack.worklist,
       pack.copyTree,
       pack.flatten,
+      pack.nonFlat,
       ...(pack.utf8Decoder ? [pack.utf8Decoder] : []),
     ]);
   }
@@ -142,7 +154,16 @@ export function reserveNativeStringFlattenResources(
     ? requireNativeDeclaredReservation(records, `${key}:utf8-decoder`, "function")
     : null;
   const flatten = requireNativeDeclaredReservation(records, `${key}:flatten`, "function");
-  const pack = Object.freeze({ stringPack, worklist, copyTree, utf8Decoder, flatten, emptyLiteral: empty.global });
+  const nonFlat = requireNativeDeclaredReservation(records, `${key}:non-flat`, "function");
+  const pack = Object.freeze({
+    stringPack,
+    worklist,
+    copyTree,
+    utf8Decoder,
+    flatten,
+    nonFlat,
+    emptyLiteral: empty.global,
+  });
   owners.set(pack, { tx, stringPack, emptyLiteral: empty.global, filled: false });
   return pack;
 }
@@ -162,7 +183,8 @@ export function fillNativeStringFlattenResources(
     pack.utf8Decoder ? { kind: "present", handle: pack.utf8Decoder.handle } : { kind: "absent" },
   );
   const decoder = pack.utf8Decoder ? buildStringUtf8ToFlatDefinition(layout) : null;
-  const flat = buildStringFlattenDefinition(layout, {
+  const flat = buildStringFlattenEntryDefinition(layout, pack.nonFlat.handle);
+  const nonFlat = buildStringFlattenNonFlatDefinition(layout, {
     copyTree: pack.copyTree.handle,
     emptyLiteralGlobalIndex: tx.physicalIndex(pack.emptyLiteral),
     utf8Decoder: pack.utf8Decoder ? { kind: "present", handle: pack.utf8Decoder.handle } : { kind: "absent" },
@@ -170,6 +192,7 @@ export function fillNativeStringFlattenResources(
   tx.fillFunction(pack.copyTree, copy);
   if (pack.utf8Decoder && decoder) tx.fillFunction(pack.utf8Decoder, decoder);
   tx.fillFunction(pack.flatten, flat);
+  tx.fillFunction(pack.nonFlat, nonFlat);
   owner.filled = true;
 }
 

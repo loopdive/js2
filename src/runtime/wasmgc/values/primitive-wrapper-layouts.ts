@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NativeDeclaredType, NativeDeclaredValType } from "./native-resource-declaration-types.js";
-import { createOpenObjectDeclaration } from "./object-layouts.js";
+import { createOpenObjectSubtypeDeclaration } from "./object-layouts.js";
 
 export const PRIMITIVE_WRAPPER_KINDS = Object.freeze(["Boolean", "Number", "String", "Symbol", "BigInt"] as const);
 export type PrimitiveWrapperKind = (typeof PRIMITIVE_WRAPPER_KINDS)[number];
@@ -25,8 +25,6 @@ export function createPrimitiveWrapperDeclaration(
   keys: PrimitiveWrapperTypeKeys,
 ): NativeDeclaredType {
   if (!PRIMITIVE_WRAPPER_KINDS.includes(kind)) throw new Error("unknown primitive wrapper kind");
-  const ordinary = createOpenObjectDeclaration(keys.object, keys.propMap);
-  if (ordinary.kind !== "struct") throw new Error("ordinary object declaration is not a struct");
   const payload: Record<PrimitiveWrapperKind, NativeDeclaredValType> = {
     Boolean: { kind: "i32" },
     Number: { kind: "f64" },
@@ -34,11 +32,9 @@ export function createPrimitiveWrapperDeclaration(
     Symbol: { kind: "ref", typeKey: keys.symbol },
     BigInt: { kind: "externref" },
   };
-  return {
-    kind: "struct",
-    name: "$" + kind + "Object",
-    parent: { kind: "resource", typeKey: keys.object },
-    final: true,
-    fields: [...ordinary.fields, { name: "[[" + kind + "Data]]", type: payload[kind], mutable: false }],
-  };
+  return createOpenObjectSubtypeDeclaration("$" + kind + "Object", keys, {
+    name: "[[" + kind + "Data]]",
+    type: payload[kind],
+    mutable: false,
+  });
 }

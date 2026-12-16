@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { TypedIrProgramInput } from "./input-contracts.js";
-import type { IrModuleInitPlan, IrModuleInitBindingIntent } from "./startup.js";
+import { moduleInitPlanFields, type IrModuleInitPlan, type IrModuleInitBindingIntent } from "./startup.js";
 import type { IrSiteId, IrInstr } from "../core/nodes.js";
 import type {
   IrSourceMapSpan,
@@ -18,7 +18,7 @@ import { forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
 import type { IrDeclaredSignature } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { ProgramAbiMap } from "./abi.js";
-import { preparedIrProgramCallableResults } from "./callable-results.js";
+import { callablePlanAbiMismatch, preparedIrProgramCallableResults } from "./callable-results.js";
 import {
   preparedIrCallableSignature,
   preparedIrClassLayoutKey,
@@ -44,6 +44,7 @@ import {
 import { verifyIrFunction, type IrVerificationOptions } from "../runtime/verify.js";
 import { assertPreparedIrClassLayouts } from "./class-layouts.js";
 import { assertPreparedIrProgramAllocations } from "./allocations.js";
+import { assertVerifiedRegExpLiteralTable } from "./regexp-literal-support.js";
 import { assertIrRuntimeSupport } from "./runtime-support.js";
 import { numberFormatRadixSupportDeclarations } from "./formatter-support.js";
 import { assertPreparedIrRuntimeSupportDependencies } from "./runtime-support-dependencies.js";
@@ -239,7 +240,8 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
   assertPreparedSourceMap(program);
   if (Object.hasOwn(program, "runtimeSupport") && program.runtimeSupport === undefined)
     invalid("runtime support must be absent rather than own-property undefined");
-  assertIrRuntimeSupport(program, program.runtimeSupport);
+  assertIrRuntimeSupport(program, program.runtimeSupport, "optimized");
+  assertVerifiedRegExpLiteralTable(program.runtimeSupport?.regexpLiterals);
   assertPreparedIrSemanticRuntimeSeparation(program);
   assertPreparedIrProgramAllocations(program);
   assertPreparedIrClassLayouts(program);
@@ -370,11 +372,8 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
       )
     )
       invalid(`body ${fn.unitId} lacks its exact declared ABI`);
-    if (
-      (fn.asyncPlan === undefined) !== (own.contract.promise === undefined) ||
-      (fn.asyncPlan && preparedIrDataKey(fn.asyncPlan.abi) !== preparedIrDataKey(own.contract.promise))
-    )
-      invalid(`body ${fn.unitId} has a contradictory Promise contract`);
+    if (callablePlanAbiMismatch(own.contract, fn.asyncPlan))
+      invalid(`body ${fn.unitId} has a contradictory Promise or generator contract`);
     const buffers = [
       ...fn.blocks.map((block) => block.instrs),
       ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
@@ -398,8 +397,21 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
+  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
+  // Literal Function bodies can contribute a declaration-only unit. They never instantiate a second realm.
+  const bindsRealm = (plan: (typeof program.startup)[number]) =>
+    plan.invocation.kind !== "none" ||
+    plan.executable ||
+    plan.bindings.length !== 0 ||
+    plan.liveSeeds.length !== 0 ||
+    plan.evaluations.length !== 0 ||
+    plan.exports.length !== 0 ||
+    plan.createdProperties !== undefined ||
+    plan.declaredProperties !== undefined;
+  const realmPlans = program.startup.filter(bindsRealm);
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
+    const ownsOnlyRealm = source.kind === "entry" && realmPlans.length === 1 && realmPlans[0] === plan;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
     const original = program.inventory.terminalUnits.filter(
       (unit) => unit.sourceId === source.id && unit.kind === "module-init",
@@ -410,10 +422,53 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
     if (!plan.executable && (original.length > 1 || plan.unitId !== (original[0]?.id ?? null)))
       invalid(`non-executable startup source ${source.id} names other than its one module-init unit`);
     if (plan.gaps.length) invalid(`startup source ${source.id} retains unresolved binding/export gaps`);
-    for (const binding of plan.bindings)
+    const scriptProperties = new Set<string>();
+    for (const binding of plan.bindings) {
+      if (binding.objectProperty !== undefined) {
+        const name = binding.names[0];
+        if (
+          binding.objectProperty !== (plan.invocation.kind === "called" ? "eval" : true) ||
+          binding.declarationKind !== "var" ||
+          !binding.mutable ||
+          binding.initialization !== "undefined-at-instantiation" ||
+          binding.globalBindingId !== null ||
+          binding.tdzBindingId !== null ||
+          binding.names.length !== 1 ||
+          typeof name !== "string" ||
+          name.length === 0 ||
+          scriptProperties.has(name) ||
+          plan.invocation.target !== "standalone" ||
+          (startupScripts.length !== 1 && !ownsOnlyRealm)
+        )
+          invalid(`startup source ${source.id} has an invalid Script property binding`);
+        scriptProperties.add(name!);
+      }
       for (const id of [binding.globalBindingId, binding.tdzBindingId])
         if (id !== null && entries.get(id)?.contract.kind !== "global")
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
+    }
+    const { createdProperties: created, declaredProperties: declared } = plan;
+    // The global object's keys of the startup Script (`sources`: the startup it must be alone in): distinct names.
+    const invalidRealmKeys = (
+      names: readonly string[] | undefined,
+      excluded: ReadonlySet<string>,
+      sources: readonly IrModuleInitPlan[],
+    ): boolean =>
+      names !== undefined &&
+      (!Array.isArray(names) ||
+        names.length === 0 ||
+        new Set(names).size !== names.length ||
+        names.some((name) => typeof name !== "string" || name.length === 0 || excluded.has(name)) ||
+        plan.invocation.target !== "standalone" ||
+        plan.invocation.kind === "called" ||
+        (sources.length !== 1 && !ownsOnlyRealm));
+    if (invalidRealmKeys(created, scriptProperties, program.startup))
+      invalid(`startup source ${source.id} has an invalid created Script property`);
+    if (
+      invalidRealmKeys(declared, new Set(), startupScripts) ||
+      (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
+    )
+      invalid(`startup source ${source.id} has invalid declared Script properties`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
@@ -574,30 +629,32 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
       "mutable",
       "initialization",
       "globalBindingId",
+      ...(Object.hasOwn(binding, "objectProperty") ? ["objectProperty"] : []),
       "tdzBindingId",
       "start",
       "end",
     ]);
     const span = sourceMapStartupRange(binding, length);
     sourceMapArray(binding.names);
+    const lexical = binding.declarationKind === "let" || binding.declarationKind === "const";
     if (
       binding.declarationOrdinal !== index ||
       span.start < end ||
-      !["var", "let", "const"].includes(binding.declarationKind) ||
+      !["var", "let", "const", "block-function"].includes(binding.declarationKind) ||
       binding.mutable !== (binding.declarationKind !== "const") ||
-      binding.initialization !== (binding.declarationKind === "var" ? "undefined-at-instantiation" : "tdz") ||
+      binding.initialization !== (lexical ? "tdz" : "undefined-at-instantiation") ||
       binding.names.length !== 1 ||
       typeof binding.names[0] !== "string" ||
       !binding.names[0] ||
-      typeof binding.globalBindingId !== "string" ||
-      !binding.globalBindingId ||
-      ids.has(binding.globalBindingId) ||
-      (binding.declarationKind === "var"
-        ? binding.tdzBindingId !== null
-        : typeof binding.tdzBindingId !== "string" || !binding.tdzBindingId)
+      (binding.objectProperty === (plan.invocation.kind === "called" ? "eval" : true)
+        ? binding.globalBindingId !== null || binding.declarationKind !== "var"
+        : typeof binding.globalBindingId !== "string" ||
+          !binding.globalBindingId ||
+          ids.has(binding.globalBindingId)) ||
+      (!lexical ? binding.tdzBindingId !== null : typeof binding.tdzBindingId !== "string" || !binding.tdzBindingId)
     )
       sourceMapInvalid("startup binding contradicts its declared occurrence");
-    ids.add(binding.globalBindingId);
+    if (binding.globalBindingId !== null) ids.add(binding.globalBindingId);
     end = span.end;
   }
   return plan.bindings;
@@ -655,14 +712,13 @@ function sourceMapStartupEvaluations(
       span.start < eligibleEnd
     )
       sourceMapInvalid("startup statement lacks its exact ordered occurrence");
-    const expected =
+    const contained =
       row.kind === "statement"
         ? []
-        : bindings
-            .filter((binding) => binding.start >= span.start && binding.end <= span.end)
-            .map((binding) => binding.globalBindingId);
+        : bindings.filter((binding) => binding.start >= span.start && binding.end <= span.end);
+    const expected = contained.flatMap(({ globalBindingId }) => (globalBindingId === null ? [] : [globalBindingId]));
     if (
-      (row.kind === "variable-initializer" && expected.length === 0) ||
+      (row.kind === "variable-initializer" && contained.length === 0) ||
       preparedIrDataMismatch(expected, row.bindingIds) !== undefined
     )
       sourceMapInvalid("startup statement binding IDs contradict contained declarations");
@@ -694,17 +750,7 @@ function sourceMapStartupOccurrences(
   sourceMapArray(input.startup);
   const candidates: IrModuleInitPlan[] = [];
   for (const plan of input.startup) {
-    sourceMapFields(plan, [
-      "sourceId",
-      "unitId",
-      "executable",
-      "bindings",
-      "liveSeeds",
-      "evaluations",
-      "exports",
-      "invocation",
-      "gaps",
-    ]);
+    sourceMapFields(plan, moduleInitPlanFields(plan));
     if (plan.sourceId === point.sourceId || plan.unitId === point.donorUnitId) candidates.push(plan);
   }
   if (candidates.length !== 1) sourceMapInvalid("startup point lacks its unique source/unit plan");

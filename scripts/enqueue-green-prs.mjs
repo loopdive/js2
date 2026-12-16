@@ -287,8 +287,8 @@ export function classifyChecks(rows, requiredNames) {
       // imply a cause. Two very different mechanisms produce an absent required
       // context, and they have OPPOSITE remedies:
       //   - a dropped `synchronize` delivery — GitHub simply never dispatched the
-      //     `pull_request` workflows for this head. Signature: ONLY the
-      //     `pull_request_target` checks (`cla-check`, retarget) are present, and
+      //     `pull_request` workflows for this head. Signature: none of them,
+      //     `cla-check` included since #7917, reported on this head, and
       //     the contexts DID run on an earlier head. Remedy: push any commit.
       //   - a workflow-level `paths:` skip — no check run is ever created, on ANY
       //     head, so the context stays "Expected" forever. Remedy: fix the path
@@ -860,12 +860,12 @@ function visibleCheckState(prNumber) {
 
 // CLA-CHECK SHA STRANDING (#1958a). When the merge queue or a drift-update adds
 // a `Merge branch 'main'` commit on top of a PR branch, the NEW head SHA has no
-// `cla-check` commit status — cla-check.yml runs on pull_request_target and
+// `cla-check` commit status — cla-check.yml runs on pull_request and
 // posts the status to the PR head SHA only, and does not re-fire when a merge
 // commit changes the head. So `enqueuePullRequest` fails with
 //   Required status check "cla-check" is expected
 // even though CLA was already accepted on the prior head. The fix: rerun the
-// PR's latest cla-check workflow run; the pull_request_target re-run re-resolves
+// PR's latest cla-check workflow run; the pull_request re-run re-resolves
 // pr.head.sha and reposts cla-check=success on the current head, so the NEXT
 // sweep enqueues cleanly. Returns true if a rerun was kicked off.
 function isClaExpectedError(msg) {

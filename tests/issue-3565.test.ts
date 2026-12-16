@@ -30,6 +30,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
+import { buildImports } from "../src/runtime.js";
 import { asValueId, irVal, verifyIrFunction, type IrFunction, type IrInstr, type IrType } from "../src/ir/index.js";
 
 const COMPILE_OPTS = {
@@ -66,15 +67,19 @@ describe("#3565 — restore IR designed demote-to-legacy contracts", () => {
   it("site 4: compound-assign with a non-f64 RHS demotes to legacy AND runs (the issue-2079 shape)", async () => {
     // `s += v` where v is an externref yielded by a generator for-of — the f64
     // slot is fine but the RHS coercion is legacy-only. Must demote + run =3.
+    // (#7857) Host-free lanes now refuse the generator at select, which takes
+    // `test` with it, so only the JavaScript-environment lane reaches this demote.
     const src =
       `function* g(){ yield 1; yield 2; return 3; }\n` +
       `export function test(): number { let s = 0; for (const v of g()) s += v; return s; }`;
-    const r: any = await compile(src, { ...COMPILE_OPTS, target: "standalone" });
+    const r: any = await compile(src, { ...COMPILE_OPTS, target: "gc" });
     expect(r.success).toBe(true);
     expect(hardIrErrors(r)).toHaveLength(0);
     const pc = (r.irPostClaimErrors ?? []).map((e: any) => e.message);
     expect(pc.some((m: string) => m.includes("compound assign RHS has no numeric carrier"))).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const imports: any = buildImports(r.imports, undefined, r.stringPool);
+    const { instance } = await WebAssembly.instantiate(r.binary, imports);
+    imports.setExports?.(instance.exports);
     (instance.exports as any).__module_init?.();
     expect((instance.exports as any).test()).toBe(3);
   });

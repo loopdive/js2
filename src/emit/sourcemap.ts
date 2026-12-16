@@ -8,7 +8,18 @@
  * - Format follows: https://sourcemaps.info/spec.html
  */
 
-import type { SourceMapEntry } from "./binary.js";
+import { emitSourceMappingURLSection, type SourceMapEntry } from "./binary.js";
+import { WasmEncoder } from "./encoder.js";
+
+export function appendSourceMapUrl(binary: Uint8Array, url: string): Uint8Array {
+  const section = new WasmEncoder();
+  emitSourceMappingURLSection(section, url);
+  const bytes = section.finish();
+  const combined = new Uint8Array(binary.length + bytes.length);
+  combined.set(binary);
+  combined.set(bytes, binary.length);
+  return combined;
+}
 
 /** Source map v3 JSON structure */
 export interface SourceMapV3 {

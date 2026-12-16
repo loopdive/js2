@@ -131,7 +131,7 @@ describe("issued ordinary key/lookup subgraph", () => {
     completeObjectLookupFixture(f);
     expect(() => fillNativeObjectLookupResources(f.tx, f.pack)).toThrow("duplicate canonical fill");
     f.pack.has.object.body.push({ op: "nop" });
-    expect(() => requireCompletedNativeObjectLookup(f.tx, f.pack, f.dependencies)).toThrow();
+    expect(() => f.tx.seal()).toThrow(`altered completed function ${f.pack.has.key}`);
   });
 });
 
@@ -212,6 +212,25 @@ describe("emitted lookup owner and Get body with controlled invocation", () => {
     expect(r.has(object, dead)).toBe(0);
     expect(r.has(object, last)).toBe(1);
     expect(Object.is(r.get(object, last, object)[1], marker)).toBe(true);
+  });
+  it("checks a remembered string slot against the current receiver and live entry", () => {
+    const { runtime: r } = objectLookupRuntime();
+    const key = r.key(1);
+    const colliding = r.key(2);
+    const first = r.make(null, 128);
+    const second = r.make(null, 128);
+    const a = {};
+    const b = {};
+    expect(r.hash(key) & 7).toBe(7);
+    expect(r.hash(colliding) & 7).toBe(7);
+    r.putAt(first, key, a, 7, null, 7);
+    r.putAt(second, colliding, {}, 7, null, 7);
+    r.putAt(second, key, b, 7, null, 0);
+    expect(r.get(first, key, first)[1]).toBe(a);
+    expect(r.get(second, key, second)[1]).toBe(b);
+    r.putAt(second, key, b, 128, null, 0);
+    expect(r.has(second, key)).toBe(0);
+    expect(r.has(first, key)).toBe(1);
   });
   it("does not invoke getters for Has or an accessor with no getter", () => {
     let calls = 0;

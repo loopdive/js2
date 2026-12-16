@@ -16,8 +16,7 @@
 // already de-stricts it under skipSemanticDiagnostics (see the #2663 Slice-0
 // audit: 0 with-tests are TS1101-blocked; the real gate was codegen, fixed here).
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 async function run(body: string): Promise<any> {
   const src = `export function test(): any { ${body} }`;
@@ -31,7 +30,7 @@ async function run(body: string): Promise<any> {
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   // (#7014) setInstance: raw setExports(instance.exports) lost data-struct authority in 708ebbd56d (#5337).
   importObject.__setInstance?.(instance);
-  return wrapExports(instance.exports, { signatures: result.exportSignatures });
+  return jsFacingExports(result, instance);
 }
 
 describe("#2663 Slice 1 — dynamic with READ", () => {

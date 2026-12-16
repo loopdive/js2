@@ -6,11 +6,8 @@ import { expect, vi } from "vitest";
 import * as gc from "../../src/codegen/index.js";
 import * as linear from "../../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
-import {
-  compile,
-  requiredPreparedEmission,
-  type Test262CompileOptions,
-} from "../../src/test262/test262-prepared-entry.js";
+import { requiredPreparedEmission, type Test262CompileOptions } from "../../src/test262/test262-prepared-entry.js";
+import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 
 /**
  * The test262 worker's script options (`scripts/test262-worker.mjs`): the checker's semantic diagnostics are skipped,
@@ -67,7 +64,7 @@ export async function runPreparedScript(
     spy.mockImplementation(() => {
       throw new Error("strict request entered a direct generator");
     });
-  const result = await compile(source, preparedScriptOptions(fileName, overrides));
+  const result = await compileAfterRpc(source, preparedScriptOptions(fileName, overrides));
   expect(messages(result).filter((message) => !TOLERATED.test(message))).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   try {
@@ -86,7 +83,7 @@ export async function preparedScriptRefusal(
   fileName = "test.js",
   overrides: Partial<Test262CompileOptions> = {},
 ): Promise<string> {
-  const result = await compile(source, preparedScriptOptions(fileName, overrides));
+  const result = await compileAfterRpc(source, preparedScriptOptions(fileName, overrides));
   expect(result.success).toBe(false);
   return messages(result).join("\n");
 }

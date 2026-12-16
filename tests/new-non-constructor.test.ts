@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { compile, type CompileResult } from "../../src/index.js";
-import { wrapTest } from "../test262-runner.js";
+import { compile, type CompileResult } from "../src/index.js";
+import { wrapTest } from "./test262-runner.js";
 import { readFileSync } from "node:fs";
 
 function tryInstantiate(result: CompileResult): string | null {
@@ -41,7 +41,10 @@ describe("new on non-constructor builtins (#432)", () => {
     // The bug was that the __module_init guard preamble shared instruction objects
     // between exported functions, causing double-remapping during dead import
     // elimination when there were many preamble functions.
-    const source = readFileSync("/workspace/test262/test/built-ins/Math/ceil/not-a-constructor.js", "utf-8");
+    const source = readFileSync(
+      new URL("../test262/test/built-ins/Math/ceil/not-a-constructor.js", import.meta.url),
+      "utf-8",
+    );
     const { source: wrapped } = wrapTest(source);
     const result = await compile(wrapped, { fileName: "test.ts" });
     const err = tryInstantiate(result);
@@ -75,7 +78,9 @@ export function test(): number {
   return 1;
 }
 `,
-      { fileName: "test.ts" },
+      // The fixture keeps the test262 pattern verbatim, which does not type-check (e.g. `isConstructor(Math.ceil)`
+      // passes a function to a `number` parameter); test262-runner compiles every test this way.
+      { fileName: "test.ts", skipSemanticDiagnostics: true },
     );
     const err = tryInstantiate(result);
     expect(err).toBeNull();

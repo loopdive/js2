@@ -7,7 +7,7 @@ import {
   NATIVE_CHARCODEAT_FN,
   FUNCTION_PROTOTYPE_CALL_HELPER,
 } from "../core/runtime-symbols.js";
-import { IR_ASYNC_STRING_CONCAT_5_FN } from "../core/async-callables.js";
+import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_STRING_CONCAT_5_FN } from "../core/async-callables.js";
 import { parseIrStringConcatManyArity } from "../core/string-runtime.js";
 import { irGeneratorNumberBoxDemand } from "../runtime/generator-support.js";
 import { hasLoneSurrogate } from "../../shared/contracts/string-surrogate.js";
@@ -21,7 +21,14 @@ import { hasLoneSurrogate } from "../../shared/contracts/string-surrogate.js";
  * the `gen.setReturn` one. The same predicate answers the freeze request and
  * the owner-local partition below, so the two can never disagree.
  */
-export function irStringCompareDemand(fns: readonly IrFunction[]): boolean {
+export const irStringCompareDemand = (fns: readonly IrFunction[]): boolean => callsIntrinsic(fns, IR_STRING_COMPARE_FN);
+
+/** (#7709) True when any of `fns` appends a line to the program's stdout (the native output sink). */
+export const irStdoutAppendDemand = (fns: readonly IrFunction[]): boolean =>
+  callsIntrinsic(fns, IR_ASYNC_CONSOLE_LOG_STRING_FN);
+
+/** True when any of `fns` calls the intrinsic-bound callable `symbol`. */
+function callsIntrinsic(fns: readonly IrFunction[], symbol: string): boolean {
   for (const fn of fns) {
     let found = false;
     const scan = (buffer: readonly IrInstr[]): void => {
@@ -29,7 +36,7 @@ export function irStringCompareDemand(fns: readonly IrFunction[]): boolean {
         forEachInstrDeep(root, (instr) => {
           if (found || instr.kind !== "call") return;
           const { binding } = instr.target;
-          if (binding.kind === "intrinsic" && binding.symbol === IR_STRING_COMPARE_FN) found = true;
+          if (binding.kind === "intrinsic" && binding.symbol === symbol) found = true;
         });
       }
     };

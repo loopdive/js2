@@ -50,10 +50,36 @@ describe("native flatten resource authentication", () => {
     expect(tx.state).toBe("reserving");
     expect(() => requireCompletedNativeStringFlatten(tx, pack, strings)).toThrow("missing canonical fill");
   });
-  it("retains copy/decoder/flatten reservation order", () => {
+  it("reserves the non-flat body after the public flatten entry", () => {
     const { module, pack } = reserve(true);
-    expect(module.functions.map((f) => f.name)).toEqual(["__str_copy_tree", "__str_utf8_to_flat", "__str_flatten"]);
+    expect(module.functions.map((f) => f.name)).toEqual([
+      "__str_copy_tree",
+      "__str_utf8_to_flat",
+      "__str_flatten",
+      "__new_flat_string_if_needed",
+    ]);
     expect(pack.utf8Decoder).not.toBeNull();
+  });
+  it("delegates only the non-flat arm of a local-free entry", () => {
+    const { pack, strings } = filled(true);
+    const typeIdx = strings.layout.nativeStrTypeIdx;
+    expect(pack.flatten.object.locals).toEqual([]);
+    expect(pack.flatten.object.body).toEqual([
+      { op: "local.get", index: 0 },
+      { op: "ref.test", typeIdx },
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "ref", typeIdx } },
+        then: [
+          { op: "local.get", index: 0 },
+          { op: "ref.cast", typeIdx },
+        ],
+        else: [
+          { op: "local.get", index: 0 },
+          { op: "call", funcIdx: pack.nonFlat.handle },
+        ],
+      },
+    ]);
   });
   it("rejects cloned packs after a genuine reservation positive", () => {
     const { tx, pack } = reserve();
@@ -116,7 +142,7 @@ describe("native flatten resource authentication", () => {
     it(`rejects changed completed ${field}`, () => {
       const { tx, pack, strings } = filled();
       if (field === "body") pack.flatten.object.body = [{ op: "unreachable" }];
-      else pack.flatten.object.locals = [];
+      else pack.nonFlat.object.locals = [];
       expect(() => tx.seal()).toThrow();
     });
   it("rejects mutation of the completed empty literal", () => {
@@ -241,6 +267,8 @@ function execute(utf8 = false) {
       { op: "i32.mul" },
     ],
   });
+  tx.defineExport("export:flatten", "flatten", pack.flatten);
+  tx.defineExport("export:literal", "literal", literal.global);
   tx.defineExport("export:probe", "probe", probe);
   tx.defineExport("export:rope", "rope", rope);
   requireCompletedNativeStringFlatten(tx, pack, strings);
@@ -249,6 +277,8 @@ function execute(utf8 = false) {
     compiled = new WebAssembly.Module(bytes as BufferSource);
   expect(WebAssembly.Module.imports(compiled)).toEqual([]);
   return new WebAssembly.Instance(compiled).exports as unknown as {
+    flatten(value: unknown): unknown;
+    literal: WebAssembly.Global;
     probe(index: number): number;
     rope(depth: number): number;
   };
@@ -300,6 +330,11 @@ describe("actual owned flatten execution", () => {
     expect(child.error).toBeUndefined();
     expect(child.status, child.stderr).toBe(0);
     expect(JSON.parse(child.stdout.trim())).toEqual({ outcomes: [233, 233], canonicalRoots: 2 });
+  });
+  it("preserves hashed literal identity and rejects null at the non-null ABI", () => {
+    const x = execute();
+    expect(x.flatten(x.literal.value)).toBe(x.literal.value);
+    expect(() => x.flatten(null)).toThrow(TypeError);
   });
   it("retains nonzero flat offsets", () => {
     const x = execute();

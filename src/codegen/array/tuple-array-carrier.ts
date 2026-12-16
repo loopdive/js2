@@ -26,8 +26,19 @@
  * `mut`, so the guard practically never declines a tuple against a user shape;
  * it exists for the compiler's immutable runtime records.
  */
-import type { StructTypeDef } from "../../ir/types.js";
+import type { FieldDef, StructTypeDef } from "../../ir/types.js";
 import type { CodegenContext } from "../context/types.js";
+
+/**
+ * Fields of a compiler tuple struct (`_0`, `_1`, …), or null for any other carrier. A registered empty tuple has no
+ * fields to name-check, so it is recognised by its `tupleTypeMap` entry and answers `[]`.
+ */
+export function tupleStructFields(ctx: CodegenContext, typeIdx: number): readonly FieldDef[] | null {
+  const def = ctx.mod.types[typeIdx];
+  if (def?.kind !== "struct") return null;
+  if (def.fields.length === 0) return [...ctx.tupleTypeMap.values()].includes(typeIdx) ? def.fields : null;
+  return def.fields.every((f, idx) => f.name === `_${idx}`) ? def.fields : null;
+}
 
 function shallowLayoutKey(def: StructTypeDef): string {
   return def.fields.map((f) => `${f.mutable ? "m" : ""}${f.type.kind}`).join(",");

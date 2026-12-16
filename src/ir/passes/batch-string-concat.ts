@@ -2,6 +2,7 @@
 
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { ALLOC_NAMESPACES, type AllocSiteRegistry } from "../alloc-registry.js";
+import { terminatorUses } from "../analysis/async-plan-graph.js";
 import { classifyLiteral } from "../analysis/encoding.js";
 import {
   collectUses,
@@ -44,24 +45,8 @@ function recordTerminatorUses(block: IrBlock, add: (value: IrValueId) => void): 
 function recordAsyncPlanUses(fn: IrFunction, add: (value: IrValueId) => void): void {
   for (const state of fn.asyncPlan?.states ?? []) {
     for (const update of state.updates ?? []) add(update.value);
-    switch (state.terminator.kind) {
-      case "suspend":
-        add(state.terminator.awaited);
-        for (const value of state.terminator.live) add(value);
-        break;
-      case "branch":
-        add(state.terminator.condition);
-        break;
-      case "resolve":
-        if (state.terminator.value !== undefined) add(state.terminator.value);
-        break;
-      case "reject":
-        add(state.terminator.reason);
-        break;
-      case "goto":
-      case "complete":
-        break;
-    }
+    for (const value of terminatorUses(state.terminator)) add(value);
+    if (state.terminator.kind === "suspend") for (const value of state.terminator.live) add(value);
   }
 }
 

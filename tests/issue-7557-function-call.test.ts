@@ -46,6 +46,20 @@ var out = String(f instanceof Function) + String(mk() instanceof Function) + Str
       `var f = function () {}; Function.prototype.x = 1; Object.prototype.y = 2;
 var out = String(f.x) + String(f.y) + String(f.hasOwnProperty("x"));`,
     ],
+    [
+      "source-function reads keep the receiver and distinguish a shadow from a live ancestor",
+      `var f = function () {}; var P = Function.prototype; var log = "";
+Object.defineProperty(P, "marker", { configurable: true, get: function () { log += this === f ? "p" : "?"; return 1; } });
+var first = f.marker;
+Object.defineProperty(f, "marker", { configurable: true, value: undefined });
+var own = f.marker;
+delete f.marker;
+var inherited = f.marker;
+Object.defineProperty(Object.prototype, "marker", { configurable: true, get: function () { log += this === f ? "o" : "?"; return 2; } });
+delete P.marker;
+var ancestor = f.marker;
+var out = String(first) + "|" + String(own) + "|" + String(inherited) + "|" + String(ancestor) + "|" + log;`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
@@ -285,9 +299,7 @@ describe("#7557 — what ends at the run-time abort", () => {
       "a run-time radix outside 2 to 36",
       "var n = new Number(255); n.foo = Number.prototype.toString; try { n.foo(37); } catch (e) {}",
     ],
-    ["more than three arguments after thisArg", "var f = function () { return 1; }; f.call(null, 1, 2, 3, 4);"],
-    ["a sloppy callee given undefined as this", "var f = function () { return this; }; f.call(undefined);"],
-    ["a sloppy callee given a primitive as this", "var f = function () { return typeof this; }; f.call(5);"],
+    // (#7737) A sloppy callee's undefined or primitive receiver is the global object or ToObject's wrapper now.
     ["a read of Function.prototype.toString", "var t = Function.prototype.toString;"],
     [
       "an Array.prototype method's missing body, reached by call",
@@ -312,6 +324,24 @@ Object.prototype.toString.call(v);`,
     ],
   ])("%s", async (_label, body) => aborts(body), SLOW);
 });
+
+it(
+  "forwards the fixed arguments and keeps the method selected before an argument changes it",
+  async () => {
+    await agreesWithNode(
+      `
+      function target(a) { "use strict"; return typeof this + ":" + this + ":" + arguments.length + ":" + arguments[1]; }
+      function change() { target.call = function () { return this === target ? "replaced" : "wrong"; }; return 9; }
+      function run(f) { return f.call(3, 5, change()); }
+      var out = run(target) + "/" + run(target);
+    `,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  },
+  SLOW,
+);
 
 describe("#7557 — what refuses", () => {
   it.each([["a call of Function.prototype by name", "var k = function () {}; k(); Function.prototype(1);"]])(

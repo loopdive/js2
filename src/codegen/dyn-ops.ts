@@ -28,7 +28,7 @@ import { regExpI32ArrayInstrs } from "../runtime/wasmgc/values/regexp-carrier-la
 import { ensureObjectRuntime, reserveApplyClosure } from "./object-runtime.js";
 import { emitWasiErrorConstructor } from "./registry/error-types.js";
 import { addFuncType } from "./registry/types.js";
-import { RE_FLAG_G } from "../regexp-compiler/bytecode.js";
+import { RE_FLAG_G } from "../runtime/contracts/regexp-bytecode.js";
 import { compilePattern } from "../regexp-compiler/compile.js";
 import { ensureLateImport, flushLateImportShifts } from "./shared.js";
 import {

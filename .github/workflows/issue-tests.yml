@@ -53,12 +53,16 @@ jobs:
     # fork schedules must not run an expensive suite with no deploy key.
     if: github.repository == 'loopdive/js2'
     runs-on: ubuntu-latest
+    # Must exceed KNOWN_FAILURES_STEP_TIMEOUT_MIN plus setup; a job-level timeout cannot read `env`.
     timeout-minutes: 150
     env:
       # This broad post-merge detector intentionally stays toolchain-light and
       # preserves its pre-#4242 outcomes. The dedicated QuickJS workflow tests
       # the default; selector tests delete this env when asserting that default.
       JS2WASM_EVAL_ENGINE: interpreter
+      # (#7860) The shard step's timeout, and the one input of the gate's own deadline (15 minutes earlier): past it no
+      # vitest run starts, and every file left unrun is a run error in the merge.
+      KNOWN_FAILURES_STEP_TIMEOUT_MIN: "130"
     strategy:
       fail-fast: false
       # max-parallel keeps runners free for PR-critical jobs (test262 shards,
@@ -90,11 +94,13 @@ jobs:
           pnpm exec esbuild scripts/runtime-bundle-entry.ts --bundle --platform=node --format=esm --outfile=scripts/runtime-bundle.mjs --external:typescript --external:binaryen
           node scripts/build-runtime-eval-provider.mjs --refusal-only
       - name: Run root-suite shard ${{ matrix.shard }}/12
+        timeout-minutes: ${{ fromJSON(env.KNOWN_FAILURES_STEP_TIMEOUT_MIN) }}
         env:
           SHARD: ${{ matrix.shard }}/12
           PARTIAL_OUT: issue-tests-partial-${{ matrix.shard }}.json
         run: node scripts/issue-tests-gate.mjs
       - name: Upload partial result
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: issue-tests-partial-${{ matrix.shard }}

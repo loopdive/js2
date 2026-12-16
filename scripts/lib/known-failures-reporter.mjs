@@ -93,6 +93,7 @@ export default class KnownFailuresReporter {
     this.done = 0;
     this.red = 0;
     this.ended = new Set();
+    this.startedAt = new Map();
   }
 
   write(record) {
@@ -102,11 +103,16 @@ export default class KnownFailuresReporter {
   // A worker picked the file up — before it imports (collects) it, so a file
   // whose import kills the worker is still named as in flight.
   onTestModuleQueued(testModule) {
-    this.write({ event: "start", file: testModule.moduleId });
+    this.start(testModule.moduleId);
   }
 
   onTestModuleStart(testModule) {
-    this.write({ event: "start", file: testModule.moduleId });
+    this.start(testModule.moduleId);
+  }
+
+  start(file) {
+    if (!this.startedAt.has(file)) this.startedAt.set(file, Date.now());
+    this.write({ event: "start", file });
   }
 
   // A file whose import or collection fails never reaches onTestModuleEnd;
@@ -126,7 +132,12 @@ export default class KnownFailuresReporter {
   onTestModuleEnd(testModule) {
     if (this.ended.has(testModule.moduleId)) return;
     this.ended.add(testModule.moduleId);
-    const entry = toEntry(testModule.task);
+    // (#7907) The file's wall time from the moment a worker picked it up, in the JSON reporter's startTime/endTime.
+    const entry = {
+      ...toEntry(testModule.task),
+      startTime: this.startedAt.get(testModule.moduleId),
+      endTime: Date.now(),
+    };
     this.write({ event: "end", file: testModule.moduleId, entry });
     this.done++;
     if (entry.status === "failed") {

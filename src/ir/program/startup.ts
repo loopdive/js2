@@ -13,7 +13,8 @@ export interface IrModuleInitInvocationPolicy {
   readonly exactlyOnce: boolean;
 }
 
-export type IrModuleBindingDeclarationKind = "var" | "let" | "const";
+/** A block-function home is initialized when its block starts. */
+export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "block-function";
 
 export interface IrModuleInitBindingIntent {
   readonly declarationOrdinal: number;
@@ -21,6 +22,8 @@ export interface IrModuleInitBindingIntent {
   readonly declarationKind: IrModuleBindingDeclarationKind;
   readonly mutable: boolean;
   readonly initialization: "undefined-at-instantiation" | "tdz";
+  /** A realm property with no ABI global. Script properties are seeded at startup. The called eval creates its configurable property at invocation. */
+  readonly objectProperty?: true | "eval";
   readonly globalBindingId: IrBindingId | null;
   readonly tdzBindingId: IrBindingId | null;
   readonly start: number;
@@ -88,4 +91,25 @@ export interface IrModuleInitPlan {
   readonly exports: readonly IrModuleInitExportIntent[];
   readonly invocation: IrModuleInitInvocationPolicy;
   readonly gaps: readonly IrModuleInitPlanGap[];
+  /**
+   * (#7372 slice 3) The own properties of the single startup Script realm's global object that only a sloppy write
+   * of an undeclared name creates: absent at instantiation, no ABI global.
+   */
+  readonly createdProperties?: readonly string[];
+  /**
+   * (#8045) The startup Script's global object keys GlobalDeclarationInstantiation creates (its function and `var`
+   * names), in creation order: every property the Script declares, whether a binding is stored there or not.
+   */
+  readonly declaredProperties?: readonly string[];
+}
+
+/** The fields `plan` holds: the required ones, then the optional ones it carries. */
+export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
+  ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
+  ...["createdProperties", "declaredProperties"].filter((field) => Object.hasOwn(plan, field)),
+];
+
+/** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
+export function runsAtStartup(plan: IrModuleInitPlan): boolean {
+  return plan.executable && plan.invocation.kind !== "called";
 }

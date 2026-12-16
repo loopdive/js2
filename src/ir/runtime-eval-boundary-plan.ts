@@ -8,6 +8,7 @@ import type { TypeOracle } from "../checker/oracle.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { identifierWritesOf, isStoreTarget } from "../shared/binding-writes.js";
 import { isBareFunctionPrototypeValue, isInertFunctionMention } from "../shared/function-mention.js";
+import { RUNTIME_EVAL_ABI_NAMES } from "../shared/contracts/runtime-eval-abi.js";
 
 export type IrRuntimeEvalSiteKind =
   | "direct-eval"
@@ -75,13 +76,7 @@ export interface IrRuntimeEvalFunctionAnswers {
   readonly crossing: (declaration: ts.FunctionDeclaration) => IrRuntimeEvalCrossing | undefined;
 }
 
-const PROVIDER_NAMES = new Set([
-  "__runtime_new_function",
-  "__runtime_indirect_eval",
-  "__runtime_direct_eval",
-  "__runtime_script_eval",
-  "__runtime_apply_interpreted",
-]);
+const PROVIDER_NAMES = new Set<string>(RUNTIME_EVAL_ABI_NAMES);
 
 export function isRuntimeEvalBoundaryProviderName(name: string | undefined): boolean {
   return name !== undefined && PROVIDER_NAMES.has(name);

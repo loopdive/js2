@@ -11,9 +11,9 @@ import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "./outcomes.js";
-import { carrierOperand } from "./dynamic-comparison-lowering.js";
-import { onPreparedDynamicLane, type FunctionObjectLoweringHost } from "./function-object-lowering.js";
-import { stringCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
+import { carrierOperand, onPreparedDynamicLane, type FunctionObjectLoweringHost } from "./function-object-lowering.js";
+import { denseI32SwitchRange } from "./core/switch-table.js";
+import { numericCaseTestValue, stringCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
 
 const I32 = irVal({ kind: "i32" });
 
@@ -57,6 +57,16 @@ export function switchDiscriminant(
   if (caseTests.kind === "numeric" && (discKind === "f64" || (discKind === "i32" && !lane)))
     return { disc, byIndex: false };
   const carrier = lane ? carrierOperand(disc, stmt.expression, host) : null;
+  if (carrier !== null && caseTests.kind === "numeric") {
+    const tests = stmt.caseBlock.clauses.map((clause) =>
+      ts.isCaseClause(clause) ? numericCaseTestValue(clause.expression) : null,
+    );
+    const range = denseI32SwitchRange(tests);
+    if (range) {
+      const miss = range.min === -0x80000000 ? range.min + range.span : range.min - 1;
+      return { disc: numericCarrierKey(carrier, miss, host.builder), byIndex: false };
+    }
+  }
   if (carrier !== null) return { disc: carrierDispatch(carrier, stmt, host), byIndex: true };
   if (caseTests.kind === "string")
     // Selector mirror (`switch-disc-not-string`): a named Unsupported reason demotes cleanly under IR-first (#2138).
@@ -66,6 +76,30 @@ export function switchDiscriminant(
       `ir/from-ast: string-tested switch disc lowered to ${discType.kind}, not string, in ${host.funcName}`,
     );
   return demoteToLegacy("body-shape-rejected", `ir/from-ast: switch disc must lower to i32/f64 in ${host.funcName}`);
+}
+
+// Strict equality against numeric literals never converts an object or a string.
+// The round trip admits both zeros and rejects NaN, fractions, and saturation.
+function numericCarrierKey(carrier: IrValueId, miss: number, builder: IrFunctionBuilder): IrValueId {
+  const carrierSlot = builder.declareSlot("__switch_number_value", { kind: "externref" });
+  const keySlot = builder.declareSlot("__switch_number_key", { kind: "i32" });
+  builder.emitSlotWrite(carrierSlot, carrier);
+  builder.emitSlotWrite(keySlot, builder.emitConst({ kind: "i32", value: miss }, I32));
+  const isNumber = builder.emitIntrinsic("js.value.is_number", [builder.emitSlotRead(carrierSlot)]);
+  const then = builder.collectBodyInstrs(() => {
+    const value = builder.emitIntrinsic("js.number.unbox", [builder.emitSlotRead(carrierSlot)]);
+    const key = builder.emitUnary("i32.trunc_sat_f64_s", value, I32);
+    const exact = builder.emitBinary(
+      "f64.eq",
+      value,
+      builder.emitUnary("f64.convert_i32_s", key, irVal({ kind: "f64" })),
+      I32,
+    );
+    const fallback = builder.emitConst({ kind: "i32", value: miss }, I32);
+    builder.emitSlotWrite(keySlot, builder.emitSelect(exact, key, fallback, I32));
+  });
+  builder.emitIfStmt({ cond: isNumber, then, else: [] });
+  return builder.emitSlotRead(keySlot);
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Object.defineProperty return value and chaining (#633)", () => {
   it("returns the target object for chaining", async () => {

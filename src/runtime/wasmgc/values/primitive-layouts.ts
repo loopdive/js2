@@ -127,20 +127,33 @@ export function buildBoxBooleanType(): StructTypeDef {
 export interface ToBooleanLayout {
   /** `$AnyValue`: tag 0 (`null`) and 1 (`undefined`) are falsy, every other wrapped tag truthy (#2106 S1). */
   readonly anyValueTypeIdx: number | undefined;
-  /** (#4173) Internalize the operand once and let the `$AnyValue` test's tee feed the ladder. */
-  readonly internalizeOnce: boolean;
+  /** Both non-legacy schedules reuse the first conversion to anyref (#4173, #8008). */
+  readonly schedule: "legacy" | "tag-first" | "boolean-first";
   readonly boxNumberTypeIdx: number;
   readonly boxBooleanTypeIdx: number;
   readonly bigIntTypeIdx: number | undefined;
+  /**
+   * (#7732) `$BigIntWide`, the narrow carrier's subtype: always truthy (a canonical wide value is never zero), tested
+   * before the narrow arm, which reads only the low 64 bits.
+   */
+  readonly wideBigIntTypeIdx?: number;
   /** `$AnyString` (the length is field 0): `""` is falsy (#2080). */
   readonly anyStringTypeIdx: number | undefined;
 }
 
-export function buildToBooleanLocals(): LocalDef[] {
-  return [
-    { name: "$any_temp", type: { kind: "anyref" } },
-    { name: "$f64_temp", type: { kind: "f64" } },
-  ];
+/** Ordered comparison rejects both signs of zero and every NaN. */
+function numberTruth(booleanFirst: boolean): Instr[] {
+  return booleanFirst
+    ? [{ op: "f64.abs" }, { op: "f64.const", value: 0 }, { op: "f64.gt" }]
+    : [
+        { op: "local.tee", index: 2 },
+        { op: "f64.const", value: 0 },
+        { op: "f64.ne" },
+        { op: "local.get", index: 2 },
+        { op: "local.get", index: 2 },
+        { op: "f64.eq" },
+        { op: "i32.and" },
+      ];
 }
 
 /** A `ref.test $T` arm that returns the payload read by `tail` from the cast operand. */
@@ -160,61 +173,68 @@ function arm(typeIdx: number, tail: Instr[]): Instr[] {
  * falsy for ±0 and NaN, a Boolean is its payload, and any other non-null reference is truthy. The ordinary
  * pipeline's `__is_truthy` and the Prepared dynamic value's `js.value.to_boolean` are this one body.
  */
-export function buildToBooleanBody(layout: ToBooleanLayout): Instr[] {
+export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: LocalDef[]; body: Instr[] } {
   const { anyValueTypeIdx, boxNumberTypeIdx, boxBooleanTypeIdx, bigIntTypeIdx, anyStringTypeIdx } = layout;
   const any = (): Instr => ({ op: "local.get", index: 1 });
   const internalize = (): Instr[] =>
     [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "local.tee", index: 1 }] satisfies Instr[];
-  return [
-    { op: "local.get", index: 0 },
-    { op: "ref.is_null" },
-    { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
-    ...(anyValueTypeIdx !== undefined
-      ? [
-          ...internalize(),
-          ...arm(anyValueTypeIdx, [
-            { op: "struct.get", typeIdx: anyValueTypeIdx, fieldIdx: 0 },
-            { op: "i32.const", value: 1 },
-            { op: "i32.gt_u" },
-          ]),
-        ]
-      : []),
-    ...(layout.internalizeOnce && anyValueTypeIdx !== undefined ? [any()] : internalize()),
-    // (#3673) An i31 small int cannot be NaN.
-    ...arm(-20, [{ op: "i31.get_s" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }]),
-    any(),
-    ...arm(boxNumberTypeIdx, [
-      { op: "struct.get", typeIdx: boxNumberTypeIdx, fieldIdx: 0 },
-      { op: "local.tee", index: 2 },
-      { op: "f64.const", value: 0 },
-      { op: "f64.ne" },
-      { op: "local.get", index: 2 },
-      { op: "local.get", index: 2 },
-      { op: "f64.eq" },
-      { op: "i32.and" },
-    ]),
-    any(),
-    ...arm(boxBooleanTypeIdx, [{ op: "struct.get", typeIdx: boxBooleanTypeIdx, fieldIdx: 0 }]),
-    ...(bigIntTypeIdx !== undefined
-      ? [
-          any(),
-          ...arm(bigIntTypeIdx, [
-            { op: "struct.get", typeIdx: bigIntTypeIdx, fieldIdx: 0 },
-            { op: "i64.eqz" },
-            { op: "i32.eqz" },
-          ]),
-        ]
-      : []),
-    ...(anyStringTypeIdx !== undefined
-      ? [
+  const booleanFirst = layout.schedule === "boolean-first";
+  const locals: LocalDef[] = [{ name: "$any_temp", type: { kind: "anyref" } }];
+  if (!booleanFirst) locals.push({ name: "$f64_temp", type: { kind: "f64" } });
+  const bool = arm(boxBooleanTypeIdx, [{ op: "struct.get", typeIdx: boxBooleanTypeIdx, fieldIdx: 0 }]);
+  const string =
+    anyStringTypeIdx === undefined
+      ? []
+      : [
           any(),
           ...arm(anyStringTypeIdx, [
             { op: "struct.get", typeIdx: anyStringTypeIdx, fieldIdx: 0 },
             { op: "i32.const", value: 0 },
             { op: "i32.ne" },
           ]),
-        ]
-      : []),
-    { op: "i32.const", value: 1 },
+        ];
+  // A non-null Boolean test rejects null as well as every other carrier. A miss
+  // continues with the same value, even if a mutable field changed its type.
+  const body: Instr[] = [
+    ...(booleanFirst ? [...internalize(), ...bool] : []),
+    { op: "local.get", index: 0 },
+    { op: "ref.is_null" },
+    { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
   ];
+  if (anyValueTypeIdx !== undefined)
+    body.push(
+      ...(booleanFirst ? [any()] : internalize()),
+      ...arm(anyValueTypeIdx, [
+        { op: "struct.get", typeIdx: anyValueTypeIdx, fieldIdx: 0 },
+        { op: "i32.const", value: 1 },
+        { op: "i32.gt_u" },
+      ]),
+    );
+  if (booleanFirst) body.push(...string);
+  const converted = booleanFirst || (layout.schedule === "tag-first" && anyValueTypeIdx !== undefined);
+  body.push(
+    ...(converted ? [any()] : internalize()),
+    // (#3673) An i31 small int cannot be NaN.
+    ...arm(-20, [{ op: "i31.get_s" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }]),
+    any(),
+    ...arm(boxNumberTypeIdx, [
+      { op: "struct.get", typeIdx: boxNumberTypeIdx, fieldIdx: 0 },
+      ...numberTruth(booleanFirst),
+    ]),
+  );
+  if (!booleanFirst) body.push(any(), ...bool);
+  if (layout.wideBigIntTypeIdx !== undefined)
+    body.push(any(), ...arm(layout.wideBigIntTypeIdx, [{ op: "drop" }, { op: "i32.const", value: 1 }]));
+  if (bigIntTypeIdx !== undefined)
+    body.push(
+      any(),
+      ...arm(bigIntTypeIdx, [
+        { op: "struct.get", typeIdx: bigIntTypeIdx, fieldIdx: 0 },
+        { op: "i64.eqz" },
+        { op: "i32.eqz" },
+      ]),
+    );
+  if (!booleanFirst) body.push(...string);
+  body.push({ op: "i32.const", value: 1 });
+  return { locals, body };
 }

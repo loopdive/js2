@@ -112,7 +112,7 @@ function yieldsOperand(op: ts.SyntaxKind): boolean {
 }
 
 /** A comma or an `=` assignment: its value is its right side's. */
-function yieldsRight(e: ts.Expression): e is ts.BinaryExpression {
+export function yieldsRight(e: ts.Expression): e is ts.BinaryExpression {
   if (!ts.isBinaryExpression(e)) return false;
   const op = e.operatorToken.kind;
   return op === ts.SyntaxKind.CommaToken || op === ts.SyntaxKind.EqualsToken;

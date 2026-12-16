@@ -2,12 +2,12 @@
 //
 // #7354 C2 — `this` in plain functions through the strict Prepared entry, and the harness's `Test262Error`
 // (test262/harness/sta.js, verbatim). A function that reads its own `this` binds the receiver the dispatcher
-// installed, once at entry (C2-D2); sloppy code with a primitive receiver ends at the run-time abort (C2-D3); a call
-// that installs no receiver refuses. Each accepted program runs twice against node: its answer returns, a wrong one
-// throws.
+// installed, once at entry (C2-D2); (#7737) sloppy code without a receiver binds the global object, and a call of a
+// declaration by name goes through the dispatcher. Each accepted program runs twice against node: its answer returns,
+// a wrong one throws.
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -64,6 +64,17 @@ describe("#7354 C2 — this", () => {
         " var out = String(e.k);",
     ],
     [
+      "(#7737) sloppy code without a receiver: the global object, called through a var, a parameter and a local",
+      "var global = this; var g = function(){ return this; }; function h(f){ return f(); }" +
+        " function w(){ var f = function(){ return this; }; return f(); }" +
+        " var out = (g() === global ? 'y' : 'n') + (h(g) === global ? 'y' : 'n') + (w() === global ? 'y' : 'n');",
+    ],
+    [
+      "(#7737) a direct call of a declaration that reads `this`: through the dispatcher",
+      "var global = this; function F(){ return this; } var g = function(){ return 1; }; if (g() !== 1) throw 2;" +
+        " var out = F() === global ? 'y' : 'n';",
+    ],
+    [
       "OrdinaryToPrimitive calls toString with the object as `this`",
       "function T(m){ this.m = m; } T.prototype.toString = function(){ return 'T:' + this.m; };" +
         " function s(v){ return '' + v; } var out = s(new T(1));",
@@ -71,29 +82,10 @@ describe("#7354 C2 — this", () => {
   ])("%s", (_label, body) => agreesWithNode(body), SLOW);
 
   it.each([
-    ["sloppy code without a receiver, through a var", "var g = function(){ return this; }; g();"],
-    [
-      "sloppy code without a receiver, through a parameter",
-      "function h(f){ return f(); } h(function(){ return this; });",
-    ],
-    [
-      "sloppy code without a receiver, through a local",
-      "function w(){ var f = function(){ return this; }; return f(); } w();",
-    ],
     // Without a function value nothing calls through the dispatcher, so no function binds a receiver: F's
     // `this` refuses, and (#7354 U) that refusal is F's, which gets the abort body.
     ["`this` in a program that creates no function value", "function F(){ this.a = 1; } var x = 1; F();"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), SLOW);
-
-  it.each([
-    [
-      "a direct call of a declaration that reads `this`",
-      "function F(){ return this; } var g = function(){ return 1; }; if (g() !== 1) throw 2; F();",
-      "a direct call of F installs no receiver for its 'this'",
-    ],
-  ])("refuses %s", async (_label, source, reason) => {
-    expect(await refusal(source)).toContain(reason);
-  });
 });
 
 describe("#7354 C2 — Test262Error (sta.js verbatim)", () => {
@@ -118,9 +110,10 @@ describe("#7354 C2 — Test262Error (sta.js verbatim)", () => {
     SLOW,
   );
 
-  it("refuses a call without new: it installs no receiver", async () => {
-    expect(await refusal(`${STA}\nvar e = Test262Error('m');`)).toContain(
-      "a direct call of Test262Error installs no receiver for its 'this'",
-    );
-  });
+  // (#7737) A call without new binds the global object as its receiver, as node does.
+  it(
+    "calls without new, binding the global object",
+    () => agreesWithNode(`${STA}\nvar out = String(Test262Error('m'));`, true, undefined, freshRealmOut),
+    SLOW,
+  );
 });

@@ -18,13 +18,12 @@
 // class whose module init stays legacy throws there on standalone and gc on
 // base already; those lanes pin that legacy outcome rather than the JS value.
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES: { name: string; options: CompileOptions }[] = [
   { name: "standalone", options: { target: "standalone" } },
   { name: "wasi", options: { target: "wasi" } },
-  { name: "gc (default)", options: {} },
 ];
 
 const wasiStub = new Proxy({}, { get: () => () => 0 });
@@ -61,7 +60,7 @@ interface Case {
 }
 
 // (#6979 S7-c) WASI lowers with the native regime and throws here as standalone does.
-const ITERATOR_LEGACY_THROW = ["standalone", "wasi", "gc (default)"];
+const ITERATOR_LEGACY_THROW = ["standalone", "wasi"];
 
 const ITERATOR_CASES: Record<string, Case> = {
   "own methods take the IR; the explicit constructor stays legacy": {

@@ -42,7 +42,7 @@
 // ownership, never by name), every oracle row matched, and the boundary held.
 // Any other outcome — including a physical capability gap — exits 1.
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,9 +97,21 @@ const report = {
 const fail = (why) => {
   report.failures.push(why);
 };
+// `process.exit` cuts an asynchronous pipe write short, and a failing report runs to ~300 KB: write synchronously,
+// resuming after a partial write or a full non-blocking pipe (EAGAIN) until every byte is out.
+const writeAll = (text) => {
+  const bytes = Buffer.from(text);
+  for (let offset = 0; offset < bytes.length; ) {
+    try {
+      offset += writeSync(1, bytes, offset);
+    } catch (error) {
+      if (error?.code !== "EAGAIN") throw error;
+    }
+  }
+};
 const finish = (code) => {
   report.ok = report.failures.length === 0 && code === 0;
-  process.stdout.write(`${JSON.stringify(report)}\n`);
+  writeAll(`${JSON.stringify(report)}\n`);
   rmSync(censusDir, { recursive: true, force: true });
   process.exit(code);
 };

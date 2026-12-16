@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { descriptorSource } from "./helpers/native-descriptor-fixture.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
+import { whileSharedPrototypeChanged } from "./helpers/shared-prototype-change.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import type { IrInstr, IrInstrCall, IrValueId } from "../src/ir/core/nodes.js";
 import { BUILTIN_BRAND_TABLE } from "../src/runtime/contracts/builtin-brands.js";
@@ -42,7 +44,13 @@ function semanticFixture(end: "null" | "default" = "null") {
       args: [id],
     });
   }
-  return { program, projection, buffers, access: () => deriveNativeObjectAccessRequirements(program, projection) };
+  // `access` freezes the fixture as it then stands (#7704): edit `buffers` before the first access, never after.
+  return {
+    program,
+    projection,
+    buffers,
+    access: () => deriveNativeObjectAccessRequirements(frozenFixture(program), projection),
+  };
 }
 function callIndex(buffer: IrInstr[], name: string) {
   const index = buffer.findIndex((i) => i.kind === "call" && i.target.name === name);
@@ -112,8 +120,8 @@ describe("source-issued prototype provenance", () => {
     expect(get.receiver!.chain.creations[0]).toBe(get.target.creations[1]);
   });
   it("rejects reparenting to an equally typed, separately created object in projection", () => {
+    deriveNativePrototypeRequirements(semanticFixture().access());
     const f = semanticFixture();
-    deriveNativePrototypeRequirements(f.access());
     const buffer = f.buffers[1]!,
       at = callIndex(buffer, "js.object.create-with-prototype"),
       call = buffer[at] as IrInstrCall;
@@ -122,8 +130,8 @@ describe("source-issued prototype provenance", () => {
     expect(() => deriveNativePrototypeRequirements(f.access())).toThrow("chain changed across projection");
   });
   it("rejects projection substitution of the original Get receiver", () => {
+    deriveNativePrototypeRequirements(semanticFixture().access());
     const f = semanticFixture();
-    deriveNativePrototypeRequirements(f.access());
     const buffer = f.buffers[1]!,
       at = callIndex(buffer, "js.object.get"),
       call = buffer[at] as IrInstrCall;
@@ -151,16 +159,38 @@ describe("source-issued prototype provenance", () => {
     expect(read.receiver!.value).not.toBe(value);
     expect(read.receiver!.chain).toEqual(read.target);
   });
-  it("refuses changed borrowed instructions after issuance", () => {
-    const f = semanticFixture(),
-      pack = deriveNativePrototypeRequirements(f.access());
-    assertNativePrototypeRequirementsCurrent(pack);
-    const buffer = f.buffers[1]!,
-      at = callIndex(buffer, "js.object.create-with-prototype"),
-      call = buffer[at] as IrInstrCall;
-    buffer[at] = { ...call, args: [(Number(call.args[0]) + 1) as IrValueId] };
-    expect(() => assertNativePrototypeRequirementsCurrent(pack)).toThrow();
+  // #7704: issuance borrows only frozen data, so instructions that can still change are refused at issue.
+  it("refuses borrowed instructions that can still change at issuance", () => {
+    const f = semanticFixture();
+    expect(() => deriveNativeObjectAccessRequirements(f.program, f.projection)).toThrow(
+      "can still change at (root).program",
+    );
   });
+  // #7828: with a shared prototype changed nothing settles, so requirements issued over a program that can still change
+  // are re-checked at every use. A replaced instruction changes the census; one changed in place changes the
+  // re-derivation of the access or the prototype requirements.
+  it.each([
+    ["replaced", "create-with-prototype", "complete occurrence census changed"],
+    ["changed in place", "create-with-prototype", "current prototype requirements differ"],
+    ["changed in place", "create-null", "current object requirements differ"],
+  ] as const)("refuses a borrowed %s %s instruction while a shared prototype is changed", (edit, name, detail) =>
+    whileSharedPrototypeChanged(() => {
+      const f = semanticFixture(),
+        pack = deriveNativePrototypeRequirements(deriveNativeObjectAccessRequirements(f.program, f.projection));
+      assertNativePrototypeRequirementsCurrent(pack);
+      for (const buffer of new Set(f.buffers)) {
+        const at = callIndex(buffer, `js.object.${name}`),
+          call = buffer[at] as IrInstrCall;
+        const changed =
+          name === "create-null"
+            ? { target: irIntrinsicFuncRef("js.object.create-default") }
+            : { args: [(Number(call.args[0]) + 1) as IrValueId] };
+        if (edit === "replaced") buffer[at] = { ...call, ...changed };
+        else Object.assign(call, changed);
+      }
+      expect(() => assertNativePrototypeRequirementsCurrent(pack)).toThrow(detail);
+    }),
+  );
   it("does not certify unknown parent flows as an empty null chain", () => {
     const f = semanticFixture();
     for (const buffer of new Set(f.buffers)) {

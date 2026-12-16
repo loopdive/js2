@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 describe("Illegal cast - assert_throws pattern", () => {
   it("calling a closure passed as argument should not illegal-cast", async () => {

@@ -5,7 +5,8 @@
 // per program that scripts/prepared-byte-identity.mts prints and tests/issue-7380-* compare.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { compile, compileMulti, type Test262CompileOptions } from "../../src/test262/test262-prepared-entry.js";
+import type { Test262CompileOptions } from "../../src/test262/test262-prepared-entry.js";
+import { compileAfterRpc, compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
 
 interface ProvingProgram {
   compile: "compile" | "compileMulti";
@@ -33,8 +34,8 @@ export async function provingOutcome(program: ProvingProgram): Promise<{ outcome
   try {
     const result =
       program.compile === "compile"
-        ? await compile(program.files[program.entryFile]!, options)
-        : await compileMulti(program.files, program.entryFile, options);
+        ? await compileAfterRpc(program.files[program.entryFile]!, options)
+        : await compileMultiAfterRpc(program.files, program.entryFile, options);
     if (result.success) return { outcome: `bytes ${sha256(result.binary)}`, binary: result.binary };
     return { outcome: `refused ${result.errors.map((error) => error.message).join(" | ")}`.replace(/\s+/g, " ") };
   } catch (error) {

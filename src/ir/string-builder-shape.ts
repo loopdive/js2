@@ -29,6 +29,7 @@ import { countedStringAppendCandidateLoops, type IrCountedStringAppendPlan } fro
 import { isFunctionScopeBoundary } from "./analysis/ast-scope.js";
 import { planStringBuilderPresize, type StringBuilderPresizeInfo } from "./analysis/string-builder-presize.js";
 import { readEnv } from "../env.js";
+import { widensLocalToDynamic, type CarrierLocalResolver } from "./dynamic-local-widening.js";
 import type { IrCountedStringAppendLoweringPlan } from "./ast-lowering-plans.js";
 
 function isLoopStatement(node: ts.Node): node is ts.IterationStatement {
@@ -193,4 +194,123 @@ export function stringBuilderSlotPlan(
   return {
     presize: loop && isLoopStatement(loop) ? planStringBuilderPresize(evidence.checker, declaration, loop) : null,
   };
+}
+
+/**
+ * Prove the narrow, backend-neutral string-builder shape used by the linear
+ * append optimization:
+ *
+ *   let value = "";
+ *   for (...) {
+ *     value += part;
+ *   }
+ *
+ * The declaration and loop must be adjacent. Within the loop every reference
+ * to the exact checker symbol must be the direct LHS of a discarded `+=`;
+ * nested-function references are rejected. Later reads are allowed, but later
+ * writes are not. This keeps the semantic IR operation `string.concat` while
+ * proving that a linear backend may mutate/reallocate the current carrier.
+ * (#8051) A local in the dynamic carrier (`widensLocalToDynamic`) appends through the
+ * dynamic `+`, never a builder write: it is never an owned append.
+ */
+export function collectOwnedStringAppendSymbols(
+  body: ts.Block,
+  { checker, resolver }: { readonly checker?: ts.TypeChecker; readonly resolver?: CarrierLocalResolver },
+  widenedStringLocals?: ReadonlySet<string>,
+): Set<ts.Symbol> {
+  const proven = new Set<ts.Symbol>();
+  if (!checker) return proven;
+
+  const statements = body.statements;
+  for (let statementIndex = 0; statementIndex + 1 < statements.length; statementIndex++) {
+    const declarationStatement = statements[statementIndex]!;
+    const loopStatement = statements[statementIndex + 1]!;
+    if (!ts.isVariableStatement(declarationStatement)) continue;
+    if (!(declarationStatement.declarationList.flags & ts.NodeFlags.Let)) continue;
+    if (declarationStatement.declarationList.declarations.length !== 1) continue;
+    if (!isIterationStatement(loopStatement)) continue;
+
+    const declaration = declarationStatement.declarationList.declarations[0]!;
+    if (
+      !ts.isIdentifier(declaration.name) ||
+      !declaration.initializer ||
+      widensLocalToDynamic(declaration, resolver, widenedStringLocals)
+    )
+      continue;
+    if (!isEmptyStringLiteral(declaration.initializer)) continue;
+    const symbol = checker.getSymbolAtLocation(declaration.name);
+    if (!symbol) continue;
+
+    let appendCount = 0;
+    let loopUsesAreOwnedAppends = true;
+    const visitLoop = (node: ts.Node, nestedFunction = false): void => {
+      const entersNestedFunction =
+        nestedFunction ||
+        (node !== loopStatement &&
+          (ts.isFunctionDeclaration(node) ||
+            ts.isFunctionExpression(node) ||
+            ts.isArrowFunction(node) ||
+            ts.isMethodDeclaration(node)));
+      if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol) {
+        const parent = node.parent;
+        const isDiscardedAppend =
+          !entersNestedFunction &&
+          ts.isBinaryExpression(parent) &&
+          parent.left === node &&
+          parent.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken &&
+          ts.isExpressionStatement(parent.parent);
+        if (!isDiscardedAppend) loopUsesAreOwnedAppends = false;
+        else appendCount++;
+      }
+      forEachChild(node, (child) => visitLoop(child, entersNestedFunction));
+    };
+    visitLoop(loopStatement);
+    if (!loopUsesAreOwnedAppends || appendCount === 0) continue;
+
+    let laterWrite = false;
+    const visitLater = (node: ts.Node): void => {
+      if (ts.isBinaryExpression(node) && ts.isIdentifier(node.left)) {
+        const op = node.operatorToken.kind;
+        if (
+          checker.getSymbolAtLocation(node.left) === symbol &&
+          (op === ts.SyntaxKind.EqualsToken ||
+            (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken))
+        ) {
+          laterWrite = true;
+        }
+      }
+      if (
+        (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+        (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
+        ts.isIdentifier(node.operand) &&
+        checker.getSymbolAtLocation(node.operand) === symbol
+      ) {
+        laterWrite = true;
+      }
+      forEachChild(node, visitLater);
+    };
+    for (let laterIndex = statementIndex + 2; laterIndex < statements.length; laterIndex++) {
+      visitLater(statements[laterIndex]!);
+    }
+    if (!laterWrite) proven.add(symbol);
+  }
+  return proven;
+}
+
+function isIterationStatement(statement: ts.Statement): boolean {
+  return (
+    ts.isForStatement(statement) ||
+    ts.isForInStatement(statement) ||
+    ts.isForOfStatement(statement) ||
+    ts.isWhileStatement(statement) ||
+    ts.isDoStatement(statement)
+  );
+}
+
+function isEmptyStringLiteral(expression: ts.Expression): boolean {
+  const unwrapped = ts.isParenthesizedExpression(expression) ? expression.expression : expression;
+  return (
+    (ts.isStringLiteral(unwrapped) || unwrapped.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral) &&
+    (unwrapped as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text.length === 0
+  );
 }

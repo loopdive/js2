@@ -7,8 +7,7 @@
 // Both lanes; the mixed object-vs-primitive rows are controls that must still
 // coerce through ToPrimitive.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { assertEquivalent, evaluateAsJs } from "./helpers.js";
+import { compile, assertEquivalent, evaluateAsJs } from "./standalone-helpers.js";
 
 async function assertStandaloneEquivalent(source: string): Promise<void> {
   const result = await compile(source, { fileName: "issue-6997.ts", target: "standalone" });

@@ -132,6 +132,7 @@ import {
   irClosureSignatureFromFunctionTypeNode,
 } from "../select.js";
 import { planIrCompilationByIdentity, projectIrSelectionToLegacy } from "../select-identity.js";
+import { generatorSelectionOption } from "../generator-selection.js";
 import { stringMethodPlan as planStringMethod } from "../string-method-surface.js";
 import { buildIrRecursiveTypeEvidence } from "../type-evidence.js";
 import { classifyIrFailure, IrInvariantError, IrUnsupportedError, type IrPreparationFailure } from "../outcomes.js";
@@ -672,6 +673,7 @@ function planLinearIrOverlay(
       supportsNumberToString: ctx.mod.functions.some((func) => func.name === "number_toString"),
       supportsLiteralStringReplace: false,
       backendTargetProfile: { backend: "linear" },
+      ...generatorSelectionOption(true), // (#7857) the linear backend is host-free
       planCountedStringAppend: (loop) => planCountedStringAppend({ checker: ctx.checker, oracle }, loop),
     },
     propagated,

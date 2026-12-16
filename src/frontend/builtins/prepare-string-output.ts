@@ -8,7 +8,7 @@ import type { IrFuncRef } from "../../ir/core/value-references.js";
 /** Source-bound string-only console intent; runtime availability is checked after preparation. */
 export function prepareNativeStringOutputResolver(
   checker: ts.TypeChecker,
-  declaration: ts.FunctionDeclaration,
+  declaration: ts.FunctionLikeDeclaration,
 ): { readonly preparedAsyncConsoleTarget: (call: ts.CallExpression) => IrFuncRef | null } {
   const calls = new WeakSet<ts.CallExpression>();
   const visit = (node: ts.Node): void => {

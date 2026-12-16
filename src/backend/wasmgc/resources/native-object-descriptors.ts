@@ -265,6 +265,7 @@ export function fillNativeObjectDescriptorResources(
     messages: messages.map(literal),
   });
   const common = {
+    mappedArguments: d.access.uses.some((use) => use.feature === "js.object.bind-argument"),
     objectTypeIdx: lookup.layouts.object.typeIndex,
     propEntryTypeIdx: lookup.layouts.propEntry.typeIndex,
     objFindIdx: d.storageDependencies.lookup.findOwn.handle,
@@ -329,6 +330,14 @@ export function nativeObjectDescriptorReservationInventory(
     functions: owner.functions,
     ownDescriptorMode: owner.stringOwn ? ("string-exotic" as const) : ("ordinary" as const),
   });
+}
+
+/** The wrapper layout tested by this descriptor owner's virtual-first define path. */
+export function nativeDescriptorStringWrapperType(
+  tx: PhysicalModuleReservations,
+  pack: NativeObjectDescriptorReservations,
+): number | undefined {
+  return requireOwner(tx, pack).stringOwn?.dependencies.layouts.types.String.typeIndex;
 }
 
 /** A completed ordinary-only owner cannot attest String virtual compatibility. */

@@ -309,8 +309,12 @@ describe("#1373b IrAsyncPlan contract", () => {
 describe("#1042/#1373b async migration anti-vacuity", () => {
   it("IR-emits the complete playground async family with no IR-only blocker", async () => {
     const source = readFileSync(new URL("../../website/playground/examples/js/async.ts", import.meta.url), "utf8");
+    // Standalone, where the family's async lane lives: since the native-first default (#6708) the JS target refuses
+    // `main` at selection (host-surface-unavailable) and its callers with it, and the host-assisted profile is gone
+    // (#6979).
     const result = await compile(source, {
       fileName: "website/playground/examples/js/async.ts",
+      target: "standalone",
       trackIrOutcomes: true,
     });
     expect(result.success).toBe(true);

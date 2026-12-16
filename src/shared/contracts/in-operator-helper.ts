@@ -5,3 +5,9 @@
  * it (`native-in.ts`).
  */
 export const IN_HAS_PROPERTY = "__extern_has_in_ir";
+
+/** Expanded by Prepared realm legalization before runtime planning. */
+export const IR_DYNAMIC_IN = "__ir_dynamic_in";
+
+/** ToObject of a with receiver rejects a nullish value before the body runs. */
+export const PREPARED_WITH_OBJECT = "__ir_with_object";

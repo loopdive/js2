@@ -50,6 +50,7 @@
  */
 import type { Instr, ValType } from "../ir/types.js";
 import { canonicalUndefinedExternInstrs } from "./any-helpers.js";
+import { advanceStringIndexInstrs } from "../runtime/wasmgc/values/regexp-shared-instrs.js";
 import { allocLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { ensureLateImport, flushLateImportShifts } from "./expressions/late-imports.js";
@@ -58,7 +59,6 @@ import {
   type BuiltinExecEmitter,
   type MatchLoopDeps,
   type RegExpExecProtocolDeps,
-  buildAdvanceStringIndexInstrs,
   buildFlagsContainInstrs,
   buildGetInstrs,
   buildRegExpExecInstrs,
@@ -720,7 +720,7 @@ function buildCollectLoop(st: ReplaceState, R: ReplaceLocals, builtinArm: Instr[
         { op: "local.get", index: st.numLocal },
         { op: "i32.trunc_sat_f64_s" },
         { op: "local.set", index: idxLocal },
-        ...buildAdvanceStringIndexInstrs(st.loop, R.flatS, idxLocal, R.unicode),
+        ...advanceStringIndexInstrs(st.loop, R.flatS, idxLocal, R.unicode),
         { op: "f64.convert_i32_s" },
       ],
       else: [{ op: "local.get", index: st.numLocal }, { op: "f64.const", value: 1 }, { op: "f64.add" }],

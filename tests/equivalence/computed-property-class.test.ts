@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 describe("computed property names in class declarations", () => {
   it("string literal computed method name", async () => {

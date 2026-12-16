@@ -7,6 +7,25 @@
 import { ts, forEachChild } from "../../ts-api.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 
+export const STRICT_RESERVED_WORDS = new Set([
+  "implements",
+  "interface",
+  // (#6491 r2) `let` completes §13.1.1's strict-mode list. It was the only
+  // member missing, and it is the one the corpus actually exercises:
+  // `var let = 1` (`future-reserved-words/let-strict.js`) and `class let {}` /
+  // `var C = class let {}` (`{statements,expressions}/class/class-name-ident-let.js`,
+  // strict because a ClassDeclaration's body and name are always strict code).
+  // Safe against false positives by construction: a `let` DECLARATION parses as
+  // a keyword, not an Identifier node, so only `let` used AS a name reaches
+  // here, and property names / labels are already excluded above.
+  "let",
+  "package",
+  "private",
+  "protected",
+  "public",
+  "static",
+]);
+
 export function findInnermostNodeAtPosition(node: ts.Node, position: number): ts.Node {
   let best: ts.Node = node;
   function visit(current: ts.Node): void {

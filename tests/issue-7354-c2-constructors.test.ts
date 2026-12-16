@@ -4,7 +4,7 @@
 // (src/ir/program/dynamic-function-operations.ts). Each accepted program runs twice against node: its answer returns,
 // a wrong one throws. Run-time aborts and refusals are asserted by their exact outcome.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -53,21 +53,56 @@ describe("#7354 C2 — new", () => {
   ])("%s", (_label, body) => agreesWithNode(body), SLOW);
 
   it(
+    "reads a property constructor once before its arguments and uses the selected function",
+    () =>
+      agreesWithNode(
+        `var trace = "";
+function First(x) { this.x = x; trace += "c"; }
+function Later(x) { this.x = 99; }
+var table = {
+  alternate: false,
+  get C() { trace += "g"; if (this.alternate) return Later; return First; },
+  get broken() { trace += "t"; throw 42; }
+};
+function arg() { trace += "a"; table.alternate = true; return 7; }
+var a = new table.C(arg());
+var b = new table["C"](0);
+var out = String(a.x) + ":" + String(b.x);
+try { new table.broken(arg()); } catch (e) { out += ":" + String(e); }
+try { new Array.isArray(arg()); } catch (e) { out += ":" + String(e instanceof TypeError); }
+out += ":" + trace;`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
+    "throws the realm TypeError for a builtin method without source function objects",
+    () =>
+      agreesWithNode(
+        `var count = 0;
+var out = "";
+try { new Array.isArray(count = 1); } catch (e) { out = String(e instanceof TypeError); }
+var ordinary = new TypeError("ok");
+out += ":" + String(count) + ":" + ordinary.message;`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
     "ends at the run-time abort where the prototype is a function (the realm cannot link one)",
     // Linking to Object.prototype instead would answer `k` wrongly (undefined), so the abort is the answer here.
     () => abortsAtRunTime("function F(){} var p = function(){}; p.k = 1; F.prototype = p; var k = new F().k;"),
     SLOW,
   );
 
-  it.each([
-    [
-      "a spread argument",
-      "function F(){} var xs = [1]; new F(...xs);",
+  it("refuses a spread argument", async () => {
+    expect(await refusal("function F(){} var xs = [1]; new F(...xs);")).toContain(
       "dynamic construct spread argument escaped selection",
-    ],
-    ["a member callee", "var a = {b: function(){}}; new a.b();", "only direct constructor names supported in slice 4"],
-  ])("refuses %s", async (_label, source, reason) => {
-    expect(await refusal(source)).toContain(reason);
+    );
   });
 
   // (#7354 G1) A built-in constructor the realm holds runs (tests/issue-7354-g1-*); inside a function too.

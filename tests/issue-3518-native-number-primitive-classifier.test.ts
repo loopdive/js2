@@ -302,12 +302,9 @@ describe("issued native Number primitive classifier authority", () => {
     expect(() => current(f)).toThrow("changed declaration plan");
   });
 
-  it("rejects a stale issued value plan after a genuine positive", () => {
-    const program = structuredClone(cachedProgram),
-      f = fixture(false, false, program);
-    current(f);
-    Object.defineProperty(program.inventory.sources[0]!, "id", { value: "changed-source" });
-    expect(() => current(f)).toThrow("stale selected native value requirements");
+  // #7704: the value plan is issued only over frozen data, so a program that can still change is refused at issue.
+  it("refuses a value plan over a program that can still change at issue", () => {
+    expect(() => fixture(false, false, structuredClone(cachedProgram))).toThrow("can still change at (root).1.program");
   });
 
   it("preflights the full classifier declaration without consuming slots or keys", () => {

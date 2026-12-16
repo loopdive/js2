@@ -5,6 +5,7 @@
  * Prepared path that call is the packed callable's own externref (`dynamic-value-legalization.ts`), of the function
  * kind (`carrierKindOf`).
  */
+import { irGlobalBindingKey } from "../core/global-binding-keys.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { IR_DYN_CALL_BOX_FN } from "../../shared/contracts/dynamic-call-helpers.js";
 
@@ -13,4 +14,27 @@ export function functionValueOperand(instr: IrInstr | undefined): IrValueId | un
   return instr?.kind === "call" && instr.target.binding.kind === "runtime" && instr.target.name === IR_DYN_CALL_BOX_FN
     ? instr.args[0]
     : undefined;
+}
+
+/** A source binding connects a closure allocation to construction or a forwarded call across
+ * independently lowered functions. It predicts a target, never a stable value.
+ * The guarded method planner rejects multiple allocations and checks identity
+ * on the actual closure before calling its entry. */
+export function sourceEntryCandidate(op: IrInstr | undefined): string | undefined {
+  return (op?.kind === "global.get" || op?.kind === "global.set") && op.target.binding.kind === "source"
+    ? "source-entry|" + irGlobalBindingKey(op.target.binding)
+    : undefined;
+}
+
+/** Follow only the pack produced by emitCallablePack. An existing method hint takes priority. */
+export function projectedClosure(
+  value: IrValueId,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+): IrValueId | undefined {
+  const packed = functionValueOperand(definitions.get(value));
+  if (packed === undefined) return;
+  const pack = definitions.get(packed);
+  if (pack?.kind !== "coerce.to_externref" || pack.resultType?.kind !== "callable") return;
+  const closure = definitions.get(pack.value);
+  if (closure?.kind === "closure.new" && !closure.prototypeMethod) return pack.value;
 }

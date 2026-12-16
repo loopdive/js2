@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 export const sameValueNaNPath = "src/runtime/wasmgc/values/object-same-value-body.ts";
 const beforeHash = "ab29f1bc725f56fc8e33c66818ee103fc316faa0c11077a9b5a20e08fde00ebb";
@@ -73,9 +74,18 @@ export function beforeStrictEqualityFold(source: string): string {
   if (hash(previous) !== afterHash) throw Error("SameValue fold retained source mismatch");
   return previous;
 }
+const strictFamilyHash = "5da61b10098455d89646b7b5503331a30d64e640fd1deac643207fa5414d0432";
+/** Authenticate the new source before loading the immutable input of the older fold replay. */
+export function beforeFirstOperandStrictEquality(source: string): string {
+  if (hash(source) !== strictFamilyHash) throw Error("strict-equality family source mismatch");
+  const previous = readFileSync(new URL("../fixtures/same-value/strict-equality-fold.ts.txt", import.meta.url), "utf8");
+  if (hash(previous) !== foldHash) throw Error("strict-equality family retained source mismatch");
+  return previous;
+}
 export function beforeSameValueNaNCorrection(path: string, source: string): string {
   if (path !== sameValueNaNPath || hash(source) === beforeHash) return source;
-  const corrected = hash(source) === foldHash ? beforeStrictEqualityFold(source) : source;
+  const folded = hash(source) === strictFamilyHash ? beforeFirstOperandStrictEquality(source) : source;
+  const corrected = hash(folded) === foldHash ? beforeStrictEqualityFold(folded) : folded;
   const before = applySameValueNaNCorrection(corrected, true);
   if (applySameValueNaNCorrection(before, false) !== corrected) throw Error("SameValue NaN replay mismatch");
   return before;

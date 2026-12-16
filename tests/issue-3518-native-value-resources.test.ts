@@ -405,17 +405,30 @@ describe("native value producer completion authority", () => {
       expect(calls).toBe(4);
       expect(() => requireCompletedNativeValues(state.tx, state.pack, state.plan, state.dependencies)).toThrow();
     });
-  for (const mutation of ["body", "locals", "initializer", "type"] as const)
-    it(`rejects post-fill ${mutation} drift via completion accessor`, () => {
-      const state = filled();
-      expect(requireCompletedNativeValues(state.tx, state.pack, state.plan, state.dependencies)).toBe(state.pack);
-      if (mutation === "body") state.pack.functions.boxNumber.object.body.push({ op: "unreachable" });
-      if (mutation === "locals")
-        state.pack.functions.unboxNumber.object.locals.push({ name: "foreign", type: { kind: "i32" } });
-      if (mutation === "initializer") state.pack.globals.undefined.object.init[0] = { op: "i32.const", value: 42 };
-      if (mutation === "type") state.pack.types.boxedBoolean.object.name = "foreign";
-      expect(() => requireCompletedNativeValues(state.tx, state.pack, state.plan, state.dependencies)).toThrow();
-    });
+  it("rejects post-fill type drift via completion accessor", () => {
+    const state = filled();
+    expect(requireCompletedNativeValues(state.tx, state.pack, state.plan, state.dependencies)).toBe(state.pack);
+    state.pack.types.boxedBoolean.object.name = "foreign";
+    expect(() => requireCompletedNativeValues(state.tx, state.pack, state.plan, state.dependencies)).toThrow(
+      "altered primitive layout",
+    );
+  });
+  // Completed content is audited at the phase boundaries, not per query (#7354 Perf4, #7378): the next boundary refuses
+  // the drift by name and fails the transaction (#7832).
+  it.each([
+    ["body", "altered completed function", "box-number"],
+    ["locals", "altered completed function", "unbox-number"],
+    ["initializer", "altered completed global", "undefined"],
+  ] as const)("refuses post-fill %s drift at seal", (mutation, audit, key) => {
+    const state = filled();
+    expect(requireCompletedNativeValues(state.tx, state.pack, state.plan, state.dependencies)).toBe(state.pack);
+    if (mutation === "body") state.pack.functions.boxNumber.object.body.push({ op: "unreachable" });
+    if (mutation === "locals")
+      state.pack.functions.unboxNumber.object.locals.push({ name: "foreign", type: { kind: "i32" } });
+    if (mutation === "initializer") state.pack.globals.undefined.object.init[0] = { op: "i32.const", value: 42 };
+    expect(() => state.tx.seal()).toThrow(new RegExp(`${audit} .*:${key}$`));
+    expect(state.tx.state).toBe("failed");
+  });
 });
 
 describe("legacy source callers of the same canonical native number bodies", () => {

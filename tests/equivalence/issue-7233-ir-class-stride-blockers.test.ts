@@ -18,13 +18,12 @@
 // the same source, or against the pinned legacy value where legacy already
 // diverges from the spec (base and head agree there).
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES: { name: string; options: CompileOptions }[] = [
   { name: "standalone", options: { target: "standalone" } },
   { name: "wasi", options: { target: "wasi" } },
-  { name: "gc (default)", options: {} },
 ];
 
 const wasiStub = new Proxy({}, { get: () => () => 0 });

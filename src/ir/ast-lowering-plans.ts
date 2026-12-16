@@ -84,6 +84,11 @@ export interface IrTopLevelFunctionValueLoweringPlan {
 export interface IrDirectCallSignature extends IrClosureSignature {
   /** The ordinary source function returns no expression on any path. */
   readonly returnsImplicitUndefined?: true;
+  /**
+   * (#7844) The unit takes its `new.target` as a leading parameter before `params` (`newTargetParameter`): a direct
+   * call passes `undefined`, its trampoline the take of [[Construct]]'s record.
+   */
+  readonly leadingNewTarget?: true;
 }
 
 /** Exact direct-call plan for one certified AST call site. */

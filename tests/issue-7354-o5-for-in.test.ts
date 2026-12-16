@@ -23,6 +23,7 @@ import {
   type ForInKeysOperands,
 } from "../src/runtime/wasmgc/values/own-key-walk-bodies.js";
 import { isModuleInitVarList, type ScriptVarModel } from "../src/shared/var-declaration-lists.js";
+import { compile, requiredPreparedFrontendFailure } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
@@ -70,6 +71,25 @@ describe("#7377 — for-in over a dynamic receiver, script-level heads", () => {
       ].join("\n"),
     ],
     [
+      "skips a nullish receiver without assigning its identifier head and still hoists body vars",
+      [
+        "var key = 'old';",
+        "for (key in null) { var hidden = 1; }",
+        "for (missing in (undefined)) { throw 1; }",
+        "for (alsoMissing in void 0) { throw 2; }",
+        "var out = key + ':' + hidden;",
+      ].join("\n"),
+    ],
+    [
+      "reads a shadowed undefined and evaluates a side-effecting nullish receiver",
+      [
+        "function enumerate(undefined) { var key; for (key in undefined) {} return key; }",
+        "var count = 0; function receiver() { count++; return null; }",
+        "var key = 'old'; for (key in receiver()) { count += 3; }",
+        "var out = enumerate({ a: 1 }) + ':' + key + ':' + count;",
+      ].join("\n"),
+    ],
+    [
       // (R5) The loop tests liveness before it writes the head, so a key deleted before its visit never reaches it.
       "skips a key deleted before it is visited, the head keeping the last visited key",
       [
@@ -92,6 +112,26 @@ describe("#7377 — the run-time abort for a primitive receiver", () => {
 });
 
 describe("#7377 — refusals by name", () => {
+  it.each(["eval", "arguments", "static"])(
+    "keeps the strict early error for a nullish loop assigning %s",
+    async (name) => {
+      const source = `"use strict"; for (${name} in null) {}`;
+      expect(() => new Function(source)).toThrow(SyntaxError);
+      const result = await compile(source, runnerOptions());
+      expect(requiredPreparedFrontendFailure(result)?.phase).toBe("early");
+    },
+  );
+
+  it("keeps the early error when a module loop assigns eval", async () => {
+    const result = await compile("export {}; for (eval in null) {}", {
+      ...runnerOptions(),
+      fileName: "test.mjs",
+      scriptGoal: false,
+      inferModuleStrictArguments: true,
+    });
+    expect(requiredPreparedFrontendFailure(result)?.phase).toBe("early");
+  });
+
   it.each([
     ["a member head", "var o = { a: 1 }; var t = {}; for (t.p in o) {}", "for-in head is not an identifier"],
     ["a destructuring head", "var o = { ab: 1 }; var a; for ([a] in o) {}", "for-in head is not an identifier"],

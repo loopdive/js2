@@ -25,7 +25,21 @@
  * relocating a pure builder does not change the emitted bytes.
  */
 import type { Instr, ValType } from "../ir/types.js";
+import type { NativeStringLayout } from "../runtime/wasmgc/values/string-layouts.js";
 import type { CodegenContext } from "./context/types.js";
+
+/** This module's string type indices, in the shape the runtime body builders take. */
+export function nativeStringLayoutOf(ctx: CodegenContext): NativeStringLayout {
+  return {
+    anyStrTypeIdx: ctx.anyStrTypeIdx,
+    nativeStrTypeIdx: ctx.nativeStrTypeIdx,
+    nativeStrDataTypeIdx: ctx.nativeStrDataTypeIdx,
+    consStrTypeIdx: ctx.consStrTypeIdx,
+    hashedStrTypeIdx: ctx.hashedStrTypeIdx,
+    utf8StrDataTypeIdx: ctx.utf8StrDataTypeIdx,
+    utf8StrTypeIdx: ctx.utf8StrTypeIdx,
+  };
+}
 
 /** Is `slot` the native string type (`$AnyString`, nullable or not) of a native-strings lane? */
 export function isAnyStringSlot(ctx: CodegenContext, slot: ValType): boolean {

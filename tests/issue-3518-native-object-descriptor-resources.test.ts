@@ -329,6 +329,19 @@ describe("native descriptor and SameValue execution with real dependencies", () 
     expect(r.sameValue(r.key(), r.other())).toBe(0);
     expect(r.sameValue(r.boxBigInt(1n), r.boxNumber(1))).toBe(0);
   });
+  it("accepts identical reference carriers and compares distinct carriers by their SameValue rules", () => {
+    const r = actual();
+    const object = r.create();
+    const nan = r.boxNumber(NaN);
+    const zero = r.boxNumber(0);
+    const minusZero = r.boxNumber(-0);
+    expect(r.sameValue(object, object)).toBe(1);
+    expect(r.sameValue(object, r.create())).toBe(0);
+    expect(r.sameValue(nan, nan)).toBe(1);
+    expect(r.sameValue(zero, zero)).toBe(1);
+    expect(r.sameValue(minusZero, minusZero)).toBe(1);
+    expect(r.sameValue(zero, minusZero)).toBe(0);
+  });
   it("installs real null separately from canonical undefined", () => {
     const r = actual(),
       object = r.create();

@@ -1,29 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { castFlatReads, flattenLocals } from "./string-flat-params.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 export type StringEqualityLayout = Pick<
   NativeStringLayout,
   "nativeStrTypeIdx" | "nativeStrDataTypeIdx" | "anyStrTypeIdx" | "hashedStrTypeIdx"
 >;
-
-/** Each string local of `indices` flattened in place (an already flat string skips the call). */
-export function flattenLocals(flatType: number, flattenHandle: number, indices: readonly number[]): Instr[] {
-  return indices.flatMap<Instr>((index) => [
-    { op: "local.get", index },
-    { op: "ref.test", typeIdx: flatType },
-    { op: "i32.eqz" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index },
-        { op: "call", funcIdx: flattenHandle },
-        { op: "local.set", index },
-      ],
-    },
-  ]);
-}
 
 /** Exact donor core, before the canonical flat-access cast wrapper. */
 export function buildStringEqualityBody(
@@ -206,25 +189,6 @@ export function buildStringEqualityLocals(layout: StringEqualityLayout): LocalDe
     { name: "aHash", type: { kind: "i32" } },
     { name: "bHash", type: { kind: "i32" } },
   ];
-}
-
-/** Every read of a flat string field cast to the flat type, the locals holding `$AnyString`. */
-export function castFlatReads(body: readonly Instr[], flatType: number): Instr[] {
-  return body.flatMap<Instr>((instruction) => {
-    if (instruction.op === "struct.get" && instruction.typeIdx === flatType)
-      return [{ op: "ref.cast", typeIdx: flatType }, instruction];
-    if (instruction.op === "if")
-      return [
-        {
-          ...instruction,
-          ...(instruction.then ? { then: castFlatReads(instruction.then, flatType) } : {}),
-          ...(instruction.else ? { else: castFlatReads(instruction.else, flatType) } : {}),
-        },
-      ];
-    if (instruction.op === "block" || instruction.op === "loop" || instruction.op === "try_table")
-      return [{ ...instruction, body: castFlatReads(instruction.body, flatType) }];
-    return [instruction];
-  });
 }
 
 /** Explicit lazy policy and concrete flatten handle; no codegen context or ambient flag. */

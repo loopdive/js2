@@ -177,14 +177,14 @@ async function execute(
         const chunkIndices: number[] = [];
         for (let offset = 0; offset < literalText.length; offset += 10_000)
           chunkIndices.push(literalGlobal(literalText.slice(offset, offset + 10_000), false));
+        // (#7993) The first call copies every chunk into one flat string, which later calls return.
+        const build = materializer.body.find((instruction) => instruction.op === "if");
+        if (build?.op !== "if") throw new Error("materializer has no cached build");
         expect(
-          materializer.body
-            .filter((instruction) => instruction.op === "global.get")
-            .map((instruction) => instruction.index),
+          build.then.filter((instruction) => instruction.op === "global.get").map((instruction) => instruction.index),
         ).toEqual(chunkIndices);
-        expect(materializer.body.filter((instruction) => instruction.op === "struct.new")).toHaveLength(
-          chunkIndices.length - 1,
-        );
+        expect(build.then.filter((instruction) => instruction.op === "array.copy")).toHaveLength(chunkIndices.length);
+        expect(build.then.filter((instruction) => instruction.op === "struct.new")).toHaveLength(1);
       } else {
         const ascii = Array.from(literalText).every((character) => character.charCodeAt(0) <= 0x7f);
         const index = literalGlobal(literalText, utf8Storage && ascii);

@@ -83,6 +83,14 @@ function unaryInputs(): number[] {
     Number.MIN_VALUE,
     2.2250738585072014e-308,
     Number.EPSILON,
+    0.4375,
+    0.6875,
+    0.9749999046325684,
+    1.1875,
+    2.4375,
+    2 ** -27,
+    2 ** -57,
+    2 ** 66,
   ];
   const inputs = [NaN, Infinity, -Infinity, -0, 709.78, -745.13, 1e-5, 1e-4, 20, -20, 0.1, 0.3, 1e22];
   for (const pivot of pivots) {
@@ -93,7 +101,7 @@ function unaryInputs(): number[] {
   for (let e = -323; e <= 308; e++) inputs.push(Number(`1e${e}`));
   for (let i = -50; i <= 50; i++) inputs.push(i, i + 0.5);
   for (let i = 0; i < 200; i++) inputs.push(fromWords(next(), next()));
-  for (const width of [4, 100, 1500]) for (let i = 0; i < 1000; i++) inputs.push((unit() - 0.5) * width);
+  for (const width of [2, 4, 100, 1500]) for (let i = 0; i < 1000; i++) inputs.push((unit() - 0.5) * width);
   for (let i = 0; i < 2000; i++) inputs.push(unit() * 10 ** Math.floor(unit() * 40 - 20));
   return inputs;
 }
@@ -218,7 +226,7 @@ const POW_SPELLINGS: readonly Pick<Subject, "entry" | "expression" | "node">[] =
 ];
 
 const SUBJECTS: readonly Subject[] = [
-  ...(["exp", "log", "round", "sign"] as const).map(
+  ...(["exp", "log", "round", "sign", "atan", "asin", "acos"] as const).map(
     (member): Subject => ({
       label: `Math.${member}`,
       entry: member,
@@ -228,6 +236,14 @@ const SUBJECTS: readonly Subject[] = [
       agrees: Object.is,
     }),
   ),
+  {
+    label: "Math.atan2",
+    entry: "atan2",
+    expression: "Math.atan2(x, y)",
+    node: Math.atan2,
+    inputs: pairs,
+    agrees: Object.is,
+  },
   ...POW_SPELLINGS.flatMap((spelling): Subject[] => [
     {
       ...spelling,

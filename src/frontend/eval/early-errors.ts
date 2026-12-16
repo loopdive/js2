@@ -7,6 +7,7 @@
  */
 import { ts } from "../typescript.js";
 import { isUseStrictDirectiveExpression } from "../../shared/use-strict-directive.js";
+import { isNewTargetMeta } from "../../shared/new-target-reads.js";
 
 const STRICT_RESERVED_WORDS = new Set([
   "implements",
@@ -154,7 +155,7 @@ function evalMetaPropertyEarlyError(sourceFile: ts.SourceFile, caller: EvalCalle
     // Opaque to `Contains` for these symbols — their own code supplies them.
     if (isMetaOpaqueFunctionForm(node)) return;
 
-    if (!caller.newTarget && isNewTargetMetaProperty(node)) {
+    if (!caller.newTarget && isNewTargetMeta(node)) {
       error = "'new.target' is only allowed in eval code processed by a direct eval inside non-arrow function code";
       return;
     }
@@ -176,10 +177,6 @@ function evalMetaPropertyEarlyError(sourceFile: ts.SourceFile, caller: EvalCalle
 
   sourceFile.forEachChild(visit);
   return error;
-}
-
-function isNewTargetMetaProperty(node: ts.Node): boolean {
-  return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.NewKeyword && node.name.text === "target";
 }
 
 /** Function forms that `Contains` treats as opaque for new.target / super. */

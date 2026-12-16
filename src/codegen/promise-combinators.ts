@@ -26,9 +26,9 @@
 // registered ONLY when a module compiles one (ensureSettledAnyCombinators) so
 // all/race-only modules stay byte-identical. (#2867 string-combinator slice)
 // String arguments drain through `__combinator_to_vec`'s code-point string arm
-// under native strings. f64-backed `number[]` vecs still fall through to the
-// existing host path except for #5197 R3-2's observable direct-VEC arm, which
-// boxes each slot only as that pipeline element is consumed. Generator-state
+// under native strings. f64-backed `number[]` vecs are refused (#7854) except
+// in #5197 R3-2's observable direct-VEC arm, which boxes each slot only as
+// that pipeline element is consumed. Generator-state
 // arguments remain follow-up work.
 //
 // **THE WIDEN HAS LANDED — this module is LIVE on `--target standalone`.**

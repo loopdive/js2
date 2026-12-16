@@ -7,7 +7,7 @@
 // callee bodies into the caller's blocks, avoiding a `call` instruction at
 // lowering time.
 //
-// ## Scope (v1): single-block callees only
+// ## Scope: single-block callees with structured branches
 //
 // A callee is inlinable iff ALL of:
 //
@@ -19,7 +19,7 @@
 //     fall out of this slice.
 //   - Sole block's terminator is `return <value>` (exactly one value).
 //   - Callee is non-recursive (not part of any SCC, including self-loops).
-//   - Callee body ≤ N instructions (N = 10 by default).
+//   - Callee body ≤ N instructions, including both arms of structured branches (N = 10 by default).
 //   - Callee body contains no `raw.wasm` — its `ops` may reference
 //     function-local Wasm indices (local.get, etc.) which would be invalid
 //     in a different caller's local frame. Plain SSA ops (const, binary,
@@ -36,8 +36,8 @@
 // For each caller function, walk block instrs. For each `call` to an
 // inlinable callee:
 //
-//   1. Allocate a fresh IrValueId for every value the callee's block
-//      defines (instruction results). Parameters map directly to the
+//   1. Allocate a fresh IrValueId for every value defined by the callee's
+//      block and its structured arms. Parameters map directly to the
 //      caller's call-site argument values.
 //   2. Splice the callee's instructions into the caller's block at the
 //      call-site position, with operands + results rewritten through the
@@ -74,6 +74,7 @@ import {
   asValueId,
   forEachInstrDeep,
   forEachNestedBuffer,
+  mapNestedBuffers,
   type IrBlock,
   type IrBranch,
   type IrFunction,
@@ -154,25 +155,33 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModu
     byUnitId.set(fn.unitId, fn);
   }
 
-  const recursiveSet = computeRecursiveSet(mod, byUnitId);
-  const localUnitCallSiteCounts = computeLocalUnitCallSiteCounts(mod, byUnitId);
+  const { edges, callSiteCounts: localUnitCallSiteCounts } = collectLocalUnitCalls(mod, byUnitId);
+  const recursiveSet = computeRecursiveSet(edges);
   const externalCapabilityBoundaryUnits = computeExternalCapabilityBoundaryUnits(mod);
   const provenanceBearingUnitIds = new Set(
     mod.functions.filter(hasCountedStringAppendProvenance).map((fn) => fn.unitId),
   );
 
+  const inlineSizes = new Map<IrUnitId, number | null>();
+  const getInlineSize = (callee: IrFunction): number | null => {
+    const cached = inlineSizes.get(callee.unitId);
+    if (cached !== undefined) return cached;
+    const size =
+      inlineBodySize(
+        callee,
+        recursiveSet,
+        localUnitCallSiteCounts,
+        externalCapabilityBoundaryUnits,
+        provenanceBearingUnitIds,
+      ) ?? null;
+    inlineSizes.set(callee.unitId, size);
+    return size;
+  };
+
   const newFunctions: IrFunction[] = [];
   let anyChanged = false;
   for (const fn of mod.functions) {
-    const inlined = inlineIntoFunction(
-      fn,
-      byUnitId,
-      recursiveSet,
-      localUnitCallSiteCounts,
-      externalCapabilityBoundaryUnits,
-      provenanceBearingUnitIds,
-      registry,
-    );
+    const inlined = inlineIntoFunction(fn, byUnitId, getInlineSize, provenanceBearingUnitIds, registry);
     if (inlined !== fn) anyChanged = true;
     newFunctions.push(inlined);
   }
@@ -187,9 +196,7 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModu
 function inlineIntoFunction(
   caller: IrFunction,
   byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
-  recursiveSet: ReadonlySet<IrUnitId>,
-  localUnitCallSiteCounts: ReadonlyMap<IrUnitId, number>,
-  externalCapabilityBoundaryUnits: ReadonlySet<IrUnitId>,
+  getInlineSize: (callee: IrFunction) => number | null,
   provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
   registry?: AllocSiteRegistry,
 ): IrFunction {
@@ -206,7 +213,7 @@ function inlineIntoFunction(
   // scoped rename primitive. The shared exhaustive buffer authority makes this
   // barrier cover for/while, if, try, and for-of together. It runs before any
   // fresh ids or allocation forks, so a rejected caller is byte-for-byte
-  // unchanged. Body-bearing callees are already rejected by `canInline`.
+  // unchanged. Newly copied arms instead use a complete callee rename map.
   for (const block of caller.blocks) {
     for (const instr of block.instrs) {
       let hasNestedBuffer = false;
@@ -262,29 +269,20 @@ function inlineIntoFunction(
 
       const binding = rewritten.target.binding;
       const callee = binding.kind === "unit" ? byUnitId.get(binding.unitId) : undefined;
-      if (
-        !callee ||
-        !canInline(
-          callee,
-          recursiveSet,
-          localUnitCallSiteCounts,
-          externalCapabilityBoundaryUnits,
-          provenanceBearingUnitIds,
-        )
-      ) {
+      const calleeSize = callee ? getInlineSize(callee) : null;
+      if (!callee || calleeSize === null) {
         newInstrs.push(rewritten);
         continue;
       }
 
       const body = callee.blocks[0]!;
-      const calleeSize = body.instrs.length;
       const budget = Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_CALLEE_INSTRS);
       if (currentSize + calleeSize > budget) {
         newInstrs.push(rewritten);
         continue;
       }
 
-      // Return terminator shape — already guarded by `canInline`, but assert
+      // Return terminator shape — already guarded by `inlineBodySize`, but assert
       // locally so TypeScript narrows and we catch invariants slipping.
       const term = body.terminator;
       if (term.kind !== "return" || term.values.length !== 1) {
@@ -314,24 +312,21 @@ function inlineIntoFunction(
         calleeRename.set(callee.params[i]!.value, rewritten.args[i]!);
       }
       for (const inst of body.instrs) {
-        if (inst.result !== null) {
-          calleeRename.set(inst.result, asValueId(nextValueId++));
-        }
+        forEachInstrDeep(inst, (nested) => {
+          if (nested.result !== null) calleeRename.set(nested.result, asValueId(nextValueId++));
+        });
       }
-
-      // Splice callee body into caller (renamed). `canInline` rejects
-      // body-bearing instrs (forof.*, try, while.loop, for.loop), so we
-      // never need to recurse into nested body buffers here — see
-      // canInline's #1374 comment.
       for (const inst of body.instrs) {
-        // Rule 1 / fork: a spliced copy is a genuinely distinct runtime
-        // allocation, so fork a fresh AllocSiteId off the callee's site rather
-        // than sharing it (inlining the same callee twice must not conflate
-        // the two allocations — #747 escape analysis depends on this).
-        const renamed = offsetSlotIndex(renameAllInInstr(inst, calleeRename), slotOffset);
-        const site = inlineSourceSite(renamed.site, rewritten.site, caller.unitId);
-        const located = site === renamed.site ? renamed : { ...renamed, site };
-        newInstrs.push(forkInlineAllocation(located, registry));
+        newInstrs.push(
+          finishInlineClone(
+            renameInstrOperands(inst, calleeRename),
+            calleeRename,
+            slotOffset,
+            rewritten.site,
+            caller.unitId,
+            registry,
+          ),
+        );
       }
 
       // The call's result becomes the renamed return value for all downstream
@@ -394,151 +389,119 @@ function appendCalleeSlots(callee: IrFunction, callerSlots: IrSlotDef[]): number
   return offset;
 }
 
-/**
- * #6921 — shift a spliced instruction's slot reference into the caller's
- * table. Only top-level `slot.read` / `slot.write` can reference a callee
- * slot here: `canInline` rejects every buffer-bearing kind and every other
- * slot-indexed kind. The buffer assertion keeps a future `canInline`
- * relaxation from silently reintroducing unremapped nested slot uses.
- */
-function offsetSlotIndex(inst: IrInstr, offset: number): IrInstr {
-  forEachNestedBuffer(inst, () => {
-    throw new Error(`inlineSmall: cannot remap slots inside nested buffer of '${inst.kind}'`);
-  });
-  if (offset === 0) return inst;
-  if (inst.kind === "slot.read" || inst.kind === "slot.write") {
-    return { ...inst, slotIndex: inst.slotIndex + offset };
-  }
-  return inst;
+/** Operand rewriting already walked the arms. Finish each copied definition once. */
+function finishInlineClone(
+  instr: IrInstr,
+  rename: ReadonlyMap<IrValueId, IrValueId>,
+  slotOffset: number,
+  callSite: IrSiteId | undefined,
+  owner: IrUnitId,
+  registry: AllocSiteRegistry | undefined,
+): IrInstr {
+  const nested = mapNestedBuffers(instr, (buffer) =>
+    buffer.map((child) => finishInlineClone(child, rename, slotOffset, callSite, owner, registry)),
+  );
+  const relocated =
+    nested.kind === "slot.read" || nested.kind === "slot.write"
+      ? { ...nested, slotIndex: nested.slotIndex + slotOffset }
+      : nested;
+  const result = relocated.result === null ? null : mapId(rename, relocated.result);
+  const defined = result === relocated.result ? relocated : { ...relocated, result };
+  const site = inlineSourceSite(defined.site, callSite, owner);
+  return forkInlineAllocation(site === defined.site ? defined : { ...defined, site }, registry);
 }
 
 // ---------------------------------------------------------------------------
 // Inlinability check
 // ---------------------------------------------------------------------------
 
-function canInline(
+function inlineBodySize(
   callee: IrFunction,
   recursiveSet: ReadonlySet<IrUnitId>,
   localUnitCallSiteCounts: ReadonlyMap<IrUnitId, number>,
   externalCapabilityBoundaryUnits: ReadonlySet<IrUnitId>,
   provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
-): boolean {
-  if (provenanceBearingUnitIds.has(callee.unitId)) return false;
-  if (callee.blocks.length !== 1) return false;
-  if (recursiveSet.has(callee.unitId)) return false;
-  // Preserve a shared host/capability boundary when duplicating it would fan
-  // out across multiple local call sites. This is deliberately keyed by exact
-  // unit identity and exact structural import bindings: compatibility labels
-  // neither create nor erase the boundary. Single-site helpers still inline.
-  if ((localUnitCallSiteCounts.get(callee.unitId) ?? 0) > 1 && externalCapabilityBoundaryUnits.has(callee.unitId)) {
-    return false;
-  }
-  const body = callee.blocks[0]!;
-  if (body.instrs.length > MAX_CALLEE_INSTRS) return false;
-  const term = body.terminator;
-  if (term.kind !== "return") return false;
-  if (term.values.length !== 1) return false;
-  // #1374 — body-bearing instrs (forof.*, try, while.loop, for.loop) carry
-  // their own SSA def-spaces inside nested body buffers AND reference slot
-  // indices declared on the callee's `IrFunction.slots`. Splicing such a
-  // callee body into a caller without a deep SSA rename + slot migration
-  // would either leave duplicate SSA defs (caught later by `lower.ts`'s
-  // `registerInstrDefs` walk), produce stale local-index references that
-  // fail Wasm validation, or — when both happen at once — cause `lower.ts`
-  // emitter to infinite-recurse on a circular operand→result reference.
-  // Skip these conservatively. The caller still goes through IR; it just
-  // emits a regular `call` instr to the standalone callee. Lifting this
-  // restriction would require migrating callee slots into the caller and
-  // rewriting nested body-buffer SSA — out of scope for this slice.
-  // raw.wasm carries function-local backend indices that don't survive a
-  // change of enclosing function — conservative skip in the same spirit.
-  // #6921 — callee slots are remapped into the caller, which serves only
-  // top-level `slot.read` / `slot.write`. The pass does not transfer a
-  // captured environment or a suspension protocol, so callees carrying one
-  // are rejected outright (guards composed from #5387 / PR 5748), including a
-  // `PreparedIrFunction.asyncRuntime` backend attachment.
+): number | undefined {
   if (
+    callee.blocks.length !== 1 ||
+    provenanceBearingUnitIds.has(callee.unitId) ||
+    recursiveSet.has(callee.unitId) ||
     callee.generatorBufferSlot !== undefined ||
     callee.closureSubtype !== undefined ||
     callee.asyncPlan !== undefined ||
     callee.asyncRuntime !== undefined ||
     (callee.funcKind ?? "regular") !== "regular"
-  ) {
-    return false;
+  )
+    return;
+  // Import/capability boundaries stay shared across multiple local call sites.
+  if ((localUnitCallSiteCounts.get(callee.unitId) ?? 0) > 1 && externalCapabilityBoundaryUnits.has(callee.unitId))
+    return;
+  const body = callee.blocks[0]!;
+  if (
+    body.instrs.length > MAX_CALLEE_INSTRS ||
+    body.terminator.kind !== "return" ||
+    body.terminator.values.length !== 1
+  )
+    return;
+  let size = 0;
+  let supported = true;
+  for (const instr of body.instrs) {
+    forEachInstrDeep(instr, (nested) => {
+      size++;
+      supported &&= inlineInstructionSupported(nested);
+    });
+    if (!supported || size > MAX_CALLEE_INSTRS) return;
   }
-  for (const inst of body.instrs) {
-    if (inst.kind === "raw.wasm" || inst.kind === "closure.cap") return false;
-    if (inst.kind.startsWith("gen.")) return false;
-    if (
-      inst.kind === "forof.vec" ||
-      inst.kind === "forof.iter" ||
-      inst.kind === "forof.string" ||
-      inst.kind === "try" ||
-      inst.kind === "while.loop" ||
-      inst.kind === "for.loop" ||
-      // (#2856) The value-producing `if` (#1392) carries then/else arm
-      // buffers with their OWN SSA defs, which `renameAllInInstr` does not
-      // deep-rename — splicing one into a caller produced duplicate SSA
-      // defs (post-inline verify failure → silent legacy demote). It was
-      // missed when #1392 added the kind; latent until #2856's call-arg
-      // ref→ref_null widening made single-block callees with bounds-checked
-      // vec reads (emitSafeVecGet emits an `if`) actually inlinable.
-      inst.kind === "if" ||
-      // #2952 slice 2 — if.stmt carries nested body buffers (same deep-SSA
-      // concern as the loop kinds above); br.label references a loop label
-      // scoped to the callee (and is verifier-invalid at a block's top
-      // level anyway). Both skip conservatively.
-      inst.kind === "if.stmt" ||
-      inst.kind === "br.label" ||
-      // #2952 slice 4 — labeled.block / switch carry nested body buffers
-      // + callee-scoped labels; skip conservatively like if.stmt.
-      inst.kind === "labeled.block" ||
-      inst.kind === "switch" ||
-      // (#2856) early.return lowers to a Wasm `return` — spliced into a
-      // caller it would return from the CALLER, not simulate the callee's
-      // return, so it is never inlinable.
-      inst.kind === "early.return"
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return size;
 }
 
-// ---------------------------------------------------------------------------
-// External-boundary fan-out analysis
-// ---------------------------------------------------------------------------
+function inlineInstructionSupported(instr: IrInstr): boolean {
+  switch (instr.kind) {
+    case "if":
+    case "if.stmt":
+      return true;
+    // These instructions carry callee-relative control, slots, or backend state.
+    case "raw.wasm":
+    case "closure.cap":
+    case "forof.vec":
+    case "forof.iter":
+    case "forof.string":
+    case "try":
+    case "while.loop":
+    case "for.loop":
+    case "br.label":
+    case "labeled.block":
+    case "switch":
+    case "early.return":
+      return false;
+    default:
+      return !instr.kind.startsWith("gen.");
+  }
+}
 
 /**
- * Count every exact call to a locally-visible unit, including calls nested in
- * declarative instruction buffers. The count describes the input module, not
- * only callers that this pass can currently rewrite: a nested or otherwise
- * non-inlinable site still makes duplicating the same external boundary at a
- * different site a multi-site expansion.
+ * The call graph and fan-out count use the same local unit bindings. Calls
+ * in nested buffers count even when the pass cannot rewrite their sites.
  */
-function computeLocalUnitCallSiteCounts(
-  mod: IrModule,
-  byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
-): Map<IrUnitId, number> {
-  const counts = new Map<IrUnitId, number>();
+function collectLocalUnitCalls(mod: IrModule, byUnitId: ReadonlyMap<IrUnitId, IrFunction>) {
+  const edges = new Map<IrUnitId, Set<IrUnitId>>();
+  const callSiteCounts = new Map<IrUnitId, number>();
   for (const fn of mod.functions) {
+    const targets = new Set<IrUnitId>();
     for (const block of fn.blocks) {
       for (const instr of block.instrs) {
         forEachInstrDeep(instr, (nested) => {
-          if (
-            nested.kind !== "call" ||
-            nested.target.binding.kind !== "unit" ||
-            !byUnitId.has(nested.target.binding.unitId)
-          ) {
-            return;
-          }
-          const unitId = nested.target.binding.unitId;
-          counts.set(unitId, (counts.get(unitId) ?? 0) + 1);
+          if (nested.kind !== "call") return;
+          const binding = nested.target.binding;
+          if (binding.kind !== "unit" || !byUnitId.has(binding.unitId)) return;
+          targets.add(binding.unitId);
+          callSiteCounts.set(binding.unitId, (callSiteCounts.get(binding.unitId) ?? 0) + 1);
         });
       }
     }
+    edges.set(fn.unitId, targets);
   }
-  return counts;
+  return { edges, callSiteCounts };
 }
 
 /** Exact units whose bodies contain an external capability boundary. */
@@ -575,26 +538,10 @@ function isExternalCapabilityBoundary(instr: IrInstr): boolean {
  * bindings to locally-visible callees count — imports and providers do not
  * enter the graph even when their compatibility label matches a local unit.
  */
-function computeRecursiveSet(mod: IrModule, byUnitId: ReadonlyMap<IrUnitId, IrFunction>): Set<IrUnitId> {
-  const edges = new Map<IrUnitId, Set<IrUnitId>>();
-  for (const fn of mod.functions) {
-    const set = new Set<IrUnitId>();
-    for (const block of fn.blocks) {
-      for (const instr of block.instrs) {
-        if (
-          instr.kind === "call" &&
-          instr.target.binding.kind === "unit" &&
-          byUnitId.has(instr.target.binding.unitId)
-        ) {
-          set.add(instr.target.binding.unitId);
-        }
-      }
-    }
-    edges.set(fn.unitId, set);
-  }
+function computeRecursiveSet(edges: ReadonlyMap<IrUnitId, ReadonlySet<IrUnitId>>): Set<IrUnitId> {
   const recursive = new Set<IrUnitId>();
-  for (const fn of mod.functions) {
-    if (reachesSelf(fn.unitId, edges)) recursive.add(fn.unitId);
+  for (const unitId of edges.keys()) {
+    if (reachesSelf(unitId, edges)) recursive.add(unitId);
   }
   return recursive;
 }
@@ -629,97 +576,49 @@ function mapId(rename: ReadonlyMap<IrValueId, IrValueId>, v: IrValueId): IrValue
   return rename.get(v) ?? v;
 }
 
+function mapIds(rename: ReadonlyMap<IrValueId, IrValueId>, ids: readonly IrValueId[]): readonly IrValueId[] {
+  let next: IrValueId[] | undefined;
+  for (const [i, id] of ids.entries()) {
+    const mapped = mapId(rename, id);
+    if (mapped !== id) (next ??= ids.slice())[i] = mapped;
+  }
+  return next ?? ids;
+}
+
 /**
  * Rewrite operand IDs in an instruction. Does NOT touch `result` — reserved
  * for caller-scope renames (where we only redirect uses, not definitions).
  */
 export function renameInstrOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId, IrValueId>): IrInstr {
   if (rename.size === 0) return inst;
+  return mapNestedBuffers(renameDirectOperands(inst, rename), (buffer) => {
+    const next = buffer.map((child) => renameInstrOperands(child, rename));
+    return next.every((child, i) => child === buffer[i]) ? buffer : next;
+  });
+}
+
+/** For passes which already descend into buffers under their own scopes. */
+export function renameDirectOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId, IrValueId>): IrInstr {
+  if (rename.size === 0) return inst;
   switch (inst.kind) {
     case "const":
     case "global.get":
     case "raw.wasm":
-      return inst;
-    case "call":
-    case "intrinsic": {
-      let changed = false;
-      const newArgs: IrValueId[] = [];
-      for (const a of inst.args) {
-        const n = mapId(rename, a);
-        if (n !== a) changed = true;
-        newArgs.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, args: newArgs };
-    }
-    case "global.set": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
-    }
-    case "binary": {
-      const l = mapId(rename, inst.lhs);
-      const r = mapId(rename, inst.rhs);
-      if (l === inst.lhs && r === inst.rhs) return inst;
-      return { ...inst, lhs: l, rhs: r };
-    }
-    case "unary": {
-      const r = mapId(rename, inst.rand);
-      if (r === inst.rand) return inst;
-      return { ...inst, rand: r };
-    }
-    case "select": {
-      const c = mapId(rename, inst.condition);
-      const t = mapId(rename, inst.whenTrue);
-      const f = mapId(rename, inst.whenFalse);
-      if (c === inst.condition && t === inst.whenTrue && f === inst.whenFalse) return inst;
-      return { ...inst, condition: c, whenTrue: t, whenFalse: f };
-    }
-    case "if": {
-      // (#1392) Renames in the cond + carrier values; arm-buffer instrs
-      // are walked recursively (each gets its own renameInstrOperands
-      // call). Conservative — if any sub-instr changed, rebuild the if;
-      // otherwise return unchanged.
-      const c = mapId(rename, inst.cond);
-      const t = mapId(rename, inst.thenValue);
-      const e = mapId(rename, inst.elseValue);
-      const newThen: IrInstr[] = [];
-      const newElse: IrInstr[] = [];
-      let armChanged = false;
-      for (const sub of inst.then) {
-        const r = renameInstrOperands(sub, rename);
-        if (r !== sub) armChanged = true;
-        newThen.push(r);
-      }
-      for (const sub of inst.else) {
-        const r = renameInstrOperands(sub, rename);
-        if (r !== sub) armChanged = true;
-        newElse.push(r);
-      }
-      if (c === inst.cond && t === inst.thenValue && e === inst.elseValue && !armChanged) return inst;
-      return { ...inst, cond: c, thenValue: t, elseValue: e, then: newThen, else: newElse };
-    }
     case "dyn.arguments_length":
     case "dyn.current_this":
     case "dyn.global_object":
-      return inst; // no operands (#7106 S1e/S3c)
-    case "dyn.instanceof_fn": {
-      const v = mapId(rename, inst.value);
-      return v === inst.value ? inst : { ...inst, value: v };
-    }
-    case "dyn.instanceof": {
-      const value = mapId(rename, inst.value);
-      const target = mapId(rename, inst.target);
-      return value === inst.value && target === inst.target ? inst : { ...inst, value, target };
-    }
     case "dyn.publish_argc":
-      return inst; // no operands (#7106 S1e/S1i)
-    case "dyn.own_property": {
-      const receiver = mapId(rename, inst.receiver);
-      const key = mapId(rename, inst.key);
-      if (receiver === inst.receiver && key === inst.key) return inst;
-      return { ...inst, receiver, key };
-    }
+    case "string.const":
+    case "dyn.undefined":
+    case "slot.read":
+    case "gen.epilogue":
+    case "try":
+    case "labeled.block":
+    case "extern.regex":
+    case "br.label":
+      return inst;
+    case "global.set":
+    case "dyn.instanceof_fn":
     case "box":
     case "unbox":
     case "tag.test":
@@ -729,544 +628,229 @@ export function renameInstrOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId
     case "dyn.json_stringify":
     case "dyn.object_tag":
     case "dyn.string_carrier":
-    case "dyn.to_number": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
+    case "dyn.to_number":
+    case "string.len":
+    case "fnctor.get":
+    case "object.get":
+    case "refcell.new":
+    case "class.get":
+    case "class.instanceof":
+    case "slot.write":
+    case "coerce.to_externref":
+    case "gen.push":
+    case "gen.setReturn":
+    case "throw":
+    case "async.return": {
+      const value = mapId(rename, inst.value);
+      return value === inst.value ? inst : { ...inst, value };
     }
-    case "string.const":
-    case "dyn.undefined":
-      return inst;
+    case "call":
+    case "intrinsic":
+    case "class.new":
+    case "class.static_call":
+    case "extern.new": {
+      const args = mapIds(rename, inst.args);
+      return args === inst.args ? inst : { ...inst, args };
+    }
+    case "binary":
     case "dyn.eq":
     case "string.concat":
     case "string.eq": {
-      const l = mapId(rename, inst.lhs);
-      const r = mapId(rename, inst.rhs);
-      if (l === inst.lhs && r === inst.rhs) return inst;
-      return { ...inst, lhs: l, rhs: r };
+      const lhs = mapId(rename, inst.lhs);
+      const rhs = mapId(rename, inst.rhs);
+      return lhs === inst.lhs && rhs === inst.rhs ? inst : { ...inst, lhs, rhs };
+    }
+    case "unary": {
+      const rand = mapId(rename, inst.rand);
+      return rand === inst.rand ? inst : { ...inst, rand };
+    }
+    case "select": {
+      const condition = mapId(rename, inst.condition);
+      const whenTrue = mapId(rename, inst.whenTrue);
+      const whenFalse = mapId(rename, inst.whenFalse);
+      return condition === inst.condition && whenTrue === inst.whenTrue && whenFalse === inst.whenFalse
+        ? inst
+        : { ...inst, condition, whenTrue, whenFalse };
+    }
+    case "if": {
+      const cond = mapId(rename, inst.cond);
+      const thenValue = mapId(rename, inst.thenValue);
+      const elseValue = mapId(rename, inst.elseValue);
+      return cond === inst.cond && thenValue === inst.thenValue && elseValue === inst.elseValue
+        ? inst
+        : { ...inst, cond, thenValue, elseValue };
+    }
+    case "if.stmt": {
+      const cond = mapId(rename, inst.cond);
+      return cond === inst.cond ? inst : { ...inst, cond };
+    }
+    case "while.loop":
+    case "for.loop": {
+      const condValue = mapId(rename, inst.condValue);
+      return condValue === inst.condValue ? inst : { ...inst, condValue };
+    }
+    case "switch": {
+      const disc = mapId(rename, inst.disc);
+      return disc === inst.disc ? inst : { ...inst, disc };
+    }
+    case "dyn.instanceof": {
+      const value = mapId(rename, inst.value);
+      const target = mapId(rename, inst.target);
+      return value === inst.value && target === inst.target ? inst : { ...inst, value, target };
+    }
+    case "dyn.own_property": {
+      const receiver = mapId(rename, inst.receiver);
+      const key = mapId(rename, inst.key);
+      return receiver === inst.receiver && key === inst.key ? inst : { ...inst, receiver, key };
     }
     case "string.repeat": {
       const value = mapId(rename, inst.value);
       const count = mapId(rename, inst.count);
-      if (value === inst.value && count === inst.count) return inst;
-      return { ...inst, value, count };
+      return value === inst.value && count === inst.count ? inst : { ...inst, value, count };
     }
     case "dyn.member_get": {
       const recv = mapId(rename, inst.recv);
       const key = mapId(rename, inst.key);
-      if (recv === inst.recv && key === inst.key) return inst;
-      return { ...inst, recv, key };
+      return recv === inst.recv && key === inst.key ? inst : { ...inst, recv, key };
     }
     case "dyn.member_set": {
       const recv = mapId(rename, inst.recv);
       const key = mapId(rename, inst.key);
       const value = mapId(rename, inst.value);
-      if (recv === inst.recv && key === inst.key && value === inst.value) return inst;
-      return { ...inst, recv, key, value };
-    }
-    case "string.len": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
+      return recv === inst.recv && key === inst.key && value === inst.value ? inst : { ...inst, recv, key, value };
     }
     case "string.char_at":
     case "string.char_code_at": {
       const value = mapId(rename, inst.value);
       const index = mapId(rename, inst.index);
-      if (value === inst.value && index === inst.index) return inst;
-      return { ...inst, value, index };
+      return value === inst.value && index === inst.index ? inst : { ...inst, value, index };
     }
-    case "dyn.construct": {
-      let changed = false;
+    case "dyn.construct":
+    case "closure.call": {
       const callee = mapId(rename, inst.callee);
-      changed ||= callee !== inst.callee;
-      const args = inst.args.map((value) => {
-        const next = mapId(rename, value);
-        changed ||= next !== value;
-        return next;
-      });
-      if (!changed) return inst;
-      return { ...inst, callee, args };
+      const args = mapIds(rename, inst.args);
+      return callee === inst.callee && args === inst.args ? inst : { ...inst, callee, args };
     }
     case "fnctor.new": {
-      let changed = false;
-      const captureArgs = inst.captureArgs.map((value) => {
-        const next = mapId(rename, value);
-        changed ||= next !== value;
-        return next;
-      });
-      const args = inst.args.map((value) => {
-        const next = mapId(rename, value);
-        changed ||= next !== value;
-        return next;
-      });
+      const captureArgs = mapIds(rename, inst.captureArgs);
+      const args = mapIds(rename, inst.args);
       const constructorIdentity = inst.constructorIdentity === null ? null : mapId(rename, inst.constructorIdentity);
-      changed ||= constructorIdentity !== inst.constructorIdentity;
-      if (!changed) return inst;
-      return { ...inst, captureArgs, args, constructorIdentity };
-    }
-    case "fnctor.get": {
-      const value = mapId(rename, inst.value);
-      if (value === inst.value) return inst;
-      return { ...inst, value };
+      return captureArgs === inst.captureArgs && args === inst.args && constructorIdentity === inst.constructorIdentity
+        ? inst
+        : { ...inst, captureArgs, args, constructorIdentity };
     }
     case "object.new": {
-      let changed = false;
-      const newValues: IrValueId[] = [];
-      for (const a of inst.values) {
-        const n = mapId(rename, a);
-        if (n !== a) changed = true;
-        newValues.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, values: newValues };
+      const values = mapIds(rename, inst.values);
+      return values === inst.values ? inst : { ...inst, values };
     }
-    case "object.get": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
+    case "object.set":
+    case "class.set": {
+      const value = mapId(rename, inst.value);
+      const newValue = mapId(rename, inst.newValue);
+      return value === inst.value && newValue === inst.newValue ? inst : { ...inst, value, newValue };
     }
-    case "object.set": {
-      const v = mapId(rename, inst.value);
-      const nv = mapId(rename, inst.newValue);
-      if (v === inst.value && nv === inst.newValue) return inst;
-      return { ...inst, value: v, newValue: nv };
-    }
-    // Slice 3 (#1169c): closure / ref-cell ops.
     case "closure.new": {
-      let changed = false;
-      const newCaps: IrValueId[] = [];
-      for (const c of inst.captures) {
-        const n = mapId(rename, c);
-        if (n !== c) changed = true;
-        newCaps.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, captures: newCaps };
+      const captures = mapIds(rename, inst.captures);
+      return captures === inst.captures ? inst : { ...inst, captures };
     }
     case "closure.cap": {
-      const s = mapId(rename, inst.self);
-      if (s === inst.self) return inst;
-      return { ...inst, self: s };
-    }
-    case "closure.call": {
-      const c = mapId(rename, inst.callee);
-      let changed = c !== inst.callee;
-      const newArgs: IrValueId[] = [];
-      for (const a of inst.args) {
-        const n = mapId(rename, a);
-        if (n !== a) changed = true;
-        newArgs.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, callee: c, args: newArgs };
-    }
-    case "refcell.new": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
+      const self = mapId(rename, inst.self);
+      return self === inst.self ? inst : { ...inst, self };
     }
     case "refcell.get": {
-      const c = mapId(rename, inst.cell);
-      if (c === inst.cell) return inst;
-      return { ...inst, cell: c };
+      const cell = mapId(rename, inst.cell);
+      return cell === inst.cell ? inst : { ...inst, cell };
     }
     case "refcell.set": {
-      const c = mapId(rename, inst.cell);
-      const v = mapId(rename, inst.value);
-      if (c === inst.cell && v === inst.value) return inst;
-      return { ...inst, cell: c, value: v };
+      const cell = mapId(rename, inst.cell);
+      const value = mapId(rename, inst.value);
+      return cell === inst.cell && value === inst.value ? inst : { ...inst, cell, value };
     }
-    // Slice 4 (#1169d): class ops.
-    case "class.new": {
-      let changed = false;
-      const newArgs: IrValueId[] = [];
-      for (const a of inst.args) {
-        const n = mapId(rename, a);
-        if (n !== a) changed = true;
-        newArgs.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, args: newArgs };
-    }
-    case "class.get": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
-    }
-    case "class.set": {
-      const v = mapId(rename, inst.value);
-      const nv = mapId(rename, inst.newValue);
-      if (v === inst.value && nv === inst.newValue) return inst;
-      return { ...inst, value: v, newValue: nv };
-    }
-    case "class.call": {
-      const r = mapId(rename, inst.receiver);
-      let changed = r !== inst.receiver;
-      const newArgs: IrValueId[] = [];
-      for (const a of inst.args) {
-        const n = mapId(rename, a);
-        if (n !== a) changed = true;
-        newArgs.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, receiver: r, args: newArgs };
+    case "class.call":
+    case "class.super_call":
+    case "extern.call": {
+      const receiver = mapId(rename, inst.receiver);
+      const args = mapIds(rename, inst.args);
+      return receiver === inst.receiver && args === inst.args ? inst : { ...inst, receiver, args };
     }
     case "class.super_init": {
-      const s = mapId(rename, inst.self);
-      let changed = s !== inst.self;
-      const newArgs: IrValueId[] = [];
-      for (const a of inst.args) {
-        const n = mapId(rename, a);
-        if (n !== a) changed = true;
-        newArgs.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, self: s, args: newArgs };
+      const self = mapId(rename, inst.self);
+      const args = mapIds(rename, inst.args);
+      return self === inst.self && args === inst.args ? inst : { ...inst, self, args };
     }
-    case "class.super_call": {
-      const r = mapId(rename, inst.receiver);
-      let changed = r !== inst.receiver;
-      const newArgs: IrValueId[] = [];
-      for (const a of inst.args) {
-        const n = mapId(rename, a);
-        if (n !== a) changed = true;
-        newArgs.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, receiver: r, args: newArgs };
-    }
-    // (#3144): class.instanceof / class.static_call operand renames.
-    case "class.instanceof": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
-    }
-    case "class.static_call": {
-      let changed = false;
-      const newArgs: IrValueId[] = [];
-      for (const a of inst.args) {
-        const n = mapId(rename, a);
-        if (n !== a) changed = true;
-        newArgs.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, args: newArgs };
-    }
-    // Slice 6 (#1169e): slot / vec / for-of ops.
-    case "slot.read":
-      return inst;
-    case "slot.write": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
-    }
-    case "vec.len": {
-      const v = mapId(rename, inst.vec);
-      if (v === inst.vec) return inst;
-      return { ...inst, vec: v };
+    case "vec.len":
+    case "forof.vec": {
+      const vec = mapId(rename, inst.vec);
+      return vec === inst.vec ? inst : { ...inst, vec };
     }
     case "vec.get": {
-      const v = mapId(rename, inst.vec);
-      const idx = mapId(rename, inst.index);
-      if (v === inst.vec && idx === inst.index) return inst;
-      return { ...inst, vec: v, index: idx };
+      const vec = mapId(rename, inst.vec);
+      const index = mapId(rename, inst.index);
+      return vec === inst.vec && index === inst.index ? inst : { ...inst, vec, index };
     }
     case "vec.set": {
-      const v = mapId(rename, inst.vec);
-      const idx = mapId(rename, inst.index);
+      const vec = mapId(rename, inst.vec);
+      const index = mapId(rename, inst.index);
       const newValue = mapId(rename, inst.newValue);
-      if (v === inst.vec && idx === inst.index && newValue === inst.newValue) return inst;
-      return { ...inst, vec: v, index: idx, newValue };
+      return vec === inst.vec && index === inst.index && newValue === inst.newValue
+        ? inst
+        : { ...inst, vec, index, newValue };
     }
     case "vec.set_length": {
       const vec = mapId(rename, inst.vec);
       const length = mapId(rename, inst.length);
-      if (vec === inst.vec && length === inst.length) return inst;
-      return { ...inst, vec, length };
+      return vec === inst.vec && length === inst.length ? inst : { ...inst, vec, length };
     }
     case "vec.new_fixed": {
-      // #1804 — rewrite each element operand (mirrors object.new).
-      let changed = false;
-      const newElements: IrValueId[] = [];
-      for (const e of inst.elements) {
-        const n = mapId(rename, e);
-        if (n !== e) changed = true;
-        newElements.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, elements: newElements };
+      const elements = mapIds(rename, inst.elements);
+      return elements === inst.elements ? inst : { ...inst, elements };
     }
-    case "forof.vec": {
-      const v = mapId(rename, inst.vec);
-      // Body instrs must also have their operands rewritten.
-      let bodyChanged = v !== inst.vec;
-      const newBody: IrInstr[] = [];
-      for (const sub of inst.body) {
-        const renamed = renameInstrOperands(sub, rename);
-        if (renamed !== sub) bodyChanged = true;
-        newBody.push(renamed);
-      }
-      if (!bodyChanged) return inst;
-      return { ...inst, vec: v, body: newBody };
+    case "iter.new":
+    case "forof.iter": {
+      const iterable = mapId(rename, inst.iterable);
+      return iterable === inst.iterable ? inst : { ...inst, iterable };
     }
-    // Slice 6 part 3 (#1182) — coercion + iterator protocol ops.
-    case "coerce.to_externref": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
-    }
-    case "iter.new": {
-      const v = mapId(rename, inst.iterable);
-      if (v === inst.iterable) return inst;
-      return { ...inst, iterable: v };
-    }
-    case "iter.next": {
-      const v = mapId(rename, inst.iter);
-      if (v === inst.iter) return inst;
-      return { ...inst, iter: v };
+    case "iter.next":
+    case "iter.return": {
+      const iter = mapId(rename, inst.iter);
+      return iter === inst.iter ? inst : { ...inst, iter };
     }
     case "iter.done":
     case "iter.value": {
-      const v = mapId(rename, inst.resultObj);
-      if (v === inst.resultObj) return inst;
-      return { ...inst, resultObj: v };
+      const resultObj = mapId(rename, inst.resultObj);
+      return resultObj === inst.resultObj ? inst : { ...inst, resultObj };
     }
-    case "iter.return": {
-      const v = mapId(rename, inst.iter);
-      if (v === inst.iter) return inst;
-      return { ...inst, iter: v };
-    }
-    case "forof.iter": {
-      const v = mapId(rename, inst.iterable);
-      let bodyChanged = v !== inst.iterable;
-      const newBody: IrInstr[] = [];
-      for (const sub of inst.body) {
-        const renamed = renameInstrOperands(sub, rename);
-        if (renamed !== sub) bodyChanged = true;
-        newBody.push(renamed);
-      }
-      if (!bodyChanged) return inst;
-      return { ...inst, iterable: v, body: newBody };
-    }
-    // Slice 7a (#1169f): generator ops.
-    case "gen.push": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
-    }
-    case "gen.epilogue":
-      // No operands to rewrite.
-      return inst;
-    // Slice 7b (#1169f): yield* delegation.
     case "gen.yieldStar": {
-      const v = mapId(rename, inst.inner);
-      if (v === inst.inner) return inst;
-      return { ...inst, inner: v };
+      const inner = mapId(rename, inst.inner);
+      return inner === inst.inner ? inst : { ...inst, inner };
     }
-    // #2951 — generator `return <value>` stash.
-    case "gen.setReturn": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
-    }
-    // Slice 6 part 4 (#1183) — string for-of.
     case "forof.string": {
-      const v = mapId(rename, inst.str);
-      let bodyChanged = v !== inst.str;
-      const newBody: IrInstr[] = [];
-      for (const sub of inst.body) {
-        const renamed = renameInstrOperands(sub, rename);
-        if (renamed !== sub) bodyChanged = true;
-        newBody.push(renamed);
-      }
-      if (!bodyChanged) return inst;
-      return { ...inst, str: v, body: newBody };
-    }
-    // Slice 9 (#1169h) — exception handling.
-    case "throw": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
-    }
-    case "try": {
-      let changed = false;
-      const newBody: IrInstr[] = [];
-      for (const sub of inst.body) {
-        const renamed = renameInstrOperands(sub, rename);
-        if (renamed !== sub) changed = true;
-        newBody.push(renamed);
-      }
-      let newCatch = inst.catchClause;
-      if (inst.catchClause) {
-        const newCatchBody: IrInstr[] = [];
-        let catchBodyChanged = false;
-        for (const sub of inst.catchClause.body) {
-          const renamed = renameInstrOperands(sub, rename);
-          if (renamed !== sub) catchBodyChanged = true;
-          newCatchBody.push(renamed);
-        }
-        if (catchBodyChanged) {
-          changed = true;
-          newCatch = { payloadSlot: inst.catchClause.payloadSlot, body: newCatchBody };
-        }
-      }
-      let newFinally = inst.finallyBody;
-      if (inst.finallyBody) {
-        const newFinBody: IrInstr[] = [];
-        let finBodyChanged = false;
-        for (const sub of inst.finallyBody) {
-          const renamed = renameInstrOperands(sub, rename);
-          if (renamed !== sub) finBodyChanged = true;
-          newFinBody.push(renamed);
-        }
-        if (finBodyChanged) {
-          changed = true;
-          newFinally = newFinBody;
-        }
-      }
-      if (!changed) return inst;
-      return {
-        ...inst,
-        body: newBody,
-        ...(newCatch ? { catchClause: newCatch } : {}),
-        ...(newFinally ? { finallyBody: newFinally } : {}),
-      };
-    }
-    // Slice 10 (#1169i): extern class ops.
-    case "extern.new": {
-      let changed = false;
-      const newArgs: IrValueId[] = [];
-      for (const a of inst.args) {
-        const n = mapId(rename, a);
-        if (n !== a) changed = true;
-        newArgs.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, args: newArgs };
-    }
-    case "extern.call": {
-      const recv = mapId(rename, inst.receiver);
-      let changed = recv !== inst.receiver;
-      const newArgs: IrValueId[] = [];
-      for (const a of inst.args) {
-        const n = mapId(rename, a);
-        if (n !== a) changed = true;
-        newArgs.push(n);
-      }
-      if (!changed) return inst;
-      return { ...inst, receiver: recv, args: newArgs };
+      const str = mapId(rename, inst.str);
+      return str === inst.str ? inst : { ...inst, str };
     }
     case "extern.prop": {
-      const recv = mapId(rename, inst.receiver);
-      if (recv === inst.receiver) return inst;
-      return { ...inst, receiver: recv };
+      const receiver = mapId(rename, inst.receiver);
+      return receiver === inst.receiver ? inst : { ...inst, receiver };
     }
     case "extern.propSet": {
-      const recv = mapId(rename, inst.receiver);
-      const v = mapId(rename, inst.value);
-      if (recv === inst.receiver && v === inst.value) return inst;
-      return { ...inst, receiver: recv, value: v };
+      const receiver = mapId(rename, inst.receiver);
+      const value = mapId(rename, inst.value);
+      return receiver === inst.receiver && value === inst.value ? inst : { ...inst, receiver, value };
     }
-    case "extern.regex":
-      return inst;
-    // Slice 12 (#1280): while.loop / for.loop. The cond/body/update
-    // buffers carry their own SSA values and are renamed via the
-    // recursive walker in inline-small's body-buffer pass (mirrors
-    // the forof.* handling above). Renaming the condValue keeps the
-    // instr-level reference consistent.
-    case "while.loop": {
-      const cv = mapId(rename, inst.condValue);
-      if (cv === inst.condValue) return inst;
-      return { ...inst, condValue: cv };
-    }
-    // #2952 slice 2 — br.label carries no SSA operands (label is a control
-    // identity, untouched by value renames).
-    case "br.label":
-      return inst;
-    // #2952 slice 2 — if.stmt: rename the cond + recurse into both arm
-    // buffers (same pattern as `try` above), so a caller-scope rename
-    // reaches arm-interior uses of the redirected value.
-    case "if.stmt": {
-      const cv = mapId(rename, inst.cond);
-      let changed = cv !== inst.cond;
-      const newThen: IrInstr[] = [];
-      for (const sub of inst.then) {
-        const renamed = renameInstrOperands(sub, rename);
-        if (renamed !== sub) changed = true;
-        newThen.push(renamed);
-      }
-      const newElse: IrInstr[] = [];
-      for (const sub of inst.else) {
-        const renamed = renameInstrOperands(sub, rename);
-        if (renamed !== sub) changed = true;
-        newElse.push(renamed);
-      }
-      if (!changed) return inst;
-      return { ...inst, cond: cv, then: newThen, else: newElse };
-    }
-    // #2952 slice 4 — labeled block / switch: honest deep rename of the
-    // clause buffers (+ disc), mirroring the if.stmt pattern. (canInline
-    // skips functions containing these, so this is defensive parity.)
-    case "labeled.block": {
-      let changed = false;
-      const newBody: IrInstr[] = [];
-      for (const sub of inst.body) {
-        const renamed = renameInstrOperands(sub, rename);
-        if (renamed !== sub) changed = true;
-        newBody.push(renamed);
-      }
-      if (!changed) return inst;
-      return { ...inst, body: newBody };
-    }
-    case "switch": {
-      const dv = mapId(rename, inst.disc);
-      let changed = dv !== inst.disc;
-      const newBodies: IrInstr[][] = [];
-      for (const body of inst.bodies) {
-        const newBody: IrInstr[] = [];
-        for (const sub of body) {
-          const renamed = renameInstrOperands(sub, rename);
-          if (renamed !== sub) changed = true;
-          newBody.push(renamed);
-        }
-        newBodies.push(newBody);
-      }
-      if (!changed) return inst;
-      return { ...inst, disc: dv, bodies: newBodies };
-    }
-    case "for.loop": {
-      const cv = mapId(rename, inst.condValue);
-      if (cv === inst.condValue) return inst;
-      return { ...inst, condValue: cv };
-    }
-    // (#1373 Phase B) Async / await IR nodes — rename single operand.
-    // Phase C may need richer renaming (continuation-closure capture
-    // sets); for now the simple operand rename is sufficient.
-    case "await": {
-      const op = mapId(rename, inst.operand);
-      if (op === inst.operand) return inst;
-      return { ...inst, operand: op };
-    }
-    case "async.return": {
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
+    case "await":
+    case "gen.start":
+    case "gen.yield": {
+      const operand = mapId(rename, inst.operand);
+      return operand === inst.operand ? inst : { ...inst, operand };
     }
     case "async.throw": {
-      const r = mapId(rename, inst.reason);
-      if (r === inst.reason) return inst;
-      return { ...inst, reason: r };
+      const reason = mapId(rename, inst.reason);
+      return reason === inst.reason ? inst : { ...inst, reason };
     }
-    // (#2856) Early return — rename the optional value. NB inlining a
-    // function CONTAINING an early.return is unsound (the return would
-    // exit the CALLER); the inline pass's eligibility check excludes the
-    // kind in `canInline`.
     case "early.return": {
       if (inst.value === null) return inst;
-      const v = mapId(rename, inst.value);
-      if (v === inst.value) return inst;
-      return { ...inst, value: v };
+      const value = mapId(rename, inst.value);
+      return value === inst.value ? inst : { ...inst, value };
     }
     // (#4070) Exhaustiveness gate. The runtime arm throws rather than
     // returning `inst` unchanged: skipping the rename for an unknown kind
@@ -1283,32 +867,12 @@ export function renameInstrOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId
   }
 }
 
-/**
- * Rewrite operands AND result through `rename`. Used when splicing a callee
- * instruction into the caller — every callee-scope id (including results)
- * must be mapped to a caller-scope id.
- */
-function renameAllInInstr(inst: IrInstr, rename: ReadonlyMap<IrValueId, IrValueId>): IrInstr {
-  const operandsRenamed = renameInstrOperands(inst, rename);
-  if (operandsRenamed.result === null) return operandsRenamed;
-  const newResult = rename.get(operandsRenamed.result) ?? operandsRenamed.result;
-  if (newResult === operandsRenamed.result) return operandsRenamed;
-  return { ...operandsRenamed, result: newResult };
-}
-
-function renameTerminatorOperands(t: IrTerminator, rename: ReadonlyMap<IrValueId, IrValueId>): IrTerminator {
+export function renameTerminatorOperands(t: IrTerminator, rename: ReadonlyMap<IrValueId, IrValueId>): IrTerminator {
   if (rename.size === 0) return t;
   switch (t.kind) {
     case "return": {
-      let changed = false;
-      const vals: IrValueId[] = [];
-      for (const v of t.values) {
-        const n = mapId(rename, v);
-        if (n !== v) changed = true;
-        vals.push(n);
-      }
-      if (!changed) return t;
-      return { ...t, values: vals };
+      const values = mapIds(rename, t.values);
+      return values === t.values ? t : { ...t, values };
     }
     case "br": {
       const b = renameBranchOperands(t.branch, rename);
@@ -1328,13 +892,6 @@ function renameTerminatorOperands(t: IrTerminator, rename: ReadonlyMap<IrValueId
 }
 
 function renameBranchOperands(br: IrBranch, rename: ReadonlyMap<IrValueId, IrValueId>): IrBranch {
-  let changed = false;
-  const args: IrValueId[] = [];
-  for (const a of br.args) {
-    const n = mapId(rename, a);
-    if (n !== a) changed = true;
-    args.push(n);
-  }
-  if (!changed) return br;
-  return { target: br.target, args };
+  const args = mapIds(rename, br.args);
+  return args === br.args ? br : { ...br, args };
 }

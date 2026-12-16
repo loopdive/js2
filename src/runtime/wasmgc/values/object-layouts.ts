@@ -7,7 +7,8 @@ export function createObjectPropertyEntryDeclaration(): NativeDeclaredType {
     kind: "struct",
     name: "$PropEntry",
     fields: [
-      { name: "key", type: { kind: "anyref" }, mutable: false },
+      // Real keys are GC strings or symbols. Private sentinels and mapped argument cells use null.
+      { name: "key", type: { kind: "eqref" }, mutable: false },
       { name: "value", type: { kind: "anyref" }, mutable: true },
       { name: "flags", type: { kind: "i32" }, mutable: true },
       { name: "seq", type: { kind: "i32" }, mutable: true },
@@ -55,4 +56,21 @@ export function createExtensibleOpenObjectDeclaration(objectKey: string, mapKey:
   const ordinary = createOpenObjectDeclaration(objectKey, mapKey);
   if (ordinary.kind !== "struct") throw new Error("ordinary object declaration is not a struct");
   return { ...ordinary, parent: { kind: "root" }, final: false };
+}
+
+/** Extend the exact canonical object fields with a single native internal slot. */
+export function createOpenObjectSubtypeDeclaration(
+  name: string,
+  keys: { readonly object: string; readonly propMap: string },
+  slot: Extract<NativeDeclaredType, { readonly kind: "struct" }>["fields"][number],
+): NativeDeclaredType {
+  const ordinary = createOpenObjectDeclaration(keys.object, keys.propMap);
+  if (ordinary.kind !== "struct") throw new Error("ordinary object declaration is not a struct");
+  return {
+    kind: "struct",
+    name,
+    parent: { kind: "resource", typeKey: keys.object },
+    final: true,
+    fields: [...ordinary.fields, slot],
+  };
 }

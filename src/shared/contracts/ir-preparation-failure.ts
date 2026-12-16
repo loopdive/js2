@@ -19,6 +19,8 @@ export type IrFallbackReason =
   // `$Promise` + microtask-queue infra (#1326) is fully wired. Phase A
   // (this slice) just buckets them; Phase C wires the lowering.
   | "async-function"
+  // (#7857) A sync `function*` on a host-free lane, refused at select until the IR lowers generators (#7850).
+  | "generator-function"
   | "return-type-not-resolvable"
   | "param-type-not-resolvable"
   | "param-shape-rejected" // optional/rest/initializer/non-identifier/duplicate
@@ -105,6 +107,8 @@ export type IrUnsupportedCode =
   | "static-class-initialization"
   | "class-definition-evaluation"
   | "class-export-unsupported"
+  // (#7840) A class the Prepared path's class value (`class-values.ts`) does not take yet, refused at select by name.
+  | "class-value-unsupported"
   | "export-target-unsupported"
   | "restricted-global-lexical"
   | "void-call-expression"

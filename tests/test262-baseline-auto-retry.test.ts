@@ -26,13 +26,11 @@ describe("Test262 baseline promotion retries", () => {
     expect(bash, "shard-name pattern not found").toBeDefined();
     // Bash ERE with escaped spaces -> the same pattern as a JS RegExp.
     const shard = new RegExp(bash!.replace(/\\ /g, " "));
-    for (const name of [
-      "test262 standalone shard 7",
-      "test262 js-host shard 12",
-      "test262 IR standalone measurement shard 102",
-    ])
+    for (const name of ["test262 standalone shard 7", "test262 IR standalone measurement shard 102"])
       expect(shard.test(name), name).toBe(true);
     for (const name of [
+      // (#8057) The JS-host lane is retired; its shard name is not retryable.
+      "test262 js-host shard 12",
       "merge shard reports",
       "merge complete IR standalone measurement",
       "test262 standalone shard x",

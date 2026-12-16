@@ -1227,13 +1227,39 @@ function buildExponentialNormalization(L_MANT: number, L_EXP: number): Instr[] {
 
 export function buildNumberFormatNativeAdapterBody(resources: {
   readonly toString: FuncHandle;
+  readonly arrayIndexKey?: FuncHandle;
   readonly anyStringTypeIdx: number;
 }): NativeNumberFormatBody {
+  const general: Instr[] = [
+    { op: "local.get", index: 0 },
+    { op: "call", funcIdx: resources.toString },
+  ];
+  const indexKey = resources.arrayIndexKey;
+  if (indexKey === undefined)
+    return {
+      locals: [],
+      body: [...general, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: resources.anyStringTypeIdx }],
+    };
+  // Saturation is used only to form a candidate. The round trip admits exactly
+  // uint32 integers and -0, whose decimal representation is also "0".
   return {
-    locals: [],
+    locals: [{ name: "index", type: { kind: "i32" } }],
     body: [
       { op: "local.get", index: 0 },
-      { op: "call", funcIdx: resources.toString },
+      { op: "local.get", index: 0 },
+      { op: "i32.trunc_sat_f64_u" },
+      { op: "local.tee", index: 1 },
+      { op: "f64.convert_i32_u" },
+      { op: "f64.eq" },
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "externref" } },
+        then: [
+          { op: "local.get", index: 1 },
+          { op: "call", funcIdx: indexKey },
+        ],
+        else: general,
+      },
       { op: "any.convert_extern" },
       { op: "ref.cast", typeIdx: resources.anyStringTypeIdx },
     ],

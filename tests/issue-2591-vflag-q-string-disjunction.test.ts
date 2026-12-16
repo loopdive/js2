@@ -16,7 +16,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { RE_FLAG_V } from "../src/regexp-compiler/bytecode.js";
+import { RE_FLAG_V } from "../src/runtime/contracts/regexp-bytecode.js";
 import { parsePattern } from "../src/regexp-compiler/parse.js";
 
 /** Compile `/pattern/flags.test(input)` standalone and run it. `input` is

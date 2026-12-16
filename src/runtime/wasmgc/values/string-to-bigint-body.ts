@@ -52,7 +52,8 @@
  */
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { trimStringBounds } from "./string-whitespace.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import { type NativeStringLayout, nativeStringBoundsInstrs } from "./string-layouts.js";
+import { counterLoopInstrs, localSlotTable } from "./emit-idioms.js";
 import {
   C_MINUS,
   C_PLUS,
@@ -66,46 +67,42 @@ import {
   emitDigitValue,
 } from "./string-number-grammar.js";
 
-/** Local slots this scanner owns, relative to the caller-supplied base index. */
-const O_FLAT = 0;
-const O_DATA = 1;
-const O_END = 2;
-const O_I = 3;
-const O_C = 4;
-const O_NEG = 5;
-const O_ACC = 6;
-const O_RADIX = 7;
-const O_DIG = 8;
-const O_OK = 9;
-const O_SAWDIGIT = 10;
-const O_SAWSIGN = 11;
+/** The scanner's locals, in slot order from the caller-supplied `base`; `FLAT` comes first. */
+function stringToBigIntSlots(layout: NativeStringLayout, base: number) {
+  const i32: ValType = { kind: "i32" };
+  return localSlotTable(base, {
+    FLAT: { name: "b2i_flat", type: { kind: "ref", typeIdx: layout.nativeStrTypeIdx } },
+    DATA: { name: "b2i_data", type: { kind: "ref", typeIdx: layout.nativeStrDataTypeIdx } },
+    END: { name: "b2i_end", type: i32 },
+    I: { name: "b2i_i", type: i32 },
+    C: { name: "b2i_c", type: i32 },
+    NEG: { name: "b2i_neg", type: i32 },
+    ACC: { name: "b2i_acc", type: { kind: "i64" } },
+    RADIX: { name: "b2i_radix", type: i32 },
+    DIG: { name: "b2i_dig", type: i32 },
+    OK: { name: "b2i_ok", type: i32 },
+    SAWDIGIT: { name: "b2i_sawDigit", type: i32 },
+    SAWSIGN: { name: "b2i_sawSign", type: i32 },
+  });
+}
 
 /** The locals `buildStringToBigIntBody` assumes, in order, starting at `base`. */
 export function buildStringToBigIntLocals(layout: NativeStringLayout): LocalDef[] {
-  const i32: ValType = { kind: "i32" };
-  return [
-    { name: "b2i_flat", type: { kind: "ref", typeIdx: layout.nativeStrTypeIdx } },
-    { name: "b2i_data", type: { kind: "ref", typeIdx: layout.nativeStrDataTypeIdx } },
-    { name: "b2i_end", type: i32 },
-    { name: "b2i_i", type: i32 },
-    { name: "b2i_c", type: i32 },
-    { name: "b2i_neg", type: i32 },
-    { name: "b2i_acc", type: { kind: "i64" } },
-    { name: "b2i_radix", type: i32 },
-    { name: "b2i_dig", type: i32 },
-    { name: "b2i_ok", type: i32 },
-    { name: "b2i_sawDigit", type: i32 },
-    { name: "b2i_sawSign", type: i32 },
-  ];
+  return stringToBigIntSlots(layout, 0).locals;
 }
 
 /**
  * Scan the `$AnyString` in `anyLocal` (an `anyref`-typed local already holding
  * `any.convert_extern` of the operand) as a StringIntegerLiteral.
  *
- * Leaves ONE `i64` on the stack. On a grammar violation it splices `onInvalid`
- * (the caller's SyntaxError throw) instead — the caller owns the error
- * machinery so this leaf module keeps no dependency on the import registry.
+ * Leaves ONE `i64` on the stack: the value wrapped to 64 bits. On a grammar
+ * violation it splices `onInvalid` (the caller's SyntaxError throw) instead —
+ * the caller owns the error machinery so this leaf module keeps no dependency
+ * on the import registry.
+ *
+ * The flattened `$NativeString` stays in local `base`, the first slot, so an
+ * exact scan (`buildExactBigIntFromStringBody`) can follow without flattening
+ * again.
  *
  * @param base index of the first of `buildStringToBigIntLocals`' slots.
  */
@@ -116,25 +113,24 @@ export function buildStringToBigIntBody(
   base: number,
   onInvalid: Instr[],
 ): Instr[] {
-  const strTypeIdx = layout.nativeStrTypeIdx;
   const dataTypeIdx = layout.nativeStrDataTypeIdx;
-  const L = (offset: number): number => base + offset;
-  const get = (offset: number): Instr => ({ op: "local.get", index: L(offset) });
-  const set = (offset: number): Instr => ({ op: "local.set", index: L(offset) });
+  const { FLAT, DATA, END, I, C, NEG, ACC, RADIX, DIG, OK, SAWDIGIT, SAWSIGN } = stringToBigIntSlots(layout, base).at;
+  const get = (index: number): Instr => ({ op: "local.get", index });
+  const set = (index: number): Instr => ({ op: "local.set", index });
   const i32c = (value: number): Instr => ({ op: "i32.const", value });
 
   /** `c = data[i]` */
-  const getC: Instr[] = [get(O_DATA), get(O_I), { op: "array.get_u", typeIdx: dataTypeIdx }, set(O_C)];
+  const getC: Instr[] = [get(DATA), get(I), { op: "array.get_u", typeIdx: dataTypeIdx }, set(C)];
   /** `data[i + k]` on the stack. */
   const charAt = (k: number): Instr[] => [
-    get(O_DATA),
-    get(O_I),
+    get(DATA),
+    get(I),
     i32c(k),
     { op: "i32.add" },
     { op: "array.get_u", typeIdx: dataTypeIdx },
   ];
   /** `i += k` */
-  const advance = (k: number): Instr[] => [get(O_I), i32c(k), { op: "i32.add" }, set(O_I)];
+  const advance = (k: number): Instr[] => [get(I), i32c(k), { op: "i32.add" }, set(I)];
 
   /** One `0<p>` radix-prefix arm; `elseArm` chains the next letter pair. */
   const radixArm = (upper: number, lower: number, radix: number, elseArm: Instr[]): Instr[] => [
@@ -148,7 +144,7 @@ export function buildStringToBigIntBody(
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [i32c(radix), set(O_RADIX), ...advance(2)],
+      then: [i32c(radix), set(RADIX), ...advance(2)],
       else: elseArm,
     },
   ];
@@ -159,39 +155,29 @@ export function buildStringToBigIntBody(
     { op: "local.get", index: anyLocal },
     { op: "ref.cast", typeIdx: layout.anyStrTypeIdx },
     { op: "call", funcIdx: flattenHandle },
-    set(O_FLAT),
-    get(O_FLAT),
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
-    set(O_DATA),
-    get(O_FLAT),
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
-    set(O_I), // i = off
-    get(O_FLAT),
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
-    get(O_I),
-    { op: "i32.add" },
-    set(O_END), // end = off + len
+    set(FLAT),
+    ...nativeStringBoundsInstrs(layout.nativeStrTypeIdx, FLAT, DATA, I, END),
 
-    ...trimStringBounds(dataTypeIdx, L(O_DATA), L(O_I), L(O_END), L(O_C)),
+    ...trimStringBounds(dataTypeIdx, DATA, I, END, C),
 
     // acc = 0; neg = 0; sawSign = 0; sawDigit = 0; radix = 10; ok = 1
     // `ok` starts TRUE so the empty / all-whitespace string falls straight
     // out as `0n` (§7.1.14 step 2) without a dedicated arm.
     { op: "i64.const", value: 0n },
-    set(O_ACC),
+    set(ACC),
     i32c(0),
-    set(O_NEG),
+    set(NEG),
     i32c(0),
-    set(O_SAWSIGN),
+    set(SAWSIGN),
     i32c(0),
-    set(O_SAWDIGIT),
+    set(SAWDIGIT),
     i32c(10),
-    set(O_RADIX),
+    set(RADIX),
     i32c(1),
-    set(O_OK),
+    set(OK),
 
-    get(O_I),
-    get(O_END),
+    get(I),
+    get(END),
     { op: "i32.lt_s" },
     {
       op: "if",
@@ -199,40 +185,40 @@ export function buildStringToBigIntBody(
       then: [
         // --- optional sign (decimal only) ---
         ...getC,
-        get(O_C),
+        get(C),
         i32c(C_MINUS),
         { op: "i32.eq" },
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [i32c(1), set(O_NEG), i32c(1), set(O_SAWSIGN), ...advance(1)],
+          then: [i32c(1), set(NEG), i32c(1), set(SAWSIGN), ...advance(1)],
           else: [
-            get(O_C),
+            get(C),
             i32c(C_PLUS),
             { op: "i32.eq" },
             {
               op: "if",
               blockType: { kind: "empty" },
-              then: [i32c(1), set(O_SAWSIGN), ...advance(1)],
+              then: [i32c(1), set(SAWSIGN), ...advance(1)],
             },
           ],
         },
 
         // --- NonDecimalIntegerLiteral prefix: no sign, "0" + x/o/b, >=2 left ---
-        get(O_SAWSIGN),
+        get(SAWSIGN),
         { op: "i32.eqz" },
-        get(O_I),
+        get(I),
         i32c(1),
         { op: "i32.add" },
-        get(O_END),
+        get(END),
         { op: "i32.lt_s" },
         { op: "i32.and" },
         {
           op: "if",
           blockType: { kind: "empty" },
           then: [
-            get(O_DATA),
-            get(O_I),
+            get(DATA),
+            get(I),
             { op: "array.get_u", typeIdx: dataTypeIdx },
             i32c(C_ZERO),
             { op: "i32.eq" },
@@ -246,73 +232,61 @@ export function buildStringToBigIntBody(
 
         // --- digit loop; every code unit up to `end` must be a digit of
         //     `radix`, and there must be at least one.
-        {
-          op: "block",
-          blockType: { kind: "empty" },
+        ...counterLoopInstrs({
+          i: I,
+          bound: [get(END)],
           body: [
+            ...getC,
+            ...emitDigitValue(C, DIG),
+            get(DIG),
+            i32c(0),
+            { op: "i32.lt_s" },
+            get(DIG),
+            get(RADIX),
+            { op: "i32.ge_s" },
+            { op: "i32.or" },
             {
-              op: "loop",
+              op: "if",
               blockType: { kind: "empty" },
-              body: [
-                get(O_I),
-                get(O_END),
-                { op: "i32.ge_s" },
-                { op: "br_if", depth: 1 },
-                ...getC,
-                ...emitDigitValue(L(O_C), L(O_DIG)),
-                get(O_DIG),
-                i32c(0),
-                { op: "i32.lt_s" },
-                get(O_DIG),
-                get(O_RADIX),
-                { op: "i32.ge_s" },
-                { op: "i32.or" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  // depth 2 = out of the enclosing `loop` AND its `block`.
-                  then: [i32c(0), set(O_OK), { op: "br", depth: 2 }],
-                },
-                get(O_ACC),
-                get(O_RADIX),
-                { op: "i64.extend_i32_s" },
-                { op: "i64.mul" },
-                get(O_DIG),
-                { op: "i64.extend_i32_s" },
-                { op: "i64.add" },
-                set(O_ACC),
-                i32c(1),
-                set(O_SAWDIGIT),
-                ...advance(1),
-                { op: "br", depth: 0 },
-              ],
+              // depth 2 = out of the enclosing `loop` AND its `block`.
+              then: [i32c(0), set(OK), { op: "br", depth: 2 }],
             },
+            get(ACC),
+            get(RADIX),
+            { op: "i64.extend_i32_s" },
+            { op: "i64.mul" },
+            get(DIG),
+            { op: "i64.extend_i32_s" },
+            { op: "i64.add" },
+            set(ACC),
+            i32c(1),
+            set(SAWDIGIT),
           ],
-        },
+        }),
 
         // A trimmed-non-empty literal with no digit at all ("+", "0x", "-")
         // is a SyntaxError, not 0n.
-        get(O_SAWDIGIT),
+        get(SAWDIGIT),
         { op: "i32.eqz" },
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [i32c(0), set(O_OK)],
+          then: [i32c(0), set(OK)],
         },
 
-        get(O_NEG),
+        get(NEG),
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [{ op: "i64.const", value: 0n }, get(O_ACC), { op: "i64.sub" }, set(O_ACC)],
+          then: [{ op: "i64.const", value: 0n }, get(ACC), { op: "i64.sub" }, set(ACC)],
         },
       ],
     },
 
-    get(O_OK),
+    get(OK),
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: onInvalid },
-    get(O_ACC),
+    get(ACC),
   ];
   return body;
 }

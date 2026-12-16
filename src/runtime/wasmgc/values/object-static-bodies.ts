@@ -18,7 +18,12 @@ import {
 import { CREATE_DATA_PROPERTY, type SourceObjectDefinition } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
-import { eachOwnKey, type OwnKeyWalkOperands } from "./own-key-walk-bodies.js";
+import {
+  abortAtPartialReceivers,
+  eachOwnKey,
+  type OwnKeyWalkOperands,
+  type PartialOwnKeyReceiver,
+} from "./own-key-walk-bodies.js";
 
 export interface ObjectStaticOperands extends DescriptorRecordOperands, OwnKeyWalkOperands {
   readonly newVector: FuncHandle;
@@ -154,6 +159,106 @@ export function buildOwnDescriptorDefinition(
       set(result),
       ...fromPropertyDescriptor(d, defineField, [entryFlags, value, getter, setter]),
       get(result),
+    ],
+  };
+}
+
+/** The kernel's SameValue and the held receivers whose own keys the integrity walk cannot see all of. */
+interface OwnKeyCompleteness {
+  readonly sameValue: FuncHandle;
+  readonly partialReceivers: readonly PartialOwnKeyReceiver[];
+}
+
+type IntegrityOperands = OwnKeyWalkOperands & OwnKeyCompleteness;
+
+const INTEGRITY_OBJECT = 0;
+const INTEGRITY_FROZEN = 1;
+const INTEGRITY_KEYS = { keys: 2, index: 3, key: 4, word: 5 } as const;
+const INTEGRITY_LOCALS: SourceObjectDefinition["locals"] = [
+  { name: "keys", type: EXTERNREF },
+  { name: "index", type: { kind: "i32" } },
+  { name: "key", type: EXTERNREF },
+  { name: "word", type: { kind: "i32" } },
+];
+
+/**
+ * The attributes of the own property whose descriptor word is in `INTEGRITY_KEYS.word` that the integrity level
+ * clears: `configurable`, and `writable` too where the level is frozen (an accessor has no `writable`). Zero where the
+ * property already has that level.
+ */
+const attributesAboveLevel = (): Instr[] => [
+  get(INTEGRITY_KEYS.word),
+  n(flags.configurable | flags.writable),
+  n(flags.configurable),
+  get(INTEGRITY_FROZEN),
+  { op: "select" },
+  { op: "i32.and" },
+];
+
+/** TestIntegrityLevel needs only extensibility and own descriptor attributes. */
+export function buildTestIntegrityDefinition(
+  d: IntegrityOperands & { readonly isExtensible: FuncHandle },
+): SourceObjectDefinition {
+  const object = [get(INTEGRITY_OBJECT)];
+  const returnFalse: Instr = { op: "if", blockType: { kind: "empty" }, then: [n(0), { op: "return" }] };
+  return {
+    locals: [...INTEGRITY_LOCALS],
+    body: [
+      ...object,
+      call(d.isExtensible),
+      returnFalse,
+      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, object),
+      ...eachOwnKey(d, object, INTEGRITY_KEYS, [...attributesAboveLevel(), returnFalse]),
+      n(1),
+    ],
+  };
+}
+
+interface SetIntegrityOperands extends IntegrityOperands {
+  readonly preventExtensions: FuncHandle;
+  readonly defineAttributes: FuncHandle;
+  readonly defineData: FuncHandle;
+}
+
+/**
+ * SetIntegrityLevel, answering true: the kernel's PreventExtensions of an ordinary object always succeeds. A property
+ * already at the level is left alone, its define a no-op: so (#7350 B3c) are a String object's virtual indices, which
+ * are frozen and which no define may store.
+ */
+export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObjectDefinition {
+  const object = INTEGRITY_OBJECT;
+  const { key, word } = INTEGRITY_KEYS;
+  const define: Instr[] = [
+    get(INTEGRITY_FROZEN),
+    get(word),
+    n(flags.accessor),
+    { op: "i32.and" },
+    { op: "i32.eqz" },
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: EXTERNREF },
+      then: [
+        get(object),
+        get(key),
+        { op: "ref.null.extern" },
+        { op: "f64.const", value: flags.configurableSpecified | flags.writableSpecified },
+        call(d.defineData),
+      ],
+      else: [get(object), get(key), { op: "f64.const", value: flags.configurableSpecified }, call(d.defineAttributes)],
+    },
+    { op: "drop" },
+  ];
+  const visit: Instr[] = [...attributesAboveLevel(), { op: "if", blockType: { kind: "empty" }, then: define }];
+  return {
+    locals: [...INTEGRITY_LOCALS],
+    body: [
+      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(object)]),
+      get(object),
+      call(d.preventExtensions),
+      { op: "drop" },
+      ...eachOwnKey(d, [get(object)], INTEGRITY_KEYS, visit),
+      n(1),
     ],
   };
 }

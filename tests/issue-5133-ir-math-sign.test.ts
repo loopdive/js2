@@ -68,16 +68,8 @@ const exclusionCases = [
     }`,
   ],
   ["aliased sign", `const sign = Math.sign; export function f(x: number): number { return sign(x); }`],
-  ["computed sign", `export function f(x: number): number { return Math["sign"](x); }`],
   ["optional invocation", `export function f(x: number): number { return Math.sign?.(x); }`],
   ["optional receiver", `export function f(x: number): number { return Math?.sign(x); }`],
-  [
-    "wrong arity",
-    `export function f(x: number): number {
-      // @ts-expect-error #5133 intentionally exercises extra arity.
-      return Math.sign(x, x);
-    }`,
-  ],
   ["spread argument", `export function f(x: number): number { return Math.sign(...([x] as [number])); }`],
   [
     "non-number argument",

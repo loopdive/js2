@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { observeSingleHostLane } from "../scripts/check-ir-only.js";
+import { evaluateIrOnlyReport, loadBaseline, observeSingleHostLane } from "../scripts/check-ir-only.js";
 import {
   DOM_CALLBACK_DISPATCH_EXPORT,
   DOM_CALLBACK_DISPATCH_PHYSICAL_BASE,
@@ -297,11 +297,13 @@ describe("#4577 authenticated reusable DOM callback bridge", () => {
     expect(() => wrapStandaloneDomCallback(carrier, state)).toThrow(/base dom@1.*callback authority/i);
   });
 
-  it("leaves the post-timer JavaScript-host Calendar lane at 38/38 without standalone callback authority", async () => {
-    const lane = await observeSingleHostLane();
-    const outcomes = lane.entries.flatMap((entry) => entry.outcomes);
-    expect(outcomes.filter((outcome) => outcome.kind === "emitted")).toHaveLength(38);
-    expect(outcomes.filter((outcome) => outcome.kind !== "emitted")).toHaveLength(0);
+  // (#7913) The lane was 38/38 when this landed. Since #6979 S7-a it measures the native regime and is re-banked at
+  // 26 emitted (stakeholder waiver, 2026-10-25); #7103 ratchets it back. The committed baseline is the bar, read by
+  // the same evaluator and policy as `check:ir-only` in CI, given only this lane's row.
+  it("keeps the post-timer JavaScript-host Calendar lane at its IR-only baseline without standalone callback authority", async () => {
+    const baseline = loadBaseline();
+    const singleHost = { ...baseline, lanes: { "single-host": baseline.lanes["single-host"]! } };
+    expect(evaluateIrOnlyReport([await observeSingleHostLane()], singleHost, "hybrid").failures).toEqual([]);
   });
 
   it("keeps equal-layout certified callback plans on distinct singleton/function arms", async () => {

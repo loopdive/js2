@@ -12,7 +12,7 @@ import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-run
 import { createEmptyModule } from "../src/ir/types.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { buildSourceObjectGetDefinition } from "../src/runtime/wasmgc/values/source-object-bodies.js";
+import { kernelGetInto } from "../src/runtime/wasmgc/values/kernel-get-body.js";
 import {
   compile,
   requiredPreparedEmission,
@@ -130,7 +130,7 @@ describe("#7354 O — object literals are ordinary objects of the realm", () => 
 // The kernel's [[Get]] answers (status, value): 0 absent (value `undefined`), 1 found, 2 a miss at the realm's
 // Object.prototype (value `undefined`; (#7354 O4) its keys refuse at every call site), 3 not an object. The adapter
 // returns the value of the first three and traps on 3 and on any status outside the four.
-describe("#7354 O — the js.object.get adapter over the kernel's [[Get]]", () => {
+describe("#7354 O — converting a kernel [[Get]] result to a value", () => {
   const ext = { kind: "externref" } as const;
   function adapter(answer: (target: unknown, key: unknown, receiver: unknown) => readonly [number, unknown]) {
     const module = createEmptyModule(),
@@ -141,7 +141,17 @@ describe("#7354 O — the js.object.get adapter over the kernel's [[Get]]", () =
     });
     const fn = tx.reserveFunction("adapter:get", "get", { params: [ext, ext, ext], results: [ext] });
     tx.freezeReservations();
-    tx.fillFunction(fn, buildSourceObjectGetDefinition({ get: get.handle }));
+    tx.fillFunction(fn, {
+      locals: [{ name: "value", type: ext }],
+      body: [
+        ...kernelGetInto(
+          get.handle,
+          [0, 1, 2].map((index) => ({ op: "local.get", index })),
+          3,
+        ),
+        { op: "local.get", index: 3 },
+      ],
+    });
     tx.defineExport("export:get", "get", fn);
     tx.seal();
     const wasm = new WebAssembly.Module(emitBinary(module) as BufferSource);

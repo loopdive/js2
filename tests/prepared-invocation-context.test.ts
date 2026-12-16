@@ -1,0 +1,340 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { expect, it } from "vitest";
+import { liftInvocationContext } from "../src/backend/wasmgc/program/invocation-context.js";
+import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
+import { emitBinary } from "../src/emit/binary.js";
+import { createEmptyModule, type Instr, type ValType, type WasmModule } from "../src/ir/types.js";
+
+import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+
+const i32: ValType = { kind: "i32" },
+  any: ValType = { kind: "anyref" };
+function example(partial = false) {
+  const m = createEmptyModule();
+  m.types.push(
+    { kind: "func", params: [i32], results: [i32] },
+    { kind: "func", params: [], results: [i32] },
+    { kind: "array", name: "extras", element: any, mutable: true },
+  );
+  m.globals.push(
+    { name: "receiver", type: any, mutable: true, init: [{ op: "ref.null.eq" }] },
+    { name: "argc", type: i32, mutable: true, init: [{ op: "i32.const", value: -1 }] },
+    { name: "extras", type: { kind: "ref_null", typeIdx: 2 }, mutable: true, init: [{ op: "ref.null", typeIdx: 2 }] },
+  );
+  m.invocationContext = { globals: [0, 1, 2], adapters: [2] };
+  m.types.push({ kind: "func", params: [], results: [] });
+  m.tags.push({ name: "private", typeIdx: 3 });
+  const fields = partial ? [0] : [0, 1, 2];
+  const saved = fields.flatMap((f): Instr[] => [
+    { op: "global.get", index: f },
+    { op: "local.set", index: f + 1 },
+  ]);
+  const restore = () =>
+    fields.flatMap((f): Instr[] => [
+      { op: "local.get", index: f + 1 },
+      { op: "global.set", index: f },
+    ]);
+  m.functions.push(
+    {
+      name: "read",
+      typeIdx: 0,
+      exported: false,
+      locals: [],
+      body: [
+        { op: "global.get", index: 0 },
+        { op: "ref.is_null" },
+        {
+          op: "if",
+          blockType: { kind: "val", type: i32 },
+          then: [{ op: "i32.const", value: 0 }],
+          else: [{ op: "global.get", index: 0 }, { op: "ref.cast", typeIdx: -20 }, { op: "i31.get_s" }],
+        },
+        { op: "local.get", index: 0 },
+        { op: "i32.add" },
+      ],
+    },
+    {
+      name: "dispatch",
+      typeIdx: 1,
+      exported: false,
+      locals: [],
+      body: [
+        { op: "i32.const", value: 7 },
+        { op: "ref.func", funcIdx: 0 },
+        { op: "return_call_ref", typeIdx: 0 },
+      ],
+    },
+    {
+      name: "scope",
+      typeIdx: 0,
+      exported: true,
+      locals: [
+        { name: "wasThis", type: any },
+        { name: "wasArgc", type: i32 },
+        { name: "wasExtras", type: { kind: "ref_null", typeIdx: 2 } },
+        { name: "result", type: i32 },
+      ],
+      body: [
+        ...saved,
+        buildStandardTryTable(
+          { kind: "empty" },
+          [
+            { op: "local.get", index: 0 },
+            { op: "ref.i31" },
+            { op: "global.set", index: 0 },
+            { op: "call", funcIdx: 1 },
+            { op: "local.set", index: 4, nativeInvocationResult: true },
+          ],
+          [{ kind: "catch", tagIdx: 0, body: [...restore(), { op: "throw", tagIdx: 0 }] }],
+        ),
+        ...restore(),
+        { op: "local.get", index: 4 },
+      ],
+    },
+    { name: "unrelated", typeIdx: 0, exported: false, locals: [], body: [{ op: "local.get", index: 0 }] },
+  );
+  m.declaredFuncRefs.push(0);
+  m.exports.push(
+    { name: "scope", desc: { kind: "func", index: 2 } },
+    { name: "read", desc: { kind: "func", index: 3 } },
+    { name: "alias", desc: { kind: "func", index: 3 } },
+  );
+  return m;
+}
+function execute(m: WasmModule) {
+  const exp = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(m))).exports;
+  const scope = exp.scope as (x: number) => number,
+    read = exp.read as (x: number) => number;
+  expect(exp.alias).toBe(read);
+  return [read(4), scope(20), read(4), scope(-3)];
+}
+it("threads the receiver through a typed tail call, retaining scalar entry and alias identity", () => {
+  const base = example();
+  const changed = liftInvocationContext(base);
+  expect(changed).not.toBe(base);
+  expect(execute(base)).toEqual([4, 27, 4, 4]);
+  expect(execute(changed)).toEqual(execute(base));
+  const readType = changed.types[changed.functions[0]!.typeIdx];
+  expect(readType).toMatchObject({ params: [i32, any] });
+  expect(changed.types[changed.functions[3]!.typeIdx]).toMatchObject({ params: [i32] });
+  expect(base.types[0]).toMatchObject({ params: [i32] });
+});
+it("keeps an unscoped publication visible to the next sibling call", () => {
+  const base = example();
+  base.types.push({ kind: "func", params: [i32], results: [] });
+  base.functions.push({
+    name: "publish",
+    typeIdx: 4,
+    exported: false,
+    locals: [],
+    body: [
+      { op: "local.get", index: 0 },
+      { op: "global.set", index: 1 },
+    ],
+  });
+  base.functions[1]!.body.unshift({ op: "i32.const", value: 13 }, { op: "call", funcIdx: 4 });
+  base.functions[1]!.body[2] = { op: "global.get", index: 1 };
+  const changed = liftInvocationContext(base);
+  expect(changed).not.toBe(base);
+  expect(execute(base)).toEqual([4, 33, 4, 10]);
+  expect(execute(changed)).toEqual(execute(base));
+  expect(changed.functions[4]!.body).toEqual(base.functions[4]!.body);
+});
+it("preserves a ref.test whose target would collide with the extended closure signature", () => {
+  const base = example();
+  base.types.push({ kind: "func", params: [i32, any], results: [i32] });
+  base.functions[1]!.body.unshift({ op: "ref.func", funcIdx: 0 }, { op: "ref.test", typeIdx: 4 }, { op: "drop" });
+  expect(liftInvocationContext(base)).toBe(base);
+});
+
+function argumentScope(observe: boolean) {
+  const m = example();
+  m.invocationContext = { globals: [0, 1, 2], adapters: [2], argumentHelpers: [4] };
+  m.functions[4] = {
+    name: "consume",
+    typeIdx: 1,
+    exported: false,
+    locals: [],
+    body: [
+      { op: "global.get", index: 1 },
+      { op: "global.get", index: 2 },
+      { op: "ref.is_null" },
+      { op: "drop" },
+      { op: "i32.const", value: -1 },
+      { op: "global.set", index: 1 },
+      { op: "ref.null", typeIdx: 2 },
+      { op: "global.set", index: 2 },
+    ],
+  };
+  m.functions[0]!.body = [
+    { op: "call", funcIdx: 4 },
+    { op: "global.get", index: 1 },
+    { op: "i32.sub" },
+    { op: "global.get", index: 2 },
+    { op: "ref.is_null" },
+    { op: "i32.add" },
+  ];
+  m.exports = m.exports.slice(0, 1);
+  m.functions[1]!.body = [{ op: "i32.const", value: 0 }];
+  const saved = () =>
+    [0, 1, 2].flatMap((f): Instr[] => [
+      { op: "global.get", index: f },
+      { op: "local.set", index: f + 1 },
+    ]);
+  const restore = () =>
+    [0, 1, 2].flatMap((f): Instr[] => [
+      { op: "local.get", index: f + 1 },
+      { op: "global.set", index: f },
+    ]);
+  const protectedBody: Instr[] = [
+    { op: "local.get", index: 0 },
+    { op: "global.set", index: 1 },
+    { op: "i32.const", value: 0 },
+    { op: "array.new_default", typeIdx: 2 },
+    { op: "global.set", index: 2 },
+    { op: "i32.const", value: 0 },
+    { op: "ref.func", funcIdx: 0 },
+    { op: "call_ref", typeIdx: 0 },
+  ];
+  if (observe) protectedBody.push({ op: "global.get", index: 1 }, { op: "i32.add" });
+  m.functions[2]!.locals = [
+    { name: "wasThis", type: any },
+    { name: "wasArgc", type: i32 },
+    { name: "wasExtras", type: { kind: "ref_null", typeIdx: 2 } },
+    { name: "result", type: i32 },
+  ];
+  m.functions[2]!.body = [
+    ...saved(),
+    buildStandardTryTable(
+      { kind: "empty" },
+      [...protectedBody, { op: "local.set", index: 4, nativeInvocationResult: true }],
+      [{ kind: "catch", tagIdx: 0, body: [...restore(), { op: "throw", tagIdx: 0 }] }],
+    ),
+    ...restore(),
+    { op: "local.get", index: 4 },
+  ];
+  return m;
+}
+function scope(m: WasmModule) {
+  return new WebAssembly.Instance(new WebAssembly.Module(emitBinary(m))).exports.scope as (arg: number) => number;
+}
+it("consumes the incoming count and vector locally when every caller leaves the private frame", () => {
+  const m = argumentScope(false),
+    changed = liftInvocationContext(m);
+  expect(changed).not.toBe(m);
+  expect(scope(m)(13)).toBe(15);
+  expect(scope(changed)(13)).toBe(15);
+  expect(JSON.stringify(changed.functions[2]!.body)).not.toContain("try_table");
+});
+it("retains observable redelivery of the callee's consumed marker to a dispatcher", () => {
+  const m = argumentScope(true),
+    changed = liftInvocationContext(m);
+  expect(changed).not.toBe(m);
+  expect(scope(m)(13)).toBe(14);
+  expect(scope(changed)(13)).toBe(14);
+  expect(JSON.stringify(changed.functions[2]!.body)).toContain("try_table");
+});
+it("preserves the canonical recursive type of an exported scalar function", () => {
+  const m = example();
+  const [closure, dispatch, ...rest] = m.types;
+  m.types = [{ kind: "rec", types: [closure!, dispatch!] }, ...rest];
+  expect(liftInvocationContext(m)).toBe(m);
+});
+
+it("restores the receiver and arguments after a nested call throws its original object", async () => {
+  await yieldToRpc();
+  const program = `var token={n:19}, a={n:11}, b={n:29};
+    function inner(){if(this!==b || arguments.length!==2)throw 55; throw token}
+    function outer(){var seen=false;try{inner.call(b,1,2)}catch(e){seen=e===token}
+      return seen && this===a && arguments.length===3}
+    if(!outer.call(a,1,2,3))throw 92;`;
+  const result = await compile(program, { ...runnerOptions(), emitWat: true }, undefined, "refuse");
+  expect(result.errors.filter((e) => e.severity !== "warning")).toEqual([]);
+  expect(requiredPreparedEmission(result)).toBeDefined();
+  expect(result.wat).toContain("__context_");
+  const mod = new WebAssembly.Module(result.binary);
+  expect(WebAssembly.Module.imports(mod)).toEqual([]);
+  const exports = new WebAssembly.Instance(mod).exports;
+  expect(() => (exports.__module_init as () => void)()).not.toThrow();
+});
+
+it("keeps a native dispatch scope that also restores another ambient resource", () => {
+  const m = argumentScope(false);
+  m.globals.push({ name: "callee", type: any, mutable: true, init: [{ op: "ref.null.eq" }] });
+  m.functions[2]!.body.unshift({ op: "global.get", index: 3 }, { op: "drop" });
+  expect(liftInvocationContext(m)).toBe(m);
+});
+
+it("retains a scope that translates a caught exception to another tag", () => {
+  const m = argumentScope(false);
+  m.tags.push({ name: "different", typeIdx: 3 });
+  const outer = m.functions[2]!.body.find((i) => i.op === "block");
+  if (outer?.op !== "block") throw new Error("expected exception boundary");
+  const rethrow = outer.body.find((i) => i.op === "throw");
+  if (rethrow?.op !== "throw") throw new Error("expected forwarded exception");
+  rethrow.tagIdx = 1;
+  expect(liftInvocationContext(m)).toBe(m);
+});
+
+it("keeps a prologue that prepares a local read by the invocation expression", () => {
+  const m = example(),
+    fn = m.functions[2]!;
+  fn.locals.push({ name: "forwarded", type: i32 });
+  fn.body.unshift({ op: "local.get", index: 0 }, { op: "local.set", index: 5 });
+  const outer = fn.body.find((op) => op.op === "block");
+  const inner = outer?.op === "block" && outer.body[0];
+  const guard = inner && inner.op === "block" && inner.body[0];
+  if (!guard || guard.op !== "try_table") throw new Error("expected invocation guard");
+  guard.body[0] = { op: "local.get", index: 5 };
+  expect(scope(m)(20)).toBe(27);
+  expect(liftInvocationContext(m)).toBe(m);
+});
+
+it("consumes a write-only argument vector without allocating an incoming parameter", () => {
+  const m = argumentScope(false);
+  m.functions[4]!.body.splice(1, 3);
+  m.functions[0]!.body = [{ op: "call", funcIdx: 4 }];
+  const changed = liftInvocationContext(m);
+  expect(changed).not.toBe(m);
+  expect(scope(m)(20)).toBe(20);
+  expect(scope(changed)(20)).toBe(20);
+});
+
+it("preserves a partial adapter's observable argument-count publication", () => {
+  const m = example(true);
+  m.exports[1]!.desc = { kind: "func", index: 0 };
+  m.exports[2]!.desc = { kind: "func", index: 0 };
+  const fn = m.functions[2]!,
+    outer = fn.body.find((op) => op.op === "block");
+  const inner = outer?.op === "block" && outer.body[0];
+  const guard = inner && inner.op === "block" && inner.body[0];
+  if (!guard || guard.op !== "try_table") throw new Error("expected invocation guard");
+  guard.body.unshift({ op: "local.get", index: 0 }, { op: "global.set", index: 1 });
+  m.functions[0]!.body = [{ op: "global.get", index: 1 }];
+  expect(execute(m)).toEqual([-1, 20, 20, -3]);
+  expect(liftInvocationContext(m)).toBe(m);
+});
+
+it("keeps context visible to a public reader after a trapping invocation", () => {
+  const m = example();
+  m.exports[1]!.desc = { kind: "func", index: 0 };
+  m.functions[1]!.body = [{ op: "unreachable" }];
+  const run = (mod: WasmModule) => {
+    const exp = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod))).exports;
+    expect(() => (exp.scope as (arg: number) => number)(20)).toThrow(WebAssembly.RuntimeError);
+    return (exp.read as (arg: number) => number)(0);
+  };
+  expect(run(m)).toBe(20);
+  expect(run(liftInvocationContext(m))).toBe(20);
+});
+
+it("wraps an exported address-taken sibling with its original scalar type and alias", () => {
+  const m = example();
+  m.declaredFuncRefs.push(3);
+  const changed = liftInvocationContext(m);
+  expect(changed.exports[1]!.desc).toEqual({ kind: "func", index: 4 });
+  expect(changed.exports[2]!.desc).toEqual(changed.exports[1]!.desc);
+  expect(changed.types[changed.functions[4]!.typeIdx]).toMatchObject({ params: [i32], results: [i32] });
+  expect(execute(changed)).toEqual(execute(m));
+});

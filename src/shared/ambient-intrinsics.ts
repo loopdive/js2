@@ -430,9 +430,25 @@ function memberAccessOf(node: ts.Expression): MemberAccess | undefined {
     : undefined;
 }
 
-function staticMemberName(access: MemberAccess): string | undefined {
-  if (ts.isPropertyAccessExpression(access)) return access.name.text;
-  return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
+function literalKey(expr: ts.Expression): string | undefined {
+  return ts.isStringLiteralLike(expr) ? expr.text : undefined;
+}
+
+function staticMemberName(access: MemberAccess, keyOf = literalKey): string | undefined {
+  return ts.isPropertyAccessExpression(access) ? access.name.text : keyOf(access.argumentExpression);
+}
+
+/** A statically named member that is immediately called on this receiver. */
+export function calledStaticMemberName(
+  receiver: ts.Expression,
+  keyOf: (expr: ts.Expression) => string | undefined,
+): string | undefined {
+  const access = memberAccessOf(receiver);
+  if (!access) return undefined;
+  const callee = outermostParenthesized(access);
+  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee
+    ? staticMemberName(access, keyOf)
+    : undefined;
 }
 
 /**

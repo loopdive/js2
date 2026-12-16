@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
+import { gunzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -514,6 +515,27 @@ describe("both compiler paths side by side (#7656)", () => {
     return files;
   };
 
+  it("uses the landed ES5 measurement and its own provenance only for its matching scope", async () => {
+    const files = published();
+    const envelope = files[`${RESULTS}/ir/test262-standalone-editions.json`];
+    envelope.currentEdition = {
+      edition: "ES5",
+      pass: 155,
+      total: 201,
+      sourceSha: "3".repeat(40),
+      measuredAt: "2026-12-03T16:31:55Z",
+    };
+    const { ir, legacy } = await comparison(files, { scope: "ES5" });
+    assert.deepEqual(ir.summary, { pass: 155, total: 201, estimated: false });
+    assert.deepEqual(ir.source, { sha: "3".repeat(40), date: "2026-12-03T16:31:55Z" });
+    assert.deepEqual(legacy.source, LEGACY_SOURCE);
+    for (const options of [{ scope: "ES5", strictOnly: true }, { scope: "ES2015" }, { scope: "overall" }]) {
+      assert.deepEqual((await comparison(files, options)).ir, (await comparison(published(), options)).ir);
+    }
+    envelope.editions.unshift(bucket("ES3", 3, 5));
+    assert.deepEqual(count((await comparison(files, { scope: "ES5" })).ir.summary), { pass: 123, total: 205 });
+  });
+
   it("lists both paths' own figures in the default view and in the legacy view alike", async () => {
     for (const query of ["", "?ir=0", "?edition=ES2015"]) {
       const { ir, legacy, rows } = await comparison(published(), { scope: "overall" }, query);
@@ -576,6 +598,33 @@ describe("both compiler paths side by side (#7656)", () => {
       { scope: "overall", excludeAnnexB: true },
     ])
       assert.deepEqual(await estimated(options), [false, false], JSON.stringify(options));
+  });
+
+  it("plots each published ledger on the existing ES5 standalone IR series only", async () => {
+    const { es5IrCheckpoints } = await import("../website/components/t262-es5-checkpoints.js");
+    const { t262StandaloneHistory } = await import("../website/components/t262-conformance-trend.js");
+    const future = { timestampRaw: "2027-01-01T00:00:00Z", pass: 8100, total: 9029 };
+    const series = (scope, ir) => t262StandaloneHistory([future], (row) => row, scope, ir);
+    const irPoints = series("ES5", true);
+    for (const { timestamp, ledger } of es5IrCheckpoints) {
+      const file = new URL(`../website/public/benchmarks/checkpoints/${ledger}`, import.meta.url);
+      const rows = gunzipSync(readFileSync(file)).toString().trimEnd().split("\n").slice(1);
+      const passed = rows.filter((row) => row.split("\t")[1] === "pass").length;
+      const atCheckpoint = (point) => point.timestamp === timestamp;
+      const point = irPoints.find(atCheckpoint);
+      assert.equal(point.pass, passed);
+      assert.equal(point.total, rows.length);
+      assert.equal(point.rate, (passed / rows.length) * 100);
+      for (const [scope, ir] of [
+        ["ES5", false],
+        ["ES2015", true],
+        ["overall", true],
+        ["ES3 / Core", true],
+      ]) {
+        assert.equal(series(scope, ir).some(atCheckpoint), false);
+      }
+    }
+    assert.equal(irPoints.find((point) => point.timestamp === future.timestampRaw).pass, future.pass);
   });
 
   it("keeps the trend on the path the document was loaded for across a lane switch", async () => {

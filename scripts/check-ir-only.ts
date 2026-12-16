@@ -451,7 +451,7 @@ export function baselineFrom(lanes: readonly IrOnlyLaneObservation[], previous?:
   };
 }
 
-function loadBaseline(): IrOnlyBaseline {
+export function loadBaseline(): IrOnlyBaseline {
   if (!existsSync(BASELINE_PATH)) throw new Error(`missing ${relative(REPO_ROOT, BASELINE_PATH)}`);
   const parsed = JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as IrOnlyBaseline;
   if (parsed.schemaVersion !== 1) throw new Error(`unsupported IR-only baseline schema ${parsed.schemaVersion}`);

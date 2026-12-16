@@ -120,8 +120,8 @@ describe("the promotion commit must be visible to CI", () => {
   });
 
   it("opens the PR with a non-GITHUB_TOKEN actor", () => {
-    // A PR created with GITHUB_TOKEN fires no pull_request /
-    // pull_request_target events, so it gets neither CI nor cla-check, never
+    // A PR created with GITHUB_TOKEN fires no pull_request events, so it gets
+    // neither CI nor cla-check, never
     // reaches CLEAN, and strands forever looking healthy. Same rule that
     // wedged the merge queue in #2523.
     expect(workflow).toContain("actions/create-github-app-token@v3");

@@ -4,8 +4,8 @@
  * Pure syntax over a foreign SourceFile; the legacy fold, the runtime-eval provider and the IR read it.
  */
 import { ts } from "../typescript.js";
-import { isUseStrictDirectiveExpression } from "../../shared/use-strict-directive.js";
-import type { FoldedEvalDeclarationNames } from "./declaration-names.js";
+import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
+import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { evalCallerCapabilities, SLOPPY_SCRIPT_GOAL, staticEarlyError } from "./early-errors.js";
 
@@ -27,27 +27,6 @@ export interface ParsedEvalScript {
 }
 
 /**
- * (#2923 park fix) Does the eval Script begin with a `"use strict"` directive
- * prologue? Per §11.2.1 a directive prologue is the leading run of
- * ExpressionStatements whose expression is a StringLiteral; `"use strict"`
- * anywhere in that run turns the body strict. A strict eval body carries
- * early-error + strict-name semantics (function `eval`/`arguments` params,
- * assignment to `eval`, …) the AST splice does not enforce, so we keep bailing
- * function declarations in such a body to the dynamic host-eval path.
- */
-export function evalBodyHasUseStrictDirective(stmts: ts.NodeArray<ts.Statement>): boolean {
-  for (const s of stmts) {
-    if (!ts.isExpressionStatement(s)) break;
-    // Only a plain StringLiteral counts as a directive (a template does not).
-    if (!ts.isStringLiteral(s.expression)) break;
-    // §11.2.2 matches the RAW token — see src/shared/use-strict-directive.ts.
-    if (isUseStrictDirectiveExpression(s.expression)) return true;
-    // Some other directive (e.g. "use asm") → keep scanning the prologue.
-  }
-  return false;
-}
-
-/**
  * Parse `source` as PerformEval does (§19.2.1.1 steps 4–11). `inheritedStrict`: the caller's strictness a direct eval
  * inherits, injected as a directive so nested nodes observe it; `callerStrict`: the caller's strictness as the eval's
  * own strictness reads it (legacy infers module strictness for it, not for the directive).
@@ -63,6 +42,19 @@ export function parseEvalSource(source: string, inheritedStrict: boolean, caller
     : sourceFile.statements;
   const bodyIsStrict = evalBodyHasUseStrictDirective(statements);
   return { sourceFile, statements, bodyIsStrict, evalIsStrict: bodyIsStrict || callerStrict };
+}
+
+/**
+ * (#8042) Whether a Script of `statements` completes with undefined whatever runs: no expression statement lies
+ * outside a nested function, and every other statement's completion is empty or undefined (§14 UpdateEmpty).
+ */
+export function completesWithUndefined(statements: readonly ts.Statement[]): boolean {
+  return !statements.some(holdsExpressionStatement);
+}
+
+function holdsExpressionStatement(node: ts.Node): boolean {
+  if (ts.isExpressionStatement(node)) return true;
+  return !ts.isFunctionLike(node) && ts.forEachChild(node, holdsExpressionStatement) === true;
 }
 
 // A line that may begin, after white space and comments, with Annex B's `-->`. The optional prefix up to a comment's

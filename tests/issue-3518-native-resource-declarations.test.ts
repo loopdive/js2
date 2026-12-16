@@ -349,9 +349,13 @@ it.each([false, true])(
     const flatten = reserveNativeStringFlattenResources(tx, "flat", pack);
     const flatRecipe = declareNativeStringFlattenResources("flat", "s", utf8Storage);
     expect(flatRecipe.declarations.map((row) => row.key)).toStrictEqual(
-      [flatten.worklist, flatten.copyTree, ...(flatten.utf8Decoder ? [flatten.utf8Decoder] : []), flatten.flatten].map(
-        (token) => token.key,
-      ),
+      [
+        flatten.worklist,
+        flatten.copyTree,
+        ...(flatten.utf8Decoder ? [flatten.utf8Decoder] : []),
+        flatten.flatten,
+        flatten.nonFlat,
+      ].map((token) => token.key),
     );
     expect(flatten.worklist.object).toStrictEqual({
       kind: "array",

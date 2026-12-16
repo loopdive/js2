@@ -13,7 +13,7 @@ export const GH_RETRY_DELAYS_SECONDS = [2, 5, 15];
 const SERVER_FAILURE =
   /HTTP 5\d\d|\bstatus(?: code)?:? 5\d\d\b|\b5\d\d (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout)/i;
 const NETWORK_FAILURE =
-  /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|connection reset|timed? ?out|unexpected EOF|TLS handshake/i;
+  /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|connection reset|timed? ?out|unexpected EOF|TLS handshake|stream error: stream ID \d+; CANCEL; received from peer/i;
 
 /** True for a failure worth retrying: a server or network error, never HTTP 4xx. */
 export function isTransientGhFailure(error) {

@@ -72,6 +72,7 @@ import {
 // (#5370) typed-array brand identity at the host boundary (inbound + `.constructor`)
 import { COMPILED_TYPED_ARRAY_CTORS as _COMPILED_TYPED_ARRAY_CTORS } from "./runtime/typed-array-host-brand.js";
 import * as dynamicCodePolicy from "./runtime/dynamic-code-policy.js"; // (#6779)
+import type { RuntimeEvalNamespace } from "./shared/contracts/runtime-eval-abi.js";
 import { createBoundaryObjectAdapter } from "./runtime/boundary-object-adapter.js";
 import { isNativeRegimeExports, readNativeRegimeBag } from "./runtime/native-regime-view.js"; // (#6879)
 import { resolveProcessCapability } from "./runtime/process-capability.js"; // (#1490, #6910)
@@ -4081,6 +4082,8 @@ export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions 
   dynamicCode?: DynamicCodePolicy;
   /** Synchronous evaluator used only when `dynamicCode` is `evaluator`. */
   dynamicCodeEvaluator?: DynamicCodeEvaluator;
+  /** (#7865) The native runtime-eval provider's namespace, linked under any policy but `deny`. */
+  runtimeEvalProvider?: RuntimeEvalNamespace;
 }
 
 export type DynamicCodePolicy = dynamicCodePolicy.DynamicCodePolicy;
@@ -4104,21 +4107,24 @@ export interface DynamicCodeEvaluator {
   createFunction(parameters: string, body: string): Function;
 }
 
+export type BuildImportsResult = {
+  env: Record<string, Function>;
+  "wasm:js-string": typeof jsString;
+  string_constants: Record<string, WebAssembly.Global>;
+  string_constants16: Record<string, WebAssembly.Global>;
+  "js2wasm:runtime-eval"?: RuntimeEvalNamespace;
+  setInstance?: (instance: WebAssembly.Instance) => void;
+  setExports?: (exports: Record<string, Function>) => void;
+  startImportCounting?: () => void;
+  takeImportCounts?: () => Record<string, number>;
+};
+
 export function buildImports(
   manifest: readonly ImportDescriptor[],
   deps?: Record<string, any>,
   stringPool?: readonly string[],
   options?: BuildImportsOptions,
-): {
-  env: Record<string, Function>;
-  "wasm:js-string": typeof jsString;
-  string_constants: Record<string, WebAssembly.Global>;
-  string_constants16: Record<string, WebAssembly.Global>;
-  setInstance?: (instance: WebAssembly.Instance) => void;
-  setExports?: (exports: Record<string, Function>) => void;
-  startImportCounting?: () => void;
-  takeImportCounts?: () => Record<string, number>;
-} {
+): BuildImportsResult {
   // (#1933) Per-instance state for stateful imports. Created FIRST so the
   // RegExp-accessor install below (and every `resolveImport` call) can thread
   // it. Everything here was previously module-level and bled across / retained
@@ -4170,11 +4176,10 @@ export function buildImports(
   timerCallbackBridge.bindCallbackState(callbackState, (value, arity) => _wrapWasmClosure(value, arity, callbackState));
   domCapabilityRuntime?.bindCallbackState(callbackState);
   const hostImportCallState = createHostImportCallState();
-  // (#6779) Validate the policy once per instance: a misspelt value throws and
-  // `compat` warns. (#6979 S7-d) No env provider here consumes it any more —
-  // no WasmGC profile emits the host `__extern_eval` imports; the linked
-  // runtime-eval provider (`runtime-eval.ts`) owns dynamic code.
-  dynamicCodePolicy.resolveDynamicCodePolicy(options?.dynamicCode);
+  // (#6779, #7865) Resolved once per instance: a misspelt policy throws, `compat` warns.
+  const runtimeEval = dynamicCodePolicy.runtimeEvalImports(options?.dynamicCode, options?.runtimeEvalProvider, (stub) =>
+    withModuleTagThrow(stub, callbackState, _nativeDynamicFromHost),
+  );
 
   // (#1467 / #1933) Each instantiated module gets its own symbol id space and
   // per-instance symbol cache/registry, RegExp legacy state, and subclass/
@@ -4239,22 +4244,14 @@ export function buildImports(
 
   domCapabilityRuntime?.finalizeImports(env);
 
-  const result: {
-    env: Record<string, Function>;
-    "wasm:js-string": typeof jsString;
-    string_constants: Record<string, WebAssembly.Global>;
-    string_constants16: Record<string, WebAssembly.Global>;
-    setInstance?: (instance: WebAssembly.Instance) => void;
-    setExports?: (exports: Record<string, Function>) => void;
-    startImportCounting?: () => void;
-    takeImportCounts?: () => Record<string, number>;
-  } = {
+  const result: BuildImportsResult = {
     env,
     "wasm:js-string": jsString,
     string_constants: buildStringConstants(stringPool),
     // (#2880) surrogate-safe constants — hex-keyed; empty for surrogate-free
     // programs (an unused import namespace is ignored by V8).
     string_constants16: buildStringConstants16(stringPool),
+    ...runtimeEval,
   };
   installFreshDataStructAssociationToken(result.string_constants, DATA_STRUCT_HOST_BRIDGE_TOKEN_VALUE); // (#5337)
   const dataStructHostBridgeToken = result.string_constants[DATA_STRUCT_HOST_BRIDGE_TOKEN_VALUE];

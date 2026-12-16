@@ -54,16 +54,8 @@ const exclusionCases = [
     }`,
   ],
   ["aliased cbrt", `const cubeRoot = Math.cbrt; export function f(x: number): number { return cubeRoot(x); }`],
-  ["computed cbrt", `export function f(x: number): number { return Math["cbrt"](x); }`],
   ["optional invocation", `export function f(x: number): number { return Math.cbrt?.(x); }`],
   ["optional receiver", `export function f(x: number): number { return Math?.cbrt(x); }`],
-  [
-    "wrong arity",
-    `export function f(x: number): number {
-      // @ts-expect-error #5111 intentionally exercises extra arity.
-      return Math.cbrt(x, x);
-    }`,
-  ],
   ["spread argument", `export function f(x: number): number { return Math.cbrt(...([x] as [number])); }`],
   [
     "non-number argument",

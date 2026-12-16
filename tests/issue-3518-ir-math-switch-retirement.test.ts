@@ -14,7 +14,7 @@ import {
   type IrInstr,
   type IrInstrIntrinsic,
 } from "../src/ir/nodes.js";
-import { IR_MATH_METHOD_TABLE, type IrMathMethodPlan } from "../src/ir/select.js";
+import { IR_MATH_METHOD_TABLE, type IrMathMethodPlan } from "../src/ir/math-method-table.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
@@ -422,7 +422,9 @@ describe("#3518 per-intrinsic Math rollback retirement", () => {
     for (const row of RETIRED_MATH_METHODS) expectPreclaimUnsupported(result, `alias_${row.method}`);
   });
 
-  it("keeps all 42 exact-arity misses pre-claim and legacy-owned", async () => {
+  // (#7883) A missing argument is `undefined` and an extra one is dropped (§21.3.2), so the IR claims a call of any
+  // count; only the variadic `min` and `max` keep their two-argument lowering and leave other counts to legacy.
+  it("claims all 42 arity misses except the variadic min and max", async () => {
     const result = await compile(WRONG_ARITY_SOURCE, {
       fileName: "issue-3518-math-wrong-arity.ts",
       experimentalIR: true,
@@ -430,7 +432,9 @@ describe("#3518 per-intrinsic Math rollback retirement", () => {
     });
     expectSuccess(result);
     for (const { row, variant } of ARITY_CASES) {
-      expectPreclaimUnsupported(result, arityDisplayName(row, variant));
+      const name = arityDisplayName(row, variant);
+      if (row.method === "min" || row.method === "max") expectPreclaimUnsupported(result, name);
+      else expect(result.irCompiledFuncs ?? []).toContain(name);
     }
   });
 

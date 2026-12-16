@@ -8,7 +8,7 @@
  */
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
-import { castFlatReads, flattenLocals } from "./string-equality-body.js";
+import { castFlatReads, flattenLocals } from "./string-flat-params.js";
 
 export type StringCompareLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
 

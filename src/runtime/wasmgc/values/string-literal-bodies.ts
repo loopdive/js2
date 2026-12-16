@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import { NATIVE_STR_FIELD_DATA, type NativeStringLayout } from "./string-layouts.js";
+import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
+export { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 
 /** Exact self-hosted inline WTF-16 literal, independent of primary UTF8 policy. */
 export function buildInlineNativeStringLiteral(
@@ -50,7 +52,7 @@ export function planNativeStringLiteral(
     init:
       selection.encoding === "utf8"
         ? utf8StringLiteralInstrs(layout, value)
-        : nativeStringLiteralInitInstrs(layout, value),
+        : buildNativeWtf16LiteralInitializer(layout, value),
   };
 }
 
@@ -79,20 +81,8 @@ export function selectNativeStringLiteral(
   };
 }
 
-/**
- * FNV-1a over UTF-16 code units in the stored `$HashedString` encoding.
- * This must remain byte-identical to `__obj_hash`.
- */
-export function nativeStringLiteralHash(value: string): number {
-  let hash = 0x811c9dc5 | 0;
-  for (let index = 0; index < value.length; index++) {
-    hash = Math.imul(hash ^ value.charCodeAt(index), 0x01000193);
-  }
-  return (hash & 0x7fffffff) | 0x80000000 | 0;
-}
-
 /** Raw immutable-global initializer for an i16-backed native literal. */
-function nativeStringLiteralInitInstrs(layout: NativeStringLayout, value: string): Instr[] {
+export function buildNativeWtf16LiteralInitializer(layout: NativeStringLayout, value: string): Instr[] {
   const instrs: Instr[] = [
     { op: "i32.const", value: value.length },
     { op: "i32.const", value: 0 },
@@ -100,24 +90,27 @@ function nativeStringLiteralInitInstrs(layout: NativeStringLayout, value: string
   for (let index = 0; index < value.length; index++) {
     instrs.push({ op: "i32.const", value: value.charCodeAt(index) });
   }
-  instrs.push({
-    op: "array.new_fixed",
-    typeIdx: layout.nativeStrDataTypeIdx,
-    length: value.length,
-  });
-  if (layout.hashedStrTypeIdx >= 0) {
-    instrs.push(
-      { op: "i32.const", value: nativeStringLiteralHash(value) },
-      { op: "i32.const", value: 0 },
-      { op: "ref.null", typeIdx: -18 },
-      { op: "ref.null", typeIdx: -18 },
-      { op: "ref.null", typeIdx: -18 },
-      { op: "struct.new", typeIdx: layout.hashedStrTypeIdx },
-    );
-    return instrs;
-  }
-  instrs.push({ op: "struct.new", typeIdx: layout.nativeStrTypeIdx });
+  instrs.push(
+    { op: "array.new_fixed", typeIdx: layout.nativeStrDataTypeIdx, length: value.length },
+    ...wrapNativeWtf16Literal(layout, value),
+  );
   return instrs;
+}
+
+/**
+ * Wrap `len, off, data` (on the stack) as the literal `value`: the hashed subtype with the compile-time hash when the
+ * layout has one, so a keyed read never re-hashes a literal, else a plain flat string.
+ */
+function wrapNativeWtf16Literal(layout: NativeStringLayout, value: string): Instr[] {
+  if (layout.hashedStrTypeIdx < 0) return [{ op: "struct.new", typeIdx: layout.nativeStrTypeIdx }];
+  return [
+    { op: "i32.const", value: nativeStringLiteralHash(value) },
+    { op: "i32.const", value: 0 },
+    { op: "ref.null", typeIdx: -18 },
+    { op: "ref.null", typeIdx: -18 },
+    { op: "ref.null", typeIdx: -18 },
+    { op: "struct.new", typeIdx: layout.hashedStrTypeIdx },
+  ];
 }
 
 /** Raw immutable-global initializer for an i8-backed UTF-8 literal. */
@@ -178,12 +171,70 @@ function splitOversizedNativeLiteral(value: string): string[] {
   return chunks;
 }
 
-export function buildOversizedNativeStringLiteral(
+function checkOversizedChunks(chunks: readonly string[], globals: readonly number[]): void {
+  if (chunks.length < 2 || chunks.length !== globals.length) throw new Error("invalid native literal chunks");
+}
+
+/**
+ * The Prepared materializer of an oversized literal: the first call copies the chunks into one array, wraps it as the
+ * literal and stores it in `flatGlobal` (a nullable flat string, initially null); every call returns that string, so a
+ * reader never flattens a rope.
+ */
+export function buildOversizedNativeStringFlat(
+  layout: NativeStringLayout,
+  chunks: readonly string[],
+  globals: readonly number[],
+  flatGlobal: number,
+): { locals: LocalDef[]; body: Instr[] } {
+  checkOversizedChunks(chunks, globals);
+  const data = layout.nativeStrDataTypeIdx;
+  let length = 0;
+  const copies: Instr[] = [];
+  chunks.forEach((chunk, index) => {
+    copies.push(
+      { op: "local.get", index: 0 },
+      { op: "i32.const", value: length },
+      { op: "global.get", index: globals[index]! },
+      { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx: NATIVE_STR_FIELD_DATA },
+      { op: "i32.const", value: 0 },
+      { op: "i32.const", value: chunk.length },
+      { op: "array.copy", dstTypeIdx: data, srcTypeIdx: data },
+    );
+    length += chunk.length;
+  });
+  const build: Instr[] = [
+    { op: "i32.const", value: length },
+    { op: "array.new_default", typeIdx: data },
+    { op: "local.set", index: 0 },
+    ...copies,
+    { op: "i32.const", value: length },
+    { op: "i32.const", value: 0 },
+    { op: "local.get", index: 0 },
+    ...wrapNativeWtf16Literal(layout, chunks.join("")),
+    { op: "global.set", index: flatGlobal },
+  ];
+  return {
+    locals: [{ name: "data", type: { kind: "ref", typeIdx: data } }],
+    body: [
+      { op: "global.get", index: flatGlobal },
+      { op: "ref.is_null" },
+      { op: "if", blockType: { kind: "empty" }, then: build },
+      { op: "global.get", index: flatGlobal },
+      { op: "ref.as_non_null" },
+    ],
+  };
+}
+
+/**
+ * The legacy materializer of an oversized literal: a fresh rope of the chunks per call. It stays so JS-environment
+ * output is byte-identical, and goes with the legacy caller.
+ */
+export function buildOversizedNativeStringRope(
   layout: NativeStringLayout,
   chunks: readonly string[],
   globals: readonly number[],
 ): { locals: LocalDef[]; body: Instr[] } {
-  if (chunks.length < 2 || chunks.length !== globals.length) throw new Error("invalid native literal chunks");
+  checkOversizedChunks(chunks, globals);
   const strRef: ValType = { kind: "ref", typeIdx: layout.anyStrTypeIdx };
   const body: Instr[] = [
     { op: "global.get", index: globals[0]! },

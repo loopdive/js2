@@ -25,6 +25,7 @@ import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js"
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { PhysicalFunctionSignature, FunctionReservation } from "../../src/wasm/physical/module-reservations.js";
 import { createEmptyModule } from "../../src/ir/types.js";
+import { reserveNativeRefCells } from "../../src/backend/wasmgc/resources/native-ref-cells.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
 import {
   declareNativeObjectLayouts,
@@ -141,6 +142,8 @@ export function publicRealmClosures(f: ReturnType<typeof publicRealmFoundation>,
       vectorPlan: f.vectorPlan,
       strings: { types: f.stringTypes, key: f.stringTypes.key, utf8Storage: f.stringTypes.utf8Storage },
       ...(state ? { realmState: f.pack } : {}),
+      // (#7519 L0c) A binding a nested function shares lives in a ref cell; reserved as the program consumer does.
+      ...(f.realm.source.refCells.length ? { refCells: reserveNativeRefCells(f.tx, f.realm.source) } : {}),
     };
     const source = beginNativeSourceClosureEmission(f.tx, f.realm.source, carriers, f.requests);
     return { source, carriers, closures: source.types.closures, closurePlan: source.types.closurePlan };

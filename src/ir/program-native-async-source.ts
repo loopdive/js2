@@ -3,7 +3,7 @@
 // Source-bound frontend plans, not runtime authority or physical provider availability.
 import { ts } from "../ts-api.js";
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
-import type { IrPlanningIdentityContext } from "./planning-identity.js";
+import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./planning-identity.js";
 import { requireExactSourceFunctionOwner, requireExactPlanSiteOwner } from "./planning-sites.js";
 import type { IrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { IrPromiseDelayLoweringPlan } from "./promise-delay-lowering.js";
@@ -55,7 +55,7 @@ interface FamilyInput {
   readonly identity: IrPlanningIdentityContext;
   readonly callGraph: IrProgramCallableBindingGraph;
   readonly certifiedDelays: ReadonlyMap<IrUnitId, IrPromiseDelayLoweringPlan>;
-  readonly diagnostic: { active: IrUnitId | undefined };
+  readonly diagnostic: IrPlanningDiagnosticOwner;
 }
 
 interface FunctionFacts {

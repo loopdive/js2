@@ -20,6 +20,7 @@
 import type { WasmFunction } from "../../wasm/model/module-records.js";
 import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../math.js";
 import { MATH_EXP, MATH_LOG } from "./exp-log.js";
+import { INVERSE_TRIG_FUNCTIONS } from "./inverse-trig.js";
 import { MATH_POW } from "./pow.js";
 import { MATH_ROUND, MATH_SIGN } from "./rounding.js";
 import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
@@ -58,6 +59,7 @@ export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
   MATH_EXP,
   MATH_LOG,
   MATH_POW,
+  ...INVERSE_TRIG_FUNCTIONS,
   ...LEGACY_CORE_FUNCTIONS,
   MATH_ROUND,
   MATH_SIGN,

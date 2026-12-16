@@ -37,6 +37,7 @@
  * applied via customElements.whenDefined so load order does not matter.
  */
 import { T262_EDITION_SCOPE_RANK, t262IsEditionScope, t262NormalizeEditionLabel } from "./t262-charts.js";
+import { es5IrCheckpoints } from "./t262-es5-checkpoints.js";
 
 const CONFORMANCE_PROJECT_START = new Date("2026-02-27T00:00:00Z");
 
@@ -146,6 +147,17 @@ export function t262EditionScopeExtract(scope, runs) {
     if (total <= 0) return null;
     return { pass, total, timestampRaw: run.timestamp };
   };
+}
+
+// A checkpoint covers the whole cumulative ES5 scope. Mix it into the
+// existing IR series only at that scope, including when IR is the comparison path.
+export function t262StandaloneHistory(runs, extract, scope, ir, options) {
+  if (scope !== "ES5" || ir !== true) return t262BuildHistoryPoints(runs, extract, options);
+  const observations = (runs ?? []).map(extract);
+  for (const { timestamp, pass, total } of es5IrCheckpoints) {
+    observations.push({ timestampRaw: timestamp, pass, total });
+  }
+  return t262BuildHistoryPoints(observations, (observation) => observation, options);
 }
 
 /**
@@ -432,9 +444,9 @@ class T262ConformanceTrend extends HTMLElement {
         : t262EditionScopeExtract(scope, runs);
 
     const hostPoints = t262ClipLaneAt(t262BuildHistoryPoints(hostRuns, extract(hostRuns)), T262_HOST_LANE_RETIRED_AT);
-    const standalonePoints = t262BuildHistoryPoints(standaloneRuns, extract(standaloneRuns));
+    const standalonePoints = t262StandaloneHistory(standaloneRuns, extract(standaloneRuns), scope, selectedIr);
     // Like IR-only, the other path starts at its first measured run.
-    const otherPathPoints = t262BuildHistoryPoints(otherPathRuns, extract(otherPathRuns), {
+    const otherPathPoints = t262StandaloneHistory(otherPathRuns, extract(otherPathRuns), scope, selectedIr === false, {
       anchorAtProjectStart: false,
     });
     // Only the overall standalone history records `ir_only_pass`.
@@ -472,7 +484,12 @@ class T262ConformanceTrend extends HTMLElement {
       if (lane === "otherPath") item.querySelector(".label").textContent = `${PATH_NAME[!selectedIr]} (its own runs)`;
       item.hidden = (lane === "irOnly" && !isOverallScope) || (lane === "otherPath" && selectedIr === undefined);
       item.dataset.available = String(available);
-      item.querySelector(".note").textContent = available ? "" : "(no history yet)";
+      const showsIr = (lane === "standalone" && selectedIr === true) || (lane === "otherPath" && selectedIr === false);
+      item.querySelector(".note").textContent = available
+        ? scope === "ES5" && showsIr
+          ? "(includes development builds)"
+          : ""
+        : "(no history yet)";
     }
 
     const height = this.getAttribute("height") || "260";

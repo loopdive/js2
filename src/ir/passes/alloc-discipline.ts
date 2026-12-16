@@ -21,10 +21,8 @@ import { type AllocSiteId, type IrInstr, forEachNestedBuffer } from "../nodes.js
  * Inline/monomorphize path — a statically-duplicated allocation is a distinct
  * runtime allocation, so its clone gets a FRESH id (kind/type copied from the
  * source site). Returns `instr` unchanged when there is no registry or the
- * instr carries no `alloc`. Only the top-level `alloc` is forked here; nested
- * bodies are handled by recursing through the caller (inline never splices
- * body-bearing instrs — see canInline). For safety this also forks nested
- * allocs when present.
+ * instr carries no `alloc`. This forks only the current instruction's site.
+ * A pass copying an instruction tree calls it once per copied instruction.
  */
 export function forkAllocInInstr(instr: IrInstr, registry: AllocSiteRegistry | undefined): IrInstr {
   if (!registry) return instr;

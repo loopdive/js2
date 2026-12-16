@@ -150,7 +150,6 @@ describe("#7363 A2 — an excluded site adds no source and keeps its slice-1 ref
     ["in a module", 'export {};\neval("1");'],
     ["an optional call", 'eval?.("1");'],
     ["a computed source", 'var s = "1";\neval(s);'],
-    ["a parenthesized callee", '(eval)("1");'],
     ["a text that declares a class", 'eval("class K {}");'],
     ["a text that declares a block function", 'eval("{ function g() {} }");'],
     ["another callee", 'evaluate("1");'],

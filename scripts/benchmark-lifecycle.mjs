@@ -286,6 +286,81 @@ function validateRuntimeRows(rows, label, keyOf, expectedMode) {
   });
 }
 
+/** (#8054) The compile path every switched benchmark lane measures: the Prepared whole-program path. */
+const PREPARED_COMPILER_PATH = "prepared-ir";
+
+/**
+ * (#8054) The playground sidebar charts measure the Prepared whole-program path and say so on every row, unless the
+ * lane was packaged before the switch (`preSwitch`).
+ */
+function validatePlaygroundRows(rows, label, expectedMode, preSwitch) {
+  const paths = validateRuntimeRows(rows, label, (row) => row.path, expectedMode);
+  if (!preSwitch) for (const [index, row] of rows.entries()) assertPreparedRow(row, `${label}[${index}]`);
+  return paths;
+}
+
+/** (#8054) A row of a series that waits for a capability names the issue it waits for. */
+function assertPausedUntil(row, label) {
+  if (typeof row.pausedUntil !== "string" || !/^#\d+$/.test(row.pausedUntil)) {
+    throw new Error(`${label}.pausedUntil must name the issue it waits for (#NNNN)`);
+  }
+}
+
+/** A failed row explains itself (#3904). */
+function assertFailedError(row, label) {
+  if (typeof row.error !== "string" || row.error.length === 0) {
+    throw new Error(`${label}.error must be a non-empty message on a failed row`);
+  }
+}
+
+/** (#8054) A paused or failed row measured and published nothing: none of the `fields` a measured row carries. */
+function assertNoneOf(row, label, fields) {
+  const kind = row.pausedUntil !== undefined ? "paused" : "failed";
+  for (const field of fields) {
+    if (row[field] !== undefined) throw new Error(`${label}.${field} must be absent on a ${kind} row`);
+  }
+}
+
+/** (#8054) The state of a size or loadtime row: `measured`, `failed`, or the issue a paused row waits for. */
+function rowState(row) {
+  if (row.pausedUntil !== undefined) return row.pausedUntil;
+  return row.status === "failed" ? "failed" : "measured";
+}
+
+/**
+ * (#8054) Validate a size or loadtime row that is paused or failed, and say whether it is one. Such a row carries none
+ * of the `measuredFields`; a measured row was optimized at a named level, which the caller's figures depend on.
+ */
+function isUnmeasuredRow(row, label, measuredFields) {
+  const state = rowState(row);
+  if (state === "measured") {
+    if (row.wasmOptimized !== true) throw new Error(`${label}.wasmOptimized must be true on a measured row`);
+    if (!Number.isSafeInteger(row.wasmOptimizeLevel) || row.wasmOptimizeLevel < 1) {
+      throw new Error(`${label}.wasmOptimizeLevel must name the wasm-opt level on a measured row`);
+    }
+    return false;
+  }
+  if (state === "failed") assertFailedError(row, label);
+  else assertPausedUntil(row, label);
+  assertNoneOf(row, label, measuredFields);
+  return true;
+}
+
+/** (#8054) Every Wasm row of a switched lane was compiled on the Prepared whole-program path. */
+function assertPreparedRow(row, label) {
+  if (row.compilerPath !== PREPARED_COMPILER_PATH) throw new Error(`${label}.compilerPath must be "prepared-ir"`);
+}
+
+/**
+ * (#8054) Wasmtime rows are still compiled by the ordinary pipeline (#8054 leaves this lane for a follow-up). A row
+ * says so; artifacts from before the tag carry no `compilerPath`.
+ */
+function assertOrdinaryRow(row, label) {
+  if (row.compilerPath !== undefined && row.compilerPath !== "ordinary") {
+    throw new Error(`${label}.compilerPath must be "ordinary" until this lane moves to the Prepared path`);
+  }
+}
+
 function validateWasmtimeRows(rows) {
   const scenariosByName = new Map();
   validateRuntimeRows(rows, "benchmarks/results/wasm-host-wasmtime-hot-runtime.json", (row) =>
@@ -295,6 +370,7 @@ function validateWasmtimeRows(rows) {
     if (row.scenario !== "cold" && row.scenario !== "warm") {
       throw new Error(`benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}].scenario must be cold or warm`);
     }
+    assertOrdinaryRow(row, `benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}]`);
     if (!scenariosByName.has(row.name)) scenariosByName.set(row.name, new Set());
     scenariosByName.get(row.name).add(row.scenario);
     finitePositive(row.javyUs, `benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}].javyUs`);
@@ -376,6 +452,32 @@ function validateWasmtimeModuleSizeRows(rows) {
   }
 }
 
+/** (#8054) The lanes `benchmarks/run.ts` measures; `Strategy` in `benchmarks/harness.ts` is the same list. */
+const INTERNAL_STRATEGIES = new Set(["js", "gc-native", "linear-memory"]);
+/** A lane that ended with the JS-host sunset (#8054): it stays readable in history points from before the switch. */
+const RETIRED_HISTORY_STRATEGIES = new Set(["host-call"]);
+
+/** Timing fields a measured row fills; a paused row has a zero median and leaves the others zero or absent. */
+const ROW_TIMINGS = Object.freeze(["totalMs", "avgMs", "p95Ms"]);
+/** Fields only a measured or failed row may carry: a paused row compiled and ran nothing. */
+const MEASUREMENT_FIELDS = Object.freeze(["status", "error", "failedPhase", "binarySize", "compileMs", "optimizeMs"]);
+
+/** (#8054) A paused row is neither a measurement nor a failure. */
+function assertUnmeasured(row, label) {
+  if (row.medianMs !== 0) throw new Error(`${label}.medianMs must be 0 on a paused row`);
+  for (const field of ROW_TIMINGS) {
+    if (row[field] !== undefined && row[field] !== 0) throw new Error(`${label}.${field} must be 0 on a paused row`);
+  }
+  assertNoneOf(row, label, MEASUREMENT_FIELDS);
+}
+
+/** A UTC timestamp exactly as `Date.prototype.toISOString` writes it. */
+function isIsoTimestamp(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
 export function validateInternalSuite(rows) {
   const strategies = new Map();
   validateUniqueRows(
@@ -383,32 +485,38 @@ export function validateInternalSuite(rows) {
     "benchmarks/results/latest.json",
     (row) => (typeof row.name === "string" && typeof row.strategy === "string" ? `${row.name}:${row.strategy}` : null),
     (row, label) => {
-      // (#3904 prerequisite) A benchmark strategy that ERRORED is recorded as a
-      // placeholder row — all-zero timings plus `status: "failed"` and an
-      // `error` message — instead of being dropped from the results entirely.
-      // Such a row is legal but carries no timings, so it is exempt from the
-      // positive-median check while still being required to explain itself.
+      // (#3904) A benchmark strategy that ERRORED is recorded as a placeholder
+      // row — all-zero timings plus `status: "failed"` and an `error` message —
+      // instead of being dropped from the results entirely. (#8054) A Wasm lane
+      // of a series that waits for a capability records `pausedUntil` instead.
+      // Neither carries timings, so both are exempt from the positive-median
+      // check while still being required to explain themselves.
       //
       //   absent row  = strategy not applicable (deliberately skipped)
       //   failed row  = strategy is BROKEN
+      //   paused row  = strategy waits for the named issue
       //
       // Only the `js` reference must always produce a real measurement; a
-      // failed JS row means the comparison itself is meaningless.
-      //
-      // This validator change MUST land on `main` BEFORE the harness starts
-      // emitting such rows. `benchmark-refresh.yml` deliberately validates the
-      // candidate snapshot with the BASELINE's copy of this script on
-      // `pull_request` (see the `lifecycle=` selection in that workflow), so a
-      // PR cannot weaken its own gate. The consequence is that an artifact
-      // FORMAT change cannot go green in the same PR that teaches the validator
-      // about it — hence this split.
+      // failed JS row means the comparison itself is meaningless. (#8054) Every
+      // Wasm row names its compile path, and the only one CI measures is the
+      // Prepared whole-program path.
+      if (!INTERNAL_STRATEGIES.has(row.strategy)) {
+        throw new Error(`${label}.strategy must be one of ${[...INTERNAL_STRATEGIES].join(", ")}`);
+      }
+      if (row.strategy === "js") {
+        if (row.compilerPath !== undefined) throw new Error(`${label}.compilerPath must be absent on the JS row`);
+      } else if (row.compilerPath !== PREPARED_COMPILER_PATH) {
+        throw new Error(`${label}.compilerPath must be "prepared-ir" on a Wasm row`);
+      }
       if (row.status === "failed") {
         if (row.strategy === "js") {
           throw new Error(`${label} records a failed JS reference row; the JS baseline must always measure`);
         }
-        if (typeof row.error !== "string" || row.error.length === 0) {
-          throw new Error(`${label}.error must be a non-empty message on a failed row`);
-        }
+        assertFailedError(row, label);
+      } else if (row.pausedUntil !== undefined) {
+        if (row.strategy === "js") throw new Error(`${label} pauses the JS reference row`);
+        assertPausedUntil(row, label);
+        assertUnmeasured(row, label);
       } else {
         finitePositive(row.medianMs, `${label}.medianMs`);
       }
@@ -421,6 +529,82 @@ export function validateInternalSuite(rows) {
   }
 }
 
+/**
+ * (#8054) `history.json` is the trend series. A point records `compilerPaths` (strategy → path) from the switch to
+ * the Prepared path on, so the step in a series is labelled; a point without it predates the switch. Once a point
+ * names the Prepared path, every later point must too, for every Wasm strategy it measures.
+ */
+export function validateInternalHistory(history) {
+  const label = "benchmarks/results/history.json";
+  if (!Array.isArray(history)) throw new Error(`${label} must contain an array`);
+  let switched = false;
+  let previous = "";
+  for (const [index, point] of history.entries()) {
+    const pointLabel = `${label}[${index}]`;
+    if (!point || !isIsoTimestamp(point.timestamp)) {
+      throw new Error(`${pointLabel}.timestamp must be an ISO 8601 UTC timestamp (YYYY-MM-DDTHH:mm:ss.sssZ)`);
+    }
+    if (point.timestamp < previous) throw new Error(`${pointLabel} is out of timestamp order`);
+    previous = point.timestamp;
+    if (!point.benchmarks || typeof point.benchmarks !== "object" || Array.isArray(point.benchmarks)) {
+      throw new Error(`${pointLabel}.benchmarks must contain an object`);
+    }
+    const paths = point.compilerPaths;
+    if (paths !== undefined) {
+      if (!paths || typeof paths !== "object" || Array.isArray(paths)) {
+        throw new Error(`${pointLabel}.compilerPaths must contain an object`);
+      }
+      for (const [strategy, path] of Object.entries(paths)) {
+        if (strategy === "js" || !INTERNAL_STRATEGIES.has(strategy) || path !== PREPARED_COMPILER_PATH) {
+          throw new Error(
+            `${pointLabel}.compilerPaths.${strategy} must be a Wasm strategy on "${PREPARED_COMPILER_PATH}"`,
+          );
+        }
+      }
+      const measured = new Set(Object.values(point.benchmarks).flatMap((strategies) => Object.keys(strategies ?? {})));
+      for (const strategy of Object.keys(paths)) {
+        if (!measured.has(strategy)) {
+          throw new Error(`${pointLabel}.compilerPaths.${strategy} names a strategy the point does not measure`);
+        }
+      }
+      switched = true;
+    }
+    for (const [name, strategies] of Object.entries(point.benchmarks)) {
+      for (const [strategy, medianMs] of Object.entries(strategies ?? {})) {
+        const rowLabel = `${pointLabel}.benchmarks.${name}.${strategy}`;
+        const known = INTERNAL_STRATEGIES.has(strategy) || (!switched && RETIRED_HISTORY_STRATEGIES.has(strategy));
+        if (!known)
+          throw new Error(`${rowLabel} is not a measured strategy${switched ? " after the Prepared switch" : ""}`);
+        // Failed and paused lanes stay out of the trend series, so every recorded median is a measurement.
+        if (typeof medianMs !== "number" || !Number.isFinite(medianMs) || medianMs <= 0) {
+          throw new Error(`${rowLabel} must be a finite positive median`);
+        }
+        if (switched && strategy !== "js" && paths?.[strategy] !== PREPARED_COMPILER_PATH) {
+          throw new Error(`${rowLabel} follows the Prepared switch but does not name its compile path`);
+        }
+      }
+    }
+  }
+}
+
+/** Figures every measured size row carries. */
+const SIZE_METRICS = Object.freeze([
+  "jsSizeRaw",
+  "jsSizeGzip",
+  "wasmSizeRaw",
+  "wasmSizeGzip",
+  "wasmTotalGzip",
+  "jsParseMs",
+  "wasmCompileMs",
+  "wasmTotalMs",
+]);
+const HOST_JS_METRICS = Object.freeze(["hostJsGzip", "hostJsParseMs"]);
+
+/**
+ * Size rows of the how-it-works snippets and the playground benchmarks, keyed `howItWorks/<name>` and
+ * `benchmarks/<name>`. A paused or failed row (#8054) is included, so the names still pair with the loadtime
+ * manifest; it has no figures, so the figure comparisons skip it. A snapshot that measures no module is rejected.
+ */
 function sizeEntries(document, label) {
   if (!document || typeof document !== "object" || Array.isArray(document)) {
     throw new Error(`${label} must contain an object`);
@@ -445,20 +629,17 @@ function sizeEntries(document, label) {
   for (const [key, row] of rows) {
     if (keys.has(key)) throw new Error(`${label} contains duplicate size row: ${key}`);
     keys.add(key);
-    for (const metric of [
-      "jsSizeRaw",
-      "jsSizeGzip",
-      "wasmSizeRaw",
-      "wasmSizeGzip",
-      "hostJsGzip",
-      "wasmTotalGzip",
-      "jsParseMs",
-      "wasmCompileMs",
-      "hostJsParseMs",
-      "wasmTotalMs",
-    ]) {
-      finitePositive(row[metric], `${label}.${key}.${metric}`);
+    const rowLabel = `${label}.${key}`;
+    assertPreparedRow(row, rowLabel);
+    if (isUnmeasuredRow(row, rowLabel, [...SIZE_METRICS, ...HOST_JS_METRICS])) continue;
+    for (const metric of SIZE_METRICS) finitePositive(row[metric], `${rowLabel}.${metric}`);
+    // A Prepared module is host-free: there is no host JS to ship or parse.
+    for (const metric of HOST_JS_METRICS) {
+      if (row[metric] !== 0) throw new Error(`${rowLabel}.${metric} must be 0 on a host-free module`);
     }
+  }
+  if (!rows.some(([, row]) => rowState(row) === "measured")) {
+    throw new Error(`${label} measures no module: every row is paused or failed`);
   }
   return rows;
 }
@@ -478,7 +659,11 @@ function safeLoadtimeAsset(root, value, extension, label) {
   return path;
 }
 
-function loadtimeArtifactPaths(root, document) {
+/**
+ * The loadtime assets a manifest names, with its rows validated. A lane packaged before the Prepared switch (see
+ * `preSwitchLanes`) only contributes its asset paths.
+ */
+function loadtimeArtifactPaths(root, document, preSwitch) {
   if (!document || typeof document !== "object" || !Array.isArray(document.benchmarks)) {
     throw new Error("benchmarks/results/loadtime-benchmarks.json must contain a benchmarks array");
   }
@@ -492,41 +677,76 @@ function loadtimeArtifactPaths(root, document) {
     if (!row || typeof row.name !== "string" || row.name.length === 0) throw new Error(`${label}.name is missing`);
     if (names.has(row.name)) throw new Error(`Duplicate loadtime benchmark: ${row.name}`);
     names.add(row.name);
+    if (!preSwitch) {
+      assertPreparedRow(row, label);
+      if (isUnmeasuredRow(row, label, ["exportName", "jsUrl", "wasmUrl"])) continue;
+    }
     paths.push(safeLoadtimeAsset(root, row.jsUrl, ".mjs", `${label}.jsUrl`));
     paths.push(safeLoadtimeAsset(root, row.wasmUrl, ".wasm", `${label}.wasmUrl`));
   }
   return [...new Set(paths)].sort();
 }
 
-function validateCanonicalArtifacts(root) {
+/**
+ * (#8054) The lanes that moved to the Prepared path, each with the rows that name a Wasm module's compile path.
+ * `history.json` is not here: its points label the switch themselves (`validateInternalHistory`).
+ */
+const SWITCHED_LANES = Object.freeze({
+  "internal-suite": (root) => {
+    const rows = readJson(resultPath(root, "latest.json"));
+    return Array.isArray(rows) ? rows.filter((row) => row?.strategy !== "js") : rows;
+  },
+  "playground-warm": (root) => readJson(resultPath(root, "playground-benchmark-sidebar.json")),
+  "playground-no-jit": (root) => readJson(resultPath(root, "playground-benchmark-sidebar-no-jit.json")),
+  "size-loadtime": (root) => {
+    const document = readJson(resultPath(root, "size-benchmarks.json"));
+    return [...Object.values(document?.howItWorks ?? {}), ...(document?.benchmarks ?? [])];
+  },
+});
+
+/**
+ * (#8054) The lanes of a snapshot packaged before they moved to the Prepared path: no row names it. Such a lane was
+ * validated by the lifecycle schema that packaged it (benchmark-refresh.yml validates with that revision's script),
+ * so a later check only covers its artifact set and hashes, and `compareSnapshots` reports the switch instead of
+ * comparing figures from two compilers. A lane with any Prepared row gets the full check.
+ */
+function preSwitchLanes(root) {
+  const lanes = new Set();
+  for (const [lane, rowsOf] of Object.entries(SWITCHED_LANES)) {
+    const rows = rowsOf(resolve(root));
+    if (Array.isArray(rows) && !rows.some((row) => row?.compilerPath === PREPARED_COMPILER_PATH)) lanes.add(lane);
+  }
+  return lanes;
+}
+
+function validateCanonicalArtifacts(root, preSwitch = new Set()) {
   const absoluteRoot = resolve(root);
   for (const artifact of BENCHMARK_ARTIFACT_FILES) {
     assertRegularFile(resolve(absoluteRoot, artifact), artifact);
   }
 
   const latest = readJson(resultPath(absoluteRoot, "latest.json"), "benchmarks/results/latest.json");
-  validateInternalSuite(latest);
+  if (!preSwitch.has("internal-suite")) validateInternalSuite(latest);
 
-  const history = readJson(resultPath(absoluteRoot, "history.json"), "benchmarks/results/history.json");
-  if (!Array.isArray(history)) throw new Error("benchmarks/results/history.json must contain an array");
+  validateInternalHistory(readJson(resultPath(absoluteRoot, "history.json"), "benchmarks/results/history.json"));
 
-  const playgroundWarmPaths = validateRuntimeRows(
+  const playgroundWarmPaths = validatePlaygroundRows(
     readJson(
       resultPath(absoluteRoot, "playground-benchmark-sidebar.json"),
       "benchmarks/results/playground-benchmark-sidebar.json",
     ),
     "benchmarks/results/playground-benchmark-sidebar.json",
-    (row) => row.path,
     "warm",
+    preSwitch.has("playground-warm"),
   );
-  const playgroundNoJitPaths = validateRuntimeRows(
+  const playgroundNoJitPaths = validatePlaygroundRows(
     readJson(
       resultPath(absoluteRoot, "playground-benchmark-sidebar-no-jit.json"),
       "benchmarks/results/playground-benchmark-sidebar-no-jit.json",
     ),
     "benchmarks/results/playground-benchmark-sidebar-no-jit.json",
-    (row) => row.path,
     "no-jit",
+    preSwitch.has("playground-no-jit"),
   );
   if (JSON.stringify([...playgroundWarmPaths].sort()) !== JSON.stringify([...playgroundNoJitPaths].sort())) {
     throw new Error("Playground warm and no-JIT artifacts must contain the same benchmark paths");
@@ -544,22 +764,17 @@ function validateCanonicalArtifacts(root) {
     ),
   );
 
-  const sizeDocument = readJson(
-    resultPath(absoluteRoot, "size-benchmarks.json"),
-    "benchmarks/results/size-benchmarks.json",
-  );
-  const sizes = sizeEntries(sizeDocument, "benchmarks/results/size-benchmarks.json");
   const loadtimeDocument = readJson(
     resultPath(absoluteRoot, "loadtime-benchmarks.json"),
     "benchmarks/results/loadtime-benchmarks.json",
   );
-  const loadtimePaths = loadtimeArtifactPaths(absoluteRoot, loadtimeDocument);
-  const sizeBenchmarkNames = new Set(
-    sizes.filter(([key]) => key.startsWith("benchmarks/")).map(([key]) => key.slice("benchmarks/".length)),
-  );
-  const loadtimeBenchmarkNames = new Set(loadtimeDocument.benchmarks.map((row) => row.name));
-  if (JSON.stringify([...sizeBenchmarkNames].sort()) !== JSON.stringify([...loadtimeBenchmarkNames].sort())) {
-    throw new Error("Size and loadtime artifacts must contain the same benchmark names");
+  const sizeLoadtimePreSwitch = preSwitch.has("size-loadtime");
+  const loadtimePaths = loadtimeArtifactPaths(absoluteRoot, loadtimeDocument, sizeLoadtimePreSwitch);
+  if (!sizeLoadtimePreSwitch) {
+    validateSizeLoadtimePairing(
+      readJson(resultPath(absoluteRoot, "size-benchmarks.json"), "benchmarks/results/size-benchmarks.json"),
+      loadtimeDocument,
+    );
   }
 
   for (const path of loadtimePaths) assertRegularFile(path, portablePath(absoluteRoot, path));
@@ -576,6 +791,19 @@ function validateCanonicalArtifacts(root) {
   }
 
   return [...BENCHMARK_ARTIFACT_FILES.map((path) => resolve(absoluteRoot, path)), ...loadtimePaths].sort();
+}
+
+/** Each playground benchmark is in both artifacts, in the same state: measured, failed, or paused for the same issue. */
+function validateSizeLoadtimePairing(sizeDocument, loadtimeDocument) {
+  const states = (rows) => JSON.stringify(rows.map(([name, row]) => [name, rowState(row)]).sort());
+  const sizes = sizeEntries(sizeDocument, "benchmarks/results/size-benchmarks.json")
+    .filter(([key]) => key.startsWith("benchmarks/"))
+    .map(([key, row]) => [key.slice("benchmarks/".length), row]);
+  if (states(sizes) !== states(loadtimeDocument.benchmarks.map((row) => [row.name, row]))) {
+    throw new Error(
+      "Size and loadtime artifacts must list the same benchmarks, each in the same state (measured, failed, or paused until the same issue)",
+    );
+  }
 }
 
 function artifactSetId(path) {
@@ -691,14 +919,15 @@ function validateManifestShape(manifest, expectedSourceSha) {
   }
 }
 
-export function validateSnapshot(snapshot, expectedSourceSha) {
+/** `preSwitch`: lanes a baseline snapshot packaged before the Prepared switch (`preSwitchLanes`). */
+export function validateSnapshot(snapshot, expectedSourceSha, preSwitch = new Set()) {
   const root = resolve(snapshot);
   const manifestPath = resultPath(root, "benchmark-manifest.json");
   assertRegularFile(manifestPath, "benchmarks/results/benchmark-manifest.json");
   const manifest = readJson(manifestPath, "benchmarks/results/benchmark-manifest.json");
   validateManifestShape(manifest, expectedSourceSha);
 
-  const expectedPaths = validateCanonicalArtifacts(root).map((path) => portablePath(root, path));
+  const expectedPaths = validateCanonicalArtifacts(root, preSwitch).map((path) => portablePath(root, path));
   const rows = Array.isArray(manifest.artifacts) ? manifest.artifacts : [];
   const actualPaths = rows.map((row) => row?.path);
   if (
@@ -883,6 +1112,13 @@ function compareSizes(baselineDocument, candidateDocument) {
       regressions.push(`size ${key}: missing candidate row`);
       continue;
     }
+    // A module that was measured and now fails is a regression; one that is now paused waits for a named issue.
+    if (rowState(before) === "measured" && rowState(after) !== "measured") {
+      if (rowState(after) === "failed")
+        regressions.push(`size ${key}: candidate failed: ${after.error.split("\n")[0]}`);
+      else notes.push(`size ${key}: paused until ${after.pausedUntil}`);
+      continue;
+    }
     for (const metric of ["wasmSizeRaw", "wasmSizeGzip", "wasmTotalGzip"]) {
       const oldValue = finitePositiveOrNull(before[metric]);
       const newValue = finitePositiveOrNull(after[metric]);
@@ -907,11 +1143,41 @@ function compareByteGrowth(label, oldValue, newValue, regressions, notes) {
   }
 }
 
-function compareLoadtimeAssets(baselineManifest, candidateManifest) {
+/**
+ * (#8054) Keys of the size rows that are paused or failed on either side. Such a row measured nothing on that side,
+ * so the loadtime comparisons skip it: `compareSizes` already reports a measured module that now fails, and a
+ * paused one waits for a named issue.
+ */
+function unmeasuredSizeKeys(...entryLists) {
+  return new Set(
+    entryLists
+      .flat()
+      .filter(([, row]) => rowState(row) !== "measured")
+      .map(([key]) => key),
+  );
+}
+
+/** (#8054) The loadtime assets of the baseline rows a candidate no longer measures, which it therefore no longer ships. */
+function unmeasuredLoadtimeAssets(baselineRoot, candidateRoot) {
+  const unmeasured = new Set(
+    readJson(resultPath(candidateRoot, "loadtime-benchmarks.json"))
+      .benchmarks.filter((row) => rowState(row) !== "measured")
+      .map((row) => row.name),
+  );
+  return new Set(
+    readJson(resultPath(baselineRoot, "loadtime-benchmarks.json"))
+      .benchmarks.filter((row) => unmeasured.has(row.name))
+      .flatMap((row) => [row.jsUrl, row.wasmUrl])
+      .filter((url) => typeof url === "string")
+      .map((url) => `benchmarks/results/${url}`),
+  );
+}
+
+function compareLoadtimeAssets(baselineManifest, candidateManifest, unmeasuredAssets) {
   const select = (manifest) =>
     new Map(
       manifest.artifacts
-        .filter((row) => row.path.startsWith("benchmarks/results/loadtime/"))
+        .filter((row) => row.path.startsWith("benchmarks/results/loadtime/") && !unmeasuredAssets.has(row.path))
         .map((row) => [row.path, row.bytes]),
     );
   const baseline = select(baselineManifest);
@@ -930,21 +1196,26 @@ function compareLoadtimeAssets(baselineManifest, candidateManifest) {
 }
 
 function compareLoadtimeMeasurements(baselineDocument, candidateDocument) {
-  const toRows = (document, label) =>
-    sizeEntries(document, label).map(([key, row]) => ({
-      key,
-      wasmTotalMs: row.wasmTotalMs,
-      jsParseMs: row.jsParseMs,
-      jsParseBatchSize: row.jsParseBatchSize,
-      wasmCompileMs: row.wasmCompileMs,
-      wasmCompileBatchSize: row.wasmCompileBatchSize,
-      hostJsParseMs: row.hostJsParseMs,
-      hostJsParseBatchSize: row.hostJsParseBatchSize,
-    }));
+  const baselineEntries = sizeEntries(baselineDocument, "baseline loadtime");
+  const candidateEntries = sizeEntries(candidateDocument, "candidate loadtime");
+  const unmeasured = unmeasuredSizeKeys(baselineEntries, candidateEntries);
+  const toRows = (entries) =>
+    entries
+      .filter(([key]) => !unmeasured.has(key))
+      .map(([key, row]) => ({
+        key,
+        wasmTotalMs: row.wasmTotalMs,
+        jsParseMs: row.jsParseMs,
+        jsParseBatchSize: row.jsParseBatchSize,
+        wasmCompileMs: row.wasmCompileMs,
+        wasmCompileBatchSize: row.wasmCompileBatchSize,
+        hostJsParseMs: row.hostJsParseMs,
+        hostJsParseBatchSize: row.hostJsParseBatchSize,
+      }));
   return comparePairedRuntime({
     label: "loadtime",
-    baselineRows: toRows(baselineDocument, "baseline loadtime"),
-    candidateRows: toRows(candidateDocument, "candidate loadtime"),
+    baselineRows: toRows(baselineEntries),
+    candidateRows: toRows(candidateEntries),
     keyOf: (row) => row.key,
     wasmValueOf: (row) => row.wasmTotalMs,
     jsValueOf: (row) => row.jsParseMs,
@@ -1018,45 +1289,81 @@ function toolchainNotes(baselineManifest, candidateManifest) {
 }
 
 export function compareSnapshots(baselineRoot, candidateRoot) {
-  const baselineManifest = validateSnapshot(baselineRoot);
   const candidateManifest = validateSnapshot(candidateRoot);
-  const baselineSize = readJson(resultPath(baselineRoot, "size-benchmarks.json"));
-  const candidateSize = readJson(resultPath(candidateRoot, "size-benchmarks.json"));
-  const comparisons = [
-    comparePairedRuntime({
-      label: "playground-warm",
-      baselineRows: readJson(resultPath(baselineRoot, "playground-benchmark-sidebar.json")),
-      candidateRows: readJson(resultPath(candidateRoot, "playground-benchmark-sidebar.json")),
-      keyOf: (row) => row.path,
-    }),
-    comparePairedRuntime({
-      label: "playground-no-jit",
-      baselineRows: readJson(resultPath(baselineRoot, "playground-benchmark-sidebar-no-jit.json")),
-      candidateRows: readJson(resultPath(candidateRoot, "playground-benchmark-sidebar-no-jit.json")),
-      keyOf: (row) => row.path,
-    }),
-    comparePairedRuntime({
-      label: "wasmtime-hot",
-      baselineRows: readJson(resultPath(baselineRoot, "wasm-host-wasmtime-hot-runtime.json")),
-      candidateRows: readJson(resultPath(candidateRoot, "wasm-host-wasmtime-hot-runtime.json")),
-      keyOf: (row) => (row.name && row.scenario ? `${row.name}:${row.scenario}` : null),
-    }),
-    compareInternalSuite(
-      readJson(resultPath(baselineRoot, "latest.json")),
-      readJson(resultPath(candidateRoot, "latest.json")),
-    ),
-    compareSizes(baselineSize, candidateSize),
-    compareLoadtimeMeasurements(baselineSize, candidateSize),
-    compareCompileOnlyMeasurements(baselineSize, candidateSize),
-    compareLoadtimeAssets(baselineManifest, candidateManifest),
-    compareWasmtimeModuleSizes(
-      readJson(resultPath(baselineRoot, "wasm-host-wasmtime-module-size-per-test.json")),
-      readJson(resultPath(candidateRoot, "wasm-host-wasmtime-module-size-per-test.json")),
-    ),
+  const switched = preSwitchLanes(baselineRoot);
+  const baselineManifest = validateSnapshot(baselineRoot, undefined, switched);
+  const baselineSize = () => readJson(resultPath(baselineRoot, "size-benchmarks.json"));
+  const candidateSize = () => readJson(resultPath(candidateRoot, "size-benchmarks.json"));
+  /** [artifact set, comparison]: a set the baseline packaged before the Prepared switch is not compared. */
+  const lanes = [
+    [
+      "playground-warm",
+      () =>
+        comparePairedRuntime({
+          label: "playground-warm",
+          baselineRows: readJson(resultPath(baselineRoot, "playground-benchmark-sidebar.json")),
+          candidateRows: readJson(resultPath(candidateRoot, "playground-benchmark-sidebar.json")),
+          keyOf: (row) => row.path,
+        }),
+    ],
+    [
+      "playground-no-jit",
+      () =>
+        comparePairedRuntime({
+          label: "playground-no-jit",
+          baselineRows: readJson(resultPath(baselineRoot, "playground-benchmark-sidebar-no-jit.json")),
+          candidateRows: readJson(resultPath(candidateRoot, "playground-benchmark-sidebar-no-jit.json")),
+          keyOf: (row) => row.path,
+        }),
+    ],
+    [
+      "wasmtime-hot-runtime",
+      () =>
+        comparePairedRuntime({
+          label: "wasmtime-hot",
+          baselineRows: readJson(resultPath(baselineRoot, "wasm-host-wasmtime-hot-runtime.json")),
+          candidateRows: readJson(resultPath(candidateRoot, "wasm-host-wasmtime-hot-runtime.json")),
+          keyOf: (row) => (row.name && row.scenario ? `${row.name}:${row.scenario}` : null),
+        }),
+    ],
+    [
+      "internal-suite",
+      () =>
+        compareInternalSuite(
+          readJson(resultPath(baselineRoot, "latest.json")),
+          readJson(resultPath(candidateRoot, "latest.json")),
+        ),
+    ],
+    ["size-loadtime", () => compareSizes(baselineSize(), candidateSize())],
+    ["size-loadtime", () => compareLoadtimeMeasurements(baselineSize(), candidateSize())],
+    ["size-loadtime", () => compareCompileOnlyMeasurements(baselineSize(), candidateSize())],
+    [
+      "size-loadtime",
+      () =>
+        compareLoadtimeAssets(
+          baselineManifest,
+          candidateManifest,
+          unmeasuredLoadtimeAssets(baselineRoot, candidateRoot),
+        ),
+    ],
+    [
+      "wasmtime-module-size",
+      () =>
+        compareWasmtimeModuleSizes(
+          readJson(resultPath(baselineRoot, "wasm-host-wasmtime-module-size-per-test.json")),
+          readJson(resultPath(candidateRoot, "wasm-host-wasmtime-module-size-per-test.json")),
+        ),
+    ],
   ];
+  const comparisons = lanes.filter(([lane]) => !switched.has(lane)).map(([, compare]) => compare());
+  const pathSwitchNotes = [...switched].map(
+    (lane) =>
+      `${lane}: path switched (baseline predates the Prepared path, candidate is "${PREPARED_COMPILER_PATH}"); not compared`,
+  );
   return {
     regressions: comparisons.flatMap((comparison) => comparison.regressions),
     notes: [
+      ...pathSwitchNotes,
       ...comparisons.flatMap((comparison) => comparison.notes),
       ...toolchainNotes(baselineManifest, candidateManifest),
     ],

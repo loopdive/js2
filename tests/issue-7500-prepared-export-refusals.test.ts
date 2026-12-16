@@ -74,13 +74,18 @@ describe("#7500 — Prepared path refuses class and unresolved exports by name",
     ]);
   });
 
+  // (#7840) This compiled on main without its export: no class had a value. The class binding is a value now, and an
+  // export of it is a use #7840 does not take (#7842).
+  it("refuses a default export of a class binding", async () => {
+    await refusedAs("class-export-unsupported", "class C {} export default C;");
+  });
+
   it("keeps #7488's refusal for an exported class whose definition runs code", async () => {
     await refusedAs("class-definition-evaluation", "export class C extends Object {}");
   });
 
   it.each([
     ["export default class {}", "test.js"],
-    ["class C {} export default C;", "test.js"],
     ["function f() {} export { f as g };", "test.js"],
     ["var v = 1; export { v };", "test.js"],
     ["export declare class C {}", "test.ts"],

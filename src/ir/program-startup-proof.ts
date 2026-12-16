@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
+import { isClassMemberDeclaration } from "./class-values.js";
 import type { IrUnitId } from "./identity.js";
 import type { IrModuleInitPlan } from "./module-init-plan.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
@@ -8,7 +9,7 @@ import type { IrPlanningIdentityContext } from "./planning-identity.js";
 /**
  * Reuse the existing post-wasm-start TDZ fact for a complete program. Any
  * source function referenced by startup (including callbacks/function values)
- * is conservatively reachable before startup finishes, as are its callees.
+ * is conservatively reachable before startup finishes, as are its callees, and so is every class member.
  * No declared type or source-name convention proves initialization here.
  */
 export function postStartupCallableUnits(
@@ -42,7 +43,14 @@ export function postStartupCallableUnits(
       if (declaration) inspect(terminal.id, declaration);
     }
   }
-  const early = new Set(startup.flatMap((plan) => (plan.unitId ? [plan.unitId] : [])));
+  // (#7840) A class member runs whenever its class's value is reachable, through any key, which no reference records.
+  const members = identity.inventory.terminalUnits.filter((unit) =>
+    isClassMemberDeclaration(identity.declarationByUnitId.get(unit.id)),
+  );
+  const early = new Set([
+    ...startup.flatMap((plan) => (plan.unitId ? [plan.unitId] : [])),
+    ...members.map((unit) => unit.id),
+  ]);
   const work = [...early];
   for (let index = 0; index < work.length; index++)
     for (const target of references.get(work[index]!) ?? []) {

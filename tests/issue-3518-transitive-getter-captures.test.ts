@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { collectTransitiveClosureCaptures } from "../src/ir/closure-captures.js";
+import { collectFreeBindings } from "../src/ir/closure-captures.js";
 import { sourcePacket } from "./helpers/typed-program-fixtures.js";
 
 function captures(body: string) {
@@ -16,16 +16,35 @@ function captures(body: string) {
   );
   let getter: ts.GetAccessorDeclaration | undefined;
   const visit = (node: ts.Node): void => {
-    if (ts.isGetAccessorDeclaration(node)) getter = node;
+    if (!getter && ts.isGetAccessorDeclaration(node)) getter = node;
     ts.forEachChild(node, visit);
   };
   visit(ast.entryFile);
   expect(getter).toBeDefined();
-  const result = collectTransitiveClosureCaptures(getter!.body!, getter!, ast.checker);
+  const result = collectFreeBindings([getter!.body!], getter!, ast.checker);
   return { referenced: [...result.referenced], written: [...result.written] };
 }
 
 describe("transitive getter environment bindings", () => {
+  it("does not turn a captured read into a write when a local shadows it", () => {
+    expect(captures("{ let captured = 4; captured++; } return captured;")).toEqual({
+      referenced: ["captured"],
+      written: [],
+    });
+  });
+  it("keeps an outer write when another block shadows the same name", () => {
+    expect(captures("{ let captured = 4; captured++; } captured = 7;")).toEqual({
+      referenced: ["captured"],
+      written: ["captured"],
+    });
+  });
+  it.each([
+    "return class extends captured {};",
+    "with ({captured:2}) { return {get [captured](){return 7;}}; }",
+    "with ({captured:2}) { return {get value(){return captured;}}; }",
+  ])("keeps the existing value reference for %s", (body) => {
+    expect(captures(body)).toEqual({ referenced: ["captured"], written: [] });
+  });
   it.each([
     "return function(){return captured;};",
     "return ()=>()=>captured;",

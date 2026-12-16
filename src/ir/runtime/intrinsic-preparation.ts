@@ -11,7 +11,7 @@ import {
 } from "../core/callable-bindings.js";
 import { createIrAsyncPlan } from "../analysis/async-plan.js";
 import { createPreparedIrAsyncRuntime } from "./async-attachment.js";
-import type { IrAsyncPlan } from "../core/async-plan.js";
+import { PLAN_FUNC_KIND, type IrAsyncPlan } from "../core/async-plan.js";
 import {
   asPreparedAsyncHostAdapter,
   isPreparedAsyncHostCapabilityId,
@@ -809,8 +809,9 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
         throw new Error(`IR runtime preparation has no source location for ${fn.unitId}`);
       }
       if (fn.asyncPlan) {
-        if (fn.funcKind !== "async") {
-          throw new Error(`IR async plan owner ${fn.name} is not marked funcKind=async`);
+        const funcKind = PLAN_FUNC_KIND[fn.asyncPlan.kind];
+        if (fn.funcKind !== funcKind) {
+          throw new Error(`IR async plan owner ${fn.name} is not marked funcKind=${funcKind}`);
         }
         if (fn.asyncPlan.ownerUnitId !== fn.unitId) {
           throw new Error(`IR async plan owner mismatch for ${fn.name}: ${fn.asyncPlan.ownerUnitId} != ${fn.unitId}`);
@@ -1035,20 +1036,22 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
     return { ...fn, asyncPlan: plan, asyncRuntime: runtime };
   };
   return Object.freeze({
-    functions: Object.freeze(
-      input.functions.map((fn) => {
-        try {
-          const attached = attachAsyncRuntime(
-            attachProviders(fn, providers, manifest.hostCapabilityRecords, projectClocks),
-          );
-          if (input.builtinDemands) assertNativeAsyncRuntimeCallables(attached);
-          return attached;
-        } catch (error) {
-          if (!input.sourceLocationsByUnit) throw error;
-          throw new IrRuntimeFunctionPreparationError(fn.unitId, error);
-        }
-      }),
-    ),
+    // (#7704) Not frozen: the attached functions can still change, so a frozen array over them would be trusted as
+    // deeply frozen prepared data. The program that receives them freezes them in place, bottom-up
+    // (`freezePreparedIrRuntimeValue`). This handover record is frozen only at the top and is never asked for deep
+    // trust: it is not prepared data.
+    functions: input.functions.map((fn) => {
+      try {
+        const attached = attachAsyncRuntime(
+          attachProviders(fn, providers, manifest.hostCapabilityRecords, projectClocks),
+        );
+        if (input.builtinDemands) assertNativeAsyncRuntimeCallables(attached);
+        return attached;
+      } catch (error) {
+        if (!input.sourceLocationsByUnit) throw error;
+        throw new IrRuntimeFunctionPreparationError(fn.unitId, error);
+      }
+    }),
     manifest,
     providers,
   });

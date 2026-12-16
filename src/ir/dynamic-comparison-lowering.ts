@@ -11,11 +11,7 @@ import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import { asVal, irVal, type IrType, type IrValueId } from "./nodes.js";
-import {
-  onPreparedDynamicLane,
-  storedCarrierValue,
-  type FunctionObjectLoweringHost,
-} from "./function-object-lowering.js";
+import { carrierOperand, onPreparedDynamicLane, type FunctionObjectLoweringHost } from "./function-object-lowering.js";
 import { IR_STRING_COMPARE_FN } from "./runtime-symbols.js";
 import { isEqualityOperator } from "./analysis/operand-admissibility.js";
 import { RELATIONAL_OPERATORS, type RelationalOperator } from "../shared/contracts/dynamic-operator-helpers.js";
@@ -48,19 +44,6 @@ export function comparisonTakesCarrier(
   if ((lt.kind === "dynamic" && rt.kind === "dynamic") || (lt.kind === "string" && rt.kind === "string")) return false;
   const [lv, rv] = [asVal(lt), asVal(rt)];
   return lv === null || rv === null || lv.kind !== rv.kind || lv.kind === "externref";
-}
-
-/**
- * A comparison operand as the dynamic value: as is, or a concrete value stored into the carrier (on the Prepared lane
- * also an object or a closure's function value, `storedCarrierValue`); `null` where it has no carrier.
- */
-export function carrierOperand(
-  value: IrValueId,
-  source: ts.Expression,
-  host: FunctionObjectLoweringHost,
-): IrValueId | null {
-  const carried = storedCarrierValue(value, source, host);
-  return host.builder.typeOf(carried).kind === "dynamic" ? carried : null;
 }
 
 /**

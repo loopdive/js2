@@ -51,6 +51,7 @@ export type IrSyntheticUnitRole =
   | `compiler-unit:${CompilerSourceProducer}:${string}`
   | `stdlib-selfhost:${string}`
   | "runtime-support:number-format-radix"
+  | "runtime-support:property-read-base"
   | "ir-async-state"
   | "lifted-closure"
   | "monomorphization-clone";

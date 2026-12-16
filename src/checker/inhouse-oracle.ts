@@ -74,7 +74,7 @@ export function factKey(fact: TypeFact): string {
     case "array":
       return `array<${factKey(fact.element)}>`;
     case "tuple":
-      return `tuple<${fact.elements.map(factKey).join(",")}>`;
+      return `tuple${fact.fixedLength ? "" : "~"}<${fact.elements.map(factKey).join(",")}>`;
     case "class":
     case "builtin":
       return `${fact.kind}:${fact.name}`;
@@ -598,6 +598,11 @@ export class InHouseOracle implements TypeOracle {
         kind: "tuple",
         elements: node.elements.map((el) =>
           this.factOfTypeNode(ts.isNamedTupleMember(el) ? el.type : (el as ts.TypeNode), depth + 1),
+        ),
+        fixedLength: node.elements.every((el) =>
+          ts.isNamedTupleMember(el)
+            ? el.questionToken === undefined && el.dotDotDotToken === undefined
+            : !ts.isOptionalTypeNode(el) && !ts.isRestTypeNode(el),
         ),
       };
     }

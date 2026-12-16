@@ -11,18 +11,13 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string, fileName: string) {
   const result = await compile(source, { testRuntime: true, fileName, skipSemanticDiagnostics: true });
   expect(result.success).toBe(true);
-  const importObject = (result as { importObject?: WebAssembly.Imports }).importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary!, importObject);
-  (importObject as { __setInstance?: (i: WebAssembly.Instance) => void }).__setInstance?.(instance);
-  return wrapExports(instance, {
-    signatures: (result as { exportSignatures?: unknown }).exportSignatures,
-  }) as Record<string, (...args: unknown[]) => unknown>;
+  const instance = await instantiateWithRuntime(result);
+  return instance.exports as Record<string, any> as Record<string, (...args: unknown[]) => unknown>;
 }
 
 describe("#4618 var-bound class expression keeps the class-object identity", () => {

@@ -2,10 +2,8 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
 import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
-import {
-  planPreparedNativeAsyncFrame,
-  type PreparedNativeAsyncFrameInput,
-} from "../src/ir/program/prepared-native-async-frame-plan.js";
+import { planPreparedNativeAsyncFrame } from "../src/ir/program/prepared-native-async-frame-plan.js";
+import type { PreparedNativeFrameInput } from "../src/ir/program/prepared-async-frame-contracts.js";
 import { planPreparedHostAsyncFrame } from "../src/ir/program/prepared-async-frame-plan.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { irUnitCallableBindingId } from "../src/ir/core/callable-bindings.js";
@@ -34,7 +32,7 @@ beforeAll(() => {
   }
 });
 
-function input(name = "number", replay = false): PreparedNativeAsyncFrameInput {
+function input(name = "number", replay = false): PreparedNativeFrameInput {
   const original = programs.get(name)!;
   const program = replay ? decodePreparedIrProgram(encodePreparedIrProgram(original)) : original;
   const fn = program.runtime[0]!.prepared.functions.find((f) => f.name === "run")!;
@@ -108,7 +106,7 @@ describe("native frame plans from source-owned prepared IR", () => {
   });
   it("rejects host callback publication and missing primary ABI", () => {
     const value = input();
-    expect(planPreparedNativeAsyncFrame({ ...value, callbacks: {} } as PreparedNativeAsyncFrameInput)).toMatchObject({
+    expect(planPreparedNativeAsyncFrame({ ...value, callbacks: {} } as PreparedNativeFrameInput)).toMatchObject({
       kind: "unsupported",
       detail: "native frames cannot publish host callbacks",
     });

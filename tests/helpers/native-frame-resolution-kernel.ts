@@ -29,7 +29,7 @@ import {
   buildArgumentVectorPushLocals,
   buildArgumentVectorPushBody,
 } from "../../src/runtime/wasmgc/values/argument-vector-bodies.js";
-import { buildErrorConstructorBody } from "../../src/runtime/wasmgc/values/error-bodies.js";
+import { fillKernelTypeError, kernelText, kernelTypeErrorFields } from "./kernel-type-error.js";
 const ext = { kind: "externref" } as const,
   i32 = { kind: "i32" } as const;
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -78,15 +78,8 @@ export function reserveFrameResolutionKernel(
     element: i32,
     mutable: false,
   });
-  const text = (value: string): Instr[] => [
-    ...Array.from(value, (c) => num(c.charCodeAt(0))),
-    { op: "array.new_fixed", typeIdx: stringArray.typeIndex, length: value.length },
-    { op: "extern.convert_any" },
-  ];
-  const error = struct(
-    "TypeError",
-    [i32, ext, ext, ext, i32, ext].map((type, index) => ({ name: "field" + index, type, mutable: true })),
-  );
+  const text = (value: string): Instr[] => kernelText(stringArray, value);
+  const error = struct("TypeError", kernelTypeErrorFields);
   const errorName = tx.reserveGlobal("resolution:error-name", "errorName", ext, false);
   const getter = tx.reserveGlobal("resolution:getter", "getter", ext, false);
   const reads = tx.reserveGlobal("resolution:reads", "getterCalls", i32, true);
@@ -149,18 +142,7 @@ export function reserveFrameResolutionKernel(
         ],
       });
       tx.fillFunction(observedState, { locals: [], body: [{ op: "global.get", index: tx.physicalIndex(observed) }] });
-      tx.fillFunction(newError, {
-        locals: [],
-        body: buildErrorConstructorBody(error.typeIndex, 1, 1, {
-          kind: "global",
-          index: tx.physicalIndex(errorName),
-          representation: "externref",
-        }),
-      });
-      tx.fillFunction(typeError, {
-        locals: [],
-        body: [get(0), { op: "any.convert_extern" }, { op: "ref.test", typeIdx: error.typeIndex }],
-      });
+      fillKernelTypeError(tx, { error, errorName, construct: newError, isTypeError: typeError });
       tx.fillFunction(peel, buildPromisePeelValue(null));
       // This explicit finite inventory contains no AnyValue boxes, open objects, fields or arrays with then.
       const inventory = {

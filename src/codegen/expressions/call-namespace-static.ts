@@ -10,7 +10,7 @@
 // Number / Array / String / Object value-type statics). Returns `undefined` when
 // the callee is not one of these, so the caller in calls.ts continues into the
 // receiver-type method dispatch. Moved verbatim: emitted Wasm is byte-identical.
-import { jsonIsPrimitive, jsonReplacerSeesRoot, reserveJsonToJson } from "../json-stringify-carriers.js";
+import { jsonReplacerSeesRoot, reserveJsonToJson } from "../json-stringify-carriers.js";
 import { ts } from "../../ts-api.js";
 import { tryEmitStandalonePerformanceNow } from "../standalone-unavailable-globals.js";
 import { isSymbolType } from "../../checker/type-mapper.js";
@@ -63,7 +63,6 @@ import {
   tryEmitJsonStringifyStatic,
 } from "../json-standalone.js";
 import { canonicalUndefinedExternInstrs, ensureExternStrictEqHelper } from "../any-helpers.js";
-import { compileObjectLiteralAsExternref, materializeStructAsDynamicObject } from "../literals.js";
 import { noteReflectSetReceiverCall } from "../object-runtime-ordinary-set.js"; // (#6651 E6)
 import { compileInternalCallArgument } from "./internal-call-argument.js";
 import { emitCollectionIteratorVec } from "../map-runtime.js";
@@ -87,7 +86,13 @@ import { emitClassReceiverSettle, tryEmitClassReceiverSettleCall } from "../prom
 import { isOrdinaryFunctionCtorArg } from "../promise-class-receiver-drive.js"; // (#5197 r3)
 import { emitStandalonePromiseCombinatorDrive } from "../promise-combinator-drive.js";
 import type { InnerResult } from "../shared.js";
-import { brandExternMethodResult, coerceType, compileExpression, VOID_RESULT } from "../shared.js";
+import {
+  brandExternMethodResult,
+  coerceType,
+  compileExpression,
+  skipTransparentExpressions,
+  VOID_RESULT,
+} from "../shared.js";
 import { compileSpreadCallArgs } from "./extern.js";
 import { emitKnownRestMethodArguments, knownStaticMethodRestInfo } from "./object-method-rest-abi.js";
 import { compileSpreadCallArgsWithArguments } from "./spread-arguments-call.js";
@@ -131,20 +136,13 @@ import {
   tryEmitJsonStringifyPrimitive,
 } from "./calls.js";
 import { isGlobalBuiltinIdentifier } from "./global-builtin-identifier.js";
+import {
+  emitJsonCodecValueAsAnyref,
+  isFlatClosedCodecLiteral,
+  isPlainJsonCodecObjectLiteral,
+  reportJsonProviderRefusal,
+} from "./json-stringify-operand.js";
 import { sourceHasMethodOverride } from "./member-override-scan.js";
-
-function unwrapReflectConstructExpr(value: ts.Expression): ts.Expression {
-  let current = value;
-  while (
-    ts.isParenthesizedExpression(current) ||
-    ts.isAsExpression(current) ||
-    ts.isNonNullExpression(current) ||
-    ts.isTypeAssertionExpression(current)
-  ) {
-    current = current.expression;
-  }
-  return current;
-}
 
 /**
  * (#6651 SN1) Is `value` provably the result of §7.1.18 ToObject, i.e. a call to
@@ -266,7 +264,7 @@ function compilePristineIntrinsicPrototypeCapture(
   fctx: FunctionContext,
   argument: ts.Expression,
 ): ValType | undefined {
-  const value = unwrapReflectConstructExpr(argument);
+  const value = skipTransparentExpressions(argument);
 
   if (
     ts.isIdentifier(value) &&
@@ -284,202 +282,6 @@ function compilePristineIntrinsicPrototypeCapture(
   }
 
   return undefined;
-}
-
-/**
- * Materialize a syntactic array literal as the existing standalone `$ObjVec`
- * carrier consumed by the native JSON codec. Ordinary array lowering chooses a
- * closed typed vec from the literal's first element; that is the right general
- * representation, but `__json_stringify_value` deliberately consumes the
- * universal `$ObjVec` graph used by JSON.parse/object-runtime. Keep this
- * normalization local to JSON.stringify rather than adding another array
- * representation or teaching the codec every typed-vec element ABI.
- */
-function emitJsonArrayLiteralAsObjVec(
-  ctx: CodegenContext,
-  fctx: FunctionContext,
-  literal: ts.ArrayLiteralExpression,
-): void {
-  const { newIdx, pushIdx } = ensureObjVecBuilders(ctx);
-  const vecLocal = allocLocal(fctx, `__json_vec_${fctx.locals.length}`, { kind: "externref" });
-  fctx.body.push({ op: "call", funcIdx: newIdx }, { op: "local.set", index: vecLocal });
-
-  for (const element of literal.elements) {
-    fctx.body.push({ op: "local.get", index: vecLocal });
-    if (ts.isOmittedExpression(element)) {
-      // Array holes stringify as null. A null externref is the codec's
-      // undefined/hole carrier for an array element.
-      fctx.body.push({ op: "ref.null.extern" });
-    } else if (ts.isArrayLiteralExpression(element) && !element.elements.some(ts.isSpreadElement)) {
-      emitJsonArrayLiteralAsObjVec(ctx, fctx, element);
-    } else if (ts.isObjectLiteralExpression(element) && isPlainJsonCodecObjectLiteral(element)) {
-      ensureObjectRuntime(ctx);
-      const elementType = compileObjectLiteralAsExternref(ctx, fctx, element);
-      if (elementType === null) {
-        fctx.body.push({ op: "ref.null.extern" });
-      } else if (elementType.kind !== "externref") {
-        coerceType(ctx, fctx, elementType, { kind: "externref" });
-      }
-    } else {
-      const elementType = compileExpression(ctx, fctx, element, { kind: "externref" });
-      if (elementType === null) {
-        fctx.body.push({ op: "ref.null.extern" });
-      } else if (elementType.kind !== "externref") {
-        coerceType(ctx, fctx, elementType, { kind: "externref" });
-      }
-    }
-    fctx.body.push({ op: "call", funcIdx: pushIdx });
-  }
-
-  fctx.body.push({ op: "local.get", index: vecLocal });
-}
-
-function isPlainJsonCodecObjectLiteral(literal: ts.ObjectLiteralExpression): boolean {
-  return literal.properties.every((property) => {
-    if (ts.isShorthandPropertyAssignment(property)) return true;
-    if (!ts.isPropertyAssignment(property)) return false;
-    return (
-      ts.isIdentifier(property.name) ||
-      ts.isStringLiteral(property.name) ||
-      ts.isNoSubstitutionTemplateLiteral(property.name) ||
-      ts.isNumericLiteral(property.name)
-    );
-  });
-}
-
-/**
- * (#5269 F3) Is this closed-struct initializer FLAT — is every property's VALUE
- * something the shallow materializer can copy across intact?
- *
- * `materializeStructAsDynamicObject` opens the outer struct into a `$Object`,
- * but it copies each field ACROSS AS-IS (`extern.convert_any`). A nested
- * literal is its own closed struct, so the copy hands the codec a value no arm
- * recognises and `SerializeJSONObject` silently DROPS the key:
- * `var o = {a:1, b:{c:2}}; JSON.stringify(o, {})` answered `{"a":1}` where node
- * answers `{"a":1,"b":{"c":2}}` — and where the base compiler REFUSED the shape
- * outright (#1599). A wrong answer is strictly worse than a refusal.
- *
- * (#5269 R2-1) The first cut asked only about the property initializer's
- * SYNTACTIC KIND, so it saw through the BINDING (`variableInitializerOf` on the
- * `var o = …`) but not through the property VALUE. Six spellings still dropped
- * the key — a nested object reached through an identifier, a shorthand, a
- * parenthesis, a `const`/`let`, a call result, a conditional. So the test now
- * RESOLVES each value the same way the binding is resolved, and — this is the
- * load-bearing half — treats anything it cannot resolve (call result,
- * conditional, parameter, property access) as NOT flat.
- *
- * Refusing conservatively is right here: base refused ALL of these shapes, so a
- * false "not flat" costs only a refusal that already existed, while a false
- * "flat" silently loses data.
- */
-function isFlatClosedCodecLiteral(ctx: CodegenContext, literal: ts.ObjectLiteralExpression): boolean {
-  const valueIsFlat = (expr: ts.Expression, depth: number): boolean => {
-    // Bounded: a resolution chain this long is pathological, and refusing is
-    // the safe answer anyway.
-    if (depth > 4) return false;
-    let value: ts.Expression = expr;
-    while (
-      ts.isParenthesizedExpression(value) ||
-      ts.isAsExpression(value) ||
-      ts.isTypeAssertionExpression(value) ||
-      ts.isNonNullExpression(value) ||
-      ts.isSatisfiesExpression(value)
-    ) {
-      value = value.expression;
-    }
-    // A literal of either kind is the original defect.
-    if (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value)) return false;
-    // An identifier is flat only if what it is BOUND to is flat. An identifier
-    // with no resolvable initializer (a parameter, an import, a reassigned
-    // binding) is not something this can reason about — refuse.
-    if (ts.isIdentifier(value)) {
-      const init = ctx.oracle.variableInitializerOf(value);
-      return init === undefined ? false : valueIsFlat(init, depth + 1);
-    }
-    // Primitives are the only values the shallow copy is known to carry.
-    return (
-      ts.isStringLiteral(value) ||
-      ts.isNoSubstitutionTemplateLiteral(value) ||
-      ts.isNumericLiteral(value) ||
-      value.kind === ts.SyntaxKind.TrueKeyword ||
-      value.kind === ts.SyntaxKind.FalseKeyword ||
-      value.kind === ts.SyntaxKind.NullKeyword ||
-      (ts.isPrefixUnaryExpression(value) &&
-        value.operator === ts.SyntaxKind.MinusToken &&
-        ts.isNumericLiteral(value.operand))
-    );
-  };
-
-  return literal.properties.every((property) => {
-    // `{ a: 1, c }` — the shorthand's VALUE is the binding `c` names, which is
-    // exactly the spelling that slipped through before.
-    if (ts.isShorthandPropertyAssignment(property)) return valueIsFlat(property.name, 0);
-    if (!ts.isPropertyAssignment(property)) return false;
-    return valueIsFlat(property.initializer, 0);
-  });
-}
-
-/**
- * Normalize the bounded JSON.stringify value shapes into the existing codec's
- * `anyref` ABI. This keeps literal-carrier selection out of the namespace
- * dispatcher and gives compact/replacer routes one identical conversion path.
- */
-function emitJsonCodecValueAsAnyref(
-  ctx: CodegenContext,
-  fctx: FunctionContext,
-  value: ts.Expression,
-  opts?: { materializeClosedStruct?: boolean },
-): boolean {
-  const unwrapped = unwrapReflectConstructExpr(value);
-  let valueType: ValType | null = { kind: "externref" };
-  if (ts.isArrayLiteralExpression(unwrapped) && !unwrapped.elements.some(ts.isSpreadElement)) {
-    emitJsonArrayLiteralAsObjVec(ctx, fctx, unwrapped);
-  } else if (ts.isObjectLiteralExpression(unwrapped) && isPlainJsonCodecObjectLiteral(unwrapped)) {
-    ensureObjectRuntime(ctx);
-    valueType = compileObjectLiteralAsExternref(ctx, fctx, unwrapped);
-  } else {
-    // (#5269 G-3) A `var o = {…}` binding lowers to a CLOSED struct, which the
-    // codec's value ladder has no arm for — it serialises as the literal
-    // `null`. The replacer routes reach this with the binding's identifier
-    // (the static fold, which resolves the literal, is skipped whenever a
-    // replacer is observable), so open the struct into a `$Object` first.
-    // Narrow on purpose: only an identifier whose own initializer is a plain
-    // object literal, never a vec / class instance / dynamic value.
-    const closedLiteralInit =
-      (opts?.materializeClosedStruct ?? false) && ts.isIdentifier(unwrapped)
-        ? ctx.oracle.variableInitializerOf(unwrapped)
-        : undefined;
-    const closedLiteralStruct =
-      closedLiteralInit !== undefined &&
-      ts.isObjectLiteralExpression(closedLiteralInit) &&
-      isPlainJsonCodecObjectLiteral(closedLiteralInit);
-    if (closedLiteralStruct) {
-      const raw = compileExpression(ctx, fctx, value);
-      if (raw === null) return false;
-      const mat =
-        (raw.kind === "ref" || raw.kind === "ref_null") && materializeStructAsDynamicObject(ctx, fctx, raw.typeIdx);
-      if (mat) {
-        valueType = { kind: "externref" };
-      } else {
-        valueType = raw;
-      }
-    } else if (jsonIsPrimitive(ctx, unwrapped)) {
-      valueType = compileExpression(ctx, fctx, value, { kind: "externref" });
-      if (valueType !== null && valueType.kind !== "externref") {
-        coerceType(ctx, fctx, valueType, { kind: "externref" });
-        valueType = { kind: "externref" };
-      }
-    } else {
-      valueType = compileExpression(ctx, fctx, value, { kind: "anyref" });
-    }
-  }
-  if (valueType === null) return false;
-  if (valueType.kind === "externref" || valueType.kind === "ref_extern") {
-    fctx.body.push({ op: "any.convert_extern" });
-  } else if (valueType.kind !== "anyref") {
-    coerceType(ctx, fctx, valueType, { kind: "anyref" });
-  }
-  return true;
 }
 
 /**
@@ -562,7 +364,7 @@ function jsonValueIsProxyShaped(ctx: CodegenContext, value: ts.Expression): bool
   const seen = new Set<ts.Node>();
   const walk = (node: ts.Expression | undefined, depth: number): boolean => {
     if (node === undefined || depth > 4) return false;
-    const expr = unwrapReflectConstructExpr(node);
+    const expr = skipTransparentExpressions(node);
     if (seen.has(expr)) return false;
     seen.add(expr);
     // `new Proxy(target, handler)`
@@ -597,7 +399,7 @@ function isOrdinaryFunctionLike(node: ts.Node | undefined): boolean {
 }
 
 function isStaticallyConstructible(ctx: CodegenContext, value: ts.Expression): boolean {
-  const expr = unwrapReflectConstructExpr(value);
+  const expr = skipTransparentExpressions(value);
   if (isOrdinaryFunctionLike(expr) || ts.isClassExpression(expr)) return true;
   if (!ts.isIdentifier(expr)) return false;
   // (#5158) An ambient global function the spec gives no [[Construct]]
@@ -640,7 +442,7 @@ function isStaticallyConstructible(ctx: CodegenContext, value: ts.Expression): b
     return true;
   }
   if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer) {
-    const init = unwrapReflectConstructExpr(declaration.initializer);
+    const init = skipTransparentExpressions(declaration.initializer);
     // The original Test262 realm shim returns the current global. Its
     // `new other.Function()` constructor value is still statically known to
     // implement [[Construct]], even though its native value carrier is opaque.
@@ -656,8 +458,8 @@ function isStaticallyConstructible(ctx: CodegenContext, value: ts.Expression): b
 }
 
 function sameReflectConstructTarget(a: ts.Expression, b: ts.Expression): boolean {
-  const left = unwrapReflectConstructExpr(a);
-  const right = unwrapReflectConstructExpr(b);
+  const left = skipTransparentExpressions(a);
+  const right = skipTransparentExpressions(b);
   return ts.isIdentifier(left) && ts.isIdentifier(right) && left.text === right.text;
 }
 
@@ -667,7 +469,7 @@ function assignedNewTargetPrototype(
   value: ts.Expression,
   before: number,
 ): ts.Expression | undefined {
-  const target = unwrapReflectConstructExpr(value);
+  const target = skipTransparentExpressions(value);
   if (!ts.isIdentifier(target)) return undefined;
   const targetSymbol = ctx.checker.getSymbolAtLocation(target);
   let found: ts.Expression | undefined;
@@ -690,12 +492,12 @@ function assignedNewTargetPrototype(
 }
 
 function isEmptyOrdinaryFunction(value: ts.Expression): boolean {
-  const target = unwrapReflectConstructExpr(value);
+  const target = skipTransparentExpressions(value);
   return ts.isFunctionExpression(target) && target.body.statements.length === 0 && isOrdinaryFunctionLike(target);
 }
 
 function isDefinitelyPrimitivePrototype(ctx: CodegenContext, value: ts.Expression): boolean {
-  const expr = unwrapReflectConstructExpr(value);
+  const expr = skipTransparentExpressions(value);
   if (
     expr.kind === ts.SyntaxKind.NullKeyword ||
     expr.kind === ts.SyntaxKind.UndefinedKeyword ||
@@ -2272,7 +2074,7 @@ export function compileNamespaceStaticCall(
       const targetArg = expr.arguments[0];
       const listArg = expr.arguments[1];
       const newTargetArg = expr.arguments[2];
-      const unwrappedList = listArg === undefined ? undefined : unwrapReflectConstructExpr(listArg);
+      const unwrappedList = listArg === undefined ? undefined : skipTransparentExpressions(listArg);
       // (#6651 cluster F, slice F2) §28.1.2 step 1 — `IsConstructor(target)`.
       // The arm below checks IsConstructor on the NEWTARGET (`Reflect.construct
       // newTarget is not a constructor`) and never on the TARGET, so
@@ -2346,7 +2148,7 @@ export function compileNamespaceStaticCall(
         distinctNewTarget && staticNewTargetProto === undefined
           ? classifyRuntimeNewTargetSite(
               ctx,
-              unwrapReflectConstructExpr(targetArg),
+              skipTransparentExpressions(targetArg),
               unwrappedList.elements as readonly ts.Expression[],
               newTargetArg!,
             )
@@ -2356,7 +2158,7 @@ export function compileNamespaceStaticCall(
       const objectProtoDefault =
         staticNewTargetProto !== undefined &&
         isDefinitelyPrimitivePrototype(ctx, staticNewTargetProto) &&
-        preparePrimitiveNewTargetDefault(ctx, fctx, unwrapReflectConstructExpr(targetArg));
+        preparePrimitiveNewTargetDefault(ctx, fctx, skipTransparentExpressions(targetArg));
       const refuseDistinctNewTarget = distinctNewTarget && staticNewTargetProto === undefined && !runtimeNewTargetProto;
       let ntValueLocal: number | undefined;
       if (runtimeNewTargetProto) {
@@ -2426,7 +2228,7 @@ export function compileNamespaceStaticCall(
         tryEmitOrdinaryConstructWithNewTarget(
           ctx,
           fctx,
-          unwrapReflectConstructExpr(targetArg),
+          skipTransparentExpressions(targetArg),
           unwrappedList.elements as readonly ts.Expression[],
           ntValueLocal!,
         )
@@ -2435,7 +2237,7 @@ export function compileNamespaceStaticCall(
       }
 
       // (#6775 S6) ArrayBuffer reads NewTarget.prototype BEFORE allocating.
-      const abTarget = unwrapReflectConstructExpr(targetArg);
+      const abTarget = skipTransparentExpressions(targetArg);
       const abPreRead =
         runtimeNewTargetProto &&
         ts.isIdentifier(abTarget) &&
@@ -2529,7 +2331,7 @@ export function compileNamespaceStaticCall(
         { op: "struct.set", typeIdx, fieldIdx },
       ];
       const carrierArms: Instr[] = [];
-      const unwrappedTarget = unwrapReflectConstructExpr(targetArg);
+      const unwrappedTarget = skipTransparentExpressions(targetArg);
       const isStaticDataView = ts.isIdentifier(unwrappedTarget) && unwrappedTarget.text === "DataView";
       if (isStaticDataView && ctx.dvWindowTypeIdx >= 0) {
         carrierArms.push(...setCarrierProto(ctx.dvWindowTypeIdx, 3));
@@ -2766,21 +2568,19 @@ export function compileNamespaceStaticCall(
       // locals / late imports / errors the probe allocated — via the #1919
       // helper (a raw `body.length =` rollback would leak a phantom late
       // import); the (#2922) dynamic path below then decides whether to take
-      // the probed shape at runtime or keep the host fallthrough
-      // byte-unchanged (f64-backed `number[]` vecs outside the bounded R3-2
-      // observable arm, strings, native generators).
+      // the probed shape at runtime or keep the host fallthrough (strings,
+      // native generators); f64-backed `number[]` vecs outside the bounded
+      // R3-2 observable arm are refused (#7854).
       if (nativeCombinatorEligible && arg0 !== undefined) {
         const snap = snapshotSpeculative(ctx, fctx);
         const argType = compileExpression(ctx, fctx, arg0);
         const vecShape = resolveExternrefVecArg(ctx, argType);
-        // R3-2's direct VEC admission also includes native `number[]`
-        // carriers, but only when the observable protocol is active. The
-        // runtime loop boxes each f64 slot as it consumes it; it deliberately
-        // does not copy the vector ahead of `Call(resolve, …)` because an
-        // earlier resolve call may mutate a later element.
-        const f64VecShape = observableCombinator ? resolveF64VecArg(ctx, argType) : null;
-        const observableF64Vec = f64VecShape !== null;
-        const admittedVecShape = vecShape ?? f64VecShape;
+        // R3-2's direct VEC admission also includes native `number[]` carriers, but only when the observable
+        // protocol is active. The runtime loop boxes each f64 slot as it consumes it; it deliberately does not copy
+        // the vector ahead of `Call(resolve, …)` because an earlier resolve call may mutate a later element.
+        const f64Vec = resolveF64VecArg(ctx, argType);
+        const observableF64Vec = observableCombinator && f64Vec !== null;
+        const admittedVecShape = vecShape ?? (observableF64Vec ? f64Vec : null);
         if (admittedVecShape) {
           if (observableF64Vec) {
             ensureLateImport(ctx, "__box_number", [{ kind: "f64" }], [{ kind: "externref" }]);
@@ -2801,9 +2601,15 @@ export function compileNamespaceStaticCall(
             observableCombinator ? { observableResolve: true, boxF64Elements: observableF64Vec } : undefined,
           );
         }
-        // Didn't lower as an externref vec — roll back, then either take the
-        // (#2922 arms 2+3) dynamic path or fall through to the host path.
+        // Didn't lower as an externref vec — roll back, then refuse a `number[]` (#7854), take the
+        // (#2922 arms 2+3) dynamic path, or fall through to the host path.
         rollbackSpeculative(ctx, fctx, snap);
+        if (f64Vec !== null) {
+          // No native arm boxes these elements yet, and `env.Promise_*` is retired (#6979).
+          reportError(ctx, expr, `Codegen error: Promise.${methodName} over a number[] has no native lowering yet.`);
+          fctx.body.push({ op: "ref.null.extern" });
+          return { kind: "externref" };
+        }
         if (isDynamicCombinatorArgEligible(ctx, argType, arg0)) {
           // (#6651 D2b) all/race step the iterator in spec order instead of draining it.
           const driven = isPromiseSubclassReceiver
@@ -2929,7 +2735,7 @@ export function compileNamespaceStaticCall(
     expr.arguments.length <= 2
   ) {
     const settleKind = propAccess.expression.name.text === "reject" ? "reject" : "resolve";
-    const ctorArg = unwrapReflectConstructExpr(expr.arguments[0]!);
+    const ctorArg = skipTransparentExpressions(expr.arguments[0]!);
     const isOrdinaryCtorDecl = isOrdinaryFunctionCtorArg(ctx, expr.arguments[0]!); // (#5197 r3) shared with the drive
     if (isOrdinaryCtorDecl) {
       const snap = snapshotSpeculative(ctx, fctx);
@@ -3293,22 +3099,6 @@ export function compileNamespaceStaticCall(
             replacerArg.kind === ts.SyntaxKind.NullKeyword ||
             (ts.isIdentifier(replacerArg) && replacerArg.text === "undefined") ||
             replacerIgnored;
-          // (#1599) Only a TUPLE (a closed positional struct no codec arm reads)
-          // keeps the refusal; vecs normalise into the `$ObjVec` arm (#4085).
-          const isTupleValue = ctx.oracle.typeFactOf(expr.arguments[0]!).kind === "tuple";
-          const valueExpression = unwrapReflectConstructExpr(expr.arguments[0]!);
-          const arrayLiteralForCodec =
-            ts.isArrayLiteralExpression(valueExpression) && !valueExpression.elements.some(ts.isSpreadElement)
-              ? valueExpression
-              : undefined;
-          // (#5269 G-2) `new Proxy([], h)` is typed `never[]`, so the array-typed
-          // refusal above claimed every proxy-of-an-array before the codec could
-          // see it. A Proxy carrier is NOT a closed typed vec — it is the opaque
-          // `$Proxy` struct the codec now walks through its traps — so the
-          // refusal's rationale does not apply to it. Narrow, deliberately
-          // expression-shaped: only the two spellings the Proxy front guards can
-          // actually produce statically.
-          const proxyShapedValue = jsonValueIsProxyShaped(ctx, expr.arguments[0]!);
           // (#2166 PR-B) Resolve a static `space` argument to the §25.5.2
           // indent unit ("gap"). `undefined` space → compact (gap ""). A
           // *dynamic* space arg stays unresolved → keep the refusal below
@@ -3319,11 +3109,7 @@ export function compileNamespaceStaticCall(
             const staticSpace = staticSpaceValue(ctx, spaceArg);
             gap = staticSpace === undefined ? undefined : jsonGapFromStaticSpace(staticSpace);
           }
-          if (
-            replacerNullish &&
-            gap !== undefined &&
-            (!isTupleValue || arrayLiteralForCodec !== undefined || proxyShapedValue)
-          ) {
+          if (replacerNullish && gap !== undefined) {
             if (!emitJsonCodecValueAsAnyref(ctx, fctx, expr.arguments[0]!)) return null;
             if (replacerIgnored) compileExpressionForEffect(ctx, fctx, replacerArg!);
             emitJsonStringifyValue(ctx);
@@ -3346,12 +3132,7 @@ export function compileNamespaceStaticCall(
           // replacer is a key allowlist. Both route to the dynamic codec via
           // __json_stringify_root_replacer. The value must be a plain object
           // graph (PR-A scope — not array-like); a dynamic space still refuses.
-          if (
-            !replacerNullish &&
-            gap !== undefined &&
-            (!isTupleValue || arrayLiteralForCodec !== undefined || proxyShapedValue) &&
-            replacerArg !== undefined
-          ) {
+          if (!replacerNullish && gap !== undefined && replacerArg !== undefined) {
             const replacerCallable =
               ts.isArrowFunction(replacerArg) ||
               ts.isFunctionExpression(replacerArg) ||
@@ -3381,7 +3162,7 @@ export function compileNamespaceStaticCall(
               // undefined` puts it back on the refusal path until the
               // materializer can recurse.
               {
-                const arg0 = unwrapReflectConstructExpr(expr.arguments[0]!);
+                const arg0 = skipTransparentExpressions(expr.arguments[0]!);
                 const init = ts.isIdentifier(arg0) ? ctx.oracle.variableInitializerOf(arg0) : undefined;
                 if (
                   init !== undefined &&
@@ -3398,17 +3179,15 @@ export function compileNamespaceStaticCall(
                   // none of them naming JSON. Same message, `sticky` flag and
                   // `return null` shape as the Phase-1 refusal below, which is
                   // what base emitted for these shapes.
-                  reportError(
+                  reportJsonProviderRefusal(
                     ctx,
                     expr,
-                    `Codegen error: JSON.${method} of this value is not yet supported by the native JSON provider (#1599). ` +
-                      `The dynamic-replacer route opens only the OUTER struct of a variable-bound object literal, so it ` +
+                    method,
+                    `The dynamic-replacer route opens only the OUTER struct of a variable-bound object literal, so it ` +
                       `is taken only when every property value is provably a flat primitive; a value this pass cannot ` +
                       `resolve to one — a nested object or array, a call result, a conditional — would be dropped from ` +
                       `the output, so the shape is refused instead. Use a literal with flat primitive property values, ` +
                       `or a callable/array-literal replacer, for now.`,
-                    "error",
-                    { sticky: true },
                   );
                   return null;
                 }
@@ -3585,22 +3364,13 @@ export function compileNamespaceStaticCall(
       // (objects, arrays, strings, and all `JSON.parse`) needs the pure-Wasm
       // codec from Phase 2, which is not yet implemented. Emit a clear
       // compile error rather than a module that traps at instantiation.
-      reportError(
+      reportJsonProviderRefusal(
         ctx,
         expr,
-        `Codegen error: JSON.${method} of this value is not yet supported by the native JSON provider (#1599). ` +
-          `Pure-Wasm JSON.stringify of null/undefined/boolean works standalone; ` +
+        method,
+        `Pure-Wasm JSON.stringify of null/undefined/boolean works standalone; ` +
           `numbers, objects, arrays, strings, and JSON.parse require the Phase 2 pure-Wasm codec (#1599 Phase 2). ` +
           `Avoid this JSON shape when native semantic providers are selected for now.`,
-        "error",
-        // (#3725) STICKY. This `reportError(...); return null` pair is a
-        // deliberate refusal, but `return null` is indistinguishable from an
-        // ordinary probe miss at `compileExpression`'s rollback, which
-        // truncated the diagnostic and substituted a default value. The
-        // observable result was the opposite of a refusal: `JSON.stringify` of
-        // a closed typed-vec compiled to a clean, zero-import standalone module
-        // that trapped on every call ("dereferencing a null pointer").
-        { sticky: true },
       );
       return null;
     }

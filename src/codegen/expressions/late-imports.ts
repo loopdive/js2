@@ -109,8 +109,8 @@ function refuseStandaloneObjectImport(ctx: CodegenContext, name: string): boolea
   // "no silent fall-back to a half-working runtime").
   reportErrorNoNode(
     ctx,
-    `Codegen error: '${name}' (dynamic-shape object/property operation) is not ` +
-      `yet supported in --target standalone (#1472 Phase B). Use a typed object ` +
+    `Codegen error: '${name}' (dynamic-shape object/property operation) has no ` +
+      `native lowering yet (#1472 Phase B). Use a typed object ` +
       `literal or class instance for fast-path codegen, which compiles to ` +
       `struct.get/struct.set with no JS host imports.`,
   );

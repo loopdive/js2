@@ -11,6 +11,11 @@ import {
   irClosureMethodReference,
 } from "./core/closure-invocation-callables.js";
 import { IrUnsupportedError } from "./outcomes.js";
+import {
+  requireIrPlanningOwnerUnitId,
+  type IrPlanningDiagnosticOwner,
+  type IrPlanningIdentityContext,
+} from "./planning-identity.js";
 import { assertSourceClosureInvocationEffects } from "./source-closure-invocation-effects.js";
 import {
   sourceClosureLiteralBinding,
@@ -45,7 +50,8 @@ export function fixedClosureParameters(
   if (
     node.parameters.length !== signature.params.length ||
     node.parameters.some(
-      (p) => p.dotDotDotToken || p.questionToken || !ts.isIdentifier(p.name) || p.name.text === "this",
+      // (#7928) A binding pattern is one fixed parameter, destructured in the entry.
+      (p) => p.dotDotDotToken || p.questionToken || (ts.isIdentifier(p.name) && p.name.text === "this"),
     )
   )
     return {};
@@ -55,7 +61,13 @@ export function fixedClosureParameters(
   return { parameters: { kind: "fixed", count: node.parameters.length, publicLength } };
 }
 
-function candidate(checker: ts.TypeChecker, expression: ts.CallExpression): SourceClosureInvocationPlan | undefined {
+type SourceClosureInvocationSite = Pick<SourceClosureInvocationPlan, "callee" | "declaration" | "method">;
+
+/** A `.call`/`.apply` of a source closure literal: the site this planner owns, before any of its refusals. */
+function invocationSite(
+  checker: ts.TypeChecker,
+  expression: ts.CallExpression,
+): SourceClosureInvocationSite | undefined {
   const access = expression.expression;
   if (
     !ts.isPropertyAccessExpression(access) ||
@@ -64,10 +76,16 @@ function candidate(checker: ts.TypeChecker, expression: ts.CallExpression): Sour
   )
     return undefined;
   const declaration = sourceClosureLiteralBinding(checker, access.expression);
-  if (!declaration) return undefined;
+  return declaration && { callee: access.expression, declaration, method: access.name.text };
+}
+
+function planInvocation(
+  checker: ts.TypeChecker,
+  expression: ts.CallExpression,
+  { callee, declaration, method }: SourceClosureInvocationSite,
+): SourceClosureInvocationPlan {
   if (expression.questionDotToken || expression.arguments.some(ts.isSpreadElement))
     unsupported("optional or spread invocation needs its actual producer");
-  const method = access.name.text;
   let args: readonly ts.Expression[];
   if (method === "call") args = expression.arguments.slice(1);
   else {
@@ -80,7 +98,7 @@ function candidate(checker: ts.TypeChecker, expression: ts.CallExpression): Sour
   }
   return {
     expression,
-    callee: access.expression,
+    callee,
     declaration,
     method,
     receiver: expression.arguments[0],
@@ -89,22 +107,36 @@ function candidate(checker: ts.TypeChecker, expression: ts.CallExpression): Sour
   };
 }
 
-/** Conservative whole-source effect proof: no unknown call, getter, escape or prototype/member mutation. */
+/**
+ * Conservative whole-source effect proof: no unknown call, getter, escape or prototype/member mutation. A site's own
+ * refusal is located at its unit; the whole-source proof has no site of its own and refuses on behalf of the first
+ * certified one (#7814). The caller's cursor is restored, so a later planning step keeps its own fallback owner.
+ */
 export function prepareSourceClosureInvocations(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
+  identity: IrPlanningIdentityContext,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan> {
+  const fallback = diagnostic.active;
+  const locate = (site: ts.CallExpression) => (diagnostic.active = requireIrPlanningOwnerUnitId(identity, site));
   const plans = new Map<ts.CallExpression, SourceClosureInvocationPlan>();
   const discover = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      const plan = candidate(checker, node);
-      if (plan) plans.set(node, plan);
+      const site = invocationSite(checker, node);
+      if (site) {
+        locate(node);
+        plans.set(node, planInvocation(checker, node, site));
+      }
     }
     ts.forEachChild(node, discover);
   };
   sources.forEach(discover);
-  if (!plans.size) return plans;
-  assertSourceClosureInvocationEffects(checker, sources, plans);
+  if (plans.size) {
+    locate(plans.keys().next().value!);
+    assertSourceClosureInvocationEffects(checker, sources, plans);
+  }
+  diagnostic.active = fallback;
   return plans;
 }
 

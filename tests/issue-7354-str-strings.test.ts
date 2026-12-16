@@ -14,7 +14,6 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { abortsAtRunTime } from "./helpers/prepared-node-agreement.js";
 
 const options = (fileName: string, target: "standalone" | "gc" = "standalone"): Test262CompileOptions =>
   ({
@@ -146,13 +145,12 @@ describe("#7354 Str 1 — typed strings through the presentation", () => {
 
   // (#7354 L0b) A reassigned string local lives in the carrier now (tests/issue-7354-l0b-expressions.test.ts).
 
-  // (#7354 C2, C2-D1) The home may also hold `undefined` or `null`, whose arm answers, so the string's arm aborts (a
-  // string's own `length` comes with arrays, #7352); it refused at compile time before C2.
-  it(
-    "ends the length of a string held in a script var's dynamic home at the run-time abort",
-    () => abortsAtRunTime('var s = "ab";\nvar n = s.length;'),
-    180_000,
-  );
+  // (#7354 C2, C2-D1) The home may also hold `undefined` or `null`, whose arm answers; (#7693) the string's arm reads
+  // its own `length` (it was the run-time abort, and a compile-time refusal before C2).
+  it("reads the length of a string held in a script var's dynamic home", async () => {
+    expect(await run('var s = "ab";\nvar n = s.length;\nif (n !== 2) throw 1;')).toBe("returned");
+    expect(await run('var s = "ab";\nvar n = s.length;\nif (n !== 3) throw 1;')).toBe("threw");
+  }, 180_000);
 
   // (#7354 L0a) The relational compare of typed strings goes through the carrier's code-unit compare.
   it("orders typed strings by code units", async () => {
@@ -221,7 +219,8 @@ describe("#7354 Str 2 — a string in the dynamic value", () => {
 
   // ToBoolean of a string is slice T's (merged): tested in `tests/issue-7354-t-truthiness-null.test.ts`, "T after Str".
   // (#7354 L0a) Loose equality of a dynamic string is slice L0a's: tested in `tests/issue-7354-l0a-loose-equality.test.ts`.
+  // (#7693) A method the realm holds natively (`charAt`) answers; one it lacks still refuses.
   it("refuses a method call on a dynamic string", async () => {
-    expect(await refusal("function f(v) { return v.charAt(0); }\nf('a');")).toContain("dyn");
+    expect(await refusal("function f(v) { return v.toUpperCase(); }\nf('a');")).toContain("dyn");
   });
 });

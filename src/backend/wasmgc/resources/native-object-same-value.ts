@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { Instr } from "../../../wasm/model/instructions.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
@@ -150,6 +151,35 @@ function requireCompletedDependencies(tx: PhysicalModuleReservations, d: NativeO
   requireCompletedNativeBigInt(tx, d.bigints, d.bigintPlan);
   requireCompletedNativeStringEquality(tx, d.equality, d.strings);
 }
+// SameValue is reflexive even for NaN. A failed identity check still needs the full dispatch.
+function returnIfSameReference(): Instr[] {
+  const eqHeapType = -19;
+  return [
+    ...[0, 1].flatMap((index): Instr[] => [
+      { op: "local.get", index },
+      { op: "any.convert_extern" },
+      { op: "local.tee", index: index + 2 },
+      { op: "ref.test", typeIdx: eqHeapType },
+    ]),
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [
+        { op: "local.get", index: 2 },
+        { op: "ref.cast", typeIdx: eqHeapType },
+        { op: "local.get", index: 3 },
+        { op: "ref.cast", typeIdx: eqHeapType },
+        { op: "ref.eq" },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [{ op: "i32.const", value: 1 }, { op: "return" }],
+        },
+      ],
+    },
+  ];
+}
 export function fillNativeObjectSameValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeObjectSameValueReservations,
@@ -163,18 +193,21 @@ export function fillNativeObjectSameValueResources(
       { name: "aa", type: { kind: "anyref" } },
       { name: "ba", type: { kind: "anyref" } },
     ],
-    body: buildObjectSameValueBody({
-      typeofNumIdx: d.values.functions.isNumber.handle,
-      typeofBoolIdx: d.booleans.isBoolean.handle,
-      typeofBigIdx: d.bigints.isBigInt.handle,
-      unboxNumIdx: d.values.functions.unboxNumber.handle,
-      unboxBoolIdx: d.booleans.unboxBoolean.handle,
-      // Both actual brands pass first; exact carrier equality includes all wide limbs.
-      bigint: { kind: "carrier", equalIdx: d.bigints.equal.handle },
-      anyStrTypeIdx: d.strings.layout.anyStrTypeIdx,
-      strFlattenIdx: d.flatten.flatten.handle,
-      strEqualsIdx: d.equality.equals.handle,
-    }),
+    body: [
+      ...returnIfSameReference(),
+      ...buildObjectSameValueBody({
+        typeofNumIdx: d.values.functions.isNumber.handle,
+        typeofBoolIdx: d.booleans.isBoolean.handle,
+        typeofBigIdx: d.bigints.isBigInt.handle,
+        unboxNumIdx: d.values.functions.unboxNumber.handle,
+        unboxBoolIdx: d.booleans.unboxBoolean.handle,
+        // Both actual brands pass first; exact carrier equality includes all wide limbs.
+        bigint: { kind: "carrier", equalIdx: d.bigints.equal.handle },
+        anyStrTypeIdx: d.strings.layout.anyStrTypeIdx,
+        strFlattenIdx: d.flatten.flatten.handle,
+        strEqualsIdx: d.equality.equals.handle,
+      }),
+    ],
   });
   owner.filled = true;
 }

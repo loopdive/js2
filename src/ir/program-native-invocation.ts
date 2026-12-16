@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { PhysicalSetupPlan } from "./program-physical-plan.js";
 import type { NativeInvocationRequirements } from "./program/native-invocation-requirements.js";
 import type { NativeRealmRequirements } from "./program/native-realm-requirements.js";
 import {
@@ -7,7 +8,7 @@ import {
   type NativeSourceClosureRequirements,
 } from "./program/native-source-closure-requirements.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./program/prepared-contracts.js";
-import type { IrFunction, IrType } from "./core/nodes.js";
+import type { IrFunction, IrInstrCall, IrType } from "./core/nodes.js";
 import { nativeRefCellScalarInner } from "./program/native-ref-cell-requirements.js";
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import { irUnitCallableBindingId } from "./core/callable-bindings.js";
@@ -261,4 +262,25 @@ export function requireCompletedNativeSourceClosures(
     tx.assertCompletedReservation(row.slot);
   }
   return pack;
+}
+
+/** Bind only accepted constant-selector calls to the arms actually filled by their realm. */
+export function bindRealmReads(
+  plan: PhysicalSetupPlan["nativeSourceObjects"],
+  realm: NativeRealmRequirements | undefined,
+  values: ReadonlyMap<number, readonly Instr[]> | undefined,
+): (call: IrInstrCall) => readonly Instr[] | undefined {
+  const reads = new Map<IrInstrCall, readonly Instr[]>();
+  for (const { occurrence, selector } of plan?.constantRealmReads ?? []) {
+    const call = realm?.access.demands.occurrences[occurrence]?.instruction;
+    if (call?.kind !== "call") {
+      throw new PreparedIrProgramInvariantError(
+        "emission-failed",
+        "program emission: constant realm read has no accepted call",
+      );
+    }
+    const body = values?.get(selector);
+    if (body) reads.set(call, body);
+  }
+  return (call) => reads.get(call);
 }

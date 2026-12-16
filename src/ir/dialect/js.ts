@@ -70,6 +70,8 @@ export type {
   IrInstrGenEpilogue,
   IrInstrGenYieldStar,
   IrInstrGenSetReturn,
+  IrInstrGenStart,
+  IrInstrGenYield,
   IrInstrExternNew,
   IrInstrExternCall,
   IrInstrExternProp,

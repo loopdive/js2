@@ -22,7 +22,8 @@ import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js"
 import { abortsAtRunTime, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
-const TRIM = "member read 'trim' of a string needs String.prototype's properties";
+// (#7709) `trim` dispatches by realm method identity since 1585ba13; `normalize` still needs String.prototype.
+const NORMALIZE = "member read 'normalize' of a string needs String.prototype's properties";
 const STRING_DESCRIPTOR = "Object.getOwnPropertyDescriptor of a string: needs the String object's own properties";
 
 /** `source` compiled through the strict Prepared entry and run to its trap: the site row the trap left, and the trap. */
@@ -45,10 +46,10 @@ describe("#7486 — a run-time abort names its site", () => {
   it(
     "the smallest program: the global names the string arm's site and its reason",
     async () => {
-      const source = 'function g(v){ return v.trim(); } g({ trim: function(){ return 1; } }); g(" a ");';
-      await abortsAtRunTime(source, runnerOptions(), TRIM);
+      const source = 'function g(v){ return v.normalize(); } g({ normalize: function(){ return 1; } }); g(" a ");';
+      await abortsAtRunTime(source, runnerOptions(), NORMALIZE);
       const { sites, error, row, frames } = await trapSite(source);
-      expect(sites).toEqual([{ name: "g", detail: TRIM }]);
+      expect(sites).toEqual([{ name: "g", detail: NORMALIZE }]);
       expect(row).toBe(sites[0]);
       expect(frames.slice(0, 2)).toEqual(["__js_value_unsupported_at", "g"]);
       // The census's rule: the site row wins over an abort body named by the innermost frame.
@@ -75,13 +76,13 @@ describe("#7486 — a run-time abort names its site", () => {
   it(
     "a retried unit: ids stay dense from 0, and the refused attempt leaves no row",
     async () => {
-      // f is legalized (minting its site) before g's computed key refuses; g then gets the abort body and the unit is
+      // f is legalized (minting its site) before g's arguments object refuses; g then gets the abort body and the unit is
       // lowered again, minting f's site anew.
       const source =
-        'var f = function (v) { return v.trim(); }; var g = function (v, k) { return v[k]; }; var t = g; f(" a ");';
+        'var f = function (v) { return v.normalize(); }; var g = function (v, k) { return arguments; }; var t = g; f(" a ");';
       const { result, sites, row } = await trapSite(source);
       expect(requiredPreparedAbortBodies(result)!.map((body) => body.name)).toEqual(["<module-init>__closure_1"]);
-      expect(sites).toEqual([{ name: "<module-init>__closure_0", detail: TRIM }]);
+      expect(sites).toEqual([{ name: "<module-init>__closure_0", detail: NORMALIZE }]);
       expect(row).toBe(sites[0]);
     },
     SLOW,
@@ -91,10 +92,10 @@ describe("#7486 — a run-time abort names its site", () => {
     "two sites, the second taken: the module validates and the global reads the second id",
     async () => {
       // No answer is read: the second abort is straight-line code, kept as an effect with its id operand.
-      const source = 'var f = function (v) { v.trim; Object.getOwnPropertyDescriptor("ab", "length"); }; f({});';
+      const source = 'var f = function (v) { v.normalize; Object.getOwnPropertyDescriptor("ab", "length"); }; f({});';
       const { result, sites, row } = await trapSite(source);
       expect(WebAssembly.validate(result.binary)).toBe(true);
-      expect(sites.map((site) => site.detail)).toEqual([TRIM, STRING_DESCRIPTOR]);
+      expect(sites.map((site) => site.detail)).toEqual([NORMALIZE, STRING_DESCRIPTOR]);
       expect(row).toBe(sites[1]);
     },
     SLOW,
@@ -104,7 +105,7 @@ describe("#7486 — a run-time abort names its site", () => {
     "without the record the abort stays nullary: no site global, no export",
     async () => {
       await yieldToRpc();
-      const source = 'function g(v){ return v.trim(); } g({ trim: function(){ return 1; } }); g(" a ");';
+      const source = 'function g(v){ return v.normalize(); } g({ normalize: function(){ return 1; } }); g(" a ");';
       const plain = await compile(source, runnerOptions(), undefined, "refuse");
       const exports = WebAssembly.Module.exports(new WebAssembly.Module(plain.binary)).map((row) => row.name);
       expect(exports).not.toContain("__js_value_unsupported_site");
@@ -120,9 +121,9 @@ describe("#7486 — a run-time abort names its site", () => {
 });
 
 describe("#7486 — the presentation joins the exports the native runtime publishes", () => {
-  // No source on the strict path reaches console.log yet, so the stdout pair is presented from a preparation that
-  // asks for the native output projection. The presentation still refuses this program for its runtime demand; the
-  // test pins only that the pair is joined, where it used to be two `unjoined-physical-export` gaps.
+  // The stdout pair is presented from a preparation that asks for the native output projection. (#7709) `console` is
+  // the realm's object and its sink a string-output provider, so the program presents, where the pair used to be two
+  // `unjoined-physical-export` gaps.
   it("joins the stdout pair (__stdout_prepare, __stdout_char)", () => {
     const ast = analyzeMultiSource(
       { "./entry.ts": 'export function run(): void { console.log("hi"); }' },
@@ -154,10 +155,10 @@ describe("#7486 — the presentation joins the exports the native runtime publis
         options,
       },
     });
-    expect(result.kind).toBe("presentation-unsupported");
-    if (result.kind !== "presentation-unsupported") return;
-    expect(result.gaps.map((gap) => gap.field)).not.toContain("exports");
-    expect(result.gaps.length).toBeGreaterThan(0);
+    expect(result.kind).toBe("prepared-presentation");
+    if (result.kind !== "prepared-presentation") return;
+    const exported = result.emission.module.exports.map(({ name }) => name);
+    expect(exported).toEqual(expect.arrayContaining(["__stdout_prepare", "__stdout_char"]));
   });
 });
 

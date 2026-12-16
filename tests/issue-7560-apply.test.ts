@@ -129,7 +129,7 @@ describe("#7560 — what ends at the run-time abort", () => {
     ["a sloppy callee given null as this", "var f = function () { return this; }; f.apply(null);"],
     [
       "an Array.prototype method's missing body",
-      'var a = new Array(2); Array.prototype.join.apply(a, { length: 1, 0: "," });',
+      "var a = Array(1, 2); Array.prototype.reverse.apply(a, { length: 0 });",
     ],
   ])("%s", async (_label, body) => aborts(body), SLOW);
 });

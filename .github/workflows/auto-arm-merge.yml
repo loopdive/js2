@@ -26,8 +26,23 @@ name: Arm merge-when-ready on eligible PRs
 # transition left to fire on. The already-clean race is handled below by
 # treating "clean status" errors as success: a green PR is the sweep's to take.
 #
-# SECURITY: pull_request_target grants secrets. Checkout is restricted to the
-# queue helper at github.workflow_sha, never PR-head code; all actions use metadata.
+# SECURITY (#7917 — pull_request, not pull_request_target, which GitHub now
+# restricts on public repositories): a same-repository PR's pull_request run
+# gets secrets. Checkout is restricted to the queue helper at the PR's BASE sha
+# (github.workflow_sha would be the PR merge commit under pull_request), never
+# PR-head code; all actions use metadata. BUT under pull_request this YAML,
+# including the bash routing below, comes from the PR's merge commit, so a
+# same-repository PR can change how its own run uses the App token. That is no
+# escalation — a same-repository author can already push a `push` workflow that
+# reads the same secrets. The only mitigation that holds is CODEOWNERS plus a
+# ruleset `pull_request` rule with require_code_owner_review, scoped to
+# .github/workflows/**: OPEN OWNER DECISION, residual accepted until decided
+# (#7917).
+#
+# FORK PRs get no secrets on pull_request, so the job is skipped for them instead
+# of failing to mint the App token. A fork PR (the team fork included) is
+# therefore not armed here; the auto-enqueue sweep, which honours hold labels,
+# still enqueues it.
 # The author-trust gate (#2549 parity) arms only OWNER/MEMBER/COLLABORATOR PRs;
 # external-contributor PRs still require a deliberate maintainer act.
 #
@@ -43,8 +58,12 @@ name: Arm merge-when-ready on eligible PRs
 # would not — the reason auto-refresh was once disabled).
 
 on:
-  pull_request_target:
-    types: [opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
+  pull_request:
+    # (#7917) synchronize: GitHub runs no pull_request workflow while a PR has a
+    # merge conflict, so a hold added then fires no `labeled` run here. The push
+    # that resolves the conflict re-runs the hold enforcement below, which
+    # disarms a held PR before native auto-merge can enqueue it.
+    types: [opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled, synchronize]
 
 permissions:
   contents: write
@@ -60,15 +79,17 @@ jobs:
   arm:
     # This is maintainer-only merge-queue automation; fork PR events must not
     # attempt to mint the canonical repository's App token.
-    if: github.repository == 'loopdive/js2'
+    if: >-
+      github.repository == 'loopdive/js2' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Only the helper from THIS trusted workflow revision; never PR-head code.
+      # Only the helper from the PR's trusted base; never PR-head code.
       - name: Read trusted queue-hold helper
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.workflow_sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
           sparse-checkout: scripts/enforce-pr-queue-hold.mjs
           sparse-checkout-cone-mode: false
@@ -177,5 +198,5 @@ jobs:
             echo "non-hold unlabel event — no-op"; exit 0
           fi
 
-          # opened / reopened / ready_for_review
+          # opened / reopened / ready_for_review / synchronize
           arm

@@ -25,7 +25,7 @@ export function isDirectObjectCreateNullCall(call: ts.CallExpression): boolean {
 export function prepareObjectCreateResolver(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
 ): { readonly preparedObjectCreateCall: (call: ts.CallExpression) => "null" | undefined } {
   const files = [...sourceFiles];
   const roots = "kind" in declaration ? [declaration] : [...declaration];

@@ -33,6 +33,7 @@ export type {
 export {
   asAsyncStateId,
   asAsyncHandlerId,
+  awaitedOperand,
   canonicalPromiseAbi,
   IrAsyncPlanInvariantError,
   irAsyncPlanNeedsNumberBridge,

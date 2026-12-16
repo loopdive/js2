@@ -28,8 +28,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
 /** Compile top-level source and return the captured console.log lines. */
 async function runTopLevel(source: string): Promise<string[]> {
@@ -37,25 +36,8 @@ async function runTopLevel(source: string): Promise<string[]> {
   if (!r.success) {
     throw new Error("compile failed: " + (r.errors[0]?.message ?? "unknown"));
   }
-  const lines: string[] = [];
-  const origLog = console.log;
-  const origError = console.error;
-  const fmt = (a: unknown) => (typeof a === "object" ? JSON.stringify(a) : String(a));
-  // eslint-disable-next-line no-console
-  console.log = (...args: unknown[]) => {
-    lines.push(args.map(fmt).join(" "));
-  };
-  // eslint-disable-next-line no-console
-  console.error = () => {};
-  try {
-    const built = buildImports(r.imports, {}, r.stringPool);
-    const { instance } = await instantiateWasm(r.binary, built.env, built.string_constants);
-    built.setExports?.(instance.exports as Record<string, (...args: unknown[]) => unknown>);
-  } finally {
-    console.log = origLog;
-    console.error = origError;
-  }
-  return lines;
+  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  return readStandaloneStdout(instance);
 }
 
 describe("#2176 ambient-shadowed identifier interpolation", () => {

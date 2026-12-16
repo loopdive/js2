@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // §23.1.3.1 takes `index` as an ordinary parameter, so `at()` with no argument
 // is `at(0)` — ToIntegerOrInfinity(undefined) is +0. The native WasmGC vec

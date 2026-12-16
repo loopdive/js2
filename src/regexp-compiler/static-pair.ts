@@ -5,10 +5,8 @@
  * all ask here, so a lane can never admit a pair whose build another lane would
  * refuse.
  */
+import { type CompiledRegex, parseFlags, RegexUnsupportedError } from "./bytecode.js";
 import {
-  type CompiledRegex,
-  parseFlags,
-  RegexUnsupportedError,
   RE_FLAG_D,
   RE_FLAG_G,
   RE_FLAG_I,
@@ -17,7 +15,7 @@ import {
   RE_FLAG_U,
   RE_FLAG_V,
   RE_FLAG_Y,
-} from "./bytecode.js";
+} from "../runtime/contracts/regexp-bytecode.js";
 import { compilePattern, RepeatTooLargeError } from "./compile.js";
 
 // g/i/y from Phase 2a, m/s from 2c, d/u/v from 2d (#1911 — `d` does not

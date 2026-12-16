@@ -52,12 +52,8 @@ import {
   nativeInvocationFunctions,
   fillNativeInvocationResources,
 } from "../backend/wasmgc/resources/native-invocation.js";
-import { nativeSourceClosureCallableBindings } from "./program-native-invocation.js";
-import {
-  reservePreparedAsyncFrame,
-  fillPreparedAsyncFrame,
-  type PreparedAsyncFrameReservations,
-} from "../backend/wasmgc/resources/prepared-async-frame.js";
+import { bindRealmReads, nativeSourceClosureCallableBindings } from "./program-native-invocation.js";
+import { fillOwnedFrame, reservePreparedFrames } from "./program-frames.js";
 import { sameValTypes } from "../wasm/physical/function-types.js";
 import { fillF64Leaves } from "./program-f64-leaves.js";
 import {
@@ -143,6 +139,7 @@ import type { IrFuncRef, IrFunction, IrGlobalRef } from "./nodes.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
+  nativeErrorOwner,
   planPhysicalSetup,
   plannedNativeCallBindings,
   type PhysicalSetupPlan,
@@ -232,17 +229,14 @@ function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendO
   return Object.freeze(options.linear === undefined ? base : { ...base, linear: Object.freeze({ ...options.linear }) });
 }
 
-// ---------------------------------------------------------------------------
-// Acceptance
-// ---------------------------------------------------------------------------
-
-/** Retain the actual canonical preparation, never a caller-supplied body clone. */
+/** Retain the canonical formatter preparation. */
 function prepareNativeNumberFormat(
   program: PreparedIrProgram,
   options: PreparedIrBackendOptions,
   projection: PreparedIrProgramRuntimeProjection,
 ): AcceptedNativeNumberFormat | undefined {
-  if (options.backend !== "wasmgc" || options.target !== "standalone" || !program.runtimeSupport) return undefined;
+  if (options.backend !== "wasmgc" || options.target !== "standalone" || !program.runtimeSupport?.batches.length)
+    return undefined;
   const integerBeforeScratch = options.numberFormat?.integerBeforeScratch;
   if (typeof integerBeforeScratch !== "boolean")
     programInvariant("invalid-prepared-data", "formatter support requires its resolved integer policy");
@@ -635,7 +629,7 @@ function prepareNativeEmission(accepted: AcceptedPreparedIrProgram, plan: Physic
   return { record, native, abi };
 }
 
-type ConsumerReservation = CallableReservation | GlobalReservation | GlobalImportReservation | TypeReservation;
+export type ConsumerReservation = CallableReservation | GlobalReservation | GlobalImportReservation | TypeReservation;
 interface NativeReconciliationContext {
   readonly module: ReturnType<typeof createEmptyModule>;
   readonly reservations: PhysicalModuleReservations;
@@ -751,7 +745,7 @@ function recordEmissionObservation(
   sourceFunctions: readonly FunctionReservation[],
   supportFunctions: readonly FunctionReservation[],
   realm: EmittedNativeRealmSlots | undefined,
-): void {
+): EmittedPreparedIrProgram {
   const bindings: (readonly [IrBindingId, ProgramAbiFinalIndex])[] = [];
   for (const entry of abi.entries()) {
     const index = abi.resolveFinalIndex(entry.id);
@@ -779,6 +773,7 @@ function recordEmissionObservation(
       ...(realm ? { realm } : {}),
     }),
   );
+  return result;
 }
 
 function physicalSignatureConverter(
@@ -1345,24 +1340,9 @@ function materializePhysicalProgram(
     nativeFunctions.add(token.object);
   }
   reconcileNativeCallBindings(plan, invocationFunctions, realmInventory?.sourceObjects ?? [], reconciliation);
-  const asyncReservations = new Map<IrUnitId, PreparedAsyncFrameReservations>();
   const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows]);
   for (const token of [...invocationFunctions, ...realmFunctions]) supportFunctions.set(token.object, token);
-  for (const frame of plan.asyncFrames?.frames ?? []) {
-    const entry = slots.get(frame.owner);
-    if (!entry || !exceptionTag) emissionFailed("async frame has no reserved entry or exception tag");
-    const pack = reservePreparedAsyncFrame(reservations, frame, entry);
-    asyncReservations.set(frame.owner, pack);
-    resourcesByBinding.set(frame.frame.entry.id, pack.frame);
-    typesByKey.set(irTypeBindingKey(frame.frame.reference.binding), pack.frame);
-    for (const role of ["resume", "fulfillStep", "rejectStep"] as const) {
-      const row = frame.auxiliaries[role];
-      const token = pack[role];
-      resourcesByBinding.set(row.bindingId, token);
-      functionsByKey.set(irCallableBindingKey(row.reference.binding), token);
-      supportFunctions.set(token.object, token);
-    }
-  }
+  const frames = reservePreparedFrames(plan.asyncFrames, slots, reconciliation, supportFunctions);
   const vectorHelper = reserveNativeVectorHelper(reservations, plan.vectors, vectorTypes, exceptionTag);
   if (vectorHelper) {
     supportFunctions.set(vectorHelper.function.object, vectorHelper.function);
@@ -1394,25 +1374,30 @@ function materializePhysicalProgram(
     abi.sealPlan();
   }
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelper });
-  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory?.closures.root);
+  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
-  if (realm) fillNativeRealmResources(reservations, realm);
-  if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
+  const realmValues = realm && fillNativeRealmResources(reservations, realm);
+  if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);
   if (vectorHelper) fillNativeVectorHelper(reservations, vectorHelper);
   if (invocationPack) {
     if (!sourceClosures || !exceptionTag || !record.nativeInvocation)
       emissionFailed("native invocation lost its source or exception owner");
-    fillNativeInvocationResources(
+    module.invocationContext = fillNativeInvocationResources(
       reservations,
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
       exceptionTag,
       (record.nativeRealm?.description.intrinsics.length ?? 0) > 0,
     );
+    const box = nativePack?.number?.booleanBoxes;
+    const check = nativePack?.number?.dynamicValues?.toBoolean;
+    if (box?.mode === "interned" && check)
+      module.invocationContext.booleanDemand = { check: check.handle, box: box.boxBoolean.handle };
   }
 
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures);
+  resolver.constantRealmIntrinsic = bindRealmReads(plan.nativeSourceObjects, record.nativeRealm, realmValues);
   const bodies = new Map<IrUnitId, IrFunction>(runtime.prepared.functions.map((fn) => [fn.unitId, fn] as const));
   if (formatterPack) {
     if (!record.nativeNumberFormat) emissionFailed("formatter support authority vanished");
@@ -1426,18 +1411,23 @@ function materializePhysicalProgram(
     const fn = bodies.get(declared.unitId);
     const reserved = slots.get(declared.unitId);
     if (!fn || !reserved) emissionFailed(`physical body ${declared.unitId} vanished between acceptance and emission`);
-    const asyncFrame = asyncReservations.get(declared.unitId);
-    if (asyncFrame) {
-      if (!exceptionTag) emissionFailed("async exception tag vanished");
-      fillPreparedAsyncFrame(reservations, asyncFrame, fn, functionsByKey, exceptionTag, () => {
+    const frameContext = {
+      reservations,
+      functionsByKey,
+      exceptionTag,
+      lane: nativePack,
+      errors: nativeErrorOwner(realm?.substrate, invocationPack)?.errors,
+      generators: realmInventory?.generators,
+      assertAccepted: (): void => {
         if (
           acceptances.get(accepted) !== record ||
           record.physical !== plan ||
           !runtime.prepared.functions.includes(fn)
         )
-          emissionFailed("async frame belongs to a different acceptance");
-      });
-    } else
+          emissionFailed("frame belongs to a different acceptance");
+      },
+    };
+    if (!fillOwnedFrame(frames, fn, frameContext))
       fillPrimaryBody(
         accepted,
         declared,
@@ -1487,9 +1477,8 @@ function materializePhysicalProgram(
   if (emittedUnitIds.some((unitId, index) => unitId !== plan.functions[index]!.unitId)) {
     emissionFailed("module function ownership order contradicts the reserved program projection");
   }
-  const result: EmittedPreparedIrProgram = Object.freeze({ module, emittedUnitIds: Object.freeze(emittedUnitIds) });
-  recordEmissionObservation(
-    result,
+  return recordEmissionObservation(
+    Object.freeze({ module, emittedUnitIds: Object.freeze(emittedUnitIds) }),
     plan,
     abi,
     reservations,
@@ -1498,5 +1487,4 @@ function materializePhysicalProgram(
     [...supportFunctions.values()],
     realmSlots,
   );
-  return result;
 }

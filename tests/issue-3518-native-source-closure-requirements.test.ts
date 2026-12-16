@@ -14,6 +14,7 @@ import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-s
 import { planNativeSourceClosureRequirements } from "../src/ir/program/native-source-closure-requirements.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { frozenFixture, isolatedProgramCopy } from "./helpers/rebuilt-prepared-data.js";
 
 const source = `
 function make(seed: number): (value: number) => number {
@@ -47,10 +48,12 @@ function requirements(program: PreparedIrProgram) {
   if (!result) throw new Error("real capturing source lost its closure requirements");
   return result;
 }
+/** Output requirements over `program` frozen as it now stands: edit an `editable` copy before this, never after. */
 function output(program: PreparedIrProgram) {
-  return deriveNativeStringOutputRequirements(collectNativeStringValueDemands(program, program.runtime[0]!), {
-    emptyIdentity: false,
-  });
+  return deriveNativeStringOutputRequirements(
+    collectNativeStringValueDemands(frozenFixture(program), program.runtime[0]!),
+    frozenFixture({ emptyIdentity: false }),
+  );
 }
 function expectCompleteAllocations(program: PreparedIrProgram, plan: ReturnType<typeof requirements>) {
   const expected: { view: string; owner: string; block: number; instruction: IrInstrClosureNew }[] = [];
@@ -85,21 +88,13 @@ function expectCompleteAllocations(program: PreparedIrProgram, plan: ReturnType<
   expect(actual).toEqual(expected);
   actual.forEach((row, index) => expect(row.instruction).toBe(expected[index]!.instruction));
 }
+/** An isolated copy to edit, with the positive taken over a frozen twin (#7704: requirements read only frozen data). */
 function editable() {
-  const projection = {
-    ...original.runtime[0]!,
-    prepared: { ...original.runtime[0]!.prepared, functions: structuredClone(original.runtime[0]!.prepared.functions) },
-  };
-  const program = {
-    ...original,
-    ir: { ...original.ir, functions: structuredClone(original.ir.functions) },
-    allocations: structuredClone(original.allocations),
-    runtime: [projection],
-  };
-  assertPreparedIrProgram(program);
-  const positive = requirements(program);
-  expect(output(program)).toMatchObject({ uses: [], binaryConcat: false, stdout: false });
-  return { program, projection, positive };
+  const twin = frozenFixture(isolatedProgramCopy(original).program);
+  assertPreparedIrProgram(twin);
+  const positive = requirements(twin);
+  expect(output(twin)).toMatchObject({ uses: [], binaryConcat: false, stdout: false });
+  return { ...isolatedProgramCopy(original), positive };
 }
 function allocation(fn: IrFunction): IrInstrClosureNew {
   const found: IrInstrClosureNew[] = [];
@@ -254,26 +249,29 @@ describe("complete source closure requirements and output owner reconciliation",
   );
 
   it("keeps the canonical declared-derived-body obligation in the output census", () => {
-    const data = editable();
-    const parent = data.program.inventory.terminalUnits.find((unit) => unit.displayName === "run")!;
-    const record = {
-      id: createDerivedIrUnitId({ parentId: parent.id, role: "ir-async-state", ordinal: 0 }),
-      parentId: parent.id,
-      terminalOwnerId: parent.id,
-      sourceId: parent.sourceId,
-      role: "ir-async-state" as const,
-      ordinal: 0,
+    // A canonical population-model extension, not a claim that this source created an async body. Each copy is
+    // frozen by `output`, so the declared unit without its body is a second copy.
+    const declared = (withBody: boolean) => {
+      const data = editable();
+      const parent = data.program.inventory.terminalUnits.find((unit) => unit.displayName === "run")!;
+      const record = {
+        id: createDerivedIrUnitId({ parentId: parent.id, role: "ir-async-state", ordinal: 0 }),
+        parentId: parent.id,
+        terminalOwnerId: parent.id,
+        sourceId: parent.sourceId,
+        role: "ir-async-state" as const,
+        ordinal: 0,
+      };
+      Object.assign(data.program, { derivedUnits: [record] });
+      if (withBody)
+        for (const module of [data.program.ir, data.projection.prepared]) {
+          const body = module.functions.find((fn) => fn.unitId === parent.id)!;
+          Object.assign(module, { functions: [...module.functions, { ...body, unitId: record.id }] });
+        }
+      return data.program;
     };
-    // A canonical population-model extension, not a claim that this source created an async body.
-    Object.assign(data.program, { derivedUnits: [record] });
-    for (const module of [data.program.ir, data.projection.prepared]) {
-      const body = module.functions.find((fn) => fn.unitId === parent.id)!;
-      Object.assign(module, { functions: [...module.functions, { ...body, unitId: record.id }] });
-    }
-    expect(output(data.program)).toMatchObject({ uses: [] });
-    for (const module of [data.program.ir, data.projection.prepared])
-      Object.assign(module, { functions: module.functions.filter((fn) => fn.unitId !== record.id) });
-    expect(() => output(data.program)).toThrow("missing body");
+    expect(output(declared(true))).toMatchObject({ uses: [] });
+    expect(() => output(declared(false))).toThrow("missing body");
   });
 
   it("preserves valid allocation aliases while retaining raw and canonical identities", () => {
@@ -286,7 +284,7 @@ describe("complete source closure requirements and output owner reconciliation",
     registry.alias(alias, canonical);
     Object.assign(data.program, { allocations: registry.captureSnapshot() });
     for (const body of makeFunctions(data)) Object.assign(allocation(body), { alloc: alias });
-    const plan = requirements(data.program);
+    const plan = requirements(frozenFixture(data.program));
     expectCompleteAllocations(data.program, plan);
     const before = data.positive.allocations.filter((row) => row.rawAllocationId === canonical);
     const aliased = plan.allocations.filter((row) => row.rawAllocationId === alias);
@@ -303,7 +301,9 @@ describe("complete source closure requirements and output owner reconciliation",
     const instruction = allocation(fn);
     const block = fn.blocks.find((row) => row.instrs.includes(instruction))!;
     Object.assign(block, { instrs: [...block.instrs, { ...instruction }] });
-    expect(() => planNativeSourceClosureRequirements(data.program, data.projection)).toThrow("distinct executable");
+    expect(() => planNativeSourceClosureRequirements(frozenFixture(data.program), data.projection)).toThrow(
+      "distinct executable",
+    );
   });
 
   it("rejects an allocation identity borrowed by a different executable owner", () => {
@@ -312,7 +312,7 @@ describe("complete source closure requirements and output owner reconciliation",
     const run = data.program.ir.functions.find((row) => row.name === "run")!;
     const block = run.blocks[0]!;
     Object.assign(block, { instrs: [...block.instrs, { ...allocation(fn) }] });
-    expect(() => planNativeSourceClosureRequirements(data.program, data.projection)).toThrow(
+    expect(() => planNativeSourceClosureRequirements(frozenFixture(data.program), data.projection)).toThrow(
       "another executable owner",
     );
   });
@@ -324,7 +324,7 @@ describe("complete source closure requirements and output owner reconciliation",
     expect(instruction.captures).toHaveLength(1);
     expect(instruction.captures[0]).not.toBe(projected.params[0]!.value);
     Object.assign(instruction, { captures: [projected.params[0]!.value] });
-    const plan = requirements(data.program);
+    const plan = requirements(frozenFixture(data.program));
     expect(plan.gaps).toEqual([
       {
         unitId: projected.unitId,

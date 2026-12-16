@@ -38,6 +38,7 @@ import {
   assertNativeNumberFormatRequirementsCurrent,
 } from "../src/ir/program/native-number-format-requirements.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 
 const policy = {
   backend: "wasmgc",
@@ -508,7 +509,7 @@ describe("complete prepared formatter demand joins", () => {
     const site = registry.resolve(allocation)!;
     const canonical = registry.fresh(site.kind, site.type, site.origin);
     registry.alias(allocation, canonical);
-    const program = { ...original, allocations: registry.snapshot() };
+    const program = frozenFixture({ ...original, allocations: registry.snapshot() });
     assertPreparedIrProgram(program);
     const input = { program, projection: program.runtime[0]!, integerBeforeScratch: false };
     const requirements = deriveNativeNumberFormatRequirements(input)!;

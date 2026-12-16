@@ -151,6 +151,7 @@ export function nativeCallAbiBindings(
 ): readonly NativeCallAbiBinding[] {
   const anchor = preparedIrRuntimeAbiAnchor(demands.program.inventory);
   const bindings = new Map<string, NativeCallAbiBinding>();
+  const entries = new Map(demands.program.abi.entries.map((row) => [row.plan.id, row]));
   const ownerTypes = new Map<IrUnitId, ReturnType<typeof nativeAsyncCallableValueTypes>>();
   for (const use of uses) {
     const call = demands.occurrences[use.occurrence]!.instruction;
@@ -179,7 +180,7 @@ export function nativeCallAbiBindings(
       slotSpace: "function",
       intent: { kind: "callable", origin: "intrinsic", signature },
     };
-    const old = demands.program.abi.entries.find((row) => row.plan.id === id);
+    const old = entries.get(id);
     if (old) {
       if (
         preparedIrDataMismatch(old.plan, { ...entry, order: old.plan.order, displayName: old.plan.displayName }) ||
@@ -207,6 +208,7 @@ export function nativeCallAbiBindings(
 export interface NativeSourceObjectPhysicalSetup {
   readonly key: string;
   readonly bindings: readonly NativeCallAbiBinding[];
+  readonly constantRealmReads: readonly { readonly occurrence: number; readonly selector: number }[];
 }
 
 /** The rows for every object use the realm selected, or a gap per contract with no native source provider. */
@@ -229,5 +231,8 @@ export function planNativeSourceObjectSetup(
     return [{ occurrence: use.occurrence, ownerUnitId: use.ownerUnitId, resourceKey }];
   });
   const bindings = nativeCallAbiBindings(realm.access.demands, served, declarationOrder, "native source object ABI");
-  return { setup: { key: realm.description.key, bindings }, gaps };
+  const constantRealmReads = uses.flatMap(({ feature, selector, occurrence }) =>
+    feature === "js.object.intrinsic" && selector !== undefined ? [{ occurrence, selector }] : [],
+  );
+  return { setup: { key: realm.description.key, bindings, constantRealmReads }, gaps };
 }

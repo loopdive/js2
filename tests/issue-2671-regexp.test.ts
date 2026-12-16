@@ -17,8 +17,7 @@
 // Primitive numbers pass through untouched, and the global/sticky numeric
 // write-back path is unchanged.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 async function run(body: string): Promise<any> {
   const src = `export function test(): any { ${body} }`;
@@ -27,7 +26,7 @@ async function run(body: string): Promise<any> {
   const importObject: any = result.importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   importObject.__setExports?.(instance.exports);
-  return wrapExports(instance.exports, { signatures: result.exportSignatures });
+  return jsFacingExports(result, instance);
 }
 
 describe("#2671 — RegExp lastIndex value-preserving slot", () => {

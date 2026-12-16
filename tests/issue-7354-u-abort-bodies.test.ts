@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   abortBodies,
   agreesWithNode,
+  ENGINE_REFUSED_REGEXP,
   nodeOut,
   preparedOptions,
   refusal,
@@ -21,7 +22,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 240_000;
 /** A construct the path refuses by name today; a slice that lowers it swaps this constant. */
-const UNLOWERABLE = "/a/";
+const UNLOWERABLE = ENGINE_REFUSED_REGEXP;
 const REGEXP_REFUSAL = (unit: string) => `ir/from-ast: RegExp literal has no provider (${unit})`;
 
 /** `source` compiles, validates, and traps in the abort body of `name`, which its table lists. */
@@ -75,8 +76,8 @@ describe("#7354 U — a function never entered: node's answer", () => {
       `function G(){ this.r = ${UNLOWERABLE}; } function t(v){ return v instanceof G; } var out = String(t({}));`,
     ],
     [
-      "a legalization refusal (a computed-key delete on a dynamic value)",
-      "function g(v){ return delete v[v]; } var out = typeof g;",
+      "a legalization refusal (JSON.stringify of a dynamic value)",
+      "function g(v){ return JSON.stringify(v); } var out = typeof g;",
     ],
     [
       "strict code",
@@ -158,10 +159,10 @@ describe("#7354 U — a function entered: the abort, which no catch or finally s
       "<module-init>__closure_0",
     ],
     ["strict code", `'use strict'; function g(){ return ${UNLOWERABLE}; } g();`, "g"],
-    ["a legalization refusal", "function g(v){ return delete v[v]; } g(1);", "g"],
+    ["a legalization refusal", "function g(v){ return JSON.stringify(v); } g({});", "g"],
     [
       "each of two aborted functions in its own body",
-      `function a(){ return ${UNLOWERABLE}; } function b(v){ return delete v[v]; } try { b(1); } catch (e) {} a();`,
+      `function a(){ return ${UNLOWERABLE}; } function b(v){ return JSON.stringify(v); } try { b({}); } catch (e) {} a();`,
       "b",
     ],
     [
@@ -256,7 +257,7 @@ describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (T
   it(
     "a function that also has a lowering refusal: one row, the first refusal",
     async () => {
-      expect(await ts(`${PREFIX} function g() { var r = /a/; return h(x); } var y = h(2);`)).toEqual({
+      expect(await ts(`${PREFIX} function g() { var r = ${UNLOWERABLE}; return h(x); } var y = h(2);`)).toEqual({
         outcome: "returned",
         table: ["g: ir/from-ast: RegExp literal has no provider (g)"],
       });
@@ -267,7 +268,9 @@ describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (T
   it(
     "the rule does not read the statements of a function that has the abort body",
     async () => {
-      expect(await ts(`${PREFIX} var g = function () { var r = /a/; return h(x); }; var t = typeof g;`)).toEqual({
+      expect(
+        await ts(`${PREFIX} var g = function () { var r = ${UNLOWERABLE}; return h(x); }; var t = typeof g;`),
+      ).toEqual({
         outcome: "returned",
         table: ["<module-init>__closure_0: ir/from-ast: RegExp literal has no provider (<module-init>__closure_0)"],
       });

@@ -4,19 +4,22 @@
 // sub-checks (the realm costs ~20 s per compile, so sub-checks are batched); node evaluates the same source for the
 // answer, and the Prepared program asserts it: once with node's answer (must return) and once with a wrong one (must
 // throw), so a check that cannot fail is caught.
+import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { expect, vi } from "vitest";
 import * as gc from "../../src/codegen/index.js";
 import * as linear from "../../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
 import {
-  compile,
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../../src/test262/test262-prepared-entry.js";
-import { abortSiteOf } from "../../scripts/lib/wasm-exn-render.mjs";
+import { abortSiteOf, wasmErrorSite } from "../../scripts/lib/wasm-exn-render.mjs";
+import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
+
+export { yieldToRpc } from "./prepared-compile-after-rpc.js";
 
 export const preparedOptions = (): Test262CompileOptions =>
   ({
@@ -46,13 +49,6 @@ export const runnerOptions = (): Test262CompileOptions => ({
 const errors = (result: { errors: readonly { message: string; severity?: string }[] }) =>
   result.errors.filter((error) => error.severity !== "warning").map((error) => error.message);
 
-/**
- * A realm compile blocks the vitest worker for tens of seconds. Give vitest's pending RPC reply a moment to arrive and
- * be read first: a reply left unread across a compile past the RPC deadline fails the run ("Timeout calling
- * onTaskUpdate", exit 1). Each program is also kept to well under a minute of compile.
- */
-export const yieldToRpc = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
-
 /** Compile and run `source` through the strict Prepared entry; it must compile and validate. */
 export async function runPrepared(
   source: string,
@@ -67,8 +63,7 @@ export async function runPrepared(
     spy.mockImplementation(() => {
       throw new Error("strict request entered a direct generator");
     });
-  await yieldToRpc();
-  const result = await compile(source, options);
+  const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   expect(WebAssembly.validate(result.binary)).toBe(true);
@@ -88,17 +83,16 @@ export async function runPrepared(
  * `reason`, the abort is the site with that reason, read as the census reads it (`abortSiteOf`): the options must
  * defer the top-level code, so the instance exists when it traps. `node` runs the source in node: `freshRealmOut` for
  * a program that writes a built-in, which must not reach this worker's compiler; (#7609) a script in a fresh realm,
- * for a program that reads the global object.
+ * for a program that reads the global object. (#7739) Answers the trap's innermost Wasm frame, the function it fired in.
  */
 export async function abortsAtRunTime(
   source: string,
   options: Test262CompileOptions = preparedOptions(),
   reason?: string,
   node: (source: string) => unknown = (body) => new Function(body)(),
-): Promise<void> {
+): Promise<string | undefined> {
   expect(() => node(source)).not.toThrow();
-  await yieldToRpc();
-  const result = await compile(source, options);
+  const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
   expect(WebAssembly.validate(result.binary)).toBe(true);
   let instance: WebAssembly.Instance | undefined;
@@ -112,6 +106,7 @@ export async function abortsAtRunTime(
   expect((trap as Error | undefined)?.constructor.name).toBe("RuntimeError");
   expect((trap as Error).message).toBe("unreachable");
   if (reason !== undefined) expect(abortSiteOf(instance, requiredPreparedAbortSites(result))?.detail).toBe(reason);
+  return wasmErrorSite(trap).frames[0];
 }
 
 /** node's `out` for `body` (a script that assigns the string `out`). */
@@ -122,6 +117,21 @@ export const nodeOut = (body: string): string => String(new Function(`${body}\nr
  * = …`), which must reach neither this worker nor a later program.
  */
 export const freshRealmOut = (body: string): string => String(runInNewContext(`${body}\n;String(out);`, {}));
+
+/**
+ * (#8045) node's `out` for the Script `body` in a fresh realm of a process of its own: for a program that enumerates
+ * the global object, to which the vitest worker's V8 flags add an enumerable `gc` in every realm.
+ */
+export const scriptRealmOut = (body: string): string =>
+  execFileSync(
+    process.execPath,
+    [
+      "--no-expose-gc",
+      "-e",
+      'process.stdout.write(String(require("node:vm").runInNewContext(require("node:fs").readFileSync(0, "utf8"))))',
+    ],
+    { input: `${body}\n;out;`, encoding: "utf8" },
+  );
 
 /** `body`'s `out` equals node's (`node`), and a program asserting a wrong `out` throws. */
 export async function agreesWithNode(
@@ -147,8 +157,7 @@ export async function abortBodies(
   source: string,
   options: Test262CompileOptions = preparedOptions(),
 ): Promise<string[]> {
-  await yieldToRpc();
-  const result = await compile(source, options);
+  const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
   return requiredPreparedAbortBodies(result)!.map((row) => `${row.name}: ${row.detail}`);
 }
@@ -159,10 +168,13 @@ export async function abortBodies(
  * ({@link abortBodies}).
  */
 export async function refusal(source: string, options: Test262CompileOptions = preparedOptions()): Promise<string> {
-  const result = await compile(source, options, undefined, "refuse");
+  const result = await compileAfterRpc(source, options, undefined, "refuse");
   expect(result.success).toBe(false);
   return errors(result).join("\n");
 }
+
+/** (#7689) A RegExp literal the in-module engine does not compile: its repeat exceeds `MAX_REPEAT_EXPANSION` (1000). */
+export const ENGINE_REFUSED_REGEXP = "/a{1001}/";
 
 /** The gap wrapper of the dynamic-value legalization around `operation`. */
 export const gapText = (operation: string) => `dynamic operation ${operation} has no Prepared intrinsic`;

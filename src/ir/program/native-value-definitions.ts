@@ -4,6 +4,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type {
   NativeStringValueBuffer,
   NativeStringValueDemands,
+  NativeStringValueOwnerIndex,
   NativeStringValueView,
 } from "./native-string-value-demands.js";
 
@@ -16,11 +17,11 @@ export type NativeValueRepresentation = "semantic" | "execution";
 
 /** The runtime states implement the retained plan; they do not share its definition table. */
 export function nativeValueBufferSelected(
-  demands: NativeStringValueDemands,
+  index: NativeStringValueOwnerIndex,
   buffer: NativeStringValueBuffer,
   representation: NativeValueRepresentation = "execution",
 ): boolean {
-  const owner = demands.owners.find((row) => row.unitId === buffer.ownerUnitId);
+  const owner = index.owners.get(buffer.ownerUnitId);
   if (!owner) throw Error("native value definitions: missing buffer owner");
   const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
   if (fn.asyncRuntime && !fn.asyncPlan)
@@ -32,22 +33,17 @@ export function nativeValueBufferSelected(
 /** Index value-producing instructions in one owner's current representation. */
 export function indexNativeValueDefinitions(
   demands: NativeStringValueDemands,
+  index: NativeStringValueOwnerIndex,
   unit: IrUnitId,
   view: NativeStringValueView,
   ambiguous: () => never,
   representation: NativeValueRepresentation = "execution",
-  occurrences: Iterable<number> = demands.occurrences.keys(),
 ) {
   const definitions = new Map<IrValueId, NativeValueOccurrence>();
-  for (const occurrence of occurrences) {
+  for (const occurrence of index.occurrences.get(unit)!) {
     const row = demands.occurrences[occurrence]!;
     const region = demands.buffers[row.bufferIndex]!;
-    if (
-      region.ownerUnitId !== unit ||
-      region.view !== view ||
-      !nativeValueBufferSelected(demands, region, representation)
-    )
-      continue;
+    if (region.view !== view || !nativeValueBufferSelected(index, region, representation)) continue;
     if (row.instruction.result === null) continue;
     const value = { instruction: row.instruction, occurrence };
     if (definitions.has(row.instruction.result)) ambiguous();

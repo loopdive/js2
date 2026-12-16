@@ -21,6 +21,7 @@ import type { Instr } from "../ir/types.js";
 import { buildStringEqualityBody } from "../runtime/wasmgc/values/string-equality-body.js";
 import { buildStringCompareDefinition } from "../runtime/wasmgc/values/string-compare-body.js";
 import { buildStringConcatDefinition } from "../runtime/wasmgc/values/string-concat-bodies.js";
+import { buildStringSubstringDefinition } from "../runtime/wasmgc/values/string-substring-body.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { lazyStrFlattenEnabled, relocatedFlattenPreamble } from "./lazy-str-flatten.js";
@@ -381,94 +382,15 @@ export function emitStrCompareHelpers(shared: NativeStrShared): void {
  * `__str_charAt_cp` (code-point), `__str_slice`, `__str_substr`.
  */
 export function emitStrSliceCharHelpers(shared: NativeStrShared): void {
-  const { ctx, strTypeIdx, strDataTypeIdx, strRef, wrapBodyWithFlatten } = shared;
+  const { ctx, strTypeIdx, strDataTypeIdx, strRef, getFlattenIdx, wrapBodyWithFlatten } = shared;
 
   // --- $__str_substring(s: ref $NativeString, start: i32, end: i32) -> ref $NativeString ---
   {
     const typeIdx = addFuncType(ctx, [strRef, { kind: "i32" }, { kind: "i32" }], [strRef]);
     const funcIdx = mintDefinedFunc(ctx);
     ctx.nativeStrHelpers.set("__str_substring", funcIdx);
-
-    // O(1) substring: creates a view sharing the backing array.
-    // locals: sOff(3), sLen(4)
-    const body: Instr[] = [
-      // sOff = s.off
-      { op: "local.get", index: 0 },
-      { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
-      { op: "local.set", index: 3 },
-
-      // sLen = s.len
-      { op: "local.get", index: 0 },
-      { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
-      { op: "local.set", index: 4 },
-
-      // Clamp start: max(0, min(start, sLen))
-      { op: "local.get", index: 1 },
-      { op: "i32.const", value: 0 },
-      { op: "local.get", index: 1 },
-      { op: "i32.const", value: 0 },
-      { op: "i32.gt_s" },
-      { op: "select" },
-      { op: "local.tee", index: 1 }, // start = max(0, start)
-      { op: "local.get", index: 4 },
-      { op: "local.get", index: 1 },
-      { op: "local.get", index: 4 },
-      { op: "i32.lt_s" },
-      { op: "select" },
-      { op: "local.set", index: 1 }, // start = min(start, sLen)
-
-      // Clamp end: max(0, min(end, sLen))
-      { op: "local.get", index: 2 },
-      { op: "i32.const", value: 0 },
-      { op: "local.get", index: 2 },
-      { op: "i32.const", value: 0 },
-      { op: "i32.gt_s" },
-      { op: "select" },
-      { op: "local.tee", index: 2 }, // end = max(0, end)
-      { op: "local.get", index: 4 },
-      { op: "local.get", index: 2 },
-      { op: "local.get", index: 4 },
-      { op: "i32.lt_s" },
-      { op: "select" },
-      { op: "local.set", index: 2 }, // end = min(end, sLen)
-
-      // Swap if start > end (JS substring semantics)
-      { op: "local.get", index: 1 },
-      { op: "local.get", index: 2 },
-      { op: "i32.gt_s" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index: 2 },
-          { op: "local.get", index: 1 },
-          { op: "local.set", index: 2 },
-          { op: "local.set", index: 1 },
-        ],
-      },
-
-      // struct.new(len = end - start, off = sOff + start, s.data)
-      { op: "local.get", index: 2 }, // end
-      { op: "local.get", index: 1 }, // start
-      { op: "i32.sub" }, // len = end - start
-      { op: "local.get", index: 3 }, // sOff
-      { op: "local.get", index: 1 }, // start
-      { op: "i32.add" }, // off = sOff + start
-      { op: "local.get", index: 0 }, // s
-      { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 }, // s.data
-      { op: "struct.new", typeIdx: strTypeIdx },
-    ];
-
-    pushDefinedFunc(ctx, funcIdx, {
-      name: "__str_substring",
-      typeIdx,
-      locals: [
-        { name: "sOff", type: { kind: "i32" } },
-        { name: "sLen", type: { kind: "i32" } },
-      ],
-      body: wrapBodyWithFlatten(body, [0]),
-      exported: false,
-    });
+    const { locals, body } = buildStringSubstringDefinition({ nativeStrTypeIdx: strTypeIdx }, getFlattenIdx());
+    pushDefinedFunc(ctx, funcIdx, { name: "__str_substring", typeIdx, locals, body, exported: false });
   }
 
   // --- $__str_charAt(s: ref $NativeString, idx: i32) -> ref $NativeString ---

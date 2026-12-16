@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { TypeFact, TypeOracle } from "../checker/oracle.js";
+import { isNonReferenceName } from "../shared/binding-writes.js";
 import { forEachChild, ts } from "../ts-api.js";
 import type { ValType } from "./types.js";
 
@@ -598,18 +599,10 @@ function isFunctionLikeBoundary(node: ts.Node): boolean {
   );
 }
 
+/** A use of the name's binding. A destructured name (`var [a] = x`) writes it, so it counts here too. */
 function isValueIdentifier(identifier: ts.Identifier): boolean {
   const parent = identifier.parent;
-  if (ts.isPropertyAccessExpression(parent) && parent.name === identifier) return false;
-  if (ts.isPropertyAssignment(parent) && parent.name === identifier && parent.initializer !== identifier) return false;
-  if (ts.isShorthandPropertyAssignment(parent) && parent.name === identifier) return true;
-  if (
-    (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isFunctionDeclaration(parent)) &&
-    parent.name === identifier
-  ) {
-    return false;
-  }
-  return true;
+  return (ts.isBindingElement(parent) && parent.name === identifier) || !isNonReferenceName(identifier);
 }
 
 const READ_OR_PUSH_METHODS: ReadonlySet<string> = new Set(["push", "indexOf", "includes", "join"]);

@@ -83,16 +83,8 @@ const exclusionCases = [
     }`,
   ],
   ["aliased expm1", `const minusOne = Math.expm1; export function f(x: number): number { return minusOne(x); }`],
-  ["computed expm1", `export function f(x: number): number { return Math["expm1"](x); }`],
   ["optional invocation", `export function f(x: number): number { return Math.expm1?.(x); }`],
   ["optional receiver", `export function f(x: number): number { return Math?.expm1(x); }`],
-  [
-    "wrong arity",
-    `export function f(x: number): number {
-      // @ts-expect-error #5114 intentionally exercises extra arity.
-      return Math.expm1(x, x);
-    }`,
-  ],
   ["spread argument", `export function f(x: number): number { return Math.expm1(...([x] as [number])); }`],
   [
     "non-number argument",

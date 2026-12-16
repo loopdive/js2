@@ -8,8 +8,7 @@ import {
   buildBoxNumberType,
   buildBoxBooleanType,
   buildExternRefTestBody,
-  buildToBooleanBody,
-  buildToBooleanLocals,
+  buildToBooleanDefinition,
 } from "../../runtime/wasmgc/values/primitive-layouts.js";
 import {
   buildBoxNumberBody,
@@ -36,6 +35,7 @@ export { addImport, ensureExnTag } from "./physical-imports.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import { ensureLateImport, flushLateImportShifts } from "../shared.js";
 import { nativeStringLiteralInstrs } from "../native-string-literals.js";
+import { nativeStringLayoutOf } from "../native-strings-shared.js";
 import { shiftFnShadowSlots } from "../fn-global-shadow.js"; // (#4648)
 import { buildIsUndefinedExternBody, undefinedSingletonActive, ensureAnyValueType } from "../any-helpers.js";
 import {
@@ -885,15 +885,7 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
     ctx.nativeStrTypeIdx >= 0 &&
     ctx.nativeStrDataTypeIdx >= 0 &&
     strFlattenIdx !== undefined
-      ? {
-          anyStrTypeIdx: ctx.anyStrTypeIdx,
-          nativeStrTypeIdx: ctx.nativeStrTypeIdx,
-          nativeStrDataTypeIdx: ctx.nativeStrDataTypeIdx,
-          consStrTypeIdx: ctx.consStrTypeIdx,
-          hashedStrTypeIdx: ctx.hashedStrTypeIdx,
-          utf8StrDataTypeIdx: ctx.utf8StrDataTypeIdx,
-          utf8StrTypeIdx: ctx.utf8StrTypeIdx,
-        }
+      ? nativeStringLayoutOf(ctx)
       : undefined;
 
   // (#2106 S1) `undefinedSingleton` regime support for the union natives:
@@ -1144,19 +1136,15 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
   );
 
   // 7. __is_truthy(externref) -> i32 — ToBoolean, shared with the Prepared dynamic value (#7354 T).
-  registerNative(
-    "__is_truthy",
-    externrefToI32,
-    buildToBooleanBody({
-      anyValueTypeIdx: s1AnyValIdx >= 0 ? s1AnyValIdx : undefined,
-      internalizeOnce: ctx.fastStrictEq === true,
-      boxNumberTypeIdx: boxNumStructIdx,
-      boxBooleanTypeIdx: boxBoolStructIdx,
-      bigIntTypeIdx: bigIntStructIdx,
-      anyStringTypeIdx: ctx.anyStrTypeIdx >= 0 ? ctx.anyStrTypeIdx : undefined,
-    }),
-    buildToBooleanLocals(),
-  );
+  const truthy = buildToBooleanDefinition({
+    anyValueTypeIdx: s1AnyValIdx >= 0 ? s1AnyValIdx : undefined,
+    schedule: ctx.fastStrictEq === true ? "tag-first" : "legacy",
+    boxNumberTypeIdx: boxNumStructIdx,
+    boxBooleanTypeIdx: boxBoolStructIdx,
+    bigIntTypeIdx: bigIntStructIdx,
+    anyStringTypeIdx: ctx.anyStrTypeIdx >= 0 ? ctx.anyStrTypeIdx : undefined,
+  });
+  registerNative("__is_truthy", externrefToI32, truthy.body, truthy.locals);
 
   // 8. __typeof_number(externref) -> i32 — `ref.test $box_number_struct`.
   registerNative("__typeof_number", externrefToI32, buildTypeofNumberBody(boxNumStructIdx));

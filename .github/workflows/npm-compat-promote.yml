@@ -166,8 +166,8 @@ jobs:
           retention-days: 14
 
       # THE PR MUST BE OPENED BY AN ACTOR THAT IS NOT `GITHUB_TOKEN`. A pull
-      # request created with `GITHUB_TOKEN` fires NO `pull_request` and no
-      # `pull_request_target` events — GitHub's "a workflow run cannot trigger
+      # request created with `GITHUB_TOKEN` fires NO `pull_request` events —
+      # GitHub's "a workflow run cannot trigger
       # another workflow run" rule — so it gets neither `CI` nor `cla-check`,
       # never reaches `mergeStateStatus == CLEAN`, and `auto-enqueue.yml` (which
       # takes only CLEAN/HAS_HOOKS) never touches it. The result would be a

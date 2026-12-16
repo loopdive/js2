@@ -16,10 +16,10 @@ import { buildIrUnitInventory } from "../src/ir/identity.js";
 import {
   buildIrModuleInitPlan,
   IrModuleInitPlanInvariantError,
-  runsAtStartup,
   verifyIrModuleInitPlan,
   type IrModuleInitPlan,
 } from "../src/ir/module-init-plan.js";
+import { runsAtStartup } from "../src/ir/program/startup.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import {
   acceptPreparedIrProgram,

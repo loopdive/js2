@@ -11,7 +11,6 @@ import type {
   PhysicalModuleReservations,
   FunctionReservation,
   CallableReservation,
-  TypeReservation,
   TagReservation,
   TagImportReservation,
 } from "../../../wasm/physical/module-reservations.js";
@@ -20,16 +19,11 @@ import type {
   PreparedFrameFunction,
   PreparedIrAsyncFrameResources,
 } from "../../../runtime/wasmgc/async/prepared-async-frame-types.js";
-import { reservePreparedFrameLayout } from "./prepared-frame-layout.js";
+import { reservePreparedFrameLayout, type PreparedFrameReservations } from "./prepared-frame-layout.js";
+import { mapFrameOperations } from "./prepared-frame-operations.js";
 import { emitPreparedIrAsyncFrame } from "../async/prepared-async-frame-adapter.js";
 
-export interface PreparedAsyncFrameReservations {
-  readonly frame: TypeReservation;
-  readonly entry: FunctionReservation;
-  readonly resume: FunctionReservation;
-  readonly fulfillStep: FunctionReservation;
-  readonly rejectStep: FunctionReservation;
-}
+export type PreparedAsyncFrameReservations = PreparedFrameReservations<"async-function">;
 const owners = new WeakMap<
   PreparedAsyncFrameReservations,
   { transaction: PhysicalModuleReservations; plan: PreparedHostAsyncFramePlan }
@@ -44,7 +38,7 @@ export function reservePreparedAsyncFrame(
   plan: PreparedHostAsyncFramePlan,
   entry: FunctionReservation,
 ): PreparedAsyncFrameReservations {
-  const result = reservePreparedFrameLayout(transaction, plan, entry);
+  const result = reservePreparedFrameLayout(transaction, plan, entry, "async-function");
   owners.set(result, { transaction, plan });
   return result;
 }
@@ -128,17 +122,11 @@ export function fillPreparedAsyncFrame(
     exceptionTag,
     values: plan.values,
     operations: [...byBinding.values()],
-    callTargets: new Map(plan.calls.map((row) => [row.referenceKey, binding(row.bindingId)])),
-    callSignatures: new Map(plan.calls.map((row) => [row.referenceKey, { params: row.params, results: row.results }])),
-    conversions: plan.conversions.map((row) => ({
-      ...row,
-      operation:
-        row.operation.kind === "helper" ? { kind: "helper", target: binding(row.operation.bindingId) } : row.operation,
-    })),
-    undefinedSource:
-      plan.undefinedSource.kind === "helper"
-        ? { kind: "helper", target: binding(plan.undefinedSource.bindingId) }
-        : plan.undefinedSource,
+    ...mapFrameOperations(
+      plan,
+      (row) => binding(row.bindingId),
+      (helper) => binding(helper.bindingId),
+    ),
     runtime: {
       kind: "host",
       create: capability("async.promise.capability.create"),

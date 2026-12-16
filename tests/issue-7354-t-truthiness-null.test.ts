@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
+import * as emitter from "../src/emit/binary.js";
 import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalization.js";
 import type { IrFunction, IrInstr } from "../src/ir/core/nodes.js";
 import { JS_TAG_IDS } from "../src/ir/runtime/js-tag-domain.js";
@@ -16,6 +17,8 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const options = (target: "standalone" | "gc" = "standalone", fileName = "test.js"): Test262CompileOptions =>
   ({
@@ -152,20 +155,40 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
     expect(await run(program(3 - answer))).toBe("threw");
   });
 
+  it("branches on changing carriers at one site with the Boolean-first Prepared helper", async () => {
+    const emission = vi.spyOn(emitter, "emitBinary");
+    // The wide BigInt has a zero low word. Wrappers are truthy even when their payloads are falsy.
+    await agreesWithNode(`
+      var values = [true, false, null, undefined, 0, -0, NaN, -7, -1.5, 5e-324, Infinity, -Infinity,
+        "", "0", BigInt("0"), BigInt("18446744073709551616"), {}, new Boolean(false), new Number(0), new String("")];
+      var v, out = "";
+      for (var i = 0; i < values.length; i++) {
+        v = values[i];
+        out += v ? "1" : "0";
+      }
+    `);
+    const mod = emission.mock.calls[0]?.[0];
+    const helper = mod?.functions.find((fn) => fn.name === "__is_truthy");
+    if (!mod || !helper) throw new Error("Missing Prepared ToBoolean helper");
+    const first = helper.body.find((op) => op.op === "ref.test" || op.op === "ref.is_null");
+    if (first?.op !== "ref.test") throw new Error("Expected a carrier test before null");
+    expect(indexPhysicalTypes(mod.types).entries[first.typeIdx]?.definition.name).toBe("__box_boolean_struct");
+    expect(helper.locals.some(({ type }) => type.kind === "f64")).toBe(false);
+    const numbers = helper.body.find((op) => op.op === "if" && op.then.some((item) => item.op === "f64.abs"));
+    if (numbers?.op !== "if") throw new Error("Missing Prepared number arm");
+    expect(numbers.then.filter((op) => op.op.startsWith("f64."))).toEqual([
+      { op: "f64.abs" },
+      { op: "f64.const", value: 0 },
+      { op: "f64.gt" },
+    ]);
+  }, 120_000);
+
   // (#7354 L0a) Loose equality of two dynamic values is lowered now (tests/issue-7354-l0a-loose-equality.test.ts).
   // (#7354 L0b) So is `== null` (tests/issue-7354-l0b-expressions.test.ts).
-  it.each([
-    // The other from-ast paths the externref-carrier flag switches on; each still refuses before it matters.
-    // (#7354 F1b) A function-object property write is lowered now (tests/issue-7354-f1b-function-object-writes.test.ts).
-    // (#7561) A primitive wrapper is an object of the realm now (tests/issue-7561-wrappers.test.ts).
-    [
-      "the parseInt externref boundary",
-      "function stringToNumber(v) { return parseInt(v); }\nstringToNumber(5);",
-      'direct call to "parseInt" has no exact AST-site plan in stringToNumber',
-    ],
-  ])("refuses %s by name", async (_label, source, expected) => {
-    expect(await refusal(source)).toContain(expected);
-  });
+  // The other from-ast paths the externref-carrier flag switches on are lowered now: (#7354 F1b) a function-object
+  // property write (tests/issue-7354-f1b-function-object-writes.test.ts), (#7561) a primitive wrapper
+  // (tests/issue-7561-wrappers.test.ts), (#7697) `parseInt(v)` of a dynamic value
+  // (tests/issue-7697-prepared-parse-number.test.ts).
 
   it("keeps `null` and ToBoolean of the dynamic value off the gc target", async () => {
     expect(await refusal("function t(v) { return v ? 1 : 2; }\nif (t(null) !== 2) throw 1;", "gc")).toContain(
@@ -175,8 +198,11 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
 
   // The catch binding is the dynamic value now (the carrier is the exception payload), so an assertion to a
   // typed position is a flow without a conversion, like an `any` one.
+  // (#8049) Only an internal function's typed result: the exported entry's number signature converts with ToNumber.
   it("refuses a caught value asserted into a typed result by name", async () => {
-    const source = "export function f(x: number): number { try { throw x * 2; } catch (e) { return e as number; } }";
+    const source =
+      "function f(x: number): number { try { throw x * 2; } catch (e) { return e as number; } }\n" +
+      "export function main(): number { return f(1); }";
     expect(await refusal(source, "standalone", "entry.ts")).toContain(
       "a dynamic value flows into number without a conversion (ReturnStatement)",
     );
@@ -285,11 +311,8 @@ describe("#7354 T review round 2 — `&&` / `||` with a typed left and a dynamic
   });
 
   it.each([
-    [
-      "flowing into a typed local",
-      "function f(b, c) { var r = 0; r = (b > 1) && c; return r; }\nf(5, 7);",
-      'assignment to "r" (f64) got dynamic',
-    ],
+    // (#7687) An unannotated local an operand value is stored into lives on the carrier
+    // (tests/issue-7687-local-storage-join.test.ts).
     // Should-fix (1): an unannotated result with no Prepared contract names its type, not a later void call.
     [
       "returning `n as unknown`",

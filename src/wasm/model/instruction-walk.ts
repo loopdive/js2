@@ -83,3 +83,29 @@ export function walkChildren(instr: Instr, fn: (children: Instr[]) => void): voi
   }
   if (a.catchAll && Array.isArray(a.catchAll)) fn(a.catchAll);
 }
+
+/** local.get, local.set and local.tee: the instructions that name a local by index. */
+export function isLocalAccess(op: Instr): op is Extract<Instr, { op: "local.get" | "local.set" | "local.tee" }> {
+  return op.op === "local.get" || op.op === "local.set" || op.op === "local.tee";
+}
+
+/** Map the immediate instruction buffers without changing the producer. */
+export function rewriteChildren(op: Instr, rewrite: (instructions: Instr[]) => Instr[]): Instr {
+  switch (op.op) {
+    case "block":
+    case "loop":
+    case "try_table":
+      return { ...op, body: rewrite(op.body) };
+    case "if":
+      return { ...op, then: rewrite(op.then), ...(op.else && { else: rewrite(op.else) }) };
+    case "try":
+      return {
+        ...op,
+        body: rewrite(op.body),
+        catches: op.catches.map((entry) => ({ ...entry, body: rewrite(entry.body) })),
+        ...(op.catchAll && { catchAll: rewrite(op.catchAll) }),
+      };
+    default:
+      return op;
+  }
+}

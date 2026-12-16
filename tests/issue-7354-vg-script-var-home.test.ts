@@ -141,8 +141,8 @@ describe("#7354 V — the IR's own typed home for a script var", () => {
 });
 
 describe("#7354 G — a non-exported global is the IR's own storage", () => {
-  const CAPTURE = "top-level global storage needs a numeric source classification";
-  const EXPORT_JOIN = "primitive source binding, global ABI slot and physical export must join exactly";
+  const CAPTURE = "top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot";
+  const EXPORT_JOIN = "source binding slot, global ABI slot and physical export must join exactly";
 
   it("presents an internal boolean global behind a numeric export", async () => {
     forbidDirectGenerators();

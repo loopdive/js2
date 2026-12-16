@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compile, compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // #820b — Object literal computed-property accessor names silently dropped.
 // Tests cover test262 patterns:

@@ -9,10 +9,14 @@ import ts from "typescript";
 import type { TypeOracle } from "../checker/oracle.js";
 import { isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
-import { MATH_ID } from "../runtime/contracts/native-realm-catalog.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
+import { readsGlobalThisObject } from "./builtin-global-binding.js";
 import { checkerOracleOf } from "./module-bindings.js";
-import { realmConstructorId } from "./program/builtin-prototype-keys.js";
+import {
+  nativeObjectPrototypeMethod,
+  objectPrototypeMethodId,
+  realmConstructorId,
+} from "./program/builtin-prototype-keys.js";
 import { IrInvariantError } from "./outcomes.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import type { FunctionValueLoweringPlans } from "./function-object-lowering.js";
@@ -27,8 +31,16 @@ export type IdentifierRead<Binding> =
   | { readonly kind: "top-level-function"; readonly plan: TopLevelFunction }
   | { readonly kind: "scope"; readonly binding: Binding }
   | { readonly kind: "module-binding"; readonly binding: ModuleBinding }
+  /**
+   * A property of the global object, asked for when the read runs: a global direct eval's `var` (#7363), or (#8004) a
+   * name nothing binds that code may create there (`builtin-global-binding.ts`'s `UnboundGlobalName`).
+   */
+  | { readonly kind: "global-object-property"; readonly typeofRead: boolean }
+  | { readonly kind: "script-property" }
   /** (#7354 G1) A built-in function object the realm holds, by catalog id ({@link realmIntrinsicRead}). */
   | { readonly kind: "realm-intrinsic"; readonly id: string }
+  /** (#7608) The unchanged `globalThis`: the realm's global object, as script-level `this` (#7609). */
+  | { readonly kind: "global-object" }
   /** The global `undefined` as a value: the carrier's undefined (#7106 item 1). */
   | { readonly kind: "global-undefined" }
   /** `NaN` / `Infinity` (#7104, legacy's `identifiers.ts` arm). */
@@ -75,8 +87,13 @@ export function classifyIdentifierRead<Binding>(
   // Scope bindings take priority: a local named `document` or `undefined` shadows the global.
   if (binding !== undefined) return { kind: "scope", binding };
   const resolver = cx.resolver;
+  if (resolver?.readsEvalGlobalProperty?.(expr))
+    return { kind: "global-object-property", typeofRead: isTypeofOperand(expr) };
+  if (resolver?.readsScriptVarProperty?.(expr)) return { kind: "script-property" };
   const moduleBinding = resolver?.resolveModuleBinding?.(expr);
   if (moduleBinding) return { kind: "module-binding", binding: moduleBinding };
+  if (resolver?.isPristineBuiltinGlobal && readsGlobalThisObject(expr, resolver.isPristineBuiltinGlobal))
+    return { kind: "global-object" };
   const intrinsic = realmIntrinsicRead(expr, resolver);
   if (intrinsic !== undefined) return { kind: "realm-intrinsic", id: intrinsic };
   // Selector-admitted on the dynamic host-free lanes only.
@@ -99,30 +116,38 @@ export function classifyIdentifierRead<Binding>(
     };
   if (isAmbientIntrinsicValueUse(expr, (node) => resolver?.isLibOnlyBinding?.(node) === true, resolver))
     return { kind: "ambient-intrinsic" };
-  if (resolver?.unresolvedNameIsAbsent?.(expr)) {
+  const unbound = resolver?.unboundGlobalName?.(expr);
+  if (unbound === "global-object") return { kind: "global-object-property", typeofRead: isTypeofOperand(expr) };
+  if (unbound === "absent") {
     if (isTypeofOperand(expr)) return { kind: "absent-global" };
-    if (resolver.createsFunctionObjects?.()) return { kind: "unresolvable-read" };
+    if (resolver?.createsFunctionObjects?.()) return { kind: "unresolvable-read" };
   }
   return { kind: "unresolved" };
 }
 
 /**
- * (#7354 G1) The catalog id of the built-in function object `expr` reads, on the lane where closures are function
- * objects: a realm constructor (an Error constructor, (#7350 B3a) `String`, `Number`, `Boolean`) named by the
- * unchanged global (`builtin-global-binding.ts`). Its value is the realm's (`js.object.intrinsic`), so a read of a
- * shadowed or written name never reaches here.
+ * (#7354 G1) The catalog id of the built-in object `expr` reads, on the lane where closures are function objects: a
+ * realm constructor (an Error constructor, (#7350 B3a) `String`, `Number`, `Boolean`) or (#7709) a realm plain object
+ * the program holds (`Math`, `console`), named by the unchanged global (`builtin-global-binding.ts`), or (#7586) a
+ * native `Object.prototype` method the global object inherits unchanged (`"object-prototype"`), the same function
+ * object a member read of it answers (`dynamic-member-reads.ts`). Its value is the realm's (`js.object.intrinsic`), so
+ * a read of a shadowed or written name never reaches here.
  */
 export function realmIntrinsicRead(
   expr: ts.Identifier,
   resolver:
-    | Pick<IrFromAstResolver, "createsFunctionObjects" | "isPristineBuiltinGlobal" | "holdsMathObject">
+    | Pick<
+        IrFromAstResolver,
+        "createsFunctionObjects" | "isPristineBuiltinGlobal" | "heldRealmObject" | "unboundGlobalName"
+      >
     | undefined,
 ): string | undefined {
-  const id = expr.text === "Math" && resolver?.holdsMathObject?.() ? MATH_ID : realmConstructorId(expr.text)?.id;
-  return id !== undefined &&
-    resolver?.createsFunctionObjects?.() === true &&
-    resolver.isPristineBuiltinGlobal?.(expr) === true
-    ? id
+  if (resolver?.createsFunctionObjects?.() !== true) return undefined;
+  const id = resolver.heldRealmObject?.(expr.text) ?? realmConstructorId(expr.text)?.id;
+  if (id !== undefined) return resolver.isPristineBuiltinGlobal?.(expr) === true ? id : undefined;
+  const method = nativeObjectPrototypeMethod(expr.text);
+  return method !== undefined && resolver.unboundGlobalName?.(expr) === "object-prototype"
+    ? objectPrototypeMethodId(method)
     : undefined;
 }
 
@@ -134,7 +159,7 @@ export function absentGlobalTypeof<Binding>(
   return classifyIdentifierRead(expr, cx).kind === "absent-global" ? "undefined" : undefined;
 }
 
-function isTypeofOperand(expr: ts.Identifier): boolean {
+export function isTypeofOperand(expr: ts.Identifier): boolean {
   let node: ts.Expression = expr;
   while (ts.isExpression(node.parent) && skipOuterExpressions(node.parent) === expr) node = node.parent;
   return ts.isTypeOfExpression(node.parent);

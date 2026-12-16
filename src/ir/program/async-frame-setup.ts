@@ -9,14 +9,25 @@ import {
   type PreparedHostAsyncFramePlan,
   type PreparedHostAsyncFrameOutcome,
 } from "./prepared-async-frame-plan.js";
+import type {
+  PreparedNativeFrameInput,
+  PreparedNativeGeneratorFrameOutcome,
+  PreparedNativeGeneratorFramePlan,
+} from "./prepared-async-frame-contracts.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
+import { planPreparedNativeGeneratorFrame } from "./prepared-native-generator-frame-plan.js";
 
 export interface AsyncFrameSetup {
   readonly frames: readonly PreparedHostAsyncFramePlan[];
+  /** (#7874) Generator owners take the native frame, which its backend resource re-plans from `input`. */
+  readonly generators: readonly {
+    readonly input: PreparedNativeFrameInput;
+    readonly plan: PreparedNativeGeneratorFramePlan;
+  }[];
   readonly entries: readonly ProgramAbiPlanEntry[];
 }
 
-/** Join real async owners into the existing ABI before any physical reservation. */
+/** Join real async and generator owners into the existing ABI before any physical reservation. */
 export function planAsyncFrameSetup(
   program: PreparedIrProgram,
   options: Pick<RuntimeManifestPolicy, "backend" | "target">,
@@ -25,7 +36,7 @@ export function planAsyncFrameSetup(
   anchor: IrSourceRecord,
 ):
   | { readonly kind: "planned"; readonly setup: AsyncFrameSetup }
-  | Extract<PreparedHostAsyncFrameOutcome, { kind: "unsupported" }> {
+  | Extract<PreparedHostAsyncFrameOutcome | PreparedNativeGeneratorFrameOutcome, { kind: "unsupported" }> {
   if (!program.inventory.sources.includes(anchor) || anchor.kind !== "entry")
     throw new Error("async frame anchor does not belong to this program");
   const entries = new Map(program.abi.entries.map((row) => [row.plan.id, row.plan]));
@@ -55,18 +66,29 @@ export function planAsyncFrameSetup(
     return nextCallback++;
   };
   const frames: PreparedHostAsyncFramePlan[] = [];
+  const generators: AsyncFrameSetup["generators"][number][] = [];
   for (const fn of projection.prepared.functions) {
     if (!fn.asyncPlan && !fn.asyncRuntime) continue;
     let order = 0;
     for (const row of entries.values())
       if (row.order.sourceOrder === anchor.order) order = Math.max(order, row.order.declarationOrder + 1);
-    const outcome = planPreparedHostAsyncFrame({
+    const input = {
       fn,
       backend: options.backend,
       target: options.target,
       abiEntries: program.abi.entries,
       anchor,
       declarationOrderStart: order,
+    };
+    if (fn.asyncPlan?.kind === "generator") {
+      const outcome = planPreparedNativeGeneratorFrame(input);
+      if (outcome.kind !== "planned") return outcome;
+      outcome.plan.entries.forEach(join);
+      generators.push({ input, plan: outcome.plan });
+      continue;
+    }
+    const outcome = planPreparedHostAsyncFrame({
+      ...input,
       callbacks: { fulfill: callback(), reject: callback(), occupiedIds: ids, occupiedNames: [...names] },
     });
     if (outcome.kind !== "planned") return outcome;
@@ -81,5 +103,10 @@ export function planAsyncFrameSetup(
   const abi = new ProgramAbiMap(program.inventory, program.derivedUnits);
   for (const row of entries.values()) abi.plan(row);
   abi.sealPlan();
-  return { kind: "planned", setup: { frames, entries: joined.filter((row) => !initialIds.has(row.id)) } };
+  return { kind: "planned", setup: { frames, generators, entries: joined.filter((row) => !initialIds.has(row.id)) } };
+}
+
+/** Whether `setup` holds a frame of either kind; each throws through the exception tag. */
+export function holdsFrames(setup: AsyncFrameSetup | undefined): boolean {
+  return Boolean(setup?.frames.length || setup?.generators.length);
 }

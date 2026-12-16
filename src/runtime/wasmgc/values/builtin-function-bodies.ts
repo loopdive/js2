@@ -14,12 +14,16 @@ import {
 } from "./builtin-function-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
+import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
 
 export interface BuiltinFunctionEntryOperands {
   readonly id: string;
   readonly typeIdx: number;
-  /** The closure metadata type this carrier extends; `match` excludes its subtypes from the source arm. */
+  /**
+   * The closure metadata type this carrier extends, or an earlier entry's the engine treats as identical; `match`
+   * excludes its subtypes from the source arm.
+   */
   readonly metadataTypeIdx: number;
   readonly metadataId: number;
   readonly liftedTypeIdx: number;
@@ -34,17 +38,23 @@ export interface BuiltinFunctionEntryOperands {
    * family member's holder is in its family's property lists.
    */
   readonly behavior: "function-prototype" | "throw-type-error" | "object-prototype-method" | "native";
+  /** (#7739) A `native` member's algorithm `(this) -> value` that its family's resource supplies (a getter). */
+  readonly supplied?: FuncHandle;
   /** `object-prototype`, `function-prototype`, or (#7354 G1) an earlier entry's id. */
   readonly prototype: string;
+  /** (#7979) The catalog's IsConstructor: a function that is not gets its bag's not-a-constructor bit. */
+  readonly constructible: boolean;
   readonly properties: RealmFamilyOperands["entries"][number]["properties"];
   /** (#7350 B3a) The catalog models only this entry's identity: a miss among its own properties aborts. */
   readonly identityOnly?: true;
+  /** (#7739) With `identityOnly` or `fixed`: the function that aborts, its name naming this entry. */
+  readonly unmodelledAbort?: FuncHandle;
   /** (#7580) The entry's own properties never change: a define, an effective [[Set]] or delete aborts. */
   readonly fixed?: true;
 }
 export interface BuiltinFunctionBodyOperands extends Pick<
   RealmFamilyOperands,
-  "createWithPrototype" | "text" | "objects" | "rootProperties" | "wrapperAllocation"
+  "createWithPrototype" | "text" | "objects" | "rootProperties" | "wrapperAllocation" | "boxFamilySymbol"
 > {
   readonly rootTypeIdx: number;
   readonly realmTypeIdx: number;
@@ -77,6 +87,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
    * dispatcher `(receiver, callee, …args)`.
    */
   readonly accessorCalls?: readonly [FuncHandle, FuncHandle];
+  /** (#8038) The realm holds generator functions, whose [[Prototype]] it aborts ({@link abortIfGeneratorFunction}). */
+  readonly generatorFunctions?: true;
 }
 export type BuiltinFunctionDefinition = { locals: LocalDef[]; body: Instr[] };
 /** (#7354 P1) A writable, non-enumerable, configurable data property's descriptor word, every field present. */
@@ -90,15 +102,41 @@ const OBJECT_PROTOTYPE_METHOD_WORD =
 const get = (index: number): Instr => ({ op: "local.get", index });
 const global = (index: number): Instr => ({ op: "global.get", index });
 const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
-export function builtinUndefined(d: BuiltinFunctionBodyOperands): Instr[] {
+export const BUILTIN_REALM_INITIALIZED = 2;
+
+/** Reentry and a previous initialization failure must still go through the initializer. */
+export function ensureBuiltinRealm(d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">): Instr[] {
+  return [
+    global(d.state),
+    { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
+    { op: "i32.ne" },
+    { op: "if", blockType: { kind: "empty" }, then: [call(d.initializer)] },
+  ];
+}
+/** A held object may only be read directly after bootstrap has finished. Reload the live global on every read. */
+export function readBuiltinRealmGlobal(
+  d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">,
+  index: number,
+): Instr[] {
+  return [...ensureBuiltinRealm(d), global(index)];
+}
+export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): Instr[] {
   return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
 }
-/** Throw a TypeError carrying `message` (an externref string) on the kernel's exception tag. */
+/** Throw the error `create` builds from `message` (an externref string) on the kernel's exception tag. */
+export function builtinThrow(
+  d: Pick<BuiltinFunctionBodyOperands, "exceptionTag">,
+  create: FuncHandle,
+  message: readonly Instr[],
+): Instr[] {
+  return [...structuredClone(message), call(create), { op: "throw", tagIdx: d.exceptionTag }];
+}
+/** {@link builtinThrow} of a TypeError. */
 export function builtinTypeError(
   d: Pick<BuiltinFunctionBodyOperands, "typeError" | "exceptionTag">,
   message: readonly Instr[],
 ): Instr[] {
-  return [...structuredClone(message), call(d.typeError), { op: "throw", tagIdx: d.exceptionTag }];
+  return builtinThrow(d, d.typeError, message);
 }
 export function builtinFailure(d: BuiltinFunctionBodyOperands, ordinal = 0): Instr[] {
   return builtinTypeError(d, d.errors[ordinal]!);
@@ -106,9 +144,44 @@ export function builtinFailure(d: BuiltinFunctionBodyOperands, ordinal = 0): Ins
 export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): Instr[] {
   return [get(local), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }];
 }
+/**
+ * (#8038) The run-time abort where the source closure `closure` leaves is a generator function (its bag carries
+ * `REALM_BRAND.generatorFunction`): its [[Prototype]] is %GeneratorFunction.prototype%, which the realm does not hold.
+ */
+export function abortIfGeneratorFunction(
+  d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx">,
+  closure: readonly Instr[],
+): Instr[] {
+  return [
+    ...closure,
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.rootTypeIdx },
+    { op: "struct.get", typeIdx: d.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    flagsOf(d),
+    { op: "i32.const", value: REALM_BRAND.generatorFunction },
+    { op: "i32.and" },
+    { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+  ];
+}
 /** (#7354 C) `match`'s answer for a source closure: one ordinal after the builtin entries. */
-export function sourceClosureOrdinal(d: Pick<BuiltinFunctionBodyOperands, "entries">): number {
+export function sourceClosureOrdinal(d: { readonly entries: readonly unknown[] }): number {
   return d.entries.length + 1;
+}
+/** Whether the matcher's authenticated ordinal for a carrier identifies a source closure layout. */
+export function hasSourceClosureLayout(d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">): Instr[] {
+  return [{ op: "call", funcIdx: d.match }, { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "i32.eq" }];
+}
+/** After a closure-root proof, leave the current block for any builtin metadata layout,
+ * including unauthenticated carriers. Only the fallthrough is a source closure. */
+export function branchOnBuiltinMetadata(d: Pick<BuiltinFunctionBodyOperands, "entries">, candidate: number): Instr[] {
+  const metadataTypes = new Set(d.entries.map((entry) => entry.metadataTypeIdx));
+  return [...metadataTypes].flatMap((typeIdx): Instr[] => [
+    get(candidate),
+    { op: "ref.test", typeIdx },
+    { op: "br_if", depth: 0 },
+  ]);
 }
 /**
  * The function-object ordinal of a value: a builtin entry's (1..n) when it is that entry's own singleton of this
@@ -117,14 +190,22 @@ export function sourceClosureOrdinal(d: Pick<BuiltinFunctionBodyOperands, "entri
  * layout can coincide with it (`requireSourceMetadataSeparation`), so the exclusion keeps forgeries out of both arms.
  */
 export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
-  const metadataTypes = [...new Set(d.entries.map((entry) => entry.metadataTypeIdx))];
   return {
     locals: [{ name: "candidate", type: { kind: "anyref" } }],
     body: [
-      call(d.initializer),
+      ...ensureBuiltinRealm(d),
       get(0),
       { op: "any.convert_extern" },
-      { op: "local.set", index: 1 },
+      { op: "local.tee", index: 1 },
+      { op: "ref.test", typeIdx: d.rootTypeIdx },
+      { op: "i32.eqz" },
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      // Only a metadata carrier can be a builtin. Other closure layouts are ordinary source functions.
+      {
+        op: "block",
+        blockType: { kind: "empty" },
+        body: [...branchOnBuiltinMetadata(d, 1), { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "return" }],
+      },
       ...d.entries.flatMap((entry, index): Instr[] => [
         get(1),
         { op: "ref.test", typeIdx: entry.typeIdx },
@@ -157,23 +238,70 @@ export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperan
           ],
         },
       ]),
-      get(1),
-      { op: "ref.test", typeIdx: d.rootTypeIdx },
-      ...metadataTypes.flatMap((typeIdx): Instr[] => [
-        get(1),
-        { op: "ref.test", typeIdx },
-        { op: "i32.eqz" },
-        { op: "i32.and" },
-      ]),
-      {
-        op: "if",
-        blockType: { kind: "val", type: { kind: "i32" } },
-        then: [{ op: "i32.const", value: sourceClosureOrdinal(d) }],
-        else: [{ op: "i32.const", value: 0 }],
-      },
+      { op: "i32.const", value: 0 },
     ],
   };
 }
+/** The realm `$Object`'s flags field (`ordinaryParent` reads its null-prototype bit 0x80 there). */
+const OBJECT_FLAGS_FIELD = 4;
+/**
+ * (#7354 O2) A bit of a function's bag's flags, free on the realm `$Object`: the function has no [[Construct]]. The
+ * legacy codegen's positive `OBJ_FLAG_CONSTRUCTOR` (0x20, `builtin-callable-brand.ts`) brands its own objects, not this
+ * realm's.
+ */
+export const NOT_CONSTRUCTOR = 0x40;
+/** The bag the externref `bag` leaves, as the realm's `$Object`. */
+function bagObject(kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">, bag: readonly Instr[]): Instr[] {
+  return [...bag, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: kernel.objectTypeIdx }];
+}
+const flagsOf = (kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): Instr => ({
+  op: "struct.get",
+  typeIdx: kernel.objectTypeIdx,
+  fieldIdx: OBJECT_FLAGS_FIELD,
+});
+
+/**
+ * Sets the {@link NOT_CONSTRUCTOR} bit of the bag that `bag` leaves (an externref; read twice, so a local's or a
+ * global's field): a source function without [[Construct]], and (#7979) a built-in function the catalog does not mark
+ * constructible.
+ */
+export function markNotConstructor(
+  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
+  bag: readonly Instr[],
+): Instr[] {
+  return markBagFlag(kernel, bag, NOT_CONSTRUCTOR);
+}
+
+/** Sets the bit `flag` of the bag that `bag` leaves (read twice, as {@link markNotConstructor}'s). */
+export function markBagFlag(
+  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
+  bag: readonly Instr[],
+  flag: number,
+): Instr[] {
+  return [
+    ...bagObject(kernel, structuredClone(bag)),
+    ...bagObject(kernel, structuredClone(bag)),
+    flagsOf(kernel),
+    { op: "i32.const", value: flag },
+    { op: "i32.or" },
+    { op: "struct.set", typeIdx: kernel.objectTypeIdx, fieldIdx: OBJECT_FLAGS_FIELD },
+  ];
+}
+
+/** (#7354 O2) IsConstructor of the function whose bag `bag` leaves: its not-a-constructor bit is clear. */
+export function isConstructorBit(
+  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
+  bag: readonly Instr[],
+): Instr[] {
+  return [
+    ...bagObject(kernel, bag),
+    flagsOf(kernel),
+    { op: "i32.const", value: NOT_CONSTRUCTOR },
+    { op: "i32.and" },
+    { op: "i32.eqz" },
+  ];
+}
+
 /**
  * OrdinaryFunctionCreate's `length`, then SetFunctionName's `name`: non-writable, non-enumerable, configurable data
  * properties (descriptor word 0xbc). Builtin and (#7354 C) source functions share it; each supplies the object it
@@ -247,6 +375,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
       [{ op: "f64.const", value: entry.initialLength }],
       [...entry.initialName, { op: "extern.convert_any" }],
     );
+    if (!entry.constructible) body.push(...markNotConstructor(d, bag()));
     // (#7354 P1) A method is Object.prototype's writable, non-enumerable, configurable data property, keyed by its name.
     if (entry.behavior === "object-prototype-method")
       body.push(
@@ -294,7 +423,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
           ...allocate,
           ...seed,
           ...realmFamilySeed(d),
-          { op: "i32.const", value: 2 },
+          { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
           { op: "global.set", index: d.state },
         ],
         [
@@ -319,7 +448,7 @@ export function buildBuiltinFunctionSingletonDefinition(
 ): BuiltinFunctionDefinition {
   return {
     locals: [],
-    body: [call(d.initializer), global(entry.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
+    body: [...ensureBuiltinRealm(d), global(entry.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
   };
 }
 /** No source argc/this/extras or active-realm global is touched by this transport. */
@@ -347,18 +476,21 @@ export function buildBuiltinFunctionLiftedDefinition(
  * %Function.prototype% answers `undefined`, %ThrowTypeError% throws its TypeError; (#7354 P1) an Object.prototype
  * method called through a value is the run-time abort: its algorithm needs the program's ToPropertyKey, so the
  * Prepared path writes it where a call reads the method (`dynamic-prototype-methods.ts`); (#7354 G1) so is a family
- * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`).
+ * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`), unless
+ * (#7739) its family supplies the algorithm, which takes the receiver alone.
  */
 export function buildBuiltinFunctionAlgorithmDefinition(
   d: BuiltinFunctionBodyOperands,
-  behavior: BuiltinFunctionEntryOperands["behavior"],
+  { behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "behavior" | "supplied">,
 ): BuiltinFunctionDefinition {
   const body: Instr[] =
-    behavior === "function-prototype"
-      ? builtinUndefined(d)
-      : behavior === "throw-type-error"
-        ? builtinFailure(d, 2)
-        : [{ op: "unreachable" }];
+    supplied !== undefined
+      ? [get(0), call(supplied)]
+      : behavior === "function-prototype"
+        ? builtinUndefined(d)
+        : behavior === "throw-type-error"
+          ? builtinFailure(d, 2)
+          : [{ op: "unreachable" }];
   return { locals: [], body };
 }
 export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
@@ -464,6 +596,7 @@ export function buildBuiltinFunctionSlotDefinition(
   d: BuiltinFunctionBodyOperands,
   slot: "bag" | "prototype" | "initialName" | "arity",
 ): BuiltinFunctionDefinition {
+  if (slot === "prototype" || slot === "initialName") return builtinMetadataSlot(d, slot);
   // (#7354 O1) An ordinary object is its own bag, so every own-property role over `bag` is total over the objects a
   // source program holds: its ordinary objects and its function objects.
   const ordinaryBag: Instr[] =
@@ -472,48 +605,72 @@ export function buildBuiltinFunctionSlotDefinition(
           get(0),
           { op: "any.convert_extern" },
           { op: "ref.test", typeIdx: d.objectTypeIdx },
-          { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "return" }] },
+          // Match used to ensure the realm even for an ordinary owner. A poisoned realm still throws.
+          { op: "if", blockType: { kind: "empty" }, then: [...ensureBuiltinRealm(d), get(0), { op: "return" }] },
         ]
       : [];
   const body: Instr[] = [
+    ...ordinaryBag,
     get(0),
     call(d.match),
     { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: [...ordinaryBag, ...builtinFailure(d)] },
+    { op: "if", blockType: { kind: "empty" }, then: builtinFailure(d) },
   ];
-  if (slot === "bag" || slot === "arity")
-    body.push(...builtinRoot(d), {
-      op: "struct.get",
-      typeIdx: d.rootTypeIdx,
-      fieldIdx: slot === "bag" ? CLOSURE_BAG_FIELD_IDX : CLOSURE_ARITY_FIELD_IDX,
-    });
-  else
-    for (const entry of d.entries)
-      body.push(
-        ...builtinRoot(d),
-        global(entry.singleton),
-        { op: "ref.eq" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            get(0),
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: entry.typeIdx },
-            {
-              op: "struct.get",
-              typeIdx: entry.typeIdx,
-              fieldIdx: slot === "prototype" ? BUILTIN_FUNCTION_PROTOTYPE_FIELD : BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
-            },
-            ...(slot === "initialName" ? [{ op: "extern.convert_any" } as Instr] : []),
-            { op: "return" },
-          ],
-        },
-      );
-  // `match` admitted the value and no builtin singleton is it, so it is a source closure, whose [[Prototype]] is the
-  // realm's %Function.prototype% (#7354 C); a source closure has no [[InitialName]].
-  if (slot === "prototype")
-    body.push(global(d.entries[0]!.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" });
-  if (slot === "initialName") body.push({ op: "unreachable" });
+  body.push(...builtinRoot(d), {
+    op: "struct.get",
+    typeIdx: d.rootTypeIdx,
+    fieldIdx: slot === "bag" ? CLOSURE_BAG_FIELD_IDX : CLOSURE_ARITY_FIELD_IDX,
+  });
   return { locals: [], body };
+}
+
+/** match authenticates the receiver and returns its entry ordinal, then one branch selects its layout. */
+function builtinMetadataSlot(
+  d: BuiltinFunctionBodyOperands,
+  slot: "prototype" | "initialName",
+): BuiltinFunctionDefinition {
+  const empty = { kind: "empty" } as const;
+  // Branch depths count outwards from entry zero, followed by the source and failure blocks.
+  const source = d.entries.length;
+  const invalid = source + 1;
+  let dispatch: Instr[] = [
+    get(0),
+    call(d.match),
+    { op: "br_table", targets: [invalid, ...d.entries.map((_, index) => index), source], defaultDepth: invalid },
+  ];
+  for (const entry of d.entries) {
+    dispatch = [
+      { op: "block", blockType: empty, body: dispatch },
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: entry.typeIdx },
+      {
+        op: "struct.get",
+        typeIdx: entry.typeIdx,
+        fieldIdx: slot === "prototype" ? BUILTIN_FUNCTION_PROTOTYPE_FIELD : BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
+      },
+      ...(slot === "initialName" ? [{ op: "extern.convert_any" } as Instr] : []),
+      { op: "return" },
+    ];
+  }
+  const sourceValue: Instr[] =
+    slot === "prototype"
+      ? [
+          ...(d.generatorFunctions ? abortIfGeneratorFunction(d, [get(0)]) : []),
+          global(d.entries[0]!.singleton),
+          { op: "ref.as_non_null" },
+          { op: "extern.convert_any" },
+        ]
+      : [{ op: "unreachable" }];
+  return {
+    locals: [],
+    body: [
+      {
+        op: "block",
+        blockType: empty,
+        body: [{ op: "block", blockType: empty, body: dispatch }, ...sourceValue, { op: "return" }],
+      },
+      ...builtinFailure(d),
+    ],
+  };
 }

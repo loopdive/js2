@@ -12,6 +12,8 @@ import {
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
+import { preparedIrReadonlyMap } from "../src/ir/program/data.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 import type { RuntimeManifestPolicy } from "../src/ir/runtime-manifest.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
@@ -223,8 +225,9 @@ describe("actual native Boolean boundary through the public consumer", () => {
           ],
         },
       };
-      const providers = new Map(runtime.providers);
-      providers.set("js.boolean.box", forged);
+      const providers = preparedIrReadonlyMap(
+        [...runtime.providers].map(([feature, row]) => [feature, feature === "js.boolean.box" ? forged : row] as const),
+      );
       const projection = {
         ...old,
         prepared: {
@@ -236,7 +239,7 @@ describe("actual native Boolean boundary through the public consumer", () => {
           },
         },
       };
-      const program = { ...original, runtime: [projection] };
+      const program = frozenFixture({ ...original, runtime: [projection] });
       const demands = collectNativeStringValueDemands(program, projection);
       const selected = planNativeStringValuePhysical(demands, { representation: "native-string", utf8Storage: false });
       if (selected.kind !== "planned") throw new Error("actual source BOX demand did not select a plan");

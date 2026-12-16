@@ -215,6 +215,7 @@ function checkDependencies(
     fail("substituted string dependency/configuration");
   if (
     flatten.flatten.key !== `${plan.flattenKey}:flatten` ||
+    flatten.nonFlat.key !== `${plan.flattenKey}:non-flat` ||
     flatten.copyTree.key !== `${plan.flattenKey}:copy-tree` ||
     flatten.worklist.key !== `${plan.flattenKey}:worklist` ||
     (flatten.utf8Decoder !== null) !== inventory.typePack.utf8Storage ||

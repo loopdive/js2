@@ -21,6 +21,7 @@
  * (t262ViewState.selectIr); the comparison itself is the same in both views.
  */
 import { T262_EDITION_SCOPE_RANK, t262NormalizeEditionLabel } from "./t262-charts.js";
+import { es5IrCheckpoints } from "./t262-es5-checkpoints.js";
 
 const T262_COMPILER_PATHS = [
   { ir: true, label: "IR path" },
@@ -112,14 +113,40 @@ export async function t262LoadPath(ir, base, fetchData) {
   if (!report || (!ir && report.compilerPath === "ir")) return { ir, report: null, editions: null };
   // The IR buckets are an envelope naming their run (the report's metadata plus
   // `editions`); the legacy ones are the bare array generate-editions writes.
-  const editions = !ir ? editionData : editionData?.baseline_sha === report.baseline_sha ? editionData.editions : null;
-  return { ir, report, editions: Array.isArray(editions) ? editions : null };
+  const envelope = ir && report.baseline_sha && editionData?.baseline_sha === report.baseline_sha ? editionData : null;
+  const editions = ir ? envelope?.editions : editionData;
+  return { ir, report, editions: Array.isArray(editions) ? editions : null, currentEdition: envelope?.currentEdition };
 }
 
 /** The comparison's rows: per path its label, its figure for the scope and the run that measured it. */
 export function t262PathRows(paths, options) {
   return T262_COMPILER_PATHS.map(({ ir, label }) => {
     const path = paths.find((candidate) => candidate.ir === ir);
+    // The per-merge artifact measures one edition. ES5 is the first measured bucket,
+    // so it can also supply the cumulative ES5 figure when no earlier bucket contributes.
+    const current = path?.currentEdition;
+    if (
+      options?.scope === "ES5" &&
+      !options.strictOnly &&
+      !options.excludeAnnexB &&
+      current?.edition === "ES5" &&
+      current.sourceSha &&
+      current.measuredAt &&
+      Number.isInteger(current.total) &&
+      current.total > 0 &&
+      Number.isInteger(current.pass) &&
+      current.pass >= 0 &&
+      current.pass <= current.total &&
+      path.editions?.some((row) => row.edition === "ES5") &&
+      !path.editions.some((row) => editionRank(row.edition) < editionRank("ES5") && row.total > 0)
+    ) {
+      return {
+        ir,
+        label,
+        summary: { pass: current.pass, total: current.total, estimated: false },
+        source: { sha: current.sourceSha, date: current.measuredAt },
+      };
+    }
     const summary = t262PathScopeSummary(path, options);
     return {
       ir,
@@ -202,6 +229,7 @@ const STYLE = `
     font-size: 0.75rem;
     color: var(--t262-paths-muted, rgba(255, 255, 255, 0.6));
   }
+  .note a { color: inherit; }
   @media (max-width: 720px) {
     .rows { grid-template-columns: 1fr auto; }
     .figure { grid-column: 1 / -1; grid-row: 2; }
@@ -300,6 +328,33 @@ class T262PathComparison extends HTMLElement {
         "Standalone target. Each path is measured by its own CI run; the commit and date beside a figure are that run's.",
       ),
     );
+    // This development build includes compiler changes still under review.
+    // The full ES5 run has its own scope and never feeds the CI rows above.
+    if (
+      ["overall", "ES5"].includes(this.getAttribute("scope") || "overall") &&
+      !this.hasAttribute("strict") &&
+      !this.hasAttribute("without-annex-b")
+    ) {
+      const checkpoint = element("p", "note");
+      const { timestamp, pass, total, ledger } = es5IrCheckpoints.at(-1);
+      const rate = ((100 * pass) / total).toFixed(2);
+      const date = new Date(timestamp).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+      const results = element(
+        "a",
+        "",
+        `${pass.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} files passed (${rate}%)`,
+      );
+      results.download = ledger;
+      results.href = base + "/../checkpoints/" + results.download;
+      results.title = "Download per-file Test262 results (compressed TSV)";
+      checkpoint.append(`Development build · Standalone IR (WasmGC) · ES5 and earlier · ${date} · `, results);
+      this.shadowRoot.append(checkpoint);
+    }
   }
 }
 
