@@ -2,9 +2,10 @@
   "id": "8080",
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
-  "status": "in-progress",
+  "status": "done",
   "branch": "codex/prepared-predicate-regions",
   "claimed_at": "2026-12-16T16:22:09Z",
-  "updated_at": "2026-12-16T16:22:09Z",
-  "write_id": "12954-xmuqvf30"
+  "updated_at": "2026-12-16T17:07:03Z",
+  "write_id": "40752-14w89k3u",
+  "released_at": "2026-12-16T17:07:03Z"
 }
