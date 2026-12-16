@@ -111,6 +111,7 @@ import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
+import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
@@ -809,6 +810,14 @@ const ROWS = {
       const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
       return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
+  },
+  "js.object.string-repeat": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) =>
+      buildStringRepeatDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+      ),
   },
   "js.object.string-primitive-index": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
