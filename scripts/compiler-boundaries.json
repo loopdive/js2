@@ -14353,6 +14353,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/passes/project-truth.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8036",
+      "nextBoundary": "Truth projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
+    },
+    {
       "path": "src/ir/passes/simplify-cfg.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

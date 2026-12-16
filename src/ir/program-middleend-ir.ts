@@ -7,6 +7,7 @@ import { analyzeEncoding } from "./analysis/encoding.js";
 import type { IrFunction, IrModule } from "./nodes.js";
 import { constantFold } from "./passes/constant-fold.js";
 import { forwardBoxedNumbers } from "./passes/forward-boxed-numbers.js";
+import { projectTruth } from "./passes/project-truth.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "./passes/gvn-core.js";
 import { deadCode } from "./passes/dead-code.js";
 import { simplifyCFG } from "./passes/simplify-cfg.js";
@@ -73,14 +74,11 @@ export function optimizePreparedIrProgramIr(
   const hygiene = (fn: IrFunction): IrFunction => runHygienePassesIr(fn, allocations, controls.gvnMode, counters);
   const { backend, target, numberBoundary } = input.policy;
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
-  const nativeNumbers =
-    runtimePolicies.length === 1 &&
-    backend === "wasmgc" &&
-    target === "standalone" &&
-    numberBoundary?.box === "native" &&
-    numberBoundary.unbox === "native";
+  const standalone = runtimePolicies.length === 1 && backend === "wasmgc" && target === "standalone";
+  const nativeNumbers = standalone && numberBoundary?.box === "native" && numberBoundary.unbox === "native";
   const hygienic = input.ir.functions.map((fn) => {
-    const clean = hygiene(nativeNumbers ? forwardBoxedNumbers(fn) : fn);
+    const forwarded = nativeNumbers ? forwardBoxedNumbers(fn) : fn;
+    const clean = hygiene(standalone ? projectTruth(forwarded) : forwarded);
     const narrowed = narrowCounters(clean);
     return validate(narrowed === clean ? clean : hygiene(narrowed));
   });
