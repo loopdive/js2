@@ -2,7 +2,11 @@
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
-import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
+import {
+  multiFileScriptKind,
+  normalizeMultiFileName,
+  type ProjectModuleResolutions,
+} from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import {
@@ -37,6 +41,8 @@ export interface RequiredPreparedRequest {
 export interface Test262CompileOptions extends CompileOptions {
   readonly wholeProgram?: RequiredPreparedRequest;
   readonly backend?: "wasmgc" | "linear";
+  /** (#8054) A Prepared compile of a package graph resolved on disk: the import edges `keyedProjectGraph` found. */
+  readonly projectResolutions?: ProjectModuleResolutions;
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
@@ -498,13 +504,19 @@ function present(
       "strict compilation preserves exact source text",
     );
   const analyze = (graph: Record<string, string>) =>
-    analyzeMultiSource(graph, entryFile, undefined, {
-      allowJs: options.allowJs,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-      // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
-      jsDocIsComment: profile.target === "standalone",
-      ...(options.platform ? { platform: options.platform } : {}),
-    });
+    analyzeMultiSource(
+      graph,
+      entryFile,
+      undefined,
+      {
+        allowJs: options.allowJs,
+        skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+        // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
+        jsDocIsComment: profile.target === "standalone",
+        ...(options.platform ? { platform: options.platform } : {}),
+      },
+      options.projectResolutions,
+    );
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const maskComments =

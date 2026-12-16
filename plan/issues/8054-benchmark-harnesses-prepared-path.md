@@ -281,15 +281,37 @@ export with a JS string, which reads `NaN`; it now checks for no ambient import 
 `dogfood/npm-compat-upstream-sources` "refuse missing adapter results" (a workflow text pin) fails on main and here alike.
 No reviewer agent could be spawned from this session: the adversarial review is still owed before the hold is released.
 
+## Review of slice 3 (fresh context, verdict FAIL) and resolution
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 (high) | `resolvedDriverProgram` flattened the file graph but dropped the importer → specifier → target edges `compileProject` keeps (#3654), so a bare specifier such as `import { twice } from "dep"` failed (`direct call to "twice" has no exact AST-site plan`) | `keyedProjectGraph` (`src/resolve.ts`) now keys a resolved graph and its edges for both `compileProject` and the generator (the duplicate loop in `compileProject` is gone). `PreparedBenchmarkProgram.projectResolutions` reaches the Prepared entry through a new `Test262CompileOptions.projectResolutions`, which `present` hands to `analyzeMultiSource`. The driver programs moved to `scripts/lib/npm-compat-driver-program.mjs`; test "a package graph resolved on disk keeps its bare-specifier edges" (two packages, `pkg` imports `dep` by name) compiles and returns 9, and refuses without the edges |
+| 2 | `hostBlocked`, from the ordinary package-entry compile, still chose in-process vs child | `resolveStandalonePerfLanes({ bounded })`; a refresh always measures a generic lane in the bounded child (`bounded: !perfOnly`, budget `PERF_LANE_BUDGET_MS` = 120 s, the value every run used); the `report` parameter is gone from `perfNpmCompatPackage`. #6660 test updated |
+| 3 | `npm-compat-chart.js` ignored the history points' `compilerPath` | A series breaks where the compile path changes (line and fill per segment) and a dashed marker titled "Compile path switched to prepared-ir" marks the switch. `pathSegments` mirrors `performance.html`'s, which lives in a classic inline script and cannot be imported. Test `tests/issue-8054-npm-compat-chart-path-switch.test.ts` |
+| 4 | Driver-shape refusals ("identifier `__pkg` … is not in scope") blamed the package | `labelDriverShapeRefusal` prefixes `driver: ` when the refusal names the spec's default or namespace binding; issue #8093 filed for the IR gap |
+| 5 | A setup failure was labelled `compilerPath: "prepared-ir"` | `failedLane` omits `compilerPath` for a failure in a harness phase before any compile (`phase: "setup"` or `"resolve"`) |
+| 6 | Open issues cited removed generator flags | Dated note in #3780, #4121, #6879, #7016, #6849 |
+| 7 | The #4585 parseInt test change is off-topic | Kept: the same file's other test pins this PR's generator, so the pre-push hook runs the whole file, and main's parseInt test fails on main `aecce7f1c2` (`expected [] to have a length of 1`). #6742's test now also pins the deleted #3781 receipt edge: the Flatten omission counts at O4 only, and no other O4 warning does |
+
+Re-measured with and without the edges (static lane, Node 24, 2026-12-16, this branch with main `aecce7f1c2`):
+marked, react, react-dom, hono, lodash, lodash-es, axios, uuid, redux, styled-components, moment and three refuse
+identically either way, on their own code; react-dom (1 bare edge), axios (54) and styled-components (4) have bare
+edges but refuse before them. Only lit changed: without the edges, `class I evaluates its extends clause at its
+definition`; with them, `export CSSResult has no local binding the Prepared path plans` (the re-export gap
+styled-components hits too). So no first refusal measured today was caused by the harness except lit's. Generator
+`--perf-only` runs: uuid (`byteToHex` storage), marked (#7842), react-dom (`module` storage), cookie
+(closure property assignment) fail as before.
+
 ## Remaining after slice 3
 
 - Most packages refuse on the Prepared path before the driver matters (list in the slice 3 plan); each is a failed row
   with its refusal until the IR covers it.
 - Generic specs that need a namespace or default import (lodash, webpack, moment, jest, stylelint, tailwindcss) will
   refuse on "identifier … is not in scope" even once their package compiles: an import binding other than a named one
-  is not visible inside a Prepared function body.
-- The website's npm-compat card still has a JS-host speed column; it shows no value now. History charts start a
-  `prepared-ir` segment only where the reader looks at `compilerPath` (not wired yet).
+  is not visible inside a Prepared function body (#8093). The row says `driver: …`.
+- react's driver refuses `identifier "version" is not in scope`: a named import of a CommonJS package read as a value,
+  not a call. Not labelled as the driver's; not investigated.
+- The website's npm-compat card still has a JS-host speed column; it shows no value now.
 - Rows carried forward from earlier reports (stale packages) keep their ordinary-pipeline standalone rows without
   `compilerPath` until the package is measured again.
 - Slice 2 items (Wasmtime lanes, host-call benches outside `run.ts`, Wasmtime module-size rows) are unchanged.

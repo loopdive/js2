@@ -310,13 +310,29 @@ export const NPM_COMPAT_PERF_BENCHMARK_EXPORT = "__npmCompatStandaloneBenchmark"
 /** The benchmark export's parameters per lane: `(iterations)`, or `(iterations, seed)` with a post-compile seed. */
 export const NPM_COMPAT_PERF_LANE_ARITY = Object.freeze({ "standalone-static": 1, "standalone-dynamic": 2 });
 
+/** The default or namespace binding a spec's driver imports (`__pkg`, `__pkgNs`); null for named imports. */
+function driverImportBinding(spec) {
+  return /^(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)$/.exec(spec.importClause.trim())?.[1] ?? null;
+}
+
+/**
+ * A lane refusal the driver's own shape causes, labelled `driver: …` so it does not blame the package: inside the
+ * benchmark function the Prepared path does not yet see the driver's default or namespace import binding (#8093).
+ */
+export function labelDriverShapeRefusal(spec, diagnostic) {
+  const binding = driverImportBinding(spec);
+  return binding && diagnostic.includes(`identifier "${binding}" is not in scope`)
+    ? `driver: ${diagnostic}`
+    : diagnostic;
+}
+
 /**
  * The JS driver one standalone lane compiles on the Prepared path. Everything it keeps lives inside the exported
  * function: the Prepared path refuses top-level driver state ("module binding … has no exact typed storage"), and the
  * accumulated value is a `Number(...)` because a dynamic `+=` right-hand side has no numeric carrier. The operation
  * calls the imported bindings directly: inside a function the Prepared path does not yet see a namespace or default
  * import binding, or an object built from named ones ("identifier … is not in scope"), so a spec that needs one
- * records that refusal (#8054).
+ * records that refusal, labelled by `labelDriverShapeRefusal` (#8054).
  */
 export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane) {
   const arity = NPM_COMPAT_PERF_LANE_ARITY[lane];

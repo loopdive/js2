@@ -177,23 +177,21 @@ export const STANDALONE_PERF_LANES = [
 
 /**
  * (#6660) Resolve the standalone lanes of one package's perf record. The
- * standalone lanes compile their own host-free graph (`--target standalone`),
- * so a JS-host package-entry failure is not evidence about them and its
- * diagnostic is deliberately NOT an input here: a selected lane is always
- * measured — in process normally, or through `inChild(lane)` (a bounded
- * child compile, see the generator) when `hostBlocked`, because a graph that
- * exhausted the host harness must not stall the refresh without a budget.
+ * standalone lanes compile their own host-free graph, so no package-entry
+ * result is an input here: a selected lane is always measured, through
+ * `inChild(lane)` (a bounded child compile, see the generator) when `bounded`,
+ * or in process (the child itself, and the bespoke lanes).
  *
- * @param {{ hostBlocked: boolean, selected: Record<string, boolean>,
+ * @param {{ bounded: boolean, selected: Record<string, boolean>,
  *   inProcess: (lane: string) => Promise<object> | object,
- *   inChild: (lane: string) => Promise<object> | object }} options
+ *   inChild?: (lane: string) => Promise<object> | object }} options
  * @returns {Promise<{ standalone: object, standaloneDynamic: object }>}
  */
-export async function resolveStandalonePerfLanes({ hostBlocked, selected, inProcess, inChild }) {
+export async function resolveStandalonePerfLanes({ bounded, selected, inProcess, inChild }) {
   const lanes = {};
   for (const { lane, key, inputMode } of STANDALONE_PERF_LANES) {
     if (!selected[lane]) lanes[key] = skippedPerfLane("standalone", inputMode);
-    else lanes[key] = hostBlocked ? await inChild(lane) : await inProcess(lane);
+    else lanes[key] = bounded ? await inChild(lane) : await inProcess(lane);
   }
   return lanes;
 }

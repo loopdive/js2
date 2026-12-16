@@ -3,14 +3,17 @@
 // #8054 slice 3 — the npm-compat perf lanes compile on the Prepared whole-program path. The generic driver keeps
 // its state inside the exported function, calls the imported bindings directly and accumulates `Number(...)`, so a
 // package the Prepared path can compile measures; one it cannot is a failed lane with the refusal (#3904).
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.ts";
+import { resolvedDriverProgram } from "../scripts/lib/npm-compat-driver-program.mjs";
 import {
   buildNpmCompatPerfDriver,
   getNpmCompatPerfSpec,
+  labelDriverShapeRefusal,
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
   NPM_COMPAT_PERF_LANE_ARITY,
 } from "./dogfood/npm-compat-perf-specs.mjs";
@@ -47,6 +50,63 @@ describe("#8054 npm-compat perf lanes on the Prepared path", () => {
       expected += spec.nativeOperation(nativeClsx, spec.dynamicInput(spec.staticInput, 4381, index));
     }
     expect(await runLane("standalone-dynamic", 3, 4381)).toBe(expected);
+  });
+
+  it("a package graph resolved on disk keeps its bare-specifier edges", async () => {
+    // Two packages: `pkg` imports `dep` by its bare name. Without the resolver's edges the in-memory checker cannot
+    // find `dep`, and the call to `twice` has no exact AST-site plan.
+    const root = mkdtempSync(join(tmpdir(), "js2-8054-bare-"));
+    try {
+      const write = (file: string, text: string) => {
+        mkdirSync(join(root, file, ".."), { recursive: true });
+        writeFileSync(join(root, file), text);
+      };
+      const manifest = (name: string) => JSON.stringify({ name, type: "module", main: "index.js" });
+      write("node_modules/dep/package.json", manifest("dep"));
+      write("node_modules/dep/index.js", "export function twice(x) { return x * 2; }\n");
+      write("node_modules/pkg/package.json", manifest("pkg"));
+      write(
+        "node_modules/pkg/index.js",
+        'import { twice } from "dep";\nexport function op(x) { return twice(x) + 1; }\n',
+      );
+      const driver = `import { op } from "pkg";
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations) {
+  let sum = 0;
+  for (let i = 0; i < iterations; i += 1) sum += Number(op(i));
+  return sum;
+}
+`;
+      const program = resolvedDriverProgram(root, "standalone-static", driver);
+      expect(program.projectResolutions).toMatchObject({
+        "./node_modules/pkg/index.js": { dep: "./node_modules/dep/index.js" },
+      });
+      const build = await compilePreparedBenchmark(program, { target: "standalone" });
+      if (!build.ok) throw new Error(`${build.stage}: ${build.error}`);
+      const { instance } = await WebAssembly.instantiate(build.binary, {});
+      const exports = instance.exports as Record<string, (...args: number[]) => number>;
+      exports.__module_init?.();
+      expect(exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT](3)).toBe(1 + 3 + 5);
+
+      const { projectResolutions: _edges, ...withoutEdges } = program;
+      const refused = await compilePreparedBenchmark(withoutEdges, { target: "standalone" });
+      expect(refused.ok).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("labels a refusal of the driver's own default or namespace binding as the driver's (#8093)", () => {
+    const notInScope = (id: string) =>
+      `abort-body: 1 abort body(ies): f: body-shape-rejected: ir/from-ast: identifier "${id}" is not in scope in f`;
+    expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("lodash"), notInScope("__pkg"))).toBe(
+      `driver: ${notInScope("__pkg")}`,
+    );
+    expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("jest"), notInScope("__pkgNs"))).toBe(
+      `driver: ${notInScope("__pkgNs")}`,
+    );
+    // A named import, or a refusal that names no driver binding, stays the package's.
+    expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("clsx"), notInScope("clsx"))).toBe(notInScope("clsx"));
+    expect(labelDriverShapeRefusal(getNpmCompatPerfSpec("lodash"), notInScope("other"))).toBe(notInScope("other"));
   });
 
   it("the generator compiles only through the Prepared helper and never falls back", () => {

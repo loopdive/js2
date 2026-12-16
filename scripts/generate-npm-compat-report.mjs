@@ -30,12 +30,8 @@ import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 import { Session } from "node:inspector";
 
-import { ModuleResolver, resolveAllImports } from "../src/index.ts";
-import {
-  compilePreparedBenchmark,
-  PREPARED_COMPILER_PATH,
-  typedEntryProgram,
-} from "../src/benchmarks/prepared-compile.ts";
+import { compilePreparedBenchmark, PREPARED_COMPILER_PATH } from "../src/benchmarks/prepared-compile.ts";
+import { packageDriverProgram, resolvedDriverProgram } from "./lib/npm-compat-driver-program.mjs";
 import { optimizeBinaryAsync } from "../src/optimize.ts";
 
 import { runHarness as runAcorn } from "../tests/dogfood/acorn-harness.mjs";
@@ -89,8 +85,8 @@ import { setupNpmCompatCatalogPackage } from "../tests/dogfood/npm-compat-catalo
 import {
   buildNpmCompatPerfDriver,
   getNpmCompatPerfSpec,
+  labelDriverShapeRefusal,
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
-  NPM_COMPAT_PERF_LANE_ARITY,
 } from "../tests/dogfood/npm-compat-perf-specs.mjs";
 import { COOKIE_OPS } from "../tests/dogfood/cookie-ops.mjs";
 import {
@@ -371,12 +367,24 @@ function requestedOptimizationMetadata(extra = {}) {
   };
 }
 
+/** Harness phases that run before any compile: the package setup and the resolve of its graph. */
+const HARNESS_PHASES = new Set(["setup", "resolve"]);
+
+/**
+ * A failed lane. It names the Prepared compile path, except for a failure in a harness phase before any compile, so
+ * that one is not read as a Prepared refusal.
+ */
 function failedLane(inputMode, status, diagnostic, extra = {}) {
+  const compiled = !HARNESS_PHASES.has(extra.phase);
   return failedPerfLane(
     "standalone",
     status,
     diagnostic,
-    requestedOptimizationMetadata({ compilerPath: PREPARED_COMPILER_PATH, inputMode, ...extra }),
+    requestedOptimizationMetadata({
+      ...(compiled ? { compilerPath: PREPARED_COMPILER_PATH } : {}),
+      inputMode,
+      ...extra,
+    }),
   );
 }
 
@@ -441,42 +449,6 @@ function refusalRecord(build) {
     status: build.stage === "host-import" ? "host-import-error" : "compile-error",
     diagnostic: `${build.stage}: ${build.error}`,
   };
-}
-
-/** A bespoke driver next to its package file, behind the typed TS entry the Prepared path calls. */
-function packageDriverProgram(packageFileName, packageSource, driver, exports) {
-  const typed = typedEntryProgram(driver, exports);
-  return { ...typed, files: { [packageFileName]: packageSource, ...typed.files } };
-}
-
-/**
- * The package graph a generated driver imports, resolved from disk exactly as `compileProject` resolves it
- * (standalone: ESM `exports` maps, the CJS rewrite, the `process.env` fold), handed to the Prepared entry with the
- * driver behind the typed TS entry.
- */
-function resolvedDriverProgram(setup, lane, driver) {
-  const driverPath = join(setup.root, `.js2-npm-compat-perf-${lane}.mjs`);
-  writeFileSync(driverPath, driver);
-  try {
-    const resolver = new ModuleResolver(setup.root, { allowJs: true, target: "standalone" });
-    const entry = resolver.canonicalize(driverPath);
-    const graph = resolveAllImports(entry, resolver);
-    const [unresolved] = resolver.getDiagnostics();
-    if (unresolved) throw new Error(`${unresolved.file}:${unresolved.line}: ${unresolved.message}`);
-    const root = dirname(entry);
-    const files = {};
-    for (const [file, text] of graph) {
-      if (file === entry) continue;
-      const key = relative(root, file);
-      files[key.startsWith(".") ? key : `./${key}`] = text;
-    }
-    const typed = typedEntryProgram(graph.get(entry), [
-      { name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: NPM_COMPAT_PERF_LANE_ARITY[lane] },
-    ]);
-    return { ...typed, files: { ...files, ...typed.files } };
-  } finally {
-    rmSync(driverPath, { force: true });
-  }
 }
 
 /**
@@ -704,7 +676,7 @@ async function measurePreparedLane(lane) {
 /** The selected standalone lanes of one package, measured in process. */
 async function selectedPerfRecord(sampleOp, measureLane) {
   const lanes = await resolveStandalonePerfLanes({
-    hostBlocked: false,
+    bounded: false,
     selected: SELECTED_PERF_LANES,
     inProcess: measureLane,
   });
@@ -910,7 +882,7 @@ function packagePerfFailure(spec, diagnostic) {
   const lanes = {};
   for (const { lane, key, inputMode } of STANDALONE_PERF_LANES) {
     lanes[key] = SELECTED_PERF_LANES[lane]
-      ? failedLane(inputMode, "compile-error", diagnostic)
+      ? failedLane(inputMode, "compile-error", diagnostic, { phase: "setup" })
       : skippedPerfLane("standalone", inputMode);
   }
   return packagePerfRecord(spec.sampleOp, lanes);
@@ -922,15 +894,17 @@ function packageSpecifierFor(setup) {
 }
 
 const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-report.mjs");
+/** Wall-clock budget of one generic package lane's child: its Prepared compile, wasm-opt and measurement. */
+const PERF_LANE_BUDGET_MS = 120_000;
 
 /**
  * (#6661, #6660, #6851) Measure one package's lane (`standalone-static` or
- * `standalone-dynamic`) in a child process with a wall-clock budget. Used when
- * the package-entry gate failed: the in-process lane has no budget and shares
- * the generator's heap, and a graph that exhausted the harness (TypeScript,
- * webpack, jsdom, ...) would otherwise stall — or, out of memory, kill — the
- * whole refresh. Returns the child's lane record verbatim, or a failed lane
- * naming the budget overrun / heap exhaustion / child failure.
+ * `standalone-dynamic`) in a child process with a wall-clock budget. The
+ * in-process lane has no budget and shares the generator's heap, and a graph
+ * that exhausts the compiler (TypeScript, webpack, jsdom, ...) would otherwise
+ * stall — or, out of memory, kill — the whole refresh. Returns the child's lane
+ * record verbatim, or a failed lane naming the budget overrun / heap
+ * exhaustion / child failure.
  */
 function perfLaneInChild(name, lane, budgetMs) {
   const { key, inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
@@ -970,7 +944,7 @@ function perfLaneInChild(name, lane, budgetMs) {
   return failedLane(inputMode, "compile-error", diagnostic, extra);
 }
 
-async function perfNpmCompatPackage(name, { setupFactory, report } = {}) {
+async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const spec = getNpmCompatPerfSpec(name);
 
   let setup;
@@ -994,11 +968,15 @@ async function perfNpmCompatPackage(name, { setupFactory, report } = {}) {
     const dynamic = inputMode === "runtime-dynamic";
     let program;
     try {
-      program = resolvedDriverProgram(setup, lane, buildNpmCompatPerfDriver(spec, packageSpecifierFor(setup), lane));
+      program = resolvedDriverProgram(
+        setup.root,
+        lane,
+        buildNpmCompatPerfDriver(spec, packageSpecifierFor(setup), lane),
+      );
     } catch (error) {
       return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
     }
-    return measurePreparedLane({
+    const record = await measurePreparedLane({
       inputMode,
       sampleOp: spec.sampleOp,
       program,
@@ -1008,17 +986,19 @@ async function perfNpmCompatPackage(name, { setupFactory, report } = {}) {
         ? (seed, index) => spec.nativeOperation(nativeModule, spec.dynamicInput(spec.staticInput, seed, index))
         : () => spec.nativeOperation(nativeModule, spec.staticInput),
     });
+    return record.status === "compile-error"
+      ? { ...record, diagnostic: labelDriverShapeRefusal(spec, record.diagnostic) }
+      : record;
   };
 
-  // (#6661, #6660) When the package-entry gate blocked, each selected lane is measured in a bounded child process
-  // (the same `--perf-only --lane <lane>` run a developer would use), so its own error — or its own budget overrun —
-  // is what the report shows.
-  const hostBlocked = Boolean(report && (report.compile?.success === false || report.validation?.validates === false));
+  // (#6661, #6660, #6851, #8054) A refresh measures each selected lane in a bounded child process (the same
+  // `--perf-only --lane <lane>` run a developer would use), so a Prepared compile that exhausts the budget or the heap
+  // fails its own lane instead of stalling or killing the refresh. That `--perf-only` run measures in process.
   const lanes = await resolveStandalonePerfLanes({
-    hostBlocked,
+    bounded: !perfOnly,
     selected: SELECTED_PERF_LANES,
     inProcess: measureLane,
-    inChild: (lane) => perfLaneInChild(name, lane, report.compile?.timeoutMs ?? 120_000),
+    inChild: (lane) => perfLaneInChild(name, lane, PERF_LANE_BUDGET_MS),
   });
   return packagePerfRecord(spec.sampleOp, lanes);
 }
@@ -1500,7 +1480,6 @@ if (!perfOnly && selectedPackages.has("marked")) {
       }),
       perf: await perfNpmCompatPackage("marked", {
         setupFactory: setupMarked,
-        report: markedReport,
       }),
     }),
   );
@@ -1674,7 +1653,6 @@ if (!perfOnly && selectedPackages.has("eslint")) {
       }),
       perf: await perfNpmCompatPackage("eslint", {
         setupFactory: setupEslint,
-        report: eslintReport,
       }),
     }),
   );
@@ -1713,7 +1691,6 @@ if (!perfOnly && selectedPackages.has("prettier")) {
       },
       perf: await perfNpmCompatPackage("prettier", {
         setupFactory: setupPrettier,
-        report: prettierReport,
       }),
     }),
   );
@@ -1756,7 +1733,6 @@ if (!perfOnly && selectedPackages.has("react")) {
       }),
       perf: await perfNpmCompatPackage("react", {
         setupFactory: setupReact,
-        report: reactReport,
       }),
     }),
   );
@@ -1816,7 +1792,6 @@ if (!perfOnly && selectedPackages.has("lit")) {
         }),
         perf: await perfNpmCompatPackage("lit", {
           setupFactory: () => setupNpmCompatCatalogPackage("lit"),
-          report: litReport,
         }),
       }),
     );
@@ -1977,7 +1952,6 @@ if (!perfOnly && selectedPackages.has("react-dom")) {
       }),
       perf: await perfNpmCompatPackage("react-dom", {
         setupFactory: () => setupNpmCompatCatalogPackage("react-dom"),
-        report: reactDomImplementationReport,
       }),
     }),
   );
@@ -2086,7 +2060,6 @@ for (const entry of NPM_COMPAT_CATALOG) {
       }),
       perf: await perfNpmCompatPackage(entry.name, {
         setupFactory: () => setupNpmCompatCatalogPackage(entry.name),
-        report,
       }),
     }),
   );
