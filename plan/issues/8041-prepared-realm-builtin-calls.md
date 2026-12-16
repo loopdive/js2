@@ -70,8 +70,8 @@ Reuse: `js.object.same-value`, the native-static table and its `objectStatic` sw
 
 Acceptance:
 
-- Correctness: `tests/issue-8041-prepared-realm-builtin-calls.test.ts` agrees with node (Object.is of NaN, ±0,
-  objects, missing arguments, through a value, its `length`).
+- Correctness: `tests/issue-8041-prepared-realm-builtin-calls.test.ts` agrees with node (Object.is of NaN, ±0 and a
+  run-time -0, objects, symbols, missing arguments, through a value, `.call`, `.apply`, `.bind`, its `length`).
 - No pass → not-pass on the measured subset or on the ES5 sample.
 - Code quality: Object.is is one row and one arm of the existing static table; no function or file over its budget.
 
@@ -92,6 +92,11 @@ passes when run alone; its 10 gains are main's (eval completion and global code)
 Not done here (next slices, by the bucket table above): Object.assign (6 sample rows), the Array copy family
 (slice/splice/map/flat/flatMap species, 10), Map.prototype iterators and getters (8), Date getters (8), RegExp flag
 getters (6).
+
+Adversarial review (fresh context): READY with minor findings, all fixed: the `is` arm now boxes through the shared
+`boxedBoolean` (as does the `isExtensible`/`isFrozen`/`isSealed` arm, emitted bytes unchanged: sha256 of a probe
+compile identical before and after), the spec citation is §20.1.2.14, and the test covers symbols, `.apply`, a
+run-time -0 and `.bind`.
 
 Tests: `tests/issue-8041-prepared-realm-builtin-calls.test.ts` (node agreement) and
 `tests/issue-3518-native-realm-requirements.test.ts` (catalog list gains `%Object.is%`) green.
