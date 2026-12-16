@@ -544,7 +544,7 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies };
+  const request: PresentRequest = { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies, isolatedEval };
   return withLiteralDynamicCodeSources(analyzedFiles, analyzedAst, codeTexts, analyze, options, (graph, ast, added) =>
     presentAnalyzed(request, graph, ast, added),
   );
@@ -557,6 +557,8 @@ interface PresentRequest {
   readonly singleSource: boolean;
   readonly profile: ReturnType<typeof resolveCompileTargetProfile>;
   readonly unlowerableBodies: UnlowerableBodies;
+  /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
+  readonly isolatedEval: boolean;
 }
 /**
  * (#7487) `ast` without TypeScript's TS2300 on a repeated parameter name of a `function` source: sloppy duplicate
@@ -575,7 +577,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies }: PresentRequest,
+  { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies, isolatedEval }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -587,7 +589,9 @@ function presentAnalyzed(
       "frontend did not retain the complete supplied name/text graph",
     );
   const literalDynamicCodeSources =
-    added.length === 0 ? [] : pairLiteralDynamicCodeSources(analyzed.entryFile, analyzed.sourceFiles, added);
+    added.length === 0
+      ? []
+      : pairLiteralDynamicCodeSources(analyzed.entryFile, analyzed.sourceFiles, added, isolatedEval);
   // (#7487) The one place a dynamic-code source's diagnostics enter the result.
   const ast = withoutSloppyDuplicateParameters(analyzed, literalDynamicCodeSources);
   // (#7363) A dynamic-code source's supplied text is its own; the entry's is the unelided one.

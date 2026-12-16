@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
-import { compile } from "../../src/index.js";
+import { compileToWasm, compile } from "./standalone-helpers.js";
 
 describe("destructuring parameter type coercion (#658)", () => {
   it("class generator method with tuple destructuring default validates Wasm", async () => {

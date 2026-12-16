@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #2070 — closures stored via Array.push/unshift / bare Map.set were wrapped as
 // host callbacks (__make_callback externref) but the element-read call site

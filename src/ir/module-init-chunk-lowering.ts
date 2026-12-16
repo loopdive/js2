@@ -14,6 +14,7 @@
  * without legacy storage), and a statement's own temporaries stay inside it.
  */
 import { ts } from "../ts-api.js";
+import { completesWithUndefined } from "../frontend/eval/script.js";
 import { IrFunctionBuilder } from "./builder.js";
 import {
   emitFunctionDeclarationValues,
@@ -63,10 +64,14 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
     return [];
   }
   const tail = statements.at(-1);
-  if (!tail || !ts.isExpressionStatement(tail))
+  if (tail && ts.isExpressionStatement(tail)) {
+    lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
+    return [lowerCompletion(tail.expression, cx)];
+  }
+  if (!completesWithUndefined(statements))
     throw new IrInvariantError("selection-preparation-mismatch", "build", "eval source lost its final expression");
-  lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
-  return [lowerCompletion(tail.expression, cx)];
+  lowerModuleInitStatements(statements, cx, lowerStatement);
+  return [cx.builder.emitDynUndefined()];
 }
 
 function lowerModuleInitStatements<C extends ModuleInitChunkHost>(

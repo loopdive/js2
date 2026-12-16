@@ -1,8 +1,13 @@
 {
-  "generated": "2026-08-03",
-  "unintended": {},
+  "generated": "2026-12-16",
+  "unintended": {
+    "body-shape-rejected": 3,
+    "call-graph-closure": 12
+  },
   "deferred": {
-    "string-builder-candidate": 2
+    "host-surface-unavailable": 18,
+    "string-builder-candidate": 1,
+    "primitive-method-unsupported": 1
   },
   "postClaim": {
     "build": {},
@@ -10,5 +15,7 @@
     "lower": {},
     "backend-legality": {}
   },
-  "moduleLevel": {}
+  "moduleLevel": {
+    "date-constructor-unsupported": 1
+  }
 }

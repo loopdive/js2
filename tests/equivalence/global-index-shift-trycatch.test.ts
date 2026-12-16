@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
-import { compile } from "../../src/index.js";
+import { compileToWasm, compile } from "./standalone-helpers.js";
 
 describe("Global index shifting with string constants in try/catch (#429)", () => {
   it("boolean-to-string inside try body does not corrupt catch global indices", async () => {

@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("stack cleanup for fallthrough (#401)", () => {
   it("Math.round in try-catch does not leave values on stack", async () => {

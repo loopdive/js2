@@ -165,6 +165,7 @@ interface RealmFamilyNames {
   readonly buffer: BufferConstructor;
   readonly typedArray: TypedArrayConstructor;
   readonly symbol: "Symbol";
+  readonly proxy: "Proxy";
   readonly promise: "Promise";
 }
 /**
@@ -227,6 +228,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("buffer", BUFFER_CONSTRUCTORS),
   ...constructors("typedArray", TYPED_ARRAY_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
+  ...constructors("proxy", ["Proxy"]),
   ...constructors("promise", ["Promise"]),
 ]);
 
@@ -379,11 +381,15 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
   return stringKeys(propertiesOf(intrinsicIds));
 }
 
-/** The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect. */
-type GatedFamily = "collection" | "reflect";
+/**
+ * The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect,
+ * (#8039) the Proxy constructor.
+ */
+type GatedFamily = "collection" | "reflect" | "proxy";
 const GATED_INTRINSICS: ReadonlyMap<string, GatedFamily> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily] => [`%${name}.prototype%`, "collection"]),
   [intrinsicId("Reflect"), "reflect"],
+  [intrinsicId("Proxy"), "proxy"],
 ]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));

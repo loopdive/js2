@@ -515,6 +515,18 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(["js.object.symbol-create", "js.object.symbol-description", "js.object.is-symbol"]),
     base: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
   },
+  // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
+  {
+    members: familyIntrinsics(["Proxy"]),
+    contracts: new Set([
+      "js.object.proxy-create",
+      "js.object.is-proxy",
+      "js.object.proxy-target",
+      "js.object.proxy-handler",
+    ]),
+    base: familyIntrinsics(["Proxy"]),
+    throws: ["%TypeError%"],
+  },
   // (#8040) The Promise family: `Promise`, its prototype and their members, held whole where the IR reads one.
   { members: familyIntrinsics(["Promise"]), contracts: new Set(), base: familyIntrinsics(["Promise"]) },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
@@ -706,9 +718,10 @@ function calculate(
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
   if (evalPropertyKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
+  // (#8042) An eval's `var` that names a Script var is that var's property, allocated with the Script's.
   const createdProperties = [
     ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
-  ];
+  ].filter((key) => !scriptProperties.includes(key));
   if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
   const startupScripts = program.startup.filter(({ invocation }) => invocation.kind !== "called");
   const declared = startupScripts.length === 1 ? startupScripts[0]!.declaredProperties : undefined;

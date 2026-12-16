@@ -17,7 +17,7 @@
  *   8. Write loops `arr[i] = expr` produce the same result as JS.
  */
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Issue #1196 — bounds-check elimination soundness", () => {
   it("canonical pattern: i < arr.length read", async () => {

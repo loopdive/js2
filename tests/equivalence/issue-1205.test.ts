@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 // #1205 — TDZ flag boxing for async functions / generators (FNDECL-A1..A5).
 //

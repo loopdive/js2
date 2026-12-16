@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 // #1383 — typeof-gated strict-equality fallback (follow-up to #1380 / closed PR #272).
 //

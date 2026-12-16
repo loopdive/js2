@@ -12,6 +12,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
+import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   hasProperty,
@@ -45,6 +46,8 @@ type Steps = (
 /**
  * `steps` over the call's arguments padded to the function's `length`, where the first is an object (`target`, of the
  * first's object kinds alone), else the TypeError every Reflect function throws first for a target that is no object.
+ * (#8039) A proxy target reaches the steps of a function named as the trap of the internal method it runs (`get`,
+ * `set`, `has`, `deleteProperty`), which the member access and HasProperty answer; any other's is the abort.
  */
 const onTarget =
   (name: NativeReflectMethod, steps: Steps): Algorithm =>
@@ -54,9 +57,10 @@ const onTarget =
     const [first, ...operands] = padded.values as [IrValueId, ...IrValueId[]];
     const target = b.fresh();
     b.kinds.learn(target, objectKinds(b.kinds.kindsOf(first)));
+    const { splitKinds } = PROXY_TRAPS.includes(name as ProxyTrap) ? b.answeringProxies : b;
     return [
       ...padded.instrs,
-      ...b.splitKinds(
+      ...splitKinds(
         instr,
         first,
         (kind) => IS_OBJECT[kind],

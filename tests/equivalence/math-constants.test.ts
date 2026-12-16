@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Math constants (#939)", () => {
   it("Math.PI floor(PI * 1000) = 3141", async () => {
