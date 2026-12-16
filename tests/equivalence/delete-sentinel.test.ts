@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("delete operator via sentinel (#1112)", () => {
   it("delete obj.prop returns true and property becomes undefined", async () => {

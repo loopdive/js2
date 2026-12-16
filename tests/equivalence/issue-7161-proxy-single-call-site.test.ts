@@ -14,11 +14,9 @@
 // on wasi those answer `false` / `undefined` for a Proxy over a class instance
 // even at top level with no call involved (a separate, pre-existing gap).
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const ALL = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;

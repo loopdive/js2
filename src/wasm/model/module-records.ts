@@ -87,6 +87,8 @@ export interface FieldDef {
  * these slots around calls, including exceptional exits. Unscoped writers publish
  * values for subsequent calls and must retain that effect. */
 export interface InvocationContextSlots {
+  /** Pure ToBoolean and the interned, non-allocating Boolean constructor. */
+  booleanDemand?: { check: FuncHandle; box: FuncHandle };
   globals: readonly [number, number, number];
   adapters: readonly FuncHandle[];
   argumentHelpers?: readonly FuncHandle[];

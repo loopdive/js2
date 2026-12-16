@@ -10,7 +10,13 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
-import { HOST_ONLY_GLOBAL_NAMES, isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
+import {
+  HOST_ONLY_GLOBAL_NAMES,
+  PROVIDED_GLOBAL_NAMES,
+  STANDALONE_ABSENT_GLOBAL_NAMES,
+  isProvidedGlobalName,
+  type GlobalObjectEnumeration,
+} from "../../shared/contracts/provided-global-name.js";
 import { wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
@@ -159,6 +165,8 @@ interface RealmFamilyNames {
   readonly buffer: BufferConstructor;
   readonly typedArray: TypedArrayConstructor;
   readonly symbol: "Symbol";
+  readonly proxy: "Proxy";
+  readonly promise: "Promise";
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
@@ -220,6 +228,8 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("buffer", BUFFER_CONSTRUCTORS),
   ...constructors("typedArray", TYPED_ARRAY_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
+  ...constructors("proxy", ["Proxy"]),
+  ...constructors("promise", ["Promise"]),
 ]);
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
@@ -371,11 +381,15 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
   return stringKeys(propertiesOf(intrinsicIds));
 }
 
-/** The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect. */
-type GatedFamily = "collection" | "reflect";
+/**
+ * The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect,
+ * (#8039) the Proxy constructor.
+ */
+type GatedFamily = "collection" | "reflect" | "proxy";
 const GATED_INTRINSICS: ReadonlyMap<string, GatedFamily> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily] => [`%${name}.prototype%`, "collection"]),
   [intrinsicId("Reflect"), "reflect"],
+  [intrinsicId("Proxy"), "proxy"],
 ]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
@@ -417,6 +431,31 @@ export const realmGlobalMayHold = (name: string): boolean =>
     REALM_GLOBAL_NAMES.has(name) ||
     OBJECT_PROTOTYPE_KEYS.has(name) ||
     Object.hasOwn(Object.prototype, name));
+
+/** (#8045) The provided and realm globals a standalone realm's global object has. */
+const STANDALONE_GLOBAL_NAMES = [...new Set([...REALM_GLOBAL_NAMES, ...PROVIDED_GLOBAL_NAMES])].filter(
+  (name) => !isUnheldGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name),
+);
+
+/**
+ * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
+ * of its globals, whose existing property the declaration binds without making it enumerable.
+ */
+export function globalObjectEnumeration(declared: readonly string[]): GlobalObjectEnumeration | undefined {
+  return declared.some((name) => STANDALONE_GLOBAL_NAMES.includes(name))
+    ? undefined
+    : { declared, hidden: STANDALONE_GLOBAL_NAMES };
+}
+
+/**
+ * (#7586) Whether the realm's global object holds `name` only through its [[Prototype]]: a key of `Object.prototype`
+ * that no provided or realm global owns ({@link realmGlobalMayHold}'s other answers).
+ */
+export const inheritedGlobalKey = (name: string): boolean =>
+  OBJECT_PROTOTYPE_KEYS.has(name) &&
+  !isUnheldGlobalName(name) &&
+  !isProvidedGlobalName(name) &&
+  !REALM_GLOBAL_NAMES.has(name);
 
 const accessorKeys = (...intrinsicIds: readonly string[]): ReadonlySet<string> =>
   stringKeys(propertiesOf(intrinsicIds).filter((property) => property.kind === "accessor"));

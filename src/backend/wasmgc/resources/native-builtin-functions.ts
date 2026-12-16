@@ -171,6 +171,8 @@ export interface NativeBuiltinFunctionReservations {
   readonly entries: readonly Entry[];
   readonly functions: Readonly<Record<FunctionRole, FunctionReservation>>;
   readonly stringVirtualOwn?: FunctionReservation;
+  /** (#8045) Where a for-in can walk the global object: `ownKeys` without the identity-only refusal. */
+  readonly storedOwnKeys?: FunctionReservation;
   readonly indexKey?: FunctionReservation;
   readonly globals: {
     readonly realm: GlobalReservation;
@@ -356,6 +358,9 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
     ...partialOwnKeys,
   ]),
 ];
+/** (#8045) Whether a for-in can walk the realm's global object (`NativeBuiltinObject.globalEnumeration`). */
+const enumeratesGlobal = (requests: NativeBuiltinFunctionRequests): boolean =>
+  requests.requirements.objects?.some((row) => row.globalEnumeration) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
   return [
@@ -363,6 +368,7 @@ function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: bool
     ...["realm", "object-prototype", "state", "realm-ready"].map((role) => key + ":global:" + role),
     ...functionRoles.map((role) => key + ":function:" + role),
     ...(holdsString ? [key + ":function:stringVirtualOwn"] : []),
+    ...(enumeratesGlobal(requests) ? [key + ":function:storedOwnKeys"] : []),
     ...requests.requirements.intrinsics.flatMap((row) =>
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
@@ -481,6 +487,9 @@ export function reserveNativeBuiltinFunctionResources(
         results: [{ kind: "ref_null", typeIdx: entryRef.typeIdx }],
       })
     : undefined;
+  const storedOwnKeys = enumeratesGlobal(d.requests)
+    ? tx.reserveFunction(key + ":function:storedOwnKeys", key + ":storedOwnKeys", signature("ownKeys"))
+    : undefined;
   const globals = Object.freeze({ realm, objectPrototype, state, realmReady });
   const objects = Object.freeze(
     (d.requests.requirements.objects ?? []).map(({ id }) =>
@@ -504,6 +513,7 @@ export function reserveNativeBuiltinFunctionResources(
     entries: Object.freeze(entries),
     functions,
     ...(stringVirtualOwn && { stringVirtualOwn }),
+    ...(storedOwnKeys && { storedOwnKeys }),
     ...(d.indexKey && { indexKey: d.indexKey }),
     globals,
     objects,
@@ -521,6 +531,7 @@ export function reserveNativeBuiltinFunctionResources(
     functions: Object.freeze([
       ...Object.values(functions),
       ...(stringVirtualOwn ? [stringVirtualOwn] : []),
+      ...(storedOwnKeys ? [storedOwnKeys] : []),
       ...entries.flatMap((row) => [row.algorithm, row.lifted, row.getter]),
       ...(unmodelled ? [unmodelled.dispatch, ...unmodelled.rows.map((row) => row.abort)] : []),
       ...(d.errorCreate ? [d.errorCreate] : []),
@@ -680,7 +691,10 @@ function operands(
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
     partialObjectShapes: (pack.requests.requirements.objects ?? []).flatMap((row, index) => {
-      const initialKeys = row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
+      // (#8045) An enumerated global object's prototype is known too; its storage misses only the keys it lists.
+      const initialKeys = row.globalEnumeration
+        ? Object.values(row.globalEnumeration).flat()
+        : row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
       if (!initialKeys) return [];
       const omitted = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
       return [
@@ -716,6 +730,7 @@ function operands(
     writeOwn: pack.functions.writeOwn.handle,
     getPrototypeOf: pack.functions.getPrototypeOf.handle,
     lookup: pack.functions.lookup.handle,
+    arrayIndex: pack.functions.arrayIndex.handle,
     ...(pack.stringVirtualOwn && { stringVirtualOwn: pack.stringVirtualOwn.handle }),
     isExtensible: pack.functions.isExtensible.handle,
     ...(pack.requests.requirements.nonExtensibleObjects && { nonExtensibleObjects: true as const }),
@@ -856,6 +871,7 @@ export function fillNativeBuiltinFunctionResources(
         }
       : undefined;
   fill("ownKeys", buildBuiltinFunctionOwnKeys(d, stringKeys));
+  if (pack.storedOwnKeys) tx.fillFunction(pack.storedOwnKeys, buildBuiltinFunctionOwnKeys(d, stringKeys, "stored"));
   fill("lookup", buildBuiltinFunctionLookup(d));
   fill("get", buildBuiltinFunctionGet(d));
   fill("has", buildBuiltinFunctionHas(d));

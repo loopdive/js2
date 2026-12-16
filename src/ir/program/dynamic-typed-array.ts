@@ -16,8 +16,8 @@ import { defaultIteratedArray } from "./dynamic-for-of.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { wellKnownSymbol } from "./dynamic-symbol.js";
+import { realmCall, requiresNew, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
 import { I32, i32Const } from "./dynamic-value-chains.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
@@ -139,8 +139,7 @@ function fromObject(
     const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
     const unresolved = unmodelledKeyPath(b, instr, source, key, false);
     const read: Arm = (s) => [
-      realmCall("js.object.get", [source, key, source], method),
-      ...b.anyKind(instr, ["undefined"], method, absent),
+      ...readSymbolProperty(b, instr, source, key, ["undefined"], method, absent),
       b.branch(absent, copy(source), (t) => b.abort(instr, "a TypedArray from an iterable object", t), s, CARRIER),
     ];
     return [
@@ -204,7 +203,8 @@ export function dynamicTypedArrayConstruction(
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;
-  if (instr.kind !== "dyn.construct") return typeErrorAnswer(b, instr, `Constructor ${ctor} requires 'new'`, result);
+  const withoutNew = requiresNew(b, instr, ctor, result);
+  if (withoutNew) return withoutNew;
   const element = b.fresh();
   return [
     i32Const(TYPED_ARRAY_CONSTRUCTORS.indexOf(ctor), element),

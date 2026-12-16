@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../../src/index.js";
-import { buildImports } from "./helpers.js";
+import { compile, buildImports } from "./standalone-helpers.js";
 
 describe("Array 0-arg methods (#840)", () => {
   it("concat() with 0 args should not produce compile error", async () => {

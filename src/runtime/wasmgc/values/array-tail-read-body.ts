@@ -25,7 +25,7 @@ type Operands = Pick<
 >;
 
 type Push = { kind: "push"; arrayPrototype: number; objectPrototype: number; defineData: FuncHandle };
-type TailMode = { kind: "read" | "pop" } | Push;
+type TailMode = { kind: "read" | "pop" | "index" | "field" } | Push;
 
 /** Read or mutate the tail after proving the live Array descriptors. */
 export function buildArrayTail(
@@ -77,6 +77,63 @@ export function buildArrayTail(
     get(entry),
     entryField(PROP_ENTRY_FIELD.value),
   ];
+  const guardedReceiver: Instr[] = [
+    { op: "global.get", index: d.state },
+    n(BUILTIN_REALM_INITIALIZED),
+    { op: "i32.ne" },
+    miss,
+    get(0),
+    { op: "any.convert_extern" },
+    ...objectGuard,
+  ];
+  const readLocals: LocalDef[] = [
+    { name: "value", type: { kind: "anyref" } },
+    { name: "object", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
+    { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+  ];
+  if (mode.kind === "index" || mode.kind === "field") {
+    // Look up only the current own descriptor. A hole, accessor, JS null or
+    // other failed proof leaves this single Get to the ordinary path.
+    const indexed = mode.kind === "index";
+    const checkedKey: Instr[] = indexed
+      ? [
+          // Saturation cannot trap. Round-trip excludes fractional, negative,
+          // infinite and NaN keys, while either signed zero denotes "0".
+          get(1),
+          { op: "i32.trunc_sat_f64_u" },
+          tee(length),
+          { op: "f64.convert_i32_u" },
+          get(1),
+          { op: "f64.ne" },
+          miss,
+          get(length),
+          n(-1),
+          { op: "i32.eq" },
+          miss,
+          get(length),
+          { op: "call", funcIdx: indexKey },
+        ]
+      : [get(1)];
+    return {
+      locals: indexed ? [...readLocals, { name: "index", type: { kind: "i32" } }] : readLocals,
+      body: [
+        {
+          op: "block",
+          blockType: { kind: "empty" },
+          body: [
+            ...guardedReceiver,
+            n(indexed ? flags.arrayExotic : 0),
+            { op: "i32.ne" },
+            miss,
+            ...ownData(checkedKey),
+            { op: "extern.convert_any" },
+            { op: "return" },
+          ],
+        },
+        { op: "ref.null.extern" },
+      ],
+    };
+  }
   const finishPop: Instr[] = popping
     ? [
         tee(value),
@@ -100,9 +157,7 @@ export function buildArrayTail(
     : [];
   return {
     locals: [
-      { name: "value", type: { kind: "anyref" } },
-      { name: "object", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
-      { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      ...readLocals,
       { name: "length", type: { kind: "i32" } },
       ...(!reading ? [{ name: "lengthEntry", type: { kind: "ref_null" as const, typeIdx: d.entryTypeIdx } }] : []),
       ...(pushing
@@ -118,13 +173,7 @@ export function buildArrayTail(
         op: "block",
         blockType: { kind: "empty" },
         body: [
-          { op: "global.get", index: d.state },
-          n(BUILTIN_REALM_INITIALIZED),
-          { op: "i32.ne" },
-          miss,
-          get(0),
-          { op: "any.convert_extern" },
-          ...objectGuard,
+          ...guardedReceiver,
           ...(reading
             ? [miss, ...ownData([get(1)]), ...objectGuard]
             : [

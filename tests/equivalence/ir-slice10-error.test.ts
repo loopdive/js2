@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileAndRunIRVariant as compileAndRun } from "../helpers/compile.js";
+import { compileAndRunIRVariant as compileAndRun } from "./standalone-helpers.js";
 
 describe("IR slice 10 — Error classes through IR (#1169l, step D)", () => {
   it("(a) new Error('msg').message returns the message string", async () => {

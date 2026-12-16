@@ -159,12 +159,12 @@ async function measureCompileWork(callSites: number): Promise<number> {
   // while this gate is specifically a per-file source-scan regression guard.
   // Warm that one-time setup outside the meter so the budget represents the
   // repeated harness compile path and remains deterministic run-to-run.
-  await compile(source, { fileName: "harness-budget-warmup.ts" });
+  await compile(source, { fileName: "harness-budget-warmup.ts", target: "standalone" });
   enableForEachChildMeter();
   try {
     // The assembly may not compile cleanly (as the real harness does not) — the
     // WORK is what we measure, not success. Both are deterministic.
-    await compile(source, { fileName: "harness-budget-fixture.ts" });
+    await compile(source, { fileName: "harness-budget-fixture.ts", target: "standalone" });
   } finally {
     // read BEFORE disable clears nothing (disable only flips the flag), but read
     // first to be safe against any future change.

@@ -35,9 +35,11 @@ import {
   KIND_TEST,
   TO_NUMBER_ARM,
   TO_STRING_ARM,
+  TYPEOF_NAME,
   carrierKindOf,
   holdsFamily,
   holdsRealmObject,
+  namesUnheldSymbol,
   objectKinds,
   isSymbolKind,
   type CarrierKind,
@@ -275,51 +277,89 @@ export function chainBuilders(
    */
   const realmIntrinsic = (id: string, result: IrValueId): IrInstr[] =>
     selectorCall("js.object.intrinsic", [], realmIntrinsicSelector(id), result);
-  // A value per admitted kind of the once-evaluated `value`: a chain of tag tests in `KIND_ORDER`, the last kind
-  // untested (the chain is total over the kinds), each arm answering into its own value.
-  const kindChain = (
-    instr: IrInstr,
-    value: IrValueId,
-    result: IrValueId,
-    arm: (kind: CarrierKind, result: IrValueId) => IrInstr[],
-    of: readonly CarrierKind[] = admitted,
-    resultType: IrType = STRING,
-  ): IrInstr[] => {
-    const [kind, ...rest] = of;
-    if (rest.length === 0) return arm(kind!, result);
-    const cond = fresh();
-    return [
-      ...kindTest(instr, kind!, value, cond, TEST_RESULT),
-      branch(
-        cond,
-        (r) => arm(kind!, r),
-        (r) => kindChain(instr, value, r, arm, rest, resultType),
-        result,
-        resultType,
-      ),
-    ];
+  /**
+   * (#8039) An answer of `resultType` no code reads, into `result`: after a thrown error or a run-time abort. A
+   * carrier's is `undefined`.
+   */
+  const unreadAnswer = (instr: IrInstr, result: IrValueId, resultType: IrType): IrInstr => {
+    if (resultType === CARRIER) return intrinsic(instr, "js.value.undefined", [], result);
+    if (resultType === BOOLEAN) return booleanConst(false, result);
+    return resultType.kind === "val" && resultType.val.kind === "f64" ? numberConst(0, result) : i32Const(0, result);
+  };
+  /** (#8039) {@link abort}, its unread answer of `resultType` into `result`. */
+  const abortAs = (instr: IrInstr, reason: string, result: IrValueId, resultType: IrType): IrInstr[] => {
+    if (resultType.kind === "string") return abortText(instr, reason, result);
+    if (resultType.kind !== "val" || resultType.val.kind === "externref") return abort(instr, reason, result);
+    return [...abortText(instr, reason, fresh()), unreadAnswer(instr, result, resultType)];
   };
   /**
-   * `inside` where the once-evaluated `value` (of `held`) is a kind `test` accepts, else `outside` over the kinds it
-   * rejects: one test, or none where every kind falls on one side.
+   * (#8039) The abort of an operation whose site does not answer a proxy: a site answers one only where it says so
+   * (`answeringProxies`), so no IR site reads a proxy as the ordinary object it is not.
    */
-  const splitKinds = (
-    instr: IrInstr,
-    value: IrValueId,
-    test: (kind: CarrierKind) => boolean,
-    inside: Arm,
-    outside: (rejected: readonly CarrierKind[]) => Arm,
-    result: IrValueId,
-    resultType: IrType,
-    held: readonly CarrierKind[] = kinds.kindsOf(value),
-  ): IrInstr[] => {
-    const accepted = held.filter(test);
-    const rejected = held.filter((kind) => !test(kind));
-    if (rejected.length === 0) return inside(result);
-    if (accepted.length === 0) return outside(rejected)(result);
-    const is = fresh();
-    return [...anyKind(instr, accepted, value, is), branch(is, inside, outside(rejected), result, resultType)];
+  const proxyAbort = (instr: IrInstr, result: IrValueId, resultType: IrType): IrInstr[] =>
+    abortAs(instr, `${instr.kind} of a Proxy`, result, resultType);
+  /**
+   * The per-kind chains: (#8039) a proxy's arm is the abort unless the site `answersProxies` (the builders'
+   * `answeringProxies`).
+   */
+  const kindChains = (answersProxies: boolean) => {
+    // A value per admitted kind of the once-evaluated `value`: a chain of tag tests in `KIND_ORDER`, the last kind
+    // untested (the chain is total over the kinds), each arm answering into its own value.
+    const kindChain = (
+      instr: IrInstr,
+      value: IrValueId,
+      result: IrValueId,
+      arm: (kind: CarrierKind, result: IrValueId) => IrInstr[],
+      of: readonly CarrierKind[] = admitted,
+      resultType: IrType = STRING,
+    ): IrInstr[] => {
+      const [kind, ...rest] = of;
+      const armOf = (r: IrValueId) =>
+        kind === "proxy" && !answersProxies ? proxyAbort(instr, r, resultType) : arm(kind!, r);
+      if (rest.length === 0) return armOf(result);
+      const cond = fresh();
+      return [
+        ...kindTest(instr, kind!, value, cond, TEST_RESULT),
+        branch(cond, armOf, (r) => kindChain(instr, value, r, arm, rest, resultType), result, resultType),
+      ];
+    };
+    /**
+     * `inside` where the once-evaluated `value` (of `held`) is a kind `test` accepts, else `outside` over the kinds it
+     * rejects: one test, or none where every kind falls on one side.
+     */
+    const splitKinds = (
+      instr: IrInstr,
+      value: IrValueId,
+      test: (kind: CarrierKind) => boolean,
+      inside: Arm,
+      outside: (rejected: readonly CarrierKind[]) => Arm,
+      result: IrValueId,
+      resultType: IrType,
+      held: readonly CarrierKind[] = kinds.kindsOf(value),
+    ): IrInstr[] => {
+      if (!answersProxies && held.includes("proxy")) {
+        const [is, others] = [fresh(), held.filter((kind) => kind !== "proxy")];
+        const split: Arm = (r) => splitKinds(instr, value, test, inside, outside, r, resultType, others);
+        if (others.length === 0) return proxyAbort(instr, result, resultType);
+        return [
+          ...kindTest(instr, "proxy", value, is, TEST_RESULT),
+          branch(is, (r) => proxyAbort(instr, r, resultType), split, result, resultType),
+        ];
+      }
+      const accepted = held.filter(test);
+      const rejected = held.filter((kind) => !test(kind));
+      if (rejected.length === 0) return inside(result);
+      if (accepted.length === 0) return outside(rejected)(result);
+      const is = fresh();
+      return [...anyKind(instr, accepted, value, is), branch(is, inside, outside(rejected), result, resultType)];
+    };
+    return { kindChain, splitKinds };
   };
+  const { kindChain, splitKinds } = kindChains(false);
+  const answeringProxies = kindChains(true);
+  /** (#7354 Str2) `typeof value`'s answer string into `result`; (#8039) a proxy's is "object". */
+  const typeofText = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] =>
+    answeringProxies.kindChain(instr, value, result, (kind, r) => [text(TYPEOF_NAME[kind], r)]);
   return {
     kinds,
     admitted,
@@ -338,9 +378,13 @@ export function chainBuilders(
     abortText,
     abortSite,
     abort,
+    unreadAnswer,
+    abortAs,
     selectorCall,
     realmIntrinsic,
     kindChain,
+    answeringProxies,
+    typeofText,
     valueCount: () => valueCount,
   };
 }
@@ -420,9 +464,10 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
               program.objects.argumentsObjects ||
               holdsRealmObject(program) ||
               holdsFamily(program, "collection") ||
-              holdsFamily(program, "buffer")
-            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932) a
-              // keyed collection's or a buffer's tag is its prototype's.
+              holdsFamily(program, "buffer") ||
+              holdsFamily(program, "promise")
+            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932,
+              // #8040) a keyed collection's, a buffer's or a Promise's tag is its prototype's.
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),
@@ -469,8 +514,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
    * binding of its own) refuses here, in the converting function.
    */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
-    if (program.objects.namesSymbol && !admitted.includes("symbol"))
-      gap("ToPrimitive of an object in a program that names 'Symbol'");
+    if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
     return conversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER);
   };

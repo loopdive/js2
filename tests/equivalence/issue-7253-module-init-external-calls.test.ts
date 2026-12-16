@@ -14,13 +14,12 @@
 // IR route too: it lowers with the native (standalone) regime (#5385), which
 // is the regime the `native-global-function-call` capability projects.
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES: { name: string; options: CompileOptions }[] = [
   { name: "standalone", options: { target: "standalone" } },
   { name: "wasi", options: { target: "wasi" } },
-  { name: "gc (default)", options: {} },
 ];
 
 // `proc_exit` is how an uncaught throw leaves a WASI module: surface it.

@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("issue-726: ref.cast guard regression", () => {
   it("function returning generic object used with different interface", async () => {

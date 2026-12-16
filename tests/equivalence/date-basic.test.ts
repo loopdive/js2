@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Date support (#707)", () => {
   it("new Date(ms).getTime() returns the timestamp", async () => {

@@ -7,10 +7,9 @@
 // seeded number a null string (trap in join). The same inference ignored
 // `unshift` / `fill` / `splice` stores and bindings that share one vec
 // (`cur = b`), whose differing slot types converted by copying. Each row is
-// diffed against native JS on the gc (native-first), standalone and wasi lanes.
+// diffed against native JS on the standalone and wasi lanes.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 // Standalone returns a native string struct, so every row returns a numeric
 // digest of the string and all lanes compare numbers.
@@ -22,8 +21,8 @@ async function expectSameOnAllLanes(rawBody: string): Promise<void> {
   const body = top ? rawBody.slice(top.length + 4) : rawBody;
   const src = `${ENC}${top}\nfunction value(): string { ${body} }\nexport function test(): number { return enc(value()); }`;
   const expected = evaluateAsJs(src).test!();
-  for (const target of [undefined, "standalone", "wasi"] as const) {
-    const lane = target ?? "gc";
+  for (const target of ["standalone", "wasi"] as const) {
+    const lane = target;
     const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
     expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
     const instance = await instantiateWithRuntime(result);

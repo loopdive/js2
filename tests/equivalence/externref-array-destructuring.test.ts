@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../../src/index.js";
+import { compile } from "./standalone-helpers.js";
 
 describe("externref array destructuring (#518)", () => {
   it("destructure any-typed variable compiles without array-type error", async () => {

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { KEYED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
-import { realmGlobalMayHold } from "./builtin-prototype-keys.js";
+import { globalObjectEnumeration, realmGlobalMayHold } from "./builtin-prototype-keys.js";
+import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   BUFFER_CONSTRUCTORS,
@@ -92,6 +93,8 @@ export interface NativeRealmDescription {
    * one only a global direct eval's `var` instantiates. Each is proven absent until that write or eval runs.
    */
   readonly createdProperties?: readonly string[];
+  /** (#8045) Where a for-in can walk the held global object: its keys beyond those stored on it. */
+  readonly globalEnumeration?: GlobalObjectEnumeration;
   readonly numberUses: readonly {
     readonly occurrence: number;
     readonly semanticOccurrence: number;
@@ -512,6 +515,20 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(["js.object.symbol-create", "js.object.symbol-description", "js.object.is-symbol"]),
     base: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
   },
+  // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
+  {
+    members: familyIntrinsics(["Proxy"]),
+    contracts: new Set([
+      "js.object.proxy-create",
+      "js.object.is-proxy",
+      "js.object.proxy-target",
+      "js.object.proxy-handler",
+    ]),
+    base: familyIntrinsics(["Proxy"]),
+    throws: ["%TypeError%"],
+  },
+  // (#8040) The Promise family: `Promise`, its prototype and their members, held whole where the IR reads one.
+  { members: familyIntrinsics(["Promise"]), contracts: new Set(), base: familyIntrinsics(["Promise"]) },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {
@@ -701,10 +718,17 @@ function calculate(
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
   if (evalPropertyKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
+  // (#8042) An eval's `var` that names a Script var is that var's property, allocated with the Script's.
   const createdProperties = [
     ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
-  ];
+  ].filter((key) => !scriptProperties.includes(key));
   if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
+  const startupScripts = program.startup.filter(({ invocation }) => invocation.kind !== "called");
+  const declared = startupScripts.length === 1 ? startupScripts[0]!.declaredProperties : undefined;
+  const globalEnumeration =
+    declared && held.has(GLOBAL_OBJECT_ID) && access.uses.some(({ feature }) => feature === "js.object.for-in-keys")
+      ? globalObjectEnumeration(declared)
+      : undefined;
   if (
     !selectedSource &&
     !access.uses.length &&
@@ -726,6 +750,7 @@ function calculate(
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
     ...(scriptProperties.length ? { scriptProperties } : {}),
     ...(createdProperties.length ? { createdProperties } : {}),
+    ...(globalEnumeration ? { globalEnumeration } : {}),
     numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

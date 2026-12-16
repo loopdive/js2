@@ -20,8 +20,8 @@ related: [7557, 7350, 7739, 7661]
 # #7914 — built-in methods the realm's caller cannot call
 
 **2026-12-16: lane `ir-realm-builtin-calls` continues this issue** (the T-main-red lane has no open PR). Its first
-slice is #8041 (`plan/issues/8041-prepared-realm-builtin-calls.md`): Array.prototype.concat in programs that name
-`Symbol` (IsConcatSpreadable) and `Object.is`, the two largest callees of the bucket on main `a68dffe5`. The rows of
+slice is #8041 (`plan/issues/8041-prepared-realm-builtin-calls.md`): `Object.is`; the bucket's largest callee on main
+`a68dffe5`, Array.prototype.concat in programs that name `Symbol`, landed as #8037. The rows of
 the slices below that main has not landed yet remain open here.
 
 ## Problem (measured)

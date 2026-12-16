@@ -72,23 +72,12 @@ describe("website Test262 pass-rate freshness", () => {
     expect(sharded).toContain("WEBSITE_STANDALONE_REPORT_UNCHANGED");
   });
 
-  it("dispatches Pages after the queue-only baseline promotion", () => {
-    const workflow = readRepo(".github/workflows/test262-sharded.yml");
-    const queueJobStart = workflow.indexOf("  write-run-cache-bot:");
-    expect(queueJobStart).toBeGreaterThanOrEqual(0);
-
-    const queueJob = workflow.slice(queueJobStart);
-    expect(queueJob).toContain("actions: write");
-    expect(queueJob).toContain("gh workflow run deploy-pages.yml --ref main");
-  });
-
   it("gives scheduled and sharded promotions permission to dispatch Pages", () => {
     const sharded = readRepo(".github/workflows/test262-sharded.yml");
     const promoteStart = sharded.indexOf("  promote-baseline:");
-    const queueStart = sharded.indexOf("  write-run-cache-bot:", promoteStart);
     expect(promoteStart).toBeGreaterThanOrEqual(0);
-    expect(queueStart).toBeGreaterThan(promoteStart);
-    expect(sharded.slice(promoteStart, queueStart)).toContain("actions: write");
+    // promote-baseline is the last job (the retired write-run-cache-bot was deleted, #8057).
+    expect(sharded.slice(promoteStart)).toContain("actions: write");
     expect(readRepo(".github/workflows/refresh-baseline.yml")).toContain("actions: write");
   });
 });

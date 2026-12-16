@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
+import { scriptGlobalDeclarationKeys } from "../shared/eval-declaration-names.js";
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import { isModuleInitVarList } from "../shared/var-declaration-lists.js";
@@ -20,6 +21,8 @@ export function scriptVarProperties(
   isGlobalObject: (node: ts.Expression) => boolean,
   globals: RealmGlobals,
   scriptReceiverWrites: boolean,
+  scriptGoal: boolean,
+  evalGlobalNames: ReadonlySet<string>,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
@@ -30,7 +33,8 @@ export function scriptVarProperties(
   const receiverSymbols = new Set<ts.Symbol>();
   const receiverProperties = new Map<string, boolean>();
   if (!script.isDeclarationFile) {
-    const observed = new Set<string>();
+    // (#8042) A global eval's var of the same name is the script var's property: it reads and writes its storage.
+    const observed = new Set<string>(evalGlobalNames);
     const receiverWrites = new Map<string, Set<ts.Node>>();
     const otherMemberUses = new Set<string>();
     let dynamicScope = false;
@@ -258,6 +262,9 @@ export function scriptVarProperties(
         if (observedOnGlobal || receiverMayEscape) keys.add(key);
       return keys.size ? [...keys].sort() : undefined;
     },
+    /** (#8045) The keys GlobalDeclarationInstantiation creates on the global object, in creation order. */
+    declaredIn: (file: ts.SourceFile) =>
+      file === script && scriptGoal ? scriptGlobalDeclarationKeys(script) : undefined,
   };
 }
 
