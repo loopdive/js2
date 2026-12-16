@@ -8,14 +8,13 @@
 
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { compileProject } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const ENTRY = fileURLToPath(new URL("./fixtures/issue-6848/entry.js", import.meta.url));
 const LANE_SAFE = fileURLToPath(new URL("./fixtures/issue-6848/lane-safe.js", import.meta.url));
 
 async function compileEntry(entry: string): Promise<{ exports: WebAssembly.Exports; importNames: string[] }> {
-  const result = await compileProject(entry, { allowJs: true, skipSemanticDiagnostics: true, target: "gc" });
+  const result = await compileProject(entry, { allowJs: true, skipSemanticDiagnostics: true });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const instance = await instantiateWithRuntime(result);
   (instance.exports.__module_init as (() => void) | undefined)?.();

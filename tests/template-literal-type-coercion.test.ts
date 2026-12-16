@@ -1,13 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
-  compileToWasm,
-  evaluateAsJs,
   assertEquivalent,
   buildImports,
   compile,
+  compileToWasm,
+  evaluateAsJs,
   readFileSync,
   resolve,
-} from "./equivalence/helpers.js";
+} from "./equivalence/standalone-helpers.js";
 
 describe("template literal type coercion (#183)", () => {
   it("template with number substitution", async () => {
