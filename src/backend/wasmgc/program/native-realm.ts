@@ -1029,6 +1029,8 @@ function hasLayoutOpportunity(realm: NativeRealmRequirements): boolean {
 
 const cursorFeatures = new Set<NativeSourceObjectFeature>([
   "js.object.try-array-tail-read",
+  "js.object.try-array-index-read",
+  "js.object.try-element-field-read",
   "js.object.try-ascii-token-region",
   "js.object.scan-ascii-terminator",
   "js.object.advance-ascii-prefix",
@@ -1096,6 +1098,7 @@ export function requireCompletedNativeRuntimeSlots(
   const create = sourceObjects.find((row) => row.feature === "js.object.create-with-prototype");
   const fresh = sourceObjects.find((row) => row.feature === DISTINCT_RECORD_INITIALIZER);
   const set = sourceObjects.find((row) => row.feature === "js.object.set");
+  const fieldRead = sourceObjects.find((row) => row.feature === "js.object.try-element-field-read");
   const replace = sourceObjects.find((row) => row.feature === "js.object.try-replace-data-pair");
   const initFunction = sourceObjects.find((row) => row.feature === "js.object.init-function");
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
@@ -1107,6 +1110,7 @@ export function requireCompletedNativeRuntimeSlots(
           initFunction: tx.physicalIndex(initFunction.token),
           prototypeKey: tx.physicalIndex(prototypeKey.global),
           replace: replace && tx.physicalIndex(replace.token),
+          fieldRead: fieldRead && tx.physicalIndex(fieldRead.token),
           set: tx.physicalIndex(set.token),
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
         }

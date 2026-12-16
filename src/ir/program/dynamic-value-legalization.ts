@@ -139,16 +139,25 @@ function unadmittedValue(
   return `a value of type ${type?.kind === "val" ? type.val.kind : type?.kind}`;
 }
 
-/** Count reads and associate projected closures with their source binding in the same walk. */
-function valueUses(fn: IrFunction, definitions?: ReadonlyMap<IrValueId, IrInstr>) {
+/** Collect use counts, source bindings and candidate loop indices in one walk. */
+function valueUses(
+  fn: IrFunction,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  program: LegalizationProgram,
+  boxedNumber: (value: IrValueId) => IrValueId | undefined,
+) {
+  const guardSourceEntries = program.objects.functions && program.observesNewTarget === false;
   let sourceEntries: Map<IrValueId, string | null> | undefined;
   const useCounts = new Map<IrValueId, number>();
+  const updatedSlots = new Set<number>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
   for (const block of fn.blocks) {
     for (const root of block.instrs)
       forEachInstrDeep(root, (instr) => {
         directUses(instr).forEach(countUse);
-        if (instr.kind !== "global.set" || !definitions) return;
+        if (instr.kind === "for.loop")
+          for (const step of instr.update) if (step.kind === "slot.write") updatedSlots.add(step.slotIndex);
+        if (instr.kind !== "global.set" || !guardSourceEntries) return;
         const closure = projectedClosure(instr.value, definitions);
         if (closure === undefined) return;
         const id = sourceEntryCandidate(instr);
@@ -158,7 +167,15 @@ function valueUses(fn: IrFunction, definitions?: ReadonlyMap<IrValueId, IrInstr>
       });
     collectTerminatorUses(block).forEach(countUse);
   }
-  return { useCounts, sourceEntries };
+  // Only a profitability filter. Every probe checks the actual receiver,
+  // index and descriptor again, including after callbacks and loop backedges.
+  const loopIndex = (key: IrValueId): IrValueId | undefined => {
+    const value = boxedNumber(key);
+    const read = value === undefined ? undefined : definitions.get(value);
+    return read?.kind === "slot.read" && updatedSlots.has(read.slotIndex) ? value : undefined;
+  };
+  const indexOf = updatedSlots.size && holdsFamily(program, "array") ? loopIndex : undefined;
+  return { useCounts, sourceEntries, guardSourceEntries, indexOf };
 }
 
 /**
@@ -244,8 +261,7 @@ export function legalizeDynamicValues(
     memberAccess,
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const guardSourceEntries = program.objects.functions && program.observesNewTarget === false;
-  const { useCounts, sourceEntries } = valueUses(fn, guardSourceEntries ? definitions : undefined);
+  const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
   const typeofs = typeofComparisons(fn, useCounts);
   // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
   const withSense = (instr: IrInstr, negate: boolean, positive: (result: IrValueId) => IrInstr[]): IrInstr[] => {
@@ -336,8 +352,7 @@ export function legalizeDynamicValues(
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
       case "dyn.typeof":
-        if (typeofs.consumed.has(instr.result!)) return [];
-        return builders.typeofText(instr, instr.value, instr.result!);
+        return typeofs.consumed.has(instr.result!) ? [] : builders.typeofText(instr, instr.value, instr.result!);
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":
         return dynamicObjectTag({ ...builders, stringOf }, program, instr);
@@ -444,7 +459,9 @@ export function legalizeDynamicValues(
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
-    program.ownDataGroups ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters) : run.flatMap(lower);
+    program.ownDataGroups
+      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, indexOf)
+      : run.flatMap(lower);
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);
   const legalized: IrFunction = {

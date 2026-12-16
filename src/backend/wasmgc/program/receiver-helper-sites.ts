@@ -23,7 +23,19 @@ interface Helper {
   keys: Map<number, number | null>;
 }
 
-function inspect(fn: WasmFunction, visit: (ops: Instr[], i: number, op: Instr) => void): void {
+// The method prologue normalizes its receiver once. Reads must also prove
+// the local is stable. A write checks the actual receiver at the store.
+export function savedReceiver(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, fn: WasmFunction) {
+  const [arg, receiver, save] = fn.body;
+  return arg?.op === "local.get" &&
+    receiver?.op === "call" &&
+    physicalFunctionIndex(mod, receiver.funcIdx) === slots.receiver &&
+    save?.op === "local.set"
+    ? save.index
+    : undefined;
+}
+
+export function inspectReceiverSites(fn: WasmFunction, visit: (ops: Instr[], i: number, op: Instr) => void): void {
   const seen = new WeakSet<Instr[]>();
   function scan(ops: Instr[]): void {
     if (seen.has(ops)) return;
@@ -43,7 +55,7 @@ function collectProbes(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, f
     const type = params[local] ?? fn.locals[local - params.length]?.type;
     return (type?.kind === "ref_null" || type?.kind === "ref") && type.typeIdx === slots.object;
   };
-  inspect(fn, (ops, i, op) => {
+  inspectReceiverSites(fn, (ops, i, op) => {
     if (op.op === "local.set") {
       const field = ops[i - 1],
         owner = ops[i - 2];
@@ -73,9 +85,9 @@ function collectProbes(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, f
 }
 
 // A unique syntactic write need not dominate a use. It only predicts a key worth guarding.
-function literalLocals(fn: WasmFunction) {
+export function literalLocals(fn: WasmFunction) {
   const locals = new Map<number, number | undefined>();
-  inspect(fn, (ops, i, op) => {
+  inspectReceiverSites(fn, (ops, i, op) => {
     if (op.op !== "local.set" && op.op !== "local.tee") return;
     const value = ops[i - 1];
     locals.set(op.index, !locals.has(op.index) && value?.op === "global.get" ? value.index : undefined);
@@ -85,7 +97,7 @@ function literalLocals(fn: WasmFunction) {
 
 function observeCalls(mod: PhysicalModuleStorage, fn: WasmFunction, helpers: Map<number, Helper>) {
   let locals: ReturnType<typeof literalLocals> | undefined;
-  inspect(fn, (ops, i, op) => {
+  inspectReceiverSites(fn, (ops, i, op) => {
     if (op.op !== "call" && op.op !== "return_call" && op.op !== "ref.func") return;
     const target = physicalFunctionIndex(mod, op.funcIdx);
     if (op.op === "ref.func") {

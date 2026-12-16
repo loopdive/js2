@@ -95,6 +95,33 @@ const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** Names the language or host can provide even when the checker has no declaration. */
+export const PROVIDED_GLOBAL_NAMES: ReadonlySet<string> = new Set([...GLOBAL_VALUE_NAMES, ...HOST_GLOBAL_NAMES]);
+
 export function isProvidedGlobalName(name: string): boolean {
-  return GLOBAL_VALUE_NAMES.has(name) || HOST_GLOBAL_NAMES.has(name);
+  return PROVIDED_GLOBAL_NAMES.has(name);
+}
+
+/**
+ * (#8045) The provided names only a host defines (a test262 runner's `print` and `$262`, a browser's `window`), and
+ * `Temporal`, of a later edition: a standalone realm's global object lives inside the module, where no embedder adds
+ * a property, so it has none of them, whatever the lib declares.
+ */
+export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
+  "$262",
+  "print",
+  "self",
+  "window",
+  "global",
+  "Temporal",
+]);
+
+/**
+ * (#8045) The own string keys of a standalone Script's global object that a for-in cannot read from its storage.
+ * `declared`: the Script's declarations (`IrModuleInitPlan.declaredProperties`), enumerable, in creation order, stored
+ * on the object or not. `hidden`: the provided and realm globals the realm has, non-enumerable, each shadowing an
+ * inherited key of its name; a stored one (`NaN`, a held `JSON`) is read from storage instead.
+ */
+export interface GlobalObjectEnumeration {
+  readonly declared: readonly string[];
+  readonly hidden: readonly string[];
 }
