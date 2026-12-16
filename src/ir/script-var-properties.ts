@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
+import { scriptGlobalDeclarationKeys } from "../shared/eval-declaration-names.js";
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import { isModuleInitVarList } from "../shared/var-declaration-lists.js";
@@ -20,6 +21,7 @@ export function scriptVarProperties(
   isGlobalObject: (node: ts.Expression) => boolean,
   globals: RealmGlobals,
   scriptReceiverWrites: boolean,
+  scriptGoal: boolean,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
@@ -258,6 +260,9 @@ export function scriptVarProperties(
         if (observedOnGlobal || receiverMayEscape) keys.add(key);
       return keys.size ? [...keys].sort() : undefined;
     },
+    /** (#8045) The keys GlobalDeclarationInstantiation creates on the global object, in creation order. */
+    declaredIn: (file: ts.SourceFile) =>
+      file === script && scriptGoal ? scriptGlobalDeclarationKeys(script) : undefined,
   };
 }
 
