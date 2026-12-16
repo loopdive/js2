@@ -52,12 +52,21 @@ export function receiverPaths(body: Instr[], isRead: (op: Extract<Instr, { op: "
       return result;
     }
     if (op.op === "block") return fromProperty(op.body, op.body.length - 1, depth + 1);
-    return (
-      op.op === "if" &&
-      !!op.else &&
-      fromProperty(op.then, op.then.length - 1, depth + 1) &&
-      fromProperty(op.else, op.else.length - 1, depth + 1)
-    );
+    if (op.op !== "if" || !op.else) return false;
+    // A checked read returns its saved result on a hit. Primitive and
+    // accessor misses can expand to arbitrary expressions. The consumer
+    // still checks the representation of the value selected by the join.
+    const input = ops[at - 2];
+    const hit = op.else[0];
+    if (
+      ops[at - 1]?.op === "ref.is_null" &&
+      input?.op === "local.get" &&
+      op.else.length === 1 &&
+      hit?.op === "local.get" &&
+      input.index === hit.index
+    )
+      return fromProperty(op.else, 0, depth + 1);
+    return fromProperty(op.then, op.then.length - 1, depth + 1) && fromProperty(op.else, op.else.length - 1, depth + 1);
   };
 
   return { fromProperty, exposedReads };

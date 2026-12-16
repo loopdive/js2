@@ -16,15 +16,14 @@ import { compactRecords } from "./compact-records.js";
 import { specializeCursorGuards } from "./cursor-guard-proofs.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-interface GuardedReadSlots {
+interface ReadSlots {
+  readonly probes?: readonly number[];
   readonly receiverLayout?: NativeReceiverSlots;
   readonly numbers?: NativeNumberSlots;
   readonly get: number;
-  readonly guard: number;
-  readonly normalize: number;
 }
 
-type PropertyReadSlots = GuardedReadSlots | { readonly get: number; readonly receiverLayout: NativeReceiverSlots };
+type PropertyReadSlots = ReadSlots | (ReadSlots & { readonly guard: number; readonly normalize: number });
 
 const slotsByTypes = new WeakMap<readonly TypeDef[], PropertyReadSlots>();
 const anyref = { kind: "anyref" } as const;
@@ -74,8 +73,15 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     layout && !layout.recordsOnly
       ? specializeReceiverReads(mod, layout, { get: slots.get, fused }, rewriteChildren)
       : undefined;
-  const direct = (layout: NativeReceiverSlots | undefined) =>
-    withoutSites(specializeCursorGuards(receiverReads(closed, layout)?.module ?? closed, layout, rewriteChildren));
+  const direct = (layout: NativeReceiverSlots | undefined) => {
+    const consumed =
+      slots.numbers && slots.probes?.length
+        ? fusePropertyConsumers(closed, slots.numbers, slots.probes, layout?.object, rewriteChildren)
+        : closed;
+    return withoutSites(
+      specializeCursorGuards(receiverReads(consumed, layout)?.module ?? consumed, layout, rewriteChildren),
+    );
+  };
   if (!("guard" in slots)) return direct(slots.receiverLayout);
 
   const normalizeType = signature(slots.normalize);
@@ -266,8 +272,9 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
       },
     ],
   } satisfies M;
+  const getters = [slots.get, helper, ...(slots.probes ?? [])];
   const consumed = slots.numbers
-    ? fusePropertyConsumers(emitted, slots.numbers, [slots.get, helper], objectTest.typeIdx, rewriteChildren)
+    ? fusePropertyConsumers(emitted, slots.numbers, getters, objectTest.typeIdx, rewriteChildren)
     : emitted;
   // Fingerprint the actual uninstrumented module. Only the remaining original
   // owners contribute profiling sites, never the appended layout helpers.
