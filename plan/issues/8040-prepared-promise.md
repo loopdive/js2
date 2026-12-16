@@ -90,6 +90,10 @@ The box was overloaded (six lanes, four cores): a row that timed out or whose ce
 `--timeout-s 240` before counting. The base census of a68dffe5 (`/home/user/lanes/s5-main.jsonl`) was incomplete (343
 of its rows timed out), so the ES5 guard compares with main 68cde243; no file passing in either base fails here.
 
+After the review fixes and a merge of main 2a783022, the guard was re-run (2026-12-16, `--jobs 2 --timeout-s 240`)
+against the completed base census of a68dffe5 (`/home/user/lanes/s5-main.fixed.jsonl`): 978 → 982 passes, 0 lost
+(one row whose census child was killed passed on its re-run).
+
 Passing on the branch: `constructor.js`, `executor-not-callable.js`, the prototype's `prop-desc.js` and the two
 `S25.4.4.2`/`S25.4.5` shape files, `then`'s and `catch`'s `length`, `name`, `prop-desc.js` and `S25.4.5.*_A1.1_T1.js`.
 Compile errors fall from 277 to 186; 50 async files now compile (the census does not run async files).
