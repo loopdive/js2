@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { type JavaScriptAdapterManifestV1, compile, validateJavaScriptAdapterManifest } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 const ACORN_PARSE_SHAPE = `
   var pp = {};
@@ -18,7 +19,9 @@ const ACORN_PARSE_SHAPE = `
 `;
 
 describe("#4585 npm compatibility refresh resilience", () => {
-  it("reuses the ambient parseInt slot across legacy and prepared IR consumers", async () => {
+  // (#6708) parseInt is native now: the Acorn shape that once duplicated the ambient `env.parseInt` slot imports
+  // none, and the string argument reaches it through the export boundary policy (`wrapCompiledExports`).
+  it("compiles the Acorn parseInt shape without an ambient parseInt import", async () => {
     const previous = process.env.JS2WASM_LIB_SCAN;
     try {
       for (const scanner of [undefined, "checker"] as const) {
@@ -32,27 +35,26 @@ describe("#4585 npm compatibility refresh resilience", () => {
         expect(WebAssembly.validate(result.binary)).toBe(true);
 
         const physical = WebAssembly.Module.imports(new WebAssembly.Module(result.binary)).filter(
-          ({ module, name, kind }) => module === "env" && name === "parseInt" && kind === "function",
+          ({ module, name }) => module === "env" && name === "parseInt",
         );
-        expect(physical, scanner ?? "syntactic").toHaveLength(1);
+        expect(physical, scanner ?? "syntactic").toHaveLength(0);
 
         const manifest = result.adapterManifest!;
-        const projected = manifest.imports.filter(
-          ({ module, name, kind }) => module === "env" && name === "parseInt" && kind === "func",
-        );
-        expect(projected, scanner ?? "syntactic").toHaveLength(1);
+        expect(
+          manifest.imports.filter(({ module, name }) => module === "env" && name === "parseInt"),
+          scanner ?? "syntactic",
+        ).toHaveLength(0);
 
         const imports = result.importObject!;
         const { instance } = await WebAssembly.instantiate(result.binary, imports);
         imports.__setInstance?.(instance);
-        expect((instance.exports.run as (value: string) => number)("17")).toBe(30);
+        const exports = wrapCompiledExports(result, instance) as { run(value: string): number };
+        expect(exports.run("17")).toBe(30);
 
-        const forged = {
-          ...manifest,
-          imports: [...manifest.imports, projected[0]!],
-        } as JavaScriptAdapterManifestV1;
+        const [first] = manifest.imports;
+        const forged = { ...manifest, imports: [...manifest.imports, first!] } as JavaScriptAdapterManifestV1;
         expect(validateJavaScriptAdapterManifest(forged)).toContain(
-          "duplicate adapter import 'env::parseInt' appears 2 times",
+          `duplicate adapter import '${first!.module}::${first!.name}' appears 2 times`,
         );
       }
     } finally {
