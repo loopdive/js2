@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-16T21:59:09.361Z",
+  "generatedAt": "2026-12-16T22:34:40.371Z",
   "measuredRange": {
     "oldest": "2026-12-16T20:50:03.897Z",
-    "newest": "2026-12-16T21:58:04.591Z"
+    "newest": "2026-12-16T22:33:43.049Z"
   },
   "correctness": {
     "definition": {
@@ -135,8 +135,8 @@
   },
   "performanceMethodology": {
     "baseline": "same pinned package, inputs, and result observation in native Node",
+    "compilerPath": "prepared-ir",
     "optimizationLevels": {
-      "js-host": 4,
       "standalone": 4
     },
     "optimizationPassPolicy": "Binaryen O4 is requested. Standardized-EH modules may omit only the unsupported Flatten pass; the omission is recorded on each affected lane. Standalone lanes lower the level when the raw module is too large or the lane budget too small for it, or when a level fails; the level that produced the measured artifact is recorded as optimizationLevel, with optimizationLevelRequested, optimizationLevelReason and optimizationAttempts beside it (#6742).",
@@ -148,10 +148,30 @@
   "refresh": {
     "status": "partial",
     "stalePackages": [
-      "lit",
-      "react-dom"
+      "acorn",
+      "axios",
+      "clsx",
+      "cookie",
+      "eslint",
+      "hono",
+      "jest",
+      "jsdom",
+      "lodash",
+      "lodash-es",
+      "marked",
+      "moment",
+      "prettier",
+      "react",
+      "redux",
+      "styled-components",
+      "stylelint",
+      "tailwindcss",
+      "three",
+      "typescript",
+      "uuid",
+      "webpack"
     ],
-    "freshCount": 22,
+    "freshCount": 2,
     "totalCount": 24
   },
   "packages": [
@@ -962,7 +982,12 @@
         "scannedFiles": 20,
         "externalDependencies": []
       },
-      "weeklyDownloads": 275892096
+      "weeklyDownloads": 275892096,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:50:57.521Z"
+      }
     },
     {
       "name": "typescript",
@@ -2668,7 +2693,12 @@
           "source-map-support"
         ]
       },
-      "weeklyDownloads": 250686863
+      "weeklyDownloads": 250686863,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T21:58:04.591Z"
+      }
     },
     {
       "name": "acorn",
@@ -3247,7 +3277,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 240886853
+      "weeklyDownloads": 240886853,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:54:40.203Z"
+      }
     },
     {
       "name": "cookie",
@@ -3781,7 +3816,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 173435452
+      "weeklyDownloads": 173435452,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:50:42.538Z"
+      }
     },
     {
       "name": "lodash",
@@ -4366,7 +4406,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 164859858
+      "weeklyDownloads": 164859858,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:54:26.411Z"
+      }
     },
     {
       "name": "react",
@@ -5823,7 +5868,12 @@
         "scannedFiles": 3,
         "externalDependencies": []
       },
-      "weeklyDownloads": 162687688
+      "weeklyDownloads": 162687688,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:52:37.244Z"
+      }
     },
     {
       "name": "eslint",
@@ -6361,7 +6411,12 @@
           "node:worker_threads"
         ]
       },
-      "weeklyDownloads": 152308132
+      "weeklyDownloads": 152308132,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:57:50.215Z"
+      }
     },
     {
       "name": "react-dom",
@@ -6371,7 +6426,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 1640733,
+        "durationMs": 1777439,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -6410,7 +6465,7 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": true,
-            "durationMs": 107201,
+            "durationMs": 126599,
             "binaryBytes": 15572976,
             "invalidBatches": 0
           },
@@ -6430,7 +6485,7 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": false,
-            "durationMs": 257833,
+            "durationMs": 287991,
             "binaryBytes": 14799314,
             "invalidBatches": 7
           },
@@ -6450,7 +6505,7 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": false,
-            "durationMs": 118899,
+            "durationMs": 135611,
             "binaryBytes": 5922025,
             "invalidBatches": 2
           },
@@ -6470,7 +6525,7 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": true,
-            "durationMs": 34632,
+            "durationMs": 36593,
             "binaryBytes": 924174,
             "invalidBatches": 0
           },
@@ -12609,185 +12664,32 @@
       "perf": {
         "sampleOp": "react-dom package import + text.length",
         "lanes": {
-          "jsHost": {
-            "status": "runtime-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "ReferenceError: require is not defined",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "module-init",
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4,
-            "compileDurationMs": 11230.319117,
-            "moduleCompileDurationMs": 5.160901000001104,
-            "binaryBytes": 594550,
-            "moduleImportCount": 44,
-            "functionImportCount": 35
-          },
           "standalone": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "sampleOp": "react-dom package import + text.length",
-            "wasmUs": 0.001357762050729504,
-            "nodeUs": 0.0004401579610714838,
-            "wasmStdUs": 0.00000708920281007698,
-            "nodeStdUs": 0.000005057430522986656,
-            "ratio": 0.3241801686834756,
-            "ratioStd": 0.005003398223483321,
-            "ratioSamples": [
-              0.3210599867938612,
-              0.3238491945709172,
-              0.3241801686834756,
-              0.3244091116887229,
-              0.3237508184293901,
-              0.33373131494012304,
-              0.3367115708949526,
-              0.3228456173018669,
-              0.32492672563878744
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 637119,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.0013713435009778516,
-              0.0013591448379381317,
-              0.001357762050729504,
-              0.0013563635678720109,
-              0.0013592233162052982,
-              0.001355357476384611,
-              0.0013430348176743173,
-              0.0013629808560099868,
-              0.0013543042979449055
-            ],
-            "nodeSamplesUs": [
-              0.00044028352631379645,
-              0.0004401579610714838,
-              0.00044015953063751236,
-              0.0004400167001803058,
-              0.00044004966104977495,
-              0.000452325232807763,
-              0.0004522153632257357,
-              0.0004400323958291711,
-              0.00044004966104977495
-            ],
-            "compileDurationMs": 22219.125328,
-            "moduleCompileDurationMs": 21.785721000000194,
-            "instantiateDurationMs": 34.23944499999925,
-            "binaryBytes": 963432,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 6,
-            "actualChecksum": 6,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: module binding module has no exact typed storage: unsupported",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 17138
-              }
-            ],
-            "rawBinaryBytes": 1193153,
-            "optimizeDurationMs": 17139,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ]
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 645.7251520000004,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "sampleOp": "react-dom package import + text.length",
-            "wasmUs": 0.03737888269343549,
-            "nodeUs": 0.00044199398681299423,
-            "wasmStdUs": 0.0002773457254935497,
-            "nodeStdUs": 0.000006557805026733391,
-            "ratio": 0.011852052793389195,
-            "ratioStd": 0.00021113570949054841,
-            "ratioSamples": [
-              0.011824697662528515,
-              0.0116781021359364,
-              0.012155130940343695,
-              0.011806698714697821,
-              0.012259090996698255,
-              0.011852052793389195,
-              0.011604625392986413,
-              0.012084933733684917,
-              0.012059436830190671
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 809554,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.03737888269343549,
-              0.0376871116688964,
-              0.0374842678808308,
-              0.03727244507469566,
-              0.037157323662162386,
-              0.037129710927252806,
-              0.03806954075948144,
-              0.037308988653011486,
-              0.03753035004459256
-            ],
-            "nodeSamplesUs": [
-              0.00044199398681299423,
-              0.00044011393927781265,
-              0.0004556261842944178,
-              0.0004400645293570544,
-              0.00045551501196821795,
-              0.0004400632941130799,
-              0.0004417827593968096,
-              0.0004508766555424463,
-              0.00045259488557770764
-            ],
-            "compileDurationMs": 22297.837637,
-            "moduleCompileDurationMs": 6.853972000000795,
-            "instantiateDurationMs": 18.139211000001524,
-            "binaryBytes": 963376,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 8,
-            "actualChecksum": 8,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: module binding module has no exact typed storage: unsupported",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 17064
-              }
-            ],
-            "rawBinaryBytes": 1193076,
-            "optimizeDurationMs": 17064,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "runtimeArgumentSuppliedAfterCompile": true
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 670.9447739999996,
+            "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T21:31:52.428Z",
+      "measuredAt": "2026-12-16T22:33:43.049Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -12947,12 +12849,7 @@
           "scheduler"
         ]
       },
-      "weeklyDownloads": 139740993,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T21:31:52.428Z"
-      }
+      "weeklyDownloads": 139740993
     },
     {
       "name": "prettier",
@@ -13575,7 +13472,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117242232
+      "weeklyDownloads": 117242232,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:56:02.279Z"
+      }
     },
     {
       "name": "tailwindcss",
@@ -14194,7 +14096,12 @@
         "scannedFiles": 4,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117155768
+      "weeklyDownloads": 117155768,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:51:28.411Z"
+      }
     },
     {
       "name": "axios",
@@ -16053,7 +15960,12 @@
           "zlib"
         ]
       },
-      "weeklyDownloads": 112353408
+      "weeklyDownloads": 112353408,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:57:22.366Z"
+      }
     },
     {
       "name": "clsx",
@@ -16517,7 +16429,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 104930549
+      "weeklyDownloads": 104930549,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:50:03.897Z"
+      }
     },
     {
       "name": "jsdom",
@@ -17010,7 +16927,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 89317829
+      "weeklyDownloads": 89317829,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T21:06:20.986Z"
+      }
     },
     {
       "name": "marked",
@@ -17597,7 +17519,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 60496071
+      "weeklyDownloads": 60496071,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:51:56.215Z"
+      }
     },
     {
       "name": "webpack",
@@ -18537,7 +18464,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 55617769
+      "weeklyDownloads": 55617769,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:59:01.902Z"
+      }
     },
     {
       "name": "hono",
@@ -21090,7 +21022,12 @@
         "scannedFiles": 24,
         "externalDependencies": []
       },
-      "weeklyDownloads": 53123258
+      "weeklyDownloads": 53123258,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:53:01.219Z"
+      }
     },
     {
       "name": "jest",
@@ -24036,7 +23973,12 @@
           "jest-config"
         ]
       },
-      "weeklyDownloads": 46631732
+      "weeklyDownloads": 46631732,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:54:50.780Z"
+      }
     },
     {
       "name": "lodash-es",
@@ -24754,7 +24696,12 @@
         "externalDependencies": [],
         "graphTruncated": true
       },
-      "weeklyDownloads": 42294984
+      "weeklyDownloads": 42294984,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:59:03.139Z"
+      }
     },
     {
       "name": "redux",
@@ -25442,7 +25389,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 40344956
+      "weeklyDownloads": 40344956,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:51:45.080Z"
+      }
     },
     {
       "name": "moment",
@@ -26653,7 +26605,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 34294671
+      "weeklyDownloads": 34294671,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:54:08.849Z"
+      }
     },
     {
       "name": "three",
@@ -28235,7 +28192,12 @@
         "scannedFiles": 2,
         "externalDependencies": []
       },
-      "weeklyDownloads": 12487515
+      "weeklyDownloads": 12487515,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T21:02:14.454Z"
+      }
     },
     {
       "name": "styled-components",
@@ -28959,7 +28921,12 @@
           "stylis"
         ]
       },
-      "weeklyDownloads": 11029759
+      "weeklyDownloads": 11029759,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:52:33.546Z"
+      }
     },
     {
       "name": "stylelint",
@@ -32024,7 +31991,12 @@
           "write-file-atomic"
         ]
       },
-      "weeklyDownloads": 10427988
+      "weeklyDownloads": 10427988,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T20:55:57.938Z"
+      }
     },
     {
       "name": "lit",
@@ -32034,7 +32006,7 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 15275,
+        "durationMs": 10838,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -34225,129 +34197,34 @@
         "reason": "151 of 151 operations diverged from native node"
       },
       "perf": {
-        "sampleOp": "select one of two runtime-owned callbacks",
+        "sampleOp": "when(condition, truthy, falsy)",
         "lanes": {
-          "jsHost": {
-            "status": "measured",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "sampleOp": "select one of two runtime-owned callbacks",
-            "wasmUs": 8.899226118308071,
-            "nodeUs": 0.005249441643605365,
-            "wasmStdUs": 0.0977327463592251,
-            "nodeStdUs": 0.00015656172555326617,
-            "ratio": 0.0005920832335451036,
-            "ratioStd": 0.000019869696744758696,
-            "ratioSamples": [
-              0.0006377659662004316,
-              0.0005920832335451036,
-              0.0005963182674516521,
-              0.00062838805666218,
-              0.000589836757292576,
-              0.0005728340505505135,
-              0.0005937889859379384,
-              0.0005844325875102317,
-              0.000587560490731999
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 31342,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              8.9041091825664,
-              8.855760959733658,
-              8.805173792354125,
-              8.84115480824414,
-              8.899226118308071,
-              9.15223084040665,
-              8.845366632634304,
-              8.971143353966644,
-              8.934299917044228
-            ],
-            "nodeSamplesUs": [
-              0.005678737795973595,
-              0.005243347584541594,
-              0.005250685980467305,
-              0.005555676088602023,
-              0.005249090676036232,
-              0.0052427094638834715,
-              0.005252281283041201,
-              0.005243028523283944,
-              0.005249441643605365
-            ],
-            "compileDurationMs": 3637.933778000006,
-            "binaryBytes": 72158,
-            "moduleImportCount": 17,
-            "functionImportCount": 17,
-            "expectedChecksum": 7,
-            "actualChecksum": 7,
-            "testCompiledToWasm": false,
-            "target": "js-host",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4
-          },
           "standalone": {
-            "status": "skipped",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "reason": "the pinned Lit callback probe currently covers the JS-host lane only"
+            "diagnostic": "refused: export CSSResult has no local binding the Prepared path plans",
+            "optimizationRequested": true,
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 533.8653529999997,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "skipped",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "reason": "the pinned Lit callback probe currently covers the JS-host lane only"
+            "diagnostic": "refused: export CSSResult has no local binding the Prepared path plans",
+            "optimizationRequested": true,
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 471.04965300000003,
+            "optimizationLevel": 4
           }
-        },
-        "wasmUs": 8.899226118308071,
-        "nodeUs": 0.005249441643605365,
-        "wasmStdUs": 0.0977327463592251,
-        "nodeStdUs": 0.00015656172555326617,
-        "ratio": 0.0005920832335451036,
-        "ratioStd": 0.000019869696744758696,
-        "ratioSamples": [
-          0.0006377659662004316,
-          0.0005920832335451036,
-          0.0005963182674516521,
-          0.00062838805666218,
-          0.000589836757292576,
-          0.0005728340505505135,
-          0.0005937889859379384,
-          0.0005844325875102317,
-          0.000587560490731999
-        ],
-        "measurementOrder": "alternating-paired",
-        "ratioEstimator": "median-of-paired-ratios",
-        "iters": 31342,
-        "warmupRounds": 2,
-        "measuredRounds": 9,
-        "wasmSamplesUs": [
-          8.9041091825664,
-          8.855760959733658,
-          8.805173792354125,
-          8.84115480824414,
-          8.899226118308071,
-          9.15223084040665,
-          8.845366632634304,
-          8.971143353966644,
-          8.934299917044228
-        ],
-        "nodeSamplesUs": [
-          0.005678737795973595,
-          0.005243347584541594,
-          0.005250685980467305,
-          0.005555676088602023,
-          0.005249090676036232,
-          0.0052427094638834715,
-          0.005252281283041201,
-          0.005243028523283944,
-          0.005249441643605365
-        ]
+        }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:58:01.492Z",
+      "measuredAt": "2026-12-16T22:04:50.135Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -34375,12 +34252,7 @@
           "lit-html/is-server.js"
         ]
       },
-      "weeklyDownloads": 6829692,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:58:01.492Z"
-      }
+      "weeklyDownloads": 6829692
     }
   ]
 }

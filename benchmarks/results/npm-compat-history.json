@@ -60757,6 +60757,15 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-16T22:34:40.371Z",
+      "sourceRevision": "7ae6cf94beaad029e4a3a30804fc3b51271b2efe",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
     }
   ]
 }
