@@ -15,8 +15,7 @@
  * These tests pin the behaviour so it does not regress.
  */
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.ts";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string): Promise<unknown> {
   const r = await compile(src, { fileName: "test.ts" });

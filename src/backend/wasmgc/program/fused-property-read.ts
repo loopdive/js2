@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
-import { profileOwnDataReads } from "./inline-own-data-read.js";
+import { normalizedOwnRead, profileOwnDataReads } from "./inline-own-data-read.js";
 import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
@@ -254,6 +254,8 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
           ...readMessage(1),
           { op: "call", funcIdx: slots.normalize },
           { op: "local.set", index: 0 },
+          // The selected base can now have an own data hit. Keep the receiver in local 3.
+          ...shift(normalizedOwnRead(fast, getter)),
         ],
       },
       ...shift(slow),

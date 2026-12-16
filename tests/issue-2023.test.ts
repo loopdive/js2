@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // (#2023) `new.target` used to lower to a constant `i32.const 1` truthiness
 // stub, so identity comparisons (`new.target === SomeClass`) were always wrong

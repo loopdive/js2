@@ -6,14 +6,14 @@
  * A PromiseCapability record is an argument vector `[promise, resolve, reject]` ({@link CAPABILITY}). %Promise%'s is
  * made in place: a new promise and its resolving functions, which is what its [[Construct]] with the executor
  * yields. Any other constructor is [[Construct]]ed with the executor, a function of the anonymous built-in over the
- * record `[resolve, reject]` it fills; the construction's run-time aborts (a built-in or bound constructor) are those of
- * Reflect.construct's (`constructWithList`).
+ * record `[resolve, reject]` it fills; the construction is `new`'s (`constructOr`), whose run-time abort a built-in
+ * constructor other than %Promise% is.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { constructWithList } from "./dynamic-function-operations.js";
+import { constructOr } from "./dynamic-function-operations.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
@@ -58,7 +58,7 @@ function intrinsicCapability(b: ObjectStaticBuilders, instr: IrInstr, result: Ir
  * the record's two functions, each of which must be callable.
  */
 function constructedCapability(b: ObjectStaticBuilders, instr: IrInstr, ctor: IrValueId, result: IrValueId): IrInstr[] {
-  const [absent, record, executor, list, promise] = Array.from({ length: 5 }, b.fresh);
+  const [absent, record, executor, promise] = Array.from({ length: 4 }, b.fresh);
   const [resolve, reject] = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
   const callable = (fn: IrValueId, then: Arm): Arm => {
     const test = b.holds(instr, fn, ["function"]);
@@ -73,15 +73,14 @@ function constructedCapability(b: ObjectStaticBuilders, instr: IrInstr, ctor: Ir
       ),
     ];
   };
-  const withList =
-    (then: (list: IrValueId) => Arm): Arm =>
-    (r) => [...vectorOf(b, [executor], list), ...then(list)(r)];
+  const notConstructor: Arm = (r) =>
+    typeErrorAnswer(b, instr, "Promise capability of a value that is not a constructor", r);
   const capability: Arm = (r) => vectorOf(b, [promise, resolve.value, reject.value], r);
   return [
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...vectorOf(b, [absent, absent], record),
     ...promiseFunction(b, instr, "executor", [record], executor),
-    ...constructWithList(b.functionOperations, instr, "NewPromiseCapability", ctor, undefined, withList, promise),
+    ...constructOr(b.functionOperations, instr, ctor, [executor], notConstructor)(promise),
     ...resolve.instrs,
     ...reject.instrs,
     ...callable(resolve.value, callable(reject.value, capability))(result),

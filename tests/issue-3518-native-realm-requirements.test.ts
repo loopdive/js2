@@ -140,7 +140,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.toString%",
       "%Boolean.prototype.valueOf%",
       "%Array%",
+      // (#8083) Array.from and Array.of, in §23.1.2 order
+      "%Array.from%",
       "%Array.isArray%",
+      "%Array.of%",
       "%Array.prototype.concat%",
       "%Array.prototype.every%",
       "%Array.prototype.filter%",

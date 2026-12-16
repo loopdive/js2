@@ -46,7 +46,7 @@ import {
   wellKnownSymbolOf,
 } from "./dynamic-symbol.js";
 import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
-import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
+import { BOOLEAN, booleanConst, I32, i32Const } from "./dynamic-value-chains.js";
 import {
   TO_OBJECT,
   accessFunctionArguments,
@@ -270,8 +270,13 @@ function refusal(access: Access, kinds: readonly CarrierKind[]): string {
  * abort `js.value.unsupported`: which kind the value holds is known only then, and the abort ends the program
  * uncatchably rather than answer wrong.
  */
-function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access, result: IrValueId): IrInstr[] {
-  const kinds = b.kindsOf(site.recv);
+function memberAccess(
+  b: MemberAccessBuilders,
+  site: MemberSite,
+  access: Access,
+  result: IrValueId,
+  kinds = b.kindsOf(site.recv),
+): IrInstr[] {
   const refused = kinds.filter((kind) => access.missing(kind) !== undefined);
   if (refused.length === kinds.length) gap(refusal(access, kinds));
   // Neither the TypeError nor the abort completes; the access's unread answer only gives the arm its value.
@@ -484,8 +489,9 @@ function putValue(
 function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string): IrInstr[] {
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   const site = writeSite(instr);
+  const readOnly = (kind: "object" | "function") => `Cannot assign to read only property '${name}' of ${kind}`;
   const put = (kind: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError): IrInstr[] =>
-    putValue(b, site, instr.key, `Cannot assign to read only property '${name}' of ${kind}`, r, throwTypeError);
+    putValue(b, site, instr.key, readOnly(kind), r, throwTypeError);
   const access: Access = {
     operation: `member write '${name}'`,
     resultType: b.carrier,
@@ -526,7 +532,53 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
       ];
     },
   };
-  return memberAccess(b, site, access, b.fresh());
+  const result = b.fresh();
+  const kinds = b.kindsOf(instr.recv);
+  // Only the native realm provides the ordinary-carrier test. Keep arguments on the function-specific path.
+  if (
+    !b.propertyReadBase ||
+    name === "arguments" ||
+    kinds.length < 3 ||
+    !kinds.includes("object") ||
+    kinds.includes("proxy") ||
+    kinds.some((kind) => access.missing(kind) !== undefined)
+  )
+    return memberAccess(b, site, access, result, kinds);
+
+  // The final arm of kindChain is untested. Exclude both roots only after testing each possible receiver.
+  const remaining = kinds.filter((kind) => kind !== "object" && kind !== "function");
+  const ordinary = b.fresh();
+  const prefix = [realmCall("js.object.is-ordinary-carrier", [instr.recv], ordinary)];
+  const hasFunctions = kinds.includes("function");
+  const accepted = hasFunctions ? b.fresh() : ordinary;
+  if (hasFunctions) {
+    prefix.push(
+      b.branch(
+        ordinary,
+        (r) => [i32Const(1, r)],
+        (r) => b.anyKind(instr, ["function"], instr.recv, r),
+        accepted,
+        I32,
+      ),
+    );
+  }
+  // Share [[Set]] and its TypedArray conversion. Only a false result in strict code needs the receiver-specific error.
+  const fail =
+    (message: string): Arm =>
+    (r) =>
+      typeErrorThen(b, message, unread(r));
+  const rejected: ThrowTypeError = (message, r) =>
+    hasFunctions ? [b.branch(ordinary, fail(message), fail(readOnly("function")), r, b.carrier)] : fail(message)(r);
+  return [
+    ...prefix,
+    b.branch(
+      accepted,
+      (r) => put("object", r, rejected),
+      (r) => memberAccess(b, site, access, r, remaining),
+      result,
+      b.carrier,
+    ),
+  ];
 }
 
 /**
@@ -790,7 +842,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
  */
 function accessSymbolKey(
   b: MemberAccessBuilders,
-  { instr, recv, key, mode }: MemberSite,
+  site: MemberSite,
   name: WellKnownSymbolName | undefined,
   result: IrValueId,
   resultType: IrType,
@@ -800,7 +852,33 @@ function accessSymbolKey(
   const prototypes =
     name === undefined ? [...new Set([...b.unheldSymbolKeys.values()].flat())] : (b.unheldSymbolKeys.get(name) ?? []);
   const spelled = name === undefined ? "a Symbol key known only at run time" : `Symbol.${name}`;
-  const guarded = prototypes.reduceRight<(s: IrValueId) => IrInstr[]>(
+  const unresolved = unmodelledKeyPath(b, site.instr, site.recv, site.key, site.mode.kind === "write");
+  return [
+    ...unresolved.instrs,
+    b.branch(
+      unresolved.unmodelled,
+      (r) => abort(`${name === undefined ? "a Symbol" : `a ${spelled}`} key reaches an unmodelled builtin object`, r),
+      unheldOwnersGuard(b, site, spelled, prototypes, resultType, ordinary, abort),
+      result,
+      resultType,
+    ),
+  ];
+}
+
+/**
+ * {@link accessSymbolKey} past its identity-only walk: `ordinary`, unless the walk from the receiver reaches one of
+ * `prototypes` before an own `key`, where the realm left out the property `spelled` names.
+ */
+function unheldOwnersGuard(
+  b: MemberAccessBuilders,
+  { instr, recv, key, mode }: MemberSite,
+  spelled: string,
+  prototypes: readonly string[],
+  resultType: IrType,
+  ordinary: Arm,
+  abort: Abort,
+): Arm {
+  return prototypes.reduceRight<Arm>(
     (otherwise, id) => (s) => {
       const { prototype: proto, precedes, instrs } = keyPathReaches(b, recv, id, key);
       const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[${spelled}]`, out);
@@ -824,17 +902,28 @@ function accessSymbolKey(
     },
     ordinary,
   );
-  const unresolved = unmodelledKeyPath(b, instr, recv, key, mode.kind === "write");
-  return [
-    ...unresolved.instrs,
-    b.branch(
-      unresolved.unmodelled,
-      (r) => abort(`${name === undefined ? "a Symbol" : `a ${spelled}`} key reaches an unmodelled builtin object`, r),
-      guarded,
-      result,
-      resultType,
-    ),
-  ];
+}
+
+/**
+ * (#8083) Get(`recv`, `key`) of the well-known symbol `name` (`key` its value), a built-in's own step (GetMethod), into
+ * the carrier `result`: the realm's ordinary [[Get]], behind {@link unheldOwnersGuard}'s aborts for a default the realm
+ * omits. The caller has ruled out a walk through an identity-only object (`unmodelledKeyPath`) and one that reaches an
+ * owner in `settled` first.
+ */
+export function wellKnownSymbolGet(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  name: WellKnownSymbolName,
+  key: IrValueId,
+  settled: readonly string[],
+  result: IrValueId,
+): IrInstr[] {
+  const site: MemberSite = { instr, recv, key, mode: { kind: "read", receiver: recv } };
+  const get: Arm = (r) => [realmCall("js.object.get", [recv, key, recv], r)];
+  const owners = (b.unheldSymbolKeys.get(name) ?? []).filter((id) => !settled.includes(id));
+  const abort: Abort = (reason, r) => b.abort(instr, reason, r);
+  return unheldOwnersGuard(b, site, `Symbol.${name}`, owners, b.carrier, get, abort)(result);
 }
 
 /** (#7839) The builders the key-path walks ask for. */

@@ -13,8 +13,7 @@
 // declarations — picking up defaults, nested patterns, rest, and null
 // throws for free.
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.ts";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function runReturning(src: string): Promise<unknown> {
   const wrapped = `export function run(): any { ${src} }`;

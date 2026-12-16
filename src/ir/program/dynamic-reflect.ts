@@ -21,7 +21,7 @@ import {
   toPropertyKey,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
-import { constructWithList } from "./dynamic-function-operations.js";
+import { reflectConstruct } from "./dynamic-function-operations.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
@@ -125,7 +125,7 @@ const construct: Algorithm = (b, call, result) => {
   const constructWith =
     (newTarget: IrValueId | undefined): Arm =>
     (r) =>
-      constructWithList(b.functionOperations, instr, "Reflect.construct", target, newTarget, withList, r);
+      reflectConstruct(b.functionOperations, instr, target, newTarget, withList, r);
   b.kinds.learn(result, b.functionOperations.objects);
   return [...padded.instrs, ...withOptional(b, call, 2, constructWith, result)];
 };

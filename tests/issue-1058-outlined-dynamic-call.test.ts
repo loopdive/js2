@@ -3,8 +3,7 @@
 // one shared helper per ladder shape instead of an inline ladder per call site.
 // Every call site must still select the right closure, arity and result.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm, compile } from "./equivalence/standalone-helpers.js";
 
 function source(): string {
   const shapes: string[] = [];

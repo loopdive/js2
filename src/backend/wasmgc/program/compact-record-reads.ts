@@ -3,7 +3,7 @@ import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { guardLiveRecord } from "./compact-record-access.js";
-import { field, nullable, readKey, RECORD_WIDTH, type RecordLayout, valueSlot } from "./compact-record-storage.js";
+import { loadValue, nullable, readKey, RECORD_WIDTH, type RecordLayout } from "./compact-record-storage.js";
 
 type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
 const empty = { kind: "empty" } as const;
@@ -71,7 +71,7 @@ export function groupRecordReads(
               { op: "br_if", depth: 0 },
             );
           }
-          for (const { save, slot } of group) checks.push(get(owner), field(d.record, valueSlot(d, slot)), save);
+          for (const { save, slot } of group) checks.push(...loadValue(d, owner, slot), save);
           checks.push({ op: "br", depth: 1 });
           out.push({
             op: "block",

@@ -14,7 +14,7 @@
  * its own 6-digit extended-year form.
  */
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // Timestamps (ms since epoch) for July 1 of the given proleptic-Gregorian year,
 // computed from `new Date("<sign><year>-07-01T00:00Z").getTime()`.

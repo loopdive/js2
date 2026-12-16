@@ -62,8 +62,8 @@ Target structure, each piece beside its siblings:
     which every anonymous built-in's function is made by.
 - **Iteration**: `forEachIterated` in `dynamic-for-of.ts` beside `defaultIteratedArray`: the loop the Map/Set
   constructor wrote inline (`dynamic-collections.ts` `addEntries`), now shared by it and the combinators.
-- **Construction**: `reflectConstruct` becomes `constructWithList(…, operation, …)`, named by its caller in its aborts,
-  so NewPromiseCapability reuses Reflect.construct's [[Construct]] over an argument list.
+- **Construction**: NewPromiseCapability's Construct(C, « executor ») is `constructOr` (`dynamic-function-operations.ts`,
+  #8083's constructor-generic step), with its own TypeError where C is no constructor; a bound C constructs its target.
 - **Gating**: the statics' names join %Promise.prototype%'s in `FAMILY_PROTOTYPE_METHODS` (`builtin-prototype-keys.ts`):
   a value read under `all` or `resolve` is a built-in only where the program holds the Promise family. `resolve` is
   `realmCalls` (the combinators call C.resolve through a value).
@@ -76,8 +76,9 @@ Removed duplicates: the inline Invoke in `catch`, the inline array-iteration loo
 function seeding in CreateResolvingFunctions.
 
 Refused by name: an iterable other than a realm array with its default iterator ("for-of over a value whose iterator
-the realm does not run"); a built-in or bound constructor as C ("NewPromiseCapability of a built-in target / of a bound
-function"); `any`, `try`, `withResolvers` stay the identity row's compile refusal.
+the realm does not run"); a built-in constructor other than %Promise% as C, or a bound one whose target is bound or
+built-in (`new`'s aborts: "new on a built-in function the realm holds", "new on a bound function whose target is
+bound"); `any`, `try`, `withResolvers` stay the identity row's compile refusal.
 
 Acceptance:
 

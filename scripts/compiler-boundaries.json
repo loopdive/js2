@@ -336,6 +336,7 @@
         "src/backend/wasmgc/resources/native-closures.ts",
         "src/backend/wasmgc/resources/native-resource-declarations.ts",
         "src/backend/wasmgc/program/canonical-gc-types.ts",
+        "src/backend/wasmgc/program/cold-branches.ts",
         "src/backend/wasmgc/program/fused-property-numbers.ts",
         "src/backend/wasmgc/program/fused-property-read.ts",
         "src/backend/wasmgc/program/number-projection.ts",
@@ -2522,6 +2523,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/predicate-flow.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/cold-branches.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -16285,6 +16291,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-affix-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18431,6 +18442,14 @@
       "nextBoundary": "Separate TypeScript/safe-mode frontend validation and diagnostic capture from source-free prepared output-profile association before compiler-layer activation."
     },
     {
+      "path": "src/benchmarks/prepared-compile.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3525-prepared-presentation",
+      "nextBoundary": "Separate benchmark entry generation and TypeScript source analysis from Prepared compilation, binary optimization and host import validation before compiler-layer activation."
+    },
+    {
       "path": "src/test262/test262-prepared-entry.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18746,6 +18765,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-reverse.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-number-format-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18782,6 +18806,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-slice.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-from.ts",
       "state": "clean",
       "layer": "ir-program"
     },

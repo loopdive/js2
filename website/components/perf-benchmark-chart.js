@@ -436,28 +436,13 @@ class PerfBenchmarkChart extends HTMLElement {
     };
   }
 
-  async _measureWasmLoad(entry, wasmUrl, instantiateWasmStreaming, buildImports, rounds = 3) {
+  // (#8054) Loadtime assets are Prepared modules: host-free, so loading is fetch + compile + `__module_init`.
+  async _measureWasmLoad(wasmUrl, instantiateHostFree, rounds = 3) {
     const samples = [];
     for (let i = 0; i < rounds; i++) {
-      const imports = buildImports(
-        entry.imports ?? [],
-        {
-          document,
-          window,
-          performance,
-          globalThis,
-        },
-        entry.stringPool ?? [],
-      );
       const cacheBust = `${wasmUrl}${wasmUrl.includes("?") ? "&" : "?"}load=${Date.now()}-${i}-${Math.random().toString(36).slice(2)}`;
       const t0 = performance.now();
-      const result = await instantiateWasmStreaming(
-        fetch(cacheBust, { cache: "no-store" }),
-        imports.env,
-        imports.string_constants,
-        imports.string_constants16,
-      );
-      imports.setInstance?.(result.instance);
+      await instantiateHostFree(await fetch(cacheBust, { cache: "no-store" }));
       samples.push(performance.now() - t0);
     }
     samples.sort((a, b) => a - b);
@@ -532,11 +517,6 @@ class PerfBenchmarkChart extends HTMLElement {
       throw new Error(`JS benchmark export ${exportName} not found`);
     }
 
-    const imports = runtimeHelpers.buildImports(
-      entry.imports ?? [],
-      { document, window, performance, globalThis },
-      entry.stringPool ?? [],
-    );
     const wasmBytes = new Uint8Array(await (await fetch(wasmUrl, { cache: "no-store" })).arrayBuffer());
     if (typeof runtimeHelpers.optimizeWasm !== "function") {
       throw new Error("in-page wasm-opt helper not found");
@@ -548,14 +528,9 @@ class PerfBenchmarkChart extends HTMLElement {
       throw new Error(wasmOptResult?.warning || "in-page wasm-opt did not produce an optimized module");
     }
     const optimizedWasmBytes = wasmOptResult.binary;
-    const wasmResult = await runtimeHelpers.instantiateWasm(
-      optimizedWasmBytes,
-      imports.env,
-      imports.string_constants,
-      imports.string_constants16,
-    );
-    imports.setInstance?.(wasmResult.instance);
-    const wasmFn = wasmResult.instance.exports?.[exportName];
+    // (#8054) Host-free: no imports; `instantiateHostFree` runs the module's `__module_init`.
+    const instance = await runtimeHelpers.instantiateHostFree(optimizedWasmBytes);
+    const wasmFn = instance.exports?.[exportName];
     if (typeof wasmFn !== "function") {
       throw new Error(`Wasm benchmark export ${exportName} not found`);
     }
@@ -1326,11 +1301,23 @@ class PerfBenchmarkChart extends HTMLElement {
         // its own loop. Render it as a named "unverified" bar instead of a
         // ratio. If the JS baseline itself is implausible, it is the
         // denominator of every bar in the chart, so no bar here is meaningful.
+        //
+        // (#8054) A fourth state: a lane paused until a capability lands
+        // records `pausedUntil` and no timings. It is named, like a failed
+        // lane, so a pause is not mistaken for an inapplicable strategy.
         const baselineBad = jsRow.implausible === true;
         ratios = filtered
-          .filter((row) => row?.strategy && row.strategy !== "js" && (row.medianMs > 0 || row.status === "failed"))
+          .filter(
+            (row) =>
+              row?.strategy &&
+              row.strategy !== "js" &&
+              (row.medianMs > 0 || row.status === "failed" || typeof row.pausedUntil === "string"),
+          )
           .map((row) => {
             if (row.status === "failed") return { name: row.strategy, ratio: 0, label: "failed" };
+            if (typeof row.pausedUntil === "string") {
+              return { name: row.strategy, ratio: 0, label: `paused (${row.pausedUntil})` };
+            }
             if (baselineBad || row.implausible === true) {
               return { name: row.strategy, ratio: 0, label: "unverified" };
             }
@@ -1410,7 +1397,7 @@ class PerfBenchmarkChart extends HTMLElement {
         ratios = await this._runSerialMeasurement(async () => {
           const manifestUrl = new URL(src, window.location.href);
           const runtimeUrl = new URL("./loadtime/runtime.js", manifestUrl).href;
-          const { buildImports, instantiateWasmStreaming } = await import(/* @vite-ignore */ runtimeUrl);
+          const { instantiateHostFree } = await import(/* @vite-ignore */ runtimeUrl);
           const measured = [];
           for (const bench of benchmarks) {
             if (!bench?.jsUrl || !bench?.wasmUrl) continue;
@@ -1418,15 +1405,9 @@ class PerfBenchmarkChart extends HTMLElement {
               const jsUrl = new URL(bench.jsUrl, manifestUrl).href;
               const wasmUrl = new URL(bench.wasmUrl, manifestUrl).href;
               await this._measureJsModuleLoad(jsUrl, 1);
-              await this._measureWasmLoad(bench, wasmUrl, instantiateWasmStreaming, buildImports, 1);
+              await this._measureWasmLoad(wasmUrl, instantiateHostFree, 1);
               const jsMetrics = await this._measureJsModuleLoad(jsUrl, 7);
-              const wasmMetrics = await this._measureWasmLoad(
-                bench,
-                wasmUrl,
-                instantiateWasmStreaming,
-                buildImports,
-                7,
-              );
+              const wasmMetrics = await this._measureWasmLoad(wasmUrl, instantiateHostFree, 7);
               if (jsMetrics.median <= 0 || wasmMetrics.median <= 0) continue;
               const ratioSamples = jsMetrics.samples.map((jsSample, index) => {
                 const wasmSample = wasmMetrics.samples[index] ?? wasmMetrics.median;

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 /**
  * #1443 — String.prototype.{replace,replaceAll,match,search,split} delegation to
@@ -22,10 +22,9 @@ import { compileToWasm } from "./equivalence/helpers.js";
 describe("#1443 — String.prototype.* Symbol dispatch", () => {
   it("preserves the native fast path for string search values", async () => {
     const src = `
-      function test(): string {
+      export function test(): string {
         return "abc".replace("b", "X");
       }
-      export { test };
     `;
     const exports = await compileToWasm(src);
     expect((exports as { test: () => string }).test()).toBe("aXc");
@@ -33,10 +32,9 @@ describe("#1443 — String.prototype.* Symbol dispatch", () => {
 
   it("preserves the native replaceAll fast path for string search values", async () => {
     const src = `
-      function test(): string {
+      export function test(): string {
         return "a-b-c".replaceAll("-", "_");
       }
-      export { test };
     `;
     const exports = await compileToWasm(src);
     expect((exports as { test: () => string }).test()).toBe("a_b_c");
@@ -44,11 +42,10 @@ describe("#1443 — String.prototype.* Symbol dispatch", () => {
 
   it("preserves the native split fast path for string separators", async () => {
     const src = `
-      function test(): number {
+      export function test(): number {
         const parts = "a,b,c".split(",");
         return parts.length;
       }
-      export { test };
     `;
     const exports = await compileToWasm(src);
     expect((exports as { test: () => number }).test()).toBe(3);
@@ -56,10 +53,9 @@ describe("#1443 — String.prototype.* Symbol dispatch", () => {
 
   it("routes RegExp search values to the host (existing behavior)", async () => {
     const src = `
-      function test(): string {
+      export function test(): string {
         return "hello world".replace(/o/g, "0");
       }
-      export { test };
     `;
     const exports = await compileToWasm(src);
     expect((exports as { test: () => string }).test()).toBe("hell0 w0rld");
@@ -71,11 +67,10 @@ describe("#1443 — String.prototype.* Symbol dispatch", () => {
     // GetMethod is only invoked for Object searchValues — primitives skip
     // the dispatch and fall through to standard string replacement.
     const src = `
-      function test(): string {
+      export function test(): string {
         const s: string = "ab3c";
         return s.replace(3 as any, "<X>");
       }
-      export { test };
     `;
     const exports = await compileToWasm(src);
     expect((exports as { test: () => string }).test()).toBe("ab<X>c");

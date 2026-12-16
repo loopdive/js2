@@ -15,16 +15,24 @@ import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-// The ninth field avoids a second allocation for records just beyond the initial table.
+// Nine logical fields keep a record compact past the initial table capacity.
 // A table with twice the initial capacity still has room below the growth threshold.
 export const RECORD_WIDTH = NATIVE_OBJECT_INITIAL_CAPACITY + 1;
 const capacity = 2 * NATIVE_OBJECT_INITIAL_CAPACITY;
 const data = flags.writable | flags.enumerable | flags.configurable;
 export const recordSlots = Array.from({ length: RECORD_WIDTH }, (_, i) => i);
+// All logical keys stay in the shared shape. When appending the first overflow
+// value, move the last inline value into a private fixed-width tail. Below that
+// boundary even the last inline value can be any JS reference, including null.
+const inlineWidth = 7;
+const lastInline = inlineWidth - 1;
+const inlineSlots = recordSlots.slice(0, inlineWidth);
+const tailSlots = recordSlots.slice(lastInline);
 export const nil = (typeIdx: number): Instr => ({ op: "ref.null", typeIdx });
 export const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 
 export interface RecordLayout extends NativeReceiverSlots {
+  readonly tail: number;
   readonly shape: number;
   readonly emptyShape: number;
   readonly transition: number;
@@ -35,7 +43,72 @@ export const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struc
 export const store = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.set", typeIdx, fieldIdx });
 export const shapeKey = (d: RecordLayout, index: number) => field(d.shape, 3 + index);
 export const readKey = (d: RecordLayout, index: number) => [field(d.record, d.offset), shapeKey(d, index)];
-export const valueSlot = (d: RecordLayout, index: number) => d.offset + 1 + index;
+const valueSlot = (d: RecordLayout, index: number) => d.offset + 1 + index;
+const valueField = (i: number) => ({ name: "value" + i, type: { kind: "anyref" } as const, mutable: true });
+
+export function tailType(): StructTypeDef {
+  return {
+    kind: "struct",
+    name: "$CompactRecordTail",
+    final: true,
+    superTypeIdx: -1,
+    fields: tailSlots.map(valueField),
+  };
+}
+
+function inlineValue(d: RecordLayout, owner: number, i: number): Instr[] {
+  return [get(owner), field(d.record, valueSlot(d, i))];
+}
+
+function tailRef(d: RecordLayout, owner: number): Instr[] {
+  return [...inlineValue(d, owner, lastInline), { op: "ref.cast", typeIdx: d.tail }];
+}
+
+// Count is the discriminant, never the dynamic type of a user-supplied value.
+// Compact records grow monotonically. Delete and descriptor edits materialize.
+function hasTail(d: RecordLayout, owner: number): Instr[] {
+  return [get(owner), field(d.object, O.count), n(inlineWidth), { op: "i32.gt_u" }];
+}
+
+export function loadValue(d: RecordLayout, owner: number, i: number): Instr[] {
+  if (i < lastInline) return inlineValue(d, owner, i);
+  const spilled = [...tailRef(d, owner), field(d.tail, i - lastInline)];
+  if (i > lastInline) return spilled;
+  return [
+    ...hasTail(d, owner),
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "anyref" } },
+      then: spilled,
+      else: inlineValue(d, owner, i),
+    },
+  ];
+}
+
+/** An append has a known ordinal. Only replacing the last inline value needs a count check.
+ * All guards precede the first store, and no user code runs before count is published. */
+export function storeValue(
+  d: RecordLayout,
+  owner: number,
+  i: number,
+  value: number,
+  mode: "append" | "replace",
+): Instr[] {
+  const inline = () => [get(owner), get(value), store(d.record, valueSlot(d, i))];
+  if (i < lastInline || (i === lastInline && mode === "append")) return inline();
+  if (mode === "append" && i === inlineWidth) {
+    return [
+      get(owner),
+      ...inlineValue(d, owner, lastInline),
+      get(value),
+      ...tailSlots.slice(2).map(() => nil(flags.noneHeap)),
+      { op: "struct.new", typeIdx: d.tail },
+      store(d.record, valueSlot(d, lastInline)),
+    ];
+  }
+  const spilled = [...tailRef(d, owner), get(value), store(d.tail, i - lastInline)];
+  return i === lastInline ? [...hasTail(d, owner), ifEmpty(spilled, inline())] : spilled;
+}
 
 export function shapeType(d: RecordLayout): StructTypeDef {
   return {
@@ -61,7 +134,7 @@ export function recordType(parent: StructTypeDef, d: RecordLayout): StructTypeDe
     fields: [
       ...parent.fields,
       { name: "shape", type: { kind: "ref", typeIdx: d.shape }, mutable: true },
-      ...recordSlots.map((i) => ({ name: "value" + i, type: { kind: "anyref" } as const, mutable: true })),
+      ...inlineSlots.map(valueField),
     ],
   };
 }
@@ -78,15 +151,14 @@ export function allocateRecord(d: RecordLayout): Instr[] {
     n(0),
     n(0),
     { op: "global.get", index: d.emptyShape },
-    ...recordSlots.map(() => nil(flags.noneHeap)),
+    ...inlineSlots.map(() => nil(flags.noneHeap)),
     { op: "struct.new", typeIdx: d.record },
     { op: "return" },
   ];
 }
 
 function copySlot(d: RecordLayout, i: number): Instr[] {
-  const { record, propMap, propEntry, hashedString } = d;
-  const value = valueSlot(d, i);
+  const { propMap, propEntry, hashedString } = d;
   // Match OrdinaryInsert's linear probing, including collisions. Every admitted key has
   // a computed hash. There are no duplicate spellings, accessors or tombstones.
   return [
@@ -101,17 +173,13 @@ function copySlot(d: RecordLayout, i: number): Instr[] {
     get(2),
     get(0),
     ...readKey(d, i),
-    get(0),
-    field(record, value),
+    ...loadValue(d, 0, i),
     n(data),
     n(i),
     nil(flags.noneHeap),
     nil(flags.noneHeap),
     { op: "struct.new", typeIdx: propEntry },
     { op: "array.set", typeIdx: propMap },
-    get(0),
-    nil(flags.noneHeap),
-    store(record, value),
   ];
 }
 
@@ -137,6 +205,9 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction {
         { op: "i32.gt_u" },
         ifEmpty(copySlot(d, i)),
       ]),
+      // Copy the entire logical row before dropping the shared last slot.
+      // No tail ever escapes so unlinking it releases all spilled references.
+      ...inlineSlots.flatMap((i) => [get(0), nil(flags.noneHeap), store(d.record, valueSlot(d, i))]),
       get(0),
       { op: "global.get", index: d.emptyShape },
       store(d.record, d.offset),

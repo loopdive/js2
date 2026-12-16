@@ -2,15 +2,24 @@
 /**
  * Generate module size + cold start benchmarks for the landing page.
  *
- * For each benchmark source:
- *   - JS source size (raw + gzip)
+ * (#8054) Every Wasm module is compiled on the Prepared whole-program path (`src/benchmarks/prepared-compile.ts`,
+ * through `scripts/lib/playground-benchmark-wasm.mjs`), host-free on `standalone`, and checked to compute what its JS
+ * kernel computes. DOM entries wait for #8053 and the how-it-works fib snippet for #8088: both are paused rows. A
+ * kernel the Prepared path refuses is a failed row that carries the refusal; the other rows still publish, so one
+ * refusal does not fail the Pages build that runs this generator (`scripts/run-pages-build.mjs`).
+ *
+ * For each kernel:
+ *   - JS module size (raw + gzip): the kernel as the JS lane loads it
  *   - Wasm binary size (raw + gzip)
  *   - JS parse time (new Function(transpiled))
  *   - Wasm compile time (new WebAssembly.Module(binary))
  *
+ * A Prepared module needs no host JS, so the host-JS figures are 0 and the totals equal the Wasm figures.
+ *
  * Outputs:
  *   benchmarks/results/size-benchmarks.json
- *   public/benchmarks/results/size-benchmarks.json  (copy for Vite dev server)
+ *   benchmarks/results/loadtime-benchmarks.json + benchmarks/results/loadtime/**
+ *   (copies under website/public/benchmarks/results for the Vite dev server)
  *
  * Usage:
  *   pnpm run generate:size-benchmarks
@@ -19,12 +28,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
-import * as ts from "typescript";
-import { compile, compileMulti, optimizeBinaryAsync } from "./compiler-bundle.mjs";
+import { PREPARED_COMPILER_PATH, stripTypes } from "./compiler-bundle.mjs";
+import {
+  compileCheckedKernel,
+  PLAYGROUND_WASM_OPTIMIZE_LEVEL,
+  playgroundKernelSource,
+  stripImportsAndExports,
+} from "./lib/playground-benchmark-wasm.mjs";
 import { calibrateBenchmarkBatchSize, timeBenchmarkBatch } from "../benchmarks/timing.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const HELPERS_PATH = path.resolve(ROOT, "website", "playground", "examples", "benchmarks", "helpers.ts");
 const RESULTS_PATH = path.resolve(ROOT, "benchmarks", "results", "size-benchmarks.json");
 const PUBLIC_PATH = path.resolve(ROOT, "website", "public", "benchmarks", "results", "size-benchmarks.json");
 const LOADTIME_RESULTS_PATH = path.resolve(ROOT, "benchmarks", "results", "loadtime-benchmarks.json");
@@ -39,191 +52,10 @@ const LOADTIME_PUBLIC_PATH = path.resolve(
 const LOADTIME_RESULTS_DIR = path.resolve(ROOT, "benchmarks", "results", "loadtime");
 const LOADTIME_PUBLIC_DIR = path.resolve(ROOT, "website", "public", "benchmarks", "results", "loadtime");
 const BINARYEN_BUNDLE_PATH = path.resolve(ROOT, "node_modules", "binaryen", "index.js");
+const HOST_FREE_RUNTIME_PATH = path.resolve(ROOT, "scripts", "lib", "host-free-wasm.mjs");
 
-const LOADTIME_RUNTIME_SOURCE = `const jsString = {
-  concat: (a, b) => a + b,
-  length: (s) => s.length,
-  equals: (a, b) => (a === b ? 1 : 0),
-  substring: (s, start, end) => s.substring(start, end),
-  charCodeAt: (s, i) => s.charCodeAt(i),
-};
-
-const reflectApply = Reflect.apply;
-const instanceExportsGetter = Object.getOwnPropertyDescriptor(WebAssembly.Instance.prototype, "exports")?.get;
-const dataStructHostBridgeToken = String.fromCharCode(0) + "js2_data_struct_host_bridge_token";
-
-function brandedInstanceExports(value) {
-  if (!instanceExportsGetter) return undefined;
-  try {
-    return reflectApply(instanceExportsGetter, value, []);
-  } catch {
-    return undefined;
-  }
-}
-
-function hasLoneSurrogate(s) {
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c >= 0xd800 && c <= 0xdbff) {
-      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        i++;
-        continue;
-      }
-      return true;
-    }
-    if (c >= 0xdc00 && c <= 0xdfff) return true;
-  }
-  return false;
-}
-
-function hexCodeUnits(s) {
-  let out = "";
-  for (let i = 0; i < s.length; i++) {
-    out += s.charCodeAt(i).toString(16).padStart(4, "0");
-  }
-  return out;
-}
-
-export function buildStringConstants(stringPool = []) {
-  const constants = Object.create(null);
-  for (const s of stringPool) {
-    if (hasLoneSurrogate(s)) continue;
-    if (!(s in constants)) {
-      constants[s] = new WebAssembly.Global({ value: "externref", mutable: false }, s);
-    }
-  }
-  return constants;
-}
-
-export function buildStringConstants16(stringPool = []) {
-  const constants = Object.create(null);
-  for (const s of stringPool) {
-    if (!hasLoneSurrogate(s)) continue;
-    const key = hexCodeUnits(s);
-    if (!(key in constants)) {
-      constants[key] = new WebAssembly.Global({ value: "externref", mutable: false }, s);
-    }
-  }
-  return constants;
-}
-
-function resolveImport(intent, deps, callbackState) {
-  switch (intent?.type) {
-    case "declared_global":
-      return () => deps?.[intent.name];
-    case "extern_class":
-      if (intent.action === "new") {
-        const ctor = deps?.globalThis?.[intent.className] ?? globalThis[intent.className];
-        return (...args) => new ctor(...args);
-      }
-      if (intent.action === "method") {
-        return (self, ...args) => self[intent.member](...args);
-      }
-      if (intent.action === "get") {
-        return (self) => self[intent.member];
-      }
-      if (intent.action === "set") {
-        return (self, value) => {
-          self[intent.member] = value;
-        };
-      }
-      return () => undefined;
-    case "builtin":
-      if (intent.name === "number_toString") return (v) => String(v);
-      if (intent.name === "number_toFixed") return (v, digits) => Number(v).toFixed(digits);
-      if (intent.name === "__get_undefined") return () => undefined;
-      if (intent.name?.startsWith("__concat_")) return (...parts) => parts.join("");
-      return () => undefined;
-    case "extern_get":
-      return (obj, key) => obj?.[key];
-    case "callback_maker":
-      return (id, cap) => (...args) => callbackState.getExports()?.[\`__cb_\${id}\`]?.(cap, ...args);
-    case "box":
-      if (intent.targetType === "boolean") return (v) => Boolean(v);
-      return (v) => v;
-    case "console_log":
-      return (v) => console.log(v);
-    case "date_now":
-      return () => Date.now();
-    default:
-      return () => undefined;
-  }
-}
-
-export function buildImports(manifest, deps = {}, stringPool = []) {
-  let wasmExports;
-  const callbackState = { getExports: () => wasmExports };
-  const env = {};
-  for (const imp of manifest ?? []) {
-    if (imp.module !== "env" || imp.kind !== "func") continue;
-    env[imp.name] = resolveImport(imp.intent, deps, callbackState);
-  }
-  return {
-    env,
-    "wasm:js-string": jsString,
-    string_constants: buildStringConstants(stringPool),
-    string_constants16: buildStringConstants16(stringPool),
-    setExports(exports) {
-      wasmExports = exports;
-    },
-    setInstance(instance) {
-      const exports = brandedInstanceExports(instance);
-      if (exports === undefined) {
-        throw new TypeError("setInstance: expected a genuine WebAssembly.Instance");
-      }
-      wasmExports = exports;
-    },
-  };
-}
-
-export async function instantiateWasm(binary, env, stringConstants = {}, stringConstants16 = {}) {
-  const preserveDataStructAssociation = stringConstants[dataStructHostBridgeToken] !== undefined;
-  if (typeof WebAssembly.instantiate === "function" && !preserveDataStructAssociation) {
-    try {
-      const { instance } = await WebAssembly.instantiate(
-        binary,
-        { env, string_constants: stringConstants, string_constants16: stringConstants16 },
-        {
-          builtins: ["js-string"],
-          importedStringConstants: "string_constants",
-        },
-      );
-      return { instance, nativeBuiltins: true };
-    } catch {
-      // Fall through.
-    }
-  }
-  const { instance } = await WebAssembly.instantiate(binary, {
-    env,
-    "wasm:js-string": jsString,
-    string_constants: stringConstants,
-    string_constants16: stringConstants16,
-  });
-  return { instance, nativeBuiltins: false };
-}
-
-export async function instantiateWasmStreaming(source, env, stringConstants = {}, stringConstants16 = {}) {
-  const response =
-    source instanceof Response ? source : source instanceof Promise ? await source : await fetch(source);
-  const fallback = response.clone();
-  const preserveDataStructAssociation = stringConstants[dataStructHostBridgeToken] !== undefined;
-  if (typeof WebAssembly.instantiateStreaming === "function" && !preserveDataStructAssociation) {
-    try {
-      const { instance } = await WebAssembly.instantiateStreaming(
-        response,
-        { env, string_constants: stringConstants, string_constants16: stringConstants16 },
-        { builtins: ["js-string"], importedStringConstants: "string_constants" },
-      );
-      return { instance, nativeBuiltins: true };
-    } catch {
-      // Fall through.
-    }
-  }
-  return instantiateWasm(new Uint8Array(await fallback.arrayBuffer()), env, stringConstants, stringConstants16);
-}
-
-let binaryenModulePromise = null;
+/** The in-page wasm-opt the landing page's live rerun uses (loads the copied `binaryen.js`). */
+const LOADTIME_OPTIMIZER_SOURCE = `let binaryenModulePromise = null;
 
 function addBinaryenFeature(features, featureFlags, name) {
   const flag = featureFlags?.[name];
@@ -346,51 +178,33 @@ export async function optimizeWasm(binary, options = {}) {
 }
 `;
 
-const HELPERS_SOURCE = fs.readFileSync(HELPERS_PATH, "utf8");
-
-// ---------------------------------------------------------------------------
-// Inline snippets for the how-it-works section (match what's shown in HTML)
-// ---------------------------------------------------------------------------
-
-const HOW_FIB_JS = `function fibonacci(n) {
-  if (n <= 1) return n;
-  return fibonacci(n - 1) + fibonacci(n - 2);
-}
-
-export function run() {
-  return fibonacci(10);
-}`;
-
-const HOW_FIB_TS = `function fibonacci(n: number): number {
-  if (n <= 1) return n;
-  return fibonacci(n - 1) + fibonacci(n - 2);
-}
-export function run(): number {
-  return fibonacci(10);
-}`;
-
-const HOW_DOM_JS = `const el = document.createElement("div");
-el.textContent = "Hello from Wasm";
-el.style.color = "blue";
-document.body.appendChild(el);`;
-
-const HOW_DOM_TS = `const el = document.createElement("div");
-el.textContent = "Hello from Wasm";
-el.style.color = "blue";
-document.body.appendChild(el);`;
+/** The DOM capability the paused DOM entries wait for. */
+const DOM_PAUSED_UNTIL = "#8053";
+/**
+ * The how-it-works fib snippet is untyped once its annotations are stripped, so the Prepared path keeps the dynamic
+ * runtime (about 20 KB gzip) where the page's WAT shows `number` as f64 throughout. It waits for #8088.
+ */
+const HOW_FIB_PAUSED_UNTIL = "#8088";
 
 // ---------------------------------------------------------------------------
 // Benchmark files (playground/examples/benchmarks/)
 // ---------------------------------------------------------------------------
 
-const BENCHMARKS = [
+interface BenchmarkFile {
+  name: string;
+  label: string;
+  path: string;
+  pausedUntil?: string;
+}
+
+const BENCHMARKS: BenchmarkFile[] = [
   { name: "fib", label: "fibonacci", path: "examples/benchmarks/fib.ts" },
   { name: "loop", label: "loop 1M", path: "examples/benchmarks/loop.ts" },
   { name: "string", label: "string concat", path: "examples/benchmarks/string.ts" },
   { name: "array", label: "array fill+sum", path: "examples/benchmarks/array.ts" },
-  { name: "dom", label: "DOM 100 els", path: "examples/benchmarks/dom.ts" },
-  { name: "style", label: "style churn", path: "examples/benchmarks/style.ts" },
-  { name: "calendar", label: "default calendar", path: "examples/dom/calendar.ts" },
+  { name: "dom", label: "DOM 100 els", path: "examples/benchmarks/dom.ts", pausedUntil: DOM_PAUSED_UNTIL },
+  { name: "style", label: "style churn", path: "examples/benchmarks/style.ts", pausedUntil: DOM_PAUSED_UNTIL },
+  { name: "calendar", label: "default calendar", path: "examples/dom/calendar.ts", pausedUntil: DOM_PAUSED_UNTIL },
 ];
 
 // ---------------------------------------------------------------------------
@@ -399,23 +213,6 @@ const BENCHMARKS = [
 
 function gzip(data: Buffer | Uint8Array): number {
   return zlib.gzipSync(data).byteLength;
-}
-
-function transpileToJs(tsSource: string): string {
-  // Strip imports/exports for new Function() compatibility
-  const stripped = tsSource.replace(/^\s*import\s+[^;]+;\s*$/gm, "").replace(/^export\s+/gm, "");
-  const result = ts.transpileModule(stripped, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.None,
-    },
-  });
-  return result.outputText;
-}
-
-function parseModule(jsSource: string): void {
-  const scriptCompatible = jsSource.replace(/^\s*import\s+[^;]+;\s*$/gm, "").replace(/^export\s+/gm, "");
-  new Function(scriptCompatible);
 }
 
 /** Measure per-call time in ms using scheduler-sized batches. */
@@ -432,262 +229,181 @@ function timeSync(fn: () => void, iterations = 20): { medianMs: number; batchSiz
   return { medianMs, batchSize };
 }
 
-interface SizeEntry {
+const round4 = (ms: number) => Math.round(ms * 1e4) / 1e4;
+
+interface RowIdentity {
   name: string;
   label: string;
-  wasmOptimized: boolean;
+  compilerPath: typeof PREPARED_COMPILER_PATH;
+}
+
+/** A row that waits for a capability: it names the issue and carries no figures. */
+interface PausedEntry extends RowIdentity {
+  pausedUntil: string;
+}
+
+/** A kernel the Prepared path refused, or whose Wasm disagreed with its JS: the row carries the message (#3904). */
+interface FailedEntry extends RowIdentity {
+  status: "failed";
+  error: string;
+}
+
+interface SizeEntry extends RowIdentity {
+  wasmOptimized: true;
   wasmOptimizeLevel: number;
   jsSizeRaw: number;
   jsSizeGzip: number;
   wasmSizeRaw: number;
   wasmSizeGzip: number;
-  hostJsGzip: number;
+  hostJsGzip: 0;
   wasmTotalGzip: number;
   jsParseMs: number;
   jsParseBatchSize: number;
   wasmCompileMs: number;
   wasmCompileBatchSize: number;
-  hostJsParseMs: number;
+  hostJsParseMs: 0;
   hostJsParseBatchSize: number;
   wasmTotalMs: number;
 }
 
-interface LoadtimeEntry {
-  name: string;
-  label: string;
+type UnmeasuredEntry = PausedEntry | FailedEntry;
+
+interface LoadtimeEntry extends RowIdentity {
   path: string;
   exportName: string;
   jsUrl: string;
   wasmUrl: string;
-  wasmOptimized: boolean;
+  wasmOptimized: true;
   wasmOptimizeLevel: number;
-  runtimeEnvironment: "node" | "browser";
-  imports: unknown[];
-  stringPool: string[];
 }
 
-const loadtimeEntries: LoadtimeEntry[] = [];
-
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.byteLength !== b.byteLength) return false;
-  for (let i = 0; i < a.byteLength; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
+/** One playground benchmark's size row, loadtime row and, when measured, the two assets the loadtime row names. */
+interface BenchmarkResult {
+  size: SizeEntry | UnmeasuredEntry;
+  loadtime: LoadtimeEntry | (UnmeasuredEntry & { path: string });
+  assets?: { jsModule: string; wasm: Uint8Array };
 }
 
-async function optimizeBenchmarkWasm(binary: Uint8Array, label: string): Promise<Uint8Array> {
-  let optimizedBinary = binary;
-  for (let pass = 0; pass < 4; pass++) {
-    const optResult = await optimizeBinaryAsync(optimizedBinary, { level: 4 });
-    if (!optResult.optimized) {
-      // wasm-opt cannot parse some js2wasm output — notably custom-descriptors
-      // ('exact' heap types), which the pinned Binaryen (v125) does not support
-      // (no Features.CustomDescriptors). Do NOT fail the entire Pages build over
-      // one un-optimizable benchmark artifact: warn and fall back to the best
-      // binary we have. The size figure for this artifact is then unoptimized.
-      // Tracked separately (Binaryen custom-descriptors support / emission gate).
-      console.warn(
-        `[${label}] wasm-opt could not optimize this artifact (${
-          optResult.warning ?? "optimizer returned the original binary"
-        }); using unoptimized binary for size measurement.`,
-      );
-      return optimizedBinary;
-    }
-    if (bytesEqual(optResult.binary, optimizedBinary)) return optimizedBinary;
-    optimizedBinary = optResult.binary;
-  }
-  return optimizedBinary;
+function pausedEntry(name: string, label: string, pausedUntil: string): PausedEntry {
+  console.log(` paused until ${pausedUntil}`);
+  return { name, label, compilerPath: PREPARED_COMPILER_PATH, pausedUntil };
 }
 
-async function measureSizes(name: string, label: string, jsSrc: string, tsSrc: string): Promise<SizeEntry | null> {
-  // Compile TypeScript → Wasm
-  const result = await compile(tsSrc, { fileName: `${name}.ts` });
-  if (!result.success) {
-    console.error(`  [${name}] compile failed: ${result.errors[0]?.message}`);
-    return null;
-  }
+function failedEntry(name: string, label: string, error: unknown): FailedEntry {
+  const message = String((error as Error)?.message ?? error);
+  console.warn(` failed: ${message.split("\n")[0]}`);
+  return { name, label, compilerPath: PREPARED_COMPILER_PATH, status: "failed", error: message };
+}
 
-  const wasmBinary = await optimizeBenchmarkWasm(result.binary, name);
-  const hostJs = result.importsHelper || "";
-  const jsBuf = Buffer.from(jsSrc, "utf8");
-
-  // Gzip sizes
-  const jsSizeRaw = jsBuf.byteLength;
-  const jsSizeGzip = gzip(jsBuf);
-  const wasmSizeRaw = wasmBinary.byteLength;
-  const wasmSizeGzip = gzip(wasmBinary);
-  const hostJsGzip = hostJs ? gzip(Buffer.from(hostJs, "utf8")) : 0;
-  const wasmTotalGzip = wasmSizeGzip + hostJsGzip;
-
-  // JS parse time: new Function(transpiled body)
-  const transpiledJs = transpileToJs(tsSrc);
+/** Sizes and parse/compile times of one kernel: its JS module against its Prepared Wasm module. */
+function measureSizes(name: string, label: string, jsModule: string, wasmBinary: Uint8Array): SizeEntry {
+  const jsBuf = Buffer.from(jsModule, "utf8");
+  const scriptSource = stripImportsAndExports(jsModule);
   const jsParse = timeSync(() => {
-    new Function(transpiledJs);
+    new Function(scriptSource);
   });
-
-  // Wasm compile time: new WebAssembly.Module(binary) (synchronous)
   const binaryBuffer = Buffer.from(wasmBinary);
   const wasmCompile = timeSync(() => {
     new WebAssembly.Module(binaryBuffer);
   });
-
-  // Host JS parse time (strip export keywords for new Function compatibility)
-  const hostJsParse = hostJs
-    ? timeSync(() => {
-        parseModule(hostJs);
-      })
-    : { medianMs: 0, batchSize: 1 };
-  const jsParseMs = jsParse.medianMs;
-  const wasmCompileMs = wasmCompile.medianMs;
-  const hostJsParseMs = hostJsParse.medianMs;
-  const wasmTotalMs = wasmCompileMs + hostJsParseMs;
-
-  return {
+  const wasmSizeGzip = gzip(wasmBinary);
+  const wasmCompileMs = round4(wasmCompile.medianMs);
+  const entry: SizeEntry = {
     name,
     label,
+    compilerPath: PREPARED_COMPILER_PATH,
     wasmOptimized: true,
-    wasmOptimizeLevel: 4,
-    jsSizeRaw,
-    jsSizeGzip,
-    wasmSizeRaw,
+    wasmOptimizeLevel: PLAYGROUND_WASM_OPTIMIZE_LEVEL,
+    jsSizeRaw: jsBuf.byteLength,
+    jsSizeGzip: gzip(jsBuf),
+    wasmSizeRaw: wasmBinary.byteLength,
     wasmSizeGzip,
-    hostJsGzip,
-    wasmTotalGzip,
-    jsParseMs: Math.round(jsParseMs * 1e4) / 1e4,
+    hostJsGzip: 0,
+    wasmTotalGzip: wasmSizeGzip,
+    jsParseMs: round4(jsParse.medianMs),
     jsParseBatchSize: jsParse.batchSize,
-    wasmCompileMs: Math.round(wasmCompileMs * 1e4) / 1e4,
+    wasmCompileMs,
     wasmCompileBatchSize: wasmCompile.batchSize,
-    hostJsParseMs: Math.round(hostJsParseMs * 1e4) / 1e4,
-    hostJsParseBatchSize: hostJsParse.batchSize,
-    wasmTotalMs: Math.round(wasmTotalMs * 1e4) / 1e4,
+    hostJsParseMs: 0,
+    hostJsParseBatchSize: 1,
+    wasmTotalMs: wasmCompileMs,
   };
-}
-
-async function measureMultiSizes(name: string, label: string, entryPath: string): Promise<SizeEntry | null> {
-  const absPath = path.resolve(ROOT, "website", "playground", entryPath);
-  const tsSrc = fs.readFileSync(absPath, "utf8");
-  const usesBenchmarkHelpers =
-    entryPath === "examples/benchmarks.ts" ||
-    entryPath.startsWith("examples/benchmarks/") ||
-    /^\s*import\s+\{[^}]+\}\s+from\s+["']\.\/(?:benchmarks\/)?helpers\.ts["'];?\s*$/m.test(tsSrc);
-
-  // Compile using compileMulti to resolve helpers import
-  const result = await compileMulti(
-    {
-      [entryPath]: tsSrc,
-      "examples/benchmarks/helpers.ts": HELPERS_SOURCE,
-    },
-    entryPath,
-    {},
+  console.log(
+    ` JS: ${entry.jsSizeGzip}B gzip / ${entry.jsParseMs.toFixed(4)}ms | Wasm: ${entry.wasmSizeGzip}B gzip / ${entry.wasmCompileMs.toFixed(4)}ms`,
   );
+  return entry;
+}
 
-  if (!result.success) {
-    console.error(`  [${name}] compile failed: ${result.errors[0]?.message}`);
-    return null;
+/** One playground benchmark: its kernel (the example minus `main` and the UI helpers), checked and measured. */
+async function measureBenchmark(bench: BenchmarkFile): Promise<BenchmarkResult> {
+  if (bench.pausedUntil) {
+    const paused = pausedEntry(bench.name, bench.label, bench.pausedUntil);
+    return { size: paused, loadtime: { ...paused, path: bench.path } };
   }
-
-  const wasmBinary = await optimizeBenchmarkWasm(result.binary, name);
-  const hostJs = result.importsHelper || "";
-
-  // For the JS side, include entry + helpers (the JS version imports helpers too)
-  const fullJsSrc = usesBenchmarkHelpers ? `${tsSrc}\n${HELPERS_SOURCE}` : tsSrc;
-  const jsBuf = Buffer.from(fullJsSrc, "utf8");
-  const jsSizeRaw = jsBuf.byteLength;
-  const jsSizeGzip = gzip(jsBuf);
-  const wasmSizeRaw = wasmBinary.byteLength;
-  const wasmSizeGzip = gzip(wasmBinary);
-  const hostJsGzip = hostJs ? gzip(Buffer.from(hostJs, "utf8")) : 0;
-  const wasmTotalGzip = wasmSizeGzip + hostJsGzip;
-
-  // JS parse time: transpile entry + helpers
-  const transpiledJs = transpileToJs(fullJsSrc);
-  const jsParse = timeSync(() => {
-    new Function(transpiledJs);
-  });
-
-  // Wasm compile time
-  const binaryBuffer = Buffer.from(wasmBinary);
-  const wasmCompile = timeSync(() => {
-    new WebAssembly.Module(binaryBuffer);
-  });
-
-  // Host JS parse time (strip export keywords for new Function compatibility)
-  const hostJsParse = hostJs
-    ? timeSync(() => {
-        parseModule(hostJs);
-      })
-    : { medianMs: 0, batchSize: 1 };
-  const jsParseMs = jsParse.medianMs;
-  const wasmCompileMs = wasmCompile.medianMs;
-  const hostJsParseMs = hostJsParse.medianMs;
-  const wasmTotalMs = wasmCompileMs + hostJsParseMs;
-
-  emitLoadtimeArtifacts(name, label, entryPath, fullJsSrc, wasmBinary, result.imports, result.stringPool);
-
-  return {
-    name,
-    label,
-    wasmOptimized: true,
-    wasmOptimizeLevel: 4,
-    jsSizeRaw,
-    jsSizeGzip,
-    wasmSizeRaw,
-    wasmSizeGzip,
-    hostJsGzip,
-    wasmTotalGzip,
-    jsParseMs: Math.round(jsParseMs * 1e4) / 1e4,
-    jsParseBatchSize: jsParse.batchSize,
-    wasmCompileMs: Math.round(wasmCompileMs * 1e4) / 1e4,
-    wasmCompileBatchSize: wasmCompile.batchSize,
-    hostJsParseMs: Math.round(hostJsParseMs * 1e4) / 1e4,
-    hostJsParseBatchSize: hostJsParse.batchSize,
-    wasmTotalMs: Math.round(wasmTotalMs * 1e4) / 1e4,
-  };
+  const exportName = `bench_${bench.name}`;
+  const exitCodeBefore = process.exitCode;
+  try {
+    const kernel = playgroundKernelSource(ROOT, bench.path);
+    const { binary } = await compileCheckedKernel(kernel, exportName, bench.path);
+    const jsModule = stripTypes(kernel);
+    return {
+      size: measureSizes(bench.name, bench.label, jsModule, binary),
+      loadtime: {
+        name: bench.name,
+        label: bench.label,
+        path: bench.path,
+        exportName,
+        jsUrl: `loadtime/${bench.name}.mjs`,
+        wasmUrl: `loadtime/${bench.name}.wasm`,
+        compilerPath: PREPARED_COMPILER_PATH,
+        wasmOptimized: true,
+        wasmOptimizeLevel: PLAYGROUND_WASM_OPTIMIZE_LEVEL,
+      },
+      assets: { jsModule, wasm: binary },
+    };
+  } catch (error) {
+    // Binaryen's Emscripten runtime sets process.exitCode when wasm-opt aborts. This row reports the abort, so the
+    // abort alone must not fail the run.
+    process.exitCode = exitCodeBefore;
+    const failed = failedEntry(bench.name, bench.label, error);
+    return { size: failed, loadtime: { ...failed, path: bench.path } };
+  }
 }
 
-function toBrowserModuleSource(source: string): string {
-  const stripped = source.replace(/^\s*import\s+[^;]+;\s*$/gm, "");
-  return ts.transpileModule(stripped, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ES2022,
-    },
-  }).outputText;
+function writeJson(paths: string[], document: unknown) {
+  for (const file of paths) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(document, null, 2) + "\n");
+  }
 }
 
-function emitLoadtimeArtifacts(
-  name: string,
-  label: string,
-  entryPath: string,
-  jsSource: string,
-  wasmBinary: Uint8Array,
-  imports: unknown[],
-  stringPool: string[],
-): void {
-  const jsRel = `loadtime/${name}.mjs`;
-  const wasmRel = `loadtime/${name}.wasm`;
-  const jsModuleSource = toBrowserModuleSource(jsSource);
-
-  fs.mkdirSync(LOADTIME_RESULTS_DIR, { recursive: true });
-  fs.mkdirSync(LOADTIME_PUBLIC_DIR, { recursive: true });
-  fs.writeFileSync(path.join(LOADTIME_RESULTS_DIR, `${name}.mjs`), jsModuleSource);
-  fs.writeFileSync(path.join(LOADTIME_PUBLIC_DIR, `${name}.mjs`), jsModuleSource);
-  fs.writeFileSync(path.join(LOADTIME_RESULTS_DIR, `${name}.wasm`), wasmBinary);
-  fs.writeFileSync(path.join(LOADTIME_PUBLIC_DIR, `${name}.wasm`), wasmBinary);
-
-  loadtimeEntries.push({
-    name,
-    label,
-    path: entryPath,
-    exportName: `bench_${name}`,
-    jsUrl: jsRel,
-    wasmUrl: wasmRel,
-    wasmOptimized: true,
-    wasmOptimizeLevel: 4,
-    runtimeEnvironment: name === "dom" || name === "style" ? "browser" : "node",
-    imports,
-    stringPool,
+/**
+ * Replace the published artifacts with this run's. Only called once every row is built, so an interrupted build
+ * leaves the previous artifacts in place. The loadtime directory holds exactly this run's assets (the lifecycle
+ * validator checks the set), and is written before the JSON that names those assets: a write that stops part way
+ * leaves the previous manifest, which the validator then rejects against the new asset set, never a manifest that
+ * names assets which are not there.
+ */
+function writeArtifacts(howItWorks: Record<string, PausedEntry>, results: BenchmarkResult[]) {
+  const runtimeSource = `${fs.readFileSync(HOST_FREE_RUNTIME_PATH, "utf8")}\n${LOADTIME_OPTIMIZER_SOURCE}`;
+  for (const dir of [LOADTIME_RESULTS_DIR, LOADTIME_PUBLIC_DIR]) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    for (const { loadtime, assets } of results) {
+      if (!assets) continue;
+      fs.writeFileSync(path.join(dir, `${loadtime.name}.mjs`), assets.jsModule);
+      fs.writeFileSync(path.join(dir, `${loadtime.name}.wasm`), assets.wasm);
+    }
+    fs.writeFileSync(path.join(dir, "runtime.js"), runtimeSource);
+    // The results copy is committed (benchmark-refresh.yml); the public copy is a gitignored build output that only
+    // the Vite dev server needs (#6796).
+    fs.copyFileSync(BINARYEN_BUNDLE_PATH, path.join(dir, "binaryen.js"));
+  }
+  const timestamp = new Date().toISOString();
+  writeJson([RESULTS_PATH, PUBLIC_PATH], { timestamp, howItWorks, benchmarks: results.map((result) => result.size) });
+  writeJson([LOADTIME_RESULTS_PATH, LOADTIME_PUBLIC_PATH], {
+    timestamp,
+    benchmarks: results.map((result) => result.loadtime),
   });
 }
 
@@ -696,94 +412,18 @@ function emitLoadtimeArtifacts(
 // ---------------------------------------------------------------------------
 
 console.log("Generating size benchmarks...\n");
-
-// 1. How-it-works snippets
 console.log("How-it-works snippets:");
-
 process.stdout.write("  fib ...");
-let fibEntry: SizeEntry | null = null;
-try {
-  fibEntry = await measureSizes("fib", "fibonacci", HOW_FIB_JS, HOW_FIB_TS);
-} catch (e) {
-  console.warn(`\n  [fib] skipped — ${String((e as Error)?.message ?? e).split("\n")[0]}`);
-}
-if (fibEntry) {
-  console.log(
-    ` JS: ${fibEntry.jsSizeGzip}B gzip / ${fibEntry.jsParseMs.toFixed(4)}ms | Wasm: ${fibEntry.wasmSizeGzip}B gzip / ${fibEntry.wasmCompileMs.toFixed(4)}ms`,
-  );
-}
-
+const fibEntry = pausedEntry("fib", "fibonacci", HOW_FIB_PAUSED_UNTIL);
 process.stdout.write("  dom ...");
-let domEntry: SizeEntry | null = null;
-try {
-  domEntry = await measureSizes("dom", "DOM append", HOW_DOM_JS, HOW_DOM_TS);
-} catch (e) {
-  console.warn(`\n  [dom] skipped — ${String((e as Error)?.message ?? e).split("\n")[0]}`);
-}
-if (domEntry) {
-  console.log(
-    ` JS: ${domEntry.jsSizeGzip}B gzip / ${domEntry.jsParseMs.toFixed(4)}ms | Wasm: ${domEntry.wasmSizeGzip}B gzip / ${domEntry.wasmCompileMs.toFixed(4)}ms`,
-  );
-}
+const domEntry = pausedEntry("dom", "DOM append", DOM_PAUSED_UNTIL);
 
-// 2. Benchmark files
 console.log("\nPlayground benchmarks:");
-
-const benchmarkResults: SizeEntry[] = [];
+const results: BenchmarkResult[] = [];
 for (const bench of BENCHMARKS) {
   process.stdout.write(`  ${bench.name} ...`);
-  let entry: SizeEntry | null = null;
-  try {
-    entry = await measureMultiSizes(bench.name, bench.label, bench.path);
-  } catch (e) {
-    console.warn(`\n  [${bench.name}] skipped — ${String((e as Error)?.message ?? e).split("\n")[0]}`);
-    continue;
-  }
-  if (entry) {
-    benchmarkResults.push(entry);
-    console.log(
-      ` JS: ${entry.jsSizeGzip}B gzip / ${entry.jsParseMs.toFixed(4)}ms | Wasm: ${entry.wasmSizeGzip}B gzip / ${entry.wasmCompileMs.toFixed(4)}ms`,
-    );
-  }
+  results.push(await measureBenchmark(bench));
 }
 
-// 3. Write output
-const output = {
-  timestamp: new Date().toISOString(),
-  howItWorks: {
-    fib: fibEntry,
-    dom: domEntry,
-  },
-  benchmarks: benchmarkResults,
-};
-
-fs.mkdirSync(path.dirname(RESULTS_PATH), { recursive: true });
-fs.writeFileSync(RESULTS_PATH, JSON.stringify(output, null, 2) + "\n");
-
-fs.mkdirSync(path.dirname(PUBLIC_PATH), { recursive: true });
-fs.copyFileSync(RESULTS_PATH, PUBLIC_PATH);
-
-const loadtimeOutput = {
-  timestamp: new Date().toISOString(),
-  benchmarks: loadtimeEntries,
-};
-fs.writeFileSync(LOADTIME_RESULTS_PATH, JSON.stringify(loadtimeOutput, null, 2) + "\n");
-fs.writeFileSync(LOADTIME_PUBLIC_PATH, JSON.stringify(loadtimeOutput, null, 2) + "\n");
-fs.writeFileSync(path.join(LOADTIME_RESULTS_DIR, "runtime.js"), LOADTIME_RUNTIME_SOURCE);
-fs.writeFileSync(path.join(LOADTIME_PUBLIC_DIR, "runtime.js"), LOADTIME_RUNTIME_SOURCE);
-// The results copy is committed (benchmark-refresh.yml); the public copy is a
-// gitignored build output that only the Vite dev server needs (#6796).
-fs.copyFileSync(BINARYEN_BUNDLE_PATH, path.join(LOADTIME_RESULTS_DIR, "binaryen.js"));
-fs.copyFileSync(BINARYEN_BUNDLE_PATH, path.join(LOADTIME_PUBLIC_DIR, "binaryen.js"));
-
-console.log(`\nWrote ${RESULTS_PATH}`);
-console.log(`Copied to ${PUBLIC_PATH}`);
-console.log(`Wrote ${LOADTIME_RESULTS_PATH}`);
-console.log(`Copied to ${LOADTIME_PUBLIC_PATH}`);
-console.log(`Copied Binaryen wasm-opt bundle to loadtime benchmark assets`);
-
-// Binaryen's Emscripten runtime poisons process.exitCode to 1 when wasm-opt
-// aborts on an unparseable (custom-descriptors) binary — even though we catch
-// the thrown error and skip that benchmark above. All artifacts are written by
-// this point, so force a clean exit to keep the Pages build green.
-process.exitCode = 0;
+writeArtifacts({ fib: fibEntry, dom: domEntry }, results);
+console.log(`\nWrote ${RESULTS_PATH} and ${LOADTIME_RESULTS_PATH}, with copies and loadtime assets for the site`);

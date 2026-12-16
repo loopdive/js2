@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7839 — on the Prepared path a for-of over a dynamic value runs as %ArrayIteratorPrototype%.next does for a realm
-// array whose iterator is the default one (LengthOfArrayLike re-read each step, an ordinary [[Get]] per element),
-// throws GetIterator's TypeError for `undefined` and `null`, and ends at the named run-time abort for anything else.
+// #7839 — on the Prepared path a for-of over a dynamic value runs as %ArrayIteratorPrototype%.next does for an
+// object whose iterator is the default array one (LengthOfArrayLike re-read each step, an ordinary [[Get]] per
+// element), throws GetIterator's TypeError for `undefined`, `null` and (#8083) an object without @@iterator, and ends
+// at the named run-time abort for anything else.
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -80,11 +81,21 @@ it(
 );
 
 it(
-  "throws GetIterator's TypeError for undefined and null",
+  "throws GetIterator's TypeError for undefined, null and an object without @@iterator",
   async () => {
     await agreesWithNode(
       `function t(v) { try { for (let x of v) {} return "no throw"; } catch (e) { return e instanceof TypeError ? "T" : "other"; } }
-       var out = String(t(undefined)) + String(t(null));`,
+       var out = String(t(undefined)) + String(t(null)) + String(t({ a: 1 })) + String(t(function () {}));`,
+    );
+  },
+  SLOW,
+);
+
+it(
+  "iterates an ordinary object that inherits the default array iterator, like node",
+  async () => {
+    await agreesWithNode(
+      `${J}\nvar o = Object.create(Array.prototype); o[0] = "a"; o[1] = "b"; o.length = 2;\nvar out = j(o);`,
     );
   },
   SLOW,
@@ -92,10 +103,10 @@ it(
 
 it.each([
   ["a string", 'j("ab");'],
-  // node throws GetIterator's TypeError for these three; the realm cannot prove there is no `@@iterator` the program
-  // added, so it aborts rather than throw. The catch keeps node's run returning.
+  // node throws GetIterator's TypeError for a number; the realm does not read its wrapper's chain for `@@iterator`, so
+  // it aborts rather than throw. The catch keeps node's run returning.
   ["a number", "try { j(5); } catch (e) {}"],
-  ["a plain object", "try { j({ a: 1 }); } catch (e) {}"],
+  ["a TypedArray, whose iterator reads its length without a [[Get]]", "j(new Int8Array([1]));"],
 ])(
   "ends %s at the named abort",
   async (_, body) => {
@@ -119,7 +130,7 @@ it.each([
   [
     "its own @@iterator",
     "var a = [1]; a[Symbol.iterator] = function () { return [][Symbol.iterator](); }; n(a);",
-    ABORT,
+    "for-of: an iterable object the realm does not iterate",
   ],
   // The realm holds neither %Array.prototype%[@@iterator] nor %ArrayIteratorPrototype%: reaching either aborts.
   [

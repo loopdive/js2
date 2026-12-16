@@ -334,6 +334,8 @@ export const REALM_BRAND = {
   generatorFunction: 0x100000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
+/** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
+export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
   "push",
@@ -449,8 +451,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "String.prototype": [...WRAPPER_THIS_VALUE_METHODS, ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   "Number.prototype": [...WRAPPER_THIS_VALUE_METHODS, ...NUMBER_DECIMAL_FORMAT_METHODS],
   "Boolean.prototype": WRAPPER_THIS_VALUE_METHODS,
-  // (#7352) IsArray is the realm's brand test. Its supported prototype methods share the realm caller.
-  Array: ["isArray"],
+  Array: ARRAY_STATICS,
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
@@ -819,11 +820,10 @@ const WRAPPER_MEMBERS: Readonly<
     legacy: [],
   },
 };
-/** (#7352) §23.1.2: Array's statics; only `isArray` (IsArray, the realm's brand test) is native. */
 const arrayStatics: readonly Method[] = [
-  ["from", 1, ["IteratorToList", "CreateDataPropertyOrThrow"]],
+  ["from", 1, ["IsConstructor", "GetMethod", "CreateDataPropertyOrThrow"]],
   ["isArray", 1, ["IsArray"]],
-  ["of", 0, ["CreateDataPropertyOrThrow"]],
+  ["of", 0, ["IsConstructor", "CreateDataPropertyOrThrow"]],
 ];
 /** (#7352) §23.1.3: Array.prototype's methods (`@@iterator` and `@@unscopables` aside), each `unavailable`. */
 const arrayMethods: readonly Method[] = (
@@ -894,7 +894,7 @@ const originalValueIntrinsics: readonly string[] = [
   ),
   "%Array%",
   "%Array.prototype%",
-  realmMethodId("Array", "isArray"),
+  ...ARRAY_STATICS.map((name) => realmMethodId("Array", name)),
   ...arrayMethods.map(([method]) => realmMethodId("Array.prototype", method)),
   "%Object%",
   OBJECT_PROTOTYPE_ID,
@@ -1053,7 +1053,7 @@ function arrayRows(): NativeRealmIntrinsic[] {
     "native",
   );
   return [
-    { ...ctor, aliases: [id, "Array"], identityOnly: ["length", "name", "isArray", "prototype"] },
+    { ...ctor, aliases: [id, "Array"], identityOnly: ["length", "name", ...ARRAY_STATICS, "prototype"] },
     familyPrototype("Array", { array: true }, [
       data("length", { kind: "number", value: 0 }, true, false),
       reference("constructor", id),
