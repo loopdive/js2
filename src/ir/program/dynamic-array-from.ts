@@ -14,9 +14,9 @@ import { ARRAY_ID } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { iteratorMethodOf, type IteratedLength } from "./dynamic-for-of.js";
 import { constructOr } from "./dynamic-function-operations.js";
-import { forEachArgument, indexLoop, readSlot, slotLoop, successor } from "./dynamic-index-loop.js";
+import { callArguments, indexLoop, readSlot, slotLoop, successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, attempt, callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { attempt, callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { article, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -61,8 +61,8 @@ function created(b: ObjectStaticBuilders, call: BuiltinCall, args: readonly IrVa
 const defineAt = (array: IrValueId, key: IrValueId, value: IrValueId, descriptor: IrValueId): IrInstr =>
   realmCall("js.object.define-data", [array, key, value, descriptor]);
 
-/** The value Array.from defines for the value `value` at `index`: `mapfn`'s answer, else `value` itself. */
-type Mapping = (value: IrValueId, index: IrValueId, result: IrValueId) => IrInstr[];
+/** The value a `from` takes for the value `value` at `index`: `mapfn`'s answer, else `value` itself. */
+export type Mapping = (value: IrValueId, index: IrValueId, result: IrValueId) => IrInstr[];
 
 /** What Array.from reads its elements from, and how it maps each. */
 interface Source {
@@ -169,84 +169,95 @@ const fromArrayLike =
   };
 
 /**
- * §23.1.2.1 steps 4-5 by the kind of `items`: an object (a function too) by its `@@iterator` (`iteratorMethodOf`);
- * `undefined` and `null` are GetMethod's TypeError; a String's code points and a primitive's wrapper are the run-time
- * abort.
+ * GetMethod(`items`, @@iterator) by the kind of `items` (§23.1.2.1 steps 4-5, (#8098) §23.2.2.1 steps 5-6): an object (a
+ * function too) by its `@@iterator` (`iteratorMethodOf`), `iterated` or `arrayLike` of it; `undefined` and `null` are
+ * GetMethod's TypeError; a String's code points and a primitive's wrapper are the run-time abort for `what`.
  */
-function fromItems(b: ObjectStaticBuilders, call: BuiltinCall, items: IrValueId | undefined, map: Mapping): Arm {
-  const { instr } = call;
+export function iterableOrArrayLike(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  items: IrValueId | undefined,
+  what: string,
+  iterated: (items: IrValueId, length: IteratedLength) => Arm,
+  arrayLike: (items: IrValueId) => Arm,
+): Arm {
   if (items === undefined) return (r) => typeErrorAnswer(b, instr, "undefined is not iterable", r);
-  const source: Source = { items, map };
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind === "undefined" || kind === "null") return typeErrorAnswer(b, instr, `${kind} is not iterable`, r);
-    if (!isOrdinaryObject(kind) && kind !== "function") return b.abort(instr, `${FROM} over ${article(kind)}`, r);
-    const iterated = fromIterated(b, call, source);
-    return iteratorMethodOf(b, instr, items, kind, FROM, iterated, fromArrayLike(b, call, source))(r);
+    if (!isOrdinaryObject(kind) && kind !== "function") return b.abort(instr, `${what} over ${article(kind)}`, r);
+    const walk = (length: IteratedLength) => iterated(items, length);
+    return iteratorMethodOf(b, instr, items, kind, what, walk, arrayLike(items))(r);
   };
   return (r) => b.kindChain(instr, items, r, arm, b.kinds.kindsOf(items), CARRIER);
 }
 
 /**
- * Array.from(items, mapfn, thisArg) (§23.1.2.1): a `mapfn` that is neither `undefined` nor callable is the TypeError
- * before `items` is read; a callable one is called with `thisArg`, each value and its index ({@link fromItems}).
+ * The Mapping of a `from`'s `mapfn` and `thisArg` (the arguments after the first; §23.1.2.1 steps 2-3, (#8098)
+ * §23.2.2.1 step 3), then `then` of it: a `mapfn` that is neither `undefined` nor callable is the TypeError before
+ * any element is read; a callable one is called with `thisArg`, each value and its index.
  */
-export function arrayFrom(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+export function mapperOf(b: ObjectStaticBuilders, call: BuiltinCall, method: string, then: (map: Mapping) => Arm): Arm {
   const {
     instr,
-    args: [items, mapfn, thisArg],
+    args: [, mapfn, thisArg],
   } = call;
-  if (mapfn === undefined) return fromItems(b, call, items, (value, _, mapped) => [carried(value, mapped)])(result);
+  if (mapfn === undefined) return then((value, _, mapped) => [carried(value, mapped)]);
   const [absent, valid, receiver] = [b.fresh(), b.fresh(), b.fresh()];
   const callable = b.holds(instr, mapfn, ["function"]);
   const map: Mapping = (value, index, mapped) => {
     const boxed = b.fresh();
     const invoke: Arm = (r) => [
       b.intrinsic(instr, "js.number.box", [index], boxed),
-      ...callbackCall(b, instr, FROM, mapfn, receiver, [value, boxed], r),
+      ...callbackCall(b, instr, method, mapfn, receiver, [value, boxed], r),
     ];
     return [b.branch(callable.cond, invoke, (r) => [carried(value, r)], mapped, CARRIER)];
   };
-  return [
+  return (r) => [
     ...b.anyKind(instr, ["undefined"], mapfn, absent),
     ...callable.instrs,
     { kind: "binary", op: "i32.or", lhs: absent, rhs: callable.cond, result: valid, resultType: BOOLEAN },
     thisArg === undefined ? b.intrinsic(instr, "js.value.undefined", [], receiver) : carried(thisArg, receiver),
     b.branch(
       valid,
-      fromItems(b, call, items, map),
-      (r) => typeErrorAnswer(b, instr, `${FROM}: the mapper is not a function`, r),
-      result,
+      then(map),
+      (s) => typeErrorAnswer(b, instr, `${method}: the mapper is not a function`, s),
+      r,
       CARRIER,
     ),
   ];
 }
+
+/** Array.from(items, mapfn, thisArg) (§23.1.2.1): {@link mapperOf}, then {@link iterableOrArrayLike}. */
+export const arrayFrom = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] =>
+  mapperOf(b, call, FROM, (map) =>
+    iterableOrArrayLike(
+      b,
+      call.instr,
+      call.args[0],
+      FROM,
+      (items, length) => fromIterated(b, call, { items, map })(length),
+      (items) => fromArrayLike(b, call, { items, map }),
+    ),
+  )(result);
 
 /**
  * Array.of(...items) (§23.1.2.3): the result of the argument count, each argument defined at its index, then
  * `length` Set to the count. A call through the realm's built-in caller reads its arguments from the caller's vector.
  */
 export function arrayOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const { instr, args, argumentVector } = call;
-  const [count, boxed, array, descriptor, zero] = Array.from({ length: 5 }, b.fresh);
+  const { instr } = call;
+  const [count, boxed, array, descriptor] = Array.from({ length: 4 }, b.fresh);
   const lengthKey = namedKey(b, LENGTH);
-  const define = (value: IrValueId, index: IrValueId): IrInstr[] => {
-    const key = b.fresh();
-    return [...indexKey(b, index, key), defineAt(array, key, value, descriptor)];
-  };
-  const defineArguments = (): IrInstr[] => {
-    if (argumentVector !== undefined) return forEachArgument(b, "Array.of index", argumentVector, zero, count, define);
-    return args.flatMap((value, position) => {
-      const index = b.fresh();
-      return [numberConst(position, index), ...define(value, index)];
-    });
-  };
+  const items = callArguments(b, "Array.of index", call, count);
   return [
-    argumentVector === undefined ? numberConst(args.length, count) : argumentCount(argumentVector, count),
+    items.count,
     b.intrinsic(instr, "js.number.box", [count], boxed),
     ...created(b, call, [boxed], count)(array),
     numberConst(FULL_DATA_DESCRIPTOR, descriptor),
-    numberConst(0, zero),
-    ...defineArguments(),
+    ...items.each((value, index) => {
+      const key = b.fresh();
+      return [...indexKey(b, index, key), defineAt(array, key, value, descriptor)];
+    }),
     ...lengthKey.instrs,
     ...setLength(b, instr, "Array.of", array, lengthKey.key, count),
     carried(array, result),
