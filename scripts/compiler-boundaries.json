@@ -2511,6 +2511,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/predicate-entries.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/fused-property-numbers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -6379,7 +6384,7 @@
       "nextBoundary": "Pure eval-source syntax over a foreign SourceFile (#7363), shared by the legacy fold and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
     },
     {
-      "path": "src/frontend/eval/declaration-names.ts",
+      "path": "src/shared/eval-declaration-names.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
