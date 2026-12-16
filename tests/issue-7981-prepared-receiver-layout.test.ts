@@ -344,7 +344,8 @@ it("profiles remaining reads against the module with live receiver slots", async
     C.prototype.scale = function() { return this.x * 2; };
     function readOther(o) { return o.left; }
     function readFlag(o) { if (o.flag) return 1; return 0; }
-    note(readFlag({flag:true}));
+    function numeric(o) { return +o.amount; }
+    note(readFlag({flag:true})); note(numeric({amount:2}));
     var receiver = new C(7), input = {left:4}, total = 0;
     for (var j = 0; j < 512; j++) total += receiver.scale() + readOther(input);
     note(total);
@@ -360,6 +361,7 @@ it("profiles remaining reads against the module with live receiver slots", async
   expect(optimized.digest).not.toBe(plain.digest);
   for (const { captured } of [plain, training, optimized]) {
     expect(captured.functions.some((fn) => fn.name === "__test_literal_field")).toBe(true);
+    expect(captured.functions.some((fn) => fn.name === "__read_literal_field")).toBe(true);
   }
   expect(Object.keys(optimized.instance.exports)).toEqual(Object.keys(plain.instance.exports));
   const reads = observedReads(structuredClone(optimized.captured));
@@ -445,6 +447,31 @@ it(
     note(calls);
     try { check(null); } catch (e) { note(e instanceof TypeError); }
     try { check(undefined); } catch (e) { note(e instanceof TypeError); }
+
+    function saved(input) {
+      var value = input.payload;
+      if (value) note("yes"); else note("no");
+      note(1 / value); note(value === coercible);
+    }
+    function numeric(input) { return +input.amount; }
+    var box = {payload: 1, amount: 1};
+    var coercible = {valueOf: function() {
+      calls++; note(this === coercible); box.payload = 5; box.amount = 7; return 4;
+    }};
+    function probe(v) {
+      box.payload = v; saved(box);
+      box.amount = v; note(1 / numeric(box));
+    }
+    probe(2); probe(-0); probe(NaN); probe(null); probe(coercible); note(calls);
+    saved(box); note(1 / numeric(box));
+    delete box.payload; saved(box);
+    Object.defineProperty(box, "payload", { configurable: true, get: function() {
+      calls++; note(this === box); delete this.payload; this.payload = 8; saved(this); return 2;
+    }});
+    saved(box); note(calls);
+    Object.defineProperty(box, "amount", { get: function() { calls++; throw 818; }});
+    try { numeric(box); } catch (e) { note(e); }
+    note(calls);
   `,
     );
     const mod = structuredClone(captured);
@@ -457,11 +484,36 @@ it(
       if (op.op === "if" && op.then.some((step) => step.op === "struct.get")) op.then.unshift(...hits);
     });
     reader.body.splice(1, 0, ...misses);
+    const values = mod.functions.find((fn) => fn.name === "__read_literal_field");
+    const direct = values?.body[0];
+    if (!values || direct?.op !== "block" || direct.body.at(-1)?.op !== "return")
+      throw new Error("Missing guarded value return");
+    // Distinguish the saved truth test from the number conversion. Either alone
+    // could account for both branches of a single shared reader.
+    const keys = ["payload", "amount"];
+    for (const key of keys) {
+      const index = mod.globals.findIndex((g, i) => g.init.at(-1)?.op === "struct.new" && literal(mod, i, key));
+      const make = mod.globals[index]?.init.at(-1);
+      if (make?.op !== "struct.new") throw new Error("Missing literal " + key);
+      const tick = (path: string): Instr[] => [
+        localGet(1),
+        { op: "global.get", index },
+        { op: "ref.cast", typeIdx: make.typeIdx },
+        { op: "ref.eq" },
+        ifEmpty(counter(mod, path + key)),
+      ];
+      direct.body.splice(-1, 0, ...tick("hit"));
+      values.body.splice(1, 0, ...tick("miss"));
+    }
     const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
     const exports = new WebAssembly.Instance(wasm).exports;
     (exports.__module_init as () => void)();
     expect((exports.directBooleans as WebAssembly.Global).value).toBeGreaterThan(0);
     expect((exports.fullGets as WebAssembly.Global).value).toBeGreaterThan(0);
+    for (const key of keys) {
+      expect((exports["hit" + key] as WebAssembly.Global).value, key).toBeGreaterThan(0);
+      expect((exports["miss" + key] as WebAssembly.Global).value, key).toBeGreaterThan(0);
+    }
   },
   layoutCompileTimeout,
 );
