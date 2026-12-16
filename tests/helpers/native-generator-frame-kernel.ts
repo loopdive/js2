@@ -52,7 +52,15 @@ const resumeInto = (id: number) => (e: PreparedFrameEmission) => {
   e.body.push({ op: "local.set", index: e.local(id) });
 };
 
+/**
+ * The start suspend. It hands out the generator's function object (#8038), which `undefined` stands in for: the
+ * kernel's creation answers the frame and ignores it.
+ */
+export const START = { kind: "suspend", next: 1, live: [], yielded: (e: PreparedFrameEmission) => e.undefinedValue() };
+
 export const bumping = (ops: GeneratorKernelOperations) => (e: PreparedFrameEmission) => e.body.push(e.call(ops.bump));
+
+const any = { kind: "anyref" } as const;
 
 /** `step(generator, mode, sent) → (value, done)`: casts the generator to its frame and resumes it. */
 const stepBody = (frameType: number, resume: number): Instr[] => [
@@ -77,7 +85,7 @@ export function counterShape(body: (ops: GeneratorKernelOperations) => PreparedF
       { id: 3, type: ext },
     ],
     states: (ops) => [
-      { id: 0, restore: [], body() {}, terminator: { kind: "suspend", next: 1, live: [] } },
+      { id: 0, restore: [], body() {}, terminator: START },
       {
         id: 1,
         restore: [],
@@ -108,7 +116,7 @@ export const controlShape: GeneratorShape = {
     { id: 2, type: ext },
   ],
   states: (ops) => [
-    { id: 0, restore: [], body() {}, terminator: { kind: "suspend", next: 1, live: [] } },
+    { id: 0, restore: [], body() {}, terminator: START },
     {
       id: 1,
       restore: [],
@@ -176,6 +184,9 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
   const reenter = fn("reenter", [frameRef, i32], []);
   const observe = fn("observe", [frameRef], []);
   const step = fn("step", [ext, i32, ext], [ext, i32]);
+  const frameStep = fn("frameStep", [any, i32, ext], [ext, i32]);
+  const stepTypeIdx = tx.internFunctionType([any, i32, ext], [ext, i32], "$GeneratorStep");
+  const createGenerator = fn("createGenerator", [ext, any, { kind: "ref_null", typeIdx: stepTypeIdx }], [ext]);
   const count = fn("count", [], [i32]);
   const observed = fn("observed", [], [i32]);
   const messageLength = fn("messageLength", [ext], [i32]);
@@ -205,6 +216,8 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
       frame: struct(frame),
       entry: handle(entry),
       resume: handle(resume),
+      step: handle(frameStep),
+      createGenerator: handle(createGenerator),
       exceptionTag: handle(tag),
       operations: [undefinedHandle, ...Object.values(ops)],
       conversions: [],
@@ -218,6 +231,8 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
   );
   tx.fillFunction(entry, out.entry);
   tx.fillFunction(resume, out.resume);
+  tx.fillFunction(frameStep, out.step);
+  tx.declareFunctionReference(frameStep);
   fillKernelTypeError(tx, { error, errorName: globals.errorName, construct, isTypeError });
   const global = (token: (typeof globals)[keyof typeof globals]) => tx.physicalIndex(token);
   tx.fillGlobal(globals.errorName, kernelText(stringArray, "TypeError"));
@@ -265,6 +280,8 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
       ],
     ],
     [step, stepBody(frame.typeIndex, resume.handle)],
+    // Creation answers the frame, which `step` resumes: the realm's generator object is out of kernel scope.
+    [createGenerator, [get(1), { op: "extern.convert_any" }]],
     [count, [{ op: "global.get", index: global(globals.count) }]],
     [messageLength, [...message, { op: "array.len" }]],
     [messageChar, [...message, get(1), { op: "array.get", typeIdx: stringArray.typeIndex }]],
@@ -327,6 +344,9 @@ export function nativeGeneratorSourceKernel(
   const construct = fn("newTypeError", [ext], [ext]);
   const isTypeError = fn("isTypeError", [ext], [i32]);
   const step = fn("step", [ext, i32, ext], [ext, i32]);
+  // The realm's generator object is out of kernel scope: creation answers the frame, which `step` resumes.
+  const stepTypeIdx = tx.internFunctionType([any, i32, ext], [ext, i32], "$GeneratorStep");
+  const create = fn("createGenerator", [ext, any, { kind: "ref_null", typeIdx: stepTypeIdx }], [ext]);
   const call = plan.calls[0];
   const target = call ? fn("callee", call.params, call.results) : undefined;
   const globals = {
@@ -344,6 +364,7 @@ export function nativeGeneratorSourceKernel(
       ["async.value.undefined", lane.undefined],
     ]),
     calls: new Map(call && target ? [[call.referenceKey, target]] : []),
+    generators: { create, stepTypeIdx },
     assertAccepted() {
       // Kernel scope only: whole-program inventory and admission are #7874's.
     },
@@ -362,6 +383,7 @@ export function nativeGeneratorSourceKernel(
     body: [{ op: "global.get", index: tx.physicalIndex(globals.undefined) }],
   });
   tx.fillFunction(step, { locals: [], body: stepBody(reserved.frame.typeIndex, reserved.resume.handle) });
+  tx.fillFunction(create, { locals: [], body: [get(1), { op: "extern.convert_any" }] });
   if (target) {
     if (!callee) throw Error("a planned call needs its callee body");
     const { box, unbox, isNumber, undefined: undefinedValue } = lane;

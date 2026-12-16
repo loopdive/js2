@@ -19,8 +19,7 @@
 // unmodified `origin/main` — the iterable-source control passed BEFORE the
 // change, so it proves absence of collateral rather than absence of crashes.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string): Promise<Record<string, any>> {
   const result: any = await compile(src, { fileName: "probe.mjs" });
@@ -28,10 +27,8 @@ async function run(src: string): Promise<Record<string, any>> {
     result.success,
     `Compile failed:\n${(result.errors ?? []).map((e: any) => `  L${e.line}: ${e.message}`).join("\n")}`,
   ).toBe(true);
-  const importObject: any = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, importObject);
-  importObject.__setExports?.(instance.exports);
-  return wrapExports(instance.exports, { signatures: result.exportSignatures });
+  const instance = await instantiateWithRuntime(result);
+  return instance.exports as Record<string, any>;
 }
 
 describe("#3643 Slice B — Array.from honours length on a WasmGC array-like", () => {

@@ -29,7 +29,7 @@ import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest
 /**
  * `typeof`'s answer for each kind. A `typeof` comparison with a literal no kind answers (a typo) is constant false;
  * `typeof null` and an object both answer "object"; (F1) a function value "function"; (#7732) a BigInt "bigint";
- * (#7934) a Symbol "symbol".
+ * (#7934) a Symbol "symbol"; (#8039) a proxy "object" (its target is never callable yet).
  */
 export const TYPEOF_NAME = {
   number: "number",
@@ -40,6 +40,7 @@ export const TYPEOF_NAME = {
   bigint: "bigint",
   symbol: "symbol",
   function: "function",
+  proxy: "object",
   object: "object",
 } as const;
 export type CarrierKind = keyof typeof TYPEOF_NAME;
@@ -56,7 +57,12 @@ export const KINDS_OF_TYPEOF: ReadonlyMap<string, readonly CarrierKind[]> = new 
 /**
  * How the carrier tests for each kind: a runtime predicate ((F1) a function value's is a source closure's wrapper
  * root), (#7732, #7934) a realm contract (a BigInt and a Symbol are realm carriers: the realm's own carrier test), the
- * null test, or (an ordinary object, (#7354 G1) an error included) none of the other kinds' tests.
+ * null test, or (an ordinary object, (#7354 G1) an error included) none of the other kinds' tests. (#8039) A proxy is
+ * a realm carrier of its own; every other table gives it an object's row. A chain gives a proxy to a site's arm only
+ * where the site answers proxies (`answeringProxies`); every other IR site is the named abort. A realm body that a
+ * proxy reaches past those sites (through a function value's call, as a callback's answer, in a property a realm body
+ * reads) tests "is an object" as an ordinary object or a closure: it reads the proxy as a non-object, a wrong answer
+ * (#8064).
  */
 export const KIND_TEST: Readonly<
   Record<CarrierKind, IntrinsicId | "ref.is_null" | "complement" | { readonly realm: OrdinaryObjectRuntimeFeature }>
@@ -69,6 +75,7 @@ export const KIND_TEST: Readonly<
   bigint: { realm: "js.object.is-bigint" },
   symbol: { realm: "js.object.is-symbol" },
   function: "js.value.is_function",
+  proxy: { realm: "js.object.is-proxy" },
   object: "complement",
 };
 
@@ -92,6 +99,7 @@ export const TO_STRING_ARM: Readonly<
   bigint: "bigint-format",
   symbol: "type-error",
   function: "to-primitive",
+  proxy: "to-primitive",
   object: "to-primitive",
 };
 export const KIND_ORDER = Object.keys(TO_STRING_ARM) as readonly CarrierKind[];
@@ -112,6 +120,7 @@ export const ADD_ROLE: Readonly<Record<CarrierKind, "concat" | "numeric" | "abor
   bigint: "abort",
   symbol: "type-error",
   function: "to-primitive",
+  proxy: "to-primitive",
   object: "to-primitive",
 };
 
@@ -128,6 +137,7 @@ export const IS_OBJECT: Readonly<Record<CarrierKind, boolean>> = {
   bigint: false,
   symbol: false,
   function: true,
+  proxy: true,
   object: true,
 };
 /** The kinds of `kinds` whose values are objects. */
@@ -152,6 +162,7 @@ export const TO_NUMBER_ARM: Readonly<Record<CarrierKind, "unbox" | "abort" | "ty
   bigint: "abort",
   symbol: "type-error",
   function: "to-primitive",
+  proxy: "to-primitive",
   object: "to-primitive",
 };
 
@@ -169,6 +180,7 @@ export const OBJECT_TAG: Readonly<Record<CarrierKind, string>> = {
   bigint: "BigInt",
   symbol: "Symbol",
   function: "Function",
+  proxy: "Object",
   object: "Object",
 };
 
@@ -177,8 +189,11 @@ export const OBJECT_TAG: Readonly<Record<CarrierKind, string>> = {
  * kind: both ToObject the base, so `undefined` and `null` throw a TypeError; an object is the realm's [[Get]] or
  * [[Set]]; a primitive reaches only built-in prototypes (`builtin-prototype-keys.ts`), which no Prepared program can
  * obtain to change (M1, C1); (F1b) a function value is the realm's [[Get]] / [[Set]] on its closure, whose own `length` and `name` are read only.
+ * (#8039) A proxy's is its handler's trap or its target's (`dynamic-proxy.ts`).
  */
-export const MEMBER_ACCESS_ARM: Readonly<Record<CarrierKind, "type-error" | "object" | "primitive" | "function">> = {
+export const MEMBER_ACCESS_ARM: Readonly<
+  Record<CarrierKind, "type-error" | "object" | "primitive" | "function" | "proxy">
+> = {
   number: "primitive",
   boolean: "primitive",
   string: "primitive",
@@ -187,6 +202,7 @@ export const MEMBER_ACCESS_ARM: Readonly<Record<CarrierKind, "type-error" | "obj
   bigint: "primitive",
   symbol: "primitive",
   function: "function",
+  proxy: "proxy",
   object: "object",
 };
 
@@ -283,13 +299,15 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * (`dynamic-builtin-call.ts`), so the caller exists: the source spells a Function.prototype method held by name (every
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
- * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort.
+ * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
+ * `Promise`, whose resolving functions the program calls as values.
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
   objects.methodValues.size > 0 ||
   objects.realmFamilies.has("function") ||
-  objects.realmFamilies.has("reflect");
+  objects.realmFamilies.has("reflect") ||
+  objects.realmFamilies.has("promise");
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
@@ -377,11 +395,13 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsRealmObject(program) ||
         holdsFamily(program, "regexp") ||
         holdsFamily(program, "collection") ||
+        holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&
-      (!isFamilyPrimitive(kind) || holdsFamily(program, kind)),
+      (!isFamilyPrimitive(kind) || holdsFamily(program, kind)) &&
+      (kind !== "proxy" || holdsFamily(program, "proxy")),
   );
 }
 

@@ -142,7 +142,7 @@ export function specializeRecordAllocations(
   }
   const factory = functions.length;
   const eligible = new Map<number, number[] | undefined>();
-  let used = false;
+  const callers = new Set<number>();
   for (const [index, sites] of candidates) {
     const selected = new WeakMap<Instr[], Set<number>>();
     let matched = false;
@@ -172,9 +172,9 @@ export function specializeRecordAllocations(
     }
     const fn = functions[index]!;
     functions[index] = { ...fn, body: redirect(fn.body) };
-    used = true;
+    callers.add(index);
   }
-  if (!used) return;
+  if (!callers.size) return;
   functions.push({ ...creator, name: "__create_compact_record", exported: false });
-  return { readers, layouts: [...eligible.values()].filter((keys) => keys !== undefined) };
+  return { readers, callers, eligible, factory, layouts: [...eligible.values()].filter((keys) => keys !== undefined) };
 }

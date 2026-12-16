@@ -85,9 +85,16 @@ const FUNCTION_SCOPE_KINDS = (node: ts.Node): boolean =>
  * the same two proofs legacy's own #1120/#1236 i32-local promotion uses.
  * Computed once per top-level function declaration; nested functions get
  * their own independent set (never merged with an outer scope's).
+ * (#8049) Minus every name of a local held in the dynamic carrier (`carrier`):
+ * a read of it is the carrier, not an f64 a leaf narrows, whatever the proofs
+ * say of its writes (a counter the body also stores a dynamic value into).
  */
-export function computeI32PureNames(fn: ts.FunctionLikeDeclaration): I32PureNames {
+export function computeI32PureNames(
+  fn: ts.FunctionLikeDeclaration,
+  carrier: (declaration: ts.VariableDeclaration) => boolean = () => false,
+): I32PureNames {
   const names = new Set<string>(collectI32CoercedLocals(fn));
+  const carriers: string[] = [];
   if (fn.body && ts.isBlock(fn.body)) {
     const visit = (node: ts.Node): void => {
       if (node !== fn && FUNCTION_SCOPE_KINDS(node)) return; // nested scope — independent
@@ -95,10 +102,12 @@ export function computeI32PureNames(fn: ts.FunctionLikeDeclaration): I32PureName
         const info = detectI32LoopVar(node);
         if (info) names.add(info.name);
       }
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && carrier(node)) carriers.push(node.name.text);
       forEachChild(node, visit);
     };
     forEachChild(fn.body, visit);
   }
+  for (const name of carriers) names.delete(name);
   return names;
 }
 

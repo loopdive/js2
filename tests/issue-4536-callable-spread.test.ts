@@ -8,9 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
-
-import { compileProject } from "../src/index.js";
-import { buildCompiledImports, wrapExports } from "../src/runtime.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const PROVIDER_MJS = `
 export default function ruleMessages(ruleName, messages) {
@@ -42,7 +40,6 @@ async function compileFixture() {
   const result = await compileProject(entry, {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
     platform: "web",
     experimentalIR: true,
     emitWat: false,
@@ -51,17 +48,9 @@ async function compileFixture() {
   expect(result.success).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
 
-  const imports = buildCompiledImports(result as never, {}) as Record<string, unknown> & {
-    setInstance?: (instance: WebAssembly.Instance) => void;
-    __setInstance?: (instance: WebAssembly.Instance) => void;
-  };
-  const { instance } = await WebAssembly.instantiate(result.binary!, imports as WebAssembly.Imports);
-  imports.setInstance?.(instance);
-  imports.__setInstance?.(instance);
+  const instance = await instantiateWithRuntime(result);
   (instance.exports as { __module_init?: () => void }).__module_init?.();
-  return wrapExports(instance, {
-    signatures: (result as { exportSignatures?: unknown }).exportSignatures,
-  }) as Record<string, () => string>;
+  return instance.exports as Record<string, any> as Record<string, () => string>;
 }
 
 describe("#4536 callable spread ABI", () => {

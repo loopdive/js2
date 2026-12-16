@@ -9,7 +9,9 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 
-import { fusePropertyConsumers, type NativeNumberSlots } from "./fused-property-numbers.js";
+import { fusePropertyConsumers } from "./fused-property-numbers.js";
+import type { NativeNumberSlots } from "./number-projection.js";
+import { passReceiverArguments } from "./receiver-arguments.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
 import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
@@ -47,8 +49,12 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   original: M,
   closed: M,
   training?: PropertyReadTrainingRequest<M>,
+  finalize: (mod: M) => M = (mod) => mod,
 ): M {
-  const withoutSites = (mod: M = closed) => (training ? profileOwnDataReads(mod, training) : mod);
+  const withoutSites = (mod: M = closed) => {
+    const complete = finalize(mod);
+    return training ? profileOwnDataReads(complete, training) : complete;
+  };
   const slots = slotsByTypes.get(original.types);
   if (!slots || closed.imports.length) return withoutSites();
 
@@ -286,7 +292,14 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   const bound = receivers ? receivers.bindFields(result.module) : result.module;
   const fields =
     receivers && layout?.fieldTest ? fuseFieldTests(bound, layout, layout.fieldTest, helper, rewriteChildren) : bound;
-  const complete = specializeCursorGuards(fields, layout, rewriteChildren);
+  const complete = finalize(specializeCursorGuards(fields, layout, rewriteChildren));
+  const moved = receivers && passReceiverArguments(complete, receivers.argumentsLayout);
+  // Training fingerprints the same module as plain emission. Move the
+  // original sites off adapters, then cover each actual copy independently.
+  if (owners && moved) {
+    for (const [original, body] of moved.entries) if (owners.delete(original)) owners.add(body);
+    for (const [wrapper, body] of moved.inlined) if (owners.has(body)) owners.add(wrapper);
+  }
   return training
     ? profileOwnDataReads(complete, training, {
         fast: result.fast,

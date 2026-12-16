@@ -17,7 +17,7 @@
  * Sample failing test262 file: `test/language/computed-property-names/class/static/generator-prototype.js`
  */
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("#846 class static prototype restriction", () => {
   // Note: literal `static prototype()` and `static get prototype()` are

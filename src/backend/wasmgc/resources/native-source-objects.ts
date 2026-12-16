@@ -24,7 +24,7 @@ import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
-import { GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -174,6 +174,9 @@ import {
 } from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
+import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
+import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
@@ -190,7 +193,8 @@ import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/r
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
-export interface NativeSourceObjectDependencies extends CollectionStorageDependencies {
+export interface NativeSourceObjectDependencies
+  extends CollectionStorageDependencies, GeneratorStorageDependencies, ProxyDependencies, PromiseDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
@@ -364,13 +368,17 @@ function sourceFunctionInit(
   methodBagType?: number,
 ) {
   const key = literalKey(tx, dependencies);
+  const kernel = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
+  // (#8038) A realm that holds generator functions holds %GeneratorPrototype%.
+  const generatorPrototype = kernel.objects.find(({ id }) => id === GENERATOR_PROTOTYPE_ID)?.global;
   return buildSourceFunctionInitDefinition({
-    kernel: nativeBuiltinFunctionOperands(tx, dependencies.kernel),
+    kernel,
     create: createOperands(dependencies),
     prototypeKey: key("prototype"),
     constructorKey: key("constructor"),
     callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
     ...(methodBagType !== undefined && { methodBagType }),
+    ...(generatorPrototype !== undefined && { generatorPrototype }),
   });
 }
 const RECORD_SIGNATURES = {
@@ -671,6 +679,9 @@ const ROWS = {
     },
   },
   ...COLLECTION_STORAGE_ROWS,
+  ...GENERATOR_STORAGE_ROWS,
+  ...PROXY_ROWS,
+  ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {
     signature: {
       params: [

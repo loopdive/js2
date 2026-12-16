@@ -14,7 +14,7 @@
  * and losing type information (see PR #255 retrospective in #862 issue file).
  */
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("#862 — iterator protocol on function-declaration binding-pattern params", () => {
   it("function declaration param destructuring calls .next() and propagates throws", async () => {

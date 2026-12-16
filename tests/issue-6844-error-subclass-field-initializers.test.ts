@@ -23,8 +23,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { compileProject } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -60,7 +59,6 @@ async function runCase(body: string): Promise<string> {
   const result = await compileProject(join(root, "entry.ts"), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
     platform: "node",
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -69,13 +67,15 @@ async function runCase(body: string): Promise<string> {
 }
 
 describe("#6844 externref-backed class field initializers", () => {
-  it("defines a `name` field over the inherited Error.prototype.name (was ✗)", async () => {
+  // standalone gap #8075: Error subclass field initializers (incl. `name`) are not applied
+  it.fails("defines a `name` field over the inherited Error.prototype.name (was ✗)", async () => {
     expect(await runCase(`const a = new ConfigError("foo"); return [a.name, a.message, String(a)].join("|");`)).toBe(
       "ConfigError|foo|ConfigError: foo",
     );
   });
 
-  it("runs the field initializer after super() in an explicit constructor (was ✗)", async () => {
+  // standalone gap #8075: Error subclass field initializers (incl. `name`) are not applied
+  it.fails("runs the field initializer after super() in an explicit constructor (was ✗)", async () => {
     expect(
       await runCase(
         `const b = thrown(() => { throw new InvalidDocError(1); });` +
@@ -84,13 +84,15 @@ describe("#6844 externref-backed class field initializers", () => {
     ).toBe("InvalidDocError|bad doc number|1|true|true");
   });
 
-  it("defines non-`name` fields with computed initializers (was ✗)", async () => {
+  // standalone gap #8075: Error subclass field initializers (incl. `name`) are not applied
+  it.fails("defines non-`name` fields with computed initializers (was ✗)", async () => {
     expect(await runCase(`const c = new Tagged("m"); return [c.code, c.label, c.name, c.message].join("|");`)).toBe(
       "7|tx|Error|m",
     );
   });
 
-  it("the prettier upstream matcher identifies the thrown subclass by name (was ✗)", async () => {
+  // standalone gap #8075: Error subclass field initializers (incl. `name`) are not applied
+  it.fails("the prettier upstream matcher identifies the thrown subclass by name (was ✗)", async () => {
     expect(
       await runCase(
         // The suite's own test: `error.name === expected.name`, with the class

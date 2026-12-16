@@ -16,11 +16,9 @@ import {
   IR_CLOSURE_PUBLISH_CONSTRUCT,
   IR_CLOSURE_RECEIVER,
   irClosureMethodReference,
-  irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
-import { argumentOf, callSpliced, closureCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { argumentOf, callSpliced, closureCall, realmCall, typeErrorThen, vectorOf } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { numberConst } from "./dynamic-value-types.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
   IS_OBJECT,
@@ -208,13 +206,22 @@ function ordinaryConstruct(
     const link = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
       isOrdinaryObject(kind)
         ? [realmCall("js.object.create-with-prototype", [prototype], s)]
-        : IS_OBJECT[kind]
-          ? b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s)
-          : [realmCall("js.object.create-default", [], s)];
+        : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
     const isObject = b.holds(instr, answer, b.objects);
     return [
       ...getPrototype(b, newTarget, prototype),
-      ...b.kindChain(instr, prototype, object, link, b.admitted, CARRIER),
+      // A primitive prototype always allocates with the realm default. Split
+      // once, then retain the per-kind object decisions and proxy refusal.
+      ...b.splitKinds(
+        instr,
+        prototype,
+        (kind) => !IS_OBJECT[kind],
+        (s) => [realmCall("js.object.create-default", [], s)],
+        (objects) => (s) => b.kindChain(instr, prototype, s, link, objects, CARRIER),
+        object,
+        CARRIER,
+        b.admitted,
+      ),
       ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee], null)] : []),
       ...invoke(callee, object, answer),
       ...isObject.instrs,
@@ -349,17 +356,7 @@ function boundConstruct(b: Builders, instr: Construct, record: IrValueId): Arm {
 /** A site's arguments as an argument vector (`js.closure.vector:N`), or null (none) where it passes none. */
 function siteVector(b: Builders, args: readonly IrValueId[], result: IrValueId): IrInstr[] {
   if (!args.length) return [{ kind: "const", value: { kind: "null", ty: CARRIER }, result, resultType: CARRIER }];
-  const length = b.fresh();
-  return [
-    numberConst(args.length, length),
-    {
-      kind: "call",
-      target: irClosureVectorReference(args.length),
-      args: [length, ...args],
-      result,
-      resultType: CARRIER,
-    },
-  ];
+  return vectorOf(b, args, result);
 }
 
 /**

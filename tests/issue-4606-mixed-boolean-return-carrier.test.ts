@@ -20,10 +20,9 @@
  * a fixpoint — dropping a callee can withdraw a caller's own numeric proof.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
-/** Compile + run a script-goal source in JS-host mode, returning console output. */
+/** Compile + run a script-goal source on standalone, returning its console output. */
 async function runHost(source: string): Promise<string[]> {
   const result = await compile(source, {
     allowJs: true,
@@ -31,20 +30,9 @@ async function runHost(source: string): Promise<string[]> {
     skipSemanticDiagnostics: true,
   } as never);
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const logs: string[] = [];
-  const consoleProxy = {
-    log: (...v: unknown[]) => logs.push(v.map(String).join(" ")),
-    error: (...v: unknown[]) => logs.push(v.map(String).join(" ")),
-    warn: () => {},
-  };
-  const imports = buildImports(result.imports, { console: consoleProxy } as never, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as unknown as WebAssembly.Imports);
-  (imports as { setExports?: (e: Record<string, Function>) => void }).setExports?.(
-    instance.exports as Record<string, Function>,
-  );
-  const moduleInit = (instance.exports as Record<string, unknown>).__module_init;
-  if (typeof moduleInit === "function") (moduleInit as () => void)();
-  return logs;
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  (instance.exports as Record<string, () => void>).__module_init?.();
+  return readStandaloneStdout(instance);
 }
 
 const MIXED = "function m(x) { if (x > 5) return true; return x + 1; }";

@@ -348,7 +348,7 @@ export function emitPreparedIrAsyncFrame(
   );
 }
 
-/** The generator sibling: a yield hands out its operand, the start suspend nothing. */
+/** The generator sibling: a yield hands out its operand, (#8038) the start suspend the generator's function object. */
 export function emitPreparedIrGeneratorFrame(
   fn: IrFunction,
   currentRuntime: CurrentPreparedIrAsyncRuntime,
@@ -359,7 +359,7 @@ export function emitPreparedIrGeneratorFrame(
   const m = frameValues(currentRuntime.plan, resources);
   const states = frameStates(m, currentRuntime, resources, (term, edge) => {
     const yielded = planSuspendOperand("generator", term, (cause) => fail(`${cause} suspend`));
-    return yielded === undefined ? edge : { ...edge, yielded: m.get(Number(yielded), ext) };
+    return { ...edge, yielded: m.get(Number(yielded), ext) };
   });
   return emitPreparedGeneratorFrame(
     { owner: fn.unitId, handlers: [], values: m.layouts, states },

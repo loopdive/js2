@@ -11,7 +11,7 @@
  * carrier has no exact producer: both are the run-time abort. `new BigInt(v)` is the TypeError (step 1).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { rangeErrorOf, realmCall, syntaxErrorOf, typeErrorThen } from "./dynamic-realm-calls.js";
+import { rangeErrorAnswer, realmCall, syntaxErrorAnswer, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -28,10 +28,6 @@ export const BIGINT_ABORT = {
   wide: "BigInt(v) of an integral number outside the narrow carrier [-2^63, 2^63)",
 } as const;
 
-const errors = (b: ChainBuilders) => ({ carrier: CARRIER, fresh: b.fresh, text: b.text });
-const unread = (b: ChainBuilders, instr: IrInstr, result: IrValueId) =>
-  b.intrinsic(instr, "js.value.undefined", [], result);
-
 /** The exact format of the BigInt `value` in the f64 radix `radix` (2–36), a carrier, into `result`. */
 const format = (value: IrValueId, radix: IrValueId, result: IrValueId): IrInstr =>
   realmCall("js.object.bigint-to-string", [value, radix], result);
@@ -45,15 +41,19 @@ export function bigintText(b: ChainBuilders, instr: IrInstr, value: IrValueId, r
 /** StringToBigInt of the string `value`: the realm's exact carrier, or the SyntaxError V8 throws. */
 function fromString(b: RealmConstructionBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
   const [parsed, invalid] = [b.fresh(), b.fresh()];
-  const syntaxError: Arm = (r) => {
-    const [text, message] = [b.fresh(), b.fresh()];
-    return [
-      b.intrinsic(instr, "js.value.as_string", [value], text),
-      ...b.framed("Cannot convert ", text, " to a BigInt", message),
-      ...syntaxErrorOf(errors(b), message),
-      unread(b, instr, r),
-    ];
-  };
+  const syntaxError: Arm = (r) =>
+    syntaxErrorAnswer(
+      b,
+      instr,
+      (message) => {
+        const text = b.fresh();
+        return [
+          b.intrinsic(instr, "js.value.as_string", [value], text),
+          ...b.framed("Cannot convert ", text, " to a BigInt", message),
+        ];
+      },
+      r,
+    );
   return [
     realmCall("js.object.bigint-from-string", [value], parsed),
     { kind: "unary", op: "ref.is_null", rand: parsed, result: invalid, resultType: BOOLEAN },
@@ -70,17 +70,21 @@ function fromNumber(
   result: IrValueId,
 ): IrInstr[] {
   const [x, floor, whole, magnitude, max, finite, integral] = Array.from({ length: 7 }, b.fresh);
-  const rangeError: Arm = (r) => {
-    const [number, text, message] = [b.fresh(), b.fresh(), b.fresh()];
-    b.kinds.learn(number, [kind]);
-    return [
-      carried(value, number),
-      ...b.stringOf(instr, number, text),
-      ...b.framed("The number ", text, " cannot be converted to a BigInt because it is not an integer", message),
-      ...rangeErrorOf(errors(b), message),
-      unread(b, instr, r),
-    ];
-  };
+  const rangeError: Arm = (r) =>
+    rangeErrorAnswer(
+      b,
+      instr,
+      (message) => {
+        const [number, text] = [b.fresh(), b.fresh()];
+        b.kinds.learn(number, [kind]);
+        return [
+          carried(value, number),
+          ...b.stringOf(instr, number, text),
+          ...b.framed("The number ", text, " cannot be converted to a BigInt because it is not an integer", message),
+        ];
+      },
+      r,
+    );
   // The narrow carrier holds [-2^63, 2^63).
   const convert: Arm = (r) => {
     const [low, high, atLeast, below, narrow] = Array.from({ length: 5 }, b.fresh);
@@ -118,7 +122,7 @@ export function dynamicBigIntConstruction(
   args: readonly IrValueId[],
 ): IrInstr[] {
   return instr.kind === "dyn.construct"
-    ? typeErrorThen(errors(b), "BigInt is not a constructor", unread(b, instr, instr.result!))
+    ? typeErrorAnswer(b, instr, "BigInt is not a constructor", instr.result!)
     : bigintOf(b, instr, args[0], instr.result!);
 }
 
@@ -132,15 +136,14 @@ export function bigintOf(
   value: IrValueId | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  if (value === undefined)
-    return typeErrorThen(errors(b), "Cannot convert undefined to a BigInt", unread(b, instr, result));
+  if (value === undefined) return typeErrorAnswer(b, instr, "Cannot convert undefined to a BigInt", result);
   b.kinds.learn(result, ["bigint"]);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind === "string") return fromString(b, instr, value, r);
     if (kind === "number" || kind === "boolean") return fromNumber(b, instr, value, kind, r);
     if (kind === "bigint") return [carried(value, r)];
     if (MEMBER_ACCESS_ARM[kind] === "type-error")
-      return typeErrorThen(errors(b), `Cannot convert ${kind} to a BigInt`, unread(b, instr, r));
+      return typeErrorAnswer(b, instr, `Cannot convert ${kind} to a BigInt`, r);
     return b.abort(instr, BIGINT_ABORT.object, r);
   };
   return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
@@ -174,7 +177,7 @@ export function bigintMethodAnswer(
       result,
       (kind, r) =>
         kind !== "bigint"
-          ? typeErrorThen(errors(b), `BigInt.prototype.${name} requires that 'this' be a BigInt`, unread(b, instr, r))
+          ? typeErrorAnswer(b, instr, `BigInt.prototype.${name} requires that 'this' be a BigInt`, r)
           : name === "valueOf"
             ? [carried(receiver, r)]
             : text(r),

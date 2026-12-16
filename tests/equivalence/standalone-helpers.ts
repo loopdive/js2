@@ -16,20 +16,83 @@
  * into JS values. A module is instantiated with an EMPTY import object, so a
  * standalone build that still declares a host import fails to link here.
  */
-import { compile as compileSource, type CompileOptions, type CompileResult } from "../../src/index.js";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import {
+  compile as compileSource,
+  compileMulti as compileMultiSource,
+  compileProject as compileProjectSource,
+  type CompileOptions,
+  type CompileResult,
+} from "../../src/index.js";
 import { wrapCompiledExports } from "../../src/runtime.js";
 import { assertEquivalentWith, evaluateAsJs } from "./helpers.js";
-import { textBridgePrelude, withTextBridge } from "./standalone-text-bridge.js";
+import { isTextBridgeDiagnostic, textBridgePrelude, withTextBridge } from "./standalone-text-bridge.js";
 
 /** The options every equivalence compile runs with; a caller's own options win. */
 export const STANDALONE_EQUIVALENCE_OPTIONS = { target: "standalone", hostBridge: "always" } as const;
 
+/**
+ * Build once; when a string can cross the boundary, build again with the text
+ * bridge prelude appended to the entry. The prelude's own diagnostics are
+ * dropped, so a caller's `errors` assertions see only its source's.
+ */
+async function withBridge(
+  build: (prelude: string) => Promise<CompileResult>,
+  options: CompileOptions,
+  entryName = options.fileName ?? "",
+): Promise<CompileResult> {
+  const result = await build("");
+  // The bridge is the zero-import standalone build's; another target (a
+  // caller's `wasi` lane) keeps its plain build.
+  if (options.target !== "standalone") return result;
+  const prelude = textBridgePrelude(result, entryName);
+  if (!prelude) return result;
+  const bridged = await build(prelude);
+  return { ...bridged, errors: bridged.errors.filter((error) => !isTextBridgeDiagnostic(error.message)) };
+}
+
 /** `compile` on the standalone target, with the harness text bridge when a string crosses the boundary. */
-export async function compile(source: string, options: CompileOptions = {}): Promise<CompileResult> {
+export function compile(source: string, options: CompileOptions = {}): Promise<CompileResult> {
   const resolved = { ...STANDALONE_EQUIVALENCE_OPTIONS, ...options };
-  const result = await compileSource(source, resolved);
-  const prelude = textBridgePrelude(result, /\.[cm]?js$/.test(resolved.fileName ?? ""));
-  return prelude ? compileSource(source + prelude, resolved) : result;
+  return withBridge((prelude) => compileSource(source + prelude, resolved), resolved);
+}
+
+/** `compileMulti` on the standalone target; the prelude goes into the entry file. */
+export function compileMulti(
+  files: Record<string, string>,
+  entryFile: string,
+  options: CompileOptions = {},
+): Promise<CompileResult> {
+  const resolved = { ...STANDALONE_EQUIVALENCE_OPTIONS, ...options };
+  return withBridge(
+    (prelude) => compileMultiSource({ ...files, [entryFile]: files[entryFile] + prelude }, entryFile, resolved),
+    resolved,
+    entryFile,
+  );
+}
+
+/**
+ * `compileProject` on the standalone target; with the prelude, the build
+ * compiles a sibling copy of the entry, so the entry's relative imports still
+ * resolve and the file on disk is never rewritten.
+ */
+export function compileProject(entryFile: string, options: CompileOptions = {}): Promise<CompileResult> {
+  const resolved = { ...STANDALONE_EQUIVALENCE_OPTIONS, ...options };
+  return withBridge(
+    async (prelude) => {
+      if (!prelude) return compileProjectSource(entryFile, resolved);
+      const bridgedEntry = join(dirname(entryFile), `.text-bridge-${basename(entryFile)}`);
+      writeFileSync(bridgedEntry, readFileSync(entryFile, "utf8") + prelude);
+      try {
+        return await compileProjectSource(bridgedEntry, resolved);
+      } finally {
+        rmSync(bridgedEntry, { force: true });
+      }
+    },
+    resolved,
+    entryFile,
+  );
 }
 
 /** A standalone module imports nothing: the import object is empty. */

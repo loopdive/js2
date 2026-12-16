@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { KEYED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
+import { PROMISE_RESOLVING_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { globalObjectEnumeration, realmGlobalMayHold } from "./builtin-prototype-keys.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
@@ -9,6 +10,8 @@ import {
   BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
   BUFFER_GETTER_IDS,
+  TYPED_ARRAY_BASE_IDS,
+  TYPED_ARRAY_PROTOTYPE_ID,
   TYPED_ARRAY_ROW_IDS,
   DATE_ID,
   DATE_PROTOTYPE_ID,
@@ -31,6 +34,8 @@ import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
   REALM_MATH_ALGORITHMS,
+  GENERATOR_METHODS,
+  GENERATOR_OBJECT_IDS,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
@@ -228,6 +233,13 @@ function bindsCaughtValue(program: PreparedIrProgram): boolean {
         });
   return binds;
 }
+/** (#8038) Whether the program owns a generator, whose factory creates a generator object. */
+const ownsGenerator = (program: PreparedIrProgram): boolean =>
+  program.ir.functions.some((fn) => fn.asyncPlan?.kind === "generator");
+const GENERATOR_IDS = [
+  ...GENERATOR_OBJECT_IDS,
+  ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
+];
 /**
  * (#7354 G1, #7350 B3a) A family the realm can hold: its members (`NATIVE_VALUE_INTRINSICS` ids), the contracts that
  * use it, what it brings once used (`base`), what else makes it used (`implied`), (#7561) the members the uses
@@ -366,6 +378,8 @@ const pinnedMembers =
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
+/** (#8071) The Promise family with the resolving functions' built-ins. */
+const PROMISE_HELD = [...familyIntrinsics(["Promise"]), ...Object.values(PROMISE_RESOLVING_FUNCTIONS)];
 /** (#7932) What a realm holding the buffers holds whatever the program reads. */
 const BUFFER_BASE = [
   ...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
@@ -487,11 +501,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     throws: ["%SyntaxError%"],
   },
   // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
-  // their views are on.
+  // their views are on; (#8070) %TypedArray.prototype%'s methods as the program reads them.
   {
     members: TYPED_ARRAY_ROW_IDS,
     contracts: new Set(TYPED_ARRAY_CONTRACTS),
-    base: [...BUFFER_BASE, ...TYPED_ARRAY_ROW_IDS],
+    base: [...BUFFER_BASE, ...TYPED_ARRAY_BASE_IDS],
+    pinned: (uses) => pinDataMethods(uses)(TYPED_ARRAY_PROTOTYPE_ID, "computed"),
   },
   // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and
   // methods as pinned, with the prototype's `size` getter.
@@ -515,8 +530,43 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(["js.object.symbol-create", "js.object.symbol-description", "js.object.is-symbol"]),
     base: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
   },
-  // (#8040) The Promise family: `Promise`, its prototype and their members, held whole where the IR reads one.
-  { members: familyIntrinsics(["Promise"]), contracts: new Set(), base: familyIntrinsics(["Promise"]) },
+  // (#8038) The generator family: the objects on every generator function's and generator object's chain, and
+  // %GeneratorPrototype%'s methods.
+  {
+    members: GENERATOR_IDS,
+    contracts: new Set(["js.object.generator-resume", "js.object.generator-done"]),
+    base: GENERATOR_IDS,
+    implied: ownsGenerator,
+  },
+  // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
+  {
+    members: familyIntrinsics(["Proxy"]),
+    contracts: new Set([
+      "js.object.proxy-create",
+      "js.object.is-proxy",
+      "js.object.proxy-target",
+      "js.object.proxy-handler",
+    ]),
+    base: familyIntrinsics(["Proxy"]),
+    throws: ["%TypeError%"],
+  },
+  // (#8040) The Promise family: `Promise`, its prototype and their members, held whole where the IR reads one;
+  // (#8071) with the resolving functions' built-ins and the promise and job contracts.
+  {
+    members: PROMISE_HELD,
+    contracts: new Set([
+      "js.object.create-promise",
+      "js.object.promise-state",
+      "js.object.promise-result",
+      "js.object.promise-settle",
+      "js.object.promise-react",
+      "js.object.promise-claim",
+      "js.object.enqueue-job",
+      "js.object.take-jobs",
+    ]),
+    base: PROMISE_HELD,
+    throws: ["%TypeError%"],
+  },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {
@@ -722,7 +772,8 @@ function calculate(
     !access.uses.length &&
     !numbers.length &&
     !scriptProperties.length &&
-    !createdProperties.length
+    !createdProperties.length &&
+    !ownsGenerator(program)
   )
     return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");

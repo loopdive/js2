@@ -17,8 +17,7 @@
 // Every `it` below FAILS on the parent commit; see the issue file's
 // 2026-09-24 receipt for the per-row base/after measurement.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(body: string): Promise<any> {
   const src = `export function test(): any { ${body} }`;
@@ -28,10 +27,8 @@ async function run(body: string): Promise<any> {
     inferModuleStrictArguments: false,
   } as any);
   expect(result.binary?.length).toBeGreaterThan(0);
-  const importObject: any = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, importObject);
-  importObject.__setExports?.(instance.exports);
-  return wrapExports(instance.exports, { signatures: result.exportSignatures });
+  const instance = await instantiateWithRuntime(result);
+  return instance.exports as Record<string, any>;
 }
 
 const PROXY_ENV = `
@@ -46,21 +43,21 @@ const PROXY_ENV = `
 
 describe("#6651 W1 — with / Object Environment Record", () => {
   it("HasBinding's @@unscopables Get fires only the `get` trap (§9.1.1.2.1 step 5)", async () => {
-    const exp = await run(`${PROXY_ENV} with (proxy) { p; } return log;`);
+    const exp = await run(`${PROXY_ENV} with (proxy) { p; } return log.join("\\n");`);
     // The FIRST three entries are HasBinding step 2, HasBinding step 5, and
     // GetBindingValue step 2. Base emitted has:p, has:Symbol(...), get:Symbol(...)
     // — a `has` trap the spec never performs.
-    expect(exp.test().slice(0, 3)).toEqual(["has:p", "get:Symbol(Symbol.unscopables)", "has:p"]);
+    expect(exp.test().split("\n").slice(0, 3)).toEqual(["has:p", "get:Symbol(Symbol.unscopables)", "has:p"]);
   });
 
   it("GetBindingValue re-checks HasProperty before the read (§9.1.1.2.6 step 2)", async () => {
-    const exp = await run(`${PROXY_ENV} with (proxy) { p; } return log;`);
-    expect(exp.test()).toEqual(["has:p", "get:Symbol(Symbol.unscopables)", "has:p", "get:p"]);
+    const exp = await run(`${PROXY_ENV} with (proxy) { p; } return log.join("\\n");`);
+    expect(exp.test().split("\n")).toEqual(["has:p", "get:Symbol(Symbol.unscopables)", "has:p", "get:p"]);
   });
 
   it("SetMutableBinding re-checks HasProperty before the write (§9.1.1.2.5 step 2)", async () => {
-    const exp = await run(`${PROXY_ENV} with (proxy) { p = 1; } return log.slice(0, 4);`);
-    expect(exp.test()).toEqual(["has:p", "get:Symbol(Symbol.unscopables)", "has:p", "set:p"]);
+    const exp = await run(`${PROXY_ENV} with (proxy) { p = 1; } return log.slice(0, 4).join("\\n");`);
+    expect(exp.test().split("\n")).toEqual(["has:p", "get:Symbol(Symbol.unscopables)", "has:p", "set:p"]);
   });
 
   it("a strict write to a binding deleted mid-evaluation throws ReferenceError (§9.1.1.2.5 step 3)", async () => {

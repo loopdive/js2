@@ -3,7 +3,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { NATIVE_STRING_MAX_LENGTH } from "../core/string-runtime.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { rangeErrorOf, realmCall } from "./dynamic-realm-calls.js";
+import { rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
 import { CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 import { stringLength } from "./string-positions.js";
@@ -17,14 +17,8 @@ export function repeat(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVal
   const [text, subject, number, n, zero, infinity, negative, infinite, invalid] = Array.from({ length: 9 }, b.fresh);
   const rangeError =
     (message: string): Arm =>
-    (r) => {
-      const words = b.fresh();
-      return [
-        b.text(message, words),
-        ...rangeErrorOf({ carrier: CARRIER, fresh: b.fresh, text: b.text }, words),
-        b.intrinsic(instr, "js.value.undefined", [], r),
-      ];
-    };
+    (r) =>
+      rangeErrorAnswer(b, instr, message, r);
   const build: Arm = (r) => {
     const count = b.fresh();
     return [
@@ -46,6 +40,8 @@ export function repeat(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVal
   return [
     ...b.stringOf(instr, receiver, text),
     carried(text, subject),
+    // The count is converted here rather than by the realm kernel, which takes an i32: the RangeError tests below
+    // need its f64 value (a negative count, Infinity, and the result length count × length).
     ...(args[0] === undefined ? [numberConst(0, number)] : b.toNumber(instr, args[0], number)),
     // ToIntegerOrInfinity is the truncation; a NaN (an absent count's too) passes both tests and narrows to 0.
     { kind: "unary", op: "f64.trunc", rand: number, result: n, resultType: F64 },

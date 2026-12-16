@@ -53,17 +53,21 @@ const TEXT_KINDS: readonly string[] = ["string", "dynamic"];
 const carriesText = (signature: Signature): boolean =>
   TEXT_KINDS.includes(signature.result) || signature.params.some((kind) => TEXT_KINDS.includes(kind));
 
-/** The same prelude for a JavaScript entry: the TypeScript annotations dropped. */
-const JS_PRELUDE = PRELUDE.replace(/: (?:any|void|number|string)\b/g, "");
+/** The prelude with its type annotations stripped, for a JavaScript entry. */
+const PRELUDE_JS = PRELUDE.replace(/: (?:void|any|number|string)\b/g, "");
 
 /**
- * The prelude a successful build needs appended, or `undefined` when no text
- * can cross its boundary. `javascript` selects the annotation-free form.
+ * The prelude a successful build needs appended to its entry source (in the
+ * entry's own language), or `undefined` when no text can cross its boundary.
  */
-export function textBridgePrelude(result: CompileResult, javascript = false): string | undefined {
-  if (!result.success || !userSignatures(result).some(([, signature]) => carriesText(signature))) return undefined;
-  return javascript ? JS_PRELUDE : PRELUDE;
+export function textBridgePrelude(result: CompileResult, entryName = ""): string | undefined {
+  if (!result.success) return undefined;
+  if (!userSignatures(result).some(([, signature]) => carriesText(signature))) return undefined;
+  return /\.[cm]?js$/.test(entryName) ? PRELUDE_JS : PRELUDE;
 }
+
+/** A diagnostic the prelude itself raised (its throwing anchor's IR fallback), not one of the source under test. */
+export const isTextBridgeDiagnostic = (message: string): boolean => message.includes(BRIDGE);
 
 class TextBridge {
   constructor(
