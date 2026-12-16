@@ -3,9 +3,8 @@
 // #8040 — on the Prepared path `Promise` is a realm constructor (§27.2): its identity, %Promise.prototype% with
 // `then`, `catch` and `finally` as non-enumerable members of the right `name` and `length`, and the prototype's own
 // @@toStringTag agree with node, as do the constructor's TypeErrors (a call without `new`, an executor that is not
-// callable). A promise itself is not modelled yet: constructing one and calling a member are the run-time abort by
-// name, and a static the identity row lacks is the compile refusal by name. Each compile takes seconds, so the
-// sub-checks are batched.
+// callable). `finally` is the run-time abort by name (promise states and jobs are #8071), and a static the identity
+// row lacks is the compile refusal by name. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, gapText, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -56,12 +55,7 @@ it(
   "what the realm cannot answer is the run-time abort or the compile refusal by name",
   async () => {
     await abortsAtRunTime(
-      `var p = new Promise(function () {});`,
-      runnerOptions(),
-      "new Promise(executor) needs the realm's promise states and job queue",
-    );
-    await abortsAtRunTime(
-      `var r = Promise.prototype.then.call({ then: 1 });`,
+      `var r = Promise.prototype.finally.call({ then: 1 });`,
       runnerOptions(),
       "call through a value of a built-in the realm cannot call",
       () => undefined,

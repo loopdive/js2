@@ -17,7 +17,9 @@
  *   falls in (`harness:<file>`, `stand-in`, `test`). A thrown compile is
  *   `crash`.
  * - A compiled file is run: instantiate, then `__module_init`. Returning is
- *   `pass`, throwing `fail`. Async tests are compiled but not run (`compiled`).
+ *   `pass`, throwing `fail`. (#8071) An async file is then drained and read as
+ *   the worker reads it (`drainAndCaptureNativeStdout`, `asyncRowVerdict`): it
+ *   passes where its native stdout holds the completion marker.
  * - Every row of a compiled file lists the refusals of all its abort bodies (#7354 U, `requiredPreparedAbortBodies`:
  *   `aborts`), so a file's other blockers are visible before they trap.
  * - Negative tests are skipped: a compile failure is their expected outcome,
@@ -30,6 +32,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { abortSiteOf, isWasmTrap, wasmErrorSite } from "../lib/wasm-exn-render.mjs";
+import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
+import { asyncRowVerdict } from "../test262-runtime-verdict.mjs";
 import { childLoop, errorText, runPool } from "./pool.mts";
 import {
   type Assembly,
@@ -113,16 +117,32 @@ async function measureFile(tools: Toolchain, file: string, standIn: boolean): Pr
     return { file, status: "compile_error", ...flags, ...gapRow(tools, result, assembly) };
   }
   const details = (tools.entry.requiredPreparedAbortBodies?.(result) ?? []).map((row) => row.detail);
-  if (meta.flags?.includes("async")) return { file, status: "compiled", ...flags, aborts: details };
   let instance: WebAssembly.Instance | undefined;
   try {
     instance = tools.runtime.instantiatePreparedArtifact(result).instance;
     (instance.exports.__module_init as (() => void) | undefined)?.();
+    if (meta.flags?.includes("async")) return { file, ...asyncRow(instance), ...flags, aborts: details };
     return { file, status: "pass", ...flags, aborts: details };
   } catch (error) {
     const trap = trapOf(tools, result, instance, error);
     return { file, status: "fail", ...flags, detail: errorText(error), ...trap, aborts: details };
   }
+}
+
+/** An async file's verdict once its module initializer returned: its drain and the markers on its native stdout. */
+function asyncRow(instance: WebAssembly.Instance) {
+  const output: string[] = [];
+  const drainError = drainAndCaptureNativeStdout(instance.exports, [], (line: string) => output.push(line));
+  const marker = (prefix: string) => output.find((line) => line.includes(prefix));
+  const failure = marker("Test262:AsyncTestFailure");
+  const verdict = asyncRowVerdict({
+    failureMarker: failure,
+    completed: marker("Test262:AsyncTestComplete") !== undefined,
+    drainError,
+    prepared: true,
+  });
+  if (verdict === "pass") return { status: "pass" };
+  return { status: "fail", detail: failure ?? (drainError ? errorText(drainError) : `async: ${verdict}`) };
 }
 
 /**

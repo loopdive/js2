@@ -163,6 +163,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
   "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
+  // (#8071) A promise (§27.2.6): a new pending one, its state (-1 for any other value), its result, its settlement
+  // (answering the reactions it held), a reaction's append and an [[AlreadyResolved]] record's claim; and the realm's
+  // job queue: a job's append and the queued jobs taken whole (null for none).
+  "js.object.create-promise": declaration("js.object.create-promise", [], [EXTERNAL]),
+  "js.object.promise-state": declaration("js.object.promise-state", [EXTERNAL], [FLAGS]),
+  "js.object.promise-result": declaration("js.object.promise-result", [EXTERNAL], [EXTERNAL]),
+  "js.object.promise-settle": declaration("js.object.promise-settle", [EXTERNAL, FLAGS, EXTERNAL], [EXTERNAL]),
+  "js.object.promise-react": declaration("js.object.promise-react", [EXTERNAL, EXTERNAL], []),
+  "js.object.promise-claim": declaration("js.object.promise-claim", [EXTERNAL], [BOOLEAN]),
+  "js.object.enqueue-job": declaration("js.object.enqueue-job", [EXTERNAL], []),
+  "js.object.take-jobs": declaration("js.object.take-jobs", [], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),

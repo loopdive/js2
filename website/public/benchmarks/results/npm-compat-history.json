@@ -60284,6 +60284,45 @@
           "standalone": {}
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-16T17:26:27.247Z",
+      "sourceRevision": "a3e3ca6dcecfc517de419ba74c983cf6f08cb15c",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.0006724139255662045
+          },
+          "standalone": {}
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-16T17:41:49.432Z",
+      "sourceRevision": "e28f2e19842a3b0846292b4335e817e66d7f92c4",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "react-dom": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.5188867830287619,
+            "dynamic": 0.013307814206888374
+          }
+        },
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.0004820552433188914
+          },
+          "standalone": {}
+        }
+      }
     }
   ]
 }
