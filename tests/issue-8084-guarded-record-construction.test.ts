@@ -57,9 +57,21 @@ function checkProof(
       ops[6] = { op: "call", funcIdx: getter };
     }),
   ).toBe(false);
+  // A constructor operand cannot refer to a temporary filled by the skipped expansion.
+  for (const slot of [4, 8]) {
+    expect(
+      probe((_body, ops, i) => {
+        const save = ops[slot];
+        if (save?.op !== "local.set" || i <= 11) throw new Error("Missing allocation temporary or argument");
+        ops[i - 1] = { op: "local.get", index: save.index };
+      }),
+    ).toBe(false);
+  }
   expect(
     probe((_body, ops) => {
-      ops[2] = { op: "local.get", index: 999 };
+      const branch = ops[7];
+      if (branch?.op !== "if") throw new Error("Missing allocation discriminator");
+      branch.then.push({ op: "br", depth: 0 });
     }),
   ).toBe(false);
   expect(probe((body) => body.push({ op: "return" }))).toBe(false);
@@ -96,6 +108,12 @@ const source = `
   }});
   var outer = make("outer", 4, false);
   read(outer); note(outer.saved);
+  // Once the body starts, a throw cannot be retried through the ordinary path.
+  Object.defineProperty(Entry.prototype, "value", { set: function(n) {
+    note(this.label); note(n); throw "interrupted";
+  }});
+  try { make("throw", 7, false); } catch (error) { note(error); }
+
   var escaped;
   function Other(value) { this.label = "before"; this.value = 6; this.done = true; escaped = this; return value; }
   function replacing(value) { return new Other(value); }

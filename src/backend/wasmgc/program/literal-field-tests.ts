@@ -78,7 +78,7 @@ export function hintedPropertyCell(
   ];
 }
 
-function liveField(s: NativeReceiverSlots, at: { map: number; cell: number }, key: number): Instr[] {
+export function liveField(s: NativeReceiverSlots, at: { map: number; cell: number }, key: number): Instr[] {
   const { propEntry } = s;
   return [
     ...hintedPropertyCell(s, at, key),

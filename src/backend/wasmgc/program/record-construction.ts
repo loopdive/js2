@@ -7,16 +7,15 @@ import {
   localSet as set,
   localTee as tee,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { field, nullable } from "./compact-record-storage.js";
-import { checkedMap, hintedPropertyCell } from "./literal-field-tests.js";
+import { checkedMap, liveField } from "./literal-field-tests.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { guardedBridge } from "./receiver-arguments.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -128,11 +127,7 @@ function buildHelper(
           miss,
           { op: "global.get", index: s.records!.prototypeKey },
           set(key),
-          ...hintedPropertyCell(s, { map, cell }, key),
-          ...maskOwnDataEntryFlags(s.propEntry, cell),
-          miss,
-          get(cell),
-          field(s.propEntry, PROP_ENTRY_FIELD.value),
+          ...liveField(s, { map, cell }, key),
           tee(proto),
           { op: "ref.test", typeIdx: s.object },
           { op: "i32.eqz" },
@@ -337,11 +332,19 @@ export function specializeConstructors(
   for (const index of sites.callers) {
     const f = functions[index]!,
       sig = table[f.typeIdx]?.definition;
-    if (sig?.kind !== "func") continue;
+    if (sig?.kind !== "func" || sig.results.length !== 1 || sig.results[0]?.kind !== "anyref") continue;
     const tail = ordinaryTail(f.body, s.construction, target);
     if (!tail) continue;
     const edge = invocation(tail, s, getter, sites.factory, target);
     if (!edge) continue;
+    // A single value join keeps all slow allocation arms out of the hit path.
+    // Nest only a tail with no relative transfers, including handler targets.
+    const fallback = f.body.slice(tail.start, -1);
+    let relative = false;
+    walkInstructionDag(fallback, ({ op }) => {
+      if (op === "br" || op === "br_if" || op === "br_table" || op === "try_table" || op === "rethrow") relative = true;
+    });
+    if (relative) continue;
     const { bridge, args } = edge;
     let helper = handlers.get(bridge);
     if (helper === undefined) {
@@ -384,20 +387,19 @@ export function specializeConstructors(
       handlers.set(bridge, helper);
     }
     // Slot zero is the bridge's receiver parameter, filled only after allocation.
-    // An early return keeps the original fallback and all its relative labels intact.
     const tmp = sig.params.length + f.locals.length;
-    const hit: Instr[] = [
+    const construct: Instr[] = [
       nil,
       ...args,
       { op: "call", funcIdx: helper },
       tee(tmp),
       { op: "ref.is_null" },
-      { op: "i32.eqz" },
-      { op: "if", blockType: { kind: "empty" }, then: [get(tmp), { op: "return" }] },
+      { op: "if", blockType: { kind: "val", type: anyref }, then: fallback, else: [get(tmp)] },
+      { op: "return" },
     ];
     functions[index] = {
       ...f,
-      body: [...f.body.slice(0, tail.start), ...hit, ...f.body.slice(tail.start)],
+      body: [...f.body.slice(0, tail.start), ...construct],
       locals: [...f.locals, { name: "constructed", type: anyref }],
     };
   }
