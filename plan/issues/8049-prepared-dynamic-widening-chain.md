@@ -169,6 +169,8 @@ Measured on main `8705b0ba` against this branch, wasmgc standalone, Prepared:
     substring, trim.
   - All 16 abort bodies on this cause are gone (11 dynamic stores into f64, 5 `flows into number (ReturnStatement)`).
 - TS form: 1/24 → 3/24, with no regressions.
+- After merging main `d9e2f117` (which carries the `.repeat` fix): **15/24**. concat-long and string/indexOf also
+  pass now; string/includes is left on `js.closure.call`.
 
 **What still fails in the suite, none of it on this cause**
 
