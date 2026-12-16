@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-16T04:37:25.470Z",
+  "generatedAt": "2026-12-16T07:12:31.054Z",
   "measuredRange": {
-    "oldest": "2026-12-16T03:03:55.294Z",
-    "newest": "2026-12-16T04:36:25.067Z"
+    "oldest": "2026-12-16T03:30:32.582Z",
+    "newest": "2026-12-16T07:11:32.364Z"
   },
   "correctness": {
     "definition": {
@@ -148,10 +148,30 @@
   "refresh": {
     "status": "partial",
     "stalePackages": [
-      "lit",
-      "react-dom"
+      "acorn",
+      "axios",
+      "clsx",
+      "cookie",
+      "eslint",
+      "hono",
+      "jest",
+      "jsdom",
+      "lodash",
+      "lodash-es",
+      "marked",
+      "moment",
+      "prettier",
+      "react",
+      "redux",
+      "styled-components",
+      "stylelint",
+      "tailwindcss",
+      "three",
+      "typescript",
+      "uuid",
+      "webpack"
     ],
-    "freshCount": 22,
+    "freshCount": 2,
     "totalCount": 24
   },
   "packages": [
@@ -962,7 +982,12 @@
         "scannedFiles": 20,
         "externalDependencies": []
       },
-      "weeklyDownloads": 275892096
+      "weeklyDownloads": 275892096,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:30:50.759Z"
+      }
     },
     {
       "name": "typescript",
@@ -2668,7 +2693,12 @@
           "source-map-support"
         ]
       },
-      "weeklyDownloads": 250686863
+      "weeklyDownloads": 250686863,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T04:36:25.067Z"
+      }
     },
     {
       "name": "acorn",
@@ -3247,7 +3277,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 240886853
+      "weeklyDownloads": 240886853,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:33:45.012Z"
+      }
     },
     {
       "name": "cookie",
@@ -3781,7 +3816,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 173435452
+      "weeklyDownloads": 173435452,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:31:02.309Z"
+      }
     },
     {
       "name": "lodash",
@@ -4366,7 +4406,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 164859858
+      "weeklyDownloads": 164859858,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:34:50.164Z"
+      }
     },
     {
       "name": "react",
@@ -5823,7 +5868,12 @@
         "scannedFiles": 3,
         "externalDependencies": []
       },
-      "weeklyDownloads": 162687688
+      "weeklyDownloads": 162687688,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:33:38.671Z"
+      }
     },
     {
       "name": "eslint",
@@ -6361,7 +6411,12 @@
           "node:worker_threads"
         ]
       },
-      "weeklyDownloads": 152308132
+      "weeklyDownloads": 152308132,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:36:20.014Z"
+      }
     },
     {
       "name": "react-dom",
@@ -6371,7 +6426,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 1769866,
+        "durationMs": 1946845,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -6410,7 +6465,7 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": true,
-            "durationMs": 123366,
+            "durationMs": 137544,
             "binaryBytes": 15572976,
             "invalidBatches": 0
           },
@@ -6430,7 +6485,7 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": false,
-            "durationMs": 287304,
+            "durationMs": 309569,
             "binaryBytes": 14799314,
             "invalidBatches": 7
           },
@@ -6450,7 +6505,7 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": false,
-            "durationMs": 133343,
+            "durationMs": 145571,
             "binaryBytes": 5922025,
             "invalidBatches": 2
           },
@@ -6470,7 +6525,7 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": true,
-            "durationMs": 36373,
+            "durationMs": 42629,
             "binaryBytes": 924174,
             "invalidBatches": 0
           },
@@ -12621,8 +12676,8 @@
               "flatten"
             ],
             "optimizationLevel": 4,
-            "compileDurationMs": 12387.30502,
-            "moduleCompileDurationMs": 5.478877999999895,
+            "compileDurationMs": 13878.675986999999,
+            "moduleCompileDurationMs": 5.873133000000962,
             "binaryBytes": 594550,
             "moduleImportCount": 44,
             "functionImportCount": 35
@@ -12632,53 +12687,53 @@
             "placement": "standalone",
             "inputMode": "compile-time-static",
             "sampleOp": "react-dom package import + text.length",
-            "wasmUs": 0.001099004921959849,
-            "nodeUs": 0.0005689496243324759,
-            "wasmStdUs": 0.000010284916456451533,
-            "nodeStdUs": 0.000004792561643088988,
-            "ratio": 0.5178079156966998,
-            "ratioStd": 0.00542481804921475,
+            "wasmUs": 0.0013340332478948159,
+            "nodeUs": 0.0005050845525758621,
+            "wasmStdUs": 0.0000017094966623097465,
+            "nodeStdUs": 7.443614299872282e-7,
+            "ratio": 0.37852937216382304,
+            "ratioStd": 0.0008967793722443328,
             "ratioSamples": [
-              0.517909216043379,
-              0.5082707436492655,
-              0.517475898112424,
-              0.5070710638111143,
-              0.5151736261861656,
-              0.5178079156966998,
-              0.520469464524966,
-              0.5210204381558377,
-              0.5246132183322808
+              0.37801620273921627,
+              0.3792990979984479,
+              0.37809805437439886,
+              0.3775169825755851,
+              0.3791319229961918,
+              0.37852937216382304,
+              0.37704632095252794,
+              0.37993515545120243,
+              0.37932587051384303
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 5156279,
+            "iters": 4948223,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.0010984145737654792,
-              0.0011193829891674469,
-              0.001099004921959849,
-              0.0011213268327800424,
-              0.001104628163061468,
-              0.0010977582865475764,
-              0.001120721745273874,
-              0.0010966188990158773,
-              0.001098413216197603
+              0.0013342601980548684,
+              0.0013340332478948159,
+              0.0013360115338377423,
+              0.0013343774118505887,
+              0.0013322132005775082,
+              0.001332846963445382,
+              0.001337074339616251,
+              0.0013317738509360099,
+              0.0013321889494472326
             ],
             "nodeSamplesUs": [
-              0.0005688790307895017,
-              0.0005689496243324759,
-              0.0005687085590211473,
-              0.0005685923899777235,
-              0.0005690752963517395,
-              0.000568427930295981,
-              0.0005833014466441785,
-              0.0005713608592552246,
-              0.0005762420924081359
+              0.000504371973534776,
+              0.0005059976076264435,
+              0.0005051433615658067,
+              0.000503750134138853,
+              0.0005050845525758621,
+              0.0005045217242634385,
+              0.0005041389605923383,
+              0.0005059877050812194,
+              0.0005053337329379936
             ],
-            "compileDurationMs": 24242.593977,
-            "moduleCompileDurationMs": 7.673326999996789,
-            "instantiateDurationMs": 15.699188999999024,
+            "compileDurationMs": 27347.69584,
+            "moduleCompileDurationMs": 7.463411000000633,
+            "instantiateDurationMs": 19.18824500000119,
             "binaryBytes": 963320,
             "moduleImportCount": 0,
             "functionImportCount": 0,
@@ -12696,11 +12751,11 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 18537
+                "durationMs": 20989
               }
             ],
             "rawBinaryBytes": 1193076,
-            "optimizeDurationMs": 18538,
+            "optimizeDurationMs": 20989,
             "optimizationOmittedPasses": [
               "flatten"
             ]
@@ -12710,53 +12765,53 @@
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
             "sampleOp": "react-dom package import + text.length",
-            "wasmUs": 0.04236003156090954,
-            "nodeUs": 0.0005685574401928902,
-            "wasmStdUs": 0.0015036109676025255,
-            "nodeStdUs": 0.000009564016353459568,
-            "ratio": 0.01353768236338647,
-            "ratioStd": 0.0005519886513556054,
+            "wasmUs": 0.04781782510958911,
+            "nodeUs": 0.0005054052725395092,
+            "wasmStdUs": 0.001224165879186259,
+            "nodeStdUs": 0.000002048303119608919,
+            "ratio": 0.01057873654425402,
+            "ratioStd": 0.00029577468192594275,
             "ratioSamples": [
-              0.012143184474220428,
-              0.012965861072721378,
-              0.013357909203420473,
-              0.01385558799156779,
-              0.014096393235962497,
-              0.013270972633657565,
-              0.013564220892046326,
-              0.013866552535232366,
-              0.01353768236338647
+              0.01106708054889472,
+              0.010239798368737807,
+              0.011039393193945805,
+              0.010427312838385794,
+              0.011004267485043498,
+              0.01048299413788124,
+              0.01057873654425402,
+              0.01098018520234745,
+              0.010561713548470074
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 451191,
+            "iters": 223763,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.04686491973465712,
-              0.04365359238105391,
-              0.042563355652043465,
-              0.04222111478287449,
-              0.041857399637847584,
-              0.0426282461307945,
-              0.04181155652484408,
-              0.04236003156090954,
-              0.041977672426975
+              0.045687633791113985,
+              0.049002569683094147,
+              0.045810317165943984,
+              0.04812564186214364,
+              0.04592811590834493,
+              0.04784401353216622,
+              0.04781782510958911,
+              0.045678007534771456,
+              0.04793297819567937
             ],
             "nodeSamplesUs": [
-              0.0005690893657074749,
-              0.0005660064141379534,
-              0.0005685574401928902,
-              0.0005849983709762011,
-              0.0005900383651299338,
-              0.0005657182878225928,
-              0.0005671411885432659,
-              0.0005873876030334532,
-              0.000568280395670674
+              0.0005056287232546627,
+              0.0005017764331049082,
+              0.0005057181035342207,
+              0.0005018211232446872,
+              0.0005054052725395092,
+              0.0005015485133904092,
+              0.0005058521739535578,
+              0.0005015529824060128,
+              0.0005062543852278274
             ],
-            "compileDurationMs": 24111.341766999998,
-            "moduleCompileDurationMs": 9.623114999998506,
-            "instantiateDurationMs": 17.809456999999384,
+            "compileDurationMs": 27635.011179,
+            "moduleCompileDurationMs": 9.121237999999721,
+            "instantiateDurationMs": 19.333658999999898,
             "binaryBytes": 963264,
             "moduleImportCount": 0,
             "functionImportCount": 0,
@@ -12774,11 +12829,11 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 18436
+                "durationMs": 21306
               }
             ],
             "rawBinaryBytes": 1192999,
-            "optimizeDurationMs": 18436,
+            "optimizeDurationMs": 21306,
             "optimizationOmittedPasses": [
               "flatten"
             ],
@@ -12787,7 +12842,7 @@
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T03:34:33.113Z",
+      "measuredAt": "2026-12-16T07:11:32.364Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -12947,12 +13002,7 @@
           "scheduler"
         ]
       },
-      "weeklyDownloads": 139740993,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T03:34:33.113Z"
-      }
+      "weeklyDownloads": 139740993
     },
     {
       "name": "prettier",
@@ -13575,7 +13625,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117242232
+      "weeklyDownloads": 117242232,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:37:13.981Z"
+      }
     },
     {
       "name": "tailwindcss",
@@ -14194,7 +14249,12 @@
         "scannedFiles": 4,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117155768
+      "weeklyDownloads": 117155768,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:32:15.579Z"
+      }
     },
     {
       "name": "axios",
@@ -16053,7 +16113,12 @@
           "zlib"
         ]
       },
-      "weeklyDownloads": 112353408
+      "weeklyDownloads": 112353408,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:37:11.634Z"
+      }
     },
     {
       "name": "clsx",
@@ -16517,7 +16582,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 104930549
+      "weeklyDownloads": 104930549,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:30:32.582Z"
+      }
     },
     {
       "name": "jsdom",
@@ -17010,7 +17080,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 89317829
+      "weeklyDownloads": 89317829,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:42:32.018Z"
+      }
     },
     {
       "name": "marked",
@@ -17597,7 +17672,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 60496071
+      "weeklyDownloads": 60496071,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:32:23.809Z"
+      }
     },
     {
       "name": "webpack",
@@ -18537,7 +18617,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 55617769
+      "weeklyDownloads": 55617769,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:38:49.787Z"
+      }
     },
     {
       "name": "hono",
@@ -21090,7 +21175,12 @@
         "scannedFiles": 24,
         "externalDependencies": []
       },
-      "weeklyDownloads": 53123258
+      "weeklyDownloads": 53123258,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:34:11.912Z"
+      }
     },
     {
       "name": "jest",
@@ -24036,7 +24126,12 @@
           "jest-config"
         ]
       },
-      "weeklyDownloads": 46631732
+      "weeklyDownloads": 46631732,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:34:54.726Z"
+      }
     },
     {
       "name": "lodash-es",
@@ -24754,7 +24849,12 @@
         "externalDependencies": [],
         "graphTruncated": true
       },
-      "weeklyDownloads": 42294984
+      "weeklyDownloads": 42294984,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:36:42.473Z"
+      }
     },
     {
       "name": "redux",
@@ -25442,7 +25542,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 40344956
+      "weeklyDownloads": 40344956,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:32:28.457Z"
+      }
     },
     {
       "name": "moment",
@@ -26653,7 +26758,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 34294671
+      "weeklyDownloads": 34294671,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:34:07.914Z"
+      }
     },
     {
       "name": "three",
@@ -28229,7 +28339,12 @@
         "scannedFiles": 2,
         "externalDependencies": []
       },
-      "weeklyDownloads": 12487515
+      "weeklyDownloads": 12487515,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:39:57.733Z"
+      }
     },
     {
       "name": "styled-components",
@@ -28953,7 +29068,12 @@
           "stylis"
         ]
       },
-      "weeklyDownloads": 11029759
+      "weeklyDownloads": 11029759,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:32:55.006Z"
+      }
     },
     {
       "name": "stylelint",
@@ -32018,7 +32138,12 @@
           "write-file-atomic"
         ]
       },
-      "weeklyDownloads": 10427988
+      "weeklyDownloads": 10427988,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T03:36:26.312Z"
+      }
     },
     {
       "name": "lit",
@@ -32028,7 +32153,7 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 10794,
+        "durationMs": 15021,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -34226,51 +34351,51 @@
             "placement": "js-host",
             "inputMode": "runtime-dynamic",
             "sampleOp": "select one of two runtime-owned callbacks",
-            "wasmUs": 5.855720366435105,
-            "nodeUs": 0.002894443641492342,
-            "wasmStdUs": 0.19480912736806769,
-            "nodeStdUs": 0.0006233562388613084,
-            "ratio": 0.0004946242695418431,
-            "ratioStd": 0.00011134737714868956,
+            "wasmUs": 8.931404314850049,
+            "nodeUs": 0.0052568009435583,
+            "wasmStdUs": 0.05379374797423277,
+            "nodeStdUs": 0.00016125508538411006,
+            "ratio": 0.0005871485227920663,
+            "ratioStd": 0.000020319277728540184,
             "ratioSamples": [
-              0.0006125692812651559,
-              0.0008077504211208114,
-              0.0005112931751208717,
-              0.00045285310506476534,
-              0.0004776746305213995,
-              0.0004946242695418431,
-              0.0004669682377080349,
-              0.0004190246618852847,
-              0.0004960965726126443
+              0.0005538552166700237,
+              0.0006377315555468784,
+              0.000590121340258531,
+              0.0005871485227920663,
+              0.0005904702235228531,
+              0.0005853730140637693,
+              0.0005891823236750854,
+              0.0005820358960701666,
+              0.0005828386429126727
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 48467,
+            "iters": 29665,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              5.808033404172488,
-              5.855720366435105,
-              6.059195803330295,
-              5.947122021168259,
-              5.813068438318738,
-              5.851802711123305,
-              5.794044525140054,
-              6.425419584459303,
-              6.101983555822203
+              8.931404314850049,
+              8.824415607618448,
+              8.920567234115197,
+              8.931745053094335,
+              8.915867352100083,
+              8.961773065902882,
+              8.931351626495857,
+              9.009043519299922,
+              9.019307500422432
             ],
             "nodeSamplesUs": [
-              0.003557822847957958,
-              0.0047299605919536684,
-              0.0030980254609638074,
-              0.0026931726734850895,
-              0.002776755318469512,
-              0.002894443641492342,
-              0.0027056347611065386,
-              0.002692409268849146,
-              0.003027173128182111
+              0.004946704871968859,
+              0.005627608292238665,
+              0.005264217092062397,
+              0.005244260913879684,
+              0.005264554188294644,
+              0.005245980110943077,
+              0.005262194504858083,
+              0.005243586717490857,
+              0.0052568009435583
             ],
-            "compileDurationMs": 2604.5773699999554,
+            "compileDurationMs": 3636.9950679999893,
             "binaryBytes": 72158,
             "moduleImportCount": 17,
             "functionImportCount": 17,
@@ -34295,53 +34420,53 @@
             "reason": "the pinned Lit callback probe currently covers the JS-host lane only"
           }
         },
-        "wasmUs": 5.855720366435105,
-        "nodeUs": 0.002894443641492342,
-        "wasmStdUs": 0.19480912736806769,
-        "nodeStdUs": 0.0006233562388613084,
-        "ratio": 0.0004946242695418431,
-        "ratioStd": 0.00011134737714868956,
+        "wasmUs": 8.931404314850049,
+        "nodeUs": 0.0052568009435583,
+        "wasmStdUs": 0.05379374797423277,
+        "nodeStdUs": 0.00016125508538411006,
+        "ratio": 0.0005871485227920663,
+        "ratioStd": 0.000020319277728540184,
         "ratioSamples": [
-          0.0006125692812651559,
-          0.0008077504211208114,
-          0.0005112931751208717,
-          0.00045285310506476534,
-          0.0004776746305213995,
-          0.0004946242695418431,
-          0.0004669682377080349,
-          0.0004190246618852847,
-          0.0004960965726126443
+          0.0005538552166700237,
+          0.0006377315555468784,
+          0.000590121340258531,
+          0.0005871485227920663,
+          0.0005904702235228531,
+          0.0005853730140637693,
+          0.0005891823236750854,
+          0.0005820358960701666,
+          0.0005828386429126727
         ],
         "measurementOrder": "alternating-paired",
         "ratioEstimator": "median-of-paired-ratios",
-        "iters": 48467,
+        "iters": 29665,
         "warmupRounds": 2,
         "measuredRounds": 9,
         "wasmSamplesUs": [
-          5.808033404172488,
-          5.855720366435105,
-          6.059195803330295,
-          5.947122021168259,
-          5.813068438318738,
-          5.851802711123305,
-          5.794044525140054,
-          6.425419584459303,
-          6.101983555822203
+          8.931404314850049,
+          8.824415607618448,
+          8.920567234115197,
+          8.931745053094335,
+          8.915867352100083,
+          8.961773065902882,
+          8.931351626495857,
+          9.009043519299922,
+          9.019307500422432
         ],
         "nodeSamplesUs": [
-          0.003557822847957958,
-          0.0047299605919536684,
-          0.0030980254609638074,
-          0.0026931726734850895,
-          0.002776755318469512,
-          0.002894443641492342,
-          0.0027056347611065386,
-          0.002692409268849146,
-          0.003027173128182111
+          0.004946704871968859,
+          0.005627608292238665,
+          0.005264217092062397,
+          0.005244260913879684,
+          0.005264554188294644,
+          0.005245980110943077,
+          0.005262194504858083,
+          0.005243586717490857,
+          0.0052568009435583
         ]
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T03:03:55.294Z",
+      "measuredAt": "2026-12-16T06:41:20.007Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -34369,12 +34494,7 @@
           "lit-html/is-server.js"
         ]
       },
-      "weeklyDownloads": 6829692,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T03:03:55.294Z"
-      }
+      "weeklyDownloads": 6829692
     }
   ]
 }
