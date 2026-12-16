@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [8071, 8040, 7933, 8083, 7354]
+related: [8071, 8040, 7933, 8083, 7354, 8095]
 loc-budget-allow:
   # 2026-12-16 (#8091): the Promise constructor row lists its native statics (`identityOnly`) and NATIVE_MEMBERS
   # names them, beside %Promise.prototype%'s; promiseRows builds the anonymous built-ins from one table. +4 lines in
@@ -99,7 +99,9 @@ Landed as planned. Measured 2026-12-16, census `--harness real --jobs 2 --timeou
 | --- | --- | --- | --- |
 | `built-ins/Promise/**`, 729 files | 115 pass / 94 fail / 520 compile error | 349 pass / 165 fail / 215 compile error | 0 |
 | of those, the 399 ES2015 files | 110 pass | 279 pass | 0 |
+| `built-ins/Promise/**` after the review fixes and main 9bd67d30 (#8192 merged) | 115 pass | 354 pass | 0 |
 | ES5 guard, 1,200 files (`s5.txt` vs `s5-main.fixed.jsonl`) | 978 | 988 | 0 |
+| ES5 guard after the review fixes and main 9bd67d30, first 300 files of `s5.txt` | 240 | 242 | 0 |
 
 Tests: `tests/issue-8091-prepared-promise-statics.test.ts` (new); `tests/issue-8071-prepared-promise-jobs.test.ts`
 replaces the other-constructor abort with node agreement on `then` through a @@species constructor, and its node
