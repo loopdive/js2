@@ -400,6 +400,7 @@ function prepareSourceBuiltinResolvers(
       roots,
       provenance.carries,
       provenance.localNeedsDynamicCarrier,
+      nativeDynamicLane(input.policy),
     ),
     ...(input.policy.target === "standalone" && input.policy.backend === "wasmgc"
       ? {
