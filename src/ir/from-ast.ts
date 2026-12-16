@@ -551,7 +551,7 @@ import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } f
 import { bindEntryThis, callArgs, enterClosure, environmentRead, leadingNewTarget } from "./this-binding.js";
 import type { TopLevelThisPlan } from "./this-binding.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./class-values.js";
-import type { IrGeneratorLoweringOptions } from "./generator-selection.js";
+import { generatorHome, type IrGeneratorLoweringOptions } from "./generator-selection.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -2112,9 +2112,9 @@ export function lowerFunctionAstToIr(
   builder.setFuncKind(funcKind);
 
   const stmts = fn.body.statements;
-  // Constructors and synchronous zero-result bodies have valid empty
-  // completion. Value-returning and async/generator contracts stay explicit.
-  const emptyVoidBody = returnType === null && !isAsync && !isGenerator;
+  // Constructors, synchronous zero-result bodies and (#8038) a lowered generator's have valid empty
+  // completion. Value-returning and async contracts stay explicit.
+  const emptyVoidBody = returnType === null && !isAsync && !eagerGenerator;
   if (!isCtor && !emptyVoidBody && stmts.length < 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 expects at least 1 statement in ${name}`);
   }
@@ -2227,7 +2227,7 @@ export function lowerFunctionAstToIr(
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
-  if (isGenerator) builder.emitGenStart(); // (#7850) GeneratorStart: the body runs on the first `next`
+  if (isGenerator) builder.emitGenStart(lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx));
   if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
   checkLogicalVectorConsumption(cx);

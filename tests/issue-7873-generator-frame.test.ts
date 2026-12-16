@@ -9,6 +9,7 @@ import {
   counterShape,
   nativeGeneratorFrameKernel,
   read,
+  START,
   type GeneratorKernelOperations,
   type GeneratorShape,
 } from "./helpers/native-generator-frame-kernel.js";
@@ -136,7 +137,7 @@ describe("#7873 native generator frame engine", () => {
           id: 0,
           restore: [],
           body: (e) => e.body.push({ op: "local.get", index: e.local(0) }, e.call(ops.boom)),
-          terminator: { kind: "suspend", next: 1, live: [] },
+          terminator: START,
         },
         { id: 1, restore: [], resume() {}, body() {}, terminator: { kind: "resolve", value: read(0) } },
       ],

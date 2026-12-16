@@ -18,6 +18,7 @@ import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
 import { suspendOperand, type IrAsyncPlan } from "../src/ir/core/async-plan.js";
 import { irVal, type IrType } from "../src/ir/core/types.js";
 import { IrUnsupportedError } from "../src/shared/contracts/ir-preparation-errors.js";
+import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-7850-generator-producer");
@@ -38,7 +39,7 @@ function lower(source: Source, lowersGenerators: boolean) {
     ownerUnitId: identities.next(fn.name!.text).unitId,
     paramTypeOverrides: source.params,
     ...(source.returns === undefined ? {} : { returnTypeOverride: source.returns }),
-    ...generatorLoweringOption(lowersGenerators),
+    ...generatorLoweringOption(lowersGenerators, TEST_GENERATOR_HOME),
   });
 }
 
@@ -118,7 +119,8 @@ describe("#7850 generator producer", () => {
       params: [point],
       returns: null,
     });
-    expect(result.states[0]!.body).toHaveLength(1);
+    // The prologue, then the read of the generator's function object that the start suspend hands out (#8038).
+    expect(result.states[0]!.body).toHaveLength(2);
     expect(suspends(result)[0]).toEqual({ cause: "start", live: [result.states[0]!.body[0]!.result] });
     expect(result.states[1]!.body).toEqual([]);
   });
@@ -151,8 +153,9 @@ describe("#7850 generator producer", () => {
       "f64",
       "externref",
       "externref",
+      "externref",
     ]);
-    expect(resumeKinds(main)).toEqual(["f64", "dynamic", "dynamic"]);
+    expect(resumeKinds(main)).toEqual(["f64", "dynamic", "dynamic", "dynamic"]);
     expect(GENERATOR_SUSPENSION.resumeCarrier(EXTERNREF)).toBe(true);
     expect(ASYNC_SUSPENSION.resumeCarrier(EXTERNREF)).toBe(false);
   });

@@ -20,7 +20,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmMethodId, type RealmConstructor } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
-import { receiverKinds } from "./dynamic-builtin-methods.js";
+import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import { defaultIteratedArray } from "./dynamic-for-of.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -33,7 +33,7 @@ import {
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** A method's operands once its receiver is known to be the collection: `args` may be shorter than its parameters. */
@@ -216,22 +216,15 @@ export function collectionMethod(
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver } = call;
-  const incompatible: Arm = (r) =>
-    typeErrorAnswer(b, instr, `Method ${collection.name}.prototype.${name} called on incompatible receiver`, r);
-  return b.kindChain(
+  return requireBrand(
+    b,
     instr,
     receiver,
-    result,
-    (kind, r) => {
-      if (!isOrdinaryObject(kind)) return incompatible(r);
-      const branded = b.fresh();
-      return [
-        ...b.selectorCall("js.object.has-brand", [receiver], COLLECTION_BRAND[collection.name], branded),
-        b.branch(branded, (s) => ALGORITHMS[name](b, collection, call, s), incompatible, r, CARRIER),
-      ];
-    },
     receiverKinds(b, receiver, call.detached),
-    CARRIER,
+    COLLECTION_BRAND[collection.name],
+    `Method ${collection.name}.prototype.${name} called on incompatible receiver`,
+    (r) => ALGORITHMS[name](b, collection, call, r),
+    result,
   );
 }
 
