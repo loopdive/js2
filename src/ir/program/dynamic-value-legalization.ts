@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { proxiesOf } from "./dynamic-proxy.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -97,7 +98,6 @@ import {
 import {
   NO_OBJECTS,
   KINDS_OF_TYPEOF,
-  TYPEOF_NAME,
   admittedKinds,
   carrierKindOf,
   holdsFamily,
@@ -213,6 +213,7 @@ export function legalizeDynamicValues(
       typedArrayWrite: (...args: Parameters<NonNullable<MemberAccessBuilders["typedArrayWrite"]>>) =>
         typedArrayElementWrite(objectStatics, ...args),
     }),
+    ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
@@ -336,7 +337,7 @@ export function legalizeDynamicValues(
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
       case "dyn.typeof":
         if (typeofs.consumed.has(instr.result!)) return [];
-        return kindChain(instr, instr.value, instr.result!, (kind, result) => [text(TYPEOF_NAME[kind], result)]);
+        return builders.typeofText(instr, instr.value, instr.result!);
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":
         return dynamicObjectTag({ ...builders, stringOf }, program, instr);

@@ -218,6 +218,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
+      // (#8039) the Proxy constructor (`revocable` is a function object without an algorithm yet)
+      "%Proxy%",
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",

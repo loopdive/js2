@@ -120,6 +120,7 @@ export interface MemberAccessBuilders
     arm: (kind: CarrierKind, result: IrValueId) => IrInstr[],
     kinds: readonly CarrierKind[],
     resultType: IrType,
+    answersProxies?: boolean,
   ) => IrInstr[];
   /**
    * (#7978) Where the program holds TypedArrays: the [[Set]] of a value that may be no Number, which converts it where
@@ -131,6 +132,14 @@ export interface MemberAccessBuilders
     ordinary: Arm,
     result: IrValueId,
   ) => IrInstr[];
+  /** (#8039) Where the program holds proxies: what a proxy answers (`dynamic-proxy.ts`). */
+  readonly proxies?: ProxyArms;
+}
+
+/** (#8039) A proxy receiver's member access and its HasProperty (the `in` operator's and Reflect.has's). */
+export interface ProxyArms {
+  readonly access: (site: MemberSite, result: IrValueId, throwTypeError: ThrowTypeError) => IrInstr[];
+  readonly has: (instr: IrInstr, proxy: IrValueId, operand: IrValueId, result: IrValueId) => IrInstr[];
 }
 
 type MemberGet = Extract<IrInstr, { kind: "dyn.member_get" }>;
@@ -147,7 +156,7 @@ type AccessMode =
   | { readonly kind: "write"; readonly value: IrValueId; readonly failure: "ignore" | "throw" | "answer" }
   | { readonly kind: "delete"; readonly strict: boolean };
 /** The access an instruction makes: the instruction (its run-time abort and chain are its), the once-evaluated receiver and key, and its mode. */
-interface MemberSite {
+export interface MemberSite {
   readonly instr: IrInstr;
   readonly recv: IrValueId;
   readonly key: IrValueId;
@@ -280,9 +289,12 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
       // the realm's own [[Get]] / [[Set]]); one it can obtain, it reads through (`primitiveBase`).
       case "primitive":
         return access.primitive(kind, r, throwTypeError);
+      // The chain answers a proxy here only where the program holds proxies (`proxies`).
+      case "proxy":
+        return b.proxies!.access(site, r, throwTypeError);
     }
   };
-  return b.kindChain(site.instr, site.recv, result, arm, kinds, access.resultType);
+  return b.kindChain(site.instr, site.recv, result, arm, kinds, access.resultType, b.proxies !== undefined);
 }
 
 /** The read of the instruction's key off its once-evaluated receiver into `result`. */
@@ -377,6 +389,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
     kinds.length >= 3 &&
     kinds.includes("object") &&
+    !kinds.includes("proxy") &&
     name !== "arguments" &&
     kinds.every(
       (kind) =>

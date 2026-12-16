@@ -557,6 +557,10 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.collection-put",
   "js.object.collection-remove",
   "js.object.collection-clear",
+  "js.object.is-proxy",
+  "js.object.proxy-create",
+  "js.object.proxy-target",
+  "js.object.proxy-handler",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -703,6 +707,10 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.collection-put",
   "native.js.object.collection-remove",
   "native.js.object.collection-clear",
+  "native.js.object.is-proxy",
+  "native.js.object.proxy-create",
+  "native.js.object.proxy-target",
+  "native.js.object.proxy-handler",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

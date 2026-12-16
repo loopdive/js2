@@ -29,7 +29,7 @@ import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest
 /**
  * `typeof`'s answer for each kind. A `typeof` comparison with a literal no kind answers (a typo) is constant false;
  * `typeof null` and an object both answer "object"; (F1) a function value "function"; (#7732) a BigInt "bigint";
- * (#7934) a Symbol "symbol".
+ * (#7934) a Symbol "symbol"; (#8039) a proxy "object" (its target is never callable yet).
  */
 export const TYPEOF_NAME = {
   number: "number",
@@ -40,6 +40,7 @@ export const TYPEOF_NAME = {
   bigint: "bigint",
   symbol: "symbol",
   function: "function",
+  proxy: "object",
   object: "object",
 } as const;
 export type CarrierKind = keyof typeof TYPEOF_NAME;
@@ -56,7 +57,10 @@ export const KINDS_OF_TYPEOF: ReadonlyMap<string, readonly CarrierKind[]> = new 
 /**
  * How the carrier tests for each kind: a runtime predicate ((F1) a function value's is a source closure's wrapper
  * root), (#7732, #7934) a realm contract (a BigInt and a Symbol are realm carriers: the realm's own carrier test), the
- * null test, or (an ordinary object, (#7354 G1) an error included) none of the other kinds' tests.
+ * null test, or (an ordinary object, (#7354 G1) an error included) none of the other kinds' tests. (#8039) A proxy is
+ * a realm carrier of its own; every other table gives it an object's row. A chain gives a proxy to a site's arm only
+ * where the site answers proxies (`answersProxies`); a realm operation reached otherwise fails its ordinary-object
+ * cast, a trap, not an answer.
  */
 export const KIND_TEST: Readonly<
   Record<CarrierKind, IntrinsicId | "ref.is_null" | "complement" | { readonly realm: OrdinaryObjectRuntimeFeature }>
@@ -69,6 +73,7 @@ export const KIND_TEST: Readonly<
   bigint: { realm: "js.object.is-bigint" },
   symbol: { realm: "js.object.is-symbol" },
   function: "js.value.is_function",
+  proxy: { realm: "js.object.is-proxy" },
   object: "complement",
 };
 
@@ -92,6 +97,7 @@ export const TO_STRING_ARM: Readonly<
   bigint: "bigint-format",
   symbol: "type-error",
   function: "to-primitive",
+  proxy: "to-primitive",
   object: "to-primitive",
 };
 export const KIND_ORDER = Object.keys(TO_STRING_ARM) as readonly CarrierKind[];
@@ -112,6 +118,7 @@ export const ADD_ROLE: Readonly<Record<CarrierKind, "concat" | "numeric" | "abor
   bigint: "abort",
   symbol: "type-error",
   function: "to-primitive",
+  proxy: "to-primitive",
   object: "to-primitive",
 };
 
@@ -128,6 +135,7 @@ export const IS_OBJECT: Readonly<Record<CarrierKind, boolean>> = {
   bigint: false,
   symbol: false,
   function: true,
+  proxy: true,
   object: true,
 };
 /** The kinds of `kinds` whose values are objects. */
@@ -152,6 +160,7 @@ export const TO_NUMBER_ARM: Readonly<Record<CarrierKind, "unbox" | "abort" | "ty
   bigint: "abort",
   symbol: "type-error",
   function: "to-primitive",
+  proxy: "to-primitive",
   object: "to-primitive",
 };
 
@@ -169,6 +178,7 @@ export const OBJECT_TAG: Readonly<Record<CarrierKind, string>> = {
   bigint: "BigInt",
   symbol: "Symbol",
   function: "Function",
+  proxy: "Object",
   object: "Object",
 };
 
@@ -177,8 +187,11 @@ export const OBJECT_TAG: Readonly<Record<CarrierKind, string>> = {
  * kind: both ToObject the base, so `undefined` and `null` throw a TypeError; an object is the realm's [[Get]] or
  * [[Set]]; a primitive reaches only built-in prototypes (`builtin-prototype-keys.ts`), which no Prepared program can
  * obtain to change (M1, C1); (F1b) a function value is the realm's [[Get]] / [[Set]] on its closure, whose own `length` and `name` are read only.
+ * (#8039) A proxy's is its handler's trap or its target's (`dynamic-proxy.ts`).
  */
-export const MEMBER_ACCESS_ARM: Readonly<Record<CarrierKind, "type-error" | "object" | "primitive" | "function">> = {
+export const MEMBER_ACCESS_ARM: Readonly<
+  Record<CarrierKind, "type-error" | "object" | "primitive" | "function" | "proxy">
+> = {
   number: "primitive",
   boolean: "primitive",
   string: "primitive",
@@ -187,6 +200,7 @@ export const MEMBER_ACCESS_ARM: Readonly<Record<CarrierKind, "type-error" | "obj
   bigint: "primitive",
   symbol: "primitive",
   function: "function",
+  proxy: "proxy",
   object: "object",
 };
 
@@ -374,7 +388,8 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&
-      (!isFamilyPrimitive(kind) || holdsFamily(program, kind)),
+      (!isFamilyPrimitive(kind) || holdsFamily(program, kind)) &&
+      (kind !== "proxy" || holdsFamily(program, "proxy")),
   );
 }
 
