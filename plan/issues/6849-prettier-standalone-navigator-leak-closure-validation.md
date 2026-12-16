@@ -65,3 +65,8 @@ An unoptimized `compileProject` of the same perf driver
 
 prettier standalone-dynamic moves past `compile-error`; the JS-host lanes stay
 byte-identical.
+
+## Note (2026-12-16): generator flags removed in #8054
+
+`scripts/generate-npm-compat-report.mjs` no longer has `--inspect-wat` (#8054 slice 3 moved the npm-compat perf lanes to the
+Prepared path and removed the ordinary-pipeline and JS-host inspection flags). For `--inspect-wat`: the lanes now compile only on the Prepared path, and `--inspect-binary <path>` still writes a lane's unoptimized binary (read it with `wasm-tools print` or `WebAssembly.Module.imports`); WAT or IR of the ordinary pipeline comes from compiling the package entry with the public API (`compileProject(entry, { emitWat: true })`), outside the generator.

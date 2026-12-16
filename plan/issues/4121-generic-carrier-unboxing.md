@@ -1033,3 +1033,8 @@ boolean in it at all. Both want their own issues.
   calls) is already solved in standalone, which has zero imports.
 - **#2773** is value-rep for struct identity/typeIdx across dispatch, not
   numeric unboxing.
+
+## Note (2026-12-16): generator flags removed in #8054
+
+`scripts/generate-npm-compat-report.mjs` no longer has `--inspect-boundaries` (#8054 slice 3 moved the npm-compat perf lanes to the
+Prepared path and removed the ordinary-pipeline and JS-host inspection flags). `--inspect-boundaries` measured the JS-host lane, which ended; nothing replaces it.
