@@ -19,12 +19,14 @@ const PROMISE_FIELD = Object.freeze({
   reactions: OBJECT_FIELD.nextSeq + 3,
 } as const);
 const VECTOR_LENGTH = 0;
+const VECTOR_DATA = 1;
 
 export interface PromiseOperands {
   readonly promiseTypeIdx: number;
   readonly objectTypeIdx: number;
   readonly mapTypeIdx: number;
   readonly vectorTypeIdx: number;
+  readonly vectorArrayTypeIdx: number;
   /** The realm's `() -> vector` and `(vector, value)` append, both over externrefs. */
   readonly newVector: FuncHandle;
   readonly push: FuncHandle;
@@ -119,17 +121,22 @@ export function buildPromiseSettle(d: PromiseOperands): SourceObjectDefinition {
 export const buildPromiseReact = (d: PromiseOperands): SourceObjectDefinition =>
   definition([...slot(d, PROMISE_FIELD.reactions), get(1), { op: "call", funcIdx: d.push }]);
 
+const record = (d: PromiseOperands): Instr[] => [
+  get(0),
+  { op: "any.convert_extern" },
+  { op: "ref.cast", typeIdx: d.vectorTypeIdx },
+];
+
 /** `(record) -> claimed`: whether the [[AlreadyResolved]] record was still empty; it is marked (length 1) either way. */
 export function buildPromiseClaim(d: PromiseOperands): SourceObjectDefinition {
   const CLAIMED = 1;
-  const record: Instr[] = [get(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.vectorTypeIdx }];
   return definition(
     [
-      ...record,
+      ...record(d),
       { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_LENGTH },
       { op: "i32.eqz" },
       { op: "local.set", index: CLAIMED },
-      ...record,
+      ...record(d),
       { op: "i32.const", value: 1 },
       { op: "struct.set", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_LENGTH },
       get(CLAIMED),
@@ -137,6 +144,17 @@ export function buildPromiseClaim(d: PromiseOperands): SourceObjectDefinition {
     [{ name: "claimed", type: { kind: "i32" } }],
   );
 }
+
+/** (#8091) `(record, index, value)`: stores `value` as the element `index` (below its length) of a record. */
+export const buildPromiseRecordSet = (d: PromiseOperands): SourceObjectDefinition =>
+  definition([
+    ...record(d),
+    { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_DATA },
+    get(1),
+    { op: "i32.trunc_sat_f64_s" },
+    get(2),
+    { op: "array.set", typeIdx: d.vectorArrayTypeIdx },
+  ]);
 
 /** `(job)`: appends a job to the queue in the global `queue`, which it makes where there is none. */
 export function buildEnqueueJob(d: Pick<PromiseOperands, "newVector" | "push">, queue: number): SourceObjectDefinition {

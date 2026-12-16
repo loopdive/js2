@@ -60,8 +60,9 @@ it(
       "call through a value of a built-in the realm cannot call",
       () => undefined,
     );
-    expect(await refusal(`var r = Promise.resolve(1);`, runnerOptions())).toContain(
-      gapText("Promise.resolve is not reachable on this path yet (#7350 B3bc)"),
+    // (#8091) `resolve`, `reject`, `all`, `allSettled` and `race` are answered; `any` is not yet.
+    expect(await refusal(`var r = Promise.any([1]);`, runnerOptions())).toContain(
+      gapText("Promise.any is not reachable on this path yet (#7350 B3bc)"),
     );
   },
   SLOW,

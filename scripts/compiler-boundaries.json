@@ -19644,6 +19644,16 @@
       "path": "src/ir/program/dynamic-proxy.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-promise-capability.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-promise-statics.ts",
+      "state": "clean",
+      "layer": "ir-program"
     }
   ]
 }

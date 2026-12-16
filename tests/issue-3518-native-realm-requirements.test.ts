@@ -109,6 +109,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.concat%",
+      "%String.prototype.endsWith%",
+      "%String.prototype.includes%",
       "%String.prototype.indexOf%",
       "%String.prototype.lastIndexOf%",
       "%String.prototype.match%",
@@ -117,6 +119,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.search%",
       "%String.prototype.slice%",
       "%String.prototype.split%",
+      "%String.prototype.startsWith%",
       "%String.prototype.substring%",
       "%String.prototype.toLocaleLowerCase%",
       "%String.prototype.toLocaleUpperCase%",
@@ -146,6 +149,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.join%",
       "%Array.prototype.pop%",
       "%Array.prototype.push%",
+      "%Array.prototype.reverse%",
       // (#8070) Array.prototype.slice
       "%Array.prototype.slice%",
       "%Date%",
@@ -184,11 +188,22 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get Symbol.prototype.description%",
       // (#8040) Promise: the constructor's TypeErrors
       "%Promise%",
+      // (#8091) the statics over NewPromiseCapability
+      "%Promise.all%",
+      "%Promise.allSettled%",
+      "%Promise.race%",
+      "%Promise.reject%",
+      "%Promise.resolve%",
       // (#8071) then, catch and the resolving functions' built-ins
       "%Promise.prototype.catch%",
       "%Promise.prototype.then%",
       "%PromiseResolveFunctions%",
       "%PromiseRejectFunctions%",
+      // (#8091) GetCapabilitiesExecutor and the combinators' element functions
+      "%GetCapabilitiesExecutorFunctions%",
+      "%PromiseAllResolveElementFunctions%",
+      "%PromiseAllSettledResolveElementFunctions%",
+      "%PromiseAllSettledRejectElementFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",

@@ -286,18 +286,20 @@ function constructChain(
  * target over that list with newTarget's `prototype`. Refused by name at run time: a bound target or newTarget (the
  * list is no site vector to splice), a built-in target (its [[Construct]] is not the dispatcher's call) and, where
  * the program observes new.target, a newTarget other than the target (the protocol records the callee alone). A
- * built-in newTarget is IsConstructor's answer: the realm marks the catalog's non-constructors.
+ * built-in newTarget is IsConstructor's answer: the realm marks the catalog's non-constructors. (#8091) `operation`
+ * names the aborts: Reflect.construct, or NewPromiseCapability's [[Construct]] of its constructor (no newTarget).
  */
-export function reflectConstruct(
+export function constructWithList(
   b: Builders,
   instr: IrInstr,
+  operation: string,
   target: IrValueId,
   newTarget: IrValueId | undefined,
   withList: (then: (list: IrValueId) => Arm) => Arm,
   result: IrValueId,
 ): IrInstr[] {
   b.kinds.learn(result, b.objects);
-  const bound = () => (r: IrValueId) => b.abort(instr, "Reflect.construct of a bound function", r);
+  const bound = () => (r: IrValueId) => b.abort(instr, `${operation} of a bound function`, r);
   const chain = (fn: IrValueId, then: Arm, c: Builders = b) =>
     whereFunction(c, instr, fn, constructChain(c, instr, fn, then, bound));
   const construct = withList((list) =>
@@ -308,7 +310,7 @@ export function reflectConstruct(
       ? construct
       : (r) => {
           const same = b.fresh();
-          const other = (s: IrValueId) => b.abort(instr, "Reflect.construct with a newTarget other than the target", s);
+          const other = (s: IrValueId) => b.abort(instr, `${operation} with a newTarget other than the target`, s);
           return [
             b.intrinsic(instr, "js.value.strict_eq", [newTarget, target], same),
             b.branch(same, construct, other, r, CARRIER),
@@ -322,7 +324,7 @@ export function reflectConstruct(
     b,
     target,
     newTarget === undefined ? construct : checkedNewTarget(newTarget),
-    (s) => b.abort(instr, "Reflect.construct of a built-in target", s),
+    (s) => b.abort(instr, `${operation} of a built-in target`, s),
   );
   return chain(target, sourceTarget)(result);
 }
