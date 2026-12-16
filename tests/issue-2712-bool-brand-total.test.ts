@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // #2712 (I1+I2) — the optional i32 boolean brand made TOTAL at producers.
 //

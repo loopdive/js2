@@ -1,10 +1,11 @@
 ---
 id: 8043
 title: "Direct pipeline: growing a sealed / non-extensible object's property table deletes all its properties"
-status: ready
+status: done
 sprint: Backlog
 created: 2026-12-16
 updated: 2026-12-16
+completed: 2026-12-16
 priority: high
 horizon: s
 feasibility: easy
@@ -89,37 +90,58 @@ Prepared front door was not probed: a bare `compile()` through
    (`ordinary-object-storage-definitions.ts`, #7821) moves the existing
    `$PropEntry` structs into the new table without going through that gate.
 
+## Owner decision (2026-12-16, Thomas)
+
+Option (b): fix **standalone only**. The JS-host (gc) output stays
+byte-identical and keeps the bug until that lane is retired. The fix uses the
+Prepared grow (`buildOrdinaryObjectGrowDefinition`, #7821/#8001) and selects
+it only on the no-host targets; the old replay body stays for gc only, with a
+comment that names #8043 and this decision.
+
 ## Implementation Plan
 
-- **Module:** `src/runtime/wasmgc/values/ordinary-object-storage-*.ts` plus the
-  `__obj_grow` registration in `src/codegen/object-runtime.ts`.
-- **Reuse:** build the direct `__obj_grow` from the same move-the-entries
-  step as the Prepared `buildOrdinaryObjectGrowDefinition`, with no call to
-  `__obj_insert`. Then delete `buildOrdinaryObjectGrowBody`, its
-  accessor-half copy-back (moving the entry keeps both accessor halves), and
-  the stale comment in the insert body. This removes a duplicate instead of
-  adding a third grow.
-- **Optional, separate commit:** in `__extern_set` / `__extern_set_own`,
-  grow only when the own lookup found no entry (`accEntry` null). That
-  avoids a needless resize on updates. It does not replace the fix above.
-- **Root test** `tests/issue-8043-*.test.ts`: for gc and standalone, and for
-  `preventExtensions` and `seal`, at n = 5 and n = 11, check a new-key write
-  and an existing-key write. Also check one module that contains
-  `Object.freeze` (the `__extern_set_own` path). Compare key order,
-  descriptors (an accessor survives), and `Object.keys` length with node.
-- **gc output:** CLAUDE.md requires byte-identical gc output while the
-  JS-host lane exists, and the grow body is shared, so this fix would change
-  gc output. Before coding, ask the lead to choose (record the decision in
-  #7526):
-  - (a) make an exception: this fixes data loss and adds no host work; or
-  - (b) fix standalone only and leave gc with the bug until the lane is
-    retired.
-  Run the equivalence gate either way.
+- **Module:** the `__obj_grow` registration in `src/codegen/object-runtime.ts`;
+  doc comments in
+  `src/runtime/wasmgc/values/ordinary-object-storage-bodies.ts`.
+- **Reuse:** when `ctx.targetProfile.environment !== "javascript"` (standalone,
+  wasi), register `__obj_grow` from `buildOrdinaryObjectGrowDefinition`
+  (`ordinary-object-storage-definitions.ts`), the same body the Prepared
+  backend fills. It moves the existing `$PropEntry` structs into a doubled
+  table by `__obj_hash` + linear probe, so it skips `__obj_insert`'s
+  extensibility gate, keeps `seq` and both accessor halves, and leaves `count`
+  unchanged (in the direct runtime `count` is the number of live entries:
+  delete decrements it). No new grow body is written.
+- **gc:** the JS environment keeps `buildOrdinaryObjectGrowBody` unchanged.
+  Its locals move next to it as `buildOrdinaryObjectReplayGrowDefinition`
+  (`ordinary-object-storage-definitions.ts`), so both arms have the same
+  `{ locals, body }` shape and `__obj_grow` is one `registerNative` call
+  (`ensureObjectRuntime` shrinks instead of needing a budget grant). Its doc
+  comment says it is gc-only, names #8043 and the owner decision, and says to
+  delete it with the lane. The stale insert-body comment is updated.
+- **Not done:** skipping the grow on an update in `__extern_set` /
+  `__extern_set_own`. It is an optimisation, not needed for correctness once
+  the grow relocates, and would change gc bytes.
+- **Code-quality criterion:** no new grow implementation; the no-host
+  targets and the Prepared path share one body; the gc body is the only
+  other one, and it is marked for removal.
 
 ## Acceptance criteria
 
-- The reproductions above match node on `--target gc` and
-  `--target standalone`.
-- There is one grow implementation for the direct and Prepared tables, and
-  `buildOrdinaryObjectGrowBody` is gone.
-- No test262 or equivalence-gate regression.
+- The reproductions above match node on `--target standalone`
+  (preventExtensions, seal, freeze; 5 and 11 keys; new key and existing key;
+  through `__extern_set` and `__extern_set_own`).
+- `--target gc` (and `web` / `node`) output is byte-identical to main.
+- No ES5 IR test262 regression in the Object integrity subset.
+
+## Result
+
+- Test: `tests/issue-8043-standalone-nonextensible-grow.test.ts`. Two rows run
+  one standalone program each (all 12 cases, with and without a module-level
+  `Object.freeze` that routes writes through `__extern_set_own`; each object
+  also has an accessor property) and compare with node. A third row checks
+  that gc keeps the replay grow (two calls) and standalone the relocating
+  grow (one call to `__obj_hash`). The first two rows fail on main and pass
+  on the branch.
+- gc byte identity: five probes compiled for `gc`, `web` and `node` on main
+  `8705b0ba374` and on the branch have identical SHA-256. `standalone` and
+  `wasi` change (wasi is the other no-host target and gets the fix too).

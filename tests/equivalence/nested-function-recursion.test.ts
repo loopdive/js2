@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // Nested (no-capture) function declarations must resolve self-recursion and
 // forward-sibling / mutual references to a direct call, not the

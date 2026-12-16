@@ -6,13 +6,12 @@
 // drives every scan, and the destructuring / for-of / for-in lowerings store
 // through the capture's ref cell.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 async function expectSameOnBothLanes(src: string): Promise<void> {
   const expected = evaluateAsJs(src).test!();
-  for (const target of [undefined, "standalone"] as const) {
-    const lane = target ?? "gc";
+  for (const target of ["standalone"] as const) {
+    const lane = target;
     const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
     expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
     const instance = await instantiateWithRuntime(result);
@@ -117,8 +116,8 @@ describe("#6992 an outer var declarator does not box a function expression's own
   for (const [name, body, expected] of argumentsCases) {
     it(name, async () => {
       const src = `export function test(): number { ${body} }`;
-      for (const target of [undefined, "standalone"] as const) {
-        const lane = target ?? "gc";
+      for (const target of ["standalone"] as const) {
+        const lane = target;
         const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
         expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
         const instance = await instantiateWithRuntime(result);

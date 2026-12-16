@@ -9,7 +9,13 @@ import {
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
+import {
+  NATIVE_PROMISE_METHODS,
+  PROMISE_FAMILY,
+  PROMISE_RESOLVING_FUNCTIONS,
+} from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
+import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 import {
   BUFFER_ACCESSORS,
@@ -20,6 +26,8 @@ import {
   ELEMENT_SIZE,
   TYPED_ARRAY_ELEMENTS,
   TYPED_ARRAY_ID,
+  TYPED_ARRAY_METHOD_LENGTHS,
+  TYPED_ARRAY_METHODS,
   TYPED_ARRAY_PROTOTYPE_ID,
   TYPED_ARRAY_ROW_IDS,
   bufferGetterId,
@@ -203,6 +211,7 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "getOwnPropertyNames",
   "getPrototypeOf",
   "hasOwn",
+  "is",
   "isExtensible",
   "isFrozen",
   "isSealed",
@@ -315,8 +324,17 @@ export const REALM_BRAND = {
   dataView: 0x10000,
   typedArray: 0x20000,
   arguments: 0x40000,
+  /** (#8038) A generator object's [[GeneratorState]] and frame (`realm-generator-bodies.ts`). */
+  generator: 0x80000,
+  /**
+   * (#8038) A generator function, on its bag: its [[Prototype]], %GeneratorFunction.prototype%, is not held, so the
+   * kernel aborts a read of it (`source-function-object-bodies.ts`).
+   */
+  generatorFunction: 0x100000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
+/** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
+export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
   "push",
@@ -326,6 +344,8 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "every",
   "filter",
   "concat",
+  "slice",
+  "reverse",
 ] as const;
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
@@ -374,6 +394,10 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "substr",
   "substring",
   "concat",
+  "includes",
+  "startsWith",
+  "endsWith",
+  "repeat",
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
 /** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */
@@ -386,6 +410,31 @@ export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
 export const SYMBOL_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 /** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, native (`native-realm-symbols.ts`). */
 export const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
+/**
+ * (#8038) §27.1.2, §27.5.1: the generator family's objects, and %GeneratorPrototype%'s methods, each a resume of the
+ * receiver's frame in its own mode (`RESUME_MODE`).
+ */
+export const GENERATOR_PROTOTYPE_ID = "%GeneratorPrototype%";
+export const ITERATOR_PROTOTYPE_ID = "%IteratorPrototype%";
+/** The family's objects, each of which a program that owns a generator holds. */
+export const GENERATOR_OBJECT_IDS = [ITERATOR_PROTOTYPE_ID, GENERATOR_PROTOTYPE_ID];
+/** §27.1.2 (ES2025 iterator helpers): %IteratorPrototype%'s string keys, none of which the realm models. */
+const ITERATOR_PROTOTYPE_KEYS = [
+  "constructor",
+  "drop",
+  "every",
+  "filter",
+  "find",
+  "flatMap",
+  "forEach",
+  "map",
+  "reduce",
+  "some",
+  "take",
+  "toArray",
+];
+export const GENERATOR_METHODS = ["next", "return", "throw"] as const;
+export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
 const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
 /**
@@ -401,8 +450,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "String.prototype": [...WRAPPER_THIS_VALUE_METHODS, ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   "Number.prototype": [...WRAPPER_THIS_VALUE_METHODS, ...NUMBER_DECIMAL_FORMAT_METHODS],
   "Boolean.prototype": WRAPPER_THIS_VALUE_METHODS,
-  // (#7352) IsArray is the realm's brand test. Its supported prototype methods share the realm caller.
-  Array: ["isArray"],
+  Array: ARRAY_STATICS,
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
@@ -411,6 +459,9 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   "DataView.prototype": DATA_VIEW_METHODS,
+  "TypedArray.prototype": TYPED_ARRAY_METHODS,
+  GeneratorPrototype: GENERATOR_METHODS,
+  "Promise.prototype": NATIVE_PROMISE_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -767,11 +818,10 @@ const WRAPPER_MEMBERS: Readonly<
     legacy: [],
   },
 };
-/** (#7352) §23.1.2: Array's statics; only `isArray` (IsArray, the realm's brand test) is native. */
 const arrayStatics: readonly Method[] = [
-  ["from", 1, ["IteratorToList", "CreateDataPropertyOrThrow"]],
+  ["from", 1, ["IsConstructor", "GetMethod", "CreateDataPropertyOrThrow"]],
   ["isArray", 1, ["IsArray"]],
-  ["of", 0, ["CreateDataPropertyOrThrow"]],
+  ["of", 0, ["IsConstructor", "CreateDataPropertyOrThrow"]],
 ];
 /** (#7352) §23.1.3: Array.prototype's methods (`@@iterator` and `@@unscopables` aside), each `unavailable`. */
 const arrayMethods: readonly Method[] = (
@@ -842,7 +892,7 @@ const originalValueIntrinsics: readonly string[] = [
   ),
   "%Array%",
   "%Array.prototype%",
-  realmMethodId("Array", "isArray"),
+  ...ARRAY_STATICS.map((name) => realmMethodId("Array", name)),
   ...arrayMethods.map(([method]) => realmMethodId("Array.prototype", method)),
   "%Object%",
   OBJECT_PROTOTYPE_ID,
@@ -879,6 +929,9 @@ const originalValueIntrinsics: readonly string[] = [
   ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
   ...TYPED_ARRAY_ROW_IDS,
   ...plainObjectIds(REFLECT),
+  ...GENERATOR_OBJECT_IDS,
+  ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
+  ...promiseRows().map(({ id }) => id),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -998,7 +1051,7 @@ function arrayRows(): NativeRealmIntrinsic[] {
     "native",
   );
   return [
-    { ...ctor, aliases: [id, "Array"], identityOnly: ["length", "name", "isArray", "prototype"] },
+    { ...ctor, aliases: [id, "Array"], identityOnly: ["length", "name", ...ARRAY_STATICS, "prototype"] },
     familyPrototype("Array", { array: true }, [
       data("length", { kind: "number", value: 0 }, true, false),
       reference("constructor", id),
@@ -1097,13 +1150,9 @@ function dateRows(): NativeRealmIntrinsic[] {
     ...members("Date.prototype", legacy, true),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
-/**
- * A family primitive's rows, in `dateRows`' shape: its constructor (identity-only: `length`, `name` and `prototype`;
- * NewTarget defined is its TypeError), its prototype (an ordinary object without the primitive's data, with its
- * `@@toStringTag`), one row per static and method, and the prototype's native `getters`.
- */
-function familyPrimitiveRows(
-  name: "BigInt" | "Symbol",
+/** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
+function familyRows(
+  name: "BigInt" | "Symbol" | "Promise",
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1126,9 +1175,16 @@ function familyPrimitiveRows(
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+/** (#8040) §27.2's rows; (#8071) the resolving functions' built-ins, which no property reaches. */
+function promiseRows(): NativeRealmIntrinsic[] {
+  const resolving = Object.entries(PROMISE_RESOLVING_FUNCTIONS).map(([kind, id]) =>
+    callable(id, kind, 1, `Promise ${kind} functions`, [], [], false, "native"),
+  );
+  return [...familyRows(...PROMISE_FAMILY), ...resolving.map((row) => ({ ...row, heldWith: row.id }))];
+}
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 const bigintRows = (): NativeRealmIntrinsic[] =>
-  familyPrimitiveRows(
+  familyRows(
     "BigInt",
     1,
     ["ToPrimitive", "NumberToBigInt", "ToBigInt"],
@@ -1148,7 +1204,7 @@ const bigintRows = (): NativeRealmIntrinsic[] =>
  * and the prototype's `@@toPrimitive` is a symbol key it does not model.
  */
 const symbolRows = (): NativeRealmIntrinsic[] =>
-  familyPrimitiveRows(
+  familyRows(
     "Symbol",
     0,
     ["ToString"],
@@ -1217,6 +1273,54 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
     ...size.map((getter) => callable(getter, "get size", 0, `get ${parent}.size`, [], [], false, "native")),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+/** (#8039) §28.2: the Proxy constructor, which has no `prototype`, and `revocable`, held with it. */
+function proxyRows(): NativeRealmIntrinsic[] {
+  const statics = methodProperties("Proxy", PROXY_STATICS);
+  return [
+    {
+      ...callable(PROXY_ID, "Proxy", PROXY_LENGTH, "Proxy", ["ProxyCreate"], statics, true, "native"),
+      aliases: [PROXY_ID, "Proxy"],
+      identityOnly: ["length", "name", ...PROXY_STATICS.map(([name]) => name)],
+    },
+    ...members("Proxy", PROXY_STATICS),
+  ].map((row) => ({ ...row, heldWith: PROXY_ID }));
+}
+/**
+ * (#8038) §27.1.2 and §27.5.1, in `collectionRows`' shape: %IteratorPrototype% and %GeneratorPrototype% (the
+ * [[Prototype]] of every generator function's `prototype`), and a row per method. Unmodelled, so a read of one aborts
+ * instead of missing: %IteratorPrototype%'s members (the iterator helpers, @@iterator) and %GeneratorPrototype%'s
+ * `constructor` (%GeneratorFunction.prototype%, which the realm does not hold). Its @@toStringTag is the IR's
+ * (`dynamic-object-tag.ts`).
+ */
+function generatorRows(): NativeRealmIntrinsic[] {
+  const methods = GENERATOR_METHODS.map((name): Method => [name, 1, ["GeneratorValidate", "GeneratorResume"]]);
+  const object = (
+    id: string,
+    prototype: string,
+    properties: readonly NativeRealmProperty[],
+    initialStringKeys: readonly string[],
+  ): NativeRealmIntrinsic => ({
+    id,
+    aliases: [id],
+    prototype,
+    extensible: true,
+    immutablePrototype: false,
+    constructible: false,
+    normativeOptional: false,
+    legacy: false,
+    properties,
+    identityOnly: properties.map(({ key }) => key.value),
+    initialStringKeys,
+  });
+  return [
+    object(ITERATOR_PROTOTYPE_ID, objectPrototype, [], ITERATOR_PROTOTYPE_KEYS),
+    object(GENERATOR_PROTOTYPE_ID, ITERATOR_PROTOTYPE_ID, methodProperties("GeneratorPrototype", methods), [
+      "constructor",
+      ...GENERATOR_METHODS,
+    ]),
+    ...members("GeneratorPrototype", methods),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
 /**
  * (#7932) §25.1.4-6 and §25.3.2-4, in `regexpRows`' shape: a buffer constructor `ctor` (identity-only: `length`, `name`
  * and `prototype`), the prototype of `owner` (`constructor`, the getters of {@link BUFFER_ACCESSORS} and `methods`; any
@@ -1254,11 +1358,15 @@ function bufferRows(owner: BufferAccessorOwner, ctor: NativeRealmIntrinsic, meth
 }
 /**
  * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; `from`, `of` and @@species are not modelled) with its
- * prototype's rows, then each constructor (length 3, [[Prototype]] %TypedArray%) and its prototype ([[Prototype]]
- * %TypedArray.prototype%), both with `BYTES_PER_ELEMENT` {!w, !e, !c}.
+ * prototype's rows ((#8070) its methods' too), then each constructor (length 3, [[Prototype]] %TypedArray%) and its
+ * prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT` {!w, !e, !c}.
  */
 const typedArrayRows = (): NativeRealmIntrinsic[] => [
-  ...bufferRows("TypedArray", { ...familyConstructor("TypedArray", 0, ["ThrowTypeError"]), aliases: [TYPED_ARRAY_ID] }),
+  ...bufferRows(
+    "TypedArray",
+    { ...familyConstructor("TypedArray", 0, ["ThrowTypeError"]), aliases: [TYPED_ARRAY_ID] },
+    TYPED_ARRAY_METHODS.map((name): Method => [name, TYPED_ARRAY_METHOD_LENGTHS[name], ["ValidateTypedArray"]]),
+  ),
   ...TYPED_ARRAY_ELEMENTS.flatMap((element): NativeRealmIntrinsic[] => {
     const name = `${element}Array` as const;
     const size = data("BYTES_PER_ELEMENT", { kind: "number", value: ELEMENT_SIZE[element] }, false, false);
@@ -1401,8 +1509,11 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
     ...bigintRows(),
     ...symbolRows(),
+    ...promiseRows(),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
+    ...generatorRows(),
+    ...proxyRows(),
     ...bufferRows("ArrayBuffer", familyConstructor("ArrayBuffer", 1, ["ToIndex", "AllocateArrayBuffer"])),
     ...bufferRows(
       "DataView",
@@ -1478,8 +1589,10 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
       : [],
   ),
   "%Object%",
+  // (#8039) Appended past the second Object selector, so no earlier selector moves.
+  ...proxyRows().map(({ id }) => id),
 ]);
-export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.length - 1;
+export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
 export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([...new Set(NATIVE_INTRINSIC_SELECTORS)]);
 export const realmIntrinsicSelector = (id: string): number => NATIVE_INTRINSIC_SELECTORS.indexOf(id);

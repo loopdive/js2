@@ -1,0 +1,95 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8070) %TypedArray.prototype%'s methods by the callee's identity (§23.2.3), beside the constructors
+ * (`dynamic-typed-array.ts`): ValidateTypedArray of the receiver, the TypeError for any other `this`, then the
+ * method's algorithm. Where the specification defines one as Array.prototype's with [[ArrayLength]] for the length,
+ * it is Array.prototype's own over {@link typedArrayElements}; a method the realm does not model yet is the run-time
+ * abort, after the validation.
+ */
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { REALM_BRAND, type TypedArrayMethod } from "./builtin-prototype-keys.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { arrayCallback } from "./dynamic-array-callback.js";
+import { arrayIndexOf } from "./dynamic-array-index-of.js";
+import { arrayJoin } from "./dynamic-array-join.js";
+import type { ElementsOf } from "./dynamic-array-like.js";
+import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { indexLoop } from "./dynamic-index-loop.js";
+import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { realmCall } from "./dynamic-realm-calls.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { carried, numberConst } from "./dynamic-value-types.js";
+
+type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+
+/** ValidateTypedArray (§23.2.4.4) of the receiver of `call` to `method`, then `whole`, into `result`. */
+const validateTypedArray = (
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  method: string,
+  whole: Arm,
+  result: IrValueId,
+) => requireReceiverBrand(b, call, REALM_BRAND.typedArray, "%TypedArray%", method, whole, result);
+
+/** The receiver's [[ArrayLength]], a Number, into `result`. */
+export const arrayLength = (object: IrValueId, result: IrValueId): IrInstr =>
+  realmCall("js.object.typed-array-count", [object], result);
+
+/**
+ * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. `receive`
+ * has no `onString` case, as ValidateTypedArray answers a String's TypeError before any element is read. Only the
+ * algorithms that create no result take it: filter's ArraySpeciesCreate is TypedArraySpeciesCreate here (§23.2.4.1).
+ */
+const typedArrayElements: ElementsOf = (b, call, method) => ({
+  receive: (body, result) => validateTypedArray(b, call, method, body(call.receiver), result),
+  length: (object, result) => [arrayLength(object, result)],
+});
+
+/**
+ * %TypedArray.prototype%.fill (§23.2.3.9): ToNumber of the value once, the relative start and end, then each element
+ * between them written; the receiver is the answer.
+ */
+const fill: Algorithm = (b, call, result) => {
+  const {
+    instr,
+    receiver,
+    args: [value, start, end],
+  } = call;
+  const write: Arm = (r) => {
+    const [length, number, from] = [b.fresh(), b.fresh(), b.fresh()];
+    const to = relativeEnd(b, instr, end, length);
+    return [
+      arrayLength(receiver, length),
+      ...(value === undefined ? [numberConst(NaN, number)] : b.toNumber(instr, value, number)),
+      ...relativeIndex(b, instr, start, length, from),
+      ...to.instrs,
+      ...indexLoop(b, "fill index", from, to.end, (index) => [
+        realmCall("js.object.typed-array-set", [receiver, index, number]),
+      ]),
+      carried(receiver, r),
+    ];
+  };
+  return validateTypedArray(b, call, "fill", write, result);
+};
+
+const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
+  ["every", arrayCallback("every", typedArrayElements)],
+  ["fill", fill],
+  ["forEach", arrayCallback("forEach", typedArrayElements)],
+  ["indexOf", arrayIndexOf(typedArrayElements)],
+  ["join", arrayJoin(typedArrayElements)],
+]);
+
+/** The %TypedArray.prototype% method `name` called on the receiver of `call`, into the carrier `result`. */
+export function typedArrayMethod(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: TypedArrayMethod,
+  result: IrValueId,
+): IrInstr[] {
+  const algorithm = ALGORITHMS.get(name);
+  if (algorithm) return algorithm(b, call, result);
+  const unmodelled: Arm = (r) => b.abort(call.instr, `%TypedArray%.prototype.${name} on a TypedArray`, r);
+  return validateTypedArray(b, call, name, unmodelled, result);
+}

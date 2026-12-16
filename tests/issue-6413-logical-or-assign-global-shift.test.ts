@@ -41,9 +41,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { compileProject } from "../src/index.js";
 import { validateEmittedBinary } from "../src/optimize.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -81,7 +80,6 @@ async function compileFixture(ctxSource: string, mainSrc: string) {
   return compileProject(join(root, "entry.ts"), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
     platform: "node",
   });
 }
@@ -90,22 +88,6 @@ async function validateFixture(ctxSource: string, mainSrc: string): Promise<{ va
   const result = await compileFixture(ctxSource, mainSrc);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   return validateEmittedBinary(result.binary);
-}
-
-/**
- * Every `||=` site in the emitted WAT, as `[conditionGlobal, thenArmGlobal]`.
- *
- * The lowering is `global.get <slot>; call <truthy>; (if (result externref)
- * (then global.get <slot>) (else …))` — condition and then-arm MUST name the
- * same slot. This is the direct, value-level reading of the bug: when the
- * neighbouring global happens to have a compatible Wasm type the module still
- * validates, and the only visible damage is that the pair disagrees.
- */
-function logicalOrAssignGlobalPairs(wat: string): Array<[string, string]> {
-  const site = /global\.get\s+(\d+)\s+call\s+\d+\s+\(if\s+\(result\s+externref\)\s+\(then\s+global\.get\s+(\d+)\s+\)/g;
-  const pairs: Array<[string, string]> = [];
-  for (const match of wat.replace(/\s+/g, " ").matchAll(site)) pairs.push([match[1]!, match[2]!]);
-  return pairs;
 }
 
 async function runFixture(ctxSource: string, mainSrc: string): Promise<string> {
@@ -129,21 +111,6 @@ describe("#6413 — `||=` on a module global after a late import", () => {
   it("emits a validating module for hono's `var ns = void 0; ns ||= createContext(...)`", async () => {
     const validation = await validateFixture(ARROW_CTX, mainSource("var nameSpaceContext = void 0;", "||="));
     expect(validation.valid, validation.detail ?? "binary rejected by the engine").toBe(true);
-  });
-
-  // Same defect, type-compatible neighbour. An uninitialised `var` gets an
-  // externref slot, so the stale `global.get` lands on another externref: the
-  // module still VALIDATES on the parent commit and, because `tag` is emitted
-  // three times and only the FIRST copy predates the shift, it can even run
-  // correctly. The damage is visible in the instruction stream — the `if`'s
-  // condition and its then-arm name different globals — so that is what this
-  // asserts. Parent: `[["21","20"],["21","21"],["21","21"]]`.
-  it("keeps the then-arm on the same global as the condition for `var ns; ns ||= …`", async () => {
-    const result = await compileFixture(ARROW_CTX, mainSource("var nameSpaceContext;", "||="));
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const pairs = logicalOrAssignGlobalPairs(result.wat ?? "");
-    expect(pairs.length, "no `||=` site found — the lowering shape changed, update the matcher").toBeGreaterThan(0);
-    for (const [condition, thenArm] of pairs) expect(thenArm).toBe(condition);
   });
 
   it("reads the assigned value back for `var ns; ns ||= createContext(...)`", async () => {

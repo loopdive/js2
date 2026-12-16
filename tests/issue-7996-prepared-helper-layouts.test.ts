@@ -7,6 +7,7 @@ import * as emitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { walkChildren } from "../src/wasm/model/instruction-walk.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { preparedOptions } from "./helpers/prepared-node-agreement.js";
@@ -43,6 +44,7 @@ methods.scan = function() {
 function witness(mode) {
   var item = new Reader("abc;"), calls = 0;
   if (!item.prime() || item.scan() !== 3) throw 77;
+  if (mode === 10) return item.index;
   item.index = 0;
   if (mode === 1 || mode === 2) {
     item.current = function() { return 59; };
@@ -76,7 +78,7 @@ function witness(mode) {
   return +item.scan() + calls * 100 + (mode === 3 ? methods.index * 10 : 0);
 }
 `;
-const rows = Array.from({ length: 10 }, (_, i) => "row" + i);
+const rows = Array.from({ length: 11 }, (_, i) => "row" + i);
 const entries = rows
   .map((name, i) => `/** @returns {number} */ export function ${name}() { return +witness(${i}); }`)
   .join("\n");
@@ -112,7 +114,7 @@ async function compileReader() {
 }
 
 // Count actual descriptor reuse, excluding ordinary lookups that populate a cold slot.
-function observedReads(captured: WasmModule, mismatch?: "key" | "parent" | "reinsert") {
+function observedReads(captured: WasmModule, mismatch?: "method" | "cold" | "key" | "parent" | "reinsert") {
   const mod = structuredClone(captured);
   const scanner = mod.functions.find((fn) => fn.name?.endsWith("js.object.advance-ascii-prefix"));
   if (!scanner) throw new Error("Missing compiled prefix scanner");
@@ -120,6 +122,39 @@ function observedReads(captured: WasmModule, mismatch?: "key" | "parent" | "rein
   // Its nonnumeric descriptor forces this helper to defer to the unchanged source loop.
   if (mismatch === "key") scanner.body.unshift({ op: "local.get", index: 2 }, { op: "local.set", index: 1 });
   const scans = counter(mod, "scans");
+  // Change the searched parent before both the inline and the ordinary probe.
+  // The receiver's original parent cell must never satisfy this lookup.
+  if (mismatch === "parent") {
+    const block = scanner.body.find((op) => op.op === "block");
+    if (!block || block.op !== "block") throw new Error("Missing scan region");
+    const i = block.body.findIndex((op) => op.op === "struct.get" && op.fieldIdx === OBJECT_FIELD.proto);
+    const owner = block.body[i - 1],
+      saved = block.body[i + 1];
+    if (owner?.op !== "local.get" || saved?.op !== "local.set") throw new Error("Missing scan parent");
+    block.body.splice(
+      i + 2,
+      0,
+      scans[0]!,
+      { op: "i32.const", value: 1 },
+      { op: "i32.gt_u" },
+      { op: "if", blockType: { kind: "empty" }, then: [owner, saved] },
+    );
+  }
+  // Populate both slots before asking for the reader under the forwarder's key hint.
+  if (mismatch === "method")
+    scanner.body.unshift(
+      scans[0]!,
+      { op: "i32.const", value: 2 },
+      { op: "i32.eq" },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          { op: "local.get", index: 5 },
+          { op: "local.set", index: 3 },
+        ],
+      },
+    );
   scanner.body.unshift(...scans);
   for (const kind of ["own", "parent"]) {
     const helper = mod.functions.find((fn) => fn.name === "__lookup_layout_" + kind);
@@ -137,44 +172,42 @@ function observedReads(captured: WasmModule, mismatch?: "key" | "parent" | "rein
       }
     };
     instrument(helper.body);
-    // On the second scan, ask for a different object while retaining the
-    // original layout owner. No warmed parent cell belongs to this lookup.
-    if (mismatch === "parent" && kind === "parent") {
-      helper.body.unshift(
-        scans[0]!,
-        { op: "i32.const", value: 1 },
-        { op: "i32.gt_u" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            { op: "local.get", index: 4 },
-            { op: "local.set", index: 0 },
-          ],
-        },
-      );
-    }
     helper.body.unshift(...counter(mod, kind));
   }
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
   (exports.__module_init as () => void)();
   if (mismatch === "reinsert") expect((exports.run9 as () => number)()).toBe(103);
-  else expect((exports.run0 as () => number)()).toBe(3);
+  else expect((exports[mismatch === "cold" ? "run10" : "run0"] as () => number)()).toBe(3);
   const count = (name: string) => (exports[name] as WebAssembly.Global).value as number;
-  return { own: count("own"), ownSlow: count("ownSlow"), parent: count("parent"), parentSlow: count("parentSlow") };
+  return {
+    scans: count("scans"),
+    own: count("own"),
+    ownSlow: count("ownSlow"),
+    parent: count("parent"),
+    parentSlow: count("parentSlow"),
+  };
 }
 
 it("shares live receiver descriptors with the scanner and declines mismatched keys and prototypes", async () => {
   const mod = await compileReader();
+  const cold = observedReads(mod, "cold");
   const valid = observedReads(mod);
+  expect(cold.scans).toBe(1);
+  expect(valid.scans).toBe(2);
+  expect(valid.ownSlow).toBe(cold.ownSlow);
+  expect(valid.parentSlow).toBe(cold.parentSlow);
   expect(valid.ownSlow).toBeGreaterThan(0);
   expect(valid.own).toBeGreaterThan(valid.ownSlow);
   expect(valid.parentSlow).toBeGreaterThan(0);
-  expect(valid.parent).toBeGreaterThan(valid.parentSlow);
+  expect(valid.parent).toBe(cold.parent);
   const mismatch = observedReads(mod, "key");
   expect(mismatch.own).toBeGreaterThan(0);
   expect(mismatch.ownSlow).toBe(mismatch.own);
   expect(mismatch.parent).toBe(0);
+  const changedMethod = observedReads(mod, "method");
+  expect(changedMethod.scans).toBe(2);
+  expect(changedMethod.ownSlow).toBe(valid.ownSlow + 1);
+  expect(changedMethod.parentSlow).toBe(valid.parentSlow + 1);
   const differentParent = observedReads(mod, "parent");
   expect(differentParent.parent).toBeGreaterThan(valid.parentSlow);
   expect(differentParent.parentSlow).toBe(differentParent.parent);

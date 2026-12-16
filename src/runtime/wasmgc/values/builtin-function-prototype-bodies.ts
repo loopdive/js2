@@ -4,6 +4,7 @@ import {
   builtinUndefined,
   ensureBuiltinRealm,
   builtinFailure,
+  abortIfGeneratorFunction,
   sourceClosureOrdinal,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
@@ -11,7 +12,9 @@ import {
   abortIfUnmodelled,
   buildBuiltinFunctionEntryGet,
   createdKeyMiss,
+  enumeratedGlobal,
   findInStorage,
+  testEachKey,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
@@ -23,6 +26,8 @@ import { buildHintedDataGet } from "./hinted-data-get.js";
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
+  /** A key's array index as an i64, or -1. */
+  readonly arrayIndex: FuncHandle;
   readonly hashedStringType: number;
   readonly stringWrapperType?: number;
   readonly isExtensible: FuncHandle;
@@ -150,6 +155,16 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               [get(cursor), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }],
               d.rootTypeIdx,
             ),
+            // (#8038) A generator function's `constructor` is %GeneratorFunction.prototype%'s, which the realm does not
+            // hold.
+            ...(d.generatorFunctions
+              ? [
+                  get(1),
+                  ...d.text("constructor"),
+                  call(d.sameValue),
+                  { op: "if", blockType: empty, then: abortIfGeneratorFunction(d, [get(cursor)]) } satisfies Instr,
+                ]
+              : []),
             ...probeBag([{ op: "global.get", index: sourcePrototype.singleton }], sourcePrototype.typeIdx),
             { op: "global.get", index: sourcePrototype.singleton },
             { op: "struct.get", typeIdx: sourcePrototype.typeIdx, fieldIdx: BUILTIN_FUNCTION_PROTOTYPE_FIELD },
@@ -265,7 +280,24 @@ export function buildBuiltinFunctionGet(
   };
 }
 export function buildBuiltinFunctionHas(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
-  return { locals: [], body: [get(0), get(1), call(d.lookup), { op: "drop" }] };
+  const body: Instr[] = [get(0), get(1), call(d.lookup), { op: "drop" }];
+  const enumerated = enumeratedGlobal(d);
+  if (!enumerated) return { locals: [], body };
+  // (#8045) A declared or unstored hidden key of the enumerated global object is present; its shape
+  // (`partialObjectShapes`) and storage answer every other key.
+  const present = testEachKey(d.sameValue, 1, [...enumerated.declared, ...enumerated.hidden].map(d.text), [
+    { op: "if", blockType: empty, then: [n(1), { op: "return" }] },
+  ]);
+  return {
+    locals: [],
+    body: [
+      get(0),
+      { op: "global.get", index: enumerated.global },
+      call(d.sameValue),
+      { op: "if", blockType: empty, then: present },
+      ...body,
+    ],
+  };
 }
 
 /** Prove a miss over ordinary objects, ending at explicit null or the catalogued Object.prototype.

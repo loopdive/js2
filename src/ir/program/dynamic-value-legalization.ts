@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { proxiesOf } from "./dynamic-proxy.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -79,12 +80,16 @@ import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynam
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
   REALM_BUILTIN_CALL_HELPER,
+  REALM_DRAIN_JOBS_HELPER,
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.js";
+import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
+import type { Call } from "./builtin-method-algorithms.js";
+import { drainJobs } from "./dynamic-promise-jobs.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
@@ -97,7 +102,6 @@ import {
 import {
   NO_OBJECTS,
   KINDS_OF_TYPEOF,
-  TYPEOF_NAME,
   admittedKinds,
   carrierKindOf,
   holdsFamily,
@@ -139,16 +143,25 @@ function unadmittedValue(
   return `a value of type ${type?.kind === "val" ? type.val.kind : type?.kind}`;
 }
 
-/** Count reads and associate projected closures with their source binding in the same walk. */
-function valueUses(fn: IrFunction, definitions?: ReadonlyMap<IrValueId, IrInstr>) {
+/** Collect use counts, source bindings and candidate loop indices in one walk. */
+function valueUses(
+  fn: IrFunction,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  program: LegalizationProgram,
+  boxedNumber: (value: IrValueId) => IrValueId | undefined,
+) {
+  const guardSourceEntries = program.objects.functions && program.observesNewTarget === false;
   let sourceEntries: Map<IrValueId, string | null> | undefined;
   const useCounts = new Map<IrValueId, number>();
+  const updatedSlots = new Set<number>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
   for (const block of fn.blocks) {
     for (const root of block.instrs)
       forEachInstrDeep(root, (instr) => {
         directUses(instr).forEach(countUse);
-        if (instr.kind !== "global.set" || !definitions) return;
+        if (instr.kind === "for.loop")
+          for (const step of instr.update) if (step.kind === "slot.write") updatedSlots.add(step.slotIndex);
+        if (instr.kind !== "global.set" || !guardSourceEntries) return;
         const closure = projectedClosure(instr.value, definitions);
         if (closure === undefined) return;
         const id = sourceEntryCandidate(instr);
@@ -158,8 +171,27 @@ function valueUses(fn: IrFunction, definitions?: ReadonlyMap<IrValueId, IrInstr>
       });
     collectTerminatorUses(block).forEach(countUse);
   }
-  return { useCounts, sourceEntries };
+  // Only a profitability filter. Every probe checks the actual receiver,
+  // index and descriptor again, including after callbacks and loop backedges.
+  const loopIndex = (key: IrValueId): IrValueId | undefined => {
+    const value = boxedNumber(key);
+    const read = value === undefined ? undefined : definitions.get(value);
+    return read?.kind === "slot.read" && updatedSlots.has(read.slotIndex) ? value : undefined;
+  };
+  const indexOf = updatedSlots.size && holdsFamily(program, "array") ? loopIndex : undefined;
+  return { useCounts, sourceEntries, guardSourceEntries, indexOf };
 }
+
+/** The front end's helper calls whose algorithm one module writes with the legalization's builders, by symbol. */
+const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: Call) => IrInstr[]> = new Map([
+  [PREPARED_WITH_OBJECT, dynamicWithObject],
+  [IR_DYNAMIC_IN, dynamicHasProperty],
+  [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
+  [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
+  [IR_DYN_STRING_CALL, dynamicStringCall],
+  [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
+  [REALM_DRAIN_JOBS_HELPER, drainJobs],
+]);
 
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
@@ -213,6 +245,7 @@ export function legalizeDynamicValues(
       typedArrayWrite: (...args: Parameters<NonNullable<MemberAccessBuilders["typedArrayWrite"]>>) =>
         typedArrayElementWrite(objectStatics, ...args),
     }),
+    ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
@@ -243,8 +276,7 @@ export function legalizeDynamicValues(
     memberAccess,
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const guardSourceEntries = program.objects.functions && program.observesNewTarget === false;
-  const { useCounts, sourceEntries } = valueUses(fn, guardSourceEntries ? definitions : undefined);
+  const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
   const typeofs = typeofComparisons(fn, useCounts);
   // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
   const withSense = (instr: IrInstr, negate: boolean, positive: (result: IrValueId) => IrInstr[]): IrInstr[] => {
@@ -335,8 +367,7 @@ export function legalizeDynamicValues(
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
       case "dyn.typeof":
-        if (typeofs.consumed.has(instr.result!)) return [];
-        return kindChain(instr, instr.value, instr.result!, (kind, result) => [text(TYPEOF_NAME[kind], result)]);
+        return typeofs.consumed.has(instr.result!) ? [] : builders.typeofText(instr, instr.value, instr.result!);
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":
         return dynamicObjectTag({ ...builders, stringOf }, program, instr);
@@ -394,14 +425,10 @@ export function legalizeDynamicValues(
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
-        if (symbol === PREPARED_WITH_OBJECT) return dynamicWithObject(objectStatics, instr);
-        if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
-        if (symbol === IR_DYN_FOR_OF_ARRAY) return dynamicForOfArray(objectStatics, instr);
-        if (symbol === IR_DYN_LENGTH_OF_ARRAY_LIKE) return dynamicLengthOfArrayLike(objectStatics, instr);
-        if (symbol === IR_DYN_STRING_CALL) return dynamicStringCall(objectStatics, instr);
+        const helper = symbol === undefined ? undefined : HELPER_ALGORITHMS.get(symbol);
+        if (helper !== undefined) return helper(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
-        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
         const conversion = symbol === undefined ? undefined : conversions.sharedConversion(instr, symbol);
         if (conversion) return conversion;
         const selector = symbol === undefined ? undefined : sourceRealmSelector(symbol, program.objects);
@@ -443,7 +470,9 @@ export function legalizeDynamicValues(
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
-    program.ownDataGroups ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters) : run.flatMap(lower);
+    program.ownDataGroups
+      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, indexOf)
+      : run.flatMap(lower);
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);
   const legalized: IrFunction = {

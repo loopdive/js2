@@ -14,6 +14,7 @@ import {
 } from "./builtin-function-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
+import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
 
 export interface BuiltinFunctionEntryOperands {
@@ -86,6 +87,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
    * dispatcher `(receiver, callee, …args)`.
    */
   readonly accessorCalls?: readonly [FuncHandle, FuncHandle];
+  /** (#8038) The realm holds generator functions, whose [[Prototype]] it aborts ({@link abortIfGeneratorFunction}). */
+  readonly generatorFunctions?: true;
 }
 export type BuiltinFunctionDefinition = { locals: LocalDef[]; body: Instr[] };
 /** (#7354 P1) A writable, non-enumerable, configurable data property's descriptor word, every field present. */
@@ -140,6 +143,27 @@ export function builtinFailure(d: BuiltinFunctionBodyOperands, ordinal = 0): Ins
 }
 export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): Instr[] {
   return [get(local), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }];
+}
+/**
+ * (#8038) The run-time abort where the source closure `closure` leaves is a generator function (its bag carries
+ * `REALM_BRAND.generatorFunction`): its [[Prototype]] is %GeneratorFunction.prototype%, which the realm does not hold.
+ */
+export function abortIfGeneratorFunction(
+  d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx">,
+  closure: readonly Instr[],
+): Instr[] {
+  return [
+    ...closure,
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.rootTypeIdx },
+    { op: "struct.get", typeIdx: d.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    flagsOf(d),
+    { op: "i32.const", value: REALM_BRAND.generatorFunction },
+    { op: "i32.and" },
+    { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+  ];
 }
 /** (#7354 C) `match`'s answer for a source closure: one ordinal after the builtin entries. */
 export function sourceClosureOrdinal(d: { readonly entries: readonly unknown[] }): number {
@@ -225,7 +249,7 @@ const OBJECT_FLAGS_FIELD = 4;
  * legacy codegen's positive `OBJ_FLAG_CONSTRUCTOR` (0x20, `builtin-callable-brand.ts`) brands its own objects, not this
  * realm's.
  */
-const NOT_CONSTRUCTOR = 0x40;
+export const NOT_CONSTRUCTOR = 0x40;
 /** The bag the externref `bag` leaves, as the realm's `$Object`. */
 function bagObject(kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">, bag: readonly Instr[]): Instr[] {
   return [...bag, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: kernel.objectTypeIdx }];
@@ -245,11 +269,20 @@ export function markNotConstructor(
   kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
   bag: readonly Instr[],
 ): Instr[] {
+  return markBagFlag(kernel, bag, NOT_CONSTRUCTOR);
+}
+
+/** Sets the bit `flag` of the bag that `bag` leaves (read twice, as {@link markNotConstructor}'s). */
+export function markBagFlag(
+  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
+  bag: readonly Instr[],
+  flag: number,
+): Instr[] {
   return [
     ...bagObject(kernel, structuredClone(bag)),
     ...bagObject(kernel, structuredClone(bag)),
     flagsOf(kernel),
-    { op: "i32.const", value: NOT_CONSTRUCTOR },
+    { op: "i32.const", value: flag },
     { op: "i32.or" },
     { op: "struct.set", typeIdx: kernel.objectTypeIdx, fieldIdx: OBJECT_FLAGS_FIELD },
   ];
@@ -622,7 +655,12 @@ function builtinMetadataSlot(
   }
   const sourceValue: Instr[] =
     slot === "prototype"
-      ? [global(d.entries[0]!.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }]
+      ? [
+          ...(d.generatorFunctions ? abortIfGeneratorFunction(d, [get(0)]) : []),
+          global(d.entries[0]!.singleton),
+          { op: "ref.as_non_null" },
+          { op: "extern.convert_any" },
+        ]
       : [{ op: "unreachable" }];
   return {
     locals: [],

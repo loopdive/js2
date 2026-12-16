@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../../src/index.js";
+import { compile } from "./standalone-helpers.js";
 import { buildImports } from "../../src/runtime.js";
 
 async function run(source: string, fn: string = "main"): Promise<unknown> {

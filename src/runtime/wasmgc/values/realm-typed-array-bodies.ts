@@ -327,3 +327,13 @@ export function buildTypedArrayTagDefinition(d: RealmTypedArrayOperands): Defini
     )((_, element) => d.text(tagOf(element))),
   };
 }
+
+/**
+ * (#8070) `js.object.typed-array-count(typedArray) -> length`: its [[ArrayLength]], a Number, converted as the `length`
+ * getter's (`buildBufferGetterDefinition`). Named for the count, as `js.object.typed-array-length` is the constructor's
+ * step that sets a fresh view's window. It reads no detached or out-of-bounds state: the realm has no detach and no
+ * resizable buffer yet, and IsTypedArrayOutOfBounds belongs here once it has.
+ */
+export function buildTypedArrayCountDefinition(d: RealmTypedArrayOperands): Definition {
+  return { locals: [], body: [...elementCount(d, carrierOf(d, 0)), { op: "f64.convert_i32_s" }] };
+}

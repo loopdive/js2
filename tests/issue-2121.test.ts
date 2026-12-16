@@ -13,8 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 // Run a body that wraps the call in try/catch and reports whether a
 // ReferenceError was thrown — the compiled error model carries a real

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * IsArray and ArraySpeciesCreate(O, 0) for the Array.prototype algorithms that build a new array (concat, filter).
+ * IsArray and ArraySpeciesCreate(O, length) for the Array.prototype algorithms that build a new array (concat, filter,
+ * (#8070) slice).
  * The realm constructs no species: (#7934) where the program can name `Symbol`, a constructor with a `@@species` ends
  * at the run-time abort (`unlessSymbolProtocol`).
  */
@@ -12,14 +13,15 @@ import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
-const ARRAY_ID = "%Array%";
+/** The realm's %Array%, the constructor whose species is ArrayCreate. */
+export const ARRAY_ID = "%Array%";
 
 /** IsArray(`value`) into the Boolean `answer`. */
 export const isArrayValue = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId) =>
   b.kindChain(instr, value, answer, (kind, r) => arrayBrandOfKind(b, value, kind)(r), b.kinds.kindsOf(value), BOOLEAN);
 
 /**
- * ArraySpeciesCreate(`receiver`, 0) into `result`, where `isArray` is IsArray(`receiver`): an array receiver's
+ * ArraySpeciesCreate(`receiver`, `length`) into `result`, where `isArray` is IsArray(`receiver`): an array receiver's
  * `constructor` is read before any element is copied.
  */
 export function arraySpeciesCreate(
@@ -27,10 +29,10 @@ export function arraySpeciesCreate(
   instr: IrInstr,
   receiver: IrValueId,
   isArray: IrValueId,
-  zero: IrValueId,
+  length: IrValueId,
   result: IrValueId,
 ): IrInstr {
-  const ordinary = (r: IrValueId) => [realmCall("js.object.create-array", [zero], r)];
+  const ordinary = (r: IrValueId) => [realmCall("js.object.create-array", [length], r)];
   const fromConstructor = (r: IrValueId): IrInstr[] => {
     const [ctor, valid] = [b.fresh(), b.fresh()];
     const read = getNamed(b, receiver, "constructor", ctor);

@@ -19,7 +19,7 @@ import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
@@ -32,7 +32,7 @@ const eqz: Instr = { op: "i32.eqz" };
 const ret: Instr = { op: "return" };
 type FieldTest = NonNullable<NativeReceiverSlots["fieldTest"]>;
 
-function checkedMap({ object, state }: NativeReceiverSlots, value: number, map: number): Instr[] {
+export function checkedMap({ object, state }: NativeReceiverSlots, value: number, map: number): Instr[] {
   return [
     get(value),
     { op: "ref.test", typeIdx: object },
@@ -78,7 +78,7 @@ export function hintedPropertyCell(
   ];
 }
 
-function liveField(s: NativeReceiverSlots, at: { map: number; cell: number }, key: number): Instr[] {
+export function liveField(s: NativeReceiverSlots, at: { map: number; cell: number }, key: number): Instr[] {
   const { propEntry } = s;
   return [
     ...hintedPropertyCell(s, at, key),
@@ -204,8 +204,7 @@ export function fuseFieldTests<M extends PhysicalModuleStorage>(
     });
     return target;
   };
-  const match = (op: Instr | undefined, index: number) =>
-    op?.op === "call" && physicalFunctionIndex(mod, op.funcIdx) === index;
+  const match = directCallMatcher(mod);
   const truth = (op: Instr | undefined) => match(op, test.truth);
   const functions = mod.functions.map((fn) => {
     let hasRead = false;

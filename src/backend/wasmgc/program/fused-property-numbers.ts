@@ -7,16 +7,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import type { Instr } from "../../../wasm/model/instructions.js";
 import { readIdentityComparison, receiverPaths } from "./receiver-paths.js";
 
-export interface NativeNumberSlots {
-  readonly methodIdentity?: {
-    readonly strictEq: number;
-    readonly getters: ReadonlySet<number>;
-  };
-  readonly isNumber: number;
-  readonly unboxNumber: number;
-  readonly boxedNumber: number;
-  readonly primitiveTests: readonly number[];
-}
+import type { NativeNumberSlots } from "./number-projection.js";
 
 // An adjacent constant and comparison consume the conversion's only stack result.
 // Every signed i31 and exact i32 bound is representable without rounding in f64.
@@ -31,7 +22,7 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
   mod: M,
   slots: NativeNumberSlots,
   getters: readonly number[],
-  object: number,
+  object: number | undefined,
   children: (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr,
 ): M {
   const tests = new Set([slots.isNumber, ...slots.primitiveTests]);
@@ -134,7 +125,12 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
               out.push({ ...op, funcIdx: builtin });
               continue;
             }
-            if (fromProperty(ops, i - 1)) {
+            // A parameter on the right can supply the object witness too.
+            // Test its actual value after the property read, even when mutated.
+            const sig = entries[fn.typeIdx]?.definition;
+            const parameter =
+              right?.op === "local.get" && sig?.kind === "func" && sig.params[right.index]?.kind === "anyref";
+            if (object !== undefined && (fromProperty(ops, i - 1) || (parameter && fromProperty(ops, i - 2)))) {
               field ??= append(readIdentityComparison(type, { kind: "guarded", object, strictEq: identity.strictEq }));
               out.push({ ...op, funcIdx: field });
               continue;

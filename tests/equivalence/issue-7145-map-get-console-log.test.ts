@@ -2,8 +2,7 @@
 // `block (result anyref)` into the externref console import was invalid wasm
 // on the native-first gc lane. Same program, both lanes, same result as JS.
 import { describe, expect, it, vi } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const SRC = `export function test(): number {
   const m = new Map();
@@ -18,8 +17,8 @@ describe("#7145 Map.get result passed straight to console.log", () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       const expected = evaluateAsJs(SRC).test!();
-      for (const target of [undefined, "standalone"] as const) {
-        const lane = target ?? "gc";
+      for (const target of ["standalone"] as const) {
+        const lane = target;
         const result = await compile(SRC, { fileName: "probe.ts", ...(target ? { target } : {}) });
         expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
         const instance = await instantiateWithRuntime(result);

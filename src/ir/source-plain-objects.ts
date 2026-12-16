@@ -17,6 +17,7 @@
 import { materializesStableArguments } from "./analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
+import { isSyncGeneratorDeclaration } from "./generator-selection.js";
 import {
   isNonReferenceName,
   occurrenceIsWriteTarget,
@@ -25,7 +26,12 @@ import {
 } from "../shared/binding-writes.js";
 import { everyYieldedValue } from "./analysis/carrier-expression.js";
 import { readsGlobalThisObject } from "./builtin-global-binding.js";
-import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
+import {
+  holdsRegExpExec,
+  namesUnheldSymbol,
+  type ProgramObjects,
+  type RegExpMatchPart,
+} from "./program/dynamic-value-kinds.js";
 import { parseRegExpLiteralText } from "../shared/regexp-static.js";
 import {
   nativeObjectStaticCall,
@@ -88,6 +94,8 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
  * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
  * object the source spells nowhere, so either one admits the object kind too. `readsScriptProperty`: (#7372 slice 3)
  * a bare name is a property of the global object (`script-var-properties.ts`), so the program reaches that object.
+ * `lane.codeStrictness`: the program's code strictness. `lane.generatorObjects`: (#8038) a generator object is a realm
+ * object (the native lane's frames), so a sync generator holds the generator family.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -96,7 +104,10 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  codeStrictness?: (node: ts.Node) => boolean,
+  {
+    codeStrictness,
+    generatorObjects = false,
+  }: { readonly codeStrictness?: (node: ts.Node) => boolean; readonly generatorObjects?: boolean } = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -209,6 +220,7 @@ export function programObjects(
     }
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
+    if (generatorObjects && isSyncGeneratorDeclaration(node)) realmFamilies.add("generator");
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
@@ -271,8 +283,9 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  // The symbol-free concat algorithm cannot serve a call here. A read of the property alone still returns the builtin.
-  if (namesSymbol) methodValues.delete("concat");
+  // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
+  // concat's body needs. A read of the property alone still returns the builtin.
+  if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
   // (#7978) A TypedArray is a view on an ArrayBuffer, which `buffer` reads.
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer");

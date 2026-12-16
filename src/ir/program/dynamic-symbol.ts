@@ -13,6 +13,7 @@ import {
   wellKnownSymbolName,
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
+import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
@@ -25,7 +26,13 @@ import {
 } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { FAMILY_PRIMITIVES, FUNCTION_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import {
+  FAMILY_PRIMITIVES,
+  FUNCTION_PROTOTYPE_ID,
+  GENERATOR_PROTOTYPE_ID,
+  ITERATOR_PROTOTYPE_ID,
+  REGEXP_PROTOTYPE_ID,
+} from "./builtin-prototype-keys.js";
 import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
@@ -44,6 +51,23 @@ export const wellKnownSymbol = (
   name: WellKnownSymbolName,
   result: IrValueId,
 ): IrInstr[] => b.selectorCall(WELL_KNOWN_SYMBOL, [], WELL_KNOWN_SYMBOL_IDS[name], result);
+
+/**
+ * Get(`object`, `key`) into `value`, a well-known symbol's property, and into `absent` whether it is one of
+ * `absentKinds`: the values that leave the operation on its ordinary path.
+ */
+export const readSymbolProperty = (
+  b: Pick<ChainBuilders, "anyKind">,
+  instr: IrInstr,
+  object: IrValueId,
+  key: IrValueId,
+  absentKinds: readonly CarrierKind[],
+  value: IrValueId,
+  absent: IrValueId,
+): IrInstr[] => [
+  realmCall("js.object.get", [object, key, object], value),
+  ...b.anyKind(instr, absentKinds, value, absent),
+];
 
 /** The well-known symbol the member `name` of the realm's `Symbol` is, if it is one. */
 export const wellKnownSymbolNamed = (name: string): WellKnownSymbolName | undefined =>
@@ -86,8 +110,19 @@ export function unheldSymbolKeyOwners(
   const array = holdsFamily(program, "array") ? ["%Array.prototype%"] : [];
   const string = program.objects.wrappers.has("String") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
+  // (#8038) The generator family's own @@iterator and @@toStringTag properties, and a generator function's inherited
+  // @@toStringTag (%GeneratorFunction.prototype%'s, before %Function.prototype% on its chain).
+  const generator = holdsFamily(program, "generator");
+  // (#8083) Map.prototype's and Set.prototype's @@iterator.
+  const iterableCollections = holdsFamily(program, "collection")
+    ? KEYED_COLLECTIONS.filter(({ weak }) => !weak).map(({ name }) => `%${name}.prototype%`)
+    : [];
   return new Map<WellKnownSymbolName, readonly string[]>([
-    ["iterator", [...array, ...string]],
+    ["iterator", [...array, ...string, ...(generator ? [ITERATOR_PROTOTYPE_ID] : []), ...iterableCollections]],
+    [
+      "toStringTag",
+      generator ? [GENERATOR_PROTOTYPE_ID, ...(admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [])] : [],
+    ],
     ["unscopables", array],
     ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],
     [
@@ -260,8 +295,7 @@ export function unlessSymbolProtocol(
   const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
   return [
     ...wellKnownSymbol(b, name, key),
-    realmCall("js.object.get", [object, key, object], method),
-    ...b.anyKind(instr, ["undefined", "null"], method, absent),
+    ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
     b.branch(
       absent,
       ordinary,

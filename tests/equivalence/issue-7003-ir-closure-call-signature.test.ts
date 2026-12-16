@@ -10,13 +10,10 @@
 // such a unit (`closure-signature-mismatch`) and it keeps its legacy body; an
 // exactly-fed callable parameter stays IR.
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
-const LANES: { name: string; options: CompileOptions }[] = [
-  { name: "standalone", options: { target: "standalone" } },
-  { name: "gc", options: {} },
-];
+const LANES: { name: string; options: CompileOptions }[] = [{ name: "standalone", options: { target: "standalone" } }];
 
 async function compileAndRun(source: string, options: CompileOptions) {
   const result = await compile(source, { fileName: "issue-7003.ts", trackIrOutcomes: true, ...options });
@@ -81,11 +78,8 @@ export function test(): number { return outer(h); }`,
 // path — recorded in plan/issues/7003-*.md, not fixed here.
 const LEGACY_GAPS = new Set([
   "default-parameter function declaration (the audit repro) — standalone",
-  "default-parameter function declaration (the audit repro) — gc",
   "inline arrow with an optional parameter — standalone",
-  "inline arrow with an optional parameter — gc",
   "mismatch forwarded through a same-signature callable parameter — standalone",
-  "mismatch forwarded through a same-signature callable parameter — gc",
 ]);
 
 describe("#7003 IR closure calls never trust the annotation as the callee's exact func type", () => {

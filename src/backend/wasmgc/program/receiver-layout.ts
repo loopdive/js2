@@ -9,8 +9,9 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { specializeModuleFields } from "./module-field-reads.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
-import { helperLayout } from "./receiver-helper-lookup.js";
-import { type HelperSites, receiverHelperSites } from "./receiver-helper-sites.js";
+import { inheritedPair, readInheritedPair } from "./inherited-layout-pair.js";
+import { type HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
+import { type HelperSites, receiverHelperSites, savedReceiver } from "./receiver-helper-sites.js";
 import {
   createReceiverLayoutBodies,
   type NativeReceiverSlots,
@@ -18,6 +19,7 @@ import {
 } from "./receiver-layout-bodies.js";
 import { trailingFieldTests } from "./chained-field-tests.js";
 import { literalPropertyKey } from "./literal-property-key.js";
+import { planReceiverWrites } from "./receiver-writes.js";
 
 // Bound the per-object vector, and don't add runtime support for just a handful of reads.
 const MAX_KEYS = 384;
@@ -57,14 +59,7 @@ function collectMethod(
   params: readonly ValType[],
   frequencies: Map<number, number>,
 ): Method | undefined {
-  const [arg, receiver, save] = fn.body;
-  const receiverLocal =
-    arg?.op === "local.get" &&
-    receiver?.op === "call" &&
-    physicalFunctionIndex(mod, receiver.funcIdx) === slots.receiver &&
-    save?.op === "local.set"
-      ? save.index
-      : undefined;
+  const receiverLocal = savedReceiver(mod, slots, fn);
   if (receiverLocal === undefined && !params.some((p) => p.kind === "anyref")) return;
   const seen = new WeakSet<Instr[]>();
   const reads = new WeakMap<Instr[], Map<number, number>>();
@@ -162,7 +157,7 @@ function rewriteFunction(
   bodies: Bodies,
   children: Children,
   indices: ReadonlyMap<number, number>,
-  lookup: (probe: { key: number; owner?: number }) => Instr[],
+  lookup: HelperLookup,
   helper: HelperSites | undefined,
   chain: ReturnType<typeof trailingFieldTests>,
   method?: Method,
@@ -170,7 +165,7 @@ function rewriteFunction(
   const locals = [...fn.locals];
   const local = (type: ValType) => params + locals.push({ name: "rv" + locals.length, type }) - 1;
   const layouts = new Map<number, number>();
-  let readValue: number | undefined;
+  let readValue: number | undefined, pairView: number | undefined;
   const memo = new WeakMap<Instr[], Instr[]>();
   const rewrite = (ops: Instr[]): Instr[] => {
     const existing = memo.get(ops);
@@ -184,9 +179,14 @@ function rewriteFunction(
       const key = sites?.get(i);
       const slot = key === undefined ? undefined : indices.get(key);
       const probe = probes?.get(i);
-      if (probe) {
+      const pair = probe && helper && inheritedPair(ops, i, helper, slots.object);
+      if (pair) {
+        pairView ??= local({ kind: "ref_null", typeIdx: slots.propMap });
+        out.push(readInheritedPair(pair, slots, lookup, pairView, rewrite));
+        i += 6;
+      } else if (probe) {
         // Preserve the actual base, its null check, and the evaluated key. Replace only the callee.
-        out.push(op, ops[i + 1]!, ops[i + 2]!, ...lookup(probe));
+        out.push(op, ops[i + 1]!, ops[i + 2]!, ...lookup.resolve(probe));
         i += 3;
       } else if (slot !== undefined && op.op === "local.get") {
         let layout = layouts.get(op.index);
@@ -262,6 +262,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
   );
   const tail = helperLayout(indices.size);
   const helpers = receiverHelperSites(mod, slots, indices, tail.reserve);
+  const writes = targets.fused === undefined ? undefined : planReceiverWrites(mod, slots, indices, tail.reserve);
   const bodies = createReceiverLayoutBodies(mod, slots, targets, tail.size(), object, types.length);
   const lookup = tail.emit(bodies.module, slots, types.length, object.fields.length);
   const ids = canonicalTypes(bodies.module.types, new Map(), { id: 0 });
@@ -293,7 +294,18 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
   }
   return {
     module: bodies.module,
-    bindFields: (complete: M) =>
-      targets.fused === undefined ? complete : specializeModuleFields(complete, slots, targets.fused, children, bodies),
+    argumentsLayout: {
+      receiverType: types.length,
+      field: object.fields.length,
+      misses: mod.globals.length + 1,
+      receiver: slots.receiver,
+      propMap: slots.propMap,
+    },
+    bindFields: (complete: M) => {
+      if (targets.fused === undefined) return complete;
+      // Compact allocation selection must see the original constructor Set calls.
+      const bound = specializeModuleFields(complete, slots, targets.fused, children, bodies);
+      return writes ? writes(bound, types.length, lookup.direct, children) : bound;
+    },
   };
 }

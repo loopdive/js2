@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 // #1819: logical assignment (??= ||= &&=) on a module-level / captured global
 // read the global's type from `ctx.mod.globals[absIdx]` using the *absolute*

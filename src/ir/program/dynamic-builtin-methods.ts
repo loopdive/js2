@@ -12,6 +12,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
   ERROR_TO_STRING_ID,
@@ -32,6 +33,7 @@ import {
   MEMBER_ACCESS_ARM,
   canMakeWrapper,
   holdsFamily,
+  isOrdinaryObject,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -81,6 +83,60 @@ export function identityTest(
  */
 export const receiverKinds = (b: ChainBuilders, receiver: IrValueId, detached: boolean): readonly CarrierKind[] =>
   b.kinds.kindsOf(receiver).filter((kind) => detached || MEMBER_ACCESS_ARM[kind] !== "type-error");
+
+/** `then` where the object `value` carries the realm brand `brand`, else `otherwise`. */
+export const branded =
+  (b: ChainBuilders, value: IrValueId, brand: number, then: Arm, otherwise: Arm): Arm =>
+  (r) => {
+    const test = b.fresh();
+    return [
+      ...b.selectorCall("js.object.has-brand", [value], brand, test),
+      b.branch(test, then, otherwise, r, CARRIER),
+    ];
+  };
+
+/**
+ * `whole` where `value` (of `kinds`) is an object carrying `brand`, else the TypeError `message`: RequireInternalSlot
+ * (§10.1.15), into `result`.
+ */
+export function requireBrand(
+  b: ChainBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  kinds: readonly CarrierKind[],
+  brand: number,
+  message: string,
+  whole: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const mismatch: Arm = (r) => typeErrorAnswer(b, instr, message, r);
+  return b.kindChain(
+    instr,
+    value,
+    result,
+    (kind, r) => (isOrdinaryObject(kind) ? branded(b, value, brand, whole, mismatch)(r) : mismatch(r)),
+    kinds,
+    CARRIER,
+  );
+}
+
+/**
+ * {@link requireBrand} of the receiver of `call` to the built-in `<prototype>.<method>`, with its incompatible-receiver
+ * TypeError: RequireInternalSlot, and (#8070) ValidateTypedArray, which checks no detached or out-of-bounds
+ * TypedArray yet as the realm has no detach and no resizable buffer.
+ */
+export function requireReceiverBrand(
+  b: ChainBuilders,
+  { instr, receiver, detached }: BuiltinCall,
+  brand: number,
+  prototype: string,
+  method: string,
+  whole: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const message = `Method ${prototype}.prototype.${method} called on incompatible receiver`;
+  return requireBrand(b, instr, receiver, receiverKinds(b, receiver, detached), brand, message, whole, result);
+}
 
 /**
  * The wrappers' method `name` called on `receiver` through `method`, read under that name (read under another name it
@@ -332,9 +388,12 @@ export function boundFunctionTest(
     answer: answer(record),
   };
 }
-/** (#7560) Whether a value of the program may be a bound function: the source spells `bind`. */
+/**
+ * (#7560) Whether a value of the program may be a bound function: the source spells `bind`, or (#8071) it holds the
+ * Promise family, whose resolving functions are bound functions.
+ */
 export const bindsFunctions = (program: LegalizationProgram): boolean =>
-  program.objects.prototypeMethodNames.has("bind");
+  program.objects.prototypeMethodNames.has("bind") || program.objects.realmFamilies.has("promise");
 
 /** The tests in turn, each answering where it holds, else `otherwise`; into the arm's result, of `resultType`. */
 export function builtinMethodChain(

@@ -4,7 +4,8 @@
  * at its source: one call of `ARRAY_LITERAL_HELPER` over the literal's length (an elision is a hole and counts, a
  * trailing comma does not), then each present element's index key and value, evaluated left to right onto the carrier
  * (`dynamicStoreOperand`, the one operand route of a stored value). The legalization writes it as ArrayCreate and the
- * defines (`arrayOf`). A spread element needs the iteration protocol: it refuses by name.
+ * defines (`arrayOf`). A spread element needs the iteration protocol: it refuses by name. Only the native dynamic lane
+ * reaches here: elsewhere the resolver does not give the literal to the realm (#8067).
  */
 import { ts } from "../ts-api.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";

@@ -26,7 +26,8 @@ import {
   RECORD_WIDTH,
   type RecordLayout,
   store,
-  valueSlot,
+  loadValue,
+  storeValue,
 } from "./compact-record-storage.js";
 
 const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
@@ -170,10 +171,6 @@ function initialRow(d: RecordLayout, keys: readonly RecordKey[], pending: number
   };
 }
 
-function setSlot(d: RecordLayout, owner: number, i: number, value: number): Instr[] {
-  return [get(owner), get(value), store(d.record, valueSlot(d, i))];
-}
-
 // This authenticated contract already proves distinct literal keys and no computed effects.
 // Check all parents before committing any write, even if a later key would invoke a setter.
 function fresh(
@@ -206,7 +203,7 @@ function fresh(
     ...parentGuard(d, keys, owner, parents),
     initialRow(d, keys, pending, last),
     ...install(d, owner, pending),
-    ...values.flatMap((value, i) => setSlot(d, owner, i, value)),
+    ...values.flatMap((value, i) => storeValue(d, owner, i, value, "append")),
     ...publish(d, owner, values.length),
   ];
 }
@@ -232,11 +229,7 @@ function readOrSet(d: RecordLayout, a: RecordAccess): Instr[] {
       get(owner),
       ...readKey(d, i),
       { op: "ref.eq" },
-      ifEmpty(
-        write
-          ? [get(owner), get(2), store(d.record, valueSlot(d, i)), n(1), ret]
-          : [get(owner), field(d.record, valueSlot(d, i)), ret],
-      ),
+      ifEmpty(write ? [...storeValue(d, owner, i, 2, "replace"), n(1), ret] : [...loadValue(d, owner, i), ret]),
     ]),
     ...(write ? [get(length), n(RECORD_WIDTH), { op: "i32.ge_u" } as const, brIf(scanDepth)] : count),
     ...(write ? [get(keyHash)] : [get(key), hash(d), tee(keyHash)]),
@@ -293,7 +286,7 @@ function readOrSet(d: RecordLayout, a: RecordAccess): Instr[] {
             get(length),
             n(i),
             { op: "i32.eq" },
-            ifEmpty([...setSlot(d, owner, i, 2), ...publish(d, owner, i + 1)]),
+            ifEmpty([...storeValue(d, owner, i, 2, "append"), ...publish(d, owner, i + 1)]),
           ]),
         ]
       : [{ op: "global.get", index: undefinedGlobal } as const, ret]),
@@ -330,20 +323,17 @@ function replacePair(d: RecordLayout, owner: number, position: number, previous:
     ifEmpty(decline),
     match(2, (i) => [n(i), set(position)]),
     match(1, (i) => [
-      get(owner),
-      field(d.record, valueSlot(d, i)),
+      ...loadValue(d, owner, i),
       tee(previous),
       { op: "ref.is_null" },
       ifEmpty(decline),
-      get(owner),
-      get(3),
-      store(d.record, valueSlot(d, i)),
+      ...storeValue(d, owner, i, 3, "replace"),
     ]),
     ...slots.flatMap((i): Instr[] => [
       get(position),
       n(i),
       { op: "i32.eq" },
-      ifEmpty([get(owner), get(4), store(d.record, valueSlot(d, i)), get(previous), ret]),
+      ifEmpty([...storeValue(d, owner, i, 4, "replace"), get(previous), ret]),
     ]),
     { op: "unreachable" },
   ];

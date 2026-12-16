@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // §23.1.3.13 `Array.prototype.indexOf` (and §23.1.3.20 `lastIndexOf`) take
 // `searchElement` as an ordinary parameter, so the zero-argument form is legal

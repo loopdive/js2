@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // §21.3.2.24/25: Math.max/min spread the iterable arguments. The generic
 // SpreadElement passthrough previously unwrapped `...arr` to `arr`, coercing

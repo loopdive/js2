@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Object-to-primitive coercion (#327)", () => {
   it("prefix ++ on any-typed plain object gives NaN", async () => {

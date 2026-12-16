@@ -7,7 +7,7 @@ import {
   compile,
   readFileSync,
   resolve,
-} from "./equivalence/helpers.js";
+} from "./equivalence/standalone-helpers.js";
 
 describe("coalesce operator type unification (#193)", () => {
   it("null string ?? default returns default", async () => {

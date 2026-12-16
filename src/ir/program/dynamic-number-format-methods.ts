@@ -4,7 +4,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { WRAPPER_DATA } from "./builtin-prototype-keys.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, realmErrorThen, typeErrorThen } from "./dynamic-realm-calls.js";
+import { rangeErrorAnswer, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
@@ -94,13 +94,7 @@ function formatDigits(
           b.branch(
             range,
             valid,
-            (t) =>
-              realmErrorThen(
-                { ...b, carrier: CARRIER },
-                "js.object.create-range-error",
-                `${method}() argument must be between ${significant ? 1 : 0} and 100`,
-                b.intrinsic(instr, "js.value.undefined", [], t),
-              ),
+            (t) => rangeErrorAnswer(b, instr, `${method}() argument must be between ${significant ? 1 : 0} and 100`, t),
             s,
             CARRIER,
           ),

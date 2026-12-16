@@ -11,15 +11,14 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
-import { branded, toIndex, unlessUndefined } from "./dynamic-buffer.js";
-import { defaultIteratedArray } from "./dynamic-for-of.js";
+import { branded } from "./dynamic-builtin-methods.js";
+import { toIndex, unlessUndefined } from "./dynamic-buffer.js";
+import { iteratorMethodOf, type IteratedLength } from "./dynamic-for-of.js";
 import { indexLoop } from "./dynamic-index-loop.js";
-import { unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { wellKnownSymbol } from "./dynamic-symbol.js";
+import { realmCall, requiresNew, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { I32, i32Const } from "./dynamic-value-chains.js";
-import { isOrdinaryObject } from "./dynamic-value-kinds.js";
+import { isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
@@ -94,18 +93,18 @@ function fromArrayLike(
 }
 
 /**
- * IterableToList of the Array `array` whose iterator is the default one (§7.4.12), into the fresh Array `result`:
- * every element is read before the first ToNumber, which may change the source.
+ * IterableToList of `source` whose iterator is the default one (§7.4.12), by the length it reads, into the fresh Array
+ * `result`: every element is read before the first ToNumber, which may change the source.
  */
-function listOf(b: ObjectStaticBuilders, instr: IrInstr, array: IrValueId, result: IrValueId): IrInstr[] {
+function listOf(b: ObjectStaticBuilders, source: IrValueId, lengthOf: IteratedLength, result: IrValueId): IrInstr[] {
   const length = b.fresh();
   return [
-    ...lengthOfArrayLike(b, instr, array, length).instrs,
+    ...lengthOf(source, length),
     realmCall("js.object.create-array", [length], result),
     ...eachIndex(b, length, (_, key) => {
       const [value, ok] = [b.fresh(), b.fresh()];
       return [
-        realmCall("js.object.get", [array, key, array], value),
+        realmCall("js.object.get", [source, key, source], value),
         realmCall("js.object.set", [result, key, value, result], ok),
       ];
     }),
@@ -113,10 +112,9 @@ function listOf(b: ObjectStaticBuilders, instr: IrInstr, array: IrValueId, resul
 }
 
 /**
- * The object `source` (§23.2.5.1 step 6): a realm ArrayBuffer is viewed; an Array with its default iterator is
- * listed, then copied; a TypedArray, or an object without `@@iterator`, is read as an array-like. Another iterable,
- * and an object whose `@@iterator` the realm cannot resolve, are not modelled. A function carries no realm brand
- * (`js.object.has-brand` reads an ordinary object's flags), so it is only ever the array-like or iterable case.
+ * The object `source` (§23.2.5.1 step 6): a realm ArrayBuffer is viewed; an object with a default iterator the realm
+ * runs is listed, then copied; an object without `@@iterator` is read as an array-like (`iteratorMethodOf`, whose
+ * aborts name any other).
  */
 function fromObject(
   b: ObjectStaticBuilders,
@@ -124,45 +122,22 @@ function fromObject(
   element: IrValueId,
   args: readonly IrValueId[],
   result: IrValueId,
-  isFunction: boolean,
+  kind: CarrierKind,
 ): IrInstr[] {
   const source = args[0]!;
   const copy =
     (from: IrValueId): Arm =>
     (r) =>
       fromArrayLike(b, instr, element, from, r);
-  const array: Arm = (r) => {
-    const [values, list] = [b.fresh(), b.fresh()];
-    return [...defaultIteratedArray(b, instr, source, values), ...listOf(b, instr, values, list), ...copy(list)(r)];
-  };
-  const other: Arm = (r) => {
-    const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
-    const unresolved = unmodelledKeyPath(b, instr, source, key, false);
-    const read: Arm = (s) => [
-      realmCall("js.object.get", [source, key, source], method),
-      ...b.anyKind(instr, ["undefined"], method, absent),
-      b.branch(absent, copy(source), (t) => b.abort(instr, "a TypedArray from an iterable object", t), s, CARRIER),
-    ];
-    return [
-      ...wellKnownSymbol(b, "iterator", key),
-      ...unresolved.instrs,
-      b.branch(
-        unresolved.unmodelled,
-        (s) => b.abort(instr, "a TypedArray from an object whose @@iterator the realm does not know", s),
-        read,
-        r,
-        CARRIER,
-      ),
-    ];
-  };
-  if (isFunction) return other(result);
-  return branded(
-    b,
-    source,
-    REALM_BRAND.arrayBuffer,
-    (r) => fromBuffer(b, instr, element, args, r),
-    branded(b, source, REALM_BRAND.array, array, branded(b, source, REALM_BRAND.typedArray, copy(source), other)),
-  )(result);
+  const listed =
+    (length: IteratedLength): Arm =>
+    (r) => {
+      const list = b.fresh();
+      return [...listOf(b, source, length, list), ...copy(list)(r)];
+    };
+  const iterate = iteratorMethodOf(b, instr, source, kind, "a TypedArray", listed, copy(source));
+  if (kind === "function") return iterate(result);
+  return branded(b, source, REALM_BRAND.arrayBuffer, (r) => fromBuffer(b, instr, element, args, r), iterate)(result);
 }
 
 /**
@@ -188,9 +163,7 @@ function typedArrayConstruction(
     first,
     result,
     (kind, r) =>
-      isOrdinaryObject(kind) || kind === "function"
-        ? fromObject(b, instr, element, args, r, kind === "function")
-        : ofLength(r),
+      isOrdinaryObject(kind) || kind === "function" ? fromObject(b, instr, element, args, r, kind) : ofLength(r),
     b.kinds.kindsOf(first),
     CARRIER,
   );
@@ -204,7 +177,8 @@ export function dynamicTypedArrayConstruction(
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;
-  if (instr.kind !== "dyn.construct") return typeErrorAnswer(b, instr, `Constructor ${ctor} requires 'new'`, result);
+  const withoutNew = requiresNew(b, instr, ctor, result);
+  if (withoutNew) return withoutNew;
   const element = b.fresh();
   return [
     i32Const(TYPED_ARRAY_CONSTRUCTORS.indexOf(ctor), element),

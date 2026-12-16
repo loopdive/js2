@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
-import { compile, wrapExports } from "../src/index.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 describe("#1058 array filter structural-union callbacks", () => {
   it("preserves a union member passed to an open structural predicate", async () => {
@@ -30,8 +29,6 @@ describe("#1058 array filter structural-union callbacks", () => {
       `,
       {
         fileName: "issue-1058-array-filter-structural-union.ts",
-        target: "gc",
-        platform: "node",
         skipSemanticDiagnostics: true,
       },
     );
@@ -41,7 +38,7 @@ describe("#1058 array filter structural-union callbacks", () => {
     const imports = result.importObject ?? {};
     const { instance } = await WebAssembly.instantiate(result.binary, imports);
     (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    const exports = wrapExports(instance, { signatures: result.exportSignatures });
+    const exports = jsFacingExports(result, instance);
 
     expect(exports.count()).toBe(1);
     expect(exports.selectedName()).toBe("kept");

@@ -1,7 +1,8 @@
 ---
 id: 8052
 title: "Prepared linear: `runtime callable __ir_array_literal has no canonical declaration` crash"
-status: ready
+status: done
+completed: 2026-12-16
 created: 2026-12-16
 updated: 2026-12-16
 priority: high
@@ -34,13 +35,32 @@ The same program compiles on standalone (WasmGC).
 
 ## Implementation Plan
 
-- Find where the linear projection's runtime ABI declares runtime callables. The array literal runtime callable is
-  requested by the lowered body but not declared for the linear backend.
-- Either declare it for linear (if the linear runtime has an array literal implementation) or refuse at select with
-  a named linear gap. Never throw an invariant error.
+Measured on main `8705b0ba` with `.tmp/suite-probe.mts linear` (the #8046 suite probe): 5 of 24 benchmarks throw
+`runtime callable runtime|18:__ir_array_literal has no canonical declaration` (`array/push-pop`, `array/reverse`,
+`mixed/matrix-multiply`, `mixed/sieve`, `string/startsWith-endsWith`).
+
+Root cause: `prepareOrdinaryObjectAccessResolver` answers `preparedRealmLiteral` on every lane, so `lowerArrayLiteral`
+lowers each owned array literal through `lowerPreparedArrayLiteral` (#7579) into a call of `ARRAY_LITERAL_HELPER`.
+Only the native dynamic lane (WasmGC standalone) runs the dynamic-value legalization that rewrites that call into
+ArrayCreate and defines (`dynamicArrayLiteral`). Linear has no dynamic carrier (`js.number.box` is unavailable there)
+and no `vec` on the Prepared path (with the realm literal switched off it refuses with `resolver cannot register vec`),
+so no linear array-literal implementation exists to declare. The helper call reached the program driver undeclared.
+
+Fix (module `src/ir/prepared-array-literal.ts`, next to the existing spread refusal):
+
+- `lowerPreparedArrayLiteral` refuses the unit by name (`array-representation-unsupported`,
+  `array literal on a lane without the realm's array`) unless `onPreparedDynamicLane(host)`; the same lane predicate
+  the other Prepared lowerings ask (`dynamic-comparison-lowering.ts`, `switch-dispatch.ts`). The two refusals share one
+  throw. A real linear implementation needs the dynamic carrier on linear first: out of scope here.
 
 Acceptance:
 
-- `array/push-pop` (JS form) on linear either compiles and returns the JS reference value, or is refused with a
-  named gap.
-- A regression test; no test262 IR-path regression on either backend.
+- `array/push-pop` (JS form) on linear is refused with a named gap instead of throwing; standalone unchanged.
+- Regression test `tests/issue-8052-prepared-linear-array-literal.test.ts`.
+- Code quality: one lane check at the literal's own lowering, reusing `onPreparedDynamicLane`; no new helper.
+
+## Result
+
+- Suite probe, linear: 0/24 pass before and after; THROW rows 5 -> 0 (all five are now the named refusal
+  `run:array-representation-unsupported`). Standalone probe unchanged (3/24).
+- `check:prepared-bytes`: see the PR body.

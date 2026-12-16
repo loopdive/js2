@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { STRING_ELEMENTS, arrayLikeReceiver, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { STRING_ELEMENTS, indexKey, type Elements, type ElementsOf } from "./dynamic-array-like.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -11,16 +11,24 @@ import { appendText, emptyText } from "./slot-instrs.js";
 
 const METHOD = "join";
 
-/** Array.prototype.join (including borrowed calls) reads the actual receiver before visiting its indexed properties. */
-export function arrayJoin(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const join = (object: IrValueId) => (r: IrValueId) => joinElements(b, call.instr, object, call.args[0], r);
-  return arrayLikeReceiver(b, call, METHOD, STRING_ELEMENTS, join, result);
-}
+/**
+ * Array.prototype.join (including borrowed calls), and (#8070) %TypedArray.prototype%.join over `elementsOf`, reads the
+ * actual receiver before visiting its indexed properties.
+ */
+export const arrayJoin =
+  (elementsOf: ElementsOf) =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const elements = elementsOf(b, call, METHOD);
+    const join = (object: IrValueId) => (r: IrValueId) =>
+      joinElements(b, call.instr, elements, object, call.args[0], r);
+    return elements.receive(join, result, STRING_ELEMENTS);
+  };
 
 /** Length is snapshotted before separator conversion. Every index uses ordinary Get, including holes. */
 function joinElements(
   b: ObjectStaticBuilders,
   instr: IrInstr,
+  elements: Elements,
   object: IrValueId,
   separator: IrValueId | undefined,
   result: IrValueId,
@@ -50,7 +58,7 @@ function joinElements(
     ];
   };
   return [
-    ...lengthOfArrayLike(b, instr, object, length).instrs,
+    ...elements.length(object, length),
     ...separatorConversion(),
     numberConst(0, zero),
     ...emptyText(b, output),

@@ -24,7 +24,7 @@ import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
-import { GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -111,6 +111,8 @@ import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
+import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/wasmgc/values/string-affix-body.js";
+import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
@@ -173,6 +175,9 @@ import {
 } from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
+import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
+import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
@@ -189,7 +194,8 @@ import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/r
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
-export interface NativeSourceObjectDependencies extends CollectionStorageDependencies {
+export interface NativeSourceObjectDependencies
+  extends CollectionStorageDependencies, GeneratorStorageDependencies, ProxyDependencies, PromiseDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
@@ -363,20 +369,25 @@ function sourceFunctionInit(
   methodBagType?: number,
 ) {
   const key = literalKey(tx, dependencies);
+  const kernel = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
+  // (#8038) A realm that holds generator functions holds %GeneratorPrototype%.
+  const generatorPrototype = kernel.objects.find(({ id }) => id === GENERATOR_PROTOTYPE_ID)?.global;
   return buildSourceFunctionInitDefinition({
-    kernel: nativeBuiltinFunctionOperands(tx, dependencies.kernel),
+    kernel,
     create: createOperands(dependencies),
     prototypeKey: key("prototype"),
     constructorKey: key("constructor"),
     callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
     ...(methodBagType !== undefined && { methodBagType }),
+    ...(generatorPrototype !== undefined && { generatorPrototype }),
   });
 }
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-function arrayTailBody(kind: "read" | "pop" | "push"): Body {
-  return ({ kernel, arrays }, tx) => {
+function arrayOperation(kind: "read" | "pop" | "push" | "index" | "field"): Row {
+  const params = kind === "pop" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
+  const body: Body = ({ kernel, arrays }, tx) => {
     const miss: SourceObjectDefinition = { locals: [], body: [{ op: "ref.null.extern" }] };
     if (!arrays) return miss;
     const operands = nativeBuiltinFunctionOperands(tx, kernel);
@@ -388,6 +399,7 @@ function arrayTailBody(kind: "read" | "pop" | "push"): Body {
       defineData: operands.defineDataBody,
     });
   };
+  return { signature: { params, results: [EXTERNREF] }, body };
 }
 
 function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "terminator" | "trivia"): Body {
@@ -467,6 +479,16 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
 });
+/** (#8056) startsWith's and endsWith's comparison at a clamped position, one body per anchor. */
+const stringAffixRow = (affix: StringAffix): Row => ({
+  signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
+  body: ({ kernel, flatten }, tx) =>
+    buildStringAffixDefinition(
+      nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+      flatten.flatten.handle,
+      affix,
+    ),
+});
 /** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
 const stringCaseRow: Row = {
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -522,8 +544,11 @@ const ROWS = {
     binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
     literals: ["lastIndex"],
   },
+  // (#8056) Serving the brand test reserves the RegExp storage, whose `create` writes `lastIndex`: a program that holds
+  // the family only through RegExp.prototype or the constructor creates no RegExp, but the storage still needs the key.
   "js.object.is-regexp": {
     binds: ({ regexp }) => regexp?.isRegExp ?? fail("missing RegExp storage"),
+    literals: ["lastIndex"],
   },
   // (#7699) The flags, the run-time compile and its SyntaxError, then the object `create-regexp` builds.
   "js.object.construct-regexp": {
@@ -668,6 +693,9 @@ const ROWS = {
     },
   },
   ...COLLECTION_STORAGE_ROWS,
+  ...GENERATOR_STORAGE_ROWS,
+  ...PROXY_ROWS,
+  ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {
     signature: {
       params: [
@@ -809,6 +837,16 @@ const ROWS = {
       const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
       return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
+  },
+  "js.object.string-starts-with": stringAffixRow("start"),
+  "js.object.string-ends-with": stringAffixRow("end"),
+  "js.object.string-repeat": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) =>
+      buildStringRepeatDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+      ),
   },
   "js.object.string-primitive-index": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
@@ -1053,18 +1091,11 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
-  "js.object.try-array-push-one": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: arrayTailBody("push"),
-  },
-  "js.object.try-array-pop": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: arrayTailBody("pop"),
-  },
-  "js.object.try-array-tail-read": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: arrayTailBody("read"),
-  },
+  "js.object.try-array-push-one": arrayOperation("push"),
+  "js.object.try-array-pop": arrayOperation("pop"),
+  "js.object.try-array-tail-read": arrayOperation("read"),
+  "js.object.try-array-index-read": arrayOperation("index"),
+  "js.object.try-element-field-read": arrayOperation("field"),
   "js.object.try-copy-own-data": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "copy"),
@@ -1264,6 +1295,7 @@ const ROWS = {
         ownKeys: kernel.functions.ownKeys.handle,
         ownDescriptor: kernel.functions.ownDescriptor.handle,
         anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
       }),
   },
   "js.object.key-list-length": {

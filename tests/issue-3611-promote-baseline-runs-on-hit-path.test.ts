@@ -88,7 +88,8 @@ describe("#3611 promote-baseline must survive the #3448 HIT path", () => {
 
 describe("#3611 the standalone baseline keeps a live writer", () => {
   it("retires the host cache writer; the common promotion runs on the daily schedule (#7551, #7616)", () => {
-    expect(job("write-run-cache-bot")).toContain("if: false # Retired host cache writer");
+    // (#8057) The retired host cache writer job is deleted.
+    expect(WF).not.toContain("\n  write-run-cache-bot:\n");
     const code = promote
       .split("\n")
       .filter((line) => !/^\s*#/.test(line))
@@ -102,11 +103,8 @@ describe("#3611 the standalone baseline keeps a live writer", () => {
     expect(condition).toContain("needs.merge-report.result == 'success'");
   });
 
-  it("is a different job from the one carrying the raise", () => {
-    // The two names differ by a few words and mislead a reader skimming a run
-    // summary: one `promote …` job was green on all 30 runs, and it is not the
-    // one that raises the mark.
-    expect(WF).toContain("promote root baseline + cache per-SHA for queue merge");
-    expect(promote).not.toContain("promote root baseline + cache per-SHA");
+  it("is the only promote job left (the look-alike host writer is deleted, #8057)", () => {
+    expect(WF).not.toContain("promote root baseline + cache per-SHA for queue merge");
+    expect(promote).toContain("name: promote merged report to main baseline");
   });
 });

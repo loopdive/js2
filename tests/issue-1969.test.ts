@@ -4,8 +4,7 @@
 // NaN) instead of `[1,2,...x]`. §23.1.3.1.1 IsConcatSpreadable step 2: a true
 // Array (or a WasmGC vec — the compiled form of one) is ALWAYS spread.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string): Promise<unknown> {
   const result = await compile(src, { skipSemanticDiagnostics: true });

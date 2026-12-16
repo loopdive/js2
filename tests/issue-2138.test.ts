@@ -25,8 +25,8 @@
 //      selector↔builder capability drift (#2135).
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
-import { compile, type CompileResult } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { type CompileResult } from "../src/index.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function compileFlag(on: boolean, src: string): Promise<CompileResult> {
   // (#3143) IR-first is default-ON: only the explicit "0"/"false" escape

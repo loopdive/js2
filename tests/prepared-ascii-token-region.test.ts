@@ -200,13 +200,11 @@ it("keeps the original getter property access and its exact Prepared intent", ()
   const [region] = regionPlans(ast.entryFile);
   const stack = region?.punctuation?.keys.find(({ code }) => code === 40)?.token;
   expect(stack).toBeDefined();
-  const ordinary = prepareOrdinaryObjectAccessResolver(
-    ast.checker,
-    ast.sourceFiles,
-    ast.entryFile.statements,
-    () => false,
-    () => false,
-  );
+  const ordinary = prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, ast.entryFile.statements, {
+    carries: () => false,
+    needsDynamicCarrier: () => false,
+    realmOwnsLiterals: true,
+  });
   expect(ordinary.preparedOrdinaryPropertyRead(stack!)).toEqual({
     key: "stack",
     resultType: { kind: "val", val: { kind: "f64" } },

@@ -14,6 +14,7 @@
  * without legacy storage), and a statement's own temporaries stay inside it.
  */
 import { ts } from "../ts-api.js";
+import { completesWithUndefined } from "../frontend/eval/script.js";
 import { IrFunctionBuilder } from "./builder.js";
 import {
   emitFunctionDeclarationValues,
@@ -21,6 +22,8 @@ import {
   type FunctionValueHost,
 } from "./function-declaration-values.js";
 import { emitRealmBuiltinCaller } from "./realm-builtin-caller.js";
+import { irRuntimeFuncRef } from "./callable-bindings.js";
+import { REALM_DRAIN_JOBS_HELPER } from "./program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { IrFuncRef, IrValueId } from "./nodes.js";
 import { IrInvariantError } from "./outcomes.js";
@@ -38,6 +41,8 @@ export interface ModuleInitResolver {
   moduleInitFunctionValues?(): readonly FunctionDeclarationValue[];
   /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */
   realmBuiltinCaller?(): boolean;
+  /** (#8071) The program may enqueue promise jobs: the initializer ends with their drain. */
+  realmJobs?(): boolean;
 }
 
 /** The slice of the `<module-init>` lowering context this module reads and extends. */
@@ -60,13 +65,18 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
 ): readonly IrValueId[] {
   if (!lowerCompletion) {
     lowerModuleInitStatements(statements, cx, lowerStatement);
+    if (cx.resolver?.realmJobs?.() === true) cx.builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
     return [];
   }
   const tail = statements.at(-1);
-  if (!tail || !ts.isExpressionStatement(tail))
+  if (tail && ts.isExpressionStatement(tail)) {
+    lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
+    return [lowerCompletion(tail.expression, cx)];
+  }
+  if (!completesWithUndefined(statements))
     throw new IrInvariantError("selection-preparation-mismatch", "build", "eval source lost its final expression");
-  lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
-  return [lowerCompletion(tail.expression, cx)];
+  lowerModuleInitStatements(statements, cx, lowerStatement);
+  return [cx.builder.emitDynUndefined()];
 }
 
 function lowerModuleInitStatements<C extends ModuleInitChunkHost>(

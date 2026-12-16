@@ -1389,6 +1389,10 @@ function materializePhysicalProgram(
       exceptionTag,
       (record.nativeRealm?.description.intrinsics.length ?? 0) > 0,
     );
+    const box = nativePack?.number?.booleanBoxes;
+    const check = nativePack?.number?.dynamicValues?.toBoolean;
+    if (box?.mode === "interned" && check)
+      module.invocationContext.booleanDemand = { check: check.handle, box: box.boxBoolean.handle };
   }
 
   // 4. Lower every physical body into its reserved slot.
@@ -1413,6 +1417,7 @@ function materializePhysicalProgram(
       exceptionTag,
       lane: nativePack,
       errors: nativeErrorOwner(realm?.substrate, invocationPack)?.errors,
+      generators: realmInventory?.generators,
       assertAccepted: (): void => {
         if (
           acceptances.get(accepted) !== record ||

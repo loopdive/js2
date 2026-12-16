@@ -8,7 +8,9 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
+import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
+import { outlineFailureArms } from "./cold-branches.js";
 
 /** Complete the backend-only projection before the compiler encodes its standalone module. */
 export function finalizeInternalGcProgram<
@@ -16,7 +18,9 @@ export function finalizeInternalGcProgram<
 >(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
   const closed = internalGcCarriers(mod);
   if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
-  return fusePropertyReads(mod, liftInvocationContext(closed), profiling);
+  return fusePropertyReads(mod, liftInvocationContext(closed), profiling, (fused) =>
+    specializeNumberRegions(mod, outlineFailureArms(fused)),
+  );
 }
 
 const ANY: ValType = { kind: "anyref" };

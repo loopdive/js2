@@ -9,20 +9,7 @@
 // (`Array.prototype.filter` 15.4.4.20-9-{2,3,4}).
 
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-/** The eval is never executed; its provider imports only need to link. */
-function stubRuntimeEval(binary: Uint8Array, imports: Record<string, any>): void {
-  const stub: Record<string, () => never> = {};
-  for (const entry of WebAssembly.Module.imports(new WebAssembly.Module(binary))) {
-    if (entry.module !== "js2wasm:runtime-eval") continue;
-    stub[entry.name] = () => {
-      throw new Error(`unexpected runtime-eval call: ${entry.name}`);
-    };
-  }
-  if (Object.keys(stub).length > 0) imports["js2wasm:runtime-eval"] = stub;
-}
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
 async function runScript(body: string): Promise<number> {
   const source = `
@@ -38,13 +25,9 @@ async function runScript(body: string): Promise<number> {
   });
   expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
   expect(result.targetProfile?.nativeRegime).toBe(true);
-  const logs: string[] = [];
-  const consoleProxy = { ...console, log: (...values: unknown[]) => void logs.push(values.join(" ")) };
-  const imports = buildImports(result.imports, { console: consoleProxy }, result.stringPool) as Record<string, any>;
-  stubRuntimeEval(result.binary, imports);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (imports as { setInstance?: (instance: WebAssembly.Instance) => void }).setInstance?.(instance);
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
   (instance.exports as { __module_init?: () => void }).__module_init?.();
+  const logs = readStandaloneStdout(instance);
   expect(logs).toHaveLength(1);
   return Number(logs[0]);
 }

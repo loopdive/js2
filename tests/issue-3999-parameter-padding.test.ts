@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 describe("#3999 — styled-components validation regressions", () => {
   it("keeps a shadowing loop variable separate from an outer captured binding", async () => {

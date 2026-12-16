@@ -1,7 +1,8 @@
 ---
 id: 8051
 title: "Prepared: string-builder invariant crash on a `s += a[i]` loop in a typed function"
-status: ready
+status: done
+completed: 2026-12-16
 created: 2026-12-16
 updated: 2026-12-16
 priority: high
@@ -41,15 +42,49 @@ Replacing the loop with `const input = chunks.join("")` compiles, and the progra
 
 ## Implementation Plan
 
-- Reduce the repro without Acorn first. The guess, not yet verified, is that the `chunks[c]` element read (a
-  dynamic or non-owned string) is the trigger.
-- Find the string-builder slot planning that claims `input` as an owned-append builder, and the write it does not
-  model.
-- Fix the claim, so a write the builder cannot own leaves the slot an ordinary string slot, or refuse at select.
-  Never claim the slot and then throw.
+Reduced repro (no Acorn, one TS entry, no JS sibling needed), measured on main `8705b0ba`:
+
+```ts
+export function run(n: number): number {
+  const chunks = ["var a = 1; ", "function f(x) { return x + a; }"];
+  let input = "";
+  for (let c = 0; c < chunks.length; c++) input += chunks[c];
+  return input === "var a = 1; function f(x) { return x + a; }" ? n : -1;
+}
+```
+
+`compileMulti({ "entry.ts": … }, "entry.ts", { target: "standalone", wholeProgram: prepared-program-required })`
+throws the invariant (twice: both writes of slot 0 fail the check).
+
+Root cause: on the Prepared lane `chunks[c]` reads the realm array, so `input` is in `cx.dynamicStringLocals` and
+`lowerVariableDeclaration` widens it to the dynamic carrier (`widenDynamic`). Its slot then stores `externref`, its
+initializer is `coerce.to_externref("")`, and `input += …` takes the dynamic compound arm (`dynamicCompoundStep`).
+`bindLocalName` still asked `stringBuilderRole`, which reads only the checker-level owned-append proof
+(`collectOwnedStringAppendSymbols`), so the slot was declared a `stringBuilder` (#7291) whose writes are neither `""`
+nor an owned `string.concat`; `verifyStringBuilderSlots` then threw.
+
+Fix (module `src/ir/from-ast.ts`, the slot-role decision itself):
+
+- `bindLocalName` asks `stringBuilderRole` only when the slot's logical type (`representation.asType`, what
+  identifier reads see) is `string`. A dynamic-widened binding stays an ordinary carrier slot. Nothing is claimed and
+  withdrawn; no new helper; the presize bound is not lowered for a non-builder; `from-ast.ts` stays at its LOC
+  budget (the doc comment of `stringBuilderRole` states the contract).
 
 Acceptance:
 
-- The reduced repro compiles and produces the same string as Node.
-- The test lands as a regression test.
-- No `check:prepared-bytes` change outside string-builder programs; no test262 IR-path regression.
+- The reduced repro compiles and returns the JS value (regression test
+  `tests/issue-8051-prepared-dynamic-string-builder.test.ts`; throws on base, passes on the branch).
+- #7291 / #3744 builder tests unchanged; `check:prepared-bytes` identical; no test262 IR-path regression on a sample.
+- Code quality: one guard at the role decision, no duplicate predicate, no change to the verifier.
+
+## Result
+
+- Regression test passes (fails on base with `PreparedIrProgramInvariantError`).
+- `tests/issue-7291-ir-string-builder-locals.test.ts`, `tests/issue-3744-ir-owned-append-string-builder.test.ts`:
+  28/28 pass.
+- `npm run -s check:prepared-bytes`: 805 programs, output identical to base (diff empty).
+- Suite probe (`benchmarks/suites`, standalone): 3/24 before and after, same rows (the suite has no dynamic-widened
+  builder).
+- test262 IR path, standalone, ES5 sample (compound assignment, addition, `String.prototype.concat/charAt/substring`,
+  `Array.prototype.join`, `for` statements; 289 files): base 267 pass, branch 267 pass, no per-test verdict change
+  (two `compile_timeout`s in the first branch run under load 16 passed on a rerun).

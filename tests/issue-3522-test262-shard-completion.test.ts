@@ -29,7 +29,6 @@ function job(workflow: string, name: string): string {
 describe("#3522 Test262 shard completion evidence", () => {
   it("gives every shard-producing Vitest parent a 1 GiB heap", () => {
     expect(job(sharded, "test262-shard")).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
-    expect(job(sharded, "test262-shard-mg")).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
     expect(job(refresh, "test262-shard")).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
   });
 
@@ -48,7 +47,6 @@ describe("#3522 Test262 shard completion evidence", () => {
       expect(workflowJob).toContain("run tests/test262-chunk-dynamic.test.ts");
       expect(workflowJob).not.toContain("TEST262_TOTAL_CHUNKS");
     }
-    expect(job(sharded, "test262-shard-mg")).toContain("TEST262_CHUNK_TOTAL: ${{ matrix.chunk_total }}");
   });
 
   it("writes the completion marker only from the shard afterAll hook", () => {
@@ -68,7 +66,6 @@ describe("#3522 Test262 shard completion evidence", () => {
   it("rejects a missing marker before any shard workflow accepts exit code 1", () => {
     for (const [label, workflowJob] of [
       ["static", job(sharded, "test262-shard")],
-      ["merge-group", job(sharded, "test262-shard-mg")],
       ["refresh", job(refresh, "test262-shard")],
     ] as const) {
       expect(workflowJob, label).toContain(

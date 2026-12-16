@@ -118,6 +118,10 @@ export interface NativeBuiltinFunctionDependencies {
   readonly regexp?: TypeReservation;
   /** (#7932) Where the realm holds the buffer family: the carrier of an ArrayBuffer and a DataView. */
   readonly buffer?: TypeReservation;
+  /** (#8038) Where the realm holds generator objects: their carrier. */
+  readonly generator?: TypeReservation;
+  /** (#8071) Where the realm holds promises: their carrier. */
+  readonly promise?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
   readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
@@ -171,6 +175,8 @@ export interface NativeBuiltinFunctionReservations {
   readonly entries: readonly Entry[];
   readonly functions: Readonly<Record<FunctionRole, FunctionReservation>>;
   readonly stringVirtualOwn?: FunctionReservation;
+  /** (#8045) Where a for-in can walk the global object: `ownKeys` without the identity-only refusal. */
+  readonly storedOwnKeys?: FunctionReservation;
   readonly indexKey?: FunctionReservation;
   readonly globals: {
     readonly realm: GlobalReservation;
@@ -230,6 +236,8 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "regexp",
           "collection",
           "buffer",
+          "generator",
+          "promise",
           "algorithms",
           "indexKey",
         ].includes(key),
@@ -292,17 +300,23 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     )
       fail("a keyed collection is not an ordinary carrier with its private entry slots");
   }
-  if (d.buffer) {
-    const shape = d.buffer.object;
-    if (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true)
-      fail("the buffer carrier is not a final subtype of the ordinary carrier");
+  for (const [name, carrier] of [
+    ["buffer", d.buffer],
+    ["generator", d.generator],
+    ["promise", d.promise],
+  ] as const) {
+    const shape = carrier?.object;
+    if (shape && (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true))
+      fail(`the ${name} carrier is not a final subtype of the ordinary carrier`);
   }
   const subtyped =
     wrapperSubtypes ||
     d.date !== undefined ||
     d.regexp !== undefined ||
     d.collection !== undefined ||
-    d.buffer !== undefined;
+    d.buffer !== undefined ||
+    d.generator !== undefined ||
+    d.promise !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
@@ -356,6 +370,9 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
     ...partialOwnKeys,
   ]),
 ];
+/** (#8045) Whether a for-in can walk the realm's global object (`NativeBuiltinObject.globalEnumeration`). */
+const enumeratesGlobal = (requests: NativeBuiltinFunctionRequests): boolean =>
+  requests.requirements.objects?.some((row) => row.globalEnumeration) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
   return [
@@ -363,6 +380,7 @@ function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: bool
     ...["realm", "object-prototype", "state", "realm-ready"].map((role) => key + ":global:" + role),
     ...functionRoles.map((role) => key + ":function:" + role),
     ...(holdsString ? [key + ":function:stringVirtualOwn"] : []),
+    ...(enumeratesGlobal(requests) ? [key + ":function:storedOwnKeys"] : []),
     ...requests.requirements.intrinsics.flatMap((row) =>
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
@@ -380,6 +398,8 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.collection) tx.assertTypeReservation(d.collection);
   if (d.regexp) tx.assertTypeReservation(d.regexp);
   if (d.buffer) tx.assertTypeReservation(d.buffer);
+  if (d.generator) tx.assertTypeReservation(d.generator);
+  if (d.promise) tx.assertTypeReservation(d.promise);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
   const holdsString = d.wrappers?.selectors.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")) === true;
@@ -481,6 +501,9 @@ export function reserveNativeBuiltinFunctionResources(
         results: [{ kind: "ref_null", typeIdx: entryRef.typeIdx }],
       })
     : undefined;
+  const storedOwnKeys = enumeratesGlobal(d.requests)
+    ? tx.reserveFunction(key + ":function:storedOwnKeys", key + ":storedOwnKeys", signature("ownKeys"))
+    : undefined;
   const globals = Object.freeze({ realm, objectPrototype, state, realmReady });
   const objects = Object.freeze(
     (d.requests.requirements.objects ?? []).map(({ id }) =>
@@ -504,6 +527,7 @@ export function reserveNativeBuiltinFunctionResources(
     entries: Object.freeze(entries),
     functions,
     ...(stringVirtualOwn && { stringVirtualOwn }),
+    ...(storedOwnKeys && { storedOwnKeys }),
     ...(d.indexKey && { indexKey: d.indexKey }),
     globals,
     objects,
@@ -521,6 +545,7 @@ export function reserveNativeBuiltinFunctionResources(
     functions: Object.freeze([
       ...Object.values(functions),
       ...(stringVirtualOwn ? [stringVirtualOwn] : []),
+      ...(storedOwnKeys ? [storedOwnKeys] : []),
       ...entries.flatMap((row) => [row.algorithm, row.lifted, row.getter]),
       ...(unmodelled ? [unmodelled.dispatch, ...unmodelled.rows.map((row) => row.abort)] : []),
       ...(d.errorCreate ? [d.errorCreate] : []),
@@ -680,7 +705,10 @@ function operands(
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
     partialObjectShapes: (pack.requests.requirements.objects ?? []).flatMap((row, index) => {
-      const initialKeys = row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
+      // (#8045) An enumerated global object's prototype is known too; its storage misses only the keys it lists.
+      const initialKeys = row.globalEnumeration
+        ? Object.values(row.globalEnumeration).flat()
+        : row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
       if (!initialKeys) return [];
       const omitted = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
       return [
@@ -716,6 +744,7 @@ function operands(
     writeOwn: pack.functions.writeOwn.handle,
     getPrototypeOf: pack.functions.getPrototypeOf.handle,
     lookup: pack.functions.lookup.handle,
+    arrayIndex: pack.functions.arrayIndex.handle,
     ...(pack.stringVirtualOwn && { stringVirtualOwn: pack.stringVirtualOwn.handle }),
     isExtensible: pack.functions.isExtensible.handle,
     ...(pack.requests.requirements.nonExtensibleObjects && { nonExtensibleObjects: true as const }),
@@ -732,6 +761,7 @@ function operands(
         ),
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
+    ...(owner.dependencies.generator && { generatorFunctions: true as const }),
   };
 }
 /**
@@ -856,6 +886,7 @@ export function fillNativeBuiltinFunctionResources(
         }
       : undefined;
   fill("ownKeys", buildBuiltinFunctionOwnKeys(d, stringKeys));
+  if (pack.storedOwnKeys) tx.fillFunction(pack.storedOwnKeys, buildBuiltinFunctionOwnKeys(d, stringKeys, "stored"));
   fill("lookup", buildBuiltinFunctionLookup(d));
   fill("get", buildBuiltinFunctionGet(d));
   fill("has", buildBuiltinFunctionHas(d));
