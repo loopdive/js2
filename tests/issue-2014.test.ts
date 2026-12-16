@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // #2014 — numeric-key element access on a struct/any receiver.
 // `o[2]` / `o[i]` on `{ 2: "two" }` returned undefined while `o["2"]` worked:

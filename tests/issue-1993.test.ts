@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileAndRunHost as compileAndRun } from "./helpers/compile.js";
+import { compileToWasm as compileAndRun } from "./equivalence/standalone-helpers.js";
 
 // #1993 — default (no-comparator) Array.prototype.sort compares by ToString
 //         (§23.1.3.30), so [10,9,1,100].sort() is lexicographic, not numeric.

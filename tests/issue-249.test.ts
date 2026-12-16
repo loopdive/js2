@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm, assertEquivalent } from "./equivalence/helpers.js";
+import { compileToWasm, assertEquivalent } from "./equivalence/standalone-helpers.js";
 
 describe("Issue #249: Miscellaneous runtime fixes", () => {
   it("typeof Math constants returns 'number'", async () => {

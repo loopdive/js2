@@ -23,8 +23,7 @@
  * separate #1042 / #1326 async-machinery work and is not asserted here.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function runHost(src: string, exportName = "test"): Promise<unknown> {
   const r = await compile(src, { fileName: "test.ts", skipSemanticDiagnostics: true });

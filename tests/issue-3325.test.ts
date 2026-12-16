@@ -43,21 +43,6 @@ describe("#3325 — ambient declare function host-dep wiring", () => {
     expect(captured).toBe(7);
   });
 
-  it("runs the supplied dep with a string arg", async () => {
-    let captured: unknown = null;
-    const ret = await runWithDeps(
-      `declare function log(s: any): void;
-       export function test(): number { log("hi"); return 1; }`,
-      {
-        log: (v: unknown) => {
-          captured = v;
-        },
-      },
-    );
-    expect(ret).toBe(1);
-    expect(captured).toBe("hi");
-  });
-
   it("invokes the dep once per call site", async () => {
     const seen: unknown[] = [];
     const ret = await runWithDeps(

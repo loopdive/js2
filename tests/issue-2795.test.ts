@@ -12,26 +12,16 @@
 // a post-instantiation export call.
 
 import { describe, it, expect } from "vitest";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
-import { compile } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
 /** Compile `src`, instantiate, and capture everything top-level `console.log` prints. */
 async function runAndCaptureLog(src: string): Promise<string[]> {
   const result = await compile(src, { skipSemanticDiagnostics: true });
   if (!result.success) throw new Error(`compile failed: ${result.error}`);
-  const lines: string[] = [];
-  const origLog = console.log;
-  // eslint-disable-next-line no-console
-  console.log = (...args: unknown[]) => lines.push(args.map((a) => String(a)).join(" "));
-  try {
-    const imports = buildImports(result.imports, {}, result.stringPool);
-    const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
-    imports.setExports?.(instance.exports as Record<string, () => unknown>);
-  } finally {
-    console.log = origLog;
-  }
-  return lines;
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  return readStandaloneStdout(instance);
 }
 
 describe("#2795 — `+`-concat ToString honours a custom toString() at START time", () => {

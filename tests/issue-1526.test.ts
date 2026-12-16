@@ -21,8 +21,7 @@
  *     string, route to `compileStringBinaryOp` instead of throwing.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm, compile } from "./equivalence/standalone-helpers.js";
 
 describe("issue #1526 — BigInt + Number TypeError, BigInt + String concat", () => {
   it("`1n + 1` throws an instance of TypeError (caught in catch)", async () => {

@@ -26,7 +26,7 @@
  * open under #1468; this PR is scoped to Cluster A.
  */
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 async function runWasm(src: string): Promise<unknown> {
   const exports = await compileToWasm(src);
