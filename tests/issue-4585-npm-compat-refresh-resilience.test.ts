@@ -63,36 +63,22 @@ describe("#4585 npm compatibility refresh resilience", () => {
 
   it("uses a supported optimized tier for standalone npm measurements", () => {
     const generator = readFileSync(new URL("../scripts/generate-npm-compat-report.mjs", import.meta.url), "utf8");
-    const standalone = generator.slice(
-      generator.indexOf("async function compileStandaloneLane"),
-      generator.indexOf("// Per-package perf probes"),
-    );
-    const generic = generator.slice(
-      generator.indexOf("async function compileNpmCompatPerfLane"),
-      generator.indexOf("async function perfNpmCompatPackage"),
+    const build = generator.slice(
+      generator.indexOf("async function buildPreparedLaneBinary"),
+      generator.indexOf("async function measurePreparedLane"),
     );
 
-    expect(standalone).toContain("optimize: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL");
-    expect(generator).toContain("NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL = 4");
     expect(generator).toContain("NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL = 4");
-    expect(generator).toContain("npmPerfOptimizationOmittedPasses(");
-    expect(generator).toContain("npmPerfOptimizationFailure(result");
     expect(generator).toContain("assertMeasuredOptimizationReceipts(packages)");
     expect(generator).toContain("--reuse-standalone-binary is diagnostic-only");
     expect(generator.match(/failedPerfLane\(/g)).toHaveLength(1);
     expect(generator).toContain("optimizationVerified: false");
     expect(generator).toContain("optimizationReceiptHolds(lane, expectedLevel)");
-    expect(generator).toContain("npmPerfOptimizationFailure(floorResult, NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL)");
-    // (#6742) Standalone lanes compile raw and optimize under the size/time
-    // budget; JS-host lanes keep the integrated O4 request.
-    expect(generic).toContain('optimize: target === "standalone" ? false : npmCompatOptimizationLevel("js-host")');
-    expect(generic).toContain("optimizeStandaloneLaneBinary(result.binary");
-    expect(generic.indexOf("...(compileOptions ?? {})")).toBeLessThan(
-      generic.indexOf('optimize: target === "standalone"'),
-    );
-    expect(generic.indexOf("...(compileOptions ?? {})")).toBeLessThan(generic.indexOf("target,"));
-    expect(generator).toContain("optimizationLevels: {");
-    expect(generator).toContain('"js-host": NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL');
-    expect(generator).toContain("standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL");
+    // (#6742, #8054) The Prepared path emits the raw module; the lane optimizes it under the size/time budget, so
+    // the level that produced the artifact is known and recorded.
+    expect(build).toContain('compilePreparedBenchmark(program, { target: "standalone" })');
+    expect(build).toContain("optimizeStandaloneLaneBinary(build.binary");
+    expect(build).toContain("requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL");
+    expect(generator).toContain("optimizationLevels: { standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL }");
   });
 });
