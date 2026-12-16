@@ -229,24 +229,6 @@ export function unlessIsRegExp(
   };
 }
 
-/** `branded` where `value` is a realm RegExp, `unbranded` where it is another object, else `plain`. */
-export function byRegExpBrand(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId,
-  branded: Arm,
-  unbranded: Arm,
-  plain: Arm,
-  result: IrValueId,
-): IrInstr[] {
-  const onObject: Arm = (r) => {
-    const isRegExp = b.fresh();
-    return [realmCall("js.object.is-regexp", [value], isRegExp), b.branch(isRegExp, branded, unbranded, r, CARRIER)];
-  };
-  const object = b.holds(instr, value, ["object"]);
-  return [...object.instrs, b.branch(object.cond, onObject, plain, result, CARRIER)];
-}
-
 /**
  * `plain` where `value`, an object that is no realm RegExp, does not inherit %RegExp.prototype%; an heir's
  * @@`protocol` is the realm's, which needs a RegExp `this`: the abort.

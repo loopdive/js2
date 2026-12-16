@@ -6,7 +6,7 @@ import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { byRegExpBrand, methodAbort, ownProtocol, unlessRegExpHeir } from "./dynamic-regexp-test.js";
+import { methodAbort, ownProtocol, unlessRegExpHeir } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
@@ -89,7 +89,15 @@ function regExpSplit(
     ...intrinsic.instrs,
     b.branch(intrinsic.cond, intrinsic.answer, unlessRegExpHeir(b, separator, unsupported, "split", plain), r, CARRIER),
   ];
-  return byRegExpBrand(b, instr, separator, branded, unbranded, plain, result);
+  const onObject: Arm = (r) => {
+    const isRegExp = b.fresh();
+    return [
+      realmCall("js.object.is-regexp", [separator], isRegExp),
+      b.branch(isRegExp, branded, unbranded, r, CARRIER),
+    ];
+  };
+  const object = b.holds(instr, separator, ["object"]);
+  return [...object.instrs, b.branch(object.cond, onObject, plain, result, CARRIER)];
 }
 
 function splitArgument(

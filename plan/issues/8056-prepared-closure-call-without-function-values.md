@@ -123,6 +123,22 @@ names a Symbol); `includes/String.prototype.includes_lengthProp.js` is refused a
 in slice 2`); reverse's `resizable-buffer.js` (compile), `length-exceeding-integer-limit-with-proxy.js` and
 `get_if_present_with_delete.js` (aborts).
 
+Coverage cost, by design: in a program that names `Symbol`, every object argument to `startsWith`, `endsWith` and
+`includes` takes the run-time abort, because any object may then carry its own @@match (conservative; an IsRegExp that
+reads a program's @@match would lift it).
+
+Pre-existing on main (reported by the third review; re-probed 2026-12-16 on main `b19e4b43` and on this branch, same
+result on both), not this PR's path:
+
+- `RegExp.prototype.toString()` is refused (`js.closure.call:0`). Reproduced.
+- `String(array)` aborts at run time ("ToPrimitive of an array"). Reproduced (`String([1, 2])` traps).
+- `'a,b'.split(',')` in a program that names `RegExp.prototype`, reported refused with `js.closure.call:1`. Not
+  reproduced: module-level, in-function and dynamic-receiver forms all compile and return 2.
+- `split` with %RegExp.prototype% itself as the separator, reported to take the plain string search. Not reproduced:
+  `'ab'.split(RegExp.prototype)` and `'ab'.split(Object.getPrototypeOf(/x/))` (literal, in a variable, from an array)
+  return 2, as node does; `regExpSplit` tests the identity before `unlessRegExpHeir`. The exact failing forms of these
+  two were not recorded and stay to be re-found.
+
 Suite probe (`benchmarks/suites`, JS form, standalone), 2026-12-16, main `0af7bfaa` vs branch: 15/24 → 19/24
 (`array/reverse`, `mixed/text-search`, `string/includes`, `string/startsWith-endsWith`, each from
 `js.closure.call:N in a program that creates no function value` to PASS).
@@ -153,7 +169,16 @@ Measurements after the fixes (local, 2026-12-16, branch merged with main `5980b8
 - Suite probe, standalone: 19/24.
 - `tests/issue-8056-*` (9 cases) and the nearby 7699, 7700, 7826, 7920, 8055 tests (33 cases) pass.
 
-Left open (pre-existing on main, not this PR's path): `String.prototype.split` with %RegExp.prototype% itself as the
-separator still takes the string search (`unlessRegExpHeir` tests inheritance only; `regexpReplace` checks the
-identity separately).
+### Third review (2026-12-16)
 
+A third fresh-context review returned PASS WITH NITS:
+
+| finding | resolution |
+| --- | --- |
+| `byRegExpBrand` exported from `dynamic-regexp-test.ts` with one caller (split), mostly duplicating `requireRegExp` | Moved back: `dynamic-string-split.ts` is main's version again, `byRegExpBrand` is gone. |
+| The Symbol-named coverage cost of `unlessIsRegExp` was not stated | Stated once under Remaining. |
+| Pre-existing failures found in review | Listed under Remaining, each re-probed on main and branch. |
+
+Measurements after the fixes (branch merged with main `b19e4b43`): `check:prepared-bytes` all 805 programs identical
+to main `b19e4b43`; `tests/issue-8056-*` and the nearby 7699, 7700, 7826, 7920, 8055 tests: 42 cases pass; suite
+probe, standalone: 19/24.
