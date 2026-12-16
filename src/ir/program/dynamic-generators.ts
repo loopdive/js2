@@ -12,7 +12,7 @@ import type { GeneratorMethod } from "../../runtime/contracts/native-realm-catal
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
+import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { carried, numberConst } from "./dynamic-value-types.js";
@@ -56,14 +56,5 @@ export function generatorMethod(
       ...iterResult(b, instr, value, done, r),
     ];
   };
-  return requireBrand(
-    b,
-    instr,
-    receiver,
-    receiverKinds(b, receiver, call.detached),
-    REALM_BRAND.generator,
-    `Method [Generator].prototype.${name} called on incompatible receiver`,
-    resume,
-    result,
-  );
+  return requireReceiverBrand(b, call, REALM_BRAND.generator, "[Generator]", name, resume, result);
 }
