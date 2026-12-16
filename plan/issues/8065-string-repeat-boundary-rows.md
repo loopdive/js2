@@ -36,3 +36,10 @@ the `forbidden-transitive-path` errors that follow from them).
 ## Result
 
 Inventory check exits 0 (`errors: []`) on the branch.
+
+## Follow-up (2026-12-16)
+
+PR #8145 (Proxy) had appended the same two rows while #8065 was in the queue, so
+main `0af7bfaa` carried each path twice and the inventory check failed with
+`duplicate-classification`. The later copy (after `dynamic-reflect.ts`) is removed;
+the rows next to their siblings stay. Inventory check exits 0 against `origin/main`.
