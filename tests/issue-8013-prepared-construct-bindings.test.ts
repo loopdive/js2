@@ -1,8 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import * as emitter from "../src/emit/binary.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { preparedOptions } from "./helpers/prepared-node-agreement.js";
+import { counter } from "./helpers/prepared-wasm-counter.js";
 import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
+
+function instantiate(binary: Uint8Array) {
+  const compiled = new WebAssembly.Module(Uint8Array.from(binary));
+  expect(WebAssembly.Module.imports(compiled)).toEqual([]);
+  const wasm = new WebAssembly.Instance(compiled).exports;
+  (wasm.__module_init as () => void)();
+  return wasm;
+}
 
 async function compare(source: string, modes: readonly number[]) {
   const subject =
@@ -11,32 +22,26 @@ async function compare(source: string, modes: readonly number[]) {
     `import {${modes.map((m) => "row" + m).join(",")}} from "./subject.mjs";\n` +
     modes.map((m) => `export function case${m}(): number { return +row${m}(); }`).join("\n");
   const result = await compileMultiAfterRpc({ "subject.mjs": subject, "driver.ts": driver }, "driver.ts", {
-    backend: "wasmgc",
-    target: "standalone",
+    ...preparedOptions(),
     deferTopLevelInit: true,
-    sourceMap: false,
-    optimize: false,
     emitWat: true,
-    allowJs: true,
     skipSemanticDiagnostics: true,
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
   if (!result.success) throw new Error(JSON.stringify(result.errors));
   expect(requiredPreparedEmission(result)?.target).toBe("standalone");
   expect(requiredPreparedAbortBodies(result)).toEqual([]);
-  const compiled = new WebAssembly.Module(result.binary);
-  expect(WebAssembly.Module.imports(compiled)).toEqual([]);
   const native = await import("data:text/javascript;base64," + Buffer.from(subject).toString("base64"));
-  const wasm = new WebAssembly.Instance(compiled).exports;
-  (wasm.__module_init as () => void)();
-  for (const mode of modes) {
+  const check = (wasm: WebAssembly.Exports, mode: number) =>
     expect((wasm["case" + mode] as () => number)(), "mode " + mode).toBe(native["row" + mode]());
-  }
-  return result.wat!;
+  const wasm = instantiate(result.binary);
+  for (const mode of modes) check(wasm, mode);
+  return { wat: result.wat!, check };
 }
 
 it("guards the saved constructor and reads its current prototype after the arguments", async () => {
-  const wat = await compare(
+  const emission = vi.spyOn(emitter, "emitBinary");
+  onTestFinished(() => emission.mockRestore());
+  const { wat, check } = await compare(
     `
     var effects = 0;
     var F = function(value, rest) {
@@ -72,11 +77,32 @@ it("guards the saved constructor and reads its current prototype after the argum
   const calls = (name: string) => watCallTargets(wat, watFunction(wat, name));
   const guarded = (name: string) => /^__guarded_method_\d+_2$/.test(name);
   const guard = calls("run").find(guarded);
-  expect(guard).toBeDefined();
-  expect(calls(guard!)).toContain("__call_fn_method_2");
+  if (!guard) throw new Error("Missing two-argument constructor guard");
+  const dispatcher = "__call_fn_method_2";
+  expect(calls(guard)).toContain(dispatcher);
   expect(calls("shadow").some(guarded)).toBe(true);
-  expect(calls("shadow")).toContain("__call_fn_method_2");
+  expect(calls("shadow")).toContain(dispatcher);
   expect(calls("shadow")).not.toContain(guard);
+
+  // Count only the two-argument construction. The subsequent new F(4) has its own dispatcher.
+  const captured = emission.mock.calls.at(-1)?.[0];
+  if (!captured) throw new Error("Missing Wasm emission");
+  const mod = structuredClone(captured);
+  for (const name of [guard, dispatcher]) {
+    const fn = mod.functions.find((f) => f.name === name);
+    if (!fn) throw new Error("Missing constructor entry " + name);
+    fn.body.unshift(...counter(mod, name));
+  }
+  const wasm = instantiate(emitter.emitBinary(mod));
+  const count = (name: string) => (wasm[name] as WebAssembly.Global).value as number;
+  // Original, replaced, restored, then replaced during argument evaluation after F was saved.
+  for (const mode of [0, 1, 0, 2]) {
+    const entries = count(guard);
+    const fallbacks = count(dispatcher);
+    check(wasm, mode);
+    expect(count(guard) - entries, "wrapper, mode " + mode).toBe(1);
+    expect(count(dispatcher) - fallbacks, "dispatcher, mode " + mode).toBe(mode === 1 ? 1 : 0);
+  }
 }, 60_000);
 
 it.each([
@@ -105,7 +131,7 @@ it.each([
 ])(
   "keeps dynamic construction with %s",
   async (_, source) => {
-    const wat = await compare(source, [0, 1]);
+    const { wat } = await compare(source, [0, 1]);
     expect(watCallTargets(wat, watFunction(wat, "run"))).toContain("__call_fn_method_1");
     expect(wat).not.toContain("__guarded_method_");
   },
