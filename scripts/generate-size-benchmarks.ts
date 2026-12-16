@@ -341,6 +341,7 @@ async function measureBenchmark(bench: BenchmarkFile): Promise<BenchmarkResult> 
     return { size: paused, loadtime: { ...paused, path: bench.path } };
   }
   const exportName = `bench_${bench.name}`;
+  const exitCodeBefore = process.exitCode;
   try {
     const kernel = playgroundKernelSource(ROOT, bench.path);
     const { binary } = await compileCheckedKernel(kernel, exportName, bench.path);
@@ -361,6 +362,9 @@ async function measureBenchmark(bench: BenchmarkFile): Promise<BenchmarkResult> 
       assets: { jsModule, wasm: binary },
     };
   } catch (error) {
+    // Binaryen's Emscripten runtime sets process.exitCode when wasm-opt aborts. This row reports the abort, so the
+    // abort alone must not fail the run.
+    process.exitCode = exitCodeBefore;
     const failed = failedEntry(bench.name, bench.label, error);
     return { size: failed, loadtime: { ...failed, path: bench.path } };
   }
@@ -374,17 +378,13 @@ function writeJson(paths: string[], document: unknown) {
 }
 
 /**
- * Replace the published artifacts with this run's. Only called once every row is built, so an interrupted run leaves
- * the previous artifacts in place. The loadtime directory holds exactly this run's assets (the lifecycle validator
- * checks the set).
+ * Replace the published artifacts with this run's. Only called once every row is built, so an interrupted build
+ * leaves the previous artifacts in place. The loadtime directory holds exactly this run's assets (the lifecycle
+ * validator checks the set), and is written before the JSON that names those assets: a write that stops part way
+ * leaves the previous manifest, which the validator then rejects against the new asset set, never a manifest that
+ * names assets which are not there.
  */
-function writeArtifacts(howItWorks: Record<string, UnmeasuredEntry>, results: BenchmarkResult[]) {
-  const timestamp = new Date().toISOString();
-  writeJson([RESULTS_PATH, PUBLIC_PATH], { timestamp, howItWorks, benchmarks: results.map((result) => result.size) });
-  writeJson([LOADTIME_RESULTS_PATH, LOADTIME_PUBLIC_PATH], {
-    timestamp,
-    benchmarks: results.map((result) => result.loadtime),
-  });
+function writeArtifacts(howItWorks: Record<string, PausedEntry>, results: BenchmarkResult[]) {
   const runtimeSource = `${fs.readFileSync(HOST_FREE_RUNTIME_PATH, "utf8")}\n${LOADTIME_OPTIMIZER_SOURCE}`;
   for (const dir of [LOADTIME_RESULTS_DIR, LOADTIME_PUBLIC_DIR]) {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -399,6 +399,12 @@ function writeArtifacts(howItWorks: Record<string, UnmeasuredEntry>, results: Be
     // the Vite dev server needs (#6796).
     fs.copyFileSync(BINARYEN_BUNDLE_PATH, path.join(dir, "binaryen.js"));
   }
+  const timestamp = new Date().toISOString();
+  writeJson([RESULTS_PATH, PUBLIC_PATH], { timestamp, howItWorks, benchmarks: results.map((result) => result.size) });
+  writeJson([LOADTIME_RESULTS_PATH, LOADTIME_PUBLIC_PATH], {
+    timestamp,
+    benchmarks: results.map((result) => result.loadtime),
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -421,7 +427,3 @@ for (const bench of BENCHMARKS) {
 
 writeArtifacts({ fib: fibEntry, dom: domEntry }, results);
 console.log(`\nWrote ${RESULTS_PATH} and ${LOADTIME_RESULTS_PATH}, with copies and loadtime assets for the site`);
-
-// Binaryen's Emscripten runtime can leave process.exitCode at 1 after a wasm-opt abort that the Prepared compile
-// caught and turned into a failed row. Every artifact is written by this point, so exit cleanly.
-process.exitCode = 0;

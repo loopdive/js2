@@ -799,7 +799,23 @@ describe("size and loadtime artifacts on the Prepared path (#8054)", () => {
       document.benchmarks[0] = { ...refused, name: "bench", path: "examples/bench.ts" };
     });
     const report = compareSnapshots(packageFixture(fixtureRoot()), packageFixture(candidate));
-    expect(report.regressions).toContain("size benchmarks/bench: candidate failed: " + refused.error);
+    // The size comparison names the failure once; the loadtime timing and asset comparisons skip the row.
+    expect(report.regressions).toEqual(["size benchmarks/bench: candidate failed: " + refused.error]);
+  });
+
+  it("notes a measured module that is now paused, without a regression", () => {
+    const candidate = fixtureRoot();
+    mutateJson(sizePath(candidate), (document) => {
+      document.benchmarks.push(sizeRow({ name: "second" }));
+      document.benchmarks[0] = { ...paused, name: "bench" };
+    });
+    mutateJson(loadtimePath(candidate), (document) => {
+      document.benchmarks.push({ ...document.benchmarks[0], name: "second" });
+      document.benchmarks[0] = { ...paused, name: "bench", path: "examples/bench.ts" };
+    });
+    const report = compareSnapshots(packageFixture(fixtureRoot()), packageFixture(candidate));
+    expect(report.regressions).toEqual([]);
+    expect(report.notes).toContain("size benchmarks/bench: paused until #8053");
   });
 
   it("requires each benchmark in the same state in the size and loadtime artifacts", () => {

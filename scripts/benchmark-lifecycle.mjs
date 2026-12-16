@@ -1143,11 +1143,41 @@ function compareByteGrowth(label, oldValue, newValue, regressions, notes) {
   }
 }
 
-function compareLoadtimeAssets(baselineManifest, candidateManifest) {
+/**
+ * (#8054) Keys of the size rows that are paused or failed on either side. Such a row measured nothing on that side,
+ * so the loadtime comparisons skip it: `compareSizes` already reports a measured module that now fails, and a
+ * paused one waits for a named issue.
+ */
+function unmeasuredSizeKeys(...entryLists) {
+  return new Set(
+    entryLists
+      .flat()
+      .filter(([, row]) => rowState(row) !== "measured")
+      .map(([key]) => key),
+  );
+}
+
+/** (#8054) The loadtime assets of the baseline rows a candidate no longer measures, which it therefore no longer ships. */
+function unmeasuredLoadtimeAssets(baselineRoot, candidateRoot) {
+  const unmeasured = new Set(
+    readJson(resultPath(candidateRoot, "loadtime-benchmarks.json"))
+      .benchmarks.filter((row) => rowState(row) !== "measured")
+      .map((row) => row.name),
+  );
+  return new Set(
+    readJson(resultPath(baselineRoot, "loadtime-benchmarks.json"))
+      .benchmarks.filter((row) => unmeasured.has(row.name))
+      .flatMap((row) => [row.jsUrl, row.wasmUrl])
+      .filter((url) => typeof url === "string")
+      .map((url) => `benchmarks/results/${url}`),
+  );
+}
+
+function compareLoadtimeAssets(baselineManifest, candidateManifest, unmeasuredAssets) {
   const select = (manifest) =>
     new Map(
       manifest.artifacts
-        .filter((row) => row.path.startsWith("benchmarks/results/loadtime/"))
+        .filter((row) => row.path.startsWith("benchmarks/results/loadtime/") && !unmeasuredAssets.has(row.path))
         .map((row) => [row.path, row.bytes]),
     );
   const baseline = select(baselineManifest);
@@ -1166,21 +1196,26 @@ function compareLoadtimeAssets(baselineManifest, candidateManifest) {
 }
 
 function compareLoadtimeMeasurements(baselineDocument, candidateDocument) {
-  const toRows = (document, label) =>
-    sizeEntries(document, label).map(([key, row]) => ({
-      key,
-      wasmTotalMs: row.wasmTotalMs,
-      jsParseMs: row.jsParseMs,
-      jsParseBatchSize: row.jsParseBatchSize,
-      wasmCompileMs: row.wasmCompileMs,
-      wasmCompileBatchSize: row.wasmCompileBatchSize,
-      hostJsParseMs: row.hostJsParseMs,
-      hostJsParseBatchSize: row.hostJsParseBatchSize,
-    }));
+  const baselineEntries = sizeEntries(baselineDocument, "baseline loadtime");
+  const candidateEntries = sizeEntries(candidateDocument, "candidate loadtime");
+  const unmeasured = unmeasuredSizeKeys(baselineEntries, candidateEntries);
+  const toRows = (entries) =>
+    entries
+      .filter(([key]) => !unmeasured.has(key))
+      .map(([key, row]) => ({
+        key,
+        wasmTotalMs: row.wasmTotalMs,
+        jsParseMs: row.jsParseMs,
+        jsParseBatchSize: row.jsParseBatchSize,
+        wasmCompileMs: row.wasmCompileMs,
+        wasmCompileBatchSize: row.wasmCompileBatchSize,
+        hostJsParseMs: row.hostJsParseMs,
+        hostJsParseBatchSize: row.hostJsParseBatchSize,
+      }));
   return comparePairedRuntime({
     label: "loadtime",
-    baselineRows: toRows(baselineDocument, "baseline loadtime"),
-    candidateRows: toRows(candidateDocument, "candidate loadtime"),
+    baselineRows: toRows(baselineEntries),
+    candidateRows: toRows(candidateEntries),
     keyOf: (row) => row.key,
     wasmValueOf: (row) => row.wasmTotalMs,
     jsValueOf: (row) => row.jsParseMs,
@@ -1302,7 +1337,15 @@ export function compareSnapshots(baselineRoot, candidateRoot) {
     ["size-loadtime", () => compareSizes(baselineSize(), candidateSize())],
     ["size-loadtime", () => compareLoadtimeMeasurements(baselineSize(), candidateSize())],
     ["size-loadtime", () => compareCompileOnlyMeasurements(baselineSize(), candidateSize())],
-    ["size-loadtime", () => compareLoadtimeAssets(baselineManifest, candidateManifest)],
+    [
+      "size-loadtime",
+      () =>
+        compareLoadtimeAssets(
+          baselineManifest,
+          candidateManifest,
+          unmeasuredLoadtimeAssets(baselineRoot, candidateRoot),
+        ),
+    ],
     [
       "wasmtime-module-size",
       () =>
