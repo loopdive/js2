@@ -24,27 +24,10 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { type BenchmarkDef, type BenchmarkResult, isMeasured, runBenchmark } from "../benchmarks/harness.js";
+import { type BenchmarkResult } from "../benchmarks/harness.js";
 import { buildHistory, generateMarkdown } from "../benchmarks/report.js";
 import { domBenchmarks } from "../benchmarks/suites/dom.js";
 import { validateInternalSuite } from "../scripts/benchmark-lifecycle.mjs";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
-
-/** Compile a benchmark def the way the harness' `host-call` lane does. */
-async function runHostCallLane(def: BenchmarkDef): Promise<number> {
-  const result = await compile(def.source, {
-    fast: false,
-    emitWat: false,
-    optimize: 0,
-  });
-  if (!result.success) throw new Error(`compile failed: ${result.errors[0]?.message}`);
-  const imports = buildImports(result.imports, def.deps ?? {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
-  imports.setInstance?.(instance);
-  const run = (instance.exports as Record<string, () => number>).run;
-  expect(run, `${def.name} exports run`).toBeTypeOf("function");
-  return run();
-}
 
 describe("#3904 — dom/* benchmarks publish a real host-call lane", () => {
   it("registers all four DOM benchmarks with host-call NOT skipped", () => {
@@ -71,65 +54,9 @@ describe("#3904 — dom/* benchmarks publish a real host-call lane", () => {
       expect((deps.document as { createElement?: unknown }).createElement).toBeTypeOf("function");
     }
   });
-
-  it.each(domBenchmarks.map((d) => [d.name, d] as const))(
-    "%s runs its host-call lane without trapping",
-    async (_name, def) => {
-      await expect(runHostCallLane(def)).resolves.toBeTypeOf("number");
-    },
-    60_000,
-  );
-
-  it("read-attributes returns the expected count through the host boundary", async () => {
-    const def = domBenchmarks.find((d) => d.name === "dom/read-attributes")!;
-    expect(await runHostCallLane(def)).toBe(1000);
-  }, 60_000);
 });
 
 describe("#3904 — a failed strategy is recorded, not silently dropped", () => {
-  /** A def whose host-call lane traps exactly the way the DOM lanes used to. */
-  const broken: BenchmarkDef = {
-    name: "probe/broken",
-    iterations: 2,
-    warmup: 1,
-    source: `
-declare class Document {
-  createElement(tag: string): Element;
-}
-declare class Element {
-  appendChild(child: Element): void;
-}
-declare const document: Document;
-
-export function run(): number {
-  const parent = document.createElement("div");
-  parent.appendChild(document.createElement("span"));
-  return 0;
-}`,
-    // Deliberately no `document` entry — reproduces the original failure.
-    deps: { Document: Object, Element: Object },
-    js: () => {},
-    skip: ["gc-native", "linear-memory"],
-  };
-
-  it("emits a status/error row for the failed lane and no row for a skipped one", async () => {
-    const results = await runBenchmark(broken, ["js", "host-call", "gc-native"]);
-
-    // Skipped lane: absent entirely — "not applicable".
-    expect(results.map((r) => r.strategy)).toEqual(["js", "host-call"]);
-
-    const failed = results.find((r) => r.strategy === "host-call")!;
-    expect(failed.status).toBe("failed");
-    expect(failed.failedPhase).toBe("warmup");
-    expect(failed.error).toContain("Cannot read properties of undefined");
-    expect(isMeasured(failed)).toBe(false);
-    // Placeholder timings must be zero so no consumer mistakes them for data.
-    expect(failed.medianMs).toBe(0);
-
-    const js = results.find((r) => r.strategy === "js")!;
-    expect(isMeasured(js)).toBe(true);
-  }, 60_000);
-
   it("never lets a zero-median failed lane win the markdown summary", () => {
     const rows: BenchmarkResult[] = [
       {

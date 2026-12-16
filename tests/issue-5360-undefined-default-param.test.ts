@@ -34,8 +34,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string): Promise<Record<string, Function>> {
   const result = await compile(source);

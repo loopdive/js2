@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile } from "./equivalence/standalone-helpers.js";
 import { instantiateStandalone } from "../website/playground/standalone-embedder.js";
 
 // Follow the raw import used by the editor so this test cannot silently keep

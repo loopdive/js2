@@ -23,9 +23,7 @@
  * un-padded reduction is green on the buggy compiler.
  */
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
 const CORPUS_OPTIONS = {
   fileName: "issue-5178.js",
@@ -54,21 +52,9 @@ async function compileAndValidate(source: string) {
 
 async function runLogged(source: string): Promise<string[]> {
   const result = await compile(source, CORPUS_OPTIONS);
-  const logged: string[] = [];
-  const imports = buildImports(result.imports, undefined, result.stringPool) as Record<string, any>;
-  const env = imports.env as Record<string, any>;
-  for (const key of Object.keys(env)) {
-    if (!key.startsWith("console_log")) continue;
-    const original = env[key];
-    if (typeof original !== "function") continue;
-    env[key] = (...args: unknown[]) => {
-      logged.push(String(args[0]));
-      return original(...args);
-    };
-  }
-  const { instance } = await WebAssembly.instantiate(result.binary!, imports as unknown as WebAssembly.Imports);
-  (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-  return logged;
+  const { instance } = await WebAssembly.instantiate(result.binary!, {});
+  (instance.exports as Record<string, () => void>).__module_init?.();
+  return readStandaloneStdout(instance);
 }
 
 /** Four `estimate` overrides returning four DIFFERENT object-literal shapes. */

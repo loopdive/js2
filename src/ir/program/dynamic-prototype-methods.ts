@@ -5,6 +5,7 @@ import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
+import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
@@ -74,6 +75,8 @@ import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynami
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayCallback } from "./dynamic-array-callback.js";
+import { arrayLikeElements } from "./dynamic-array-like.js";
+import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
@@ -148,11 +151,12 @@ const ARRAY_ALGORITHMS = {
   concat: arrayConcat,
   pop: arrayPop,
   push: arrayPush,
-  indexOf: arrayIndexOf,
-  join: arrayJoin,
-  forEach: arrayCallback("forEach"),
-  every: arrayCallback("every"),
-  filter: arrayCallback("filter"),
+  indexOf: arrayIndexOf(arrayLikeElements),
+  join: arrayJoin(arrayLikeElements),
+  forEach: arrayCallback("forEach", arrayLikeElements),
+  every: arrayCallback("every", arrayLikeElements),
+  filter: arrayCallback("filter", arrayLikeElements),
+  slice: arraySlice,
 };
 
 /**
@@ -196,6 +200,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(realmMethodId("DataView.prototype", name), (b, call, r) => dataViewMethod(b, call, name, r), {
             name,
           }),
+        )
+      : []),
+    ...(holdsFamily(program, "typedArray")
+      ? BUILTIN_RUNG_NAMES.typedArray.map((name) =>
+          identityRung(
+            realmMethodId("TypedArray.prototype", name),
+            (b, call, r) => typedArrayMethod(b, call, name, r),
+            { name },
+          ),
         )
       : []),
     ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>

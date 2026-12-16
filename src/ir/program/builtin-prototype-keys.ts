@@ -29,6 +29,8 @@ import {
   BIGINT_PROTOTYPE_METHODS,
   BUFFER_CONSTRUCTORS,
   TYPED_ARRAY_CONSTRUCTORS,
+  TYPED_ARRAY_METHODS,
+  TYPED_ARRAY_PROTOTYPE_ID,
   UNHELD_TYPED_ARRAY_CONSTRUCTORS,
   DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
@@ -348,6 +350,8 @@ export { BUFFER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
 export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
+/** (#8070) %TypedArray.prototype%'s methods. */
+export type { TypedArrayMethod } from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * (#7732, #7934) The primitive kinds whose prototype comes with their realm family rather than as a wrapper's: the kind
@@ -391,14 +395,15 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 
 /**
  * The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect,
- * (#8039) the Proxy constructor, (#8038) the generator family's objects.
+ * (#8039) the Proxy constructor, (#8038) the generator family's objects, (#8070) %TypedArray.prototype%.
  */
-type GatedFamily = "collection" | "reflect" | "proxy" | "generator";
+type GatedFamily = "collection" | "reflect" | "proxy" | "generator" | "typedArray";
 const GATED_INTRINSICS: ReadonlyMap<string, GatedFamily> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily] => [`%${name}.prototype%`, "collection"]),
   [intrinsicId("Reflect"), "reflect"],
   [intrinsicId("Proxy"), "proxy"],
   ...GENERATOR_OBJECT_IDS.map((id): [string, GatedFamily] => [id, "generator"]),
+  [TYPED_ARRAY_PROTOTYPE_ID, "typedArray"],
 ]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
@@ -519,6 +524,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
   dataView: DATA_VIEW_METHODS,
+  typedArray: TYPED_ARRAY_METHODS,
   bigint: "BigInt",
   symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,

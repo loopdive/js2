@@ -16,7 +16,7 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
+import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
@@ -100,10 +100,11 @@ export function dynamicBufferConstruction(
  */
 export function dataViewMethod(
   b: ObjectStaticBuilders,
-  { instr, receiver, args, detached }: BuiltinCall,
+  call: BuiltinCall,
   name: DataViewMethod,
   result: IrValueId,
 ): IrInstr[] {
+  const { instr, receiver, args } = call;
   const { selector, stores } = DATA_VIEW_ACCESSES[name];
   const [byteOffset, value, littleEndian] = stores ? args : [args[0], undefined, args[1]];
   const access: Arm = (r) => {
@@ -127,7 +128,5 @@ export function dataViewMethod(
           b.intrinsic(instr, "js.number.box", [answer], r),
         ];
   };
-  const message = `Method DataView.prototype.${name} called on incompatible receiver`;
-  const kinds = receiverKinds(b, receiver, detached);
-  return requireBrand(b, instr, receiver, kinds, REALM_BRAND.dataView, message, access, result);
+  return requireReceiverBrand(b, call, REALM_BRAND.dataView, "DataView", name, access, result);
 }
