@@ -13,7 +13,7 @@ import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } fro
 import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { toIndex, unlessUndefined } from "./dynamic-buffer.js";
-import { iteratorMethodOf, type IteratedLength } from "./dynamic-for-of.js";
+import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, type RealmConstruction } from "./dynamic-realm-calls.js";
@@ -93,28 +93,25 @@ function fromArrayLike(
 }
 
 /**
- * IterableToList of `source` whose iterator is the default one (§7.4.12), by the length it reads, into the fresh Array
- * `result`: every element is read before the first ToNumber, which may change the source.
+ * IterableToList (§7.4.15) of the values `values` yields, into the fresh Array `result`: every value is listed before
+ * the first ToNumber, which may change the source.
  */
-function listOf(b: ObjectStaticBuilders, source: IrValueId, lengthOf: IteratedLength, result: IrValueId): IrInstr[] {
-  const length = b.fresh();
+function listOf(b: ObjectStaticBuilders, values: ValueLoop, result: IrValueId): IrInstr[] {
+  const zero = b.fresh();
   return [
-    ...lengthOf(source, length),
-    realmCall("js.object.create-array", [length], result),
-    ...eachIndex(b, length, (_, key) => {
-      const [value, ok] = [b.fresh(), b.fresh()];
-      return [
-        realmCall("js.object.get", [source, key, source], value),
-        realmCall("js.object.set", [result, key, value, result], ok),
-      ];
+    numberConst(0, zero),
+    realmCall("js.object.create-array", [zero], result),
+    ...values((value, index) => {
+      const [key, ok] = [b.fresh(), b.fresh()];
+      return [...indexKey(b, index, key), realmCall("js.object.set", [result, key, value, result], ok)];
     }),
   ];
 }
 
 /**
  * The object `source` (§23.2.5.1 step 6): a realm ArrayBuffer is viewed; an object with a default iterator the realm
- * runs is listed, then copied; an object without `@@iterator` is read as an array-like (`iteratorMethodOf`, whose
- * aborts name any other).
+ * runs, or (#8097) a program's iterator, is listed, then copied; an object without `@@iterator` is read as an
+ * array-like (`iteratorMethodOf`, whose aborts name any other).
  */
 function fromObject(
   b: ObjectStaticBuilders,
@@ -130,10 +127,10 @@ function fromObject(
     (r) =>
       fromArrayLike(b, instr, element, from, r);
   const listed =
-    (length: IteratedLength): Arm =>
+    (values: ValueLoop): Arm =>
     (r) => {
       const list = b.fresh();
-      return [...listOf(b, source, length, list), ...copy(list)(r)];
+      return [...listOf(b, values, list), ...copy(list)(r)];
     };
   const iterate = iteratorMethodOf(b, instr, source, kind, "a TypedArray", listed, copy(source));
   if (kind === "function") return iterate(result);

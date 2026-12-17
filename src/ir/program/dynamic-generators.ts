@@ -39,11 +39,14 @@ function iterResult(
   ];
 }
 
-/** The method `name` of %GeneratorPrototype% called on `call`'s receiver, into `result`. */
+/**
+ * The method `name` of %GeneratorPrototype% called on `call`'s receiver, into `result`: also (#8097) the iterator
+ * protocol's call of the pristine method (`dynamic-iterator-protocol.ts`), whose instruction is the iterating one's.
+ */
 export function generatorMethod(
   b: ObjectStaticBuilders,
   name: GeneratorMethod,
-  call: BuiltinCall,
+  call: Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr },
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver, args } = call;

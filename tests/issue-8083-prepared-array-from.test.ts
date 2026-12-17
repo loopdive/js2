@@ -74,14 +74,9 @@ it(
   "an iterable the realm does not iterate is refused by name",
   async () => {
     await abortsAtRunTime(
-      `function* g() { yield 1; } Array.from(g());`,
-      runnerOptions(),
-      "Array.from: an object whose @@iterator the realm does not know",
-    );
-    await abortsAtRunTime(
       `var o = {}; o[Symbol.iterator] = function () { return [][Symbol.iterator](); }; Array.from(o);`,
       runnerOptions(),
-      "Array.from: an iterable object the realm does not iterate",
+      "the realm does not hold %Array.prototype%[Symbol.iterator]",
     );
     await abortsAtRunTime(
       `function T() { return new Proxy({}, {}); } Array.of.call(T, 1);`,

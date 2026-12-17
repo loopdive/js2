@@ -127,7 +127,7 @@ export function requireBrand(
  */
 export function requireReceiverBrand(
   b: ChainBuilders,
-  { instr, receiver, detached }: BuiltinCall,
+  { instr, receiver, detached }: Pick<BuiltinCall, "receiver" | "detached"> & { readonly instr: IrInstr },
   brand: number,
   prototype: string,
   method: string,

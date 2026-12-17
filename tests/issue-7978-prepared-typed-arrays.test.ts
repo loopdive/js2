@@ -60,7 +60,7 @@ it(
     await abortsAtRunTime(
       `var o = {}; o[Symbol.iterator] = function () { return [][Symbol.iterator](); }; var a = new Int8Array(o);`,
       runnerOptions(),
-      "a TypedArray: an iterable object the realm does not iterate",
+      "the realm does not hold %Array.prototype%[Symbol.iterator]",
     );
   },
   SLOW,

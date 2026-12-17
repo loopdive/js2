@@ -102,15 +102,15 @@ it(
 );
 
 it.each([
-  ["a string", 'j("ab");'],
+  ["a string", 'j("ab");', "for-of over a string"],
   // node throws GetIterator's TypeError for a number; the realm does not read its wrapper's chain for `@@iterator`, so
   // it aborts rather than throw. The catch keeps node's run returning.
-  ["a number", "try { j(5); } catch (e) {}"],
-  ["a TypedArray, whose iterator reads its length without a [[Get]]", "j(new Int8Array([1]));"],
+  ["a number", "try { j(5); } catch (e) {}", "for-of over a number"],
+  ["a TypedArray, whose iterator reads its length without a [[Get]]", "j(new Int8Array([1]));", ABORT],
 ])(
   "ends %s at the named abort",
-  async (_, body) => {
-    await abortsAtRunTime(`${J}\n${body}`, { ...preparedOptions(), ...runnerOptions() }, ABORT);
+  async (_, body, reason) => {
+    await abortsAtRunTime(`${J}\n${body}`, { ...preparedOptions(), ...runnerOptions() }, reason);
   },
   SLOW,
 );
@@ -130,7 +130,7 @@ it.each([
   [
     "its own @@iterator",
     "var a = [1]; a[Symbol.iterator] = function () { return [][Symbol.iterator](); }; n(a);",
-    "for-of: an iterable object the realm does not iterate",
+    ABORT,
   ],
   // The realm holds neither %Array.prototype%[@@iterator] nor %ArrayIteratorPrototype%: reaching either aborts.
   [

@@ -214,9 +214,9 @@ export function collectionMethod(
 
 /**
  * §24.1.1.1 / §24.2.1.1 steps 5-9 on the new `collection`: the adder is read once and must be callable, then called
- * with each value the iterable yields (a Map's as the entry object's `0` and `1`). The iterable is a realm array with
- * its default iterator (`defaultIteratedArray`), stepped as %ArrayIteratorPrototype%.next steps it. The pristine adder
- * is its algorithm in place: the realm's caller holds it only where the source names it as a value.
+ * with each value the iterable yields (a Map's as the entry object's `0` and `1`), by `forEachIterated`, whose iterator
+ * a throw of either closes. The pristine adder is its algorithm in place: the realm's caller holds it only where the
+ * source names it as a value.
  */
 function addEntries(
   b: ObjectStaticBuilders,

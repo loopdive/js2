@@ -4,10 +4,10 @@
  * each over NewPromiseCapability of its `this` (`dynamic-promise-capability.ts`), and the [[Call]] of the combinators'
  * element functions.
  *
- * A combinator iterates its argument as the realm iterates a for-of (`forEachIterated`): an iterable other than a
- * realm array with its default iterator is the run-time abort. GetPromiseResolve, GetIterator and every step run inside
- * one IR `try` whose catch rejects the capability (IfAbruptRejectPromise); an array iterator has no `return`, so its
- * IteratorClose does nothing.
+ * A combinator iterates its argument by `forEachIterated` (a default iterator's indices or, #8097, a program
+ * iterator's protocol). GetPromiseResolve, GetIterator and every step run inside one IR `try` whose catch rejects the
+ * capability (IfAbruptRejectPromise); a step's throw first closes the iterator (IteratorClose where [[Done]] is false),
+ * one of `next` or of its answer does not.
  *
  * `all` and `allSettled` collect into a realm array (CreateDataProperty per element, so no setter of
  * %Array.prototype% runs), which is the result once [[RemainingElements]] reaches 0: no element function is still
