@@ -289,6 +289,7 @@ import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./ambient-type
 import {
   analyseClosureCaptures,
   bindCapturedLocal,
+  heldType,
   mutableCaptureCell,
   isCapturedByOrdinaryDescriptor,
   lowerClosureCaptureBindings,
@@ -16641,13 +16642,6 @@ function lowerGeneratorClosureStart(expr: ts.FunctionExpression, self: IrValueId
     storeSlot: (binding, body) => lowerMutableParameterStorage(binding, body, body.funcName, body.scope, body.builder),
     lowerStatements: lowerStatementList,
   });
-}
-
-/** The value a slot or local binding holds: a slot's logical type, a local's, or (#7354 L0c) its cell's content. */
-function heldType(binding: ScopeBinding): IrType | undefined {
-  if (binding.kind === "slot") return binding.asType ?? binding.type;
-  if (binding.kind !== "local") return undefined;
-  return binding.type.kind === "boxed" ? binding.type.inner : binding.type;
 }
 
 // ---------------------------------------------------------------------------

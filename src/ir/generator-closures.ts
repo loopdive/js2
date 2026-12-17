@@ -5,13 +5,20 @@
 // environment to its body unit, a derived generator function. That unit's parameters are the function object and the
 // entry's values, so the generator producer and the frame planner take it as they take a top-level `function*`
 // declaration, and its `gen.start` hands out the function object whose `prototype` the generator object inherits.
+// A body they would not take refuses here, at its lowering: the closure becomes the run-time abort.
 
 import type { ts } from "../ts-api.js";
+import type { ArgumentsFrame } from "./arguments-object.js";
+import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "./async-linear-prepare.js";
 import type { IrFunctionBuilder } from "./builder.js";
+import { irUnitFuncRef } from "./callable-bindings.js";
+import { heldType } from "./closure-captures.js";
 import type { ScopeBinding } from "./from-ast.js";
-import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
-import { irDynamic, type IrType, type IrValueId } from "./nodes.js";
+import { liftSourceBody, type LiftedFunctionHost } from "./lifted-helper-function.js";
+import { irDynamic, type IrFunction, type IrType, type IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
+import { inCarrierTypes } from "./program/dynamic-carrier-types.js";
+import { isFrameScalar } from "./program/prepared-async-frame-layout.js";
 
 /** One entry binding as the body unit receives it; `slot` where the entry stored it in a slot. */
 interface EntryValue {
@@ -26,7 +33,7 @@ export interface GeneratorClosureContext extends LiftedFunctionHost {
   readonly builder: IrFunctionBuilder;
   readonly scope: Map<string, ScopeBinding>;
   readonly funcName: string;
-  readonly argumentsFrame?: object;
+  readonly argumentsFrame?: ArgumentsFrame;
 }
 
 /** What only from-ast can do for the body unit. */
@@ -59,7 +66,7 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
     else if (binding.kind === "local" && binding.type.kind !== "boxed")
       entry.push({ name, type: binding.type, value: binding.value, slot: false });
     else if (binding.kind === "slot") {
-      const type = binding.asType ?? binding.type;
+      const type = heldType(binding)!;
       entry.push({ name, type, value: cx.builder.emitSlotReadAs(binding.slotIndex, type), slot: true });
     } else
       demoteToLegacy(
@@ -69,22 +76,42 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   }
   const name = `${cx.funcName}__generator`;
   const parameters = entry.map((binding) => [binding.name, binding.type] as const);
-  const body = liftFunction(cx, name, [["__function", irDynamic()], ...parameters], [irDynamic()], (builder, args) => {
-    const [fn, ...values] = args as [IrValueId, ...IrValueId[]];
-    builder.setFuncKind("generator");
-    const scope = new Map<string, ScopeBinding>(
-      selfNames.map((own) => [own, { kind: "local", value: fn, type: irDynamic() }]),
-    );
-    const bodyCx = lowering.bodyContext(builder, scope, name);
-    entry.forEach((binding, index) => {
-      const received = { ...binding, value: values[index]! };
-      if (binding.slot) lowering.storeSlot(received, bodyCx);
-      else scope.set(binding.name, { kind: "local", value: received.value, type: binding.type });
-    });
-    builder.emitGenStart(fn);
-    lowering.lowerStatements(expr.body.statements, bodyCx);
-    return undefined;
-  });
-  const result = cx.builder.emitCall(body, [functionObject, ...entry.map((binding) => binding.value)], irDynamic());
+  const body = liftSourceBody(
+    cx,
+    name,
+    [["__function", irDynamic()], ...parameters],
+    [irDynamic()],
+    (builder, args) => {
+      const [fn, ...values] = args as [IrValueId, ...IrValueId[]];
+      builder.setFuncKind("generator");
+      const scope = new Map<string, ScopeBinding>(
+        selfNames.map((own) => [own, { kind: "local", value: fn, type: irDynamic() }]),
+      );
+      const bodyCx = lowering.bodyContext(builder, scope, name);
+      entry.forEach((binding, index) => {
+        const received = { ...binding, value: values[index]! };
+        if (binding.slot) lowering.storeSlot(received, bodyCx);
+        else scope.set(binding.name, { kind: "local", value: received.value, type: binding.type });
+      });
+      builder.emitGenStart(fn);
+      lowering.lowerStatements(expr.body.statements, bodyCx);
+    },
+  );
+  const unframed = unframedBody(body);
+  if (unframed) demoteToLegacy("body-shape-rejected", `ir/from-ast: ${name}: ${unframed}`);
+  const call = [functionObject, ...entry.map((binding) => binding.value)];
+  const result = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic());
   cx.builder.terminate({ kind: "return", values: [result!] });
+}
+
+/**
+ * Why the generator producer or the native frame plan would refuse `body` once the legalization has given every
+ * dynamic value its carrier, or undefined: the checks the build runs on a `function*` declaration (#8038), run here
+ * so that the closure, not the program, refuses.
+ */
+function unframedBody(body: IrFunction): string | undefined {
+  const plan = prepareLinearSuspendingIrFunction(inCarrierTypes(body), GENERATOR_SUSPENSION)?.main.asyncPlan;
+  if (!plan) return "the generator producer cannot represent its body";
+  const value = plan.values.find(({ type }) => !isFrameScalar(type));
+  return value && `its frame cannot hold value ${value.value} of type ${value.type.kind}`;
 }

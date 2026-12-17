@@ -125,13 +125,7 @@ import {
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import {
-  carrierClosureSubtype,
-  carrierOf,
-  containsDynamic,
-  inCarrierForm,
-  needsDynamicLegalization,
-} from "./dynamic-carrier-types.js";
+import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
 
@@ -497,17 +491,9 @@ export function legalizeDynamicValues(
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);
   const legalized: IrFunction = {
-    ...fn,
-    params: fn.params.map((param) => ({ ...param, type: carrierOf(param.type) })),
-    resultTypes: fn.resultTypes.map(carrierOf),
-    blocks: fn.blocks.map((block) => ({
-      ...block,
-      blockArgTypes: block.blockArgTypes.map(carrierOf),
-      instrs: mapBuffer(block.instrs),
-    })),
+    ...inCarrierTypes(fn, mapBuffer),
     valueCount: builders.valueCount(),
     ...(slots.length > 0 ? { slots } : {}),
-    ...carrierClosureSubtype(fn),
   };
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.

@@ -57,7 +57,7 @@ export function inCarrierForm(instr: IrInstr): IrInstr {
 }
 
 /** A lifted closure body's own subtype (its `__self`), in carrier form. */
-export function carrierClosureSubtype(fn: IrFunction): Pick<IrFunction, "closureSubtype"> {
+function carrierClosureSubtype(fn: IrFunction): Pick<IrFunction, "closureSubtype"> {
   if (!fn.closureSubtype) return {};
   const { signature, captureFieldTypes } = fn.closureSubtype;
   return {
@@ -66,6 +66,27 @@ export function carrierClosureSubtype(fn: IrFunction): Pick<IrFunction, "closure
       signature: carrierSignature(signature),
       captureFieldTypes: captureFieldTypes.map(carrierOf),
     },
+  };
+}
+
+/**
+ * `fn` with every type it names in carrier form, the instructions of its blocks mapped by `instrs` (by default only
+ * re-typed): (#8123) the types the generator producer sees once the legalization has run.
+ */
+export function inCarrierTypes(
+  fn: IrFunction,
+  instrs: (buffer: readonly IrInstr[]) => readonly IrInstr[] = (buffer) => buffer.map(inCarrierForm),
+): IrFunction {
+  return {
+    ...fn,
+    params: fn.params.map((param) => ({ ...param, type: carrierOf(param.type) })),
+    resultTypes: fn.resultTypes.map(carrierOf),
+    blocks: fn.blocks.map((block) => ({
+      ...block,
+      blockArgTypes: block.blockArgTypes.map(carrierOf),
+      instrs: instrs(block.instrs),
+    })),
+    ...carrierClosureSubtype(fn),
   };
 }
 

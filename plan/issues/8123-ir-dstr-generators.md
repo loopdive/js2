@@ -49,17 +49,25 @@ module-init closure bindings (13) and frame values of non-scalar type (#8038 gat
   closure does (parameters, patterns, defaults, captures, `this`), at the call, before the generator object exists.
   It then returns `body(F, ...entry)`: a derived generator function (`liftFunction`) whose parameters are the function
   object `F` and the value of each entry binding (a slot binding is re-stored in a slot of the body unit). The body
-  unit emits `gen.start(F)` and lowers the statements. Its parameters are carrier values only, so the generator
-  producer and the native frame plan take it unchanged, as they take a `function*` declaration; no closure reference
-  ever enters a frame. A named expression's own name is `F` in the body.
+  unit emits `gen.start(F)` and lowers the statements. A named expression's own name is `F` in the body.
+- **Refuse at the lowering, never at build** (`generator-closures.ts`, `unframedBody`): right after the body unit is
+  lifted (`liftSourceBody`, `lifted-helper-function.ts`), the build's own checks run on it with its types in carrier
+  form (`inCarrierTypes`, `program/dynamic-carrier-types.ts`, which the legalization now builds its result with): the
+  generator producer (`prepareLinearSuspendingIrFunction(…, GENERATOR_SUSPENSION)`, as
+  `runtime-program-producers.ts` runs it) and the native frame's scalar rule (`isFrameScalar`, extracted from
+  `scalar` in `program/prepared-async-frame-layout.ts`) over every plan value, the entry's parameters included. A
+  body either refuses (a `yield` in an `if` or a loop, a `throw`, a string, Boolean, closure or cell value: a hoisted
+  function declaration, an inner closure, `this`) makes the closure the run-time abort, as main made the enclosing
+  function one, instead of failing the whole program at build.
 - **Function objects and realm** (`function-object-lowering.ts`, `source-plain-objects.ts`): the expression's function
   object has the generator constructor kind (own `prototype`, no [[Construct]]) and the program holds the generator
   family, through the same `isSyncGeneratorFunction`.
-- **Refused by name** (a run-time abort body of the closure): the arguments object, and an entry binding the frame
-  cannot hold (a captured cell). Frame values of type string / Boolean stay #8038's gate 3.
-- **Reuse:** `liftClosureBody`'s entry, `liftFunction` (which now lets a fill that lowers a source body end the block
-  itself), `lowerMutableParameterStorage`, `functionObjectDynamicValue`, the generator producer and frames of #8038.
-  No second closure entry and no second generator lowering.
+- **Refused by name** (a run-time abort body of the closure): the arguments object, an entry binding the frame
+  cannot hold (a captured cell), and the bodies above. Frame values of type string / Boolean stay #8038's gate 3.
+- **Reuse:** `liftClosureBody`'s entry, `liftSourceBody` (the core `liftFunction` now delegates to),
+  `lowerMutableParameterStorage`, `heldType` (moved from from-ast to `closure-captures.ts` so the new module can call
+  it without a cycle), `functionObjectDynamicValue`, the generator producer and frames of #8038. No second closure
+  entry, no second generator lowering, no copy of the producer's or the frame's checks.
 - **Acceptance.** Correctness: `tests/issue-8123-ir-dstr-generators.test.ts` agrees with Node (laziness, entry at
   the call, defaults, written parameters, pattern errors at the call, own name, per-evaluation `prototype`, no
   [[Construct]], receiver) and pins both refusals; same-base census of the 300-file sample with no pass → not-pass;
@@ -82,7 +90,7 @@ parameter patterns, …).
 ES5 guard (`/home/user/lanes/s5.txt`, 1,200 files) against `/home/user/lanes/w9/s5-base.jsonl` (main `90d4304f6`):
 989 → 989, 0 pass → not-pass.
 
-`tests/issue-7354-fa-function-values.test.ts`: its "a generator" contract row is now an async generator row, plus a
-row that a sync generator expression has the contract. The pre-push hook runs the file whole, so its four rows that
-are red on main `90d4304f6` (a parameter default or pattern has the all-dynamic contract since #7926) are pinned as
-`it.fails` with a dated reason.
+`tests/issue-7354-fa-function-values.test.ts`: its "a generator" contract row is now an async generator row. Its rows
+that were red on main `90d4304f6` (a parameter default or a pattern has had the all-dynamic contract since #7926) now
+expect that signature, beside a sync generator expression's; the rows that need a literal without the contract use a
+rest parameter.

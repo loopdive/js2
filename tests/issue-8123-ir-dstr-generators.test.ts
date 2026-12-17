@@ -2,7 +2,8 @@
 //
 // #8123 — a sync generator function expression on the Prepared path: its closure runs the entry (parameters,
 // patterns, defaults, `this`) at the call and hands the bound values to its generator body unit, whose frame the
-// generator object resumes. A binding the frame cannot hold (a captured cell) and the arguments object refuse by name.
+// generator object resumes. A binding the frame cannot hold (a captured cell), the arguments object, and a body the
+// generator producer or the native frame would refuse at build refuse by name: the closure, not the program.
 import { describe, expect, it } from "vitest";
 
 import { abortBodies, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -70,6 +71,51 @@ var out = [
         ),
       ).toEqual([
         `outer__closure_0: ir/from-ast: a generator expression's frame cannot hold its captured cell "n" (outer__closure_0)`,
+      ]);
+    },
+    SLOW,
+  );
+  // Review of #8123: a body the build would refuse makes its closure the run-time abort, so a program that never
+  // calls it runs, as on main (where the enclosing function aborted).
+  it.each([
+    [
+      "a yield inside an if",
+      "var g = function* () { if (x) yield 1; };",
+      "the generator producer cannot represent its body",
+    ],
+    [
+      "a yield inside a loop",
+      "var g = function* () { for (var i = 0; i < 2; i++) yield i; };",
+      "the generator producer cannot represent its body",
+    ],
+    ["a throw", 'var g = function* () { throw new Error("x"); };', "the generator producer cannot represent its body"],
+    [
+      "a hoisted function declaration",
+      "var g = function* () { yield f(); function f() { return 3; } };",
+      "its frame cannot hold value 3 of type boxed",
+    ],
+    [
+      "an inner closure",
+      "var g = function* (a) { var f = function () { return a; }; yield f(); };",
+      "its frame cannot hold value 3 of type boxed",
+    ],
+    [
+      "a string frame local",
+      'var g = function* () { var s = "a"; yield 1; yield s; };',
+      "its frame cannot hold value 2 of type string",
+    ],
+    [
+      "a method reading this",
+      "var o = { m: function* (a, b) { yield this.x + a + b; } };",
+      "its frame cannot hold value 5 of type string",
+    ],
+  ])(
+    "an uncalled generator expression with %s aborts at its call",
+    async (_, generator, reason) => {
+      const program = `function outer() { ${generator} return 0; }\nvar out = "ok";`;
+      await agreesWithNode(program, true, runnerOptions());
+      expect(await abortBodies(program, runnerOptions())).toEqual([
+        `outer__closure_0: ir/from-ast: outer__closure_0__generator: ${reason}`,
       ]);
     },
     SLOW,
