@@ -60,8 +60,8 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
 /**
  * A separator object's @@split. A realm RegExp runs the realm's splitter where its protocol is %RegExp.prototype%'s
  * ({@link ownProtocol}), and so is its SpeciesConstructor: %RegExp%, whose @@species no program changes (one that
- * names `Symbol` refuses `split`); %RegExp.prototype% itself splits on its empty pattern. Any other object inheriting its @@split is the
- * abort; the rest stringify.
+ * names `Symbol` refuses `split`); %RegExp.prototype% itself splits on its empty pattern. Any other object inheriting
+ * its @@split is the abort; the rest stringify.
  */
 function regExpSplit(
   b: ObjectStaticBuilders,

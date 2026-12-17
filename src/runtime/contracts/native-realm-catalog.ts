@@ -17,7 +17,11 @@ import {
 } from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
-import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
+import {
+  SPECIES_CONSTRUCTORS,
+  speciesGetterId,
+  type SpeciesConstructor,
+} from "../../shared/contracts/realm-species.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 import {
   BUFFER_ACCESSORS,
@@ -614,6 +618,11 @@ function withSpecies(row: NativeRealmIntrinsic): NativeRealmIntrinsic {
   const species: NativeRealmProperty = { ...accessor("", getter), key: { kind: "symbol", value: "Symbol.species" } };
   return { ...row, properties: [...row.properties, species] };
 }
+/** (#8108) `get [Symbol.species]` of the constructor `name`, which answers its `this`: held with itself. */
+const speciesGetterRow = (name: SpeciesConstructor): NativeRealmIntrinsic => ({
+  ...callable(speciesGetterId(name), "get [Symbol.species]", 0, `get ${name} [ @@species ]`, [], [], false, "native"),
+  heldWith: speciesGetterId(name),
+});
 /** A plain object's catalog ids: its own, then each method's. */
 const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
   intrinsicId(name),
@@ -1560,19 +1569,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       dataViewMethods,
     ),
     ...typedArrayRows(),
-    ...SPECIES_CONSTRUCTORS.map((name) => ({
-      ...callable(
-        speciesGetterId(name),
-        "get [Symbol.species]",
-        0,
-        `get ${name} [ @@species ]`,
-        [],
-        [],
-        false,
-        "native",
-      ),
-      heldWith: speciesGetterId(name),
-    })),
+    ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
   ].map(withSpecies);
   return rows.map((row) => ({
     ...row,

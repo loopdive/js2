@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8108 — on the Prepared path each species constructor (%Array%, %ArrayBuffer%, %Map%, %Promise%, %RegExp%, %Set%,
-// %TypedArray%) has its own `@@species` accessor whose getter returns `this`; Promise's SpeciesConstructor and
-// ArraySpeciesCreate read it, so a program's redefinition is honoured or aborts by name. An Error constructor's
+// %TypedArray%) has its own `@@species` accessor whose getter returns `this`; Promise's SpeciesConstructor reads it,
+// and ArraySpeciesCreate and TypedArraySpeciesCreate abort by name where a program redefined a realm constructor's. An Error constructor's
 // `options.cause` is InstallErrorCause's own non-enumerable `cause`. A program that redefines a species restores the
 // original descriptor at its end: node runs it in this worker's realm.
 import { runInNewContext } from "node:vm";
@@ -47,25 +47,27 @@ print(Promise[Symbol.species] === Promise);`),
 );
 
 it(
-  "ArraySpeciesCreate reads %Array%'s @@species: undefined and %Array% create an array",
+  "ArraySpeciesCreate and TypedArraySpeciesCreate read a realm constructor's redefined @@species",
   async () =>
     printsAsNode(`var original = Object.getOwnPropertyDescriptor(Array, Symbol.species);
-Object.defineProperty(Array, Symbol.species, { get: function () { print("read"); return undefined; }, configurable: true });
-print([1, 2].concat([3]).length);
-Object.defineProperty(Array, Symbol.species, { get: function () { return Array; }, configurable: true });
-print([1, 2, 3].slice(1).join());
-Object.defineProperty(Array, Symbol.species, original);`),
+Object.defineProperty(Array, Symbol.species, { get: function () { print("read"); return Array; }, configurable: true });
+print([1, 2].concat([3]).length + " " + [1, 2, 3].slice(1).join());
+Object.defineProperty(Array, Symbol.species, original);
+print(Int8Array[Symbol.species] === Int8Array);
+print(new Int8Array([1, 2, 3]).map(function (x) { return x * 2; }).join());`),
   SLOW,
 );
 
-it(
-  "an %Array% @@species the realm does not construct is the run-time abort",
-  async () =>
+it.each([
+  ["Array", "[1, 2].slice(1);"],
+  ["Int8Array", "new Int8Array(2).slice(1);"],
+])(
+  "a redefined @@species of %s is the run-time abort",
+  async (name, use) =>
     abortsAtRunTime(
-      `Object.defineProperty(Array, Symbol.species, { get: function () { return function F() {}; } });
-[1, 2].slice(1);`,
+      `Object.defineProperty(${name}, Symbol.species, { get: function () { return undefined; } });\n${use}`,
       runnerOptions(),
-      "an object's @@species, which the realm does not honour",
+      "a redefined @@species of a realm constructor",
       (body) => runInNewContext(body),
     ),
   SLOW,

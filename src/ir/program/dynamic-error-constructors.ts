@@ -14,9 +14,8 @@
  * holding the constructor (through a variable) reaches the dispatcher, whose built-in arm is the run-time abort.
  *
  * (#8096) AggregateError (§20.5.7.1.1) takes `errors`, `message` and `options`: after the message and its cause,
- * IterableToList of
- * `errors` (the realm's iteration, `forEachIterated`: an iterable other than a realm array is its named abort) is its
- * own `errors` array, non-enumerable. Promise.any rejects with one ({@link aggregateError}).
+ * IterableToList of `errors` (the realm's iteration, `forEachIterated`: an iterable other than a realm array is its
+ * named abort) is its own `errors` array, non-enumerable. Promise.any rejects with one ({@link aggregateError}).
  *
  * Premise re-proof. C2's `instanceof` and P1's `isPrototypeOf` answer `false` for a function's chain because it holds
  * only realm objects no program obtains. With the Error family held, `%Error%` is a value and a NativeError
