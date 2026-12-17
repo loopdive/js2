@@ -10,12 +10,17 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
-import { getIndex, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { toIndex } from "./dynamic-buffer.js";
 import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
-import { indexLoop } from "./dynamic-index-loop.js";
-import { allocated, fromBuffer, realmElementOf, setTypedArrayElement } from "./dynamic-typed-array-elements.js";
+import {
+  allocated,
+  copyElements,
+  fromBuffer,
+  realmElementOf,
+  setTypedArrayElement,
+} from "./dynamic-typed-array-elements.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
@@ -23,12 +28,6 @@ import { isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
-
-/** Each index below the Number `length` of a source, in order. */
-const eachIndex = (b: ObjectStaticBuilders, length: IrValueId, each: (index: IrValueId) => IrInstr[]): IrInstr[] => {
-  const zero = b.fresh();
-  return [numberConst(0, zero), ...indexLoop(b, "typed array source index", zero, length, each)];
-};
 
 /**
  * InitializeTypedArrayFromList / FromArrayLike (§23.2.5.1.4-5) of `source`: a TypedArray of its length, then each
@@ -41,14 +40,12 @@ function fromArrayLike(
   source: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const length = b.fresh();
+  const [length, zero] = [b.fresh(), b.fresh()];
   return [
     ...lengthOfArrayLike(b, instr, source, length).instrs,
     ...allocated(length)(element)(result),
-    ...eachIndex(b, length, (index) => {
-      const value = b.fresh();
-      return [...getIndex(b, source, index, value), ...setTypedArrayElement(b, instr, result, index, value)];
-    }),
+    numberConst(0, zero),
+    ...copyElements(b, instr, "typed array source index", source, [zero, length], result, zero),
   ];
 }
 
