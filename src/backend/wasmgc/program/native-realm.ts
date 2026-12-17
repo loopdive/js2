@@ -1128,6 +1128,7 @@ export function requireCompletedNativeRuntimeSlots(
   const fresh = sourceObjects.find((row) => row.feature === DISTINCT_RECORD_INITIALIZER);
   const set = sourceObjects.find((row) => row.feature === "js.object.set");
   const fieldRead = sourceObjects.find((row) => row.feature === "js.object.try-element-field-read");
+  const copy = sourceObjects.find((row) => row.feature === "js.object.try-copy-own-data");
   const replace = sourceObjects.find((row) => row.feature === "js.object.try-replace-data-pair");
   const constructible = sourceObjects.find((row) => row.feature === "js.object.is-constructor");
   const closureLayout = sourceObjects.find((row) => row.feature === "js.object.has-source-closure-layout");
@@ -1144,6 +1145,7 @@ export function requireCompletedNativeRuntimeSlots(
           ),
         }
       : undefined;
+  const initAscii = sourceObjects.find((row) => row.feature === "js.object.init-ascii-method");
   const initFunction = sourceObjects.find((row) => row.feature === "js.object.init-function");
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
   const records =
@@ -1154,6 +1156,7 @@ export function requireCompletedNativeRuntimeSlots(
           initFunction: tx.physicalIndex(initFunction.token),
           construction,
           prototypeKey: tx.physicalIndex(prototypeKey.global),
+          copy: copy && tx.physicalIndex(copy.token),
           replace: replace && tx.physicalIndex(replace.token),
           fieldRead: fieldRead && tx.physicalIndex(fieldRead.token),
           set: tx.physicalIndex(set.token),
@@ -1182,6 +1185,8 @@ export function requireCompletedNativeRuntimeSlots(
             cursor: {
               functions: cursors,
               methodBag: k.asciiMethodBag?.typeIndex,
+              initAscii: initAscii && tx.physicalIndex(initAscii.token),
+              initFunction: initFunction && tx.physicalIndex(initFunction.token),
               sameValue: tx.physicalIndex(k.sameValue.sameValue),
             },
           }),

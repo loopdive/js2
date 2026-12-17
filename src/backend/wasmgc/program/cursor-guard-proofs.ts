@@ -17,6 +17,9 @@ import { field, nullable } from "./compact-record-storage.js";
 import { hintedPropertyCell } from "./literal-field-tests.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
+import { descriptorUse } from "./own-layout-read.js";
+import { cursorMethodTags } from "./cursor-method-tags.js";
+
 const miss: Instr = { op: "br_if", depth: 0 };
 const eqz: Instr = { op: "i32.eqz" };
 const anyref = { kind: "anyref" } as const;
@@ -109,6 +112,7 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage>(
   if (!slots || !cursor) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
   const functions = [...mod.functions];
+  const methods = cursorMethodTags(mod, slots);
   for (const index of cursor.functions) {
     const fn = functions[index]!;
     const signature = types[fn.typeIdx]?.definition;
@@ -122,7 +126,16 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage>(
       if (known) return known;
       const out: Instr[] = [];
       memo.set(ops, out);
-      for (const [i, op] of ops.entries()) {
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i]!;
+        if (op.op === "local.tee" && methods) {
+          const proof = methods(index, ops, i);
+          if (proof) {
+            out.push(...proof.body);
+            i += proof.consumed - 1;
+            continue;
+          }
+        }
         if (op.op === "call") {
           const target = physicalFunctionIndex(mod, op.funcIdx);
           if (target === slots.findOwn) {
@@ -132,6 +145,44 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage>(
               map: local("cursorMap", nullable(slots.propMap)),
               cell: local("cursorCell", nullable(slots.propEntry)),
             };
+            const use = descriptorUse(ops, i + 1, slots.propEntry);
+            if (use) {
+              out.push(set(probe.key), set(probe.owner), {
+                op: "block",
+                blockType: { kind: "empty" },
+                body: [
+                  {
+                    op: "block",
+                    blockType: { kind: "empty" },
+                    body: [
+                      get(probe.key),
+                      { op: "ref.test", typeIdx: slots.hashedString },
+                      eqz,
+                      miss,
+                      get(probe.owner),
+                      field(slots.object, OBJECT_FIELD.props),
+                      tee(probe.map),
+                      { op: "ref.is_null" },
+                      miss,
+                      ...hintedPropertyCell(slots, probe, probe.key),
+                      get(probe.cell),
+                      ...use.check,
+                      miss,
+                      get(probe.cell),
+                      use.save,
+                      { op: "br", depth: 1 },
+                    ],
+                  },
+                  get(probe.owner),
+                  { op: "ref.as_non_null" },
+                  get(probe.key),
+                  op,
+                  ...use.slow,
+                ],
+              });
+              i += 11;
+              continue;
+            }
             out.push(...hintedLookup(slots, probe, op));
             continue;
           }
@@ -154,7 +205,7 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage>(
       return out;
     };
     const body = rewrite(fn.body);
-    if (locals.length > fn.locals.length) functions[index] = { ...fn, locals, body };
+    if (methods || locals.length > fn.locals.length) functions[index] = { ...fn, locals, body };
   }
   return { ...mod, functions };
 }
