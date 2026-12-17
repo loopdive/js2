@@ -37,7 +37,7 @@ import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
   REALM_MATH_ALGORITHMS,
-  GENERATOR_METHODS,
+  GENERATOR_METHOD_IDS,
   GENERATOR_OBJECT_IDS,
   ARRAY_ITERATOR_CONTRACTS,
   DEFAULT_ITERATORS,
@@ -45,6 +45,7 @@ import {
   ARRAY_ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
@@ -245,11 +246,13 @@ function bindsCaughtValue(program: PreparedIrProgram): boolean {
 /** (#8038) Whether the program owns a generator, whose factory creates a generator object. */
 const ownsGenerator = (program: PreparedIrProgram): boolean =>
   program.ir.functions.some((fn) => fn.asyncPlan?.kind === "generator");
-const GENERATOR_IDS = [
-  ...GENERATOR_OBJECT_IDS,
-  ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
+const GENERATOR_IDS = [...GENERATOR_OBJECT_IDS, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS, ...GENERATOR_METHOD_IDS];
+const ARRAY_ITERATOR_IDS = [
+  ITERATOR_PROTOTYPE_ID,
+  ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
+  ARRAY_ITERATOR_PROTOTYPE_ID,
+  ARRAY_ITERATOR_NEXT_ID,
 ];
-const ARRAY_ITERATOR_IDS = [ITERATOR_PROTOTYPE_ID, ARRAY_ITERATOR_PROTOTYPE_ID, ARRAY_ITERATOR_NEXT_ID];
 /**
  * (#7354 G1, #7350 B3a) A family the realm can hold: its members (`NATIVE_VALUE_INTRINSICS` ids), the contracts that
  * use it, what it brings once used (`base`), what else makes it used (`implied`), (#7561) the members the uses
@@ -385,6 +388,12 @@ const pinnedMembers =
       ];
     });
   };
+/**
+ * (#8121) The iterator helpers a key of the program reaches on %IteratorPrototype%, which both iterator families' chains
+ * pass: each held (unmodelled, so a call of one aborts) instead of missing.
+ */
+const iteratorHelpers = (uses: readonly Use[]): readonly string[] =>
+  pinDataMethods(uses)(ITERATOR_PROTOTYPE_ID, "computed");
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
@@ -555,6 +564,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(["js.object.generator-resume", "js.object.generator-done"]),
     base: GENERATOR_IDS,
     implied: ownsGenerator,
+    pinned: iteratorHelpers,
   },
   // (#8114) The array iterators: %ArrayIteratorPrototype% with `next`, on %IteratorPrototype%, which every array
   // iterator inherits.
@@ -562,6 +572,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     members: ARRAY_ITERATOR_IDS,
     contracts: new Set(ARRAY_ITERATOR_CONTRACTS),
     base: ARRAY_ITERATOR_IDS,
+    pinned: iteratorHelpers,
   },
   // (#8119) %IteratorPrototype%[@@iterator] where the IR reads it (`iteratorMethodOf`'s test), as well as where the
   // program reads @@iterator (`heldSymbolKeyedValues`).

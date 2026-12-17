@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr } from "../../../wasm/model/instructions.js";
+import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   BUILTIN_REALM_INITIALIZED,
   branchOnBuiltinMetadata,
@@ -153,6 +154,10 @@ export function buildHintedDataGet(
         get(base),
         { op: "ref.cast", typeIdx: d.rootTypeIdx },
         ...bag(d.rootTypeIdx),
+        // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
+        ...(d.generatorFunctions
+          ? [...objectField(OBJECT_FIELD.flags), n(REALM_BRAND.generatorFunction), { op: "i32.and" } as const, miss]
+          : []),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },
         ...bag(parent.typeIdx),
