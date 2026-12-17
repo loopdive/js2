@@ -110,9 +110,9 @@ export function irOwnedScriptVarHome(
     // (#7372 1b) A repeated `var` is one binding: the home is its first declarator's (the resolver's canonical one),
     // each later one a write. A JS property declaration on the binding (`o.p = v`, `Object.defineProperty(o, …)`)
     // declares no binding; the call itself is refused by name where from-ast meets it (#7364).
-    const declarators = moduleBindingDeclarations(declaration.name, checker, "with-for-in-heads");
+    const declarators = moduleBindingDeclarations(declaration.name, checker, "with-for-in-of-heads");
     const symbol =
-      withVarDeclarationSymbol(declaration.name, checker, "with-for-in-heads") ??
+      withVarDeclarationSymbol(declaration.name, checker, "with-for-in-of-heads") ??
       checker.getSymbolAtLocation(declaration.name);
     const declarations = symbol?.declarations ?? [];
     const own = (other: ts.Declaration) =>

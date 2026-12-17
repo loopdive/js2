@@ -143,7 +143,7 @@ export function scriptVarProperties(
         visit(source);
     const unavailable = new Set<string>();
     for (const statement of script.statements) {
-      for (const entry of moduleInitBindings(statement, "with-for-in-heads")) {
+      for (const entry of moduleInitBindings(statement, "with-for-in-of-heads")) {
         if (!("name" in entry)) continue;
         const { name, declaration } = entry;
         if (dynamicScope || !observed.has(name.text)) continue;
@@ -152,7 +152,7 @@ export function scriptVarProperties(
           REALM_GLOBAL_NAMES.has(name.text) ||
           name.text === "globalThis" ||
           !ts.isVariableDeclaration(declaration) ||
-          !isModuleInitVarList(declaration.parent, "with-for-in-heads") ||
+          !isModuleInitVarList(declaration.parent, "with-for-in-of-heads") ||
           !ts.isVariableStatement(declaration.parent.parent) ||
           declaration.parent.parent.parent !== script ||
           declaration.type ||

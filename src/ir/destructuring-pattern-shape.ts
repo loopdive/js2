@@ -5,7 +5,8 @@
 // (§13.15.5: an array or object literal left of `=` or as a for-of head). Only the leaves differ: a binding element
 // that names an identifier, or a DestructuringAssignmentTarget expression.
 import { ts } from "../ts-api.js";
-import { type BindingLeaf, isBindingLeaf } from "./binding-pattern-plan.js";
+import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
+import { type BindingLeaf, bindingDeclarationList, isBindingLeaf } from "./binding-pattern-plan.js";
 import { demoteToLegacy } from "./outcomes.js";
 
 /** An array or object literal read as an AssignmentPattern. */
@@ -120,9 +121,24 @@ export function isTypedByAssignmentPattern(node: ts.Node): boolean {
   return isAssignmentPatternPart(node) || isAssignmentPatternSource(node);
 }
 
-/** Whether the name `id` is written as an assignment pattern's target or as a for-of head (`for (id of v)`). */
+/**
+ * Whether the name `id` is written as an assignment pattern's target or by a for-of head: `for (id of v)`, and
+ * (#8115) a name a `for (var … of v)` head declares, which each step assigns.
+ */
 export function isAssignedByPatternOrForOfHead(id: ts.Identifier): boolean {
-  return (ts.isForOfStatement(id.parent) && id.parent.initializer === id) || isAssignmentPatternPart(id);
+  return (
+    (ts.isForOfStatement(id.parent) && id.parent.initializer === id) ||
+    isForOfVarHeadName(id) ||
+    isAssignmentPatternPart(id)
+  );
+}
+
+function isForOfVarHeadName(id: ts.Identifier): boolean {
+  const declaration = id.parent;
+  if (!(ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) || declaration.name !== id)
+    return false;
+  const list = bindingDeclarationList(declaration);
+  return list !== undefined && isVarDeclarationList(list) && ts.isForOfStatement(list.parent);
 }
 
 function isAssignmentPatternPart(node: ts.Node): boolean {

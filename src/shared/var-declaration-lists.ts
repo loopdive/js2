@@ -8,8 +8,8 @@
 // the prologue seeds, so they need no hoisting support: a nested declaration is
 // a write at its position. Shared by the IR (selection, lowering, binding
 // identity) and by legacy's module-global registration, which hands such a
-// slot to the Program ABI. (#7377) The Prepared producer also models a
-// script-level for-in head (`ScriptVarModel`).
+// slot to the Program ABI. (#7377, #8115) The Prepared producer also models a
+// script-level for-in or for-of head (`ScriptVarModel`).
 
 import { ts } from "../ts-api.js";
 
@@ -28,16 +28,17 @@ export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): b
  *
  * - `"statement-and-for-heads"`: `var` statements and `for (;;)` heads (legacy, the ordinary selector and the
  *   ordinary integration);
- * - `"with-for-in-heads"`: also a `for (var k in o)` head with one identifier declaration and no initializer (the
- *   Prepared producer, whose for-in lowering writes each key into that script var).
+ * - `"with-for-in-of-heads"`: also a `for (var k in o)` head with one identifier declaration and no initializer, and
+ *   (#8115) any `for (var … of o)` head, a pattern's too (the Prepared producer, whose for-in and for-of lowerings
+ *   write each step's value into those script vars).
  *
  * The model also names its pipeline where the two differ in what they own: (#7685) only the Prepared producer's IR
  * owns an ES module's storage, so only under its model do a module's nested lists bind module-init globals
  * (`isModuleInitGlobalDeclaration`).
  *
- * The two answer alike on every list of a script that is not a for-in head. No caller has a default: each names its model.
+ * The two answer alike on every list of a script that is not a for-in or for-of head. No caller has a default: each names its model.
  */
-export type ScriptVarModel = "statement-and-for-heads" | "with-for-in-heads";
+export type ScriptVarModel = "statement-and-for-heads" | "with-for-in-of-heads";
 
 // The Prepared source realm cannot supply symbols as keys yet. The intrinsic
 // Array.prototype @@unscopables is the one built-in exception to a plain
@@ -75,7 +76,7 @@ export function withVarDeclarationSymbol(
 ): ts.Symbol | undefined {
   const d = name.parent;
   if (
-    model !== "with-for-in-heads" ||
+    model !== "with-for-in-of-heads" ||
     !ts.isVariableDeclaration(d) ||
     d.name !== name ||
     !isModuleInitVarList(d.parent, model)
@@ -130,12 +131,13 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
   if (
     !ts.isVariableStatement(owner) &&
     !(ts.isForStatement(owner) && owner.initializer === node) &&
-    !(model === "with-for-in-heads" && isPlainForInHead(owner, node))
+    !(model === "with-for-in-of-heads" && (isPlainForInHead(owner, node) || ts.isForOfStatement(owner)))
   )
     return false;
   for (let container: ts.Node = owner.parent; !ts.isSourceFile(container); container = container.parent) {
     if (ts.isWithStatement(container)) {
-      if (model !== "with-for-in-heads" || preparedWithVarInitializers(container.statement) === undefined) return false;
+      if (model !== "with-for-in-of-heads" || preparedWithVarInitializers(container.statement) === undefined)
+        return false;
     } else if (!SCRIPT_STATEMENT_CONTAINERS.has(container.kind)) return false;
     if (ts.isCatchClause(container) && catchParameterIsRedeclared(container, node.declarations)) return false;
   }
