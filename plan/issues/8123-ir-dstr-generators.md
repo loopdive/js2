@@ -18,8 +18,9 @@ sprint: current
 related: [8038, 7874, 8113, 8115]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-17 (#8123): +12 lines. `lowerGeneratorClosureStart`, the host of `generator-closures.ts`, needs from-ast's
-  # private `lowerStatementList`, `lowerMutableParameterStorage` and `functionObjectLoweringHost`, so it sits beside
+  # 2026-12-17 (#8123): +7 lines net (+14, -7 for `heldType`, moved to closure-captures.ts).
+  # `lowerGeneratorClosureStart`, the host of `generator-closures.ts`, needs from-ast's private
+  # `lowerStatementList`, `lowerMutableParameterStorage` and `functionObjectLoweringHost`, so it sits beside
   # `liftClosureBody`, its one caller; the walk over the entry and the body unit live in `generator-closures.ts`.
 ---
 
@@ -76,19 +77,23 @@ module-init closure bindings (13) and frame values of non-scalar type (#8038 gat
 
 ## Result
 
-Same-base census (`prepared-census.mts --harness real`), the 300-file sample:
+Same-base census (`prepared-census.mts --harness real --jobs 1`), the 300-file sample, on the final code merged with
+main `b98475422` (2026-12-17) against that main:
 
-| base `90d4304f6` | branch | won | lost |
+| base `b98475422` | branch | won | lost |
 |---|---|---|---|
 | 40 | 92 | 52 | 0 |
 
 Remaining in the sample after this change: class generator methods (43), the generator producer's limits (a
-top-level `throw`, a `yield` inside an `if` or a loop: 40), `yield` as an expression inside a pattern or a for-of head
-(11), frame values of type string / Boolean (#8038 gate 3: 36), and 29 others (generator methods in object literals, class parameter rest patterns, catch
-parameter patterns, …).
+top-level `throw`, a `yield` inside an `if` or a loop), `yield` as an expression inside a pattern or a for-of head,
+frame values of type string / Boolean (#8038 gate 3), generator methods in object literals, class parameter rest
+patterns, catch parameter patterns. Four files that failed on main now fail at build instead of at run time or at
+another refusal: in three, a `function*` declaration (`f`) whose parameters hold generator expressions is now lowered
+whole, so #8038's own build checks of that declaration refuse it; in one, a module global of type string. A declaration
+refusing at build is #8038's existing behaviour, not this change's.
 
-ES5 guard (`/home/user/lanes/s5.txt`, 1,200 files) against `/home/user/lanes/w9/s5-base.jsonl` (main `90d4304f6`):
-989 → 989, 0 pass → not-pass.
+ES5 guard (`/home/user/lanes/s5.txt`, 1,200 files, final code merged with `b98475422`) against
+`/home/user/lanes/w9/s5-base.jsonl` (main `90d4304f6`): 989 → 989, 0 pass → not-pass.
 
 `tests/issue-7354-fa-function-values.test.ts`: its "a generator" contract row is now an async generator row. Its rows
 that were red on main `90d4304f6` (a parameter default or a pattern has had the all-dynamic contract since #7926) now
