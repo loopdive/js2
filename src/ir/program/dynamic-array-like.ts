@@ -7,10 +7,11 @@
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind } from "./dynamic-value-kinds.js";
-import { isFamilyPrimitive } from "./builtin-prototype-keys.js";
-import { receiverKinds } from "./dynamic-builtin-methods.js";
+import { REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
+import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
+import { branded, receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -313,4 +314,36 @@ export function setLength(
 ): IrInstr[] {
   const boxed = b.fresh();
   return [b.intrinsic(instr, "js.number.box", [length], boxed), ...setOrThrow(b, method, object, key, boxed)];
+}
+
+/** The length an array iterator's `next` reads of what it iterates on each step (§23.1.5.2.1), into the Number `result`. */
+type IteratedLength = (object: IrValueId, result: IrValueId) => IrInstr[];
+
+/** The default iterators, whose `next` walks the indices of what they iterate. */
+export type IndexedFamily = "array" | "typedArray";
+
+/** The length `family`'s iterator reads: an Array's LengthOfArrayLike, a TypedArray's own length. */
+export const iteratedLength =
+  (b: ObjectStaticBuilders, instr: IrInstr, family: IndexedFamily): IteratedLength =>
+  (object, result) =>
+    family === "array" ? lengthOfArrayLike(b, instr, object, result).instrs : [arrayLength(object, result)];
+
+/**
+ * `arm` of the family whose length an array iterator over `object` reads (§23.1.5.2.1): a TypedArray's where `object`
+ * carries its brand, whichever method created the iterator, else an Array's; of `type`.
+ */
+export const byIndexedFamily = (
+  b: ObjectStaticBuilders,
+  object: IrValueId,
+  arm: (family: IndexedFamily) => Arm,
+  type: IrType = CARRIER,
+): Arm =>
+  holdsFamily(b.program, "typedArray")
+    ? branded(b, object, REALM_BRAND.typedArray, arm("typedArray"), arm("array"), type)
+    : arm("array");
+
+/** Get(`object`, ToString(`index`)) into `value`: the value a default iterator yields at the Number `index`. */
+export function elementAt(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
+  const key = b.fresh();
+  return [...indexKey(b, index, key), realmCall("js.object.get", [object, key, object], value)];
 }

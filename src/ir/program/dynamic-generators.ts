@@ -11,7 +11,7 @@ import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import type { GeneratorMethod } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -46,7 +46,7 @@ export function iterResult(
 export function generatorMethod(
   b: ObjectStaticBuilders,
   name: GeneratorMethod,
-  call: Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr },
+  call: InPlaceCall,
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver, args } = call;

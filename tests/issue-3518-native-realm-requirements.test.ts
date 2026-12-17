@@ -273,6 +273,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%GeneratorPrototype.next%",
       "%GeneratorPrototype.return%",
       "%GeneratorPrototype.throw%",
+      // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`
+      "%IteratorPrototype[@@iterator]%",
       // (#8114) %ArrayIteratorPrototype%.next
       "%ArrayIteratorPrototype.next%",
       // (#8039) the Proxy constructor (`revocable` is a function object without an algorithm yet)
