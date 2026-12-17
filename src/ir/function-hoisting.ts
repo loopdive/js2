@@ -8,7 +8,7 @@
 import { ts, forEachChild } from "../ts-api.js";
 import { identifierValueSymbol, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictContext } from "../shared/is-strict-function.js";
-import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
+import { isForOfVarHeadList, isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "./destructuring-pattern-shape.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
 import { patternLeaves } from "./binding-pattern-plan.js";
@@ -206,29 +206,23 @@ export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.Ty
 
 /** The names a `var` declarator of `body`'s function binds: its plain name, or (#8115) a for-of head pattern's leaves. */
 function bodyVarNames(node: ts.Node, body: ts.Block): readonly ts.Identifier[] {
-  if (isBodyVar(node, body)) return [node.name];
-  return isForOfVarPattern(node, body) ? [...patternLeaves(node.name)].map((leaf) => leaf.name) : [];
-}
-
-function isForOfVarPattern(
-  node: ts.Node,
-  body: ts.Block,
-): node is ts.VariableDeclaration & { name: ts.BindingPattern } {
-  return (
-    ts.isVariableDeclaration(node) &&
-    !ts.isIdentifier(node.name) &&
-    ts.isVariableDeclarationList(node.parent) &&
-    isVarDeclarationList(node.parent) &&
-    ts.isForOfStatement(node.parent.parent) &&
-    enclosingFunctionBody(node) === body
-  );
+  if (!isBodyVarDeclarator(node, body)) return [];
+  if (ts.isIdentifier(node.name)) return [node.name];
+  return isForOfVarHeadList(node.parent) ? [...patternLeaves(node.name)].map((leaf) => leaf.name) : [];
 }
 
 /** A `var` declarator with a plain name whose function is `body`'s. */
 function isBodyVar(node: ts.Node, body: ts.Block): node is ts.VariableDeclaration & { name: ts.Identifier } {
+  return isBodyVarDeclarator(node, body) && ts.isIdentifier(node.name);
+}
+
+/** A `var` declarator whose function is `body`'s. */
+function isBodyVarDeclarator(
+  node: ts.Node,
+  body: ts.Block,
+): node is ts.VariableDeclaration & { parent: ts.VariableDeclarationList } {
   return (
     ts.isVariableDeclaration(node) &&
-    ts.isIdentifier(node.name) &&
     ts.isVariableDeclarationList(node.parent) &&
     isVarDeclarationList(node.parent) &&
     enclosingFunctionBody(node) === body

@@ -131,7 +131,7 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
   if (
     !ts.isVariableStatement(owner) &&
     !(ts.isForStatement(owner) && owner.initializer === node) &&
-    !(model === "with-for-in-of-heads" && (isPlainForInHead(owner, node) || ts.isForOfStatement(owner)))
+    !(model === "with-for-in-of-heads" && (isPlainForInHead(owner, node) || isForOfVarHeadList(node)))
   )
     return false;
   for (let container: ts.Node = owner.parent; !ts.isSourceFile(container); container = container.parent) {
@@ -142,6 +142,16 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
     if (ts.isCatchClause(container) && catchParameterIsRedeclared(container, node.declarations)) return false;
   }
   return true;
+}
+
+/** (#8115) Whether `list` is the head of a `for (var … of o)` loop. */
+export function isForOfVarHeadList(list: ts.Node | undefined): list is ts.VariableDeclarationList {
+  return (
+    list !== undefined &&
+    ts.isVariableDeclarationList(list) &&
+    isVarDeclarationList(list) &&
+    ts.isForOfStatement(list.parent)
+  );
 }
 
 /**

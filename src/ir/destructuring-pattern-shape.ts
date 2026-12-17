@@ -5,7 +5,7 @@
 // (§13.15.5: an array or object literal left of `=` or as a for-of head). Only the leaves differ: a binding element
 // that names an identifier, or a DestructuringAssignmentTarget expression.
 import { ts } from "../ts-api.js";
-import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
+import { isForOfVarHeadList } from "../shared/var-declaration-lists.js";
 import { type BindingLeaf, bindingDeclarationList, isBindingLeaf } from "./binding-pattern-plan.js";
 import { demoteToLegacy } from "./outcomes.js";
 
@@ -137,8 +137,7 @@ function isForOfVarHeadName(id: ts.Identifier): boolean {
   const declaration = id.parent;
   if (!(ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) || declaration.name !== id)
     return false;
-  const list = bindingDeclarationList(declaration);
-  return list !== undefined && isVarDeclarationList(list) && ts.isForOfStatement(list.parent);
+  return isForOfVarHeadList(bindingDeclarationList(declaration));
 }
 
 function isAssignmentPatternPart(node: ts.Node): boolean {

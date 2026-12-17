@@ -98,6 +98,16 @@ describe("#7377 — for-in over a dynamic receiver, script-level heads", () => {
         "var p = { a: 1, b: 2 }; for (var m in p) { delete p.b; } out += '|' + m;",
       ].join("\n"),
     ],
+    [
+      // R1: defineProperties copies an enumerable Symbol-keyed descriptor; for-in never visits a Symbol key.
+      "copies a Symbol-keyed descriptor through defineProperties and skips it in for-in",
+      [
+        "var p = {}; Object.defineProperty(p, Symbol.iterator, { value: { value: 1 }, enumerable: true });",
+        "var o = Object.defineProperties({ a: 1 }, p); var out = '';",
+        "for (var k in o) out += k;",
+        "out += '|' + o[Symbol.iterator];",
+      ].join("\n"),
+    ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 });
 

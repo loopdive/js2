@@ -18,8 +18,8 @@ related: [8113, 8109, 7953, 7377, 7354]
 depends_on: [8113]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-17 (#8115): +13 lines. `lowerDynamicVarPattern` is the sibling of `lowerDynamicAssignment` (same host
-  # builder, private to from-ast), and the typed for-of arms' `var`-head refusal sits where those arms dispatch.
+  # 2026-12-17 (#8115): +9 lines. `varLeafBinder` is the sibling of `localLeafBinder` / `moduleLeafBinder` (private
+  # to from-ast), and the typed for-of arms' `var`-head refusal sits where those arms dispatch.
   - src/ir/select.ts
   # 2026-12-17 (#8115): +3 lines, formatting only: `carrierLeafReads` now names the ordinary selector's script-var model.
 ---
@@ -55,8 +55,8 @@ mechanism instead of a parallel path:
   pattern head contributes its leaves (`bodyVarNames`). The function entry binds them (slot, or cell when a closure
   names them), a `var` sharing a parameter's name keeps the parameter.
 - **Lowering** (`from-ast.ts`): `forOfHeadStore`'s `var` arm writes the name through `assignmentTargetReference`, a
-  pattern through `lowerDynamicVarPattern`, the sibling of `lowerDynamicAssignment` whose host's `reference(leaf)` is
-  the leaf name's `assignmentTargetReference`. The typed for-of arms (vec, string, iter-host) bind a slot of the loop's
+  pattern through `lowerDynamicPattern` with `varLeafBinder`, the sibling of `localLeafBinder` / `moduleLeafBinder`
+  that stores each leaf through its name's `assignmentTargetReference`. The typed for-of arms (vec, string, iter-host) bind a slot of the loop's
   own, so a `var` head refuses there by name (`for-of over <type> with a var head`); the ordinary selector never claims
   a `var` head, so JS-host output is unchanged.
 - **Writes**: `isAssignedByPatternOrForOfHead` (`destructuring-pattern-shape.ts`) counts a name a for-of `var` head
@@ -69,8 +69,9 @@ Acceptance:
   and in functions, the value after the loop, closures sharing the one binding, a head over a parameter, an outer
   name and a former i32 loop counter, break/return/throw closing a program iterator; the typed-iterable refusal.
 - No pass lost on the subset; 0 pass → not-pass on the 1,200-file ES5 sample.
-- Code quality: no second head-store path; the var pattern walk is the existing one with another `reference`; the
-  script-var rule stays in the one model predicate.
+- Code quality: no second head-store path; the var pattern walk is the existing `lowerDynamicPattern` with another
+  leaf binder; "a `for (var … of)` head" is one predicate (`isForOfVarHeadList`, `var-declaration-lists.ts`) that the
+  script-var model, the write pre-pass and the function hoisting share.
 
 ## Result
 
@@ -93,8 +94,16 @@ Tests: `tests/issue-8115-ir-for-of-var-heads.test.ts` (new, 4 cases); #7839's va
 case, #7953 drops its var-head refusal; #7839, #7953, #8113 pass. The script-var model rows of
 `tests/issue-7354-o5-for-in.test.ts` follow the model. That file was red on main 7dee6b000, unrelated to this change:
 its own-key-walk fixture lacked `partialObjectShapes` (added, empty), and two refusal pins (`for (let k in o)`, a
-Symbol-keyed `defineProperties`) compile on main 7dee6b000 too (probed), so they are dropped; the file passes (26).
+Symbol-keyed `defineProperties`) compile on main 7dee6b000 too (probed): the let-head pin is dropped (covered by
+`tests/issue-7964-lexical-for-in.test.ts`), the Symbol-keyed one becomes an agreement case; the file passes (27).
 
 Still refused, by name: generators in the head or the iterable (`generator-plan producer`, 19; closures without a
 return type, 21), iterators the realm does not run yet (`%Map.prototype%[Symbol.iterator]`, arguments objects,
 strings), a `var` head over a typed iterable (a string literal), a for-in pattern head.
+
+## Follow-ups (pre-existing, found in review, not fixed here)
+
+- A function-level statement pattern `var [a] = [1]` read by a closure created before the statement traps unnamed
+  (a run-time abort with no refusal label) on the Prepared path.
+- A script `var` declared in a nested statement or a loop head and read through `this.x` / `globalThis.x` traps
+  unnamed on the Prepared path.

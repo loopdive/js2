@@ -4101,15 +4101,6 @@ function lowerDynamicAssignment(pattern: AssignmentPattern, source: IrValueId, c
   );
 }
 
-/** (#8115) Assign a `var` pattern's leaves from the dynamic `source`: each names its hoisted binding. */
-function lowerDynamicVarPattern(pattern: ts.BindingPattern, source: IrValueId, cx: LowerCtx): void {
-  lowerDynamicBindingPattern(
-    pattern,
-    source,
-    dynamicPatternHost(cx, (leaf) => assignmentTargetReference(leaf.name, cx)),
-  );
-}
-
 /** The pattern walk's host in `cx`: its leaves store through `reference`. */
 function dynamicPatternHost<Leaf>(
   cx: LowerCtx,
@@ -4160,6 +4151,11 @@ function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
     }
     bindLocalName(leaf, leaf.name.text, value, isConst, cx);
   };
+}
+
+/** (#8115) A `var` leaf of a loop head assigns the function's or the script's hoisted binding it names. */
+function varLeafBinder(cx: LowerCtx): LeafBinder {
+  return (leaf, value) => assignmentTargetReference(leaf.name, cx)(value);
 }
 
 /** (#7106 S5) A module-init `var` leaf writes its own `__mod_<name>` slot, boxed into a dynamic one. */
@@ -11978,7 +11974,7 @@ function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueI
   if (isVarDeclarationList(init))
     return ts.isIdentifier(head)
       ? (value, bodyCx) => assignmentTargetReference(head, bodyCx)(value)
-      : (value, bodyCx) => lowerDynamicVarPattern(head, value, bodyCx);
+      : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   // A head name the iterable reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not
   // raise.
