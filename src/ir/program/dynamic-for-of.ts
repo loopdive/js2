@@ -50,12 +50,12 @@ export const dynamicForOfArray = (b: ObjectStaticBuilders, instr: Call): IrInstr
  * `undefined`, `null` and an object without `@@iterator` are its TypeError; a primitive's iteration (a String's code
  * points) is the run-time abort.
  */
-function getIterator(
+export function getIterator(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   value: IrValueId,
   what: string,
-  iterated: (values: ValueLoop, family: IteratedFamily) => Arm,
+  iterated: Iterated,
   result: IrValueId,
 ): IrInstr[] {
   const notIterable: Arm = (r) => typeErrorAnswer(b, instr, "object is not iterable", r);
@@ -109,6 +109,21 @@ export function dynamicLengthOfArrayLike(b: ObjectStaticBuilders, instr: Call): 
 /** The length an array iterator's `next` reads of what it iterates on each step (§23.1.5.2.1), into the Number `result`. */
 type IteratedLength = (object: IrValueId, result: IrValueId) => IrInstr[];
 
+/** The default iterators, whose `next` walks the indices of what they iterate. */
+export type IndexedFamily = "array" | "typedArray";
+
+/** The length `family`'s iterator reads: an Array's LengthOfArrayLike, a TypedArray's own length. */
+export const iteratedLength =
+  (b: ObjectStaticBuilders, instr: IrInstr, family: IndexedFamily): IteratedLength =>
+  (object, result) =>
+    family === "array" ? lengthOfArrayLike(b, instr, object, result).instrs : [arrayLength(object, result)];
+
+/** Get(`object`, ToString(`index`)) into `value`: the value a default iterator yields at the Number `index`. */
+export function elementAt(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
+  const key = b.fresh();
+  return [...indexKey(b, index, key), realmCall("js.object.get", [object, key, object], value)];
+}
+
 /** The loop that runs `step` on each value an iteration yields. */
 export type ValueLoop = (step: ValueStep) => IrInstr[];
 
@@ -116,7 +131,13 @@ export type ValueLoop = (step: ValueStep) => IrInstr[];
  * The iterator GetIterator found: an Array's or a TypedArray's default one, whose `next` walks the indices, or
  * (#8097) a program's iterator, run by the protocol (`dynamic-iterator-protocol.ts`).
  */
-export type IteratedFamily = "array" | "typedArray" | "iterator";
+export type IteratedFamily = IndexedFamily | "iterator";
+
+/**
+ * What GetIterator found, for its consumer: the loop over the values and the iterator's family, and (#8109) for a
+ * program's iterator the reads of its record, which a front-end loop keeps across its steps.
+ */
+export type Iterated = (values: ValueLoop, family: IteratedFamily, record?: () => RecordRead) => Arm;
 
 /**
  * The values of `object` as its default array iterator yields them: on each step LengthOfArrayLike (`length`), then
@@ -124,23 +145,22 @@ export type IteratedFamily = "array" | "typedArray" | "iterator";
  * iterator (`closingDefaultIterator`).
  */
 const indexedValues =
-  (b: ObjectStaticBuilders, instr: IrInstr, what: string, object: IrValueId, length: IteratedLength): ValueLoop =>
+  (b: ObjectStaticBuilders, instr: IrInstr, what: string, object: IrValueId, family: IndexedFamily): ValueLoop =>
   (step) => {
     const zero = b.fresh();
     const below = (index: IrValueId, inside: IrValueId): IrInstr[] => {
       const end = b.fresh();
       return [
-        ...length(object, end),
+        ...iteratedLength(b, instr, family)(object, end),
         { kind: "binary", op: "f64.lt", lhs: index, rhs: end, result: inside, resultType: BOOLEAN },
       ];
     };
     return [
       numberConst(0, zero),
       ...slotLoop(b, b.slot(`${what} index`, { kind: "f64" }), zero, below, (index, next) => {
-        const [key, value] = [b.fresh(), b.fresh()];
+        const value = b.fresh();
         return [
-          ...indexKey(b, index, key),
-          realmCall("js.object.get", [object, key, object], value),
+          ...elementAt(b, object, index, value),
           ...closingDefaultIterator(b, instr, what, step(value, index)),
           ...successor(b, index, next),
         ];
@@ -168,7 +188,7 @@ export function iteratorMethodOf(
   object: IrValueId,
   kind: CarrierKind,
   what: string,
-  iterated: (values: ValueLoop, family: IteratedFamily) => Arm,
+  iterated: Iterated,
   arrayLike: Arm,
 ): Arm {
   const key = b.fresh();
@@ -182,10 +202,14 @@ export function iteratorMethodOf(
   const byProtocol =
     (read: () => RecordRead): Arm =>
     (r) =>
-      iterated((step) => {
-        const { instrs, record } = read();
-        return [...instrs, ...forEachIteratorValue(b, instr, what, record, step)];
-      }, "iterator")(r);
+      iterated(
+        (step) => {
+          const { instrs, record } = read();
+          return [...instrs, ...forEachIteratorValue(b, instr, what, record, step)];
+        },
+        "iterator",
+        read,
+      )(r);
   const method: Arm = (r) => {
     const [value, absent] = [b.fresh(), b.fresh()];
     const called = byProtocol(() => iteratorFromMethod(b, instr, what, object, value));
@@ -196,14 +220,7 @@ export function iteratorMethodOf(
     ];
   };
   const array: Arm = settled.length
-    ? reaching(
-        ARRAY_PROTOTYPE,
-        iterated(
-          indexedValues(b, instr, what, object, (o, r) => lengthOfArrayLike(b, instr, o, r).instrs),
-          "array",
-        ),
-        method,
-      )
+    ? reaching(ARRAY_PROTOTYPE, iterated(indexedValues(b, instr, what, object, "array"), "array"), method)
     : method;
   const modelled: Arm = (r) => {
     const path = unmodelledKeyPath(b, instr, object, key, false);
@@ -223,10 +240,7 @@ export function iteratorMethodOf(
   const typedArray = ownBrand(
     "typedArray",
     TYPED_ARRAY_PROTOTYPE_ID,
-    iterated(
-      indexedValues(b, instr, what, object, (o, r) => [arrayLength(o, r)]),
-      "typedArray",
-    ),
+    iterated(indexedValues(b, instr, what, object, "typedArray"), "typedArray"),
     generator,
   );
   return (r) => [...wellKnownSymbol(b, "iterator", key), ...typedArray(r)];

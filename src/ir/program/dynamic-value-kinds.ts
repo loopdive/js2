@@ -231,6 +231,8 @@ export interface ProgramObjects {
   readonly present: boolean;
   readonly functions: boolean;
   readonly namesSymbol: boolean;
+  /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
+  readonly iteratorKey?: true;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
@@ -308,6 +310,20 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("function") ||
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise");
+
+/**
+ * (#8109) Whether a value of the program may be iterated other than by the default array iterator: it spells
+ * `Symbol.iterator` or names `Symbol` (the ways to an own or a program-defined `@@iterator`), or holds generator
+ * objects or TypedArrays. Only then do a for-of and an array pattern run the iteration's protocol steps
+ * (`dynamic-iterator-record.ts`).
+ */
+export const iteratesByProtocol = (
+  objects: Pick<ProgramObjects, "namesSymbol" | "iteratorKey" | "realmFamilies">,
+): boolean =>
+  objects.namesSymbol ||
+  objects.iteratorKey === true ||
+  objects.realmFamilies.has("generator") ||
+  objects.realmFamilies.has("typedArray");
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {

@@ -69,7 +69,22 @@ import {
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
-import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
+import {
+  IR_DYN_FOR_OF_ARRAY,
+  IR_DYN_ITERATOR_CLOSE,
+  IR_DYN_ITERATOR_CLOSE_THROW,
+  IR_DYN_ITERATOR_OPEN,
+  IR_DYN_ITERATOR_STEP,
+  IR_DYN_ITERATOR_VALUE,
+  IR_DYN_LENGTH_OF_ARRAY_LIKE,
+} from "../../shared/contracts/dynamic-for-of-helper.js";
+import {
+  dynamicIteratorClose,
+  dynamicIteratorCloseThrow,
+  dynamicIteratorOpen,
+  dynamicIteratorStep,
+  dynamicIteratorValue,
+} from "./dynamic-iterator-record.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
@@ -188,6 +203,11 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYNAMIC_IN, dynamicHasProperty],
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
+  [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],
+  [IR_DYN_ITERATOR_STEP, dynamicIteratorStep],
+  [IR_DYN_ITERATOR_VALUE, dynamicIteratorValue],
+  [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],
+  [IR_DYN_ITERATOR_CLOSE_THROW, dynamicIteratorCloseThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
@@ -272,6 +292,7 @@ export function legalizeDynamicValues(
     program,
     definitions,
     slot,
+    iterations: new Map(),
     functionOperations,
     memberAccess,
   };
