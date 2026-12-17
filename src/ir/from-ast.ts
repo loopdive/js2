@@ -4153,6 +4153,11 @@ function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   };
 }
 
+/** (#8115) A `var` leaf of a loop head assigns the function's or the script's hoisted binding it names. */
+function varLeafBinder(cx: LowerCtx): LeafBinder {
+  return (leaf, value) => assignmentTargetReference(leaf.name, cx)(value);
+}
+
 /** (#7106 S5) A module-init `var` leaf writes its own `__mod_<name>` slot, boxed into a dynamic one. */
 function moduleLeafBinder(cx: LowerCtx): LeafBinder {
   return (leaf, value) => {
@@ -10849,6 +10854,12 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   if (!ts.isVariableDeclarationList(init) || init.declarations.length !== 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: for-of init shape unexpected (${cx.funcName})`);
   }
+  // (#8115) These arms bind a slot of the loop's own; a `var` head names a hoisted binding they do not write.
+  if (isVarDeclarationList(init))
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: for-of over ${describeIrType(iterableT)} with a var head (${cx.funcName})`,
+    );
   const decl = init.declarations[0]!;
   // (#4470 via #5166) The selector claims an ARRAY binding-pattern head
   // (`for (const [a, b] of m)`) alongside the identifier head. Object patterns
@@ -11957,15 +11968,13 @@ function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueI
     return isAssignmentPattern(init)
       ? (value, bodyCx) => lowerDynamicAssignment(init, value, bodyCx)
       : (value, bodyCx) => assignmentTargetReference(init, bodyCx)(value);
-  // A `var` head is the function's binding, written on each step, not a per-iteration one.
-  if (isVarDeclarationList(init))
-    throw new IrUnsupportedError(
-      "body-shape-rejected",
-      "build",
-      `ir/from-ast: for-of over a dynamic value with a var head in ${cx.funcName}`,
-    );
   const decl = init.declarations[0]!;
   const head = decl.name;
+  // (#8115) A `var` head names the function's or the script's hoisted binding, which each step assigns.
+  if (isVarDeclarationList(init))
+    return ts.isIdentifier(head)
+      ? (value, bodyCx) => assignmentTargetReference(head, bodyCx)(value)
+      : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   // A head name the iterable reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not
   // raise.

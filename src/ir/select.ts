@@ -2355,7 +2355,7 @@ function whyNotIrClaimable(
   // yield machinery has no dynamic arm yet.
   // -------------------------------------------------------------------------
   for (const name of currentOpenCarrierNames) dynNames.add(name); // (#7128 S1)
-  for (const read of carrierLeafReads(body, moduleBinding)) dynNames.add(read.text); // (#7106 S5)
+  for (const read of carrierLeafReads(body, moduleBinding, "statement-and-for-heads")) dynNames.add(read.text); // (#7106 S5)
   if (dynNames.size > 0 && isGenerator) return "param-type-not-resolvable";
   if (
     dynNames.size > 0 ||
@@ -9678,7 +9678,10 @@ function isSelectableNumberCompound(
   }
   if (!isNumberCompoundAssignOperator(expr.operatorToken.kind)) return false;
   // (#7106 S5) A carrier leaf's read is no number, whatever the checker says.
-  return carrierLeafReads(expr.right, moduleBinding).length === 0 || shapeNo("compound-carrier-leaf", expr.right);
+  return (
+    carrierLeafReads(expr.right, moduleBinding, "statement-and-for-heads").length === 0 ||
+    shapeNo("compound-carrier-leaf", expr.right)
+  );
 }
 
 /** A script var in its string home, or a checker- or literal-proven string. */

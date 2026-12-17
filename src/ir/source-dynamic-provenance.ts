@@ -163,7 +163,7 @@ export function sourceDynamicProvenance(
     // object-valued `let`/`const` of the program's startup source can have the dynamic home (any other lexical or
     // ambient global is typed by its declaration, and the resolver refuses a dynamic store into it). (#7372) So is a
     // `var` nested in top-level code. Any other variable is a local.
-    if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads"))
+    if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
       return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
     return question === "may-carry" && bindingHome(declaration) === "dynamic";
   };
@@ -246,7 +246,7 @@ export function sourceDynamicProvenance(
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
     localNeedsDynamicCarrier: (declaration) =>
-      !isModuleInitGlobalDeclaration(declaration, "with-for-in-heads") && locals.storage(declaration).carrier,
+      !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && locals.storage(declaration).carrier,
   };
 }
 

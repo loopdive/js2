@@ -311,7 +311,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
         const tdzBindingId = identifier ? irModuleTdzGlobalBindingId(sourceId, declarationOrdinal) : null;
         if (globalBindingId) {
           statementBindingIds.push(globalBindingId);
-        } else if (!identifier && scriptVarModel !== "with-for-in-heads") {
+        } else if (!identifier && scriptVarModel !== "with-for-in-of-heads") {
           // (#7953) The Prepared producer's IR binds each leaf's own global (`nestedVarBindings`).
           const { start, end } = sourceRange(declaration, sourceFile);
           gaps.push(
