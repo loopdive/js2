@@ -18,7 +18,7 @@ related: [8096, 8091, 8071, 7354]
 loc-budget-allow:
   # 2026-12-17 (#8108): the species accessor joins each species constructor's row (`withSpecies`) and the seven getter
   # rows and their appended selectors are catalog rows themselves; the names and ids live in
-  # src/shared/contracts/realm-species.ts. +25 lines over main ff07cf779.
+  # src/shared/contracts/realm-species.ts. +27 lines over main dcec14cf.
   - src/runtime/contracts/native-realm-catalog.ts
 ---
 

@@ -611,12 +611,14 @@ const toStringTag = (value: string): NativeRealmProperty => ({
   key: TO_STRING_TAG_KEY,
 });
 const SPECIES_ROWS = new Map(SPECIES_CONSTRUCTORS.map((name) => [intrinsicId(name), speciesGetterId(name)]));
-/** (#8108) A species constructor's row with its `@@species` accessor (getter-only, configurable) last. */
-function withSpecies(row: NativeRealmIntrinsic): NativeRealmIntrinsic {
-  const getter = SPECIES_ROWS.get(row.id);
-  if (getter === undefined) return row;
-  const species: NativeRealmProperty = { ...accessor("", getter), key: { kind: "symbol", value: "Symbol.species" } };
-  return { ...row, properties: [...row.properties, species] };
+/** (#8108) The rows, each species constructor's with its `@@species` accessor (getter-only, configurable) last. */
+function withSpecies(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
+  return rows.map((row) => {
+    const getter = SPECIES_ROWS.get(row.id);
+    if (getter === undefined) return row;
+    const species: NativeRealmProperty = { ...accessor("", getter), key: { kind: "symbol", value: "Symbol.species" } };
+    return { ...row, properties: [...row.properties, species] };
+  });
 }
 /** (#8108) `get [Symbol.species]` of the constructor `name`, which answers its `this`: held with itself. */
 const speciesGetterRow = (name: SpeciesConstructor): NativeRealmIntrinsic => ({
@@ -1440,7 +1442,7 @@ const dataViewMethods: readonly Method[] = DATA_VIEW_METHODS.map((name) => [
 ]);
 
 function catalog(): readonly NativeRealmIntrinsic[] {
-  const rows: NativeRealmIntrinsic[] = [
+  const rows = withSpecies([
     {
       id: objectPrototype,
       aliases: [objectPrototype, "Object.prototype"],
@@ -1570,7 +1572,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ),
     ...typedArrayRows(),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
-  ].map(withSpecies);
+  ]);
   return rows.map((row) => ({
     ...row,
     aliases: [
