@@ -230,7 +230,10 @@ export interface PromiseAlgorithm {
   readonly algorithm: (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 }
 
-/** The Promise family's built-in algorithms (`PromiseAlgorithm`), (#8091) the statics' and (#8096) `finally`'s among them. */
+/**
+ * The Promise family's built-in algorithms (`PromiseAlgorithm`), (#8091) the statics' and (#8096) `finally`'s among
+ * them.
+ */
 export const PROMISE_ALGORITHMS: readonly PromiseAlgorithm[] = [
   { id: realmMethodId("Promise.prototype", "then"), name: "then", realmCalls: true, algorithm: then },
   { id: realmMethodId("Promise.prototype", "catch"), name: "catch", algorithm: catchMethod },

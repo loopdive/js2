@@ -100,12 +100,12 @@ branch head), three files that the loaded box killed ("child exited") re-run alo
 | ES5 guard, 1,200 files (`s5.txt` vs `s5-main.fixed.jsonl`, main a68dffe5) | 978 | 988 | 0 |
 
 Tests: `tests/issue-8096-prepared-promise-any.test.ts` (new); `tests/issue-8040-prepared-promise.test.ts` names
-`Promise.try` as the static still refused and drops the `finally` abort; `tests/issue-3518-native-realm-requirements.test.ts`
-lists the new native rows.
+`Promise.try` as the static still refused and drops the `finally` abort;
+`tests/issue-3518-native-realm-requirements.test.ts` lists the new native rows.
 
-What still blocks these directories (branch buckets): the ordinary descriptor plan for user iterators with a
-computed `[Symbol.iterator]` key (30, the iterator-protocol lane); `class … extends Promise` / `extends AggregateError`
-(12); front-end refusals (closure parameters, `var` initializers: 13); `verifyProperty`'s `JSON.stringify` and the
+What still blocks these directories (branch buckets): the ordinary descriptor plan for user iterators with
+a computed `[Symbol.iterator]` key (30, the iterator-protocol lane); `class … extends Promise` /
+`extends AggregateError` (12); front-end refusals (closure parameters, `var` initializers: 13); `verifyProperty`'s `JSON.stringify` and the
 `%GlobalObject%` / `%Promise%` own keys (8); a primitive iterable (6, the for-of abort); `isConstructor` of an
 anonymous built-in (`Reflect.construct of a bound function`, 2); `AggregateError` with `options.cause` (1).
 

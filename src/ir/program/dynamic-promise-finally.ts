@@ -57,8 +57,9 @@ const finallyMethod: Algorithm = (b, { instr, receiver: promise, args }, result)
 };
 
 /**
- * Then Finally / Catch Finally (§27.2.5.3 steps 6.a, 7.a) on `[onFinally, C]` and the settled `value`: Call(onFinally),
- * PromiseResolve(C, its result), then that promise's `then` Invoked with the `pass` function of `value`.
+ * Then Finally / Catch Finally (§27.2.5.3 steps 6.a, 7.a) on `[onFinally, C]` and the settled `value`:
+ * Call(onFinally), PromiseResolve(C, its result), then that promise's `then` Invoked with the `pass` function of
+ * `value`.
  */
 const finallyClosure =
   (pass: "valueThunk" | "thrower"): Algorithm =>
@@ -85,6 +86,7 @@ export const PROMISE_FINALLY_ALGORITHMS: readonly PromiseAlgorithm[] = [
   },
   {
     id: PROMISE_ABSTRACT_FUNCTIONS.thrower.id,
+    // The unreachable `undefined` still defines the call's result, as a realm error's answer does (`realmErrorAnswer`).
     algorithm: (b, { instr, args }, result) => [
       { kind: "throw", value: args[0]!, result: null, resultType: null },
       b.intrinsic(instr, "js.value.undefined", [], result),

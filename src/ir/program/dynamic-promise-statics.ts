@@ -25,7 +25,7 @@ import {
 } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
-import { defineIndex } from "./dynamic-array-like.js";
+import { createDataElement, emptyArray } from "./dynamic-array-like.js";
 import { aggregateError } from "./dynamic-error-constructors.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -160,34 +160,22 @@ interface Collected {
 }
 
 /**
- * [[RemainingElements]] down by one; where that is 0, the capability resolved with the `values` array, or (#8096)
- * `any`'s AggregateError of them passed to `rejected` (§27.2.4.3.1 step 8.d.iii, §27.2.4.3.2 step 10).
+ * [[RemainingElements]] down by one; where that is 0, `done` of the `values` array: the capability resolved with it,
+ * or (#8096) `any`'s AggregateError of it rejected (§27.2.4.3.1 step 8.d.iii, §27.2.4.3.2 step 10).
  */
 function settleWhenDone(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  name: Combinator,
-  { values, capability, remaining }: Collected,
-  rejected: (error: IrValueId) => IrInstr[],
+  { values, remaining }: Collected,
+  done: (values: IrValueId) => IrInstr[],
 ): IrInstr[] {
-  const [count, zero, done, error] = Array.from({ length: 4 }, b.fresh);
+  const [count, zero, finished] = Array.from({ length: 3 }, b.fresh);
   return [
     ...countRemaining(b, instr, remaining, -1, count),
     numberConst(0, zero),
-    { kind: "binary", op: "f64.eq", lhs: count, rhs: zero, result: done, resultType: BOOLEAN },
-    statementIf(
-      done,
-      name === "any"
-        ? [...aggregateError(b, values, error), ...rejected(error)]
-        : callCapability(b, instr, capability, "resolve", values),
-    ),
+    { kind: "binary", op: "f64.eq", lhs: count, rhs: zero, result: finished, resultType: BOOLEAN },
+    statementIf(finished, done(values)),
   ];
-}
-
-/** CreateDataProperty(`values`, ToString(the f64 `index`), `value`). */
-function defineElement(b: ObjectStaticBuilders, values: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
-  const word = b.fresh();
-  return [numberConst(FULL_DATA_DESCRIPTOR, word), ...defineIndex(b, values, index, value, word)];
 }
 
 /**
@@ -197,7 +185,12 @@ function defineElement(b: ObjectStaticBuilders, values: IrValueId, index: IrValu
 type Handler =
   | "resolve"
   | "reject"
-  | { readonly kind: PromiseAbstractFunction; readonly settled?: readonly [status: string, key: string] };
+  | {
+      readonly kind: PromiseAbstractFunction;
+      readonly settled?: readonly [status: string, key: string];
+      /** (#8096) Its last call rejects with an AggregateError of the values instead of resolving with them. */
+      readonly aggregate?: true;
+    };
 type ElementFunction = Exclude<Handler, string>;
 
 const HANDLERS: Readonly<Record<Combinator, readonly Handler[]>> = {
@@ -206,7 +199,7 @@ const HANDLERS: Readonly<Record<Combinator, readonly Handler[]>> = {
     { kind: "allSettledResolveElement", settled: ["fulfilled", "value"] },
     { kind: "allSettledRejectElement", settled: ["rejected", "reason"] },
   ],
-  any: ["resolve", { kind: "anyRejectElement" }],
+  any: ["resolve", { kind: "anyRejectElement", aggregate: true }],
   race: ["resolve", "reject"],
 };
 
@@ -238,7 +231,7 @@ function elementRecord(
   const [absent, alreadyCalled, boxed, count] = Array.from({ length: 4 }, b.fresh);
   return [
     b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...defineElement(b, state.values, index, absent),
+    ...createDataElement(b, state.values, index, absent),
     ...vectorOf(b, [absent], alreadyCalled, 0),
     b.intrinsic(instr, "js.number.box", [index], boxed),
     ...vectorOf(b, [alreadyCalled, boxed, state.values, state.capability, state.remaining], record),
@@ -247,19 +240,24 @@ function elementRecord(
 }
 
 /**
- * §27.2.4.1 Promise.all, §27.2.4.2 Promise.allSettled, (#8096) §27.2.4.3 Promise.any and §27.2.4.5 Promise.race: C's
- * capability (its TypeError throws), then inside IfAbruptRejectPromise GetPromiseResolve(C) and each value's
+ * §27.2.4.1 Promise.all, §27.2.4.2 Promise.allSettled, (#8096) §27.2.4.3 Promise.any and §27.2.4.5 Promise.race:
+ * C's capability (its TypeError throws), then inside IfAbruptRejectPromise GetPromiseResolve(C) and each value's
  * Invoke(C.resolve(value), "then", …); `all` and `allSettled` resolve with their values once every element is
  * settled, `any` throws its AggregateError once every element is rejected.
  */
 function combinator(name: Combinator): Algorithm {
   return (b, { instr, receiver: ctor, args }, result) => {
     const iterable = operand(b, instr, args[0]);
-    const [capability, promiseResolve, values, empty, one, boxed, remaining] = Array.from({ length: 7 }, b.fresh);
+    const [capability, promiseResolve, values, one, boxed, remaining] = Array.from({ length: 6 }, b.fresh);
     const collecting = name !== "race";
     const read = getNamed(b, ctor, "resolve", promiseResolve);
     const callable = b.holds(instr, promiseResolve, ["function"]);
     const state = { values, capability, remaining };
+    const done = (list: IrValueId): IrInstr[] => {
+      if (name !== "any") return callCapability(b, instr, capability, "resolve", list);
+      const error = b.fresh();
+      return [...aggregateError(b, list, error), { kind: "throw", value: error, result: null, resultType: null }];
+    };
     const step = (value: IrValueId, index: IrValueId): IrInstr[] => {
       const [next, record] = [b.fresh(), b.fresh()];
       const handlers = HANDLERS[name].map((handler) => handlerOf(b, instr, handler, capability, record));
@@ -280,19 +278,14 @@ function combinator(name: Combinator): Algorithm {
     const perform: Arm = (r) => [
       ...(collecting
         ? [
-            numberConst(0, empty),
-            realmCall("js.object.create-array", [empty], values),
+            ...emptyArray(b, values),
             numberConst(1, one),
             b.intrinsic(instr, "js.number.box", [one], boxed),
             ...vectorOf(b, [boxed], remaining),
           ]
         : []),
       ...forEachIterated(b, instr, iterable.value, `Promise.${name}`, step),
-      ...(collecting
-        ? settleWhenDone(b, instr, name, state, (error) => [
-            { kind: "throw", value: error, result: null, resultType: null },
-          ])
-        : []),
+      ...(collecting ? settleWhenDone(b, instr, state, done) : []),
       b.intrinsic(instr, "js.value.undefined", [], r),
     ];
     const promise = capabilityOf(b, capability, "promise");
@@ -345,11 +338,11 @@ function settledObject(
 }
 
 /**
- * The [[Call]] of an element function of the combinator `name` (§27.2.4.1.2, §27.2.4.2.2-3, (#8096) §27.2.4.3.2) on its
- * record and its argument `x`: once only, the element (`x`, or allSettled's object) stored at its index, then
- * [[RemainingElements]] down by one.
+ * The [[Call]] of an element function (§27.2.4.1.2, §27.2.4.2.2-3, (#8096) §27.2.4.3.2) on its record and its
+ * argument `x`: once only, the element (`x`, or allSettled's object) stored at its index, then [[RemainingElements]]
+ * down by one.
  */
-function elementFunction(name: Combinator, { settled }: ElementFunction): Algorithm {
+function elementFunction({ settled, aggregate }: ElementFunction): Algorithm {
   return (b, { instr, args }, result) => {
     const [record, x] = args as [IrValueId, IrValueId];
     const alreadyCalled = argumentOf(b, record, ELEMENT.alreadyCalled);
@@ -366,13 +359,16 @@ function elementFunction(name: Combinator, { settled }: ElementFunction): Algori
         ...capability.instrs,
         ...remaining.instrs,
         ...(settled ? settledObject(b, settled, x, element) : [carried(x, element)]),
-        ...defineElement(b, values.value, index, element),
+        ...createDataElement(b, values.value, index, element),
         ...settleWhenDone(
           b,
           instr,
-          name,
           { values: values.value, capability: capability.value, remaining: remaining.value },
-          (error) => callCapability(b, instr, capability.value, "reject", error),
+          (list) => {
+            if (!aggregate) return callCapability(b, instr, capability.value, "resolve", list);
+            const error = b.fresh();
+            return [...aggregateError(b, list, error), ...callCapability(b, instr, capability.value, "reject", error)];
+          },
         ),
       ]),
       b.intrinsic(instr, "js.value.undefined", [], result),
@@ -399,14 +395,13 @@ export const PROMISE_STATIC_ALGORITHMS: readonly PromiseAlgorithm[] = [
       algorithm: STATIC_ALGORITHMS[name],
     }),
   ),
-  ...(Object.entries(HANDLERS) as [Combinator, readonly Handler[]][]).flatMap(([name, handlers]) =>
-    handlers
-      .filter((handler): handler is ElementFunction => typeof handler !== "string")
-      .map(
-        (handler): PromiseAlgorithm => ({
-          id: PROMISE_ABSTRACT_FUNCTIONS[handler.kind].id,
-          algorithm: elementFunction(name, handler),
-        }),
-      ),
-  ),
+  ...Object.values(HANDLERS)
+    .flat()
+    .filter((handler): handler is ElementFunction => typeof handler !== "string")
+    .map(
+      (handler): PromiseAlgorithm => ({
+        id: PROMISE_ABSTRACT_FUNCTIONS[handler.kind].id,
+        algorithm: elementFunction(handler),
+      }),
+    ),
 ];

@@ -23,10 +23,10 @@
  * the prototype sought is `%Error%`, which is the run-time abort (`functionChainAnswer`, `dynamic-function-operations.ts`); `%Error%` is the one
  * value on a function's chain a program can hold (`F.prototype = Error; TypeError instanceof F`).
  */
-import { FULL_DATA_DESCRIPTOR, NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
-import { defineIndex } from "./dynamic-array-like.js";
+import { createDataElement, emptyArray } from "./dynamic-array-like.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
@@ -69,13 +69,10 @@ export function aggregateError(b: ErrorBuilders, errors: IrValueId, result: IrVa
 
 /** IterableToList(`iterable`) as CreateArrayFromList of it into `result` (§20.5.7.1.1 steps 4-5). */
 function listedErrors(b: ObjectStaticBuilders, instr: IrInstr, iterable: IrValueId, result: IrValueId): IrInstr[] {
-  const [empty, word] = [b.fresh(), b.fresh()];
   return [
-    numberConst(0, empty),
-    realmCall("js.object.create-array", [empty], result),
-    numberConst(FULL_DATA_DESCRIPTOR, word),
+    ...emptyArray(b, result),
     ...forEachIterated(b, instr, iterable, "AggregateError", (value, index) =>
-      defineIndex(b, result, index, value, word),
+      createDataElement(b, result, index, value),
     ),
   ];
 }

@@ -264,8 +264,8 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
-/** (#7354 G1) The Error constructors (§20.5.1, §20.5.6.1): `Error`, the six NativeErrors, (#8096) AggregateError. */
-export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
+/** (#7354 G1) The ES5 Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors. */
+const ES5_ERROR_CONSTRUCTORS = [
   "Error",
   "EvalError",
   "RangeError",
@@ -273,8 +273,12 @@ export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
   "SyntaxError",
   "TypeError",
   "URIError",
-  "AggregateError",
-] as const);
+] as const;
+/**
+ * The Error constructors, in `js.object.create-error`'s selector order: (#8096) AggregateError (§20.5.7.1) follows the
+ * ES5 ones, so their selectors stay.
+ */
+export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([...ES5_ERROR_CONSTRUCTORS, "AggregateError"] as const);
 export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
 /**
  * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
@@ -891,7 +895,7 @@ export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
 const originalValueIntrinsics: readonly string[] = [
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
-  ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
+  ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
   realmMethodId("Error.prototype", errorToString[0]),
   ...NATIVE_WRAPPER_CONSTRUCTORS.map((name) => `%${name}%`),
   GLOBAL_OBJECT_ID,
@@ -1604,6 +1608,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   "%Object%",
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
+  // (#8096) Not with the ES5 Error constructors: appended, so no earlier selector moves.
+  "%AggregateError%",
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

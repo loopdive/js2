@@ -37,7 +37,10 @@ export const PROMISE_FAMILY = Object.freeze([
   METHODS,
 ] as const);
 
-/** (#8071) The prototype methods the Prepared path answers (`dynamic-promise.ts`; (#8096) `dynamic-promise-finally.ts`). */
+/**
+ * (#8071) The prototype methods the Prepared path answers (`dynamic-promise.ts`; (#8096)
+ * `dynamic-promise-finally.ts`).
+ */
 export const NATIVE_PROMISE_METHODS = Object.freeze(["catch", "finally", "then"] as const);
 
 /** (#8091) The statics the Prepared path answers (`dynamic-promise-statics.ts`), (#8096) `any` among them. */
@@ -47,8 +50,9 @@ export const NATIVE_PROMISE_STATICS = Object.freeze(["all", "allSettled", "any",
  * (#8071) The anonymous built-ins §27.2 creates, each with its `length`: no property reaches them; each function the
  * realm creates of one is a bound function of it over that function's state. The resolving functions' (§27.2.1.3) is
  * the promise and its [[AlreadyResolved]] record; (#8091) GetCapabilitiesExecutor's (§27.2.1.5) the capability record
- * it fills; an element function's (§27.2.4.1.2, §27.2.4.2.2-3, (#8096) §27.2.4.3.2) its element record (`dynamic-promise-statics.ts`); (#8096) `finally`'s closures' (§27.2.5.3 steps 6-7) its
- * `onFinally` and constructor, or the value they pass on.
+ * it fills; an element function's (§27.2.4.1.2, §27.2.4.2.2-3, (#8096) §27.2.4.3.2) its element record
+ * (`dynamic-promise-statics.ts`); (#8096) `finally`'s closures' (§27.2.5.3 steps 6-7) its `onFinally` and
+ * constructor, or the value they pass on.
  */
 export const PROMISE_ABSTRACT_FUNCTIONS = Object.freeze({
   resolve: { id: "%PromiseResolveFunctions%", length: 1 },
