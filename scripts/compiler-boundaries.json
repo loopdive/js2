@@ -19615,6 +19615,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/realm-species.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/ir/program/dynamic-realm-construction.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19631,6 +19636,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-collections.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-species.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

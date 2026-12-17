@@ -33,7 +33,7 @@ import {
   ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
-import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, STRING, carried, statementIf } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -274,6 +274,22 @@ export function symbolMethodAnswer(
       kinds,
       CARRIER,
     );
+}
+
+/**
+ * (#8108) The run-time abort unless Get(`ctor`, @@species) is `ctor` itself: a species constructor's getter answers it
+ * where no program redefined the accessor, and the realm constructs no other species. For a realm constructor whose
+ * construction the realm answers without reading its @@species (ArraySpeciesCreate, TypedArraySpeciesCreate), in a
+ * program that holds Symbols and so can redefine it.
+ */
+export function requireOwnSpecies(b: ChainBuilders, instr: IrInstr, ctor: IrValueId): IrInstr[] {
+  const [key, species, same] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    ...wellKnownSymbol(b, "species", key),
+    realmCall("js.object.get", [ctor, key, ctor], species),
+    b.intrinsic(instr, "js.value.strict_eq", [species, ctor], same),
+    statementIf(same, [], b.abort(instr, "a redefined @@species of a realm constructor", b.fresh())),
+  ];
 }
 
 /**

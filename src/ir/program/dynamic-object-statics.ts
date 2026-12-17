@@ -122,9 +122,18 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
   return [...valid.instrs, b.branch(valid.cond, lookup, invalid, result, BOOLEAN)];
 }
 
+/** The key a constant `operand` names: a string, or a number's canonical string. */
+function knownKeyOf(b: ObjectStaticBuilders, operand: IrValueId): string | undefined {
+  const literal = constantOperandOf(b.definitions, operand);
+  return literal?.kind === "const" && literal.value.kind === "f64"
+    ? String(literal.value.value)
+    : constantArgumentOf(b.definitions, operand);
+}
+
 /**
  * HasProperty(receiver, ToPropertyKey(operand)) of the object `receiver` into the Boolean `result`: the `in`
  * operator's and (#7979) Reflect.has's lookup; (#8039) a proxy's [[HasProperty]] where the program holds proxies.
+ * `known` names the key where the legalization built `operand` itself ((#8108) InstallErrorCause's `cause`).
  */
 export function hasProperty(
   b: ObjectStaticBuilders,
@@ -132,15 +141,16 @@ export function hasProperty(
   receiver: IrValueId,
   operand: IrValueId,
   result: IrValueId,
+  known: string | undefined = knownKeyOf(b, operand),
 ): IrInstr[] {
   const { proxies } = b.memberAccess;
-  if (proxies === undefined) return ordinaryHasProperty(b, instr, receiver, operand, result);
+  if (proxies === undefined) return ordinaryHasProperty(b, instr, receiver, operand, known, result);
   return b.answeringProxies.splitKinds(
     instr,
     receiver,
     (kind) => kind === "proxy",
     (r) => proxies.has(instr, receiver, operand, r),
-    () => (r) => ordinaryHasProperty(b, instr, receiver, operand, r),
+    () => (r) => ordinaryHasProperty(b, instr, receiver, operand, known, r),
     result,
     BOOLEAN,
   );
@@ -151,13 +161,9 @@ function ordinaryHasProperty(
   instr: IrInstr,
   receiver: IrValueId,
   operand: IrValueId,
+  known: string | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  const literal = constantOperandOf(b.definitions, operand);
-  const known =
-    literal?.kind === "const" && literal.value.kind === "f64"
-      ? String(literal.value.value)
-      : constantArgumentOf(b.definitions, operand);
   const resolved = known === "valueOf" && holdsFamily(b.program, "object");
   const safeMiss =
     known !== undefined &&

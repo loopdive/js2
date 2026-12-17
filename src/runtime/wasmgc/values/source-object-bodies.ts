@@ -130,22 +130,26 @@ export function buildSourceObjectGetPrototypeOfDefinition(d: BuiltinFunctionProt
 
 /** Whether the projected prototype, an identity-only object, or a fixed write receiver
  * prevents resolving this key. An absent prototype argument asks only about the object marks.
- * No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */
+ * (#8108) An identity-only object's own key is its real property (a constructor's `@@species`): only a miss there is
+ * unknown. No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */
 export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
   const [cursor, prototype, key, write, next] = [0, 1, 2, 3, 4];
   const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
-  const marked = (flag: number) =>
-    abortWhereMarked(
-      d.objectTypeIdx,
-      [
-        { op: "local.get", index: cursor },
-        { op: "call", funcIdx: d.bag },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: d.objectTypeIdx },
-      ],
-      flag,
-      answer(1),
-    );
+  const storage: Instr[] = [
+    { op: "local.get", index: cursor },
+    { op: "call", funcIdx: d.bag },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+  ];
+  const marked = (flag: number, onMarked = answer(1)) => abortWhereMarked(d.objectTypeIdx, storage, flag, onMarked);
+  const ownOrUnknown: Instr[] = [
+    ...storage,
+    { op: "local.get", index: key },
+    { op: "call", funcIdx: d.findOrdinary },
+    { op: "ref.is_null" },
+    { op: "if", blockType: { kind: "empty" }, then: answer(1) },
+    ...answer(0),
+  ];
   return {
     locals: [{ name: "next", type: { kind: "externref" } }],
     body: [
@@ -155,7 +159,7 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...marked(BUILTIN_IDENTITY_ONLY_FLAG),
+          ...marked(BUILTIN_IDENTITY_ONLY_FLAG, ownOrUnknown),
           { op: "local.get", index: cursor },
           { op: "local.get", index: key },
           { op: "call", funcIdx: d.findOwn },

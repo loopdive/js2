@@ -2,6 +2,8 @@
 import { KEYED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
+import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
+import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { globalObjectEnumeration, realmGlobalMayHold } from "./builtin-prototype-keys.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
@@ -626,6 +628,16 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     ]),
   );
 }
+/**
+ * (#8108) The `get [Symbol.species]` of each held constructor, where the program reads @@species: no other key reaches
+ * it (a complete own-key query of an identity-only constructor refuses).
+ */
+function heldSpeciesGetters(uses: readonly Use[], held: ReadonlySet<string>): string[] {
+  const species = uses.some(
+    ({ feature, selector }) => feature === "js.object.well-known-symbol" && selector === WELL_KNOWN_SYMBOL_IDS.species,
+  );
+  return species ? SPECIES_CONSTRUCTORS.filter((name) => held.has(`%${name}%`)).map(speciesGetterId) : [];
+}
 /** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
 const holdsValue =
   (ids: ReadonlySet<string>) =>
@@ -700,9 +712,7 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
   const blocksWrite = (property: NativeRealmProperty): boolean => property.kind === "accessor" || !property.writable;
   const objects = heldRows(description).flatMap(({ id, identityOnly, properties, callable, heldWith }) => {
     if (identityOnly || id === MATH_ID || !values.has(id)) return [];
-    // (#7739) A family object's accessor is seeded where its getter (and a setter it has) is held, a function's only
-    // where the program can reach one (`familyProperties`).
-    const accessors = callable ? description.restrictedFunctionAccessors : heldWith !== undefined;
+    const accessors = seedsAccessors({ callable, heldWith }, description);
     const seeded = (property: NativeRealmProperty): boolean =>
       property.kind === "data"
         ? refersWithin(values, property)
@@ -715,6 +725,14 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
   });
   return { anyReceiver: values.has(ERROR_ID) ? [...V8_ERROR_KEYS] : [], objects };
 }
+/**
+ * Whether the kernel seeds the accessors of `row` whose functions the realm holds (`familyProperties`): (#7739) a family
+ * object's, (#8108) a family constructor's, and (#7489) %Function.prototype%'s only where the program can reach one.
+ */
+export const seedsAccessors = (
+  { callable, heldWith }: Pick<NativeRealmIntrinsic, "callable" | "heldWith">,
+  description: NativeRealmDescription,
+): boolean => heldWith !== undefined || (callable !== undefined && description.restrictedFunctionAccessors);
 /**
  * The literal texts of the held rows, once each: each callable's initial name, a partially materialized object's
  * complete initial string keys (#7816, which its own-miss guard compares), each property's string key and string
@@ -756,7 +774,12 @@ function calculate(
     !!source &&
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
   const numbers = numberUses(access);
-  const held = new Set([...heldFamilies(access.uses, program), ...heldPrototypeMethods(access.uses)]);
+  const families = heldFamilies(access.uses, program);
+  const held = new Set([
+    ...families,
+    ...heldPrototypeMethods(access.uses),
+    ...heldSpeciesGetters(access.uses, families),
+  ]);
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
     bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
   );
