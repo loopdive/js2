@@ -77,9 +77,11 @@ import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayLikeElements } from "./dynamic-array-like.js";
+import { arrayReduce } from "./dynamic-array-reduce.js";
+import { DOWN, UP } from "./dynamic-index-loop.js";
 import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
-import { arrayIndexOf } from "./dynamic-array-index-of.js";
+import { arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
@@ -164,10 +166,17 @@ const ARRAY_ALGORITHMS = {
   pop: arrayPop,
   push: arrayPush,
   indexOf: arrayIndexOf(arrayLikeElements),
+  lastIndexOf: arrayLastIndexOf(arrayLikeElements),
   join: arrayJoin(arrayLikeElements),
   forEach: arrayCallback("forEach", arrayLikeElements),
   every: arrayCallback("every", arrayLikeElements),
+  some: arrayCallback("some", arrayLikeElements),
+  find: arrayCallback("find", arrayLikeElements),
+  findIndex: arrayCallback("findIndex", arrayLikeElements),
   filter: arrayCallback("filter", arrayLikeElements),
+  map: arrayCallback("map", arrayLikeElements),
+  reduce: arrayReduce(UP, arrayLikeElements),
+  reduceRight: arrayReduce(DOWN, arrayLikeElements),
   slice: arraySlice,
   reverse: arrayReverse,
 };
