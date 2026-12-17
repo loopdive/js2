@@ -89,25 +89,28 @@ Acceptance:
 
 ## Result
 
-Measured 2026-12-16, census `scripts/ir-census/prepared-census.mts --harness real --jobs 2`, on a loaded shared box.
-Base = clean main 44b62993 (`/home/user/wt-base-tas`); branch = this change on the same main. ES5 base = the
-sample's census on main a68dffe5 (`/home/user/lanes/s5-main.fixed.jsonl`). Four "child exited" worker crashes
-(3 subset, 1 ES5) were re-run alone and pass.
+Measured 2026-12-17, census `scripts/ir-census/prepared-census.mts --harness real --jobs 3 --timeout-s 240`, after
+merging main f8bd650f (which carries #8097's iterator protocol and #8096's Promise.any). Base = clean main f8bd650f
+(`/home/user/wt-base-tas2`); branch = this change merged with it. ES5 base = the sample's census on main a68dffe5
+(`/home/user/lanes/s5-main.fixed.jsonl`). One subset file ended in a worker crash ("child exited", the box ran out of
+memory); it fails on base too.
 
 | Set | Files | Base pass | Branch pass | Pass → not pass |
 | --- | --- | --- | --- | --- |
-| ES2015 `built-ins/TypedArray/**` + `built-ins/TypedArrayConstructors/**` (no BigInt), every 8th | 125 | 42 | 52 | 0 |
-| ES5 sample `/home/user/lanes/s5.txt`, whole | 1,200 | 978 | 988 | 0 |
+| ES2015 `built-ins/TypedArray/**` + `built-ins/TypedArrayConstructors/**` (no BigInt), every 8th | 125 | 45 | 53 | 0 |
+| ES5 sample `/home/user/lanes/s5.txt`, first 300 lines | 300 | 240 | 242 | 0 |
 
-The subset's gains: `from` / `of` (custom constructor, mapfn `this`, zero-length, a constructor making no
-TypedArray, `invoked-as-func`), `some/invoked-as-func`, and the constructors' own `length` / `name` files, which the
-complete constructor rows answer. The ES5 gains are main's commits between a68dffe5 and 44b62993.
+The first run (2026-12-16, base 44b62993, before the merge) measured the subset 42 → 52 and the whole 1,200-file ES5
+sample 978 → 988 with 0 pass → not pass. The subset's gains: `from` / `of` (custom constructor, mapfn `this`,
+zero-length, a constructor making no TypedArray, `invoked-as-func`, `from/length`) and the constructors' own `length` /
+`name` files, which the complete constructor rows answer. Since the merge %TypedArray%.from lists a program iterator
+(#8097's protocol, `listOf` over a `ValueLoop`) before it creates its result.
 
-What blocks the subset's other files (branch run, 73 not passing):
+What blocks the subset's other files (branch run, 72 not passing):
 
-- 17: the harness's `makeIterable` argument factory (`testWithTypedArrayConstructors` runs every test body once per
-  factory): `new TA(iterable)` over a program iterator, which the iterator-protocol lane adds. Most method files that
-  now have an algorithm (map, filter, slice, subarray, some, find, findIndex, from, of) stop here.
+- 19: `the realm does not hold %Array.prototype%[Symbol.iterator]`, read by the harness's `makeIterable` argument
+  factory (`testWithTypedArrayConstructors` runs every test body once per factory). Most method files that now have an
+  algorithm (map, filter, slice, subarray, some, find, findIndex, from, of) stop here.
 - 5: a program @@species (`speciesctor-get-species-custom-ctor*`), the named abort.
 - Methods without an algorithm yet: `set` 5, `copyWithin` 4, `lastIndexOf` 2, `reduce` 2, `reduceRight` 2, `sort` 2,
   `toLocaleString` 2, `includes` 1.
@@ -125,7 +128,7 @@ rungs to every program that holds the Array family, so it is its own change with
 [#8100](8100-prepared-array-some-find-findindex.md).
 
 Next slices: (1) `set`, `copyWithin`, `lastIndexOf`, `reduce` / `reduceRight`, `reverse`, `includes` over the same
-`Elements` seam (Array.prototype's own algorithms where the specification shares them); (2) once the iterator
-protocol lands, re-measure: most method files then run.
+`Elements` seam (Array.prototype's own algorithms where the specification shares them); (2) %Array.prototype%
+[@@iterator] as a value, then re-measure: most method files then run.
 
 Test: `tests/issue-8098-prepared-typed-array-species.test.ts`.

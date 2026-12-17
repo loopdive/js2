@@ -121,3 +121,20 @@ it(
 try { Int8Array.from.call(Math.abs, [1]); } catch (e) { out += e instanceof TypeError; }`),
   SLOW,
 );
+
+it(
+  "%TypedArray%.from lists a program iterator's values (the protocol, #8097) before it creates the result",
+  async () =>
+    agrees(`var log = [];
+function counting(n) {
+  var it = { i: 0 };
+  it.next = function () { log.push("next"); this.i++; return { done: this.i > n, value: this.i }; };
+  var o = {}; o[Symbol.iterator] = function () { log.push("@@iterator"); return it; };
+  return o;
+}
+function* g(a) { yield a; yield a + 2; }
+function C(n) { log.push("C" + n); return new Int16Array(n); }
+var out = Int8Array.from.call(C, counting(3), function (v, k) { log.push("map"); return v * 10 + k; }).join() + "|" +
+  Uint8Array.from(g(5)).join() + Float64Array.of.call(C, 1.5).join() + "|" + log.join();`),
+  SLOW,
+);
