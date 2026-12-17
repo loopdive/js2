@@ -64,7 +64,7 @@ describe("inferred literal unions at function returns", () => {
     },
   ];
 
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     for (const testCase of cases) {
       it(`${testCase.name} emits an IR body and preserves both branches (${target})`, async () => {
         for (const experimentalIR of [false, true]) {

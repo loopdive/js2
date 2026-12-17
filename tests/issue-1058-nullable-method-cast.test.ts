@@ -91,7 +91,7 @@ describe("#1058 generic identity structural projection", () => {
   it("recovers only a body-proven identity parameter carrier", async () => {
     const result = await compile(SOURCE, {
       fileName: "issue-1058-nullable-method-cast.ts",
-      target: "gc",
+      target: "standalone",
       platform: "node",
       skipSemanticDiagnostics: true,
     });

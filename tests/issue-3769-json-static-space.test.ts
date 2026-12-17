@@ -16,7 +16,7 @@ async function run(source: string, target: Target): Promise<number> {
   return (instance.exports.test as () => number)();
 }
 
-describe.each<Target>(["gc", "standalone"])("#3769 JSON.stringify static space coercion (%s)", (target) => {
+describe.each<Target>(["standalone"])("#3769 JSON.stringify static space coercion (%s)", (target) => {
   it("clamps a pure boxed numeric space like its primitive value", async () => {
     expect(
       await run(

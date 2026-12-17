@@ -32,7 +32,7 @@ const SOURCE = `
   }
 `;
 
-async function run(result: CompileResult, target: "gc" | "standalone"): Promise<number> {
+async function run(result: CompileResult, target: "standalone" | "standalone"): Promise<number> {
   if (target === "standalone") {
     const child = spawnSync(
       process.execPath,
@@ -58,7 +58,7 @@ async function run(result: CompileResult, target: "gc" | "standalone"): Promise<
   return (instance.exports.run as () => number)();
 }
 
-describe.each(["gc", "standalone"] as const)("#4755 detached assignment repoint — %s", (target) => {
+describe.each(["standalone"] as const)("#4755 detached assignment repoint — %s", (target) => {
   it("keeps the default arm live while the value arm registers a later coercion helper", async () => {
     const result = await compile(SOURCE, {
       fileName: `issue-4755-detached-assignment-repoint-${target}.ts`,

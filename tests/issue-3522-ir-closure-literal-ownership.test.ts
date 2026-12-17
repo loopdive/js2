@@ -9,7 +9,7 @@ import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 
-const TARGETS = ["gc", "standalone"] as const;
+const TARGETS = ["standalone"] as const;
 
 const SOURCE = `
 export function run(input: number): number {

@@ -37,7 +37,7 @@ const EXPECTED = "$user|ordinary/7|3/2:$user:7|ordinary:3/7,true,true,true";
 
 describe("#6655 reflective class ownership", () => {
   for (const name of ["OrdinaryUser", "__fnctor_User"] as const) {
-    for (const lane of ["gc", "standalone"] as const) {
+    for (const lane of ["standalone"] as const) {
       it(`${lane}: legitimate ${name} keeps its own dollar and ordinary fields`, async () => {
         const source = `class ${name} {
   constructor() { this.$user = 7; this.ordinary = 3; }

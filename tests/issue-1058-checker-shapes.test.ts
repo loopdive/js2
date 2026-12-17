@@ -68,7 +68,9 @@ export function run(): number {
 }
 `,
     );
-    const ex = await instantiate((await compileProject(join(dir, "entry.ts"), { target: "gc" })) as unknown as Built);
+    const ex = await instantiate(
+      (await compileProject(join(dir, "entry.ts"), { target: "standalone" })) as unknown as Built,
+    );
     expect(ex.run!()).toBe(121120);
   });
 });

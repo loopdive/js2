@@ -210,7 +210,7 @@ describe("#5404 — a composed RegExp pattern compiles under --target standalone
       "const r = new RegExp(`^${a.source}-(\\\\d{2})$`);",
       'export function test(): number { const m: any = r.exec("1976-11"); return m === null ? 0 : (m[1] === "11" ? 1 : 2); }',
     ].join("\n");
-    const result = await compile(src, { target: "gc" } as never);
+    const result = await compile(src, { target: "standalone" } as never);
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
   });

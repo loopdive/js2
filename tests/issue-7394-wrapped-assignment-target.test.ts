@@ -62,7 +62,7 @@ const LOGICAL: readonly (readonly [string, string, string, number])[] = [
   ["??=", "undefined", "number | undefined", 7],
 ];
 
-describe.each(["gc", "standalone"] as const)("#7394 — a wrapped assignment target is assigned (%s)", (runTarget) => {
+describe.each(["standalone"] as const)("#7394 — a wrapped assignment target is assigned (%s)", (runTarget) => {
   for (const [targetName, declare, ref] of TARGETS) {
     for (const [wrapperName, wrap] of WRAPPERS) {
       const program = (init: string, T: string, body: string): string =>

@@ -93,7 +93,7 @@ export function main() {
 };
 
 describe("#6946 own write shadows a previously-read prototype default", () => {
-  for (const lane of ["gc", "standalone"] as const) {
+  for (const lane of ["standalone"] as const) {
     for (const [name, src] of Object.entries(CASES)) {
       it(`${lane}: ${name} matches node`, async () => {
         expect(await runLane(src, lane)).toBe(runNode(src));

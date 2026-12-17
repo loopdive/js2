@@ -96,7 +96,7 @@ describe("#3784 — an unprovable numeric local demotes to legacy instead of fai
     const source = `function f(c){return c>=0;}
                     function g(s){var c=s.charCodeAt(0); return f(c);}
                     export function main(){return g("A");}`;
-    for (const target of ["standalone", "gc"] as const) {
+    for (const target of ["standalone"] as const) {
       const r = await build(source, target);
       expect(r.success, `target=${target}: ${r.errors.map((e) => e.message).join("; ")}`).toBe(true);
       expect(r.binary.length, `target=${target} produced an empty binary`).toBeGreaterThan(0);

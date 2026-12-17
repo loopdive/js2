@@ -82,7 +82,7 @@ const WALL_CLOCK_BUDGET_MS = 120_000;
 /** Vitest ceiling must sit above the enforced child budget so the child's own kill wins. */
 const TEST_TIMEOUT_MS = WALL_CLOCK_BUDGET_MS + 30_000;
 
-const COMPILE_OPTIONS = { allowJs: true, target: "gc", platform: "node" } as const;
+const COMPILE_OPTIONS = { allowJs: true, target: "standalone", platform: "node" } as const;
 
 const TMP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../.tmp/issue-3672");
 

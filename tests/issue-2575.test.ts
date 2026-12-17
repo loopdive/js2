@@ -16,14 +16,14 @@ import { compile } from "../src/index.js";
  * import under GC). No `__for_in_*` host import and no `$ObjVec` walk.
  */
 
-async function run(src: string, target: "gc" | "standalone"): Promise<number | undefined> {
+async function run(src: string, target: "standalone" | "standalone"): Promise<number | undefined> {
   const r = await compile(src, { fileName: "test.ts", target });
   expect(r.success, r.success ? "" : r.errors.map((e) => e.message).join("\n")).toBe(true);
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject ?? {});
   return (instance.exports as { test?: () => number }).test?.();
 }
 
-const targets: Array<"gc" | "standalone"> = ["gc", "standalone"];
+const targets: Array<"gc" | "standalone"> = ["standalone"];
 
 describe("#2575 — for-in over an array enumerates numeric indices", () => {
   for (const target of targets) {

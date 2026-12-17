@@ -26,7 +26,7 @@ async function run(source: string): Promise<number> {
     fileName: "closure-rest-argument-packing.js",
     platform: "node",
     skipSemanticDiagnostics: true,
-    target: "gc",
+    target: "standalone",
   });
   const exports = await instantiate(result);
   return (exports.runCase as () => number)();

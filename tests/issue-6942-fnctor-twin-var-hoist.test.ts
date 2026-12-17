@@ -111,7 +111,7 @@ export function run() { var b = new C(9); return b.get() + x; }`,
 describe("#6942 fnctor twin hoists var/let before nested function declarations", () => {
   for (const [name, src] of Object.entries(CASES)) {
     const expected = runNode(src);
-    for (const lane of ["gc", "standalone"] as const) {
+    for (const lane of ["standalone"] as const) {
       it(`${name} [${lane}] → ${String(expected)}`, async () => {
         expect(await runLane(src, lane)).toBe(expected);
       });

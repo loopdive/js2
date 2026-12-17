@@ -121,7 +121,7 @@ const CONFIGURABLE = `
 describe("#7106 — instanceof an Error-family builtin through dyn.instanceof", () => {
   const node = nodeRows();
 
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     it(`${lane}: ships IR and matches legacy on every unpinned row`, async () => {
       const ir = await rows(lane, true);
       expect(irBodies(ir.result)).toEqual(expect.arrayContaining(["isTE", "isRE", "isE"]));

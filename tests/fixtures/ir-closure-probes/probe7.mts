@@ -1,7 +1,7 @@
 // #7144 fixture — planned member-closure probe p7 (from the #6834 review rounds; see
 // plan/issues/7144-ir-shared-operand-admissibility-predicate.md). Not a test: run by hand,
 //   npx tsx tests/fixtures/ir-closure-probes/probe7.mts <worktree-root> [row,row,…]
-// (PROBE_LANES=standalone,gc restricts the lanes). One line per row × lane: compile ok,
+// (PROBE_LANES=standalone,wasi restricts the lanes). One line per row × lane: compile ok,
 // binary hash, node result, run result, post-claim errors (PCE), <module-init> outcome.
 import { createHash } from "node:crypto";
 import { WASI } from "node:wasi";
@@ -230,8 +230,6 @@ const C: Record<string, [string, string, string?]> = {
 const LANES: Record<string, object> = {
   standalone: { target: "standalone" },
   wasi: { target: "wasi" },
-  gc: { target: "gc" },
-  gchost: { target: "gc", semanticProviders: "host-assisted" },
   fast: { target: "standalone", fast: true },
 };
 for (const l of Object.keys(LANES))
@@ -285,25 +283,6 @@ for (const [k, [body, calls, pre]] of Object.entries(C)) {
         try {
           (wasi as any).initialize(instance);
         } catch {}
-        (instance.exports.__module_init as any)?.();
-        ran = String((instance.exports.run as any)());
-      } catch (e: any) {
-        ran = "ERR " + String(e.message).slice(0, 60);
-      }
-    }
-    if (r.success && l === "gc") {
-      try {
-        const mod = await WebAssembly.compile(r.binary);
-        const imports: any = {};
-        for (const imp of WebAssembly.Module.imports(mod)) {
-          (imports[imp.module] ??= {})[imp.name] =
-            imp.kind === "function"
-              ? () => {
-                  throw new Error("stub:" + imp.module + "." + imp.name);
-                }
-              : undefined;
-        }
-        const instance = await WebAssembly.instantiate(mod, imports);
         (instance.exports.__module_init as any)?.();
         ran = String((instance.exports.run as any)());
       } catch (e: any) {

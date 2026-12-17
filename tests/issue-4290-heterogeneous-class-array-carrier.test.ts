@@ -78,7 +78,7 @@ describe("#4290 heterogeneous class array carrier", () => {
         allowJs: true,
         platform: "node",
         skipSemanticDiagnostics: true,
-        target: "gc",
+        target: "standalone",
       },
     );
     const exports = await instantiate(result);

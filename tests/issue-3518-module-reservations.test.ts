@@ -38,7 +38,7 @@ function fixture() {
 }
 function context() {
   return createCodegenContext(createEmptyModule(), ts.createProgram([], { noLib: true }).getTypeChecker(), {
-    target: "gc",
+    target: "standalone",
   });
 }
 

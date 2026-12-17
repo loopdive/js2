@@ -168,7 +168,7 @@ function reconcile(
       : {}),
     report,
     existingOutcomes: options.existingOutcomes ?? [],
-    target: "gc",
+    target: "standalone",
   });
 }
 

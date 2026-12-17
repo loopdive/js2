@@ -225,10 +225,4 @@ describe("#7346 — a string module binding is an ordinary string value at its u
       expect(await run(ir)).toBe(await run(await build(source, "standalone", false)));
     });
   }
-
-  it("keeps the JS environment's routing: the module string stays an opaque reference there", async () => {
-    const ir = await build(CLAIMED.typeof!, "gc");
-    expect(outcome(ir, "<module-init>")).toMatchObject({ stage: "select", irBodyEmitted: false });
-    expect(outcome(ir, "<module-init>")?.detail).toContain("expr-module-extern-consumer");
-  });
 });

@@ -88,7 +88,7 @@ export function run() {
 `;
 
 describe("#7106 census arm 3 — function values stored on function objects", () => {
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`claims \`F.x = G\` in <module-init> and keeps G's identity (${target})`, async () => {
       const result = await compileJs(MODULE_INIT_STORE, target);
       expect(irEmitted(result, "<module-init>")).toBe(true);

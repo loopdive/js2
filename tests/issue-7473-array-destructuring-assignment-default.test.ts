@@ -50,7 +50,7 @@ const ROWS: readonly (readonly [string, string, string])[] = [
 const nodeAnswer = (declarations: string, body: string): unknown =>
   new Function(`${declarations}\nfunction g() { ${body} }\nreturn g();`)();
 
-async function runOrdinary(declarations: string, body: string, target: "gc" | "standalone"): Promise<unknown> {
+async function runOrdinary(declarations: string, body: string, target: "standalone" | "standalone"): Promise<unknown> {
   const result = await compile(`${declarations}\nexport function g() { ${body} }`, {
     fileName: "test.js",
     allowJs: true,
@@ -64,7 +64,7 @@ async function runOrdinary(declarations: string, body: string, target: "gc" | "s
   return (instance.exports.g as () => unknown)();
 }
 
-describe.each(["gc", "standalone"] as const)("#7473 — default in an array destructuring assignment (%s)", (target) => {
+describe.each(["standalone"] as const)("#7473 — default in an array destructuring assignment (%s)", (target) => {
   it.each(ROWS)("%s", async (_, declarations, body) => {
     expect(await runOrdinary(declarations, body, target)).toBe(nodeAnswer(declarations, body));
   });

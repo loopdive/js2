@@ -341,7 +341,7 @@ describe("#3501 exact landing array-sum source", () => {
     const inputs = [0, 1, 16, 17, 2000];
     const expected = exactNodeValues(inputs);
 
-    const gc = await compile(source, { target: "gc", experimentalIR: true, fileName: exactSourcePath });
+    const gc = await compile(source, { target: "standalone", experimentalIR: true, fileName: exactSourcePath });
     expect(gc.success, gc.errors.map((error) => error.message).join("\n")).toBe(true);
     const gcImports = buildImports(gc.imports, undefined, gc.stringPool);
     const { instance: gcInstance } = await WebAssembly.instantiate(gc.binary, gcImports as WebAssembly.Imports);

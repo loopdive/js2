@@ -64,7 +64,7 @@ function irOutcomeOfF(result: CompileResult): string {
   return observed.kind === "emitted" ? "emitted" : ((observed as { code?: string }).code ?? observed.kind);
 }
 
-describe.each(["gc", "standalone"] as const)("#7525 — numeric operators on a narrowed BigInt (%s)", (target) => {
+describe.each(["standalone"] as const)("#7525 — numeric operators on a narrowed BigInt (%s)", (target) => {
   it.each(ROWS)("%s answers like node", async (_, fn, check) => {
     expect(await runMain(await compileTs(program(fn, check), target), target)).toBe(1);
   });

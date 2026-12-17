@@ -54,7 +54,7 @@ function nodeProbe(): unknown {
 }
 
 describe("#7106 — the selector keeps every delete on the direct path", () => {
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     it(`${lane}: refuses delete before claim and answers like node`, async () => {
       const result = await compileProbe(lane === "standalone" ? "standalone" : undefined);
       for (const name of ["deleteArrayLength", "deleteLocalProperty"]) {

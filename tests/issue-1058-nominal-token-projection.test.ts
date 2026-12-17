@@ -319,7 +319,7 @@ async function compileEntry(
     },
     "./entry.ts",
     {
-      target: "gc",
+      target: "standalone",
       platform: "node",
       skipSemanticDiagnostics: true,
       resolve: { consumerDrivenBarrels: true },
@@ -399,7 +399,7 @@ describe("#1058 nominal token projection", () => {
         `,
       },
       "./src/compiler/entry.ts",
-      { target: "gc", platform: "node", skipSemanticDiagnostics: true },
+      { target: "standalone", platform: "node", skipSemanticDiagnostics: true },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
@@ -427,7 +427,7 @@ describe("#1058 nominal token projection", () => {
         `,
       },
       "./entry.ts",
-      { target: "gc", platform: "node", skipSemanticDiagnostics: true },
+      { target: "standalone", platform: "node", skipSemanticDiagnostics: true },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
@@ -457,7 +457,7 @@ describe("#1058 nominal token projection", () => {
         `,
       },
       "./entry.ts",
-      { target: "gc", platform: "node", skipSemanticDiagnostics: true },
+      { target: "standalone", platform: "node", skipSemanticDiagnostics: true },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);

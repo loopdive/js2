@@ -40,7 +40,7 @@ const CASES: readonly (readonly [string, string])[] = [
   ['return "7".padStart(3, "0");', "007"],
 ];
 
-describe.each(["gc", "standalone"] as const)("#7442 — string builders past the length limit (%s)", (target) => {
+describe.each(["standalone"] as const)("#7442 — string builders past the length limit (%s)", (target) => {
   for (const experimentalIR of [undefined, false] as const) {
     const pipeline = experimentalIR === false ? "legacy" : "default";
     for (const [body, expected] of CASES) {

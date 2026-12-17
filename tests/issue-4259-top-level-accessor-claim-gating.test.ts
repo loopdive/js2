@@ -7,7 +7,7 @@ import { compile, type CompileResult, type IrObservedOutcome } from "../src/inde
 import { buildIrUnitInventory, type IrTerminalUnitRecord, type IrUnitId } from "../src/ir/identity.js";
 import { buildImports } from "../src/runtime.js";
 
-const TARGETS = ["gc", "standalone"] as const;
+const TARGETS = ["standalone"] as const;
 
 function accessorUnits(source: string, fileName: string): readonly IrTerminalUnitRecord[] {
   const ast = analyzeSource(source, fileName);

@@ -130,7 +130,7 @@ describe("#3015 — dynamic function-typed array callback is native in standalon
     const r = await compile(
       `function run(cb:(x:number)=>boolean):boolean{const a=[1,2,3];return a.some(cb);}` +
         `export function test():number{return run(x=>x>2)?1:0;}`,
-      { fileName: "test.ts", target: "gc" },
+      { fileName: "test.ts", target: "standalone" },
     );
     expect(r.success, r.success ? "" : JSON.stringify(r.errors?.slice(0, 3))).toBe(true);
   });

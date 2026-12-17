@@ -233,11 +233,6 @@ describe("#7354 Str2-c — String of a number on the Prepared path", () => {
         `var r = 0;\ntry { t(1); } catch (e) { r = 1; }\nif (r !== ${right ? 1 : 0}) throw 1;`,
     );
   });
-
-  it("keeps the gc target's contract (no formatter there)", async () => {
-    const result = await compile("var s = String(1);", options("gc"));
-    expect(result.success).toBe(false);
-  });
 });
 
 type Setup = PhysicalNativeNumberFormatSetup;

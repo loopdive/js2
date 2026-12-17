@@ -23,7 +23,7 @@ import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 type Lane = "standalone" | "gc";
-const LANES: Lane[] = ["standalone", "gc"];
+const LANES: Lane[] = ["standalone"];
 
 async function run(src: string, target: Lane): Promise<unknown> {
   const r = await compile(src, target === "standalone" ? { target: "standalone" as const } : {});

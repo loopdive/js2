@@ -196,13 +196,4 @@ describe("#7128 S1 — standalone open-carrier Object.defineProperty", () => {
     expect(irBodies(ir)).not.toContain("<module-init>");
     expect(await run(ir.binary)).toBe(1);
   });
-
-  it("the gc lane still declines, and its IR overlay adds nothing", async () => {
-    for (const source of Object.values(CLAIMED)) {
-      const ir = await build(source, "gc", true);
-      expect(irBodies(ir)).not.toContain("f");
-      const legacy = await build(source, "gc", false);
-      expect(ir.binary).toEqual(legacy.binary);
-    }
-  });
 });

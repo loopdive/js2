@@ -1,7 +1,7 @@
 // #7144 fixture — planned member-closure probe p17 (from the #6834 review rounds; see
 // plan/issues/7144-ir-shared-operand-admissibility-predicate.md). Not a test: run by hand,
 //   npx tsx tests/fixtures/ir-closure-probes/probe17.mts <worktree-root> [row,row,…]
-// (PROBE_LANES=standalone,gc restricts the lanes). One line per row × lane: compile ok,
+// (PROBE_LANES=standalone,wasi restricts the lanes). One line per row × lane: compile ok,
 // binary hash, node result, run result, post-claim errors (PCE), <module-init> outcome.
 import { createHash } from "node:crypto";
 import { WASI } from "node:wasi";
@@ -122,8 +122,6 @@ const C: Record<string, [string, string, string?, string?]> = {
 const LANES: Record<string, object> = {
   standalone: { target: "standalone" },
   wasi: { target: "wasi" },
-  gc: { target: "gc" },
-  gchost: { target: "gc", semanticProviders: "host-assisted" },
   fast: { target: "standalone", fast: true },
 };
 for (const l of Object.keys(LANES))
