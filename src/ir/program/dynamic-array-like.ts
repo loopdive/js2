@@ -8,7 +8,8 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { canMakeWrapper, type CarrierKind } from "./dynamic-value-kinds.js";
+import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind } from "./dynamic-value-kinds.js";
+import { isFamilyPrimitive } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -64,7 +65,7 @@ export function arrayLikeReceiver(
 /**
  * ToObject of `value` (held as one of `kinds`) into `object`, for `reader` to read as an array-like: a String answers
  * `onString` where given. Null and undefined are ToObject's TypeError; a primitive whose wrapper the realm does not
- * hold, or (#8120) a Symbol or a BigInt, which has none here, is the run-time abort.
+ * hold, and (#8120) a Symbol or a BigInt, whose wrapper objects are not implemented, are the run-time abort.
  */
 export function arrayLikeObject(
   b: ObjectStaticBuilders,
@@ -83,9 +84,10 @@ export function arrayLikeObject(
     (kind, r) => {
       if (kind === "string" && onString) return onString(r);
       const converted = toObjectOf(b, value, kind, r);
-      if (!converted)
-        return kind === "null" || kind === "undefined" ? typeErrorAnswer(b, instr, TO_OBJECT, r) : unheld(r);
-      return canMakeWrapper(b.program.objects, converted.wrapper) ? converted.instrs : unheld(r);
+      if (converted) return canMakeWrapper(b.program.objects, converted.wrapper) ? converted.instrs : unheld(r);
+      return isFamilyPrimitive(kind)
+        ? b.abort(instr, `${reader} of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r)
+        : typeErrorAnswer(b, instr, TO_OBJECT, r);
     },
     kinds,
     CARRIER,

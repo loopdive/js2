@@ -17,10 +17,6 @@ import { copyElements, copyThroughClone } from "./dynamic-typed-array-elements.j
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
-/** The read of a source's length into the Number `length`, and the copy of its first `count` elements. */
-type ReadLength = (length: IrValueId) => IrInstr[];
-type Copy = (count: IrValueId) => IrInstr[];
-
 /**
  * %TypedArray%.prototype.set (§23.2.3.26) of the validated receiver: ToIntegerOrInfinity of the offset, the RangeError
  * where it is negative, then SetTypedArrayFromTypedArray of a TypedArray source and SetTypedArrayFromArrayLike of any
@@ -38,7 +34,7 @@ export const typedArraySet =
     const [whole, zero, negative, at] = Array.from({ length: 4 }, b.fresh);
     const outOfBounds: Arm = (s) => rangeErrorAnswer(b, instr, "offset is out of bounds", s);
     const fitting =
-      (readLength: ReadLength, copy: Copy): Arm =>
+      (readLength: (length: IrValueId) => IrInstr[], copy: (count: IrValueId) => IrInstr[]): Arm =>
       (s) => {
         const [length, last, targetLength, past] = Array.from({ length: 4 }, b.fresh);
         const copied: Arm = (t) => [...copy(length), b.intrinsic(instr, "js.value.undefined", [], t)];
@@ -67,14 +63,13 @@ export const typedArraySet =
     const fromSource: Arm = (s) => {
       if (source === undefined) return typeErrorAnswer(b, instr, TO_OBJECT, s);
       const object = b.fresh();
-      const onString: Arm = (t) =>
-        b.abort(instr, "%TypedArray%.prototype.set of a String: the realm lacks its index properties", t);
       const kinds = b.kinds.kindsOf(source);
       return [
-        ...arrayLikeObject(b, instr, source, kinds, "%TypedArray%.prototype.set source", onString, object),
+        ...arrayLikeObject(b, instr, source, kinds, "%TypedArray%.prototype.set source", undefined, object),
         ...fromObject(object)(s),
       ];
     };
+    // ToIntegerOrInfinity, not ToIndex: an offset past 2^53 - 1 is the RangeError only after the source's length is read.
     return [
       ...(offset === undefined ? [numberConst(0, whole)] : truncatedNumber(b, instr, offset, whole)),
       numberConst(0, zero),

@@ -75,12 +75,36 @@ try { Int8Array.prototype.copyWithin.call([1, 2], 0, 1); } catch (e) { out += e.
 );
 
 it(
-  "set of a String source is refused by name",
+  "set and copyWithin between one element type copy bytes, keeping a NaN's payload",
+  async () =>
+    agrees(`function hex(w) { return w + ","; }
+var f = new Float32Array(3); var u = new Uint32Array(f.buffer); u[0] = 0x7fa00001; u[1] = 0xffc00123;
+var g = new Float32Array(2); g.set(f.subarray(0, 2)); var v = new Uint32Array(g.buffer);
+f.copyWithin(2, 0, 1);
+var buf = new ArrayBuffer(16); var same = new Float32Array(buf); var w = new Uint32Array(buf); w[0] = 0x7fa00001;
+same.set(same.subarray(0, 2), 1);
+var d = new Float64Array(1); var dw = new Uint32Array(d.buffer); dw[0] = 1; dw[1] = 0x7ff00000;
+var e = new Float64Array(1); e.set(d); var ew = new Uint32Array(e.buffer);
+var out = hex(v[0]) + hex(v[1]) + hex(u[2]) + hex(w[1]) + hex(w[2]) + hex(ew[0]) + hex(ew[1]);`),
+  SLOW,
+);
+
+it(
+  "set of a String or String object source reads its characters",
+  async () =>
+    agrees(
+      `var a = new Int8Array(4); a.set(Object("678"), 1); var out = a.join(); a.set("95"); out += "|" + a.join();`,
+    ),
+  SLOW,
+);
+
+it(
+  "set of a String source in a program that holds no String object is refused by name",
   async () => {
     await abortsAtRunTime(
       `var a = new Int8Array(3); a.set("12");`,
       runnerOptions(),
-      "%TypedArray%.prototype.set of a String: the realm lacks its index properties",
+      "%TypedArray%.prototype.set source needs an unheld primitive wrapper",
     );
   },
   SLOW,
