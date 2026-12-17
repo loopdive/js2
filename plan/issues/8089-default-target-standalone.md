@@ -61,7 +61,8 @@ lead decides whether it is removed or ported.
 
 ## Result
 
-Branch `claude/8089-default-standalone`, base main `22c24b25` (after #8180),
+Branch `claude/8089-default-standalone`, base main `22c24b25` (after #8180;
+the 22 test files main changed up to `b27c8a29` were rerun after merging it),
 measured 2026-12-16/17 on the 4-core Node 22 dev box. Base runs used a
 worktree of that main commit; branch runs used this branch. Comparison is per
 test case: a case is newly failing only if it fails on the branch and passes
@@ -96,6 +97,7 @@ are pre-existing and untouched. Newly failing under the flip and handled here:
 | `issue-objemit-abstract-heaptype`, `issue-3525-public-prepared-driver` (2 calls) | pinned `target: "gc"`: `compileToObject` has no standalone path (#8082) |
 | `issue-2929-async-eval-exception` | `standalone-helpers`; real gap → `it.fails` + [#8101](./8101-standalone-rejection-error-kind.md) |
 | `issue-7380-prepared-production-setting` | fixed in `src/` (test262 prepared entry still defaulted to gc) |
+| `issue-4585-npm-compat-refresh-resilience` (new on main `b27c8a29`) | `standalone-helpers`; the forged duplicate-import check of the JS-host adapter manifest deleted (a standalone manifest has no imports) |
 
 Not in this PR: the 38 files of #8077's `slice2-A-hook-blocked.patch`. Under
 the flip 33 of them fail more cases than on base; with the patch none fails a
