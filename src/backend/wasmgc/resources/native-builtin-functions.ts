@@ -120,6 +120,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly buffer?: TypeReservation;
   /** (#8038) Where the realm holds generator objects: their carrier. */
   readonly generator?: TypeReservation;
+  /** (#8114) Where the realm holds array iterators: their carrier. */
+  readonly arrayIterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
   readonly promise?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
@@ -237,6 +239,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "collection",
           "buffer",
           "generator",
+          "arrayIterator",
           "promise",
           "algorithms",
           "indexKey",
@@ -303,6 +306,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   for (const [name, carrier] of [
     ["buffer", d.buffer],
     ["generator", d.generator],
+    ["array iterator", d.arrayIterator],
     ["promise", d.promise],
   ] as const) {
     const shape = carrier?.object;
@@ -316,6 +320,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     d.collection !== undefined ||
     d.buffer !== undefined ||
     d.generator !== undefined ||
+    d.arrayIterator !== undefined ||
     d.promise !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
@@ -399,6 +404,7 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.regexp) tx.assertTypeReservation(d.regexp);
   if (d.buffer) tx.assertTypeReservation(d.buffer);
   if (d.generator) tx.assertTypeReservation(d.generator);
+  if (d.arrayIterator) tx.assertTypeReservation(d.arrayIterator);
   if (d.promise) tx.assertTypeReservation(d.promise);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);

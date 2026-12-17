@@ -344,10 +344,29 @@ export const REALM_BRAND = {
    * kernel aborts a read of it (`source-function-object-bodies.ts`).
    */
   generatorFunction: 0x100000,
+  /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[ArrayIterationKind]]. */
+  arrayIterator: 0x1000000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
+/**
+ * (#8114) §23.1.5: %ArrayIteratorPrototype%, and the kinds of an array iterator ([[ArrayIterationKind]]), each named
+ * by the Array.prototype and %TypedArray%.prototype method that creates one; a kind's index is its selector.
+ */
+export const ARRAY_ITERATOR_PROTOTYPE_ID = "%ArrayIteratorPrototype%";
+export const ARRAY_ITERATION_KINDS = ["keys", "values", "entries"] as const;
+/** %ArrayIteratorPrototype%'s methods. */
+export const ARRAY_ITERATOR_METHODS = ["next"] as const;
+export type ArrayIterationKind = (typeof ARRAY_ITERATION_KINDS)[number];
+/** The realm contracts over an array iterator's private slots (`realm-array-iterator-bodies.ts`). */
+export const ARRAY_ITERATOR_CONTRACTS = Object.freeze([
+  "js.object.create-array-iterator",
+  "js.object.array-iterator-object",
+  "js.object.array-iterator-index",
+  "js.object.array-iterator-kind",
+  "js.object.array-iterator-advance",
+] as const);
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
   "push",
@@ -366,6 +385,7 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "concat",
   "slice",
   "reverse",
+  ...ARRAY_ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
@@ -482,6 +502,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
+  ArrayIteratorPrototype: ARRAY_ITERATOR_METHODS,
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
 };
@@ -512,6 +533,7 @@ const functionMethods: readonly Method[] = [
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
+export const ARRAY_ITERATOR_NEXT_ID = realmMethodId("ArrayIteratorPrototype", ...ARRAY_ITERATOR_METHODS);
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
@@ -1332,6 +1354,24 @@ function proxyRows(): NativeRealmIntrinsic[] {
     ...members("Proxy", PROXY_STATICS),
   ].map((row) => ({ ...row, heldWith: PROXY_ID }));
 }
+/** An iterator prototype object of the iterator family: extensible, with the [[Prototype]] `prototype`. */
+const iteratorObject = (
+  id: string,
+  prototype: string,
+  properties: readonly NativeRealmProperty[],
+  initialStringKeys: readonly string[],
+): NativeRealmIntrinsic => ({
+  id,
+  aliases: [id],
+  prototype,
+  extensible: true,
+  immutablePrototype: false,
+  constructible: false,
+  normativeOptional: false,
+  legacy: false,
+  properties,
+  initialStringKeys,
+});
 /**
  * (#8038) §27.1.2 and §27.5.1, in `collectionRows`' shape: %IteratorPrototype% and %GeneratorPrototype% (the
  * [[Prototype]] of every generator function's `prototype`), and a row per method. Unmodelled, so a read of one aborts
@@ -1341,23 +1381,9 @@ function proxyRows(): NativeRealmIntrinsic[] {
  */
 function generatorRows(): NativeRealmIntrinsic[] {
   const methods = GENERATOR_METHODS.map((name): Method => [name, 1, ["GeneratorValidate", "GeneratorResume"]]);
-  const object = (
-    id: string,
-    prototype: string,
-    properties: readonly NativeRealmProperty[],
-    initialStringKeys: readonly string[],
-  ): NativeRealmIntrinsic => ({
-    id,
-    aliases: [id],
-    prototype,
-    extensible: true,
-    immutablePrototype: false,
-    constructible: false,
-    normativeOptional: false,
-    legacy: false,
-    properties,
-    identityOnly: properties.map(({ key }) => key.value),
-    initialStringKeys,
+  const object = (...row: Parameters<typeof iteratorObject>): NativeRealmIntrinsic => ({
+    ...iteratorObject(...row),
+    identityOnly: row[2].map(({ key }) => key.value),
   });
   return [
     object(ITERATOR_PROTOTYPE_ID, objectPrototype, [], ITERATOR_PROTOTYPE_KEYS),
@@ -1366,6 +1392,24 @@ function generatorRows(): NativeRealmIntrinsic[] {
       ...GENERATOR_METHODS,
     ]),
     ...members("GeneratorPrototype", methods),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+/**
+ * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
+ * `next`, each held on its own.
+ */
+function arrayIteratorRows(): NativeRealmIntrinsic[] {
+  const next = ARRAY_ITERATOR_METHODS.map(
+    (name): Method => [name, 0, ["RequireInternalSlot", "TypedArrayLength", "CreateIterResultObject"]],
+  );
+  return [
+    iteratorObject(
+      ARRAY_ITERATOR_PROTOTYPE_ID,
+      ITERATOR_PROTOTYPE_ID,
+      [...methodProperties("ArrayIteratorPrototype", next), toStringTag("Array Iterator")],
+      ARRAY_ITERATOR_METHODS,
+    ),
+    ...members("ArrayIteratorPrototype", next),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /**
@@ -1570,6 +1614,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
     ...generatorRows(),
+    ...arrayIteratorRows(),
     ...proxyRows(),
     ...bufferRows("ArrayBuffer", familyConstructor("ArrayBuffer", 1, ["ToIndex", "AllocateArrayBuffer"])),
     ...bufferRows(
@@ -1654,6 +1699,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   "%AggregateError%",
   // (#8108) Appended, so no earlier selector moves.
   ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
+  // (#8114) Appended, so no earlier selector moves.
+  ARRAY_ITERATOR_PROTOTYPE_ID,
+  ARRAY_ITERATOR_NEXT_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

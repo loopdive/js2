@@ -19749,6 +19749,21 @@
       "path": "src/ir/program/dynamic-proxy.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-iterators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-array-iterator-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-array-iterators.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     }
   ]
 }

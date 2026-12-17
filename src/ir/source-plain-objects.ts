@@ -40,6 +40,7 @@ import {
   type RealmGlobals,
 } from "./realm-static-call.js";
 import {
+  ARRAY_ITERATION_KINDS,
   BUILTIN_RUNG_NAMES,
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
@@ -131,6 +132,7 @@ export function programObjects(
   let foldsObjectStatic = false;
   let readsObjectValue = false;
   const memberNames = new Set<string>();
+  let namesArrayIterationKind = false;
   let readsString = false;
   let namesFromCharCode = false;
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
@@ -152,6 +154,9 @@ export function programObjects(
     if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
   };
+  // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
+  const isObjectConstructor = (receiver: ts.Expression): boolean =>
+    ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
   // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
   const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
     const site = node.parent;
@@ -271,9 +276,21 @@ export function programObjects(
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
-    if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
-    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
-      memberNames.add(node.argumentExpression.text);
+    const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
+    const member =
+      memberRead === undefined
+        ? undefined
+        : ts.isPropertyAccessExpression(memberRead)
+          ? memberRead.name.text
+          : ts.isStringLiteralLike(memberRead.argumentExpression)
+            ? memberRead.argumentExpression.text
+            : undefined;
+    if (memberRead !== undefined && member !== undefined) {
+      memberNames.add(member);
+      // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
+      namesArrayIterationKind ||=
+        ARRAY_ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
+    }
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
@@ -295,6 +312,9 @@ export function programObjects(
   if (mathOwnProperties) realmFamilies.add("math");
   // (#7978) A TypedArray is a view on an ArrayBuffer, which `buffer` reads.
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer");
+  // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator.
+  if (namesArrayIterationKind && (realmFamilies.has("array") || realmFamilies.has("typedArray")))
+    realmFamilies.add("arrayIterator");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though

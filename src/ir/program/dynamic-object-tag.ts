@@ -15,6 +15,7 @@ import {
   BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
+  ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   REALM_BRAND,
@@ -47,6 +48,12 @@ const BRAND_TAG = {
   date: "Date",
   arguments: "Arguments",
 } as const satisfies Partial<Record<keyof typeof REALM_BRAND, string>>;
+
+/** (#8038) §27.5.1.5, (#8114) §23.1.5.2.2: an iterator prototype's own @@toStringTag, by the family that holds it. */
+const ITERATOR_TAGS = [
+  ["generator", GENERATOR_PROTOTYPE_ID, "Generator"],
+  ["arrayIterator", ARRAY_ITERATOR_PROTOTYPE_ID, "Array Iterator"],
+] as const;
 
 /** The tag of `value` (Object.prototype.toString's algorithm, called with `value` as `this`) into `result`. */
 export function objectTagOf(
@@ -126,9 +133,9 @@ function objectTag(
   ];
   for (const name of prototypeTagged)
     tagged.push({ id: `%${name}.prototype%`, inherited: true, answer: (r) => [b.text(`[object ${name}]`, r)] });
-  // (#8038) §27.5.1.5: %GeneratorPrototype%'s own @@toStringTag.
-  if (holdsFamily(program, "generator"))
-    tagged.push({ id: GENERATOR_PROTOTYPE_ID, inherited: true, answer: (r) => [b.text("[object Generator]", r)] });
+  for (const [family, id, tag] of ITERATOR_TAGS)
+    if (holdsFamily(program, family))
+      tagged.push({ id, inherited: true, answer: (r) => [b.text(`[object ${tag}]`, r)] });
   /**
    * `answer`, unless (#7934) the program can name the key and step 15's Get(O, @@toStringTag) finds a tag, which
    * decides: the run-time abort. A tagged object itself is answered before this; its heir, or any other object, may

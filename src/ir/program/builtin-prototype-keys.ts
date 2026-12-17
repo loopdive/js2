@@ -46,7 +46,8 @@ import {
   REGEXP_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
-  GENERATOR_OBJECT_IDS,
+  ARRAY_ITERATOR_METHODS,
+  ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
@@ -205,8 +206,11 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
-/** (#8038) `generator`: the family of %GeneratorPrototype%, which no global names; a generator owner holds it. */
-export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator";
+/**
+ * (#8038) `generator`: the family of %GeneratorPrototype%, which no global names; a generator owner holds it. (#8114)
+ * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
+ */
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | "arrayIterator";
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -247,6 +251,10 @@ export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 /** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
 export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
 export {
+  ARRAY_ITERATION_KINDS,
+  ARRAY_ITERATOR_METHODS,
+  ARRAY_ITERATOR_NEXT_ID,
+  ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
@@ -358,7 +366,7 @@ export { TYPED_ARRAY_PROTOTYPE_ID };
 export { TYPED_ARRAY_ID } from "../../runtime/contracts/native-realm-catalog.js";
 export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8070) %TypedArray.prototype%'s methods. */
-export type { TypedArrayMethod } from "../../runtime/contracts/native-realm-catalog.js";
+export type { ArrayIterationKind, TypedArrayMethod } from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * (#7732, #7934) The primitive kinds whose prototype comes with their realm family rather than as a wrapper's: the kind
@@ -401,26 +409,26 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 }
 
 /**
- * The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect,
- * (#8039) the Proxy constructor, (#8038) the generator family's objects, (#8070) %TypedArray.prototype%.
+ * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
+ * (#7979) Reflect, (#8039) the Proxy constructor, (#8038) the generator family's objects, (#8070)
+ * %TypedArray.prototype%, (#8114) %ArrayIteratorPrototype%; %IteratorPrototype% is on both iterator families' chains.
  */
-type GatedFamily = "collection" | "reflect" | "proxy" | "generator" | "typedArray";
-const GATED_INTRINSICS: ReadonlyMap<string, GatedFamily> = new Map([
-  ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily] => [`%${name}.prototype%`, "collection"]),
-  [intrinsicId("Reflect"), "reflect"],
-  [intrinsicId("Proxy"), "proxy"],
-  ...GENERATOR_OBJECT_IDS.map((id): [string, GatedFamily] => [id, "generator"]),
-  [TYPED_ARRAY_PROTOTYPE_ID, "typedArray"],
+type GatedFamily = "collection" | "reflect" | "proxy" | "generator" | "typedArray" | "arrayIterator";
+const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
+  ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
+  [intrinsicId("Reflect"), ["reflect"]],
+  [intrinsicId("Proxy"), ["proxy"]],
+  [GENERATOR_PROTOTYPE_ID, ["generator"]],
+  [ITERATOR_PROTOTYPE_ID, ["generator", "arrayIterator"]],
+  [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
+  [ARRAY_ITERATOR_PROTOTYPE_ID, ["arrayIterator"]],
 ]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
 const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id));
-const GATED_CATALOG_KEYS: ReadonlyMap<GatedFamily, ReadonlySet<string>> = new Map(
-  [...new Set(GATED_INTRINSICS.values())].map((family) => [
-    family,
-    catalogKeysWhere((id) => GATED_INTRINSICS.get(id) === family),
-  ]),
-);
+const GATED_CATALOG_KEYS: readonly (readonly [readonly GatedFamily[], ReadonlySet<string>])[] = [
+  ...GATED_INTRINSICS,
+].map(([id, families]) => [families, catalogKeysWhere((other) => other === id)]);
 /**
  * A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. (#7933) A keyed
  * collection's prototype is in no chain of a program that holds no collection, and (#7979) Reflect in none of a
@@ -428,7 +436,7 @@ const GATED_CATALOG_KEYS: ReadonlyMap<GatedFamily, ReadonlySet<string>> = new Ma
  * there for certain.
  */
 export const isRealmCatalogKey = (key: string, holds: (family: GatedFamily) => boolean): boolean =>
-  ungatedCatalogKeys.has(key) || [...GATED_CATALOG_KEYS].some(([family, keys]) => holds(family) && keys.has(key));
+  ungatedCatalogKeys.has(key) || GATED_CATALOG_KEYS.some(([families, keys]) => families.some(holds) && keys.has(key));
 
 /** The string keys `Object.prototype` owns (§20.1.3, Annex B.2.2 included). */
 export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
@@ -551,6 +559,7 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
+  ["arrayIterator", ARRAY_ITERATOR_METHODS],
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
 ];
 /**

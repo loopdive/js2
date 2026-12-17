@@ -28,7 +28,10 @@ export interface OrdinaryObjectGrowResources {
   readonly accessorFlag: number;
 }
 
-export { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
+import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
+import { asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
+
+export { NATIVE_OBJECT_INITIAL_CAPACITY };
 /** (#7700) The field of an ordinary object that counts its inserted own properties ({@link ordinaryObjectStorageFields}). */
 export const ORDINARY_OBJECT_COUNT_FIELD = 2;
 
@@ -43,6 +46,21 @@ export function ordinaryObjectStorageFields(propMapTypeIdx: TypeHandle, initialC
     { op: "i32.const", value: 0 }, // nextSeq
   ];
 }
+
+/**
+ * (#8114) The ordinary fields of a native subtype's `struct.new`: the [[Prototype]] whose externref `prototype` pushes,
+ * then empty storage whose flags are `brand`.
+ */
+export const nativeObjectHeader = (
+  objectTypeIdx: number,
+  propMapTypeIdx: TypeHandle,
+  prototype: readonly Instr[],
+  brand = 0,
+): Instr[] => [
+  ...prototype,
+  ...asOrdinaryObject(objectTypeIdx),
+  ...ordinaryObjectStorageFields(propMapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, brand),
+];
 
 /** Canonical storage construction; the compatibility caller keeps the default prototype encoding. */
 export function buildOrdinaryObjectCreateBody(resources: OrdinaryObjectCreateResources): Instr[] {

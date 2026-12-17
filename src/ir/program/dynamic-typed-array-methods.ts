@@ -7,12 +7,13 @@
  * abort, after the validation.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { REALM_BRAND, type TypedArrayMethod } from "./builtin-prototype-keys.js";
+import { ARRAY_ITERATION_KINDS, REALM_BRAND, type TypedArrayMethod } from "./builtin-prototype-keys.js";
+import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
-import type { ElementsOf } from "./dynamic-array-like.js";
+import { arrayLength, type ElementsOf } from "./dynamic-array-like.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
@@ -32,10 +33,6 @@ const validateTypedArray = (
   whole: Arm,
   result: IrValueId,
 ) => requireReceiverBrand(b, call, REALM_BRAND.typedArray, "%TypedArray%", method, whole, result);
-
-/** The receiver's [[ArrayLength]], a Number, into `result`. */
-export const arrayLength = (object: IrValueId, result: IrValueId): IrInstr =>
-  realmCall("js.object.typed-array-count", [object], result);
 
 /**
  * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. `receive`
@@ -92,6 +89,10 @@ const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["slice", validated("slice", typedArraySlice)],
   ["some", arrayCallback("some", typedArrayElements)],
   ["subarray", validated("subarray", typedArraySubarray)],
+  ...ARRAY_ITERATION_KINDS.map((kind): [TypedArrayMethod, Algorithm] => [
+    kind,
+    arrayIteratorMethod(kind, typedArrayElements),
+  ]),
 ]);
 
 /** The %TypedArray.prototype% method `name` called on the receiver of `call`, into the carrier `result`. */
