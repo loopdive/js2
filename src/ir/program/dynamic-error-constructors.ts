@@ -26,11 +26,13 @@
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
-import { createDataElement, emptyArray, presentElement } from "./dynamic-array-like.js";
+import { createDataElement, emptyArray } from "./dynamic-array-like.js";
 import { forEachIterated } from "./dynamic-for-of.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { computedMemberAccess } from "./dynamic-member-access.js";
+import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, holdsObject, type ChainBuilders } from "./dynamic-value-chains.js";
+import { objectKinds } from "./dynamic-value-kinds.js";
 import { numberConst, statementIf } from "./dynamic-value-types.js";
 
 const AGGREGATE_ERROR = realmConstructorId("AggregateError") as RealmConstructor<"error">;
@@ -64,7 +66,10 @@ function defineErrors(b: ErrorBuilders, error: IrValueId, errors: IrValueId): Ir
   return [...instrs, ...defineHidden(b, error, key, errors)];
 }
 
-/** (#8108) InstallErrorCause(`error`, `options`) (§20.5.8.1): an object `options`' `cause`, own or inherited. */
+/**
+ * (#8108) InstallErrorCause(`error`, `options`) (§20.5.8.1): HasProperty and Get of an object `options`' `cause`, own
+ * or inherited, each a proxy's trap where `options` may be one.
+ */
 function installErrorCause(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
@@ -72,12 +77,20 @@ function installErrorCause(
   options: IrValueId,
 ): IrInstr[] {
   const object = holdsObject(b, instr, options);
+  if (object.known === false) return [];
+  const [target, has, cause] = [b.fresh(), b.fresh(), b.fresh()];
+  b.kinds.learn(target, objectKinds(b.kinds.kindsOf(options)));
   const { key, instrs } = namedKey(b, "cause");
   return [
     ...object.instrs,
     statementIf(object.cond, [
+      carried(options, target),
       ...instrs,
-      ...presentElement(b, options, key, (cause) => defineHidden(b, error, key, cause)),
+      ...hasProperty(b, instr, target, key, has, "cause"),
+      statementIf(has, [
+        ...computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read" } }, cause),
+        ...defineHidden(b, error, key, cause),
+      ]),
     ]),
   ];
 }

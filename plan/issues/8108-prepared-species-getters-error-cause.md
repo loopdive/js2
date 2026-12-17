@@ -67,8 +67,10 @@ every Symbol.species file aborts (`unmodelled:%Array%` … 4 each, Promise 5); `
   - RegExp's @@split SpeciesConstructor stays unread: a program that names `Symbol` refuses `split` already.
 - **InstallErrorCause** (`dynamic-error-constructors.ts`): `installErrorCause` beside `errorWithMessage`: where
   `options` is an object and HasProperty(options, "cause"), Get and CreateNonEnumerableDataPropertyOrThrow, after the
-  message and (AggregateError) before IterableToList. It reuses `presentElement` (HasProperty then Get) and the one
-  non-enumerable define `defineHidden`, which AggregateError's `errors` (`defineErrors`) now shares.
+  message and (AggregateError) before IterableToList. It reuses the `in` operator's proxy-aware `hasProperty`
+  (`dynamic-object-statics.ts`, which takes the key's name where the legalization built the key) and Reflect.get's
+  [[Get]] (`computedMemberAccess`), so a Proxy `options` runs its `has` and `get` traps, and the one non-enumerable
+  define `defineHidden`, which AggregateError's `errors` (`defineErrors`) now shares.
 
 Not in this slice (refused or aborted by name, never answered wrongly):
 
@@ -85,7 +87,9 @@ Acceptance:
 - Correctness: `tests/issue-8108-prepared-species-getters-error-cause.test.ts` agrees with node on each species
   accessor's descriptor, getter name, length and value, Promise's SpeciesConstructor and ArraySpeciesCreate reading a
   redefined species (and the named abort for one the realm does not construct), and InstallErrorCause (own, inherited,
-  absent, `undefined`, non-object options, order after the message, a throwing getter). #8096, #8091, #8071 and
+  absent, `undefined`, non-object options, order after the message, a throwing getter, a Proxy's traps), Promise's
+  SpeciesConstructor with a throwing, `undefined` or non-constructor species, and a redefined %TypedArray% species
+  getter. #8096, #8091, #8071 and
   `tests/issue-3518-native-realm-requirements.test.ts` (the new rows) pass.
 - No ES5 pass lost (1,200-file sample `/home/user/lanes/s5.txt` against `/home/user/lanes/s5-main.fixed.jsonl`); four ES5
   programs (Error family, NativeErrors loop, arguments, strict callee) compile byte-identical to main.
@@ -95,24 +99,31 @@ Acceptance:
 
 ## Result
 
-Census `prepared-census.mts --harness real --jobs 2` (2026-12-17). Base: main f8bd650f. Branch: 872b6d5d6 (merged
-with main dcec14cf).
+Census `prepared-census.mts --harness real --jobs 1` (2026-12-17), `built-ins/Error/**` and
+`built-ins/*/Symbol.species/**` (122 files). Base: main dcec14cf. Branch: this PR's head (main dcec14cf merged, the
+review fixes applied).
 
 | Directory | Base pass | Branch pass | Files |
 | --- | ---: | ---: | ---: |
 | `built-ins/*/Symbol.species` (7 dirs) | 0 | 15 | 29 |
-| `built-ins/Error` | 36 | 37 | 93 |
-| `built-ins/NativeErrors` | 79 | 80 | 94 |
-| `built-ins/AggregateError` | 15 | 15 | 25 |
-| **Total** | 130 | 147 | 241 |
+| `built-ins/Error` | 36 | 38 | 93 |
+| **Total** | 36 | 53 | 122 |
+
+An earlier run of the same branch (before the review fixes, base f8bd650f) also measured `built-ins/NativeErrors`
+79 → 80 of 94 and `built-ins/AggregateError` 15 → 15 of 25.
 
 - 0 pass → not-pass.
 - ES5 guard (`/home/user/lanes/s5.txt`, 1,200 files, against `s5-main.fixed.jsonl`): 978 → 989 pass, 0 real losses.
-  Two eval-code files timed out under load; both pass when re-run alone.
-- The four ES5 probe programs compile byte-identical to main dcec14cf (sha256).
+  Two eval-code files timed out under load; both pass when re-run alone. After the review fixes the first 300 files
+  were re-run: 240 → 242, 0 lost; and the 27 ES5 files that call an Error constructor with two arguments: 16 → 18
+  of 27 against main dcec14cf, 0 lost.
+- Byte-identical to main dcec14cf (sha256 of the Prepared binary): the four ES5 probe programs (Error family,
+  NativeErrors loop, arguments, strict callee), re-checked after the review fixes, and 23 further ES5 programs the
+  adversarial reviewer compiled.
+- `cause_abrupt.js` passes since the review fix: InstallErrorCause's HasProperty and Get now run a Proxy's `has` and
+  `get` traps (before, a Proxy `options` reached the realm's `js.object.has`, which traps uncatchably on a proxy).
 - Still failing, each as a named abort or a refusal:
   - `symbol-species.js` ×6 and Promise `prop-desc.js`: the deleted-modelled-key own miss.
   - `return-value.js` ×6: the getter called through a value.
   - TypedArray `result.js`.
   - `cause_property*.js`: a shorthand property refusal, and SuppressedError is not in scope.
-  - `cause_abrupt.js`.

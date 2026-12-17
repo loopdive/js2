@@ -1582,7 +1582,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         ...rows.flatMap((parent) =>
           parent.properties.flatMap((property) => {
             const { kind, value } = property.key;
-            const path = parent.id.slice(1, -1) + (kind === "string" ? "." + value : `[@@${value.slice(7)}]`);
+            const path =
+              parent.id.slice(1, -1) + (kind === "string" ? "." + value : `[@@${value.slice("Symbol.".length)}]`);
             return property.kind === "data"
               ? property.value.kind === "intrinsic" && property.value.id === row.id
                 ? [path]

@@ -40,7 +40,8 @@ export function arraySpeciesCreate(
     // intrinsic prototype chains, and ordinary object creation cannot link a function as [[Prototype]]
     // (dynamic-object-statics.ts and dynamic-function-operations.ts). Their species is undefined.
     // (#7934) With one, a constructor's @@species decides, which the realm does not construct. (#8108) %Array%'s
-    // getter answers %Array% unless the program redefined it.
+    // getter answers %Array% unless the program redefined it; like TypedArraySpeciesCreate's, the check runs only
+    // where the program holds Symbols, since `species` is reached only through `constructed`.
     const species = builtinMethodChain(
       b,
       [() => identityTest(b, instr, ARRAY_ID, ctor, (s) => [...requireOwnSpecies(b, instr, ctor), ...ordinary(s)])],

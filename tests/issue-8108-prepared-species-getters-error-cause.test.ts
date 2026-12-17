@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8108 — on the Prepared path each species constructor (%Array%, %ArrayBuffer%, %Map%, %Promise%, %RegExp%, %Set%,
-// %TypedArray%) has its own `@@species` accessor whose getter returns `this`; Promise's SpeciesConstructor reads it,
-// and ArraySpeciesCreate and TypedArraySpeciesCreate abort by name where a program redefined a realm constructor's. An Error constructor's
-// `options.cause` is InstallErrorCause's own non-enumerable `cause`. A program that redefines a species restores the
-// original descriptor at its end: node runs it in this worker's realm.
+// #8108 — on the Prepared path each species constructor (%Array%, %ArrayBuffer%, %Map%, %Promise%, %RegExp%,
+// %Set%, %TypedArray%) has its own `@@species` accessor whose getter returns `this`; Promise's SpeciesConstructor
+// reads it, and ArraySpeciesCreate and TypedArraySpeciesCreate abort by name where a program redefined a realm
+// constructor's. An Error constructor's `options.cause` is InstallErrorCause's own non-enumerable `cause`. A
+// program that redefines a species restores the original descriptor at its end: node runs it in this worker's
+// realm.
 import { runInNewContext } from "node:vm";
 import { afterEach, it, vi } from "vitest";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
@@ -47,14 +48,36 @@ print(Promise[Symbol.species] === Promise);`),
 );
 
 it(
-  "ArraySpeciesCreate and TypedArraySpeciesCreate read a realm constructor's redefined @@species",
+  "Promise's SpeciesConstructor: a species getter that throws, answers undefined or answers a non-constructor",
   async () =>
-    printsAsNode(`var original = Object.getOwnPropertyDescriptor(Array, Symbol.species);
-Object.defineProperty(Array, Symbol.species, { get: function () { print("read"); return Array; }, configurable: true });
+    printsAsNode(`var original = Object.getOwnPropertyDescriptor(Promise, Symbol.species);
+function redefine(get) { Object.defineProperty(Promise, Symbol.species, { get: get, configurable: true }); }
+var p = Promise.resolve(1);
+redefine(function () { throw new EvalError("species"); });
+try { p.then(function () {}); } catch (x) { print("threw " + (x instanceof EvalError)); }
+redefine(function () { return undefined; });
+p.then(function (v) { print("default " + v); });
+redefine(function () { return 1; });
+try { p.then(function () {}); } catch (x) { print("threw " + (x instanceof TypeError)); }
+Object.defineProperty(Promise, Symbol.species, original);`),
+  SLOW,
+);
+
+it(
+  "ArraySpeciesCreate and TypedArraySpeciesCreate read a realm constructor's redefined @@species getter",
+  async () =>
+    printsAsNode(`var TypedArray = Object.getPrototypeOf(Int8Array);
+var originals = [Object.getOwnPropertyDescriptor(Array, Symbol.species),
+  Object.getOwnPropertyDescriptor(TypedArray, Symbol.species)];
+Object.defineProperty(Array, Symbol.species, { get: function () { print("array"); return Array; }, configurable: true });
+// V8 answers a typed array's species without calling the getter, so this one prints nothing.
+Object.defineProperty(TypedArray, Symbol.species, { get: function () { return this; }, configurable: true });
 print([1, 2].concat([3]).length + " " + [1, 2, 3].slice(1).join());
-Object.defineProperty(Array, Symbol.species, original);
-print(Int8Array[Symbol.species] === Int8Array);
-print(new Int8Array([1, 2, 3]).map(function (x) { return x * 2; }).join());`),
+print(new Int8Array([1, 2, 3]).map(function (x) { return x * 2; }).join());
+Object.defineProperty(Array, Symbol.species, { get: function () { throw new EvalError("species"); }, configurable: true });
+try { [1].slice(0); } catch (x) { print("threw " + (x instanceof EvalError)); }
+Object.defineProperty(Array, Symbol.species, originals[0]);
+Object.defineProperty(TypedArray, Symbol.species, originals[1]);`),
   SLOW,
 );
 
@@ -88,6 +111,17 @@ var a = new AggregateError([1], message, options);
 print(order.join() + " " + a.cause + " " + a.errors.length + " " + Object.keys(a).length);
 try {
   new Error("m", { get cause() { throw new EvalError("boom"); } });
+} catch (x) {
+  print(x.message + " " + (x instanceof EvalError));
+}
+var traps = [];
+var proxy = new Proxy({ cause: "p" }, {
+  has: function (t, k) { traps.push("has " + k); return k in t; },
+  get: function (t, k) { traps.push("get " + k); return t[k]; },
+});
+print(new Error("m", proxy).cause + " " + traps.join());
+try {
+  new Error("m", new Proxy({}, { has: function () { throw new EvalError("has"); } }));
 } catch (x) {
   print(x.message + " " + (x instanceof EvalError));
 }`),
