@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-16
 assignee: ttraenkler/claude-ir-promise-any
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 priority: high
 horizon: s
 feasibility: medium
@@ -19,7 +19,8 @@ related: [8091, 8071, 8040, 7354]
 loc-budget-allow:
   # 2026-12-16 (#8096): AggregateError is a row of the Error family's own list, so `errorRows` builds it beside the
   # NativeErrors (its length 2 and IterableToList requirement); the catalog's private row builders are not exported.
-  # +9 lines over #8091's head.
+  # 2026-12-17 (review): the ES5 constructors are their own list, so AggregateError's selector is appended last and
+  # no ES5 selector moves. +15 lines over main b27c8a29.
   - src/runtime/contracts/native-realm-catalog.ts
 ---
 
@@ -105,12 +106,26 @@ Tests: `tests/issue-8096-prepared-promise-any.test.ts` (new); `tests/issue-8040-
 
 What still blocks these directories (branch buckets): the ordinary descriptor plan for user iterators with
 a computed `[Symbol.iterator]` key (30, the iterator-protocol lane); `class … extends Promise` /
-`extends AggregateError` (12); front-end refusals (closure parameters, `var` initializers: 13); `verifyProperty`'s `JSON.stringify` and the
-`%GlobalObject%` / `%Promise%` own keys (8); a primitive iterable (6, the for-of abort); `isConstructor` of an
-anonymous built-in (`Reflect.construct of a bound function`, 2); `AggregateError` with `options.cause` (1).
+`extends AggregateError` (12); front-end refusals (closure parameters, `var` initializers: 13); `verifyProperty`'s
+`JSON.stringify` and the `%GlobalObject%` / `%Promise%` own keys (8); a primitive iterable (6, the for-of abort);
+`isConstructor` of an anonymous built-in (`Reflect.construct of a bound function`, 2);
+`AggregateError` with `options.cause` (1).
 
 Follow-ups:
 
 - `%Promise%[@@species]` as a catalog accessor (the 5 `Symbol.species` files and `verifyProperty` of %Promise%'s own
   keys): the catalog models only `@@hasInstance` and `@@toStringTag` symbol keys today.
 - InstallErrorCause (`options.cause`) for the whole Error family: one helper beside `errorWithMessage`.
+
+## Adversarial review fixes (2026-12-17)
+
+- AggregateError stays out of the positional Error spread of the realm's intrinsic selectors (`ES5_ERROR_CONSTRUCTORS`)
+  and is appended last, so no ES5 selector moves. Prepared output of four ES5 programs (Error family, NativeErrors
+  loop, arguments descriptors, strict callee) is byte-identical to main b27c8a29 (sha256); before the fix the first
+  two differed.
+- `settleWhenDone` takes one `done` arm of the values; the element function's descriptor says `aggregate`, so it no
+  longer takes the combinator's name.
+- `emptyArray` / `createDataElement` (`dynamic-array-like.ts`) replace the copies in AggregateError's IterableToList
+  and the combinators.
+- Re-measured on the merge with main b27c8a29: `built-ins/Promise/**` (729 files) 411 pass (409 before the fixes,
+  353 on base), 0 pass→not-pass against either.
