@@ -5,13 +5,20 @@
  * %ArrayIteratorPrototype%.next steps it. An array iterator is a realm object branded `REALM_BRAND.arrayIterator`
  * whose private slots (`realm-array-iterator-bodies.ts`) hold [[IteratedObject]], [[ArrayIteratorNextIndex]] and
  * [[ArrayIterationKind]]; the slot of the object holds `null` once the iterator is exhausted, which no iterated object
- * is. A step advances the index before its Get, as V8 does: a Get that throws leaves the next step at the next index.
+ * is. A step follows ES2015's %ArrayIteratorPrototype%.next (§22.1.5.2.1): the index advances before the element's Get,
+ * so a Get that throws leaves the next step at the next index (the current closure-based algorithm would complete),
+ * and an exhausted iterator reads no length again (V8 re-reads an array-like's).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { ARRAY_ITERATION_KINDS, REALM_BRAND, type ArrayIterationKind } from "./builtin-prototype-keys.js";
+import {
+  ARRAY_ITERATION_KINDS,
+  ARRAY_ITERATOR_METHODS,
+  REALM_BRAND,
+  type ArrayIterationKind,
+} from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { createDataElement, emptyArray, type ElementsOf } from "./dynamic-array-like.js";
-import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { branded, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { elementAt, iteratedLength } from "./dynamic-for-of.js";
 import { iterResult } from "./dynamic-generators.js";
 import { successor } from "./dynamic-index-loop.js";
@@ -22,6 +29,7 @@ import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, numberConst } from "./dynamic-value-types.js";
 
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+const [NEXT] = ARRAY_ITERATOR_METHODS;
 
 /**
  * The method `kind` of the prototype whose receiver step `elementsOf` gives (ToObject, or ValidateTypedArray):
@@ -40,18 +48,10 @@ export const arrayIteratorMethod =
 
 /** The length a step reads of `object`: a TypedArray's [[ArrayLength]], any other's LengthOfArrayLike. */
 function lengthOf(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, result: IrValueId): IrInstr[] {
-  if (!holdsFamily(b.program, "typedArray")) return iteratedLength(b, instr, "array")(object, result);
-  const typed = b.fresh();
-  return [
-    ...b.selectorCall("js.object.has-brand", [object], REALM_BRAND.typedArray, typed),
-    b.branch(
-      typed,
-      (r) => iteratedLength(b, instr, "typedArray")(object, r),
-      (r) => iteratedLength(b, instr, "array")(object, r),
-      result,
-      F64,
-    ),
-  ];
+  const array: Arm = (r) => iteratedLength(b, instr, "array")(object, r);
+  if (!holdsFamily(b.program, "typedArray")) return array(result);
+  const typed: Arm = (r) => iteratedLength(b, instr, "typedArray")(object, r);
+  return branded(b, object, REALM_BRAND.typedArray, typed, array, F64)(result);
 }
 
 /** The result a step of the kind `kind` answers at the Number `index` of `object`: the key, the value, or both. */
@@ -146,5 +146,5 @@ export function arrayIteratorNext(b: ObjectStaticBuilders, call: BuiltinCall, re
       b.branch(cleared, (s) => exhausted(b, instr, s), step(object), r, CARRIER),
     ];
   };
-  return requireReceiverBrand(b, call, REALM_BRAND.arrayIterator, "Array Iterator", "next", whole, result);
+  return requireReceiverBrand(b, call, REALM_BRAND.arrayIterator, "Array Iterator", NEXT, whole, result);
 }

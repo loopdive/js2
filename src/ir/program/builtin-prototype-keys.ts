@@ -46,6 +46,7 @@ import {
   REGEXP_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
+  ARRAY_ITERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
@@ -251,6 +252,7 @@ export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
 export {
   ARRAY_ITERATION_KINDS,
+  ARRAY_ITERATOR_METHODS,
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_METHODS,
@@ -557,7 +559,7 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
-  ["arrayIterator", ["next"]],
+  ["arrayIterator", ARRAY_ITERATOR_METHODS],
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
 ];
 /**

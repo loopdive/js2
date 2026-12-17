@@ -67,8 +67,8 @@ and a for-of over an array iterator object are the next slice (below).
   in `generatorRows`' shape, sharing its row helper (`iteratorObject`); `ARRAY_ITERATION_KINDS` (`keys`, `values`,
   `entries`) are Array.prototype's native algorithms; selectors appended at the end of `NATIVE_INTRINSIC_SELECTORS`.
 - **Held-ness (gated):** the realm holds the family by its contracts (`ARRAY_ITERATOR_CONTRACTS`); the legalization
-  holds `arrayIterator` where an array or TypedArray program names `keys`/`values`/`entries`
-  (`source-plain-objects.ts`). %ArrayIteratorPrototype% is a gated intrinsic and %IteratorPrototype% is gated by
+  holds `arrayIterator` where an array or TypedArray program reads `keys`/`values`/`entries` off anything but the
+  global `Object` (`source-plain-objects.ts`; `Object.keys` creates no array iterator). %ArrayIteratorPrototype% is a gated intrinsic and %IteratorPrototype% is gated by
   either iterator family (`GATED_INTRINSICS` now maps an id to its families), so a miss on `next` stays certain in
   every other program.
 - **The algorithms:** `src/ir/program/dynamic-array-iterators.ts`. `arrayIteratorMethod(kind, elementsOf)` is one
@@ -77,6 +77,9 @@ and a for-of over an array iterator object are the next slice (below).
   TypedArray brand), and the kind's result (`elementAt`, `createDataElement`), answered by `iterResult`
   (CreateIterResultObject, now exported from `dynamic-generators.ts`). Rungs beside their siblings:
   `ARRAY_ALGORITHMS`, the TypedArray `ALGORITHMS`, and `next` under the family in `heldBuiltinRungs`.
+- **Shared object header:** `nativeObjectHeader` (`ordinary-object-storage-bodies.ts`) builds the ordinary fields of a
+  native subtype's `struct.new` (the cast [[Prototype]] and empty branded storage) for the array iterator's create and
+  for the buffer, collection, date and promise bodies that repeated it.
 - **Tag:** `dynamic-object-tag.ts` answers `[object Array Iterator]` beside `[object Generator]` (one list).
 - **Refused by name:** `Array.prototype.{keys,values,entries}` of a String or String object aborts (the realm reads no
   String object's indices through [[Get]]).
@@ -108,9 +111,27 @@ files that call the method and step the iterator. What remains in the family: `@
 `Function(…)` in the resizable-buffer harness (18), `next` called through a value of an arguments object's
 `@@iterator` (8), detached-buffer files (the realm has no detach, 8), BigInt literals and other front-end gaps.
 
-V8, the agreement tests' oracle, advances the index before the element's Get (a Get that throws leaves the next step at
-the next index); the specification's closure would complete instead. The lowering follows V8; no test262 file observes
-the difference.
+`next` follows ES2015's algorithm (§22.1.5.2.1): the index advances before the element's Get (a Get that throws leaves
+the next step at the next index; the current closure-based algorithm would complete the iterator), and an exhausted
+iterator clears its object and reads no length again (V8 re-reads an array-like's: 3 length reads where the lowering
+makes 2). Those two cases are pinned to expected values instead of Node's; no test262 file observes either.
 
 Tests: `tests/issue-8114-ir-array-iterators.test.ts` (six Node-agreement and abort cases),
 `tests/issue-3518-native-realm-requirements.test.ts` (the new native rows).
+
+## Review fixes (2026-12-17)
+
+A fresh-context adversarial review (verdict FIX-FIRST) found one major and five minor issues; all are fixed:
+
+| finding | resolution |
+|---|---|
+| the family switched on for any member named `keys`/`values`/`entries`, so `Object.keys` made `"next" in o` abort | `source-plain-objects.ts` ignores a read off the unchanged global `Object`; pinned in the test file |
+| `next` followed V8 for a throwing Get but the spec for exhaustion | one rule, ES2015 §22.1.5.2.1, stated in the module; both cases pinned to expected values |
+| `iteratorObject` sat between `generatorRows`' doc comment and `generatorRows` | moved above it |
+| `lengthOf` repeated `branded` | `branded` takes the result type (default the carrier) |
+| `"next"` repeated | `ARRAY_ITERATOR_METHODS` beside `ARRAY_ITERATION_KINDS` |
+| the create prefix repeated in five body files | `nativeObjectHeader` (above); gc and Prepared output unchanged |
+
+After the fixes: family census 32 → 42 (0 pass → not-pass), ES5 sample 988 → 989 with 0 pass → not-pass (full
+1,200 files, `/home/user/lanes/w7/s5-8114.jsonl` against `s5-base.jsonl`, main `16a125da4`), and
+`scripts/prepared-byte-identity.mts` gives identical bytes for all 805 proving programs on base and branch.

@@ -6,7 +6,7 @@
  */
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
 export const ARRAY_ITERATOR_FIELD = Object.freeze({
@@ -42,10 +42,7 @@ export function buildArrayIteratorCreate(d: ArrayIteratorCreateOperands): Source
     locals: [],
     body: [
       { op: "call", funcIdx: d.initializer },
-      { op: "global.get", index: d.prototype },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.objectTypeIdx },
-      ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, d.brand),
+      ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, [{ op: "global.get", index: d.prototype }], d.brand),
       get(0),
       { op: "f64.const", value: 0 },
       get(1),

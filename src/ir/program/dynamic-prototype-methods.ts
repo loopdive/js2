@@ -29,7 +29,7 @@ import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
-  ARRAY_ITERATOR_NEXT_ID,
+  ARRAY_ITERATOR_METHODS,
   BIGINT_ID,
   SYMBOL_ID,
   FUNCTION_PROTOTYPE_ID,
@@ -325,7 +325,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         )
       : []),
     ...(holdsFamily(program, "arrayIterator")
-      ? [identityRung(ARRAY_ITERATOR_NEXT_ID, arrayIteratorNext, { name: "next" })]
+      ? ARRAY_ITERATOR_METHODS.map((name) =>
+          identityRung(realmMethodId("ArrayIteratorPrototype", name), arrayIteratorNext, { name }),
+        )
       : []),
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")

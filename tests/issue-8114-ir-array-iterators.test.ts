@@ -64,15 +64,39 @@ out += step(o.next()) + step(o.next()) + step(o.next());`,
     SLOW,
   );
   it(
-    "a Get that throws leaves the next step at the next index (as V8); a length that shrinks ends it",
+    "a length that shrinks ends the iteration",
+    () =>
+      agreesWithNode(
+        `${STEP}var out = ""; var b = [1, 2, 3]; var v = b.values();
+out += step(v.next()); b.length = 1; out += step(v.next()) + step(v.next());`,
+      ),
+    SLOW,
+  );
+  // ES2015 §22.1.5.2.1, pinned: the current specification's closure completes on a throwing Get, and V8 reads an
+  // exhausted array-like's length again (3).
+  it(
+    "a Get that throws leaves the next step at the next index; an exhausted iterator reads no length",
     () =>
       agreesWithNode(
         `${STEP}var out = ""; var a = [1, 2];
 Object.defineProperty(a, "0", { get: function () { throw "g"; } });
 var it = a.values();
 try { it.next(); } catch (e) { out += e; }
-out += step(it.next());
-var b = [1, 2, 3]; var v = b.values(); out += step(v.next()); b.length = 1; out += step(v.next()) + step(v.next());`,
+out += step(it.next()) + step(it.next());
+var c = 0; var o = { get length() { c++; return 1; }, 0: "z" };
+var lv = Array.prototype.values.call(o); lv.next(); lv.next(); lv.next(); out += c;`,
+        true,
+        undefined,
+        () => "g2:false,undefined:true,2",
+      ),
+    SLOW,
+  );
+  it(
+    "Object.keys leaves a plain object's missing `next` certain",
+    () =>
+      agreesWithNode(
+        `var a = [1, 2]; var o = { x: 1 };
+var out = Object.keys(o).length + String("next" in o) + typeof o.next + Object["keys"](a).length + a.join();`,
       ),
     SLOW,
   );

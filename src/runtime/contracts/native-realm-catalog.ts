@@ -356,6 +356,8 @@ export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
  */
 export const ARRAY_ITERATOR_PROTOTYPE_ID = "%ArrayIteratorPrototype%";
 export const ARRAY_ITERATION_KINDS = ["keys", "values", "entries"] as const;
+/** %ArrayIteratorPrototype%'s methods. */
+export const ARRAY_ITERATOR_METHODS = ["next"] as const;
 export type ArrayIterationKind = (typeof ARRAY_ITERATION_KINDS)[number];
 /** The realm contracts over an array iterator's private slots (`realm-array-iterator-bodies.ts`). */
 export const ARRAY_ITERATOR_CONTRACTS = Object.freeze([
@@ -500,7 +502,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
-  ArrayIteratorPrototype: ["next"],
+  ArrayIteratorPrototype: ARRAY_ITERATOR_METHODS,
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
 };
@@ -531,7 +533,7 @@ const functionMethods: readonly Method[] = [
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
-export const ARRAY_ITERATOR_NEXT_ID = realmMethodId("ArrayIteratorPrototype", "next");
+export const ARRAY_ITERATOR_NEXT_ID = realmMethodId("ArrayIteratorPrototype", ...ARRAY_ITERATOR_METHODS);
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
@@ -1352,13 +1354,6 @@ function proxyRows(): NativeRealmIntrinsic[] {
     ...members("Proxy", PROXY_STATICS),
   ].map((row) => ({ ...row, heldWith: PROXY_ID }));
 }
-/**
- * (#8038) §27.1.2 and §27.5.1, in `collectionRows`' shape: %IteratorPrototype% and %GeneratorPrototype% (the
- * [[Prototype]] of every generator function's `prototype`), and a row per method. Unmodelled, so a read of one aborts
- * instead of missing: %IteratorPrototype%'s members (the iterator helpers, @@iterator) and %GeneratorPrototype%'s
- * `constructor` (%GeneratorFunction.prototype%, which the realm does not hold). Its @@toStringTag is the IR's
- * (`dynamic-object-tag.ts`).
- */
 /** An iterator prototype object of the iterator family: extensible, with the [[Prototype]] `prototype`. */
 const iteratorObject = (
   id: string,
@@ -1377,6 +1372,13 @@ const iteratorObject = (
   properties,
   initialStringKeys,
 });
+/**
+ * (#8038) §27.1.2 and §27.5.1, in `collectionRows`' shape: %IteratorPrototype% and %GeneratorPrototype% (the
+ * [[Prototype]] of every generator function's `prototype`), and a row per method. Unmodelled, so a read of one aborts
+ * instead of missing: %IteratorPrototype%'s members (the iterator helpers, @@iterator) and %GeneratorPrototype%'s
+ * `constructor` (%GeneratorFunction.prototype%, which the realm does not hold). Its @@toStringTag is the IR's
+ * (`dynamic-object-tag.ts`).
+ */
 function generatorRows(): NativeRealmIntrinsic[] {
   const methods = GENERATOR_METHODS.map((name): Method => [name, 1, ["GeneratorValidate", "GeneratorResume"]]);
   const object = (...row: Parameters<typeof iteratorObject>): NativeRealmIntrinsic => ({
@@ -1397,13 +1399,15 @@ function generatorRows(): NativeRealmIntrinsic[] {
  * `next`, each held on its own.
  */
 function arrayIteratorRows(): NativeRealmIntrinsic[] {
-  const next: Method[] = [["next", 0, ["RequireInternalSlot", "TypedArrayLength", "CreateIterResultObject"]]];
+  const next = ARRAY_ITERATOR_METHODS.map(
+    (name): Method => [name, 0, ["RequireInternalSlot", "TypedArrayLength", "CreateIterResultObject"]],
+  );
   return [
     iteratorObject(
       ARRAY_ITERATOR_PROTOTYPE_ID,
       ITERATOR_PROTOTYPE_ID,
       [...methodProperties("ArrayIteratorPrototype", next), toStringTag("Array Iterator")],
-      ["next"],
+      ARRAY_ITERATOR_METHODS,
     ),
     ...members("ArrayIteratorPrototype", next),
   ].map((row) => ({ ...row, heldWith: row.id }));

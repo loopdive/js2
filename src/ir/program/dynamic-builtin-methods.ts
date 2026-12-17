@@ -84,15 +84,12 @@ export function identityTest(
 export const receiverKinds = (b: ChainBuilders, receiver: IrValueId, detached: boolean): readonly CarrierKind[] =>
   b.kinds.kindsOf(receiver).filter((kind) => detached || MEMBER_ACCESS_ARM[kind] !== "type-error");
 
-/** `then` where the object `value` carries the realm brand `brand`, else `otherwise`. */
+/** `then` where the object `value` carries the realm brand `brand`, else `otherwise`; both answer a `type`. */
 export const branded =
-  (b: ChainBuilders, value: IrValueId, brand: number, then: Arm, otherwise: Arm): Arm =>
+  (b: ChainBuilders, value: IrValueId, brand: number, then: Arm, otherwise: Arm, type: IrType = CARRIER): Arm =>
   (r) => {
     const test = b.fresh();
-    return [
-      ...b.selectorCall("js.object.has-brand", [value], brand, test),
-      b.branch(test, then, otherwise, r, CARRIER),
-    ];
+    return [...b.selectorCall("js.object.has-brand", [value], brand, test), b.branch(test, then, otherwise, r, type)];
   };
 
 /**

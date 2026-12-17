@@ -132,6 +132,7 @@ export function programObjects(
   let foldsObjectStatic = false;
   let readsObjectValue = false;
   const memberNames = new Set<string>();
+  let namesArrayIterationKind = false;
   let readsString = false;
   let namesFromCharCode = false;
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
@@ -153,6 +154,11 @@ export function programObjects(
     if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
   };
+  // The member `access` reads off the unchanged global `Object`: a static of the constructor.
+  const readsObjectStatic = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean =>
+    ts.isIdentifier(access.expression) &&
+    access.expression.text === "Object" &&
+    globals.isPristineGlobal(access.expression);
   // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
   const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
     const site = node.parent;
@@ -272,9 +278,16 @@ export function programObjects(
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
-    if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
-    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
-      memberNames.add(node.argumentExpression.text);
+    const member = ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)
+        ? node.argumentExpression.text
+        : undefined;
+    if (member !== undefined) {
+      memberNames.add(member);
+      // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
+      namesArrayIterationKind ||= ARRAY_ITERATION_KINDS.some((kind) => kind === member) && !readsObjectStatic(node);
+    }
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
@@ -297,10 +310,7 @@ export function programObjects(
   // (#7978) A TypedArray is a view on an ArrayBuffer, which `buffer` reads.
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer");
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator.
-  if (
-    (realmFamilies.has("array") || realmFamilies.has("typedArray")) &&
-    ARRAY_ITERATION_KINDS.some((name) => memberNames.has(name))
-  )
+  if (namesArrayIterationKind && (realmFamilies.has("array") || realmFamilies.has("typedArray")))
     realmFamilies.add("arrayIterator");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
