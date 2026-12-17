@@ -61,7 +61,7 @@ function row(overrides: Partial<IrObservedOutcome> & Record<string, unknown> = {
     line: 1,
     column: 1,
     backend: "wasmgc",
-    target: "gc",
+    target: "standalone",
     prepareAttempts: 1,
     directBodyEmissions: 1,
     irBodyEmissions: 1,

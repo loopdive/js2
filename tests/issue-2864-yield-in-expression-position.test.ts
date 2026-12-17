@@ -223,7 +223,7 @@ ${DRIVE}`,
   yield a;
 }
 ${DRIVE}`,
-      { fileName: "test.ts", target: "gc" },
+      { fileName: "test.ts", target: "standalone" },
     );
     expect(r.success).toBe(true);
     expect(r.imports.map((i) => i.name).filter((n) => n.startsWith("__gen_"))).toEqual([]);

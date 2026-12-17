@@ -63,7 +63,7 @@ async function compileFixture(files: Record<string, string>, entry: string): Pro
   return compileProject(join(root, entry), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
+    target: "standalone",
     platform: "node",
   });
 }

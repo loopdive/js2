@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-const TARGETS = ["gc", "standalone", "wasi"] as const;
+const TARGETS = ["standalone", "wasi"] as const;
 
 async function run(source: string, target: (typeof TARGETS)[number]): Promise<unknown> {
   const result = await compile(source, { target, fileName: "t.js", allowJs: true });

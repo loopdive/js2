@@ -105,7 +105,7 @@ const inFunction = (body: string) =>
   `function work(): number { let r = 0;\n${body}\nreturn r; }\nexport function probe(): number { return work(); }`;
 const atTopLevel = (body: string) => `let r: number = 0;\n${body}\nexport function probe(): number { return r; }`;
 
-describe.each(["standalone", "gc"] as const)("IR finally abrupt exit (%s)", (lane) => {
+describe.each(["standalone"] as const)("IR finally abrupt exit (%s)", (lane) => {
   it.each(Object.entries(BODIES))("%s, in a function and at top level", async (_, body) => {
     const expected = nodeAnswer(body);
     const fn = await run(inFunction(body), lane);

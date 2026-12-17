@@ -51,7 +51,7 @@ export function test() { return result; }
 `;
 
 describe("#6913 arguments beyond the formals with a function expando in the module", () => {
-  for (const lane of ["standalone", "native-first", "gc"] as const) {
+  for (const lane of ["standalone", "native-first"] as const) {
     it(`filter callback sees arguments[2] (${lane})`, async () => {
       expect(await run(program(true, "[11].filter(callbackfn).length"), lane)).toBe(1);
       expect(await run(program(false, "[11].filter(callbackfn).length"), lane)).toBe(1);

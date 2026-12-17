@@ -67,15 +67,15 @@ describe("#4001 — graph initializer is emitted once, not once per source", () 
     // graph carried 6 full-size initializers and a 24-source graph carried 24.
     for (const n of [2, 6, 24]) {
       const { files, entry } = graph(n);
-      const result = await compileMulti(files, entry, { target: "gc" });
+      const result = await compileMulti(files, entry, { target: "standalone" });
       expect(result.success, `n=${n}: ${result.errors.map((e) => e.message).join(" | ")}`).toBe(true);
       expect(countModuleInitDefs(result.wat), `n=${n} should carry a single __module_init`).toBe(1);
     }
   });
 
   it("does not grow the emitted binary superlinearly in source count", async () => {
-    const small = await compileMulti(graph(4).files, "./main.ts", { target: "gc" });
-    const large = await compileMulti(graph(32).files, "./main.ts", { target: "gc" });
+    const small = await compileMulti(graph(4).files, "./main.ts", { target: "standalone" });
+    const large = await compileMulti(graph(32).files, "./main.ts", { target: "standalone" });
     expect(small.success && large.success).toBe(true);
 
     // 8x the sources. With one initializer per source the emitted size grew
@@ -104,7 +104,7 @@ bump(4);
 export function run(): number { return log; }`,
       },
       "./main.ts",
-      { target: "gc" },
+      { target: "standalone" },
     );
     expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
     const instance = await instantiate(result.binary, result.importObject);
@@ -128,7 +128,7 @@ Object.defineProperty(other, "z", { value: 9 });
 export function run(): number { return target.x + other.z; }`,
       },
       "./main.ts",
-      { target: "gc" },
+      { target: "standalone" },
     );
     expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
     const instance = await instantiate(result.binary, result.importObject);
@@ -149,7 +149,7 @@ const local = (n: number): number => twice(n) + base;
 export function run(): number { return local(2); }`,
       },
       "./main.ts",
-      { target: "gc" },
+      { target: "standalone" },
     );
     expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
     const instance = await instantiate(result.binary, result.importObject);

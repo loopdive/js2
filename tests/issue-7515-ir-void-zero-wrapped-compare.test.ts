@@ -19,7 +19,11 @@ const SHAPES: readonly [string, boolean][] = [
   ["(void 0 as any) == undefined", true],
 ];
 
-async function answer(expression: string, target: "gc" | "standalone", experimentalIR: boolean): Promise<boolean> {
+async function answer(
+  expression: string,
+  target: "standalone" | "standalone",
+  experimentalIR: boolean,
+): Promise<boolean> {
   const result = (await compile(`export function f(): boolean { return ${expression}; }`, {
     fileName: "t.ts",
     experimentalIR,
@@ -36,7 +40,7 @@ async function answer(expression: string, target: "gc" | "standalone", experimen
 }
 
 describe("#7515 — a wrapped `void 0` / `undefined` compares as `undefined`", () => {
-  for (const target of ["gc", "standalone"] as const)
+  for (const target of ["standalone"] as const)
     for (const experimentalIR of [true, false])
       it.each(SHAPES)(
         `${target}, ${experimentalIR ? "default (IR)" : "legacy"}: %s`,

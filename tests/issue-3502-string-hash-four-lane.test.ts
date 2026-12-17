@@ -77,7 +77,7 @@ beforeAll(async () => {
   ];
 
   const wasmGc = await compile(source, {
-    target: "gc",
+    target: "standalone",
     experimentalIR: true,
     fileName: exactSourcePath,
   });
@@ -106,7 +106,7 @@ beforeAll(async () => {
   linearWasmValues = inputs.map(linearRun);
 
   const methodWasmGc = await compile(methodSource, {
-    target: "gc",
+    target: "standalone",
     experimentalIR: true,
     fileName: "issue-3502-ascii-methods.js",
   });

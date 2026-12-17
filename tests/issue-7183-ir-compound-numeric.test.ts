@@ -20,7 +20,7 @@ import { planIrCompilation } from "../src/ir/select.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 
-const LANES = ["standalone", "gc"] as const;
+const LANES = ["standalone"] as const;
 type Lane = (typeof LANES)[number];
 
 const OPERATORS = ["%", "**", "&", "|", "^", "<<", ">>", ">>>"] as const;

@@ -149,7 +149,7 @@ describe('#6423 an absent number-typed property stringifies as "undefined", not 
     const result = await compileProject(join(root, "entry.mjs"), {
       allowJs: true,
       skipSemanticDiagnostics: true,
-      target: "gc",
+      target: "standalone",
       platform: "web",
       experimentalIR: true,
       deferTopLevelInit: true,

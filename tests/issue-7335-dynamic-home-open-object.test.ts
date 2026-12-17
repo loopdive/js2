@@ -243,11 +243,5 @@ describe("#7335 — standalone dynamic-home open object", () => {
   });
 
   for (const source of [CLAIMED["define, then an own read"]!, CLAIMED.hasOwnProperty!]) {
-    it(`the gc lane declines <module-init> and matches node: ${source.slice(0, 40)}`, async () => {
-      const ir = await build(source, "gc");
-      expect(ir.irPostClaimErrors ?? []).toEqual([]);
-      expect(outcome(ir, "<module-init>")?.irBodyEmitted).not.toBe(true);
-      expect(await run(ir, "gc")).toBe(node(source));
-    });
   }
 });

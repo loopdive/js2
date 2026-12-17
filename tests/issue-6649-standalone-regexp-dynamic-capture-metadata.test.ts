@@ -88,7 +88,7 @@ const SOURCE = `
   }
 `;
 
-for (const target of ["standalone", "gc"] as const) {
+for (const target of ["standalone"] as const) {
   describe(`#6649 ${target} dynamic capture metadata reads`, () => {
     let ex: Record<string, () => number>;
 

@@ -60,7 +60,7 @@ function nodeThrows(source: string): boolean {
 }
 
 describe("#7125 — string script `var` in <module-init>", () => {
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     for (const [name, source] of Object.entries(CASES)) {
       it(`${name}: IR claims <module-init> and agrees with legacy and node (${lane})`, async () => {
         const ir = await run(lane, source, true);

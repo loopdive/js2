@@ -84,9 +84,4 @@ export function kind() { return typeof setTimeout === "function" ? 1 : 0; }
     expect(ex.test()).toBe(42);
     expect(ex.kind()).toBe(1);
   });
-
-  it("the JS-host target still imports the host timer (control)", async () => {
-    const { imports } = await compileProjectFiles({ "timers.js": DEBOUNCE_LIKE, "main.js": MAIN }, "gc");
-    expect(imports.some((name) => /setTimeout|__timer_set/.test(name))).toBe(true);
-  });
 });

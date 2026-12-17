@@ -58,7 +58,7 @@ describe("#4018 — an ambient .d.ts declaration must not own a module TDZ globa
       if (minimatchEntry === null) throw new Error("minimatch fixture unavailable");
       const result = await compileProject(minimatchEntry, {
         allowJs: true,
-        target: "gc",
+        target: "standalone",
         platform: "node",
       });
 
@@ -103,7 +103,7 @@ export function sum(x: X): number { return x.n + x.y.n + x.y.z.n; }`,
 
   for (const { name, source } of cyclicShapes) {
     it(`compiles a ${name} without a stack overflow`, async () => {
-      const result = await compile(source, { target: "gc" });
+      const result = await compile(source, { target: "standalone" });
       const overflow = result.errors.filter((e) => e.message.includes("Maximum call stack size exceeded"));
       expect(overflow.map((e) => e.message)).toEqual([]);
       expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
@@ -144,7 +144,7 @@ export function total(): number {
 
   for (const { name, source, expected } of runnable) {
     it(`computes the right answer for an ${name}`, async () => {
-      const result = await compile(source, { target: "gc" });
+      const result = await compile(source, { target: "standalone" });
       expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
 
       // Backfill imports the convenience `importObject` omits (`string_constants`

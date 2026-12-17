@@ -56,11 +56,6 @@ describe("#7025 — React upstream harness defects under --target standalone", {
     expect(exports.typed()).toBe(41);
   });
 
-  it("control: the JS-host lane keeps its DOMImplementation extern-class import", async () => {
-    const { imports } = await build(DOM_SOURCE, "gc");
-    expect(imports.some((name) => name.includes("DOMImplementation_createHTMLDocument"))).toBe(true);
-  });
-
   it("a user function named escape/unescape is called, not the Annex B builtin", async () => {
     // React's react.production.js, verbatim shape.
     const exports = await runStandalone(

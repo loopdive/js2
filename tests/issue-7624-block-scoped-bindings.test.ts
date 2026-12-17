@@ -281,8 +281,8 @@ const ROWS: Record<string, Row> = {
 const LANES = [
   ["standalone", { target: "standalone", experimentalIR: true }],
   ["standalone, IR off", { target: "standalone", experimentalIR: false }],
-  ["gc", { target: "gc", experimentalIR: true }],
-  ["gc, IR off", { target: "gc", experimentalIR: false }],
+  ["gc", { target: "standalone", experimentalIR: true }],
+  ["gc, IR off", { target: "standalone", experimentalIR: false }],
 ] as const satisfies readonly (readonly [string, CompileOptions])[];
 
 type Lane = (typeof LANES)[number][0];

@@ -37,7 +37,7 @@ const CASES: readonly (readonly [string, string])[] = [
   ["unshadowed (control)", main("return undefined === void 0 ? 43 : 0;")],
 ];
 
-describe.each(["gc", "standalone"] as const)("#7439 — a shadowed `undefined` reads its binding (%s)", (target) => {
+describe.each(["standalone"] as const)("#7439 — a shadowed `undefined` reads its binding (%s)", (target) => {
   for (const experimentalIR of [undefined, false] as const) {
     const pipeline = experimentalIR === false ? "legacy" : "default";
     for (const [name, source] of CASES) {

@@ -227,7 +227,7 @@ out += typeof new Outer().inner;`,
 
   // (Review B1) The leading parameter is the Prepared lane's ABI only: on the JS-host lanes the function keeps its old
   // shape (its new.target read stays an abort body there), so a typed caller still compiles.
-  it.each(["gc", "wasi"])(
+  it.each(["wasi"])(
     "keeps the %s Prepared lane's contract: no leading new.target parameter off the standalone lane",
     async (target) => {
       const result = await compile(

@@ -325,7 +325,7 @@ export function free(value: number): number {
         directFunctionBodyReceiptAudit: audit,
         report,
         existingOutcomes: [],
-        target: "gc",
+        target: "standalone",
       });
       return { planned, result };
     }

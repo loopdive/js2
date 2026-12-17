@@ -26,7 +26,7 @@ import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 
 async function run(files: Record<string, string>, entry: string): Promise<Record<string, unknown>> {
-  const result = await compileMulti(files, entry, { target: "gc" });
+  const result = await compileMulti(files, entry, { target: "standalone" });
   expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
   const imports = { ...(result.importObject as Record<string, Record<string, unknown>>) };
   for (const imp of WebAssembly.Module.imports(new WebAssembly.Module(result.binary))) {

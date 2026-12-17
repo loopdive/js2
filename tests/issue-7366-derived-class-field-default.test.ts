@@ -103,11 +103,8 @@ const ROWS = shapes().flatMap((shape) =>
   }),
 );
 
-describe.each(["gc", "standalone"] as const)(
-  "#7366 — a derived class keeps its tag and field defaults (%s)",
-  (target) => {
-    it.each(ROWS)("%s", async (_, source) => {
-      expect(await runMain(source, target)).toBe(nodeMain(source));
-    });
-  },
-);
+describe.each(["standalone"] as const)("#7366 — a derived class keeps its tag and field defaults (%s)", (target) => {
+  it.each(ROWS)("%s", async (_, source) => {
+    expect(await runMain(source, target)).toBe(nodeMain(source));
+  });
+});

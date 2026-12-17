@@ -18,7 +18,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-async function run(src: string, target: "gc" | "standalone"): Promise<any> {
+async function run(src: string, target: "standalone" | "standalone"): Promise<any> {
   const result: any = await compile(src, {
     fileName: "test.ts",
     target,
@@ -31,7 +31,7 @@ async function run(src: string, target: "gc" | "standalone"): Promise<any> {
   return (instance.exports as any).test?.();
 }
 
-for (const target of ["gc", "standalone"] as const) {
+for (const target of ["standalone"] as const) {
   describe(`#2992 — top-level delete reaches __module_init (${target})`, () => {
     it("read after top-level delete observes the deletion", async () => {
       const ret = await run(

@@ -135,7 +135,7 @@ function reconcile(
     ...(options.ownedElsewhereUnitIds ? { ownedElsewhereUnitIds: options.ownedElsewhereUnitIds } : {}),
     report,
     existingOutcomes: [],
-    target: "gc",
+    target: "standalone",
   });
 }
 

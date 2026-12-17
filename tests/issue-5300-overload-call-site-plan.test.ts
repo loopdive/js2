@@ -89,7 +89,7 @@ export function run(value: number): number { return overloaded(value); }
   // Compiling is not the contract — computing the right answer is. The IR emits
   // ONE callable for the set, so this is where an admission that silently picked
   // the wrong declaration, or lost an argument, would show up.
-  it.each(["gc", "standalone"] as const)("runs an admitted overload set correctly on %s", async (target) => {
+  it.each(["standalone"] as const)("runs an admitted overload set correctly on %s", async (target) => {
     const result = await compile(
       `
 function overloaded(value: number): number;

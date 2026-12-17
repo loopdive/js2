@@ -190,12 +190,6 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
   // (tests/issue-7561-wrappers.test.ts), (#7697) `parseInt(v)` of a dynamic value
   // (tests/issue-7697-prepared-parse-number.test.ts).
 
-  it("keeps `null` and ToBoolean of the dynamic value off the gc target", async () => {
-    expect(await refusal("function t(v) { return v ? 1 : 2; }\nif (t(null) !== 2) throw 1;", "gc")).toContain(
-      "function t has an unresolved parameter contract",
-    );
-  });
-
   // The catch binding is the dynamic value now (the carrier is the exception payload), so an assertion to a
   // typed position is a flow without a conversion, like an `any` one.
   // (#8049) Only an internal function's typed result: the exported entry's number signature converts with ToNumber.

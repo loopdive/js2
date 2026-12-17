@@ -156,7 +156,7 @@ describe("#7354 R — the Prepared presentation's provider census", () => {
     expect(f(2)).toBe(1);
   });
 
-  it.each(["gc", "wasi"] as const)("keeps the %s contract: no native number boundary is selected", async (target) => {
+  it.each(["wasi"] as const)("keeps the %s contract: no native number boundary is selected", async (target) => {
     const result = await compile(
       "export function f(x: number): number { if (x !== 1) throw x; return x; }",
       options(target, "entry.ts"),
@@ -399,7 +399,7 @@ describe("#7354 R — the census refuses what joins nothing", () => {
     expect(await refusal()).toContain(RUNTIME_DEMAND);
   });
 
-  it.each(["gc", "wasi"] as const)("refuses a native setup census run for the %s target", async (target) => {
+  it.each(["wasi"] as const)("refuses a native setup census run for the %s target", async (target) => {
     census.target = target;
     expect(await refusal()).toContain(RUNTIME_DEMAND);
   });

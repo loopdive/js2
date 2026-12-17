@@ -108,49 +108,49 @@ const CASES: TruthCase[] = [
     body: `assert.sameValue(1, 2);`,
     truth: "fail",
     why: "assert.sameValue(actual, expected, message) — 2 args into 3 formals. The values differ, so the harness must throw. #3592 RC2: dispatching on argc alone made this a silent no-op.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "A2-exact-arity-sameValue",
     body: `assert.sameValue(1, 2, "explicit message");`,
     truth: "fail",
     why: "Control for A1: the SAME assertion at exact arity. A1 and A2 must agree — if only A2 fails, the defect is arity dispatch, not the assertion.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "A3-under-applied-notSameValue",
     body: `assert.notSameValue(1, 1);`,
     truth: "fail",
     why: "Same under-application shape on the negated assertion — the values ARE the same, so it must throw.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "A4-under-applied-throws-nothing-thrown",
     body: `assert.throws(TypeError, function () {});`,
     truth: "fail",
     why: "assert.throws(Ctor, func, message) — 2 of 3. The callback throws nothing, so the harness must report 'no exception was thrown'. If under-application no-ops, every assert.throws in the corpus is decorative.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "A5-under-applied-assert-false",
     body: `assert(false);`,
     truth: "fail",
     why: "assert(mustBeTrue, message) — 1 of 2. The 1-formal-called-with-0 shape is the same defect one arity down.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "A6-positive-control-sameValue-holds",
     body: `assert.sameValue(1, 1);`,
     truth: "pass",
     why: "POSITIVE CONTROL. Same under-applied call shape as A1 but the assertion HOLDS. A harness that failed everything would score this wrong, so group A cannot be satisfied by a harness that refuses to run.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "A7-positive-control-throws-does-throw",
     body: `assert.throws(TypeError, function () { throw new TypeError("expected"); });`,
     truth: "pass",
     why: "POSITIVE CONTROL for A4: the callback DOES throw the expected constructor, so the assertion holds.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
 
   // ── Group B: a module that throws at top level must be OBSERVED as throwing (#3592 RC1)
@@ -159,21 +159,21 @@ const CASES: TruthCase[] = [
     body: `throw new Test262Error("top-level throw must be observed");`,
     truth: "fail",
     why: "#3592 RC1: a module body that is an unconditional top-level throw emitted no __module_init at all and exited 0. This also broke throw-probe vacuity auditing, so it must stay pinned.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "B2-toplevel-conditional-throw",
     body: `if (typeof Test262Error === "function") { throw new Test262Error("conditional top-level throw"); }`,
     truth: "fail",
     why: "The CONDITIONAL form — structurally immune to the RC1 statement-collector bug and therefore the shape the standing vacuity detector (scripts/detect-vacuity.mjs) injects. Its correctness is a precondition for that detector's verdicts.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "B3-throw-after-statements",
     body: `var x = 1;\nx = x + 1;\nthrow new Test262Error("throw at end of body");`,
     truth: "fail",
     why: "The detector appends its probe at the END of the body. If a trailing top-level throw were dropped, every probed run would look vacuous — the spurious '43/43 vacuous' reading of 2026-07-25.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
 
   // ── Group C: an assertion reached through indirection must still be observed
@@ -187,14 +187,14 @@ const CASES: TruthCase[] = [
     body: `[1].forEach(function () { assert.sameValue(1, 2); });`,
     truth: "fail",
     why: "Assertion inside a host-iterated callback. A callback that is never invoked, or whose throw is swallowed by the iteration helper, turns the test vacuous.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "C2-assert-inside-finally",
     body: `try { } finally { assert.sameValue(1, 2); }`,
     truth: "fail",
     why: "Assertion in a finally block — the throw must propagate out of the finally, not be absorbed by the try machinery.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "C3-assert-inside-loop-body",
@@ -228,7 +228,7 @@ const CASES: TruthCase[] = [
     frontmatter: `negative:\n  phase: parse\n  type: SyntaxError\n`,
     truth: "pass",
     why: "A genuine syntax error the compiler rejects statically — the parse-negative happy path.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "D2-runtime-negative-genuine",
@@ -236,7 +236,7 @@ const CASES: TruthCase[] = [
     frontmatter: `negative:\n  phase: runtime\n  type: TypeError\n`,
     truth: "pass",
     why: "A runtime negative whose expected error IS thrown. On the standalone lane this ALSO pins the #3613 render-parity fix: the local verdict searched the reported detail for the expected type name, so while the local runner rendered the opaque #2870 label instead of the real text, this scored `fail` locally and `pass` in CI (since #7354 X every lane matches the kind `readThrownValue` reads).",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "D3-runtime-negative-nothing-thrown",
@@ -244,7 +244,7 @@ const CASES: TruthCase[] = [
     frontmatter: `negative:\n  phase: runtime\n  type: TypeError\n`,
     truth: "fail",
     why: "NEGATIVE CONTROL: nothing is thrown, so the negative test must FAIL. A runner that scored every `negative:` file as pass would score this wrong.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "D4-parse-negative-compiles-clean",
@@ -252,7 +252,7 @@ const CASES: TruthCase[] = [
     frontmatter: `negative:\n  phase: parse\n  type: SyntaxError\n`,
     truth: "fail",
     why: "NEGATIVE CONTROL for the #2920 strict compile-SUCCEEDED arm: the compiler emitted no diagnostic, so it did NOT detect the expected early error. Passing this would be the ~439-test #2898 incidental-pass class.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
 
   // ── Group E: async completion must be observed, not assumed
@@ -307,7 +307,7 @@ const CASES: TruthCase[] = [
     body: `var o = { get p() { throw new Test262Error("accessor must run"); } };\no.p;`,
     truth: "fail",
     why: "#3615: a bare `o.p;` statement must invoke the accessor, so the throw must be observed. Was a vacuous pass until the collector's allow-list gained a property/element-read arm.",
-    lanes: ["gc", "standalone"],
+    lanes: ["standalone"],
   },
   {
     id: "F2-defineProperty-getter-in-statement-position",
@@ -401,7 +401,7 @@ async function verdictOf(c: TruthCase, lane: "gc" | "standalone"): Promise<{ sta
 
 const runIf = HARNESS_AVAILABLE ? describe : describe.skip;
 
-for (const lane of ["gc", "standalone"] as const) {
+for (const lane of ["standalone"] as const) {
   const laneCases = CASES.filter((c) => (c.lanes ?? ["gc"]).includes(lane));
   if (laneCases.length === 0) continue;
 

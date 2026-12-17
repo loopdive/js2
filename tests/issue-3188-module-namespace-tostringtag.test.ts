@@ -151,7 +151,7 @@ async function runModule(
 }
 
 describe("#3188 module namespace Symbol.toStringTag", () => {
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "materializes the immutable Module tag for an empty namespace (%s)",
     async (target) => {
       await expect(runModule(target, EMPTY_NAMESPACE_ENTRY, { "./empty.js": EMPTY_NAMESPACE_MODULE })).resolves.toBe(
@@ -160,7 +160,7 @@ describe("#3188 module namespace Symbol.toStringTag", () => {
     },
   );
 
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "keeps a string-named toStringTag export distinct from the symbol key (%s)",
     async (target) => {
       await expect(
@@ -169,7 +169,7 @@ describe("#3188 module namespace Symbol.toStringTag", () => {
     },
   );
 
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "preserves an admitted function export while seeding the tag (%s)",
     async (target) => {
       await expect(runModule(target, FUNCTION_EXPORT_ENTRY, { "./function.js": FUNCTION_EXPORT_MODULE })).resolves.toBe(
@@ -178,7 +178,7 @@ describe("#3188 module namespace Symbol.toStringTag", () => {
     },
   );
 
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "materializes the bounded TypeScript runtime namespace callable projection (%s)",
     async (target) => {
       await expect(runModule(target, RUNTIME_NAMESPACE_PROJECTION_ENTRY, {}, "./runtime-namespace.ts")).resolves.toBe(

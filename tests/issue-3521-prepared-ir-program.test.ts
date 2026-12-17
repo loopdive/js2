@@ -432,7 +432,7 @@ function preparedInput(unitId: IrUnitId, marker: string): PreparedIrIrCandidateI
   return {
     unitId,
     assertedSignature: { params: ["f64"], results: ["f64"] },
-    assertedBackendLegality: { backend: "wasmgc", target: "gc", verified: true },
+    assertedBackendLegality: { backend: "wasmgc", target: "standalone", verified: true },
     assertedOptimization: {
       inlineSmall: marker === "beta" ? "applied" : "not-applicable",
       monomorphization: marker === "alpha" ? "applied" : "not-applicable",

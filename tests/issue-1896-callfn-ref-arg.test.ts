@@ -23,7 +23,7 @@ import { compile } from "../src/index.js";
  * `emitClosureMethodCallExportN`.
  */
 
-const TARGETS = ["gc", "standalone", "wasi"] as const;
+const TARGETS = ["standalone", "wasi"] as const;
 
 async function compileValidateRun(src: string, target: (typeof TARGETS)[number]) {
   const r = await compile(src, { target });

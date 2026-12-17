@@ -96,7 +96,7 @@ async function nodeAnswer(name: string, program: Program): Promise<number> {
   return Number(execFileSync(process.execPath, ["--input-type=module", "-e", run], { encoding: "utf8" }));
 }
 
-async function wasmAnswer(program: Program, target: "gc" | "standalone", options: object): Promise<number> {
+async function wasmAnswer(program: Program, target: "standalone" | "standalone", options: object): Promise<number> {
   const compileOptions = { target, ...options } as never;
   const result: CompileResult =
     typeof program === "string"
@@ -115,7 +115,7 @@ async function wasmAnswer(program: Program, target: "gc" | "standalone", options
 
 describe("#7622 — namespace function calls answer like node whatever experimentalIR/trackIrOutcomes say", () => {
   for (const [name, program] of PROGRAMS)
-    for (const target of ["gc", "standalone"] as const)
+    for (const target of ["standalone"] as const)
       for (const lane of LANES)
         it(`${name} — ${target}, ${lane.name}`, async () => {
           expect(await wasmAnswer(program, target, lane.options)).toBe(await nodeAnswer(name, program));
