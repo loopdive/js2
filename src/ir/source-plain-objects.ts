@@ -154,11 +154,9 @@ export function programObjects(
     if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
   };
-  // The member `access` reads off the unchanged global `Object`: a static of the constructor.
-  const readsObjectStatic = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean =>
-    ts.isIdentifier(access.expression) &&
-    access.expression.text === "Object" &&
-    globals.isPristineGlobal(access.expression);
+  // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
+  const isObjectConstructor = (receiver: ts.Expression): boolean =>
+    ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
   // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
   const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
     const site = node.parent;
@@ -278,15 +276,20 @@ export function programObjects(
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
-    const member = ts.isPropertyAccessExpression(node)
-      ? node.name.text
-      : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)
-        ? node.argumentExpression.text
-        : undefined;
-    if (member !== undefined) {
+    const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
+    const member =
+      memberRead === undefined
+        ? undefined
+        : ts.isPropertyAccessExpression(memberRead)
+          ? memberRead.name.text
+          : ts.isStringLiteralLike(memberRead.argumentExpression)
+            ? memberRead.argumentExpression.text
+            : undefined;
+    if (memberRead !== undefined && member !== undefined) {
       memberNames.add(member);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
-      namesArrayIterationKind ||= ARRAY_ITERATION_KINDS.some((kind) => kind === member) && !readsObjectStatic(node);
+      namesArrayIterationKind ||=
+        ARRAY_ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
     }
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
