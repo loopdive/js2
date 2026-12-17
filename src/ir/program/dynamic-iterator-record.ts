@@ -32,6 +32,7 @@ import {
 } from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed } from "./dynamic-realm-calls.js";
+import { I32, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -48,17 +49,17 @@ export interface IterationSlots {
   readonly value: number;
 }
 
-/** The family slot's Number of each family. */
+/** The family slot's code of each family. */
 const FAMILY_CODES: Readonly<Record<IteratedFamily, number>> = { iterator: 0, array: 1, typedArray: 2 };
 
-const WHAT = "for-of";
+const WHAT = "iteration";
 
 /** The record slots of the iteration `iteration` names, allocated where it is first asked. */
 function slotsOf(b: ObjectStaticBuilders, iteration: IrValueId): IterationSlots {
   const known = b.iterations.get(iteration);
   if (known !== undefined) return known;
   const slots = {
-    family: b.slot(`${WHAT} iterator family`, { kind: "f64" }),
+    family: b.slot(`${WHAT} iterator family`, { kind: "i32" }),
     iterator: b.slot(`${WHAT} iterator`, { kind: "externref" }),
     next: b.slot(`${WHAT} iterator next`, { kind: "externref" }),
     index: b.slot(`${WHAT} index`, { kind: "f64" }),
@@ -69,14 +70,15 @@ function slotsOf(b: ObjectStaticBuilders, iteration: IrValueId): IterationSlots 
   return slots;
 }
 
-/** The constant `value` written to `slot`. */
-function writeConst(b: ObjectStaticBuilders, slot: number, value: number | boolean): IrInstr[] {
+/** The constant `make` builds, written to `slot`. */
+function writeConst(b: ObjectStaticBuilders, slot: number, make: (result: IrValueId) => IrInstr): IrInstr[] {
   const constant = b.fresh();
-  return [
-    typeof value === "boolean" ? booleanConst(value, constant) : numberConst(value, constant),
-    writeSlot(slot, constant),
-  ];
+  return [make(constant), writeSlot(slot, constant)];
 }
+
+/** [[Done]] set to `done`. */
+const writeDone = (b: ObjectStaticBuilders, slots: IterationSlots, done: boolean): IrInstr[] =>
+  writeConst(b, slots.done, (r) => booleanConst(done, r));
 
 /** `IR_DYN_ITERATOR_OPEN(iterable)`: GetIterator, its record written to the iteration's slots. */
 export function dynamicIteratorOpen(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
@@ -85,14 +87,14 @@ export function dynamicIteratorOpen(b: ObjectStaticBuilders, instr: Call): IrIns
   const opened: Iterated = (_, family, record) => (r) => {
     const read = record?.();
     return [
-      ...writeConst(b, slots.family, FAMILY_CODES[family]),
+      ...writeConst(b, slots.family, (r) => i32Const(FAMILY_CODES[family], r)),
       ...(read
         ? [...read.instrs, writeSlot(slots.iterator, read.record.iterator), writeSlot(slots.next, read.record.next)]
-        : [writeSlot(slots.iterator, iterable), ...writeConst(b, slots.index, 0)]),
+        : [writeSlot(slots.iterator, iterable), ...writeConst(b, slots.index, (r) => numberConst(0, r))]),
       carried(iterable, r),
     ];
   };
-  return [...writeConst(b, slots.done, false), ...getIterator(b, instr, iterable, WHAT, opened, instr.result!)];
+  return [...writeDone(b, slots, false), ...getIterator(b, instr, iterable, WHAT, opened, instr.result!)];
 }
 
 /** The families an iteration of this program may hold: a program's iterator, and the default iterators it holds. */
@@ -111,9 +113,9 @@ function byFamily(
   return rest.reduce<IrInstr[]>((otherwise, family) => {
     const [current, code, is] = [b.fresh(), b.fresh(), b.fresh()];
     return [
-      readSlot(slots.family, current),
-      numberConst(FAMILY_CODES[family], code),
-      booleanOf("f64.eq", current, code, is),
+      readSlot(slots.family, current, I32),
+      i32Const(FAMILY_CODES[family], code),
+      booleanOf("i32.eq", current, code, is),
       statementIf(is, arm(family), otherwise),
     ];
   }, arm(last!));
@@ -127,12 +129,7 @@ function protocolStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationS
     readSlot(slots.iterator, iterator, CARRIER),
     readSlot(slots.next, next, CARRIER),
     ...iteratorStep(b, instr, WHAT, { iterator, next }, answer, proceed),
-    statementIf(proceed, [
-      ...read.instrs,
-      read.get,
-      writeSlot(slots.value, value),
-      ...writeConst(b, slots.done, false),
-    ]),
+    statementIf(proceed, [...read.instrs, read.get, writeSlot(slots.value, value), ...writeDone(b, slots, false)]),
   ];
 }
 
@@ -149,7 +146,7 @@ function indexedStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSl
       writeSlot(slots.value, value),
       ...successor(b, index, following),
       writeSlot(slots.index, following),
-      ...writeConst(b, slots.done, false),
+      ...writeDone(b, slots, false),
     ]),
   ];
 }
@@ -166,7 +163,7 @@ export function dynamicIteratorStep(b: ObjectStaticBuilders, instr: Call): IrIns
   );
   return [
     readSlot(slots.done, done, BOOLEAN),
-    statementIf(done, [], [...writeConst(b, slots.done, true), ...step]),
+    statementIf(done, [], [...writeDone(b, slots, true), ...step]),
     readSlot(slots.done, after, BOOLEAN),
     { kind: "unary", op: "i32.eqz", rand: after, result: instr.result, resultType: BOOLEAN },
   ];
@@ -189,7 +186,7 @@ function close(b: ObjectStaticBuilders, instr: Call, completion: CloseCompletion
     const iterator = b.fresh();
     return [readSlot(slots.iterator, iterator, CARRIER), ...closeIterator(b, instr, WHAT, iterator, completion)];
   });
-  return [readSlot(slots.done, done, BOOLEAN), statementIf(done, [], [...writeConst(b, slots.done, true), ...closing])];
+  return [readSlot(slots.done, done, BOOLEAN), statementIf(done, [], [...writeDone(b, slots, true), ...closing])];
 }
 
 /** `IR_DYN_ITERATOR_CLOSE(iteration)`: IteratorClose of a normal completion (`break`, `return`, a pattern's end). */

@@ -21,6 +21,8 @@ loc-budget-allow:
   # 2026-12-17 (#8109): +12 lines. lowerForOfDynamic chooses between the realm-array walk and the iteration's steps
   # (`dynamic-iteration.ts`); the binding-pattern host and the resolver interface gain the one fact that chooses. The
   # loop wiring lives in dynamic-iteration.ts; what stays is the dispatch where the for-of lowering lives.
+  # 2026-12-17 (#8109, review fix): lowerCountedLoop collects its condition itself, which removes the
+  # `let condValue; collectBodyInstrs(...)` copy from its three callers (for-in and both for-of shapes).
 ---
 
 # #8109 — for-of and array binding patterns over program iterators on the Prepared path
@@ -59,7 +61,7 @@ in a function (34), assignment patterns (`binary operator '=' is capability-defe
 - **Front end** (`src/ir/dynamic-iteration.ts`, new): `iterateDynamic` emits OPEN, then the steps the caller
   interleaves inside `try { … } catch (e) { CLOSE_THROW; throw e } finally { CLOSE }`. The IR `try` runs its finally
   on `br.label` and `early.return`, so `break`, `continue outer` and `return` close; a close after done does
-  nothing. `iterateDynamicLoop` is its loop form for for-of (`lowerForOfDynamic`); the array pattern walker
+  nothing. A for-of (`lowerForOfDynamic`) hands the iteration's step to `lowerCountedLoop` as its condition; the array pattern walker
   (`dynamic-binding-pattern.ts`) takes a `PatternSteps` pair (step, value) that is either the realm-array walk or the
   iteration's, so elements, elisions and the rest element are one walker.
 - **Byte-identical where no iterator can exist**: the two shapes are chosen by one program fact,
@@ -74,8 +76,12 @@ Acceptance:
   throw; a generator closed by `break` is done.
 - #8097, #7839, #8083, #8038, #7953 (patterns) and #3518 tests pass; no ES5 pass lost; no pass lost on the subset.
 - Byte identity: a program with for-of and array patterns over arrays and no `Symbol` compiles to the same binary.
+  Programs that already ran #8097's built-in consumers are not byte-identical (extracting `iteratorStep` changes the
+  order of fresh value ids); for them only verdicts are compared.
 - Code quality: one record module; GetIterator, the protocol step and the close reused from #8097, not copied; one
-  pattern walker for both iterations; no mode logic in the front end.
+  pattern walker for both iterations; one program fact (`iteratesByProtocol`) chooses the shape, at exactly two
+  front-end dispatch sites (`lowerForOfDynamic`, `lowerDynamicBindingPattern`), with no other mode logic in the
+  front end.
 
 ## Result
 

@@ -68,3 +68,32 @@ r.push(t(function () { var [a] = answering(2); }));
 var out = r.join(" ") + "|" + log.join();`),
   SLOW,
 );
+
+// A leaf's value is read before the next step overwrites the iteration's record, also where its only use is past the
+// pattern (a `return`): over arrays in each kind of program that iterates by the protocol, and over a program iterator.
+const LEAVES = `function first(o) { let [a, b] = o; return a; }
+function pair(o) { var [a, b] = o; return [a, b]; }
+function three(o) { const [a, b, c] = o; return [a, b, c].join(); }
+function param([a, b]) { return a; }
+var leaves = first([1, 2]) + "," + pair([3, 4, 5]).join() + "," + three([6, 7, 8]) + "," + param([9, 10]);`;
+
+it(
+  "array-pattern leaves used only past the pattern keep each step's value",
+  async () => {
+    await agrees(`var S = Symbol;
+${LEAVES}
+function counting(n) {
+  var o = {};
+  o[Symbol.iterator] = function () { return { i: 0, next: function () { this.i++; return { done: this.i > n, value: this.i }; } }; };
+  return o;
+}
+var out = leaves + "|" + first(counting(3)) + pair(counting(3)).join() + three(counting(3)) + param(counting(3));`);
+    await agrees(`function* g() { yield 1; yield 2; yield 3; }
+${LEAVES}
+var out = leaves + "|" + first(g()) + pair(g()).join() + three(g()) + param(g());`);
+    await agrees(`var u = new Uint8Array([1, 2, 3]);
+${LEAVES}
+var out = leaves + "|" + three(u);`);
+  },
+  SLOW,
+);

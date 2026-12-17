@@ -16,7 +16,7 @@ import {
 import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
-import { irDynamic, type IrInstr, type IrType, type IrValueId } from "./nodes.js";
+import { irDynamic, type IrType, type IrValueId } from "./nodes.js";
 
 /** The steps of an iteration the source code interleaves. */
 export interface DynamicIteration {
@@ -44,26 +44,4 @@ export function iterateDynamic(
   });
   const finallyBody = builder.collectBodyInstrs(() => ask(IR_DYN_ITERATOR_CLOSE, null));
   builder.emitTry({ body, catchClause: { payloadSlot, body: caught }, finallyBody });
-}
-
-/** A loop over an iteration's values: its condition, which steps, and the element each round binds. */
-export interface DynamicLoop {
-  readonly cond: IrInstr[];
-  readonly condValue: IrValueId;
-  readonly element: () => IrValueId;
-}
-
-/** `loop` over the values of the dynamic `iterable` ({@link iterateDynamic}): a for-of statement. */
-export function iterateDynamicLoop(
-  builder: IrFunctionBuilder,
-  iterable: IrValueId,
-  loop: (frame: DynamicLoop) => void,
-): void {
-  iterateDynamic(builder, iterable, ({ step, value }) => {
-    let condValue!: IrValueId;
-    const cond = builder.collectBodyInstrs(() => {
-      condValue = step();
-    });
-    loop({ cond, condValue, element: value });
-  });
 }
