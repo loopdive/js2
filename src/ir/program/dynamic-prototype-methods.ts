@@ -7,6 +7,7 @@ import { generatorMethod } from "./dynamic-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
+import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
 import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
@@ -155,6 +156,9 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
 /** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
 const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
 
+/** (#8098) %TypedArray%'s statics, each constructing its result from its `this`. */
+const TYPED_ARRAY_STATIC_ALGORITHMS = { from: typedArrayFrom, of: typedArrayOf };
+
 const ARRAY_ALGORITHMS = {
   concat: arrayConcat,
   pop: arrayPop,
@@ -212,13 +216,18 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         )
       : []),
     ...(holdsFamily(program, "typedArray")
-      ? BUILTIN_RUNG_NAMES.typedArray.map((name) =>
-          identityRung(
-            realmMethodId("TypedArray.prototype", name),
-            (b, call, r) => typedArrayMethod(b, call, name, r),
-            { name },
+      ? [
+          ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>
+            identityRung(realmMethodId("TypedArray", name), TYPED_ARRAY_STATIC_ALGORITHMS[name], { name }),
           ),
-        )
+          ...BUILTIN_RUNG_NAMES.typedArray.map((name) =>
+            identityRung(
+              realmMethodId("TypedArray.prototype", name),
+              (b, call, r) => typedArrayMethod(b, call, name, r),
+              { name },
+            ),
+          ),
+        ]
       : []),
     ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
       object.methods.flatMap((name) => {

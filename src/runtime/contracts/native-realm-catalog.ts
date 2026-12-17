@@ -32,6 +32,8 @@ import {
   TYPED_ARRAY_METHODS,
   TYPED_ARRAY_PROTOTYPE_ID,
   TYPED_ARRAY_ROW_IDS,
+  TYPED_ARRAY_STATIC_LENGTHS,
+  TYPED_ARRAY_STATICS,
   bufferGetterId,
   type BufferAccessorOwner,
 } from "./realm-buffer-family.js";
@@ -466,6 +468,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   "DataView.prototype": DATA_VIEW_METHODS,
+  TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
   Promise: NATIVE_PROMISE_STATICS,
@@ -1382,28 +1385,38 @@ function bufferRows(owner: BufferAccessorOwner, ctor: NativeRealmIntrinsic, meth
     ...members(`${owner}.prototype`, methods),
   ].map((row): NativeRealmIntrinsic => ({ ...row, heldWith: row.id }));
 }
+const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
+  name,
+  TYPED_ARRAY_STATIC_LENGTHS[name],
+  ["IsConstructor", "TypedArrayCreate"],
+]);
+const typedArrayConstructor = familyConstructor("TypedArray", 0, ["ThrowTypeError"], typedArrayStatics);
 /**
- * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; `from` and `of` are not modelled) with its
- * prototype's rows ((#8070) its methods' too), then each constructor (length 3, [[Prototype]] %TypedArray%) and its
- * prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT` {!w, !e, !c}.
+ * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; (#8098) its statics `from` and `of`; (#8108) its
+ * @@species, `withSpecies`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3,
+ * [[Prototype]] %TypedArray%) and its prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT`
+ * {!w, !e, !c}.
  */
 const typedArrayRows = (): NativeRealmIntrinsic[] => [
   ...bufferRows(
     "TypedArray",
-    { ...familyConstructor("TypedArray", 0, ["ThrowTypeError"]), aliases: [TYPED_ARRAY_ID] },
+    {
+      ...typedArrayConstructor,
+      aliases: [TYPED_ARRAY_ID],
+      identityOnly: [...typedArrayConstructor.identityOnly, ...TYPED_ARRAY_STATICS],
+    },
     TYPED_ARRAY_METHODS.map((name): Method => [name, TYPED_ARRAY_METHOD_LENGTHS[name], ["ValidateTypedArray"]]),
   ),
+  ...members("TypedArray", typedArrayStatics).map((row) => ({ ...row, heldWith: row.id })),
   ...TYPED_ARRAY_ELEMENTS.flatMap((element): NativeRealmIntrinsic[] => {
     const name = `${element}Array` as const;
     const size = data("BYTES_PER_ELEMENT", { kind: "number", value: ELEMENT_SIZE[element] }, false, false);
-    const ctor = familyConstructor(name, 3, ["AllocateTypedArray", "ToIndex", "IsDetachedBuffer"]);
+    const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
+    const requires = ["AllocateTypedArray", "ToIndex", "IsDetachedBuffer"];
+    // (#8098) Not identity-only: these are all its own keys, so a key it lacks is read on %TypedArray% (`from`).
+    const ctor = callable(id, name, 3, name, requires, [prototype, size], true, "native");
     return [
-      {
-        ...ctor,
-        prototype: TYPED_ARRAY_ID,
-        properties: [...ctor.properties, size],
-        identityOnly: [...ctor.identityOnly, "BYTES_PER_ELEMENT"],
-      },
+      { ...ctor, aliases: [id, name], prototype: TYPED_ARRAY_ID },
       {
         ...familyPrototype(name, {}, [reference("constructor", intrinsicId(name)), size]),
         prototype: TYPED_ARRAY_PROTOTYPE_ID,

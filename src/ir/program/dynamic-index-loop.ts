@@ -7,7 +7,7 @@
  * collection's live entries and its constructor's iterable.
  */
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
-import { closureCall } from "./dynamic-realm-calls.js";
+import { argumentCount, closureCall } from "./dynamic-realm-calls.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -57,6 +57,30 @@ export function forEachArgument(
     const value = b.fresh();
     return [closureCall(IR_CLOSURE_ARGUMENT, [vector, index], value), ...visit(value, index)];
   });
+}
+
+/**
+ * The arguments of a built-in's call (`args`, or the caller's vector where the realm's built-in caller made it): their
+ * `count` into the Number `count`, and `each`, the visit of every one with its index after the count.
+ */
+export function callArguments(
+  b: Builders,
+  name: string,
+  { args, argumentVector }: { readonly args: readonly IrValueId[]; readonly argumentVector?: IrValueId },
+  count: IrValueId,
+) {
+  return {
+    count: argumentVector === undefined ? numberConst(args.length, count) : argumentCount(argumentVector, count),
+    each: (visit: (value: IrValueId, index: IrValueId) => IrInstr[]): IrInstr[] => {
+      if (argumentVector === undefined)
+        return args.flatMap((value, position) => {
+          const index = b.fresh();
+          return [numberConst(position, index), ...visit(value, index)];
+        });
+      const zero = b.fresh();
+      return [numberConst(0, zero), ...forEachArgument(b, name, argumentVector, zero, count, visit)];
+    },
+  };
 }
 
 /** The first index from `start` below `end` where `test` holds, else `end`, into `result`; in the slot named `name`. */

@@ -138,10 +138,14 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-length": declaration("js.object.typed-array-length", [EXTERNAL, FLAGS], []),
   "js.object.typed-array-set": declaration("js.object.typed-array-set", [EXTERNAL, FLAGS, FLAGS], []),
   // The element index the key names on the object (-1 past the elements, -2 for no TypedArray or no canonical numeric
-  // key), a TypedArray's builtinTag (`[object Int8Array]`) and (#8070) its [[ArrayLength]].
+  // key), a TypedArray's builtinTag (`[object Int8Array]`), (#8070) its [[ArrayLength]] and (#8098) its element type
+  // (as `create-typed-array` takes it), [[ViewedArrayBuffer]] and the byte offset of the element at an index.
   "js.object.typed-array-key": declaration("js.object.typed-array-key", [EXTERNAL, EXTERNAL], [FLAGS]),
   "js.object.typed-array-tag": declaration("js.object.typed-array-tag", [EXTERNAL], [EXTERNAL]),
   "js.object.typed-array-count": declaration("js.object.typed-array-count", [EXTERNAL], [FLAGS]),
+  "js.object.typed-array-element": declaration("js.object.typed-array-element", [EXTERNAL], [I32]),
+  "js.object.typed-array-buffer": declaration("js.object.typed-array-buffer", [EXTERNAL], [EXTERNAL]),
+  "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and

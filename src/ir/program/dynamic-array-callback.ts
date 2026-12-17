@@ -7,16 +7,25 @@ import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, indexSearch, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, booleanConst, numberConst, statementIf } from "./dynamic-value-types.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /**
  * §23.1.3.15 / §23.1.3.6 / §23.1.3.8, and (#8070) §23.2.3.15 / §23.2.3.9 over `elementsOf`. Snapshot length before
  * checking IsCallable, then inspect each live property; filter creates its result (ArraySpeciesCreate) after the check
  * and before the first visit. Filter takes only `arrayLikeElements`: a TypedArray's filter creates its result by
- * TypedArraySpeciesCreate instead.
+ * TypedArraySpeciesCreate instead. (#8098) some, find and findIndex (§23.1.3.29, §23.1.3.9-10), which
+ * %TypedArray.prototype% shares, and {@link callbackMethod} for a TypedArray's own `iteration` (map, filter).
  */
-export const arrayCallback =
-  (method: Method, elementsOf: ElementsOf) =>
+export const arrayCallback = (method: Method, elementsOf: ElementsOf) =>
+  callbackMethod(method, METHODS[method], elementsOf);
+
+/**
+ * The callback method `method`: its receiver step, the length read once, IsCallable of the callback, then
+ * `iteration`.
+ */
+export const callbackMethod =
+  (method: string, iteration: Iteration, elementsOf: ElementsOf) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const {
       instr,
@@ -35,21 +44,23 @@ export const arrayCallback =
         return [
           ...read,
           ...callable.instrs,
-          b.branch(callable.cond, (s) => METHODS[method](b, instr, visits, length, s), invalid, r, CARRIER),
+          b.branch(callable.cond, (s) => iteration(b, instr, visits, length, s), invalid, r, CARRIER),
         ];
       };
     return elements.receive(iterate, result, STRING_ELEMENTS);
   };
 
 /** The visit of one index: Has, then for a present element Get and the callback's call. */
-interface Visitor {
+export interface Visitor {
   readonly object: IrValueId;
   readonly zero: IrValueId;
   /** Its definitions (`zero`, the callback's `this`), which every iteration emits before its loop. */
   readonly start: IrInstr[];
   /** ToString(`index`) into `key`, then Has(object, `key`) into `has`. */
   present(index: IrValueId, key: IrValueId, has: IrValueId): IrInstr[];
-  /** Get(object, `key`) into `value`, call the callback with it, then ToBoolean of its answer into `truth`. */
+  /** Get(object, `key`) into `value`, then the callback's call with it, its answer into `answer`. */
+  call(index: IrValueId, key: IrValueId, value: IrValueId, answer: IrValueId): IrInstr[];
+  /** {@link call}, then ToBoolean of its answer into `truth`. */
   apply(index: IrValueId, key: IrValueId, value: IrValueId, truth?: IrValueId): IrInstr[];
 }
 
@@ -62,6 +73,14 @@ function visitor(
 ): Visitor {
   const zero = b.fresh();
   const receiver = thisArg ?? b.fresh();
+  const call: Visitor["call"] = (index, key, value, answer) => {
+    const boxedIndex = b.fresh();
+    return [
+      realmCall("js.object.get", [object, key, object], value),
+      b.intrinsic(instr, "js.number.box", [index], boxedIndex),
+      ...callbackCall(b, instr, "Array", callback, receiver, [value, boxedIndex, object], answer),
+    ];
+  };
   return {
     object,
     zero,
@@ -70,20 +89,19 @@ function visitor(
       ...(thisArg === undefined ? [b.intrinsic(instr, "js.value.undefined", [], receiver)] : []),
     ],
     present: (index, key, has) => [...indexKey(b, index, key), realmCall("js.object.has", [object, key], has)],
+    call,
     apply: (index, key, value, truth) => {
-      const [boxedIndex, answer] = [b.fresh(), b.fresh()];
-      const invoke = callbackCall(b, instr, "Array", callback, receiver, [value, boxedIndex, object], answer);
+      const answer = b.fresh();
       return [
-        realmCall("js.object.get", [object, key, object], value),
-        b.intrinsic(instr, "js.number.box", [index], boxedIndex),
-        ...invoke,
+        ...call(index, key, value, answer),
         ...(truth === undefined ? [] : [b.intrinsic(instr, "js.value.to_boolean", [answer], truth)]),
       ];
     },
   };
 }
 
-type Iteration = (
+/** A callback method's visits of the `length` elements of `v.object`, into `result`. */
+export type Iteration = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   v: Visitor,
@@ -100,37 +118,100 @@ const forEach: Iteration = (b, instr, v, length, result) => [
   b.intrinsic(instr, "js.value.undefined", [], result),
 ];
 
-/** Every stops at the first present element whose callback returns a falsy value. A hole cannot stop it. */
-const every: Iteration = (b, instr, v, length, result) => {
-  const rejects = (index: IrValueId, rejected: IrValueId): IrInstr[] => {
+/**
+ * The first index whose element is present and whose callback's answer is `stopsOn` under ToBoolean, else `length`,
+ * into `stopped`: every stops at a falsy answer, some at a truthy one. A hole cannot stop either.
+ */
+function presentSearch(
+  b: ObjectStaticBuilders,
+  v: Visitor,
+  length: IrValueId,
+  name: string,
+  stopsOn: boolean,
+  stopped: IrValueId,
+): IrInstr[] {
+  const stops = (index: IrValueId, stop: IrValueId): IrInstr[] => {
     const [key, has] = [b.fresh(), b.fresh()];
     const call = (r: IrValueId): IrInstr[] => {
       const [value, truth] = [b.fresh(), b.fresh()];
+      if (stopsOn) return v.apply(index, key, value, r);
       return [
         ...v.apply(index, key, value, truth),
         { kind: "unary", op: "i32.eqz", rand: truth, result: r, resultType: BOOLEAN },
       ];
     };
-    return [...v.present(index, key, has), b.branch(has, call, (r) => [booleanConst(false, r)], rejected, BOOLEAN)];
+    return [...v.present(index, key, has), b.branch(has, call, (r) => [booleanConst(false, r)], stop, BOOLEAN)];
   };
+  return [...v.start, ...indexSearch(b, name, v.zero, length, stops, stopped)];
+}
+
+/** Every answers whether no present element stopped its search. */
+const every: Iteration = (b, instr, v, length, result) => {
   const [stopped, all] = [b.fresh(), b.fresh()];
   return [
-    ...v.start,
-    ...indexSearch(b, "every index", v.zero, length, rejects, stopped),
+    ...presentSearch(b, v, length, "every index", false, stopped),
     { kind: "binary", op: "f64.eq", lhs: stopped, rhs: length, result: all, resultType: BOOLEAN },
     b.intrinsic(instr, "js.boolean.box", [all], result),
   ];
 };
 
-/** Filter defines each selected element at the next index of its result (CreateDataPropertyOrThrow). */
-const filter: Iteration = (b, instr, v, length, result) => {
-  const [isArray, descriptor] = [b.fresh(), b.fresh()];
-  const next = b.slot("filter result index", { kind: "f64" });
+/** (#8098) Some answers whether a present element stopped its search. */
+const some: Iteration = (b, instr, v, length, result) => {
+  const [stopped, any] = [b.fresh(), b.fresh()];
   return [
-    ...v.start,
+    ...presentSearch(b, v, length, "some index", true, stopped),
+    { kind: "binary", op: "f64.lt", lhs: stopped, rhs: length, result: any, resultType: BOOLEAN },
+    b.intrinsic(instr, "js.boolean.box", [any], result),
+  ];
+};
+
+/** find's answer, or findIndex's, for the element `value` at `index` where one is found, else for none. */
+interface Finding {
+  readonly name: string;
+  readonly found: (b: ObjectStaticBuilders, instr: IrInstr, index: IrValueId, value: IrValueId) => Arm;
+  readonly missing: (b: ObjectStaticBuilders, instr: IrInstr) => Arm;
+}
+
+/**
+ * (#8098) find and findIndex visit every index, a hole as `undefined` (no HasProperty), up to the first whose
+ * callback's answer is truthy; the value is the one that visit read.
+ */
+const finding =
+  ({ name, found, missing }: Finding): Iteration =>
+  (b, instr, v, length, result) => {
+    const kept = b.slot(`${name} value`, { kind: "externref" });
+    const [stopped, hit, value] = [b.fresh(), b.fresh(), b.fresh()];
+    const truthy = (index: IrValueId, truth: IrValueId): IrInstr[] => {
+      const [key, element] = [b.fresh(), b.fresh()];
+      return [...indexKey(b, index, key), ...v.apply(index, key, element, truth), writeSlot(kept, element)];
+    };
+    return [
+      ...v.start,
+      ...indexSearch(b, `${name} index`, v.zero, length, truthy, stopped),
+      { kind: "binary", op: "f64.lt", lhs: stopped, rhs: length, result: hit, resultType: BOOLEAN },
+      b.branch(
+        hit,
+        (r) => [readSlot(kept, value, CARRIER), ...found(b, instr, stopped, value)(r)],
+        missing(b, instr),
+        result,
+        CARRIER,
+      ),
+    ];
+  };
+
+const boxed =
+  (b: ObjectStaticBuilders, instr: IrInstr, number: IrValueId): Arm =>
+  (r) => [b.intrinsic(instr, "js.number.box", [number], r)];
+
+/**
+ * filter's selection: each present element whose callback's answer is truthy, defined at the next index of `target`
+ * (CreateDataPropertyOrThrow), after `v.start`; `next`, the slot of the next index, ends at their count.
+ */
+export function selectInto(b: ObjectStaticBuilders, v: Visitor, length: IrValueId, target: IrValueId) {
+  const descriptor = b.fresh();
+  const next = b.slot("filter result index", { kind: "f64" });
+  const instrs: IrInstr[] = [
     numberConst(FULL_DATA_DESCRIPTOR, descriptor),
-    ...isArrayValue(b, instr, v.object, isArray),
-    arraySpeciesCreate(b, instr, v.object, isArray, v.zero, result),
     writeSlot(next, v.zero),
     ...indexLoop(b, "filter index", v.zero, length, (index) => {
       const [key, has, value, selected, to, one, after] = Array.from({ length: 7 }, b.fresh);
@@ -140,7 +221,7 @@ const filter: Iteration = (b, instr, v, length, result) => {
           ...v.apply(index, key, value, selected),
           statementIf(selected, [
             readSlot(next, to),
-            ...defineIndex(b, result, to, value, descriptor),
+            ...defineIndex(b, target, to, value, descriptor),
             numberConst(1, one),
             { kind: "binary", op: "f64.add", lhs: to, rhs: one, result: after, resultType: F64 },
             writeSlot(next, after),
@@ -149,7 +230,37 @@ const filter: Iteration = (b, instr, v, length, result) => {
       ];
     }),
   ];
+  return { instrs, next };
+}
+
+/** Filter's result is ArraySpeciesCreate's, before the first visit. */
+const filter: Iteration = (b, instr, v, length, result) => {
+  const isArray = b.fresh();
+  return [
+    ...v.start,
+    ...isArrayValue(b, instr, v.object, isArray),
+    arraySpeciesCreate(b, instr, v.object, isArray, v.zero, result),
+    ...selectInto(b, v, length, result).instrs,
+  ];
 };
 
-const METHODS = { forEach, every, filter } as const;
+const METHODS = {
+  forEach,
+  every,
+  filter,
+  some,
+  find: finding({
+    name: "find",
+    found: (_b, _instr, _index, value) => (r) => [carried(value, r)],
+    missing: (b, instr) => (r) => [b.intrinsic(instr, "js.value.undefined", [], r)],
+  }),
+  findIndex: finding({
+    name: "findIndex",
+    found: (b, instr, index) => boxed(b, instr, index),
+    missing: (b, instr) => (r) => {
+      const minusOne = b.fresh();
+      return [numberConst(-1, minusOne), ...boxed(b, instr, minusOne)(r)];
+    },
+  }),
+} as const;
 type Method = keyof typeof METHODS;
