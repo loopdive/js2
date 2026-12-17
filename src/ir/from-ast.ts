@@ -223,6 +223,7 @@ import { IrFunctionBuilder } from "./builder.js";
 import { lowerDelete, lowerDeleteStatement } from "./delete-lowering.js";
 import { emitDefineDataProperty } from "./define-data-property.js";
 import { isObjectCatchPattern, lowerDynamicBindingPattern } from "./dynamic-binding-pattern.js";
+import { iterateDynamic } from "./dynamic-iteration.js";
 import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import {
   isDynamicClosureSignature,
@@ -1154,6 +1155,7 @@ export interface IrFromAstResolver
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
   createsFunctionObjects?(): boolean; // (#7354 F1b) closures are function values with properties
   createsFunctionValues?(): boolean; // (#8004) a call through a value has a dispatcher (`ProgramObjects.functions`)
+  iteratesByProtocol?(): boolean; // (#8109) a dynamic for-of and array pattern run `dynamic-iteration.ts`'s steps
   /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-dynamic-contracts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
@@ -4082,6 +4084,7 @@ function lowerDynamicPattern(pattern: ts.BindingPattern, source: IrValueId, bind
     funcName: cx.funcName,
     bind,
     lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx),
+    iteratesByProtocol: cx.resolver?.iteratesByProtocol?.() === true,
   });
 }
 
@@ -10941,11 +10944,6 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       : cx.builder.declareSlot(`__forin_${head.name.text}`, { kind: "externref" });
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
 
-  let condValue!: IrValueId;
-  const cond = cx.builder.collectBodyInstrs(() => {
-    condValue = cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32);
-  });
-
   // #2952 slice 6c — the head binding is now READABLE in the body. The key
   // helper hands back an externref; when the active string carrier IS the
   // host externref (`resolveString()`), that value is interchangeable with an
@@ -10967,8 +10965,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   if (head.lexical && !headIsDynamicCarrier)
     demoteToLegacy("body-shape-rejected", "for-in lexical binding requires dynamic key representation");
   lowerCountedLoop(stmt, cx, {
-    cond,
-    condValue,
+    cond: () => cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32),
     step: (bodyCx) => {
       if (keySlot !== undefined)
         bodyCx.scope.set(head.name.text, {
@@ -11912,25 +11909,30 @@ function lowerForOfDynamic(
       "build",
       `ir/from-ast: for-of over a dynamic value with ${readsHead ? "an iterable that reads the head name" : "a var head"} in ${cx.funcName}`,
     );
+  // Each step binds a fresh element, as a body-level `let` is bound: a closure captures this iteration's value.
+  const isConst = (flags & ts.NodeFlags.Const) !== 0;
+  const loop = (element: () => IrValueId, frame: Pick<CountedLoop, "cond" | "update">) =>
+    lowerCountedLoop(stmt, cx, {
+      ...frame,
+      step: (bodyCx) => {
+        if (ts.isIdentifier(head)) bindLocalName(decl, head.text, element(), isConst, bodyCx);
+        else lowerBindingPattern(head, element(), isConst, bodyCx);
+        lowerStmt(stmt.statement, bodyCx);
+      },
+    });
+  // (#8109) Where a value may have a program's iterator, the loop runs the iteration's steps, which close it.
+  if (cx.resolver?.iteratesByProtocol?.() === true) {
+    iterateDynamic(cx.builder, iterableV, ({ step, value }) => loop(value, { cond: step }));
+    return;
+  }
   const f64 = irVal({ kind: "f64" });
   const array = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [iterableV], irDynamic());
   const indexSlot = cx.builder.declareSlot("__forof_i", { kind: "f64" });
   cx.builder.emitSlotWrite(indexSlot, cx.builder.emitConst({ kind: "f64", value: 0 }, f64));
-  let condValue!: IrValueId;
-  const cond = cx.builder.collectBodyInstrs(() => {
-    const length = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_LENGTH_OF_ARRAY_LIKE), [array], f64);
-    condValue = cx.builder.emitBinary("f64.lt", cx.builder.emitSlotRead(indexSlot), length, IR_BOOL);
-  });
-  lowerCountedLoop(stmt, cx, {
-    cond,
-    condValue,
-    step: (bodyCx) => {
-      // Each step binds a fresh element, as a body-level `let` is bound: a closure captures this iteration's value.
-      const element = dynamicIndexRead(cx.builder, array, cx.builder.emitSlotRead(indexSlot));
-      const isConst = (flags & ts.NodeFlags.Const) !== 0;
-      if (ts.isIdentifier(head)) bindLocalName(decl, head.text, element, isConst, bodyCx);
-      else lowerBindingPattern(head, element, isConst, bodyCx);
-      lowerStmt(stmt.statement, bodyCx);
+  loop(() => dynamicIndexRead(cx.builder, array, cx.builder.emitSlotRead(indexSlot)), {
+    cond: () => {
+      const length = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_LENGTH_OF_ARRAY_LIKE), [array], f64);
+      return cx.builder.emitBinary("f64.lt", cx.builder.emitSlotRead(indexSlot), length, IR_BOOL);
     },
     update: () => {
       const one = cx.builder.emitConst({ kind: "f64", value: 1 }, f64);
@@ -11943,19 +11945,20 @@ function lowerForOfDynamic(
 }
 
 /**
- * (#7377, #7839) The counted loop the dynamic for-in and for-of share. `cond` is collected before the frame; `step`
- * binds the head in the body scope and lowers the body; `update` advances.
+ * (#7377, #7839) The counted loop the dynamic for-in and for-of share. `cond` is lowered first, outside the frame;
+ * `step` binds the head in the body scope and lowers the body; `update` advances.
  */
-function lowerCountedLoop(
-  stmt: ts.ForInStatement | ts.ForOfStatement,
-  cx: LowerCtx,
-  loop: {
-    readonly cond: IrInstr[];
-    readonly condValue: IrValueId;
-    readonly step: (bodyCx: LowerCtx) => void;
-    readonly update: () => void;
-  },
-): void {
+interface CountedLoop {
+  readonly cond: () => IrValueId;
+  readonly step: (bodyCx: LowerCtx) => void;
+  readonly update?: () => void;
+}
+
+function lowerCountedLoop(stmt: ts.ForInStatement | ts.ForOfStatement, cx: LowerCtx, loop: CountedLoop): void {
+  let condValue!: IrValueId;
+  const cond = cx.builder.collectBodyInstrs(() => {
+    condValue = loop.cond();
+  });
   const loopLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
   const loopScope = conservativeLoopStringEncodingScope(stmt, cx);
   const bodyCx: LowerCtx = {
@@ -11966,8 +11969,8 @@ function lowerCountedLoop(
     pendingLoopLabel: undefined,
   };
   const body = cx.builder.collectBodyInstrs(() => loop.step(bodyCx));
-  const update = cx.builder.collectBodyInstrs(loop.update);
-  cx.builder.emitForLoop({ cond: loop.cond, condValue: loop.condValue, body, update, loopLabel });
+  const update = loop.update ? cx.builder.collectBodyInstrs(loop.update) : [];
+  cx.builder.emitForLoop({ cond, condValue, body, update, loopLabel });
   joinScopeStringEncodingFacts(cx.scope, [loopScope]);
 }
 

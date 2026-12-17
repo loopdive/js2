@@ -18,13 +18,13 @@ import type {
 } from "../resources/native-builtin-function-requests.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
 import type { NativeRealmPropertyKey } from "../../../runtime/contracts/native-realm-catalog.js";
-function realmStorageKey(key: NativeRealmPropertyKey) {
-  return key.kind === "string"
-    ? key.value
-    : key.value === "Symbol.toStringTag"
-      ? WELL_KNOWN_SYMBOL_IDS.toStringTag
-      : undefined;
-}
+/** The symbol keys the kernel seeds, by catalog key: (#8108) a species constructor's `@@species` beside `@@toStringTag`. */
+const SEEDED_SYMBOLS: Partial<Record<string, number>> = {
+  "Symbol.toStringTag": WELL_KNOWN_SYMBOL_IDS.toStringTag,
+  "Symbol.species": WELL_KNOWN_SYMBOL_IDS.species,
+};
+const realmStorageKey = (key: NativeRealmPropertyKey) =>
+  key.kind === "string" ? key.value : SEEDED_SYMBOLS[key.value];
 
 const SEEDED_BY_THE_KERNEL = new Set(["length", "name"]);
 
@@ -51,9 +51,9 @@ export function realmEntryOf(
  * A held row's own properties beyond `length` and `name`, as the kernel defines them (catalog order). `entryOf` names
  * the realm's entry or object for a catalog id, or `undefined` where the realm does not hold that intrinsic: a property
  * naming one is not seeded, and every read that could reach it refuses or aborts at its site
- * (`BUILTIN_REACHABLE_KEYS`). (#7489) Where `accessors` (the program can reach one, `restrictedFunctionAccessors`) an
- * accessor is seeded with its realm getter and setter (%Function.prototype%'s `caller` and `arguments`, both
- * %ThrowTypeError%); (#7739) a getter-only accessor with its getter alone.
+ * (`BUILTIN_REACHABLE_KEYS`). Where `accessors` (`seedsAccessors`) an accessor is seeded with its realm getter and
+ * setter ((#7489) %Function.prototype%'s `caller` and `arguments`, both %ThrowTypeError%); (#7739) a getter-only
+ * accessor with its getter alone.
  */
 export function familyProperties(
   row: NativeRealmIntrinsic,

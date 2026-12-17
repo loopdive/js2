@@ -17,6 +17,11 @@ import {
 } from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
+import {
+  SPECIES_CONSTRUCTORS,
+  speciesGetterId,
+  type SpeciesConstructor,
+} from "../../shared/contracts/realm-species.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 import {
   BUFFER_ACCESSORS,
@@ -46,7 +51,7 @@ export * from "./realm-buffer-family.js";
  */
 export type NativeRealmPropertyKey =
   | { readonly kind: "string"; readonly value: string }
-  | { readonly kind: "symbol"; readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" };
+  | { readonly kind: "symbol"; readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" | "Symbol.species" };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
   | { readonly kind: "intrinsic"; readonly id: string }
@@ -347,10 +352,17 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
   "push",
   "indexOf",
+  "lastIndexOf",
   "join",
   "forEach",
   "every",
+  "some",
+  "find",
+  "findIndex",
   "filter",
+  "map",
+  "reduce",
+  "reduceRight",
   "concat",
   "slice",
   "reverse",
@@ -604,6 +616,21 @@ const TO_STRING_TAG_KEY: NativeRealmPropertyKey = { kind: "symbol", value: "Symb
 const toStringTag = (value: string): NativeRealmProperty => ({
   ...data("", { kind: "string", value }, false),
   key: TO_STRING_TAG_KEY,
+});
+const SPECIES_ROWS = new Map(SPECIES_CONSTRUCTORS.map((name) => [intrinsicId(name), speciesGetterId(name)]));
+/** (#8108) The rows, each species constructor's with its `@@species` accessor (getter-only, configurable) last. */
+function withSpecies(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
+  return rows.map((row) => {
+    const getter = SPECIES_ROWS.get(row.id);
+    if (getter === undefined) return row;
+    const species: NativeRealmProperty = { ...accessor("", getter), key: { kind: "symbol", value: "Symbol.species" } };
+    return { ...row, properties: [...row.properties, species] };
+  });
+}
+/** (#8108) `get [Symbol.species]` of the constructor `name`, which answers its `this`: held with itself. */
+const speciesGetterRow = (name: SpeciesConstructor): NativeRealmIntrinsic => ({
+  ...callable(speciesGetterId(name), "get [Symbol.species]", 0, `get ${name} [ @@species ]`, [], [], false, "native"),
+  heldWith: speciesGetterId(name),
 });
 /** A plain object's catalog ids: its own, then each method's. */
 const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
@@ -1383,9 +1410,10 @@ const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
 ]);
 const typedArrayConstructor = familyConstructor("TypedArray", 0, ["ThrowTypeError"], typedArrayStatics);
 /**
- * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; @@species is not modelled; (#8098) its statics `from` and
- * `of`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3, [[Prototype]]
- * %TypedArray%) and its prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT` {!w, !e, !c}.
+ * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; (#8098) its statics `from` and `of`; (#8108) its
+ * @@species, `withSpecies`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3,
+ * [[Prototype]] %TypedArray%) and its prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT`
+ * {!w, !e, !c}.
  */
 const typedArrayRows = (): NativeRealmIntrinsic[] => [
   ...bufferRows(
@@ -1421,7 +1449,7 @@ const dataViewMethods: readonly Method[] = DATA_VIEW_METHODS.map((name) => [
 ]);
 
 function catalog(): readonly NativeRealmIntrinsic[] {
-  const rows: NativeRealmIntrinsic[] = [
+  const rows = withSpecies([
     {
       id: objectPrototype,
       aliases: [objectPrototype, "Object.prototype"],
@@ -1550,7 +1578,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       dataViewMethods,
     ),
     ...typedArrayRows(),
-  ];
+    ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
+  ]);
   return rows.map((row) => ({
     ...row,
     aliases: [
@@ -1559,8 +1588,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         ...(row.id === "%Object%" ? ["Object"] : row.id === "%Function%" ? ["Function"] : []),
         ...rows.flatMap((parent) =>
           parent.properties.flatMap((property) => {
+            const { kind, value } = property.key;
             const path =
-              parent.id.slice(1, -1) + (property.key.kind === "string" ? "." + property.key.value : "[@@hasInstance]");
+              parent.id.slice(1, -1) + (kind === "string" ? "." + value : `[@@${value.slice("Symbol.".length)}]`);
             return property.kind === "data"
               ? property.value.kind === "intrinsic" && property.value.id === row.id
                 ? [path]
@@ -1622,6 +1652,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...proxyRows().map(({ id }) => id),
   // (#8096) Not with the ES5 Error constructors: appended, so no earlier selector moves.
   "%AggregateError%",
+  // (#8108) Appended, so no earlier selector moves.
+  ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
@@ -1646,13 +1678,16 @@ export function provesConstructorOwnMiss(id: string, name: string): boolean {
   );
 }
 
-/** An identity-only row with only the own properties its `identityOnly` names; any other row itself. */
+/**
+ * An identity-only row with only the own properties its `identityOnly` names and (#8108) its symbol-keyed ones, which
+ * the catalog lists whole (a species constructor's `@@species`); any other row itself.
+ */
 function modelled(row: NativeRealmIntrinsic): NativeRealmIntrinsic {
   const { identityOnly } = row;
   return identityOnly
     ? freeze({
         ...row,
-        properties: row.properties.filter(({ key }) => key.kind === "string" && identityOnly.includes(key.value)),
+        properties: row.properties.filter(({ key }) => key.kind === "symbol" || identityOnly.includes(key.value)),
       })
     : row;
 }

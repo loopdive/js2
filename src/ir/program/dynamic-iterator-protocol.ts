@@ -17,7 +17,7 @@ import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
-interface IteratorRecord {
+export interface IteratorRecord {
   readonly iterator: IrValueId;
   readonly next: IrValueId;
 }
@@ -105,20 +105,37 @@ function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[],
   ]);
 }
 
+/** The completion an iterator is closed with: IteratorClose's `completion` (§7.4.11). */
+export type CloseCompletion = "normal" | "throw";
+
 /**
- * IteratorClose(`iterator`) of a throw completion (§7.4.11): `return` is read and called where it is neither
- * `undefined` nor `null`, and what either throws gives way to the original error, as does a non-Object answer.
+ * IteratorClose(`iterator`, `completion`) (§7.4.11): `return` is read and called where it is neither `undefined` nor
+ * `null`. Of a throw completion, what either throws gives way to the original error, as does a non-Object answer; of
+ * a normal one, both throw, and so does a non-Object answer.
  */
-function closeIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string, iterator: IrValueId): IrInstr[] {
-  const [method, absent] = [b.fresh(), b.fresh()];
+export function closeIterator(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  iterator: IrValueId,
+  completion: CloseCompletion,
+): IrInstr[] {
+  const [method, absent, answer] = [b.fresh(), b.fresh(), b.fresh()];
   const read = getNamed(b, iterator, "return", method);
+  const call = protocolCall(b, instr, what, "return", method, iterator, answer);
   const close = [
     ...read.instrs,
     read.get,
     ...b.anyKind(instr, ["undefined", "null"], method, absent),
-    statementIf(absent, [], protocolCall(b, instr, what, "return", method, iterator, b.fresh())),
+    statementIf(
+      absent,
+      [],
+      completion === "throw"
+        ? call
+        : [...call, ...requireObject(b, instr, answer, "Iterator result is not an object", b.fresh())],
+    ),
   ];
-  return [attempt(b, `${what} return error`, close, () => [])];
+  return completion === "throw" ? [attempt(b, `${what} return error`, close, () => [])] : close;
 }
 
 /**
@@ -128,7 +145,7 @@ function closeIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string, it
  * cannot obtain the root either (it holds no Object family). Its call needs the iterator object: a `return` there is
  * the run-time abort, else the close does nothing.
  */
-function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
+export function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
   const id = holdsFamily(b.program, "generator")
     ? ITERATOR_PROTOTYPE_ID
     : holdsFamily(b.program, "object")
@@ -160,47 +177,59 @@ export function closingDefaultIterator(
 }
 
 /**
- * `step` of each value `record` yields (§7.4.10 IteratorStepValue in a loop): IteratorNext calls `next`, whose answer
- * must be an Object; the loop ends where ToBoolean of its `done` holds, else `step` runs on Get(answer, "value").
- * What `step` throws closes the iterator ({@link closingOnThrow}); what the protocol's own steps throw does not.
- * The count of values lives in the slot `${what} index`.
+ * IteratorNext, then IteratorComplete (§7.4.8, §7.4.9) of `record`: `next` is called, and its answer, which must be an
+ * Object, is `answer`; `proceed` holds where ToBoolean of its `done` does not.
+ */
+export function iteratorStep(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  { iterator, next }: IteratorRecord,
+  answer: IrValueId,
+  proceed: IrValueId,
+): IrInstr[] {
+  const [called, done, truthy] = [b.fresh(), b.fresh(), b.fresh()];
+  const readDone = getNamed(b, answer, "done", done);
+  return [
+    ...protocolCall(b, instr, what, "next", next, iterator, called),
+    ...requireObject(b, instr, called, "Iterator result is not an object", answer),
+    ...readDone.instrs,
+    readDone.get,
+    b.intrinsic(instr, "js.value.to_boolean", [done], truthy),
+    { kind: "unary", op: "i32.eqz", rand: truthy, result: proceed, resultType: BOOLEAN },
+  ];
+}
+
+/**
+ * `step` of each value `record` yields (§7.4.10 IteratorStepValue in a loop): the loop ends where {@link iteratorStep}
+ * does not proceed, else `step` runs on Get(answer, "value"). What `step` throws closes the iterator
+ * ({@link closingOnThrow}); what the protocol's own steps throw does not. The count of values lives in the slot
+ * `${what} index`.
  */
 export function forEachIteratorValue(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
-  { iterator, next }: IteratorRecord,
+  record: IteratorRecord,
   step: ValueStep,
 ): IrInstr[] {
   const answerSlot = b.slot(`${what} iterator result`, { kind: "externref" });
   const countSlot = b.slot(`${what} index`, { kind: "f64" });
-  const [zero, called, answer, done, truthy, proceed, current, value, index, following] = Array.from(
-    { length: 10 },
-    b.fresh,
-  );
-  const readDone = getNamed(b, answer, "done", done);
+  const [zero, answer, proceed, current, value, index, following] = Array.from({ length: 7 }, b.fresh);
   const readValue = getNamed(b, current, "value", value);
   return [
     numberConst(0, zero),
     writeSlot(countSlot, zero),
     {
       kind: "while.loop",
-      cond: [
-        ...protocolCall(b, instr, what, "next", next, iterator, called),
-        ...requireObject(b, instr, called, "Iterator result is not an object", answer),
-        writeSlot(answerSlot, answer),
-        ...readDone.instrs,
-        readDone.get,
-        b.intrinsic(instr, "js.value.to_boolean", [done], truthy),
-        { kind: "unary", op: "i32.eqz", rand: truthy, result: proceed, resultType: BOOLEAN },
-      ],
+      cond: [...iteratorStep(b, instr, what, record, answer, proceed), writeSlot(answerSlot, answer)],
       condValue: proceed,
       body: [
         readSlot(answerSlot, current, CARRIER),
         ...readValue.instrs,
         readValue.get,
         readSlot(countSlot, index),
-        closingOnThrow(b, what, closeIterator(b, instr, what, iterator), step(value, index)),
+        closingOnThrow(b, what, closeIterator(b, instr, what, record.iterator, "throw"), step(value, index)),
         ...successor(b, index, following),
         writeSlot(countSlot, following),
       ],

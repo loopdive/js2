@@ -60,7 +60,11 @@ import {
   mayWriteGlobalKey,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
-import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
+import {
+  callsBuiltinsThroughValues,
+  iteratesByProtocol,
+  type LegalizationProgram,
+} from "./program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "./program/formatter-support.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
@@ -397,6 +401,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly createsFunctionObjects?: () => boolean;
     /** (#8004) The program creates a function value (`ProgramObjects.functions`): a call through a value has a dispatcher. */
     readonly createsFunctionValues?: () => boolean;
+    /** (#8109) A for-of and an array pattern iterate by the protocol (`iteratesByProtocol`). */
+    readonly iteratesByProtocol?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
     /**
@@ -724,6 +730,7 @@ export function programDynamicContracts(
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           createsFunctionValues: () => functions,
+          iteratesByProtocol: () => iteratesByProtocol(objects),
           isPristineBuiltinGlobal: globals.isPristineGlobal,
           isolatedSymbolBinding,
           heldRealmObject: (name) => {

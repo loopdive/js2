@@ -195,9 +195,9 @@ export function callCapability(
 }
 
 /**
- * SpeciesConstructor(`promise`, %Promise%) (§7.3.22) into `result`: %Promise% where `constructor` is `undefined`, is
- * %Promise% itself (whose @@species getter answers it) or has an `undefined` or `null` @@species; a `constructor` that
- * is no object is a TypeError.
+ * SpeciesConstructor(`promise`, %Promise%) (§7.3.22) into `result`: %Promise% where `constructor` is `undefined` or has
+ * an `undefined` or `null` @@species; a `constructor` that is no object is a TypeError. (#8108) %Promise% itself skips
+ * the read of its @@species, whose getter answers it, unless the program holds Symbols and so can redefine it.
  */
 export function speciesConstructor(
   b: ObjectStaticBuilders,
@@ -222,7 +222,12 @@ export function speciesConstructor(
     ...object.instrs,
     b.branch(
       object.cond,
-      builtinMethodChain(b, [() => identityTest(b, instr, PROMISE_ID, ctor, intrinsic)], fromSpecies, CARRIER),
+      builtinMethodChain(
+        b,
+        b.admitted.includes("symbol") ? [] : [() => identityTest(b, instr, PROMISE_ID, ctor, intrinsic)],
+        fromSpecies,
+        CARRIER,
+      ),
       (s) => typeErrorAnswer(b, instr, "The promise's constructor is not an object", s),
       r,
       CARRIER,

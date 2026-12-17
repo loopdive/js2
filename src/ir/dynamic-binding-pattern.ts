@@ -3,8 +3,9 @@
 // (#7928) A binding pattern over a dynamic value on the Prepared path (§8.6.2 BindingInitialization, §14.3.3):
 // nested object and array patterns, element defaults and computed keys, read by ordinary [[Get]]s. An array pattern
 // runs as the realm array's default iterator runs it (the precondition the dynamic for-of uses, `IR_DYN_FOR_OF_ARRAY`):
-// each step reads the length, then the index, in pattern order. from-ast owns the leaf bindings and the lowering of
-// an initializer or a computed key.
+// each step reads the length, then the index, in pattern order; (#8109) in a program that may iterate by the protocol
+// it runs the iteration's steps (`dynamic-iteration.ts`), which close the iterator. from-ast owns the leaf bindings
+// and the lowering of an initializer or a computed key.
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
 import { ts } from "../ts-api.js";
@@ -13,6 +14,7 @@ import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
 import { emitDefineDataProperty } from "./define-data-property.js";
+import { iterateDynamic } from "./dynamic-iteration.js";
 import { dynamicIndexRead } from "./dynamic-member-keys.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
 import { irDynamic, irVal, type IrValueId } from "./nodes.js";
@@ -30,6 +32,8 @@ export interface DynamicPatternHost {
   /** Bind one leaf the way its declaration binds a name. */
   bind(leaf: BindingLeaf, value: IrValueId): void;
   readonly funcName: string;
+  /** (#8109) An array pattern iterates by the protocol (`iteratesByProtocol`), else as a realm array. */
+  readonly iteratesByProtocol: boolean;
 }
 
 /** A caught value may be any iterable. Array patterns need its actual iterator. */
@@ -56,20 +60,50 @@ export function lowerDynamicBindingPattern(
     }
     return;
   }
+  if (host.iteratesByProtocol) {
+    iterateDynamic(builder, source, (iteration) => lowerArrayElements(pattern, iteration, host));
+    return;
+  }
   const array = builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [source], irDynamic())!;
   const done = builder.declareSlot("__pattern_done", { kind: "i32" });
   builder.emitSlotWrite(done, builder.emitConst({ kind: "bool", value: false }, irBool()));
+  lowerArrayElements(
+    pattern,
+    {
+      step: (at) => arrayIteratorStep(array, done, at(), builder),
+      value: (at) => dynamicIndexRead(builder, array, at()),
+    },
+    host,
+  );
+}
+
+/**
+ * How an array pattern steps its source's iterator (§8.6.3 IteratorBindingInitialization), at the position of the
+ * value a step yields: a realm array's walk reads that index, an iteration by the protocol (`dynamic-iteration.ts`)
+ * does not ask it.
+ */
+interface PatternSteps {
+  /** IteratorStep: whether a value comes; once none came, none comes again. */
+  readonly step: (at: () => IrValueId) => IrValueId;
+  /** IteratorValue of the step that came at the same position. */
+  readonly value: (at: () => IrValueId) => IrValueId;
+}
+
+/** Bind the elements of the array `pattern` from `steps`, in pattern order: an elision steps, a rest takes the rest. */
+function lowerArrayElements(pattern: ts.ArrayBindingPattern, steps: PatternSteps, host: DynamicPatternHost): void {
+  const { builder } = host;
   pattern.elements.forEach((element, index) => {
     if (!ts.isOmittedExpression(element) && element.dotDotDotToken) {
-      lowerElement(element, arrayRest(array, done, index, builder), host);
+      lowerElement(element, arrayRest(steps, index, builder), host);
       return;
     }
-    const position = builder.emitConst({ kind: "f64", value: index }, F64);
-    const live = arrayIteratorStep(array, done, position, builder);
+    let position: IrValueId | undefined;
+    const at = () => (position ??= builder.emitConst({ kind: "f64", value: index }, F64));
+    const live = steps.step(at);
     if (ts.isOmittedExpression(element)) return;
     const raw = builder.emitIfElseValue(
       live,
-      () => dynamicIndexRead(builder, array, position),
+      () => steps.value(at),
       () => builder.emitDynUndefined(),
       irDynamic(),
     );
@@ -100,7 +134,7 @@ function arrayIteratorStep(array: IrValueId, done: number, index: IrValueId, bui
  * A rest element (§8.6.2 BindingRestElement): a new realm array of the values the remaining steps yield, each one
  * created as an own data property (CreateDataPropertyOrThrow), so a setter on %Array.prototype% is not called.
  */
-function arrayRest(array: IrValueId, done: number, from: number, builder: IrFunctionBuilder): IrValueId {
+function arrayRest(steps: PatternSteps, from: number, builder: IrFunctionBuilder): IrValueId {
   const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
   const rest = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [zero], irDynamic())!;
   const count = builder.declareSlot("__pattern_rest_count", { kind: "f64" });
@@ -114,11 +148,11 @@ function arrayRest(array: IrValueId, done: number, from: number, builder: IrFunc
     );
   let condValue!: IrValueId;
   const cond = builder.collectBodyInstrs(() => {
-    condValue = arrayIteratorStep(array, done, position(), builder);
+    condValue = steps.step(position);
   });
   const body = builder.collectBodyInstrs(() => {
     const key = builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64)));
-    const value = dynamicIndexRead(builder, array, position());
+    const value = steps.value(position);
     emitDefineDataProperty(
       builder,
       builder.emitCoerceToExternref(rest),

@@ -36,6 +36,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
@@ -119,6 +120,33 @@ export function vectorOf(
 /** The number of arguments in a caller vector as an f64. */
 export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
   closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], result, F64);
+
+/** The number of arguments of a built-in's call into `result`: its own `args`', or its caller vector's. */
+export const argumentCountOf = (
+  { args, argumentVector }: Pick<BuiltinCall, "args" | "argumentVector">,
+  result: IrValueId,
+): IrInstr => (argumentVector === undefined ? numberConst(args.length, result) : argumentCount(argumentVector, result));
+
+/**
+ * (#8100) Whether the call passes an argument at `position`, by the count (an explicit `undefined` is passed), into the
+ * Boolean `passed`, and that argument as `value`, `undefined` where the call's own `args` lack it.
+ */
+export function passedArgument(
+  b: Pick<ObjectStaticBuilders, "fresh" | "intrinsic">,
+  call: BuiltinCall,
+  position: number,
+  passed: IrValueId,
+) {
+  const [count, bound] = [b.fresh(), b.fresh()];
+  const value = call.args[position] ?? b.fresh();
+  const instrs: IrInstr[] = [
+    argumentCountOf(call, count),
+    ...(call.args[position] === undefined ? [b.intrinsic(call.instr, "js.value.undefined", [], value)] : []),
+    numberConst(position, bound),
+    { kind: "binary", op: "f64.gt", lhs: count, rhs: bound, result: passed, resultType: BOOLEAN },
+  ];
+  return { instrs, value };
+}
 
 /** Element `index` of the argument vector `vector` (`undefined` past its end). */
 export function argumentOf(b: { readonly fresh: () => IrValueId }, vector: IrValueId, index: number) {
