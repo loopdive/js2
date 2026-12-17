@@ -312,9 +312,12 @@ export function programObjects(
   if (mathOwnProperties) realmFamilies.add("math");
   // (#7978) A TypedArray is a view on an ArrayBuffer, which `buffer` reads.
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer");
-  // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator.
-  if (namesArrayIterationKind && (realmFamilies.has("array") || realmFamilies.has("typedArray")))
+  // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
+  // @@iterator, which is their `values` read as a value.
+  if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
     realmFamilies.add("arrayIterator");
+    if (iteratorKey) methodValues.add("values");
+  }
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though

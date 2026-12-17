@@ -16,10 +16,9 @@ import {
   REALM_BRAND,
   type ArrayIterationKind,
 } from "./builtin-prototype-keys.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { createDataElement, emptyArray, type ElementsOf } from "./dynamic-array-like.js";
+import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
+import { createDataElement, elementAt, emptyArray, iteratedLength, type ElementsOf } from "./dynamic-array-like.js";
 import { branded, requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { elementAt, iteratedLength } from "./dynamic-for-of.js";
 import { iterResult } from "./dynamic-generators.js";
 import { successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -110,7 +109,7 @@ function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): 
  * then, while the iterator is not exhausted, the length of what it iterates; below it, the index advances and the
  * step answers its kind's result, else the iterator is exhausted.
  */
-export function arrayIteratorNext(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+export function arrayIteratorNext(b: ObjectStaticBuilders, call: InPlaceCall, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
   const advance = (object: IrValueId, index: IrValueId): IrInstr =>
     realmCall("js.object.array-iterator-advance", [receiver, object, index]);

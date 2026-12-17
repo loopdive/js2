@@ -9,7 +9,16 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { ITERATOR_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID, realmMethodId } from "./builtin-prototype-keys.js";
+import {
+  ARRAY_ITERATOR_NEXT_ID,
+  ARRAY_ITERATOR_PROTOTYPE_ID,
+  ITERATOR_PROTOTYPE_ID,
+  OBJECT_PROTOTYPE_ID,
+  realmMethodId,
+} from "./builtin-prototype-keys.js";
+import type { InPlaceCall } from "./builtin-method-algorithms.js";
+import { arrayIteratorNext } from "./dynamic-array-iterators.js";
+import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { attempt, callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
@@ -31,9 +40,28 @@ export interface RecordRead {
   readonly record: IteratorRecord;
 }
 
+/** A built-in method a protocol step runs in place: its catalog id and its algorithm. */
+type InPlaceMethod = readonly [id: string, algorithm: (call: InPlaceCall, result: IrValueId) => IrInstr[]];
+
 /**
- * Call(`method`, `iterator`) of the protocol's `name`: %GeneratorPrototype%'s own method runs in place where `method`
- * is it (the realm's caller holds that method only where the source names it as a value), any other through the caller.
+ * The built-in methods the protocol's `name` runs in place (the realm's caller holds such a method only where the
+ * source names it as a value): (#8038) %GeneratorPrototype%'s, (#8119) %ArrayIteratorPrototype%'s `next`.
+ */
+function inPlaceMethods(b: ObjectStaticBuilders, name: "next" | "return"): readonly InPlaceMethod[] {
+  const generator: InPlaceMethod = [
+    realmMethodId("GeneratorPrototype", name),
+    (call, r) => generatorMethod(b, name, call, r),
+  ];
+  const arrayIterator: InPlaceMethod = [ARRAY_ITERATOR_NEXT_ID, (call, r) => arrayIteratorNext(b, call, r)];
+  return [
+    ...(holdsFamily(b.program, "generator") ? [generator] : []),
+    ...(holdsFamily(b.program, "arrayIterator") && name === "next" ? [arrayIterator] : []),
+  ];
+}
+
+/**
+ * Call(`method`, `iterator`) of the protocol's `name`: a built-in of {@link inPlaceMethods} runs in place where
+ * `method` is it, any other method through the caller.
  */
 function protocolCall(
   b: ObjectStaticBuilders,
@@ -45,14 +73,13 @@ function protocolCall(
   result: IrValueId,
 ): IrInstr[] {
   const call: Arm = (r) => callbackCall(b, instr, what, method, iterator, [], r);
-  if (!holdsFamily(b.program, "generator")) return call(result);
-  const [builtin, pristine] = [b.fresh(), b.fresh()];
-  const resume: Arm = (r) => generatorMethod(b, name, { instr, receiver: iterator, args: [], detached: true }, r);
-  return [
-    ...b.realmIntrinsic(realmMethodId("GeneratorPrototype", name), builtin),
-    b.intrinsic(instr, "js.value.strict_eq", [method, builtin], pristine),
-    b.branch(pristine, resume, call, result, CARRIER),
-  ];
+  const builtin: InPlaceCall = { instr, receiver: iterator, args: [], detached: true };
+  const tests = inPlaceMethods(b, name).map(
+    ([id, algorithm]) =>
+      () =>
+        identityTest(b, instr, id, method, (r) => algorithm(builtin, r)),
+  );
+  return builtinMethodChain(b, tests, call, CARRIER)(result);
 }
 
 /** `value` into `result` where it is an Object, else the TypeError `message`. */
@@ -139,18 +166,20 @@ export function closeIterator(
 }
 
 /**
- * IteratorClose of a default array iterator, which this lowering never builds (it walks the indices in its place): no
- * program reaches %ArrayIteratorPrototype% (the realm omits every route to it), so a `return` the iterator inherits is
- * one on %IteratorPrototype%'s chain, Object.prototype's alone where the program holds no generator, and none where it
- * cannot obtain the root either (it holds no Object family). Its call needs the iterator object: a `return` there is
- * the run-time abort, else the close does nothing.
+ * IteratorClose of a default array iterator, which this lowering never builds (it walks the indices in its place): a
+ * `return` the iterator inherits is one on %ArrayIteratorPrototype%'s chain where the program holds (#8119) array
+ * iterators, %IteratorPrototype%'s where it holds generators, Object.prototype's alone where it holds neither, and none
+ * where it cannot obtain the root either (it holds no Object family). Its call needs the iterator object: a `return`
+ * there is the run-time abort, else the close does nothing.
  */
 export function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
-  const id = holdsFamily(b.program, "generator")
-    ? ITERATOR_PROTOTYPE_ID
-    : holdsFamily(b.program, "object")
-      ? OBJECT_PROTOTYPE_ID
-      : undefined;
+  const id = holdsFamily(b.program, "arrayIterator")
+    ? ARRAY_ITERATOR_PROTOTYPE_ID
+    : holdsFamily(b.program, "generator")
+      ? ITERATOR_PROTOTYPE_ID
+      : holdsFamily(b.program, "object")
+        ? OBJECT_PROTOTYPE_ID
+        : undefined;
   if (id === undefined) return undefined;
   const [prototype, inherited] = [b.fresh(), b.fresh()];
   const key = namedKey(b, "return");

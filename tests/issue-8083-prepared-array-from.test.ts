@@ -74,11 +74,6 @@ it(
   "an iterable the realm does not iterate is refused by name",
   async () => {
     await abortsAtRunTime(
-      `var o = {}; o[Symbol.iterator] = function () { return [][Symbol.iterator](); }; Array.from(o);`,
-      runnerOptions(),
-      "the realm does not hold %Array.prototype%[Symbol.iterator]",
-    );
-    await abortsAtRunTime(
       `function T() { return new Proxy({}, {}); } Array.of.call(T, 1);`,
       runnerOptions(),
       "Array.from or Array.of constructing a Proxy",

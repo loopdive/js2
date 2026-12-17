@@ -30,6 +30,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   ARRAY_ITERATOR_METHODS,
+  ITERATOR_PROTOTYPE_ITERATOR_ID,
   BIGINT_ID,
   SYMBOL_ID,
   FUNCTION_PROTOTYPE_ID,
@@ -73,7 +74,7 @@ import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { CARRIER } from "./dynamic-value-types.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
 import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
@@ -328,6 +329,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ? ARRAY_ITERATOR_METHODS.map((name) =>
           identityRung(realmMethodId("ArrayIteratorPrototype", name), arrayIteratorNext, { name }),
         )
+      : []),
+    // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
+    ...((holdsFamily(program, "generator") || holdsFamily(program, "arrayIterator")) && objects.iteratorKey
+      ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
       : []),
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")
