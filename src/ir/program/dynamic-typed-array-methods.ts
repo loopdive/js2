@@ -11,10 +11,12 @@ import { ARRAY_ITERATION_KINDS, REALM_BRAND, type TypedArrayMethod } from "./bui
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
-import { arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
+import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayLength, type ElementsOf } from "./dynamic-array-like.js";
 import { arrayReduce } from "./dynamic-array-reduce.js";
+import { reverseOf } from "./dynamic-array-reverse.js";
+import { typedArraySort } from "./dynamic-array-sort.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { DOWN, indexLoop, UP } from "./dynamic-index-loop.js";
 import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
@@ -86,15 +88,18 @@ const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["find", arrayCallback("find", typedArrayElements)],
   ["findIndex", arrayCallback("findIndex", typedArrayElements)],
   ["forEach", arrayCallback("forEach", typedArrayElements)],
+  ["includes", arrayIncludes(typedArrayElements)],
   ["indexOf", arrayIndexOf(typedArrayElements)],
   ["join", arrayJoin(typedArrayElements)],
   ["lastIndexOf", arrayLastIndexOf(typedArrayElements)],
   ["map", callbackMethod("map", typedArrayMap, typedArrayElements)],
   ["reduce", arrayReduce("reduce", UP)(typedArrayElements)],
   ["reduceRight", arrayReduce("reduceRight", DOWN)(typedArrayElements)],
+  ["reverse", reverseOf(typedArrayElements)],
   ["set", validated("set", typedArraySet)],
   ["slice", validated("slice", typedArraySlice)],
   ["some", arrayCallback("some", typedArrayElements)],
+  ["sort", typedArraySort(typedArrayElements)],
   ["subarray", validated("subarray", typedArraySubarray)],
   ...ARRAY_ITERATION_KINDS.map((kind): [TypedArrayMethod, Algorithm] => [
     kind,

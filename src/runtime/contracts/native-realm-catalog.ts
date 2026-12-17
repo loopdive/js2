@@ -374,6 +374,7 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
   "push",
   "indexOf",
+  "includes",
   "lastIndexOf",
   "join",
   "forEach",
@@ -388,6 +389,7 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "concat",
   "slice",
   "reverse",
+  "sort",
   ...ARRAY_ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
