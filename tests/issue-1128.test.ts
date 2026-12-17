@@ -1,6 +1,9 @@
 import { test, expect, describe } from "vitest";
 import { compile } from "../src/index.ts";
-import { compileAndRunTestSync as compileAndRun } from "./helpers/compile.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
+
+// (#8089) Runs on the standalone default target; strings cross through the harness text bridge.
+const compileAndRun = async (src: string): Promise<unknown> => (await compileToWasm(src)).test!();
 
 describe("#1128 — OrdinaryToPrimitive TypeError per §7.1.1.1", () => {
   test("object with toString returning a string works via String()", async () => {

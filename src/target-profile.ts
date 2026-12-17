@@ -193,7 +193,15 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
   if (input.wasi && input.standalone) {
     throw new Error("Conflicting codegen target projections: wasi and standalone are both enabled");
   }
-  const target = input.target ?? (input.wasi ? "wasi" : DEFAULT_COMPILE_TARGET);
+  // CodegenOptions project the target onto booleans; there `standalone: false` (without wasi) is the gc target.
+  const projected = input.wasi
+    ? "wasi"
+    : input.standalone === undefined
+      ? undefined
+      : input.standalone
+        ? "standalone"
+        : "gc";
+  const target = input.target ?? projected ?? DEFAULT_COMPILE_TARGET;
   const backend: CompileBackend = target === "linear" ? "linear" : "wasmgc";
   const environment: CompileEnvironment =
     target === "gc" ? "javascript" : target === "wasi" ? "wasi" : target === "standalone" ? "none" : "unknown";

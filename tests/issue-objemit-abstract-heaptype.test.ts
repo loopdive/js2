@@ -18,7 +18,8 @@ import { compileToObject } from "../src/index.js";
 // This unblocked reproduction of the #2081 standalone loose-eq work.
 
 function compileObjectOk(src: string): number {
-  const r = compileToObject(src, { fileName: "test.ts" }) as {
+  // (#8089) compileToObject has no standalone path (#8082 pending): stay on gc.
+  const r = compileToObject(src, { fileName: "test.ts", target: "gc" }) as {
     success: boolean;
     object?: Uint8Array;
     errors?: { message: string }[];
