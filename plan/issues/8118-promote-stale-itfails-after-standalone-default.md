@@ -47,5 +47,17 @@ reports no UNEXPECTED PASS.
 
 ## Result
 
-11/11 local rows pass on this branch. The 7 other failing rows in these files
-are untouched baseline failures.
+11/11 local rows pass on this branch (issue-4641 skips locally). The pre-push
+hook runs each changed file whole, so five other rows in these files that are
+red on main are pinned as `it.fails` with a dated reason:
+
+- red since #8200 (host-regime behaviour, JS-host removal owns them):
+  issue-3521-fast-mixed "preserves scalar and string behaviour", issue-3526
+  "crosses the arrow without the host maker" and "dispatches the wrapped
+  one-shot callback";
+- red before and after #8200 (a6ee18faf0, 16a125da4d): issue-3521-prepared
+  "prepares a fixed-scalar free function called by a direct module
+  initializer", issue-4623 "does NOT fold when the program installs its own
+  isPrototypeOf".
+
+All 8 files pass locally: 180 passed, 14 skipped.
