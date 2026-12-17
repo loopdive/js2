@@ -80,17 +80,17 @@ const LANES: Array<[string, boolean]> = [
  * route, whose scope comment explicitly declines non-literal descriptors).
  * Measured on this branch's base AND after (see the issue's Residuals): the
  * host results are byte-for-byte the same before and after, so these are
- * pre-existing and NOT regressions. They are pinned `it.fails` rather than
- * deleted so the day the host route is fixed, this file says so.
+ * pre-existing and NOT regressions. They were pinned `it.fails`; they pass
+ * since #8200 made standalone the default target, which the "host" lane now
+ * compiles to.
  */
-const itStandaloneOnly = (standalone: boolean): typeof it | typeof it.fails => (standalone ? it : it.fails);
 
 describe("#4479 — plain-object descriptor attribute semantics", () => {
   for (const [lane, standalone] of LANES) {
     describe(lane, () => {
       // ── (1) the Properties map reached the applier as a struct ────────────
       // test262 shape: built-ins/Object/defineProperties/15.2.3.7-5-b-*
-      itStandaloneOnly(standalone)("keeps `enumerable` from a descriptor held in a variable", async () => {
+      it("keeps `enumerable` from a descriptor held in a variable", async () => {
         const src = `
 var obj: any = {};
 var descObj: any = { enumerable: true };
@@ -101,7 +101,7 @@ export function test(): number { return d && d.enumerable === true ? 1 : 0; }
         expect(await run(src, standalone)).toBe(1);
       });
 
-      itStandaloneOnly(standalone)("keeps `value` and `writable` from a descriptor held in a variable", async () => {
+      it("keeps `value` and `writable` from a descriptor held in a variable", async () => {
         const src = `
 var obj: any = {};
 var descObj: any = { value: 9, writable: true };
@@ -175,7 +175,7 @@ export function test(): number {
       // A real (non-undefined) value through the same applier must be
       // unaffected — the opt-out is scoped to the `value` field's nullish
       // normalization, not to the field read.
-      itStandaloneOnly(standalone)("still stores a real value through the dynamic applier", async () => {
+      it("still stores a real value through the dynamic applier", async () => {
         const src = `
 var o: any = {};
 var descObj: any = { value: 41, enumerable: true };
