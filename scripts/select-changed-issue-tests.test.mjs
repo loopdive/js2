@@ -152,6 +152,15 @@ test("legacy lines and JSON retain exact regex families, pinned exclusion, exist
     assert.deepEqual(calls(), Array(2).fill(["diff", "--name-only", "--diff-filter=d", "explicit...HEAD"]));
   }));
 
+test("(#7707) the Prepared-agreement pins are excluded: the queue's root-tests lane runs them", () =>
+  fixture(({ create, run }) => {
+    const manifest = JSON.parse(readFileSync(join(repository, "scripts/prepared-agreement-pins.json"), "utf8"));
+    const pin = manifest.files[0].path;
+    const changed = [pin, "tests/issue-z.test.ts"];
+    changed.forEach(create);
+    assert.equal(success(run(["--changed"], changed)), "tests/issue-z.test.ts\n");
+  }));
+
 test("default cap keeps the first 15 sorted paths and explicit cap keeps the same prefix", () =>
   fixture(({ create, run }) => {
     const changed = Array.from({ length: 20 }, (_, i) => `tests/issue-${String(i).padStart(2, "0")}.test.ts`).reverse();

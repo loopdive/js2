@@ -46,6 +46,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { pinnedPaths } from "./lib/prepared-agreement-pins.mjs";
 
 // Pinned files run on EVERY code PR regardless of what changed. Keep this list
 // short (it is pure wall-clock on every PR) and green on main — a red pin makes
@@ -167,8 +168,11 @@ try {
 }
 
 const max = Number(arg("--max") ?? 15);
-// Pinned files already run in the fatal step; do not pay for them twice.
-const selected = [...new Set(changed)].filter((file) => existsSync(file) && !PINNED.includes(file)).sort();
+// Pinned files already run in the fatal step; do not pay for them twice. (#7707) Nor for a changed
+// Prepared-agreement pin: the queue's root-tests lane (scripts/hooks/changed-root-tests.sh) runs every changed root
+// test file, and never drops a pin under its per-shard cap.
+const alreadyRun = new Set([...PINNED, ...pinnedPaths()]);
+const selected = [...new Set(changed)].filter((file) => existsSync(file) && !alreadyRun.has(file)).sort();
 const capped = selected.slice(0, max);
 
 process.stderr.write(

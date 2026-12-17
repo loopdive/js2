@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, exist
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { bisectUntaggedErrors, makeToRel, runFiles, unaccountedRunErrors } from "../scripts/known-failures-gate.mjs";
+import { bisectUntaggedErrors, classifyRunErrors, makeToRel, runFiles } from "../scripts/known-failures-gate.mjs";
 import { resultsToIds } from "../scripts/lib/issue-tests-ids.mjs";
 import KnownFailuresReporter from "../scripts/lib/known-failures-reporter.mjs";
 
@@ -65,40 +65,82 @@ describe("#7014 detector integrity beyond assertion verdicts", () => {
 
   it("an attributed assertion failure accounts for the normal Vitest exit 1", () => {
     expect(
-      unaccountedRunErrors(
+      classifyRunErrors(
         run({
           ended: new Map([[file, entry([fail])]]),
           code: 1,
           runEnd: "failed",
         }),
         [file],
-      ),
+      ).errors,
     ).toEqual([]);
   });
 
   it("rejects a nonzero terminal after all passing file results", () => {
-    expect(unaccountedRunErrors(run({ code: 1, runEnd: "failed" }), [file]).join("\n")).toMatch(/exited 1/);
+    expect(classifyRunErrors(run({ code: 1, runEnd: "failed" }), [file]).errors.join("\n")).toMatch(/exited 1/);
   });
 
   it("retains an unhandled error even when the terminal exit is zero", () => {
-    expect(unaccountedRunErrors(run({ runErrors: ["unhandled rejection"] }), [file])).toEqual(["unhandled rejection"]);
+    expect(classifyRunErrors(run({ runErrors: ["unhandled rejection"] }), [file]).errors).toEqual([
+      "unhandled rejection",
+    ]);
   });
 
   it("does not turn recoverable in-flight loss into an unaccounted terminal", () => {
     expect(
-      unaccountedRunErrors(run({ ended: new Map(), code: null, runEnd: undefined, timedOut: true }), [file]),
+      classifyRunErrors(run({ ended: new Map(), code: null, runEnd: undefined, timedOut: true }), [file]).errors,
     ).toEqual([]);
   });
 
   it("does not discard actual unhandled errors from an incomplete batch", () => {
-    expect(unaccountedRunErrors(run({ ended: new Map(), runErrors: ["unhandled rejection"] }), [file])).toEqual([
+    expect(classifyRunErrors(run({ ended: new Map(), runErrors: ["unhandled rejection"] }), [file]).errors).toEqual([
       "unhandled rejection",
     ]);
   });
 
   it("rejects missing completion and interruption after every file ended", () => {
-    expect(unaccountedRunErrors(run({ runEnd: undefined }), [file]).join("\n")).toMatch(/completion record/);
-    expect(unaccountedRunErrors(run({ runEnd: "interrupted" }), [file]).join("\n")).toMatch(/interrupted/);
+    expect(classifyRunErrors(run({ runEnd: undefined }), [file]).errors.join("\n")).toMatch(/completion record/);
+    expect(classifyRunErrors(run({ runEnd: "interrupted" }), [file]).errors.join("\n")).toMatch(/interrupted/);
+  });
+
+  describe("#7707 a worker RPC timeout after every file ended is a warning", () => {
+    // The record the reporter writes for vitest's bare worker RPC timeout (birpc's 60 s, no file attached).
+    const rpcTimeout =
+      'Error: [vitest-worker]: Timeout calling "onTaskUpdate"\n    at Object.onTimeoutError (rpc.js:53:10)';
+    const timedOutRpc = { code: 1, runEnd: "failed", runErrors: [rpcTimeout] };
+
+    it("warns instead of refusing in a complete batch, and accounts for the exit 1 it causes", () => {
+      expect(classifyRunErrors(run(timedOutRpc), [file])).toEqual({ errors: [], warnings: [rpcTimeout] });
+    });
+
+    it("still refuses it in an incomplete batch", () => {
+      const incomplete = run({ ...timedOutRpc, ended: new Map() });
+      expect(classifyRunErrors(incomplete, [file])).toEqual({ errors: [rpcTimeout], warnings: [] });
+    });
+
+    it("still refuses it when an ended file holds an assertion with no final verdict", () => {
+      for (const status of ["pending", "mystery"]) {
+        const cut = { ...pass, fullName: "cut short", status };
+        const unsettled = run({
+          ...timedOutRpc,
+          ended: new Map([[file, { ...entry([pass, cut]), status: "passed" }]]),
+        });
+        const { errors, warnings } = classifyRunErrors(unsettled, [file]);
+        expect(warnings).toEqual([]);
+        expect(errors[0]).toBe(rpcTimeout);
+        expect(errors.join("\n")).toMatch(/exited 1 .* without an attributable exit/);
+      }
+      const settled = run({ ...timedOutRpc, ended: new Map([[file, { ...entry([pass]), status: "passed" }]]) });
+      expect(classifyRunErrors(settled, [file])).toEqual({ errors: [], warnings: [rpcTimeout] });
+    });
+
+    it("still refuses every other unattributed error beside it", () => {
+      const both = run({ ...timedOutRpc, runErrors: [rpcTimeout, "unhandled rejection"] });
+      expect(classifyRunErrors(both, [file])).toEqual({ errors: ["unhandled rejection"], warnings: [rpcTimeout] });
+      // Another RPC call timing out is not the tolerated one.
+      const other = rpcTimeout.replace("onTaskUpdate", "onCollected");
+      expect(classifyRunErrors(run({ ...timedOutRpc, runErrors: [other] }), [file]).errors[0]).toBe(other);
+    });
   });
 
   it("the pinned reporter preserves unhandled errors and nested suite errors", () => {
@@ -362,7 +404,8 @@ await new Promise(r=>setTimeout(r,20));expect(1).toBe(1)});\n`,
     });
 
     it("says so when errors that share a first line reproduce in more than one file", async () => {
-      const same = 'Error: [vitest-worker]: Timeout calling "onTaskUpdate"';
+      // (#7707) Not the onTaskUpdate RPC timeout: in these complete fake runs that one is a warning, never bisected.
+      const same = 'Error: [vitest-worker]: Timeout calling "onCollected"';
       const raises = { "a.test.js": same, "c.test.js": same };
       const bisection = { budgetMs: 60_000, spentMs: 0, label: "t", runOnce: fakeRun(raises, []) };
       const labels = await bisectUntaggedErrors(
@@ -378,6 +421,24 @@ await new Promise(r=>setTimeout(r,20));expect(1).toBe(1)});\n`,
       expect(labels.get(same)).toBe(
         "(#7518 bisection: reproduces alone in: a.test.js, c.test.js (same first line, not told apart))",
       );
+    });
+
+    it("(#7707) locates an RPC timeout refused in an incomplete batch, though each half's run tolerates it", async () => {
+      const timeout = 'Error: [vitest-worker]: Timeout calling "onTaskUpdate"';
+      const calls: string[][] = [];
+      const bisection = { budgetMs: 60_000, spentMs: 0, label: "t", runOnce: fakeRun({ "c.test.js": timeout }, calls) };
+      const incomplete = { ended: new Map(), timedOut: false, runErrors: [timeout] };
+      const labels = await bisectUntaggedErrors(
+        "/r",
+        null,
+        files,
+        [timeout],
+        incomplete,
+        options,
+        bisection,
+        bisection.runOnce,
+      );
+      expect(labels.get(timeout)).toBe("(#7518 bisection: reproduces alone in: c.test.js)");
     });
 
     it("traces a real untagged run error to its file through runFiles", async () => {
@@ -446,6 +507,38 @@ it("ok",()=>{setTimeout(()=>Promise.reject(new Error("late rejection after the l
       if (previous === undefined) Reflect.deleteProperty(process.env, "KNOWN_FAILURES_PROGRESS");
       else process.env.KNOWN_FAILURES_PROGRESS = previous;
     }
+  });
+
+  const mergeGate = (partial: Record<string, unknown>) => {
+    const root = scratch();
+    const partials = join(root, "partials");
+    mkdirSync(partials);
+    const baseline = join(root, "baseline.json");
+    writeFileSync(baseline, JSON.stringify({ knownFailures: [] }));
+    writeFileSync(
+      join(partials, "one.json"),
+      JSON.stringify({ failing: [], passing: [], unexpectedPasses: [], messages: {}, ...partial }),
+    );
+    return spawnSync(process.execPath, [join(ROOT, "scripts/issue-tests-gate.mjs")], {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: { ...process.env, SHARD: "", MERGE_PARTIALS_DIR: partials, ISSUE_TESTS_BASELINE: baseline },
+    });
+  };
+  const rpcWarning = 'Error: [vitest-worker]: Timeout calling "onTaskUpdate"';
+
+  it("(#7707) a merged run whose partials carry only run warnings reaches its diff", () => {
+    const result = mergeGate({ failing: [`${file} :: newly red`], runIntegrityWarnings: [rpcWarning] });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(`RUN WARNING: one.json: ${rpcWarning}`);
+    expect(result.stderr).toContain(`REGRESSION: ${file} :: newly red`);
+    expect(result.stderr).not.toMatch(/RUN ERROR/);
+  });
+
+  it("(#7707) a run warning does not excuse a run error in the same merge", () => {
+    const result = mergeGate({ runIntegrityWarnings: [rpcWarning], runIntegrityErrors: [rpcWarning] });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(`RUN ERROR: one.json: ${rpcWarning}`);
   });
 
   for (const mode of ["gate", "update", "bootstrap", "ratchet"]) {
