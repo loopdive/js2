@@ -12826,8 +12826,10 @@ function assignmentTargetReference(target: ts.Expression, cx: LowerCtx): (value:
   const lhs = peelParensExpr(target);
   if (ts.isIdentifier(lhs)) {
     refuseImmutableWrite(lhs, "assignment to", cx);
+    // The Prepared lane's resolver reads a write's value only as the mark of a write (`resolveBinding` in
+    // program-source-units.ts); the store checks the dynamic value against the binding's storage.
     const write = identifierWriteTarget(lhs, lhs, cx) ?? refuseUndeclaredWrite(lhs, cx);
-    return (value) => void storeIdentifierWrite(lhs, write, { source: lhs, lower: () => value }, cx);
+    return (value) => void storeIdentifierWrite(lhs, write, { dynamic: value }, cx);
   }
   const member =
     (ts.isPropertyAccessExpression(lhs) || ts.isElementAccessExpression(lhs)) && !lhs.questionDotToken
@@ -12850,12 +12852,12 @@ type IdentifierWriteTarget =
 /**
  * (#7377) The value an identifier write stores: `lower` produces it with the target's type as its hint, and `source`
  * is the expression it is taken from (an assignment's right-hand side, or a for-in head, whose key is already on its
- * carrier), which the storage boxing and string-encoding facts read.
+ * carrier), which the storage boxing and string-encoding facts read. (#8113) A pattern element's or a for-of step's
+ * value is `dynamic`, lowered before the write: no source fact holds for it, and it needs no boxing.
  */
-interface IdentifierWriteValue {
-  readonly source: ts.Expression;
-  readonly lower: (type: IrType) => IrValueId;
-}
+type IdentifierWriteValue =
+  | { readonly source: ts.Expression; readonly lower: (type: IrType) => IrValueId }
+  | { readonly dynamic: IrValueId };
 
 /**
  * (#7377) The binding a write of `id` stores into, or `undefined` when `id` names none. (#2856 Capability C) A module
@@ -12907,20 +12909,29 @@ function storeIdentifierWrite(
   value: IdentifierWriteValue,
   cx: LowerCtx,
 ): IrValueId {
-  const rhs = value.source;
+  const rhs = "source" in value ? value.source : undefined;
+  const lower = "source" in value ? value.lower : () => value.dynamic;
+  /** `box(source)` for a value lowered from its source; one lowered before the write is dynamic already. */
+  const fromSource = (lowered: IrValueId, box: (source: ts.Expression) => IrValueId) =>
+    rhs === undefined ? lowered : box(rhs);
   if (target.kind === "script-property") {
     const { target, key, sloppy } = scriptProperty(id.text, cx);
-    const result = value.lower(irDynamic());
+    const result = lower(irDynamic());
     // (#7372 slice 3) Strict PutValue of an unresolvable name throws (§6.2.5.6 step 3.a); tested after the right side,
     // as V8 does, where the spec resolves the reference first.
     if (!sloppy) throwIfUnresolvable(id, { target, key }, cx);
-    cx.builder.emitDynMemberSet(target, key, boxDynamicStoreOperand(result, rhs, cx), sloppy);
+    cx.builder.emitDynMemberSet(
+      target,
+      key,
+      fromSource(result, (source) => boxDynamicStoreOperand(result, source, cx)),
+      sloppy,
+    );
     return result;
   }
   if (target.kind === "module") {
     const writable = target.binding;
-    const result = value.lower(writable.type);
-    const newValue = boxForDynamicStorage(result, writable.type, rhs, cx);
+    const result = lower(writable.type);
+    const newValue = fromSource(result, (source) => boxForDynamicStorage(result, writable.type, source, cx));
     const newType = cx.builder.typeOf(newValue);
     if (!moduleStorageCompatible(newType, writable.type)) {
       demoteToLegacy(
@@ -12935,8 +12946,8 @@ function storeIdentifierWrite(
   const binding = target.binding;
   // (#3142 Slice 2) Module-scope binding — write the legacy global.
   if (binding.kind === "moduleGlobal") {
-    const result = value.lower(binding.type);
-    const newValue = boxForDynamicStorage(result, binding.type, rhs, cx);
+    const result = lower(binding.type);
+    const newValue = fromSource(result, (source) => boxForDynamicStorage(result, binding.type, source, cx));
     const newType = cx.builder.typeOf(newValue);
     if (!moduleStorageCompatible(newType, binding.type)) {
       demoteToLegacy(
@@ -12945,21 +12956,25 @@ function storeIdentifierWrite(
       );
     }
     cx.builder.emitGlobalSet(binding.globalRef, newValue);
-    cx.scope.set(id.text, { ...binding, stringEncoding: inferStringEncoding(rhs, cx) });
+    cx.scope.set(id.text, { ...binding, stringEncoding: rhs && inferStringEncoding(rhs, cx) });
     return result;
   }
   if (binding.kind === "mappedParameter") {
-    const newValue = value.lower(irDynamic());
-    const stored = functionObjects.concreteIntoDynamic(newValue, rhs, functionObjectLoweringHost(cx));
+    const newValue = lower(irDynamic());
+    const stored = fromSource(newValue, (source) =>
+      functionObjects.concreteIntoDynamic(newValue, source, functionObjectLoweringHost(cx)),
+    );
     argumentObject.writeParameter(binding.cell, stored, cx.builder);
     return newValue;
   }
   if (binding.kind === "local" && binding.type.kind === "boxed") {
-    const newValue = value.lower(binding.type.inner);
+    const newValue = lower(binding.type.inner);
     // (#7354 L0c) A cell of the dynamic value (the Prepared lane's) stores the value in the carrier.
     const stored =
       binding.type.inner.kind === "dynamic"
-        ? functionObjects.concreteIntoDynamic(newValue, rhs, functionObjectLoweringHost(cx))
+        ? fromSource(newValue, (source) =>
+            functionObjects.concreteIntoDynamic(newValue, source, functionObjectLoweringHost(cx)),
+          )
         : newValue;
     const newType = cx.builder.typeOf(stored);
     if (!irTypeAssignable(newType, binding.type.inner)) {
@@ -12972,7 +12987,7 @@ function storeIdentifierWrite(
     return newValue;
   }
   if (binding.kind === "withField") {
-    const newValue = value.lower(binding.type);
+    const newValue = lower(binding.type);
     if (!irTypeAssignable(cx.builder.typeOf(newValue), binding.type)) {
       demoteToLegacy(
         "property-write-unsupported",
@@ -12988,6 +13003,9 @@ function storeIdentifierWrite(
   // (#3741) invariant W — an i32-promoted slot's RHS lowers DIRECTLY to an
   // exact i32; it is never an f64 that we then truncate.
   if (binding.i32Storage) {
+    // invariant (producer-promise): `planI32Slots` promotes no name a pattern or a for-of head writes — #8113.
+    if (rhs === undefined)
+      throw new Error(`ir/from-ast: dynamic write to the i32 slot of "${id.text}" (${cx.funcName})`);
     const written = writePromotedI32Slot(binding.slotIndex, rhs, cx, id.text);
     const type = asVal(cx.builder.typeOf(written));
     return type?.kind === "i32" && type.boolean === true
@@ -13001,14 +13019,15 @@ function storeIdentifierWrite(
   // underlying ValType, which `asType` agrees with at the Wasm
   // level (the asType invariant guarantees this).
   const logicalType = binding.asType ?? binding.type;
-  const result = value.lower(logicalType);
-  const newValue = boxForDynamicStorage(result, logicalType, rhs, cx);
+  const result = lower(logicalType);
+  const newValue = fromSource(result, (source) => boxForDynamicStorage(result, logicalType, source, cx));
   const newType = cx.builder.typeOf(newValue);
   // (#7144) `slotWriteVerdict` decides the families (it alone refuses `void x`
   // into an f64 slot, two f64s to `irTypeAssignable`); a match that needs
   // representation identity (vec element type, class shape) is then `irTypeAssignable`'s.
   if (
-    slotWriteVerdict(irOperandFamily(logicalType, id), irOperandFamily(newType, rhs)) === "inadmissible" ||
+    slotWriteVerdict(irOperandFamily(logicalType, id), rhs ? irOperandFamily(newType, rhs) : "dynamic") ===
+      "inadmissible" ||
     !irTypeAssignable(newType, logicalType)
   ) {
     demoteToLegacy(
@@ -13017,7 +13036,7 @@ function storeIdentifierWrite(
     );
   }
   cx.builder.emitSlotWrite(binding.slotIndex, newValue);
-  cx.scope.set(id.text, { ...binding, stringEncoding: inferStringEncoding(rhs, cx) });
+  cx.scope.set(id.text, { ...binding, stringEncoding: rhs && inferStringEncoding(rhs, cx) });
   return result;
 }
 

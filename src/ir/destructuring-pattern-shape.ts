@@ -110,10 +110,13 @@ function assignmentTarget(target: ts.Expression): PatternTarget<AssignmentPatter
 
 /**
  * Whether TypeScript types `node` by an assignment pattern rather than by where its value lands: the pattern, a
- * pattern nested in it or a target (written, never read), or the value the assignment reads and the elements and
- * property values of a literal there (contextually typed by the pattern, but stored into its targets).
+ * pattern nested in it or a target (written, never read), the value the assignment reads and the elements and
+ * property values of a literal there (contextually typed by the pattern, but stored into its targets), and the name
+ * of such a property (the checker links it to the pattern's property). Each target's store checks the value it gets.
  */
 export function isTypedByAssignmentPattern(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isPropertyAssignment(parent) && parent.name === node) return isTypedByAssignmentPattern(parent.initializer);
   return isAssignmentPatternPart(node) || isAssignmentPatternSource(node);
 }
 

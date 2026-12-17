@@ -35,6 +35,7 @@ import { isModuleInitGlobalDeclaration } from "./module-init-vars.js";
 import type { IrModuleBindingDeclaration, IrModuleBindingResolverOptions, IrScriptVarHome } from "./module-bindings.js";
 import { realmConstantRead } from "./realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
+import { isAssignedByPatternOrForOfHead } from "./destructuring-pattern-shape.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
 
 type Carries = (expression: ts.Expression) => boolean;
@@ -97,9 +98,11 @@ export function sourceDynamicProvenance(
     return value;
   };
   // Fail-closed: only a ToNumeric update (`++`, `-=`) is known to store a number; an element, a property or a key
-  // read out of a value may be anything, which a store answered in its function does not count.
+  // read out of a value may be anything, which a store answered in its function does not count. (#8113) An assignment
+  // pattern or a for-of head stores the dynamic value it reads, also out of a literal source.
   const storeCarries = (write: IdentifierWrite, question: Question): boolean =>
-    write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric";
+    isAssignedByPatternOrForOfHead(write.target) ||
+    (write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric");
   // Every store, the declaration's own included. Fail-closed: without a write list (`with`, direct `eval`) anything
   // may be stored. (#7372 2a-3) An Annex B block function of the name stores a function object.
   // A later assignment of another JavaScript type retypes the binding: the resolver's own verdict, asked of its oracle.

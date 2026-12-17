@@ -18,11 +18,13 @@ related: [8109, 7928, 7839, 7354]
 depends_on: [8109]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-17 (#8113): about +70 lines. The pieces that need from-ast's private lowering live there, next to their
+  # 2026-12-17 (#8113): about +100 lines. The pieces that need from-ast's private lowering live there, next to their
   # siblings: `assignmentTargetReference` beside `lowerIdentifierAssignment` (it reuses `identifierWriteTarget`,
   # `storeIdentifierWrite` and `dynamicMember`), the one host builder both pattern syntaxes share beside
   # `lowerDynamicPattern`, the `=` arm of `lowerBinary`, and `forOfHeadStore`, which takes the head dispatch out of
-  # `lowerForOfDynamic`. The walk itself and the syntax shapes are in their own modules.
+  # `lowerForOfDynamic`, and the already-lowered dynamic value of `IdentifierWriteValue` (`storeIdentifierWrite` takes
+  # no boxing or source fact for it, and refuses an i32 slot). The walk itself and the syntax shapes are in their own
+  # modules.
 ---
 
 # #8113 — destructuring assignment and for-of assignment heads on the Prepared path
@@ -90,15 +92,24 @@ Census `prepared-census.mts --harness real`, the 300-file subset above, base mai
 - **Mutated names**: a function's assignment-pattern targets and for-of head names are writes the mutation pre-pass
   (`collectMutatedLetNames`, Prepared lane only) now sees, so they get a slot; without it a local assigned only by a
   pattern hit the invariant `assignment to non-slot binding`.
+- **What a pattern stores**: a pattern element or a for-of step stores a dynamic value lowered before the write
+  (`IdentifierWriteValue`'s `dynamic` variant), with no source expression: the store neither boxes it nor reads a
+  string-encoding fact. So that the slot can hold it, a pattern or for-of-head write never lets `planI32Slots` promote
+  the name to an i32 slot (`writeShapesAreLowerable`), and it carries the dynamic value for the provenance
+  (`source-dynamic-provenance.ts` `storeCarries`), which widens a number-initialised local (`var a = 1; [a] = ["x"]`)
+  to the carrier as `a = v[0]` already does.
 - **ES5 guard**: the 154 files of the 1,200-file sample `/home/user/lanes/s5.txt` whose source spells a pattern-like
   `]=`/`}=`, a for-of, `Symbol` or a generator, or that include `propertyHelper.js`, `compareArray.js`,
   `regExpUtils.js` or `testTypedArray.js`, run on the branch (`--jobs 2 --timeout-s 240`; four `child exited` rows of
-  the loaded run rerun alone) against `s5-main.fixed.jsonl`: 111 → 111 pass, 0 pass → not-pass.
+  the loaded run rerun alone) against `s5-main.fixed.jsonl`: 111 → 111 pass, 0 pass → not-pass. The whole sample
+  (1,200 files, census of this branch before the review fixes) against `w7/s5-base.jsonl` (main 16a125da): 988 → 989
+  pass, 0 pass → not-pass; after the review fixes the 155 files above (and the one gained) again: 111 → 112, 0 lost.
 - **Byte identity**: `scripts/prepared-byte-identity.mts` over the 805 proving programs, base main 16a125da vs branch:
   no difference.
-- Tests: `tests/issue-8113-prepared-assignment-patterns.test.ts` (new, 4 Node-agreement cases); #7928, #7953, #7839,
-  #8109 pass. #7928's object-rest case expected a message main no longer gives (`rest element in …`, now `object rest
-  element in …` on main too); its expectation is updated.
+- Tests: `tests/issue-8113-prepared-assignment-patterns.test.ts` (new, 5 Node-agreement cases, including a loop
+  counter and number-initialised locals written by a pattern and a for-of head); #7928, #7953, #7839, #8109 pass. The
+  object-rest refusal now reads `object rest element in a dynamic destructuring pattern` (it serves assignment
+  patterns too) and is raised before any IR is emitted; the #7928 and #7953 expectations follow the wording.
 
 Still refused, by name (next slices):
 

@@ -83,9 +83,9 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
   const { builder } = walk.host;
   const shape = walk.shape(pattern);
   if (shape.kind === "object") {
+    if (shape.rest) refuseObjectRest(walk.host);
     // §14.3.3.1: RequireObjectCoercible before the first property is read, also for an empty pattern.
     emitThrowTypeErrorIfNullish(builder, source, "Cannot destructure 'null' or 'undefined'", REALM_TYPE_ERROR);
-    if (shape.rest) refuseObjectRest(walk.host);
     for (const property of shape.properties) {
       const key = propertyKey(property.key, walk.host);
       lowerTarget(property, () => builder.emitDynMemberGet(source, key), walk);
@@ -244,6 +244,6 @@ function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): 
 function refuseObjectRest(host: DynamicPatternHost<unknown>): never {
   return demoteToLegacy(
     "destructuring-param-complex",
-    `ir/from-ast: object rest element in a dynamic binding pattern (${host.funcName})`,
+    `ir/from-ast: object rest element in a dynamic destructuring pattern (${host.funcName})`,
   );
 }

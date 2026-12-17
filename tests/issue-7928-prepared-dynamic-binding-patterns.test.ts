@@ -61,7 +61,7 @@ it(
   "a rest element and a pattern default reading a later parameter are refused by name",
   async () => {
     expect(await refusal(`function f(o) { var { ...r } = o; return r; } var out = f({});`)).toContain(
-      "ir/from-ast: object rest element in a dynamic binding pattern (f)",
+      "ir/from-ast: object rest element in a dynamic destructuring pattern (f)",
     );
     expect(await refusal(`function g({ a = b }, b) { return a; } var out = g({});`)).toContain(
       "ir/from-ast: a parameter reads a binding in its TDZ (g)",

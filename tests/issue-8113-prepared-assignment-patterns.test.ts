@@ -72,11 +72,11 @@ var out = log.join() + "|" + r.join(" ");`),
 );
 
 it(
-  "a program iterator assigned from is closed at the pattern's end and where a store throws, not where its step throws",
+  "a program iterator assigned from is closed at the pattern's end and where a store or a default throws, not where its step throws",
   async () =>
     agrees(`var log = [];
-function iter(n, nextThrows) {
-  var it = { i: 0, next: function () { log.push("next"); if (nextThrows) throw "next threw"; this.i++; return { done: this.i > n, value: this.i }; } };
+function iter(n, nextThrows, yieldsUndefined) {
+  var it = { i: 0, next: function () { log.push("next"); if (nextThrows) throw "next threw"; this.i++; return { done: this.i > n, value: yieldsUndefined ? undefined : this.i }; } };
   it["return"] = function () { log.push("return"); return {}; };
   var o = {}; o[Symbol.iterator] = function () { return it; };
   return o;
@@ -88,10 +88,20 @@ var r2 = t(function () { [a, b] = iter(1); });
 var r3 = t(function () { [a, ...r] = iter(3); });
 var r4 = t(function () { var o = { set p(v) { throw "setter"; } }; [o.p] = iter(3); });
 var r5 = t(function () { [a] = iter(3, true); });
-var r6 = t(function () { [a = (function () { throw "default"; })()] = iter(0); });
+var r6 = t(function () { [a = (function () { throw "default"; })()] = iter(1, false, true); });
 var n = 0;
 for ([a, b] of [iter(2)]) n++;
 for (a of iter(5)) { if (a === 2) break; }
 var out = [r1, r2, r3, r4, r5, r6, a, b, r.join(), n].join() + "|" + log.join();`),
+  SLOW,
+);
+
+it(
+  "a pattern or for-of head writing a loop counter or a number-initialised local stores the value it reads",
+  async () =>
+    agrees(`function counter() { var r = ""; for (let i = 0; i < 3; i++) { [i] = [i + 1]; r += i; } return r; }
+function counterHead() { var r = ""; for (let i = 0; i < 3; i++) { for (i of [3]) {} r += i; } return r; }
+function numeric(v) { var a = 1, b = 2, x = 0; [a] = ["x"]; ({ b } = v); for (x of [4, 5]) {} return a + b + x; }
+var out = [counter(), counterHead(), numeric({ b: true })].join();`),
   SLOW,
 );
