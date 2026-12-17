@@ -71,12 +71,14 @@ import {
 } from "./compiler/import-manifest.js";
 import {
   applyCabiTransform,
+  compileHostObjectSource,
   EMPTY_FAILURE_TELEMETRY,
   failResult,
   generateDts,
   generateImportsHelper,
   widenNonDefaultableTypes,
   type FailureTelemetry,
+  type ObjectCompileResult,
 } from "./compiler/output.js";
 import { stampAllocationOwners } from "./wasm/physical/allocation-owner.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
@@ -87,6 +89,7 @@ import {
   withEngineRejectedIrOutcomes,
 } from "./compiler/validation.js";
 import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
+import { emitObject } from "./emit/object.js";
 import {
   extractRuntimeGroup,
   fingerprintRuntimeGroup,
@@ -118,7 +121,6 @@ import {
   foldGroundExportCallsForCompile as foldGroundCalls,
 } from "./compiler/ground-call-fold.js";
 import { readEnv } from "./env.js";
-export { compileToObjectSource } from "./compiler/output.js";
 export type { ObjectCompileResult } from "./compiler/output.js";
 
 /**
@@ -1010,12 +1012,14 @@ export interface PipelineInput {
    */
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
+  /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
+  relocatableObject?: boolean;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */
 export type PipelineOutputContext = Pick<
   PipelineInput,
-  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent"
+  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent" | "relocatableObject"
 > & {
   readonly codegenOptions: Pick<CodegenOptions, "link">;
   readonly preparedStartup?: Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>["startup"];
@@ -1407,7 +1411,9 @@ function finalizePipelineModule(
         request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
       );
     }
-    if (emitSourceMap) {
+    if (input.relocatableObject) {
+      binary = profilePhase("emit-object", () => emitObject(encodingModule));
+    } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
       sourceMapJson = JSON.stringify(sourceMap);
@@ -1686,6 +1692,7 @@ export function compileSourceSync(
   options: CompileOptions = {},
   /** Optional persistent language service for incremental compilation */
   languageService?: IncrementalLanguageService,
+  relocatableObject = false,
 ): CompileResult {
   // Reset compile-expression recursion depth counter for this compilation unit.
   // Without this, the depth accumulates across compilations in the same process
@@ -1961,8 +1968,19 @@ export function compileSourceSync(
     // relies on it). The multi paths keep the allowJs-dependency skip.
     runEarlyErrorsOnAllowJs: true,
     options,
+    relocatableObject,
   });
   return finalizeSingleSourceIrTelemetry(result, ast.sourceFile, source, positionMap);
+}
+
+/**
+ * Compile to a relocatable Wasm object file (.o). A standalone object is the
+ * executable module of the same pipeline, encoded with relocations (#8082).
+ */
+export function compileToObjectSource(source: string, options: CompileOptions = {}): ObjectCompileResult {
+  if (resolveCompileTargetProfile(options).target !== "standalone") return compileHostObjectSource(source, options);
+  const { success, binary, errors } = compileSourceSync(source, { ...options, emitWat: false }, undefined, true);
+  return { object: success ? binary : new Uint8Array(0), success, errors };
 }
 
 /**

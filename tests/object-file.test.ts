@@ -151,10 +151,7 @@ function parseLinkingSection(payload: Uint8Array): {
 
 // ── Tests ────────────────────────────────────────────────────────────
 
-// Relocatable object emission is gc-only: on standalone `compileToObject`
-// reports "unavailable until relocatable object emission consumes the Prepared
-// IR program". Pinned to gc until then — blocks #8057 slice 3 (#8076).
-const OBJECT_FILE_TARGET = { target: "gc" } as const;
+// Standalone (the default target) objects come from the executable pipeline (#8082).
 
 // Use a shared compilation result to avoid repeated TS compilation overhead.
 // Each describe block compiles once and runs multiple assertions.
@@ -168,31 +165,25 @@ describe("Object file emission", () => {
 
   // Compile all test programs up front
   it("compiles test programs", { timeout: 30000 }, () => {
-    addResult = compileToObject(
-      `
+    addResult = compileToObject(`
       export function add(a: number, b: number): number {
         return a + b;
       }
-    `,
-      OBJECT_FILE_TARGET,
-    );
+    `);
     expect(addResult.success).toBe(true);
 
-    callResult = compileToObject(
-      `
+    // Recursive, so the optimiser keeps a real call to the local helper.
+    callResult = compileToObject(`
       function helper(x: number): number {
-        return x + 1;
+        return x > 0 ? helper(x - 1) + 1 : 0;
       }
-      export function main(): number {
-        return helper(42);
+      export function main(n: number): number {
+        return helper(n);
       }
-    `,
-      OBJECT_FILE_TARGET,
-    );
+    `);
     expect(callResult.success).toBe(true);
 
-    classResult = compileToObject(
-      `
+    classResult = compileToObject(`
       class Point {
         x: number;
         y: number;
@@ -205,20 +196,16 @@ describe("Object file emission", () => {
         const p = new Point(1, 2);
         return p.x + p.y;
       }
-    `,
-      OBJECT_FILE_TARGET,
-    );
+    `);
     expect(classResult.success).toBe(true);
 
-    // Use console.log which generates env imports in this compiler
-    importResult = compileToObject(
-      `
+    // An ambient function declaration is an `env` import on standalone.
+    importResult = compileToObject(`
+      declare function report(x: number): void;
       export function greet(x: number): void {
-        console.log(x);
+        report(x);
       }
-    `,
-      OBJECT_FILE_TARGET,
-    );
+    `);
     expect(importResult.success).toBe(true);
   });
 
@@ -247,8 +234,7 @@ describe("Object file emission", () => {
     expect(version).toBe(2);
   });
 
-  // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("symbol table has correct entries for exported function", () => {
+  it("symbol table has correct entries for exported function", () => {
     const sections = parseSections(addResult.object);
     const linking = findCustomSection(sections, "linking")!;
     const { symbols } = parseLinkingSection(linking.payload);
@@ -261,13 +247,11 @@ describe("Object file emission", () => {
     expect(addSym!.flags & SYM_FLAGS.WASM_SYM_EXPORTED).toBeTruthy();
   });
 
-  // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("symbol table has imported function marked UNDEFINED", () => {
+  it("symbol table has imported function marked UNDEFINED", () => {
     const sections = parseSections(importResult.object);
     const linking = findCustomSection(sections, "linking")!;
     const { symbols } = parseLinkingSection(linking.payload);
 
-    // console.log(number) creates an import like console_log_number
     const undefinedSyms = symbols.filter(
       (s) => s.kind === SYMTAB.SYMTAB_FUNCTION && (s.flags & SYM_FLAGS.WASM_SYM_UNDEFINED) !== 0,
     );
@@ -279,8 +263,7 @@ describe("Object file emission", () => {
     expect(greetSym!.flags & SYM_FLAGS.WASM_SYM_EXPORTED).toBeTruthy();
   });
 
-  // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("has relocation entries for call instructions", () => {
+  it("has relocation entries for call instructions", () => {
     const sections = parseSections(callResult.object);
     const relocSec = findCustomSection(sections, "reloc.CODE");
     expect(relocSec).toBeDefined();
@@ -334,6 +317,27 @@ describe("Object file emission", () => {
     // The section index should match the ordinal position of the code section
     const codeSectionOrdinal = sections.indexOf(codeSec!);
     expect(sectionIndex).toBe(codeSectionOrdinal);
+  });
+
+  it("each relocation names a 5-byte immediate holding its target's index", () => {
+    for (const result of [callResult, classResult]) {
+      const sections = parseSections(result.object);
+      const code = sections.find((s) => s.id === 10)!;
+      const { entries } = parseRelocSection(findCustomSection(sections, "reloc.CODE")!.payload);
+      const { symbols } = parseLinkingSection(findCustomSection(sections, "linking")!.payload);
+      for (const r of entries) {
+        const [value, width] = readULEB128(code.payload, r.offset);
+        expect(width).toBe(5);
+        expect(value).toBe(r.type === RELOC.R_WASM_TYPE_INDEX_LEB ? r.symbolIndex : symbols[r.symbolIndex]!.index);
+      }
+    }
+  });
+
+  it("is a valid module that runs like the executable output", () => {
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(addResult.object));
+    expect((instance.exports.add as CallableFunction)(2, 3)).toBe(5);
+    const caller = new WebAssembly.Instance(new WebAssembly.Module(callResult.object));
+    expect((caller.exports.main as CallableFunction)(42)).toBe(42);
   });
 
   it("existing emitBinary still works the same", { timeout: 15000 }, async () => {

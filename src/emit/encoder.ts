@@ -68,6 +68,15 @@ export class WasmEncoder {
     } while (value !== 0);
   }
 
+  /** Unsigned LEB128 padded to the fixed 5 bytes a relocation patches in place. */
+  u32Padded(value: number): void {
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+      throw new RangeError(`u32 out of range: ${value}`);
+    }
+    for (let i = 0; i < 4; i++) this.byte(((value >>> (7 * i)) & 0x7f) | 0x80);
+    this.byte(value >>> 28);
+  }
+
   /** Signed LEB128 */
   i32(value: number): void {
     let more = true;
