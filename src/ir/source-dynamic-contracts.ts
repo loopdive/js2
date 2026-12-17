@@ -30,6 +30,7 @@
 import type { TypeOracle } from "../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import { primitiveRealmMethodCall } from "./function-object-lowering.js";
+import { isSyncGeneratorFunction } from "./generator-selection.js";
 import { ts } from "../ts-api.js";
 import { NATIVE_WRAPPER_CONSTRUCTORS } from "../runtime/contracts/native-realm-catalog.js";
 import type { IrClosureSignature, IrType } from "./core/types.js";
@@ -272,7 +273,8 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
       objectClosure && dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native"
     ) &&
     expression.type === undefined &&
-    expression.asteriskToken === undefined &&
+    (expression.asteriskToken === undefined ||
+      (ts.isFunctionExpression(expression) && isSyncGeneratorFunction(expression))) &&
     !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
     expression.parameters.every(
       (parameter) =>
@@ -287,7 +289,8 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest element
- * or a pattern, and a generator or async literal, have no such contract. (#7354 O2) Object methods and accessors use
+ * or a pattern, and an async literal or another generator than an expression, have no such contract; (#8123) a sync generator
+ * expression has it (`generator-closures.ts`). (#7354 O2) Object methods and accessors use
  * the realm's receiver-aware dispatcher. They and function expressions in descriptor literals follow the lane
  * of their enclosing declaration. In an exported function they keep the checker's signature
  * ({@link ownedByDescriptorLiteral}).

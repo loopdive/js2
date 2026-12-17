@@ -17,7 +17,7 @@
 import { materializesStableArguments } from "./analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
-import { isSyncGeneratorDeclaration } from "./generator-selection.js";
+import { isSyncGeneratorFunction } from "./generator-selection.js";
 import {
   isNonReferenceName,
   occurrenceIsWriteTarget,
@@ -226,7 +226,7 @@ export function programObjects(
     }
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
-    if (generatorObjects && isSyncGeneratorDeclaration(node)) realmFamilies.add("generator");
+    if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator");
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));

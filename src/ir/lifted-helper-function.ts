@@ -33,15 +33,16 @@ export interface LiftedFunctionHost extends IrLiftedFunctionArtifactOwner {
 
 /**
  * Lift `name`: a function of the named `parameters` and of `resultTypes`, whose one block `fill` writes and whose
- * answer are the values `fill` returns. With `closure` it is that closure signature's function (it takes `__self`
- * first); without, a plain function a unit calls directly.
+ * answer are the values `fill` returns, or (#8123) whose source body `fill` lowers, its returns included, when it
+ * returns none. With `closure` it is that closure signature's function (it takes `__self` first); without, a plain
+ * function a unit calls directly.
  */
 export function liftFunction(
   cx: LiftedFunctionHost,
   name: string,
   parameters: readonly (readonly [name: string, type: IrType])[],
   resultTypes: readonly IrType[],
-  fill: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => readonly IrValueId[],
+  fill: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => readonly IrValueId[] | undefined,
   closure?: IrClosureSignature,
 ): IrFuncRef {
   const identity = allocateLiftedFunctionArtifact(cx, () => name);
@@ -50,7 +51,8 @@ export function liftFunction(
   const self = closure && builder.addParam("__self", { kind: "closure", signature: closure });
   const args = parameters.map(([parameter, type]) => builder.addParam(parameter, type));
   builder.openBlock();
-  builder.terminate({ kind: "return", values: fill(builder, args, self) });
+  const results = fill(builder, args, self);
+  if (results) builder.terminate({ kind: "return", values: results });
   const count = parameters.length;
   cx.lifted.push(
     builder.finish(

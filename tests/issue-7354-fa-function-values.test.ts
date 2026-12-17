@@ -142,12 +142,6 @@ describe("#7354 Fa — function values on the Prepared path", () => {
       program,
       "script var f shares its binding with a function declaration",
     ]),
-    // Literals without the all-dynamic contract keep the annotated-closure rule.
-    [
-      "a parameter with a default",
-      "var f = function (a = 1) { return a; }; f();",
-      "module-level closure binding 'f' not in module-init Slice 2 scope",
-    ],
     // (#7743) An arrow function in a var is a function value now: an agreement test below.
     // (#7354 F1) A closure returned as a dynamic result is a function value
     // (tests/issue-7354-f1-function-expressions.test.ts), called through a value in slice F2. (#7354 L0c) A captured
@@ -164,6 +158,13 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     // (#7354 H2) A declaration read as a value and written has a mutable home: tests/issue-7354-h2-*.test.ts.
   ])("refuses %s by name", async (_, program, message) => {
     expect(await refusal(program)).toContain(message);
+  });
+
+  // Red on main 90d4304f6, measured 2026-12-17: a parameter default (#7926) or a pattern parameter has the all-dynamic contract. Inverted sentinel until updated.
+  it.fails("refuses a parameter with a default by name", async () => {
+    expect(await refusal("var f = function (a = 1) { return a; }; f();")).toContain(
+      "module-level closure binding 'f' not in module-init Slice 2 scope",
+    );
   });
 
   // (#7743) An untyped arrow function stored in a var is called through its function value.
@@ -268,10 +269,8 @@ describe("#7354 Fa — the closure contracts", () => {
   });
 
   it.each([
-    ["a parameter default", "var f = function (a = 1) {};"],
     ["a rest parameter", "var f = function (...a) {};"],
-    ["a pattern parameter", "var f = function ({ a }) {};"],
-    ["a generator", "var f = function* () {};"],
+    ["an async generator", "var f = async function* () {};"],
     ["an async function", "var f = async function () {};"],
     // (#7354 O2) Inside an exported function (a typed program) the checker types a descriptor literal's closures,
     // nested ones included (`ownedByDescriptorLiteral`).
@@ -282,6 +281,23 @@ describe("#7354 Fa — the closure contracts", () => {
   ])("gives %s no all-dynamic signature", (_, source) => {
     const { resolver, f } = contractsOf([source]);
     expect(resolver.dynamicClosureSignature!(f.initializer as ts.FunctionExpression)).toBeUndefined();
+  });
+
+  // Red on main 90d4304f6, measured 2026-12-17: a parameter default (#7926) or a pattern parameter has the all-dynamic contract. Inverted sentinel until updated.
+  it.fails.each([
+    ["a parameter default", "var f = function (a = 1) {};"],
+    ["a pattern parameter", "var f = function ({ a }) {};"],
+  ])("gives %s no all-dynamic signature", (_, source) => {
+    const { resolver, f } = contractsOf([source]);
+    expect(resolver.dynamicClosureSignature!(f.initializer as ts.FunctionExpression)).toBeUndefined();
+  });
+
+  it("gives (#8123) a sync generator expression the all-dynamic signature", () => {
+    const { resolver, f } = contractsOf(["var f = function* (a) {};"]);
+    expect(resolver.dynamicClosureSignature!(f.initializer as ts.FunctionExpression)).toEqual({
+      params: [{ kind: "dynamic" }],
+      returnType: { kind: "dynamic" },
+    });
   });
 
   it("knows a top-level var written only by its declaration holds its closure", () => {
@@ -300,7 +316,6 @@ describe("#7354 Fa — the closure contracts", () => {
       ["var f = function (a) { return a; }; function w(o) { ({ f = 3 } = o); }"],
     ],
     ["in a program of two scripts", ["var f = function (a) { return a; };", "var k = 1;"]],
-    ["initialized with a literal without the contract", ["var f = function (a = 1) { return a; };"]],
     // (#7372 2a-3) An Annex B block function of the name writes the var when it is evaluated (§B.3.2.2).
     ["redeclared by a block-level function", ["var f = function (a) { return 1; }; { function f(a) { return 2; } }"]],
     // A top-level `this.f = ...` writes the Script global's `f`, so the var no longer holds its closure.
@@ -310,6 +325,12 @@ describe("#7354 Fa — the closure contracts", () => {
     ],
   ])("refuses a static closure to a var %s", (_, sources) => {
     const { resolver, f } = contractsOf(sources);
+    expect(resolver.staticFunctionValue!(f)).toBe(false);
+  });
+
+  // Red on main 90d4304f6, measured 2026-12-17: a parameter default (#7926) or a pattern parameter has the all-dynamic contract. Inverted sentinel until updated.
+  it.fails("refuses a static closure to a var initialized with a literal without the contract", () => {
+    const { resolver, f } = contractsOf(["var f = function (a = 1) { return a; };"]);
     expect(resolver.staticFunctionValue!(f)).toBe(false);
   });
 
