@@ -222,7 +222,13 @@ import {
 import { IrFunctionBuilder } from "./builder.js";
 import { lowerDelete, lowerDeleteStatement } from "./delete-lowering.js";
 import { emitDefineDataProperty } from "./define-data-property.js";
-import { isObjectCatchPattern, lowerDynamicBindingPattern } from "./dynamic-binding-pattern.js";
+import {
+  type DynamicPatternHost,
+  isObjectCatchPattern,
+  lowerDynamicAssignmentPattern,
+  lowerDynamicBindingPattern,
+} from "./dynamic-binding-pattern.js";
+import { type AssignmentPattern, isAssignmentPattern } from "./destructuring-pattern-shape.js";
 import { iterateDynamic } from "./dynamic-iteration.js";
 import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import {
@@ -4079,13 +4085,34 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
 
 /** (#7928) Bind `pattern`'s leaves through `bind` from the dynamic `source`. */
 function lowerDynamicPattern(pattern: ts.BindingPattern, source: IrValueId, bind: LeafBinder, cx: LowerCtx): void {
-  lowerDynamicBindingPattern(pattern, source, {
+  lowerDynamicBindingPattern(
+    pattern,
+    source,
+    dynamicPatternHost(cx, (leaf) => (value) => bind(leaf, value)),
+  );
+}
+
+/** (#8113) Assign `pattern`'s targets from the dynamic `source`, each through its reference's PutValue. */
+function lowerDynamicAssignment(pattern: AssignmentPattern, source: IrValueId, cx: LowerCtx): void {
+  lowerDynamicAssignmentPattern(
+    pattern,
+    source,
+    dynamicPatternHost(cx, (target) => assignmentTargetReference(target, cx)),
+  );
+}
+
+/** The pattern walk's host in `cx`: its leaves store through `reference`. */
+function dynamicPatternHost<Leaf>(
+  cx: LowerCtx,
+  reference: DynamicPatternHost<Leaf>["reference"],
+): DynamicPatternHost<Leaf> {
+  return {
     builder: cx.builder,
     funcName: cx.funcName,
-    bind,
+    reference,
     lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx),
     iteratesByProtocol: cx.resolver?.iteratesByProtocol?.() === true,
-  });
+  };
 }
 
 /** The plan of a pattern selection admitted through `isPhase1BindingPattern`. */
@@ -10460,11 +10487,8 @@ function lowerStatementMutation(expression: ts.Expression, cx: LowerCtx): boolea
   if (ts.isBinaryExpression(expr)) {
     const op = expr.operatorToken.kind;
     if (op === ts.SyntaxKind.EqualsToken) {
-      if (peelAssignmentChain(expr) !== null) lowerBinary(expr, cx, IR_F64);
-      else if (ts.isIdentifier(expr.left)) lowerIdentifierAssignment(expr.left, expr.right, cx);
-      else if (ts.isPropertyAccessExpression(expr.left)) lowerPropertyAssignment(expr, cx);
-      else if (ts.isElementAccessExpression(expr.left)) lowerElementStore(expr.left, expr.right, cx);
-      else return false;
+      if (peelAssignmentChain(expr) === null) return lowerAssignmentValue(expr, cx) !== null;
+      lowerBinary(expr, cx, IR_F64);
       return true;
     }
     // `x %= e;` / S1/S2 `o.x += e;` / `a[i] *= e;`. Separate from the `=` arms
@@ -10811,6 +10835,12 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const iterableT = cx.builder.typeOf(iterableV);
+  // (#7839, #7953, #8113) A dynamic value iterates as the realm array it must be; its head is any declaration or
+  // assignment target.
+  if (iterableT.kind === "dynamic" && functionObjects.onPreparedDynamicLane(cx.resolver)) {
+    lowerForOfDynamic(stmt, cx, iterableV);
+    return;
+  }
 
   // 2. Resolve the loop-variable name. The selector enforces a single
   //    Identifier-named decl in `(const|let)` form. Shared between vec
@@ -10820,11 +10850,6 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: for-of init shape unexpected (${cx.funcName})`);
   }
   const decl = init.declarations[0]!;
-  // (#7839, #7953) A dynamic value iterates as the realm array it must be; its head is a name or any pattern.
-  if (iterableT.kind === "dynamic" && functionObjects.onPreparedDynamicLane(cx.resolver)) {
-    lowerForOfDynamic(stmt, decl, cx, iterableV);
-    return;
-  }
   // (#4470 via #5166) The selector claims an ARRAY binding-pattern head
   // (`for (const [a, b] of m)`) alongside the identifier head. Object patterns
   // and wider array patterns still reject at select, so anything that reaches
@@ -11887,36 +11912,13 @@ function lowerForOfIterFromExternrefValue(
  * LengthOfArrayLike, then the element by an ordinary [[Get]]. The array iterator has no `return`, so an early exit
  * closes nothing.
  */
-function lowerForOfDynamic(
-  stmt: ts.ForOfStatement,
-  decl: ts.VariableDeclaration,
-  cx: LowerCtx,
-  iterableV: IrValueId,
-): void {
-  const flags = stmt.initializer.flags;
-  const head = decl.name;
-  const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
-  // A `var` head is the function's binding, written on each step, not a per-iteration one. A head name the iterable
-  // reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not raise.
-  const readsHead = names.some((name) =>
-    ts.isIdentifier(stmt.expression)
-      ? stmt.expression.text === name.text
-      : referencesNamed(name, stmt.expression).some((id) => !isNonReferenceName(id)),
-  );
-  if ((flags & ts.NodeFlags.BlockScoped) === 0 || readsHead)
-    throw new IrUnsupportedError(
-      "body-shape-rejected",
-      "build",
-      `ir/from-ast: for-of over a dynamic value with ${readsHead ? "an iterable that reads the head name" : "a var head"} in ${cx.funcName}`,
-    );
-  // Each step binds a fresh element, as a body-level `let` is bound: a closure captures this iteration's value.
-  const isConst = (flags & ts.NodeFlags.Const) !== 0;
+function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrValueId): void {
+  const head = forOfHeadStore(stmt, cx);
   const loop = (element: () => IrValueId, frame: Pick<CountedLoop, "cond" | "update">) =>
     lowerCountedLoop(stmt, cx, {
       ...frame,
       step: (bodyCx) => {
-        if (ts.isIdentifier(head)) bindLocalName(decl, head.text, element(), isConst, bodyCx);
-        else lowerBindingPattern(head, element(), isConst, bodyCx);
+        head(element(), bodyCx);
         lowerStmt(stmt.statement, bodyCx);
       },
     });
@@ -11942,6 +11944,46 @@ function lowerForOfDynamic(
       );
     },
   });
+}
+
+/**
+ * How a dynamic for-of head stores each step's value (§14.7.5.7 ForIn/OfBodyEvaluation step 6.h-i): a `let`/`const`
+ * head binds a fresh element, as a body-level `let` is bound, so a closure captures this iteration's value; (#8113)
+ * an assignment head evaluates its reference after the value and writes it, or runs its assignment pattern.
+ */
+function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueId, bodyCx: LowerCtx) => void {
+  const init = stmt.initializer;
+  if (!ts.isVariableDeclarationList(init))
+    return isAssignmentPattern(init)
+      ? (value, bodyCx) => lowerDynamicAssignment(init, value, bodyCx)
+      : (value, bodyCx) => assignmentTargetReference(init, bodyCx)(value);
+  // A `var` head is the function's binding, written on each step, not a per-iteration one.
+  if (isVarDeclarationList(init))
+    throw new IrUnsupportedError(
+      "body-shape-rejected",
+      "build",
+      `ir/from-ast: for-of over a dynamic value with a var head in ${cx.funcName}`,
+    );
+  const decl = init.declarations[0]!;
+  const head = decl.name;
+  const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
+  // A head name the iterable reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not
+  // raise.
+  const readsHead = names.some((name) =>
+    ts.isIdentifier(stmt.expression)
+      ? stmt.expression.text === name.text
+      : referencesNamed(name, stmt.expression).some((id) => !isNonReferenceName(id)),
+  );
+  if (readsHead)
+    throw new IrUnsupportedError(
+      "body-shape-rejected",
+      "build",
+      `ir/from-ast: for-of over a dynamic value with an iterable that reads the head name in ${cx.funcName}`,
+    );
+  const isConst = (init.flags & ts.NodeFlags.Const) !== 0;
+  return ts.isIdentifier(head)
+    ? (value, bodyCx) => bindLocalName(decl, head.text, value, isConst, bodyCx)
+    : (value, bodyCx) => lowerBindingPattern(head, value, isConst, bodyCx);
 }
 
 /**
@@ -12775,6 +12817,32 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   return storeIdentifierWrite(id, target, { source: rhs, lower: (type) => lowerExpr(rhs, cx, type) }, cx);
 }
 
+/**
+ * (#8113) Evaluate the reference of a DestructuringAssignmentTarget (or a for-of head's LeftHandSideExpression) on the
+ * Prepared lane: an identifier's binding, or a member of a dynamic receiver (its receiver, then its key). The answer
+ * is its PutValue of a dynamic value.
+ */
+function assignmentTargetReference(target: ts.Expression, cx: LowerCtx): (value: IrValueId) => void {
+  const lhs = peelParensExpr(target);
+  if (ts.isIdentifier(lhs)) {
+    refuseImmutableWrite(lhs, "assignment to", cx);
+    // The Prepared lane's resolver reads a write's value only as the mark of a write (`resolveBinding` in
+    // program-source-units.ts); the store checks the dynamic value against the binding's storage.
+    const write = identifierWriteTarget(lhs, lhs, cx) ?? refuseUndeclaredWrite(lhs, cx);
+    return (value) => void storeIdentifierWrite(lhs, write, { dynamic: value }, cx);
+  }
+  const member =
+    (ts.isPropertyAccessExpression(lhs) || ts.isElementAccessExpression(lhs)) && !lhs.questionDotToken
+      ? dynamicMember(lhs, lowerExpr(lhs.expression, cx, irDynamic()), cx)
+      : undefined;
+  if (member === undefined)
+    demoteToLegacy(
+      "property-write-unsupported",
+      `ir/from-ast: destructuring assignment target ${ts.SyntaxKind[lhs.kind]} is not a name or a dynamic member (${cx.funcName})`,
+    );
+  return (value) => cx.builder.emitDynMemberSet(member.target, member.key, value, member.sloppy);
+}
+
 /** (#7377) Where an identifier write stores: a binding in scope, or a module binding the resolver proved writable. */
 type IdentifierWriteTarget =
   | { readonly kind: "scope"; readonly binding: ScopeBinding }
@@ -12784,12 +12852,12 @@ type IdentifierWriteTarget =
 /**
  * (#7377) The value an identifier write stores: `lower` produces it with the target's type as its hint, and `source`
  * is the expression it is taken from (an assignment's right-hand side, or a for-in head, whose key is already on its
- * carrier), which the storage boxing and string-encoding facts read.
+ * carrier), which the storage boxing and string-encoding facts read. (#8113) A pattern element's or a for-of step's
+ * value is `dynamic`, lowered before the write: no source fact holds for it, and it needs no boxing.
  */
-interface IdentifierWriteValue {
-  readonly source: ts.Expression;
-  readonly lower: (type: IrType) => IrValueId;
-}
+type IdentifierWriteValue =
+  | { readonly source: ts.Expression; readonly lower: (type: IrType) => IrValueId }
+  | { readonly dynamic: IrValueId };
 
 /**
  * (#7377) The binding a write of `id` stores into, or `undefined` when `id` names none. (#2856 Capability C) A module
@@ -12841,20 +12909,29 @@ function storeIdentifierWrite(
   value: IdentifierWriteValue,
   cx: LowerCtx,
 ): IrValueId {
-  const rhs = value.source;
+  const rhs = "source" in value ? value.source : undefined;
+  const lower = "source" in value ? value.lower : () => value.dynamic;
+  /** `box(source)` for a value lowered from its source; one lowered before the write is dynamic already. */
+  const fromSource = (lowered: IrValueId, box: (source: ts.Expression) => IrValueId) =>
+    rhs === undefined ? lowered : box(rhs);
   if (target.kind === "script-property") {
     const { target, key, sloppy } = scriptProperty(id.text, cx);
-    const result = value.lower(irDynamic());
+    const result = lower(irDynamic());
     // (#7372 slice 3) Strict PutValue of an unresolvable name throws (§6.2.5.6 step 3.a); tested after the right side,
     // as V8 does, where the spec resolves the reference first.
     if (!sloppy) throwIfUnresolvable(id, { target, key }, cx);
-    cx.builder.emitDynMemberSet(target, key, boxDynamicStoreOperand(result, rhs, cx), sloppy);
+    cx.builder.emitDynMemberSet(
+      target,
+      key,
+      fromSource(result, (source) => boxDynamicStoreOperand(result, source, cx)),
+      sloppy,
+    );
     return result;
   }
   if (target.kind === "module") {
     const writable = target.binding;
-    const result = value.lower(writable.type);
-    const newValue = boxForDynamicStorage(result, writable.type, rhs, cx);
+    const result = lower(writable.type);
+    const newValue = fromSource(result, (source) => boxForDynamicStorage(result, writable.type, source, cx));
     const newType = cx.builder.typeOf(newValue);
     if (!moduleStorageCompatible(newType, writable.type)) {
       demoteToLegacy(
@@ -12869,8 +12946,8 @@ function storeIdentifierWrite(
   const binding = target.binding;
   // (#3142 Slice 2) Module-scope binding — write the legacy global.
   if (binding.kind === "moduleGlobal") {
-    const result = value.lower(binding.type);
-    const newValue = boxForDynamicStorage(result, binding.type, rhs, cx);
+    const result = lower(binding.type);
+    const newValue = fromSource(result, (source) => boxForDynamicStorage(result, binding.type, source, cx));
     const newType = cx.builder.typeOf(newValue);
     if (!moduleStorageCompatible(newType, binding.type)) {
       demoteToLegacy(
@@ -12879,21 +12956,25 @@ function storeIdentifierWrite(
       );
     }
     cx.builder.emitGlobalSet(binding.globalRef, newValue);
-    cx.scope.set(id.text, { ...binding, stringEncoding: inferStringEncoding(rhs, cx) });
+    cx.scope.set(id.text, { ...binding, stringEncoding: rhs && inferStringEncoding(rhs, cx) });
     return result;
   }
   if (binding.kind === "mappedParameter") {
-    const newValue = value.lower(irDynamic());
-    const stored = functionObjects.concreteIntoDynamic(newValue, rhs, functionObjectLoweringHost(cx));
+    const newValue = lower(irDynamic());
+    const stored = fromSource(newValue, (source) =>
+      functionObjects.concreteIntoDynamic(newValue, source, functionObjectLoweringHost(cx)),
+    );
     argumentObject.writeParameter(binding.cell, stored, cx.builder);
     return newValue;
   }
   if (binding.kind === "local" && binding.type.kind === "boxed") {
-    const newValue = value.lower(binding.type.inner);
+    const newValue = lower(binding.type.inner);
     // (#7354 L0c) A cell of the dynamic value (the Prepared lane's) stores the value in the carrier.
     const stored =
       binding.type.inner.kind === "dynamic"
-        ? functionObjects.concreteIntoDynamic(newValue, rhs, functionObjectLoweringHost(cx))
+        ? fromSource(newValue, (source) =>
+            functionObjects.concreteIntoDynamic(newValue, source, functionObjectLoweringHost(cx)),
+          )
         : newValue;
     const newType = cx.builder.typeOf(stored);
     if (!irTypeAssignable(newType, binding.type.inner)) {
@@ -12906,7 +12987,7 @@ function storeIdentifierWrite(
     return newValue;
   }
   if (binding.kind === "withField") {
-    const newValue = value.lower(binding.type);
+    const newValue = lower(binding.type);
     if (!irTypeAssignable(cx.builder.typeOf(newValue), binding.type)) {
       demoteToLegacy(
         "property-write-unsupported",
@@ -12922,6 +13003,9 @@ function storeIdentifierWrite(
   // (#3741) invariant W — an i32-promoted slot's RHS lowers DIRECTLY to an
   // exact i32; it is never an f64 that we then truncate.
   if (binding.i32Storage) {
+    // invariant (producer-promise): `planI32Slots` promotes no name a pattern or a for-of head writes — #8113.
+    if (rhs === undefined)
+      throw new Error(`ir/from-ast: dynamic write to the i32 slot of "${id.text}" (${cx.funcName})`);
     const written = writePromotedI32Slot(binding.slotIndex, rhs, cx, id.text);
     const type = asVal(cx.builder.typeOf(written));
     return type?.kind === "i32" && type.boolean === true
@@ -12935,14 +13019,15 @@ function storeIdentifierWrite(
   // underlying ValType, which `asType` agrees with at the Wasm
   // level (the asType invariant guarantees this).
   const logicalType = binding.asType ?? binding.type;
-  const result = value.lower(logicalType);
-  const newValue = boxForDynamicStorage(result, logicalType, rhs, cx);
+  const result = lower(logicalType);
+  const newValue = fromSource(result, (source) => boxForDynamicStorage(result, logicalType, source, cx));
   const newType = cx.builder.typeOf(newValue);
   // (#7144) `slotWriteVerdict` decides the families (it alone refuses `void x`
   // into an f64 slot, two f64s to `irTypeAssignable`); a match that needs
   // representation identity (vec element type, class shape) is then `irTypeAssignable`'s.
   if (
-    slotWriteVerdict(irOperandFamily(logicalType, id), irOperandFamily(newType, rhs)) === "inadmissible" ||
+    slotWriteVerdict(irOperandFamily(logicalType, id), rhs ? irOperandFamily(newType, rhs) : "dynamic") ===
+      "inadmissible" ||
     !irTypeAssignable(newType, logicalType)
   ) {
     demoteToLegacy(
@@ -12951,7 +13036,7 @@ function storeIdentifierWrite(
     );
   }
   cx.builder.emitSlotWrite(binding.slotIndex, newValue);
-  cx.scope.set(id.text, { ...binding, stringEncoding: inferStringEncoding(rhs, cx) });
+  cx.scope.set(id.text, { ...binding, stringEncoding: rhs && inferStringEncoding(rhs, cx) });
   return result;
 }
 
@@ -14553,14 +14638,28 @@ function lowerCompoundAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): 
   return claimed ? lowerCompoundTarget(expr, cx) : null;
 }
 
+/**
+ * `target = v` as a value (the right side's): a name, a member, or (#8113) on the Prepared lane an assignment pattern;
+ * `null` for any other target.
+ */
+function lowerAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
+  const { left, right } = expr;
+  if (ts.isIdentifier(left)) return lowerIdentifierAssignment(left, right, cx);
+  if (ts.isPropertyAccessExpression(left)) return lowerPropertyAssignment(expr, cx);
+  if (ts.isElementAccessExpression(left)) return lowerElementStore(left, right, cx);
+  if (!isAssignmentPattern(left) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return null;
+  const source = lowerDynamicStoreOperand(right, cx);
+  lowerDynamicAssignment(left, source, cx);
+  return source;
+}
+
 function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrValueId {
   const op = expr.operatorToken.kind;
   const compound = lowerCompoundAssignmentValue(expr, cx);
   if (compound !== null) return compound;
   if (op === ts.SyntaxKind.EqualsToken) {
-    if (ts.isIdentifier(expr.left)) return lowerIdentifierAssignment(expr.left, expr.right, cx);
-    if (ts.isPropertyAccessExpression(expr.left)) return lowerPropertyAssignment(expr, cx);
-    if (ts.isElementAccessExpression(expr.left)) return lowerElementStore(expr.left, expr.right, cx);
+    const assigned = lowerAssignmentValue(expr, cx);
+    if (assigned !== null) return assigned;
   }
   const preparedConcat = lowerPreparedAsyncConcat(expr, cx);
   if (preparedConcat !== null) return preparedConcat;

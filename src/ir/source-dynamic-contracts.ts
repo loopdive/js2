@@ -51,6 +51,7 @@ import { isClassDefinition } from "../shared/class-syntax.js";
 import { isNewTargetObserver } from "../shared/new-target-reads.js";
 import { realmObjectOf } from "./program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
+import { isTypedByAssignmentPattern } from "./destructuring-pattern-shape.js";
 import {
   unboundProgramGlobal,
   type UnboundGlobalName,
@@ -930,7 +931,11 @@ function refuseImplicitDynamicFlows(
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
     const converted = ts.isCallExpression(node.parent) && node.parent.expression !== node && converts(node.parent);
     const exempt = (e: ts.Expression) =>
-      passedOn(e) || converted || (ts.isCallExpression(e) && converts(e)) || realmBuiltinOperand(e, globals);
+      passedOn(e) ||
+      converted ||
+      (ts.isCallExpression(e) && converts(e)) ||
+      realmBuiltinOperand(e, globals) ||
+      isTypedByAssignmentPattern(e);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (

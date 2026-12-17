@@ -145,7 +145,7 @@ it(
   "an object rest element, a var for-of head, a write to a const leaf and a leaf sharing a function's name are refused by name",
   async () => {
     expect(await refusal(`function f(o) { var { a, ...r } = o; return a; } var out = f({ a: 1 });`)).toContain(
-      "object rest element in a dynamic binding pattern",
+      "object rest element in a dynamic destructuring pattern",
     );
     expect(await refusal(`function f(o) { for (var [a] of o) return a; } var out = f([[1]]);`)).toContain(
       "for-of over a dynamic value with a var head",
