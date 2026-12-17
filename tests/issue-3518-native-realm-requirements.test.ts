@@ -323,6 +323,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%TypedArray.prototype.toSorted%",
       "%TypedArray.prototype.values%",
       "%TypedArray.prototype.with%",
+      // (#8098) %TypedArray%'s statics, each constructing from its `this`
+      "%TypedArray.from%",
+      "%TypedArray.of%",
       "%Int8Array%",
       "%Uint8Array%",
       "%Int16Array%",

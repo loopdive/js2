@@ -9,7 +9,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, type TypedArrayMethod } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayCallback } from "./dynamic-array-callback.js";
+import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import type { ElementsOf } from "./dynamic-array-like.js";
@@ -18,6 +18,7 @@ import { indexLoop } from "./dynamic-index-loop.js";
 import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
+import { typedArrayFilter, typedArrayMap, typedArraySlice, typedArraySubarray } from "./dynamic-typed-array-copies.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { carried, numberConst } from "./dynamic-value-types.js";
 
@@ -38,8 +39,8 @@ export const arrayLength = (object: IrValueId, result: IrValueId): IrInstr =>
 
 /**
  * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. `receive`
- * has no `onString` case, as ValidateTypedArray answers a String's TypeError before any element is read. Only the
- * algorithms that create no result take it: filter's ArraySpeciesCreate is TypedArraySpeciesCreate here (§23.2.4.1).
+ * has no `onString` case, as ValidateTypedArray answers a String's TypeError before any element is read. (#8098) map
+ * and filter take it with their own visits, which create their result by TypedArraySpeciesCreate (§23.2.4.1).
  */
 const typedArrayElements: ElementsOf = (b, call, method) => ({
   receive: (body, result) => validateTypedArray(b, call, method, body(call.receiver), result),
@@ -50,13 +51,13 @@ const typedArrayElements: ElementsOf = (b, call, method) => ({
  * %TypedArray.prototype%.fill (§23.2.3.9): ToNumber of the value once, the relative start and end, then each element
  * between them written; the receiver is the answer.
  */
-const fill: Algorithm = (b, call, result) => {
+const fill = (b: ObjectStaticBuilders, call: BuiltinCall): Arm => {
   const {
     instr,
     receiver,
     args: [value, start, end],
   } = call;
-  const write: Arm = (r) => {
+  return (r) => {
     const [length, number, from] = [b.fresh(), b.fresh(), b.fresh()];
     const to = relativeEnd(b, instr, end, length);
     return [
@@ -70,15 +71,27 @@ const fill: Algorithm = (b, call, result) => {
       carried(receiver, r),
     ];
   };
-  return validateTypedArray(b, call, "fill", write, result);
 };
+
+/** The algorithm of the method `name` that runs `whole` of the validated receiver. */
+const validated =
+  (name: TypedArrayMethod, whole: (b: ObjectStaticBuilders, call: BuiltinCall) => Arm): Algorithm =>
+  (b, call, result) =>
+    validateTypedArray(b, call, name, whole(b, call), result);
 
 const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["every", arrayCallback("every", typedArrayElements)],
-  ["fill", fill],
+  ["fill", validated("fill", fill)],
+  ["filter", callbackMethod("filter", typedArrayFilter, typedArrayElements)],
+  ["find", arrayCallback("find", typedArrayElements)],
+  ["findIndex", arrayCallback("findIndex", typedArrayElements)],
   ["forEach", arrayCallback("forEach", typedArrayElements)],
   ["indexOf", arrayIndexOf(typedArrayElements)],
   ["join", arrayJoin(typedArrayElements)],
+  ["map", callbackMethod("map", typedArrayMap, typedArrayElements)],
+  ["slice", validated("slice", typedArraySlice)],
+  ["some", arrayCallback("some", typedArrayElements)],
+  ["subarray", validated("subarray", typedArraySubarray)],
 ]);
 
 /** The %TypedArray.prototype% method `name` called on the receiver of `call`, into the carrier `result`. */

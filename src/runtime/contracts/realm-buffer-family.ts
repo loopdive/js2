@@ -80,7 +80,9 @@ export const TYPED_ARRAY_PROTOTYPE_ID = "%TypedArray.prototype%";
 /**
  * The realm contracts the TypedArrays' functions serve: construction, a view's window, the write of a converted
  * element, the element index a key names on an object (`typed-array-key`, the integer-indexed exotic object's
- * CanonicalNumericIndexString), a TypedArray's builtinTag and (#8070) its [[ArrayLength]] (`typed-array-count`).
+ * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`) and the
+ * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
+ * offset of an element).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",
@@ -90,6 +92,9 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-key",
   "js.object.typed-array-tag",
   "js.object.typed-array-count",
+  "js.object.typed-array-element",
+  "js.object.typed-array-buffer",
+  "js.object.typed-array-byte-offset",
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([...BUFFER_CONTRACTS, ...TYPED_ARRAY_CONTRACTS]);
@@ -128,6 +133,10 @@ export const TYPED_ARRAY_METHOD_LENGTHS = Object.freeze({
 } as const);
 export type TypedArrayMethod = keyof typeof TYPED_ARRAY_METHOD_LENGTHS;
 export const TYPED_ARRAY_METHODS = Object.freeze(Object.keys(TYPED_ARRAY_METHOD_LENGTHS) as TypedArrayMethod[]);
+/** (#8098) %TypedArray%'s statics (§23.2.2) and their `length`: each constructs its result from its `this`. */
+export const TYPED_ARRAY_STATIC_LENGTHS = Object.freeze({ from: 1, of: 0 } as const);
+export type TypedArrayStatic = keyof typeof TYPED_ARRAY_STATIC_LENGTHS;
+export const TYPED_ARRAY_STATICS = Object.freeze(Object.keys(TYPED_ARRAY_STATIC_LENGTHS) as TypedArrayStatic[]);
 const bufferGetterIds = (owners: readonly BufferAccessorOwner[]): readonly string[] =>
   owners.flatMap((owner) => BUFFER_ACCESSORS[owner].map((name) => bufferGetterId(owner, name)));
 export const BUFFER_GETTER_IDS = bufferGetterIds(BUFFER_CONSTRUCTORS);
@@ -136,8 +145,12 @@ export const TYPED_ARRAY_BASE_IDS: readonly string[] = Object.freeze([
   ...["TypedArray", ...TYPED_ARRAY_CONSTRUCTORS].flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   ...bufferGetterIds(["TypedArray"]),
 ]);
-/** Every row of the TypedArrays: the base and (#8070) %TypedArray.prototype%'s methods, held as the program reads them. */
+/**
+ * Every row of the TypedArrays: the base, (#8070) %TypedArray.prototype%'s methods and (#8098) %TypedArray%'s statics,
+ * held as the program reads them.
+ */
 export const TYPED_ARRAY_ROW_IDS: readonly string[] = Object.freeze([
   ...TYPED_ARRAY_BASE_IDS,
+  ...TYPED_ARRAY_STATICS.map((name) => `%TypedArray.${name}%`),
   ...TYPED_ARRAY_METHODS.map((name) => `%TypedArray.prototype.${name}%`),
 ]);
