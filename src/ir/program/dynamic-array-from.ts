@@ -169,9 +169,10 @@ const fromArrayLike =
   };
 
 /**
- * GetMethod(`items`, @@iterator) by the kind of `items` (§23.1.2.1 steps 4-5, (#8098) §23.2.2.1 steps 5-6): an object (a
- * function too) by its `@@iterator` (`iteratorMethodOf`), `iterated` or `arrayLike` of it; `undefined` and `null` are
- * GetMethod's TypeError; a String's code points and a primitive's wrapper are the run-time abort for `what`.
+ * GetMethod(`items`, @@iterator) by the kind of `items` (§23.1.2.1 steps 4-5, (#8098) §23.2.2.1 steps 5-6): an
+ * object (a function too) by its `@@iterator` (`iteratorMethodOf`), `iterated` or `arrayLike` of it; `undefined` and
+ * `null` are GetMethod's TypeError; a String's code points and a primitive's wrapper are the run-time abort for
+ * `what`.
  */
 export function iterableOrArrayLike(
   b: ObjectStaticBuilders,

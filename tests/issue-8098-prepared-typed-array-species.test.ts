@@ -77,3 +77,47 @@ it(
   },
   SLOW,
 );
+
+it(
+  "a built-in species constructor, whose construction Node answers with a TypeError, is refused by name",
+  async () => {
+    const calls = [
+      ["Array", "map(function () { return 0; })"],
+      ["Array", "slice()"],
+      ["Array", "subarray(0)"],
+      ["Array", "filter(function () { return true; })"],
+      ["Map", "slice()"],
+      ["Promise", "map(function () { return 0; })"],
+      ["ArrayBuffer", "subarray(1)"],
+      ["RegExp", "filter(function () { return true; })"],
+    ];
+    for (const [ctor, call] of calls)
+      await abortsAtRunTime(
+        `var a = new Int8Array(2); a.constructor = ${ctor};
+try { a.${call}; } catch (e) { if (!(e instanceof TypeError)) throw e; }`,
+        runnerOptions(),
+        "TypedArraySpeciesCreate with a built-in constructor",
+      );
+  },
+  SLOW,
+);
+
+it(
+  "%TypedArray%.from and .of test IsConstructor of `this` before reading the source",
+  async () =>
+    agrees(`var log = "";
+var src = { get length() { log += "L"; return 1; }, get 0() { log += "0"; return 1; } };
+function t(f) { try { f(); return "ok"; } catch (e) { return e.constructor === TypeError ? "T" : "?"; } }
+var out = t(function () { return Int8Array.from.call(Math.abs, src); }) + log +
+  t(function () { return Uint8Array.from.call(() => 0, src); }) + log + t(function () { return Int8Array.of.call(Math.abs, 1); }) +
+  t(function () { return Int8Array.from.call(Int16Array, src); }) + log;`),
+  SLOW,
+);
+
+it(
+  "IsConstructor of `this` in a program without a function of its own",
+  async () =>
+    agrees(`var out = Int8Array.from([1, 2]).join() + Int16Array.of(3, 4).join() + new Int8Array([1, 2, 3]).slice(1).join();
+try { Int8Array.from.call(Math.abs, [1]); } catch (e) { out += e instanceof TypeError; }`),
+  SLOW,
+);

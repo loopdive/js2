@@ -10,12 +10,12 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
-import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { getIndex, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { iteratorMethodOf, type IteratedLength } from "./dynamic-for-of.js";
 import { toIndex } from "./dynamic-buffer.js";
 import { indexLoop } from "./dynamic-index-loop.js";
-import { fromBuffer, realmElementOf, setTypedArrayElement } from "./dynamic-typed-array-elements.js";
+import { allocated, fromBuffer, realmElementOf, setTypedArrayElement } from "./dynamic-typed-array-elements.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
@@ -24,20 +24,10 @@ import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-
 
 type Arm = (result: IrValueId) => IrInstr[];
 
-/** Each index below the Number `length` of `source` (`each` given its key), in order. */
-const eachIndex = (
-  b: ObjectStaticBuilders,
-  length: IrValueId,
-  each: (index: IrValueId, key: IrValueId) => IrInstr[],
-): IrInstr[] => {
+/** Each index below the Number `length` of a source, in order. */
+const eachIndex = (b: ObjectStaticBuilders, length: IrValueId, each: (index: IrValueId) => IrInstr[]): IrInstr[] => {
   const zero = b.fresh();
-  return [
-    numberConst(0, zero),
-    ...indexLoop(b, "typed array source index", zero, length, (index) => {
-      const key = b.fresh();
-      return [...indexKey(b, index, key), ...each(index, key)];
-    }),
-  ];
+  return [numberConst(0, zero), ...indexLoop(b, "typed array source index", zero, length, each)];
 };
 
 /**
@@ -54,13 +44,10 @@ function fromArrayLike(
   const length = b.fresh();
   return [
     ...lengthOfArrayLike(b, instr, source, length).instrs,
-    realmCall("js.object.create-typed-array", [length, element], result),
-    ...eachIndex(b, length, (index, key) => {
+    ...allocated(length)(element)(result),
+    ...eachIndex(b, length, (index) => {
       const value = b.fresh();
-      return [
-        realmCall("js.object.get", [source, key, source], value),
-        ...setTypedArrayElement(b, instr, result, index, value),
-      ];
+      return [...getIndex(b, source, index, value), ...setTypedArrayElement(b, instr, result, index, value)];
     }),
   ];
 }
@@ -80,9 +67,10 @@ export function listOf(
   return [
     ...lengthOf(source, length),
     realmCall("js.object.create-array", [length], result),
-    ...eachIndex(b, length, (_, key) => {
-      const [value, ok] = [b.fresh(), b.fresh()];
+    ...eachIndex(b, length, (index) => {
+      const [key, value, ok] = [b.fresh(), b.fresh(), b.fresh()];
       return [
+        ...indexKey(b, index, key),
         realmCall("js.object.get", [source, key, source], value),
         realmCall("js.object.set", [result, key, value, result], ok),
       ];
@@ -134,7 +122,7 @@ function typedArrayConstruction(
   const first = args[0];
   const ofLength: Arm = (r) => {
     const length = b.fresh();
-    return [...toIndex(b, instr, first, length), realmCall("js.object.create-typed-array", [length, element], r)];
+    return [...toIndex(b, instr, first, length), ...allocated(length)(element)(r)];
   };
   if (first === undefined) return ofLength(result);
   return b.kindChain(

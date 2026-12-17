@@ -4,8 +4,8 @@ title: "Prepared IR path: %TypedArray%.from/of, TypedArraySpeciesCreate (map, fi
 status: done
 assignee: ttraenkler/claude
 created: 2026-12-16
-updated: 2026-12-16
-completed: 2026-12-16
+updated: 2026-12-17
+completed: 2026-12-17
 priority: high
 horizon: s
 feasibility: medium
@@ -58,12 +58,18 @@ directories (`.tmp/sub8.txt`, 125 files). See Result.
   `dynamic-array-species.ts`): a realm constructor allocates by element type; %TypedArray% is its [[Construct]]'s
   TypeError; any other constructor is constructed (`constructOr`) and its result validated (brand, length).
   SpeciesConstructor reads `constructor` once: `undefined` is the exemplar's own type, a realm constructor its own,
-  %TypedArray% the TypeError, any other object the default unless the program can name `Symbol`, where its own
-  @@species is the named abort (`unlessSymbolProtocol`, as ArraySpeciesCreate).
-- **from / of** (`dynamic-typed-array-from.ts`, new, beside `dynamic-array-from.ts`): reuse Array.from's steps, which
+  %TypedArray% the TypeError (one `unlessAbstract` for both operations), any other built-in function the named abort
+  (`unlessBuiltin`: the realm models no @@species, and %Array%, %Map%, %Promise%, … answer themselves, whose
+  construction is the TypeError), any other object the default unless the program can name `Symbol`, where its own
+  @@species is the named abort (`unlessSymbolProtocol`, as ArraySpeciesCreate). The allocation of a length is one
+  `allocated` Creation (`dynamic-typed-array-elements.ts`) for the constructor, the copies and TypedArrayCreate.
+- **from / of** (`dynamic-typed-array-from.ts`, new, beside `dynamic-array-from.ts`): IsConstructor of `this` before
+  the source is read (`whereConstructor`, `dynamic-function-operations.ts`: the realm's IsConstructor bit, shared with
+  Reflect.construct's newTarget test, and `constructValue`, `new`'s steps, for TypedArrayCreate); reuse Array.from's steps, which
   this change exports instead of copying: `mapperOf` (mapfn validation and call, was inline in `arrayFrom`) and
   `iterableOrArrayLike` (GetMethod(@@iterator) by kind, was `fromItems`); `listOf` (IterableToList, the constructor's)
-  and `callArguments` (`dynamic-index-loop.ts`: the argument count and visit Array.of had inline).
+  and `callArguments` (`dynamic-index-loop.ts`: the argument count and visit Array.of had inline). Get of an index is
+  `getIndex` (`dynamic-array-like.ts`, beside `indexKey`).
 - **Methods** (`dynamic-typed-array-copies.ts`, new): `map` and `filter` as `Iteration`s of the shared callback method
   (`callbackMethod`, `dynamic-array-callback.ts`), filter over Array.prototype.filter's own selection (`selectInto`,
   extracted) into a list before TypedArraySpeciesCreate; `slice` and `subarray` over `relativeRange`
@@ -108,12 +114,18 @@ What blocks the subset's other files (branch run, 73 not passing):
 - %TypedArray.prototype%'s remaining keys (`@@iterator`, `@@toStringTag`, `toString`): 7; internal methods #7978
   refuses: 2; others (Reflect, class extends, the global object): 1-2 each.
 
-Known gap (named, not silent): a `this` of `from` / `of` that is a function without [[Construct]] gets
-IsConstructor's TypeError when TypedArrayCreate constructs it, after the source is read, instead of before (step 2):
-only the order of the program's observable source reads differs.
+Refused by name: a built-in function other than the TypedArray constructors as the species constructor
+(`TypedArraySpeciesCreate with a built-in constructor`; Node answers a TypeError for %Array%, %Map%, %Promise%,
+%RegExp%, %ArrayBuffer%; no test262 file of the four methods sets one), a program @@species, and IsConstructor of a
+bound `this` of `from` / `of`.
+
+Out of scope: Array.prototype's `some`, `find` and `findIndex`. This change writes their algorithms (shared with
+%TypedArray.prototype%) but registers them for TypedArrays only; registering them for Array adds catalog rows and
+rungs to every program that holds the Array family, so it is its own change with its own ES5 guard:
+[#8100](8100-prepared-array-some-find-findindex.md).
 
 Next slices: (1) `set`, `copyWithin`, `lastIndexOf`, `reduce` / `reduceRight`, `reverse`, `includes` over the same
-`Elements` seam (Array.prototype's own algorithms where the specification shares them); (2) the IsConstructor test
-of `from` / `of` before the source; (3) once the iterator protocol lands, re-measure: most method files then run.
+`Elements` seam (Array.prototype's own algorithms where the specification shares them); (2) once the iterator
+protocol lands, re-measure: most method files then run.
 
 Test: `tests/issue-8098-prepared-typed-array-species.test.ts`.

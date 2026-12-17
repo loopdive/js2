@@ -9,27 +9,15 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { selectInto, type Iteration } from "./dynamic-array-callback.js";
-import { indexKey } from "./dynamic-array-like.js";
+import { getIndex, indexKey } from "./dynamic-array-like.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import { relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { fromBuffer, setTypedArrayElement } from "./dynamic-typed-array-elements.js";
-import { typedArraySpeciesCreate, type Creation } from "./dynamic-typed-array-species.js";
+import { allocated, fromBuffer, setTypedArrayElement, type Creation } from "./dynamic-typed-array-elements.js";
+import { typedArraySpeciesCreate } from "./dynamic-typed-array-species.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { F64, carried } from "./dynamic-value-types.js";
-
-/** A new TypedArray of `length` elements. */
-const ofLength =
-  (length: IrValueId): Creation =>
-  (element) =>
-  (r) => [realmCall("js.object.create-typed-array", [length, element], r)];
-
-/** Get(`object`, ToString(`index`)) into `value`. */
-function elementAt(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
-  const key = b.fresh();
-  return [...indexKey(b, index, key), realmCall("js.object.get", [object, key, object], value)];
-}
 
 /**
  * Each element of `source` from `from` below `to`, Set on `target` at its index less `from`: the copy of slice and of
@@ -46,7 +34,7 @@ function copyElements(
   return indexLoop(b, name, from, to, (index) => {
     const [value, at] = [b.fresh(), b.fresh()];
     return [
-      ...elementAt(b, source, index, value),
+      ...getIndex(b, source, index, value),
       { kind: "binary", op: "f64.sub", lhs: index, rhs: from, result: at, resultType: F64 },
       ...setTypedArrayElement(b, instr, target, at, value),
     ];
@@ -58,7 +46,7 @@ export const typedArrayMap: Iteration = (b, instr, v, length, result) => {
   const target = b.fresh();
   return [
     ...v.start,
-    ...typedArraySpeciesCreate(b, instr, v.object, ofLength(length), target),
+    ...typedArraySpeciesCreate(b, instr, v.object, allocated(length), target),
     ...indexLoop(b, "map index", v.zero, length, (index) => {
       const [key, value, mapped] = [b.fresh(), b.fresh(), b.fresh()];
       return [
@@ -84,7 +72,7 @@ export const typedArrayFilter: Iteration = (b, instr, v, length, result) => {
     realmCall("js.object.create-array", [v.zero], kept),
     ...selection.instrs,
     readSlot(selection.next, count),
-    ...typedArraySpeciesCreate(b, instr, v.object, ofLength(count), target),
+    ...typedArraySpeciesCreate(b, instr, v.object, allocated(count), target),
     ...copyElements(b, instr, "filter copy index", kept, [v.zero, count], target),
     carried(target, result),
   ];
@@ -107,7 +95,7 @@ export const typedArraySlice =
     return [
       realmCall("js.object.typed-array-count", [receiver], length),
       ...range.instrs,
-      ...typedArraySpeciesCreate(b, instr, receiver, ofLength(range.count), target),
+      ...typedArraySpeciesCreate(b, instr, receiver, allocated(range.count), target),
       ...copyElements(b, instr, "slice index", receiver, [range.from, range.to], target),
       carried(target, r),
     ];

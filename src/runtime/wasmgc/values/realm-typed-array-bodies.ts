@@ -338,7 +338,7 @@ export function buildTypedArrayCountDefinition(d: RealmTypedArrayOperands): Defi
   return { locals: [], body: [...elementCount(d, carrierOf(d, 0)), { op: "f64.convert_i32_s" }] };
 }
 
-/** (#8098) `js.object.typed-array-element(typedArray) -> element`: its element type, as `create-typed-array` takes it. */
+/** (#8098) `js.object.typed-array-element(typedArray) -> element`: its element type, as `create-typed-array` takes. */
 export function buildTypedArrayElementDefinition(d: RealmTypedArrayOperands): Definition {
   return { locals: [], body: [...carrierOf(d, 0), field(d, BUFFER_FIELD.element)] };
 }
@@ -350,7 +350,8 @@ export function buildTypedArrayBufferDefinition(d: RealmTypedArrayOperands): Def
 
 /**
  * (#8098) `js.object.typed-array-byte-offset(typedArray, index) -> byteOffset`: the byte offset in its buffer of the
- * element at `index`, an integral Number no greater than its [[ArrayLength]]: [[ByteOffset]] + `index` × its element size.
+ * element at `index`, an integral Number no greater than its [[ArrayLength]]: [[ByteOffset]] + `index` × its element
+ * size.
  */
 export function buildTypedArrayByteOffsetDefinition(d: RealmTypedArrayOperands): Definition {
   return {

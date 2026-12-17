@@ -6,32 +6,25 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { iterableOrArrayLike, mapperOf, type Mapping } from "./dynamic-array-from.js";
+import { whereConstructor } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { listOf } from "./dynamic-typed-array.js";
 import { setTypedArrayElement } from "./dynamic-typed-array-elements.js";
 import { typedArrayCreate } from "./dynamic-typed-array-species.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import { carried, numberConst } from "./dynamic-value-types.js";
 
 const FROM = "%TypedArray%.from";
 const OF = "%TypedArray%.of";
 
-/**
- * `then` where the `this` of `call` is a function, else IsConstructor's TypeError (step 2). A function without
- * [[Construct]] is TypedArrayCreate's TypeError, once the source is read.
- */
+/** `then` where the `this` of `call` is a constructor, else IsConstructor's TypeError (step 2), before any read. */
 function constructorThis(b: ObjectStaticBuilders, call: BuiltinCall, method: string, then: Arm): Arm {
-  const { instr, receiver } = call;
-  const notConstructor: Arm = (r) => typeErrorAnswer(b, instr, `${method}: \`this\` is not a constructor`, r);
-  if (!b.kinds.kindsOf(receiver).includes("function")) return notConstructor;
-  return (r) => {
-    const isFunction = b.holds(instr, receiver, ["function"]);
-    return [...isFunction.instrs, b.branch(isFunction.cond, then, notConstructor, r, CARRIER)];
-  };
+  const notConstructor: Arm = (r) => typeErrorAnswer(b, call.instr, `${method}: \`this\` is not a constructor`, r);
+  return whereConstructor(b.functionOperations, call.instr, call.receiver, then, notConstructor);
 }
 
 /**
@@ -47,10 +40,9 @@ const filled =
       ...typedArrayCreate(b, call.instr, call.receiver, length)(target),
       numberConst(0, zero),
       ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
-        const [key, value, mapped] = [b.fresh(), b.fresh(), b.fresh()];
+        const [value, mapped] = [b.fresh(), b.fresh()];
         return [
-          ...indexKey(b, index, key),
-          realmCall("js.object.get", [items, key, items], value),
+          ...getIndex(b, items, index, value),
           ...map(value, index, mapped),
           ...setTypedArrayElement(b, call.instr, target, index, mapped),
         ];

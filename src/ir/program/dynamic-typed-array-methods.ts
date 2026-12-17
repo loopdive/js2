@@ -39,8 +39,8 @@ export const arrayLength = (object: IrValueId, result: IrValueId): IrInstr =>
 
 /**
  * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. `receive`
- * has no `onString` case, as ValidateTypedArray answers a String's TypeError before any element is read. (#8098) map and
- * filter take it with their own visits, which create their result by TypedArraySpeciesCreate (§23.2.4.1).
+ * has no `onString` case, as ValidateTypedArray answers a String's TypeError before any element is read. (#8098) map
+ * and filter take it with their own visits, which create their result by TypedArraySpeciesCreate (§23.2.4.1).
  */
 const typedArrayElements: ElementsOf = (b, call, method) => ({
   receive: (body, result) => validateTypedArray(b, call, method, body(call.receiver), result),

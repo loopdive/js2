@@ -14,13 +14,16 @@ import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf 
  * §23.1.3.15 / §23.1.3.6 / §23.1.3.8, and (#8070) §23.2.3.15 / §23.2.3.9 over `elementsOf`. Snapshot length before
  * checking IsCallable, then inspect each live property; filter creates its result (ArraySpeciesCreate) after the check
  * and before the first visit. Filter takes only `arrayLikeElements`: a TypedArray's filter creates its result by
- * TypedArraySpeciesCreate instead. (#8098) some, find and findIndex (§23.1.3.29, §23.1.3.9-10), which %TypedArray.prototype%
- * shares, and {@link callbackMethod} for a TypedArray's own `iteration` (map, filter).
+ * TypedArraySpeciesCreate instead. (#8098) some, find and findIndex (§23.1.3.29, §23.1.3.9-10), which
+ * %TypedArray.prototype% shares, and {@link callbackMethod} for a TypedArray's own `iteration` (map, filter).
  */
 export const arrayCallback = (method: Method, elementsOf: ElementsOf) =>
   callbackMethod(method, METHODS[method], elementsOf);
 
-/** The callback method `method`: its receiver step, the length read once, IsCallable of the callback, then `iteration`. */
+/**
+ * The callback method `method`: its receiver step, the length read once, IsCallable of the callback, then
+ * `iteration`.
+ */
 export const callbackMethod =
   (method: string, iteration: Iteration, elementsOf: ElementsOf) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {

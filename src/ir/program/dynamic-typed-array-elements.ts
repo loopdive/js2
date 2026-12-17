@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8098) The steps on one TypedArray that the constructors (`dynamic-typed-array.ts`), the statics and the
- * prototype's methods share, below all of them: a view on a buffer, the element type of a realm TypedArray constructor
- * and the Set of one element.
+ * prototype's methods share, below all of them: a new TypedArray of a length or a view on a buffer, the element type
+ * of a realm TypedArray constructor and the Set of one element.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "./builtin-prototype-keys.js";
@@ -11,6 +11,15 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, carried, numberConst } from "./dynamic-value-types.js";
+
+/** The new TypedArray of the element type `element` (an i32, as `js.object.create-typed-array` takes it). */
+export type Creation = (element: IrValueId) => Arm;
+
+/** AllocateTypedArray (§23.2.5.1.1) of the Number `length` elements. */
+export const allocated =
+  (length: IrValueId): Creation =>
+  (element) =>
+  (r) => [realmCall("js.object.create-typed-array", [length, element], r)];
 
 /** InitializeTypedArrayFromArrayBuffer (§23.2.5.1.3): a view of `element` on the realm ArrayBuffer `buffer`. */
 export function fromBuffer(

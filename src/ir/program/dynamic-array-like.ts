@@ -167,6 +167,12 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
   ];
 }
 
+/** (#8098) Get(`object`, ToString(`index`)) of an integral Number `index` into `value`. */
+export function getIndex(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
+  const key = b.fresh();
+  return [...indexKey(b, index, key), realmCall("js.object.get", [object, key, object], value)];
+}
+
 /**
  * HasProperty(`object`, `key`), then where it holds Get(`object`, `key`) and `present` of the value, else `absent`: an
  * Array.prototype algorithm's visit of a possibly absent element.
