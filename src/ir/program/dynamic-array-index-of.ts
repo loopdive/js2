@@ -2,18 +2,14 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { indexKey, wherePositive, type ElementsOf } from "./dynamic-array-like.js";
-import { descending, DOWN, indexSearch, passedArgument, UP, type Direction } from "./dynamic-index-loop.js";
+import { ascending, descending, DOWN, indexSearch, UP, type Bounds, type Direction } from "./dynamic-index-loop.js";
 import { nonNegative, relativeIndex, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { passedArgument, realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, numberConst } from "./dynamic-value-types.js";
 
-/** The search's first index, from its `length` (positive) and the call's fromIndex, and its end. */
-type Range = (
-  b: ObjectStaticBuilders,
-  call: BuiltinCall,
-  length: IrValueId,
-) => { readonly instrs: IrInstr[]; readonly first: IrValueId; readonly end: IrValueId };
+/** The search's bounds, from its `length` (positive) and the call's fromIndex. */
+type Range = (b: ObjectStaticBuilders, call: BuiltinCall, length: IrValueId) => Bounds;
 
 /**
  * The first index of its range in `direction` whose element is present and strictly equal to the search element, else
@@ -85,7 +81,7 @@ const elementSearch =
  */
 export const arrayIndexOf = elementSearch("indexOf", UP, (b, { instr, args }, length) => {
   const first = b.fresh();
-  return { instrs: relativeIndex(b, instr, args[1], length, first), first, end: length };
+  return { ...ascending(first, length), instrs: relativeIndex(b, instr, args[1], length, first) };
 });
 
 /**

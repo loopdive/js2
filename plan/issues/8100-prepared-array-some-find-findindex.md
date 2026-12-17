@@ -106,3 +106,19 @@ realm cannot call (14, TypedArray methods on resizable buffers), `Function(…)`
 `toString` the realm lacks (13), a program's own `@@species` (5, refused by name), the `on a String` abort of
 indexOf/lastIndexOf (6), `Number.MAX_SAFE_INTEGER` (3) and smaller single-digit buckets. None is specific to the
 new algorithms.
+
+ES5-classified files of `built-ins/Array/prototype/{some,every,forEach,map,reduce,reduceRight,lastIndexOf,indexOf,filter}/**`
+(`es5.txt` lists only `every`, `filter` and `forEach` there, 108 files), census 2026-12-17 on main dcec14cf6 and on the
+branch after the review fixes: 105 → 105 pass, 0 pass → not pass.
+
+### Adversarial review
+
+Fresh-context review: READY, four minor findings, all fixed in the follow-up commit:
+
+1. Argument count of a built-in's call: one `argumentCountOf(call, count)` beside `argumentCount` in
+   `dynamic-realm-calls.ts`, used by `callArguments`, `passedArgument` (moved there) and `arrayPush`.
+2. Loop bounds: `ascending(first, end)` beside `descending` in `dynamic-index-loop.ts` (one `Bounds` type), used by
+   `arrayReduce` and `arrayIndexOf`'s range; `arrayReduce(method, direction)` takes its method name like `elementSearch`.
+3. Slot types: `INDEX` and `VALUE` exported by the loop module, replacing the local copies in `dynamic-array-reduce.ts`
+   and the inline ones in `dynamic-array-callback.ts`.
+4. `Visitor.call` takes `leading: readonly IrValueId[] = []` instead of an optional accumulator.

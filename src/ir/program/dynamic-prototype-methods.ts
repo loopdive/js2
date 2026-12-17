@@ -175,8 +175,8 @@ const ARRAY_ALGORITHMS = {
   findIndex: arrayCallback("findIndex", arrayLikeElements),
   filter: arrayCallback("filter", arrayLikeElements),
   map: arrayCallback("map", arrayLikeElements),
-  reduce: arrayReduce(UP, arrayLikeElements),
-  reduceRight: arrayReduce(DOWN, arrayLikeElements),
+  reduce: arrayReduce("reduce", UP)(arrayLikeElements),
+  reduceRight: arrayReduce("reduceRight", DOWN)(arrayLikeElements),
   slice: arraySlice,
   reverse: arrayReverse,
 };

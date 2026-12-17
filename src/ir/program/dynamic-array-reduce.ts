@@ -4,22 +4,21 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { visitor, withCallback, type Visitor } from "./dynamic-array-callback.js";
 import { getIndex, type ElementsOf } from "./dynamic-array-like.js";
 import {
+  ascending,
   descending,
+  INDEX,
   indexLoop,
   indexSearch,
-  passedArgument,
   readSlot,
   successor,
   UP,
+  VALUE,
   writeSlot,
   type Direction,
 } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { passedArgument, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, statementIf } from "./dynamic-value-types.js";
-
-const ACCUMULATOR = { kind: "externref" } as const;
-const INDEX = { kind: "f64" } as const;
 
 /**
  * Array.prototype.reduce (§23.1.3.24) counting `UP`, reduceRight (§23.1.3.25) counting down, over `elementsOf`: the
@@ -27,13 +26,12 @@ const INDEX = { kind: "f64" } as const;
  * is one), else as the first present element, whose absence is the TypeError; then each later present element's
  * callback, called with `this` undefined and the accumulator first, answers the next one.
  */
-export const arrayReduce = (direction: Direction, elementsOf: ElementsOf) => {
-  const method = direction === UP ? "reduce" : "reduceRight";
-  return withCallback(method, elementsOf, (b, call, object, callback, length) => (r) => {
+export const arrayReduce = (method: string, direction: Direction) => (elementsOf: ElementsOf) =>
+  withCallback(method, elementsOf, (b, call, object, callback, length) => (r) => {
     const v = visitor(b, call.instr, object, callback, undefined);
-    const accumulator = b.slot(`${method} accumulator`, ACCUMULATOR);
+    const accumulator = b.slot(`${method} accumulator`, VALUE);
     const next = b.slot(`${method} next index`, INDEX);
-    const range = direction === UP ? { instrs: [], first: v.zero, end: length } : descending(b, length);
+    const range = direction === UP ? ascending(v.zero, length) : descending(b, length);
     const seeded = b.fresh();
     const reduced = (s: IrValueId): IrInstr[] => {
       const start = b.fresh();
@@ -50,7 +48,7 @@ export const arrayReduce = (direction: Direction, elementsOf: ElementsOf) => {
               ...v.present(index, key, has),
               statementIf(has, [
                 readSlot(accumulator, previous, CARRIER),
-                ...v.call(index, key, value, answer, previous),
+                ...v.call(index, key, value, answer, [previous]),
                 writeSlot(accumulator, answer),
               ]),
             ];
@@ -73,7 +71,6 @@ export const arrayReduce = (direction: Direction, elementsOf: ElementsOf) => {
       ),
     ];
   });
-};
 
 /** A reduction's visits, its slots (`accumulator`, the `next` index) and its bounds. */
 interface Seeding {

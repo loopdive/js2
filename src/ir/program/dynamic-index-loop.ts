@@ -8,7 +8,7 @@
  * its constructor's iterable.
  */
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
-import { argumentCount, closureCall } from "./dynamic-realm-calls.js";
+import { argumentCountOf, closureCall } from "./dynamic-realm-calls.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -16,7 +16,9 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BOOLEAN, F64, booleanConst, numberConst } from "./dynamic-value-types.js";
 
 type Builders = Pick<ObjectStaticBuilders, "fresh" | "branch" | "slot">;
-const INDEX = { kind: "f64" } as const;
+/** The slot type of an index, and of a value an algorithm keeps across a loop's rounds. */
+export const INDEX = { kind: "f64" } as const;
+export const VALUE = { kind: "externref" } as const;
 /** Instructions over the index `index` into the Boolean `result`. */
 type IndexTest = (index: IrValueId, result: IrValueId) => IrInstr[];
 /**
@@ -76,14 +78,10 @@ export function forEachArgument(
  * The arguments of a built-in's call (`args`, or the caller's vector where the realm's built-in caller made it): their
  * `count` into the Number `count`, and `each`, the visit of every one with its index after the count.
  */
-export function callArguments(
-  b: Builders,
-  name: string,
-  { args, argumentVector }: { readonly args: readonly IrValueId[]; readonly argumentVector?: IrValueId },
-  count: IrValueId,
-) {
+export function callArguments(b: Builders, name: string, call: BuiltinCall, count: IrValueId) {
+  const { args, argumentVector } = call;
   return {
-    count: argumentVector === undefined ? numberConst(args.length, count) : argumentCount(argumentVector, count),
+    count: argumentCountOf(call, count),
     each: (visit: (value: IrValueId, index: IrValueId) => IrInstr[]): IrInstr[] => {
       if (argumentVector === undefined)
         return args.flatMap((value, position) => {
@@ -96,29 +94,18 @@ export function callArguments(
   };
 }
 
-/**
- * (#8100) Whether the call passes an argument at `position`, by the count (an explicit `undefined` is passed), into the
- * Boolean `passed`, and that argument as `value`, `undefined` where the call's own `args` lack it.
- */
-export function passedArgument(
-  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "slot" | "intrinsic">,
-  call: BuiltinCall,
-  position: number,
-  passed: IrValueId,
-) {
-  const [count, bound] = [b.fresh(), b.fresh()];
-  const value = call.args[position] ?? b.fresh();
-  const instrs: IrInstr[] = [
-    callArguments(b, "passed argument", call, count).count,
-    ...(call.args[position] === undefined ? [b.intrinsic(call.instr, "js.value.undefined", [], value)] : []),
-    numberConst(position, bound),
-    { kind: "binary", op: "f64.gt", lhs: count, rhs: bound, result: passed, resultType: BOOLEAN },
-  ];
-  return { instrs, value };
+/** A count's first index and its end, defined by `instrs`. */
+export interface Bounds {
+  readonly instrs: IrInstr[];
+  readonly first: IrValueId;
+  readonly end: IrValueId;
 }
 
+/** (#8100) The bounds of a count {@link UP} from `first` to `end`, both already defined. */
+export const ascending = (first: IrValueId, end: IrValueId): Bounds => ({ instrs: [], first, end });
+
 /** (#8100) The first index (`length - 1`) and the end (-1) of a count {@link DOWN} over `length` elements. */
-export function descending(b: Pick<Builders, "fresh">, length: IrValueId) {
+export function descending(b: Pick<Builders, "fresh">, length: IrValueId): Bounds {
   const [one, first, end] = [b.fresh(), b.fresh(), b.fresh()];
   const instrs: IrInstr[] = [
     numberConst(1, one),

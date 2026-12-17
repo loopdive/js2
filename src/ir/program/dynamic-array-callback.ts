@@ -4,7 +4,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { createDataElement, defineIndex, indexKey, STRING_ELEMENTS, type ElementsOf } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
-import { indexLoop, indexSearch, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { INDEX, indexLoop, indexSearch, readSlot, VALUE, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -81,10 +81,16 @@ export interface Visitor {
   /** ToString(`index`) into `key`, then Has(object, `key`) into `has`. */
   present(index: IrValueId, key: IrValueId, has: IrValueId): IrInstr[];
   /**
-   * Get(object, `key`) into `value`, then the callback's call with it, its answer into `answer`; (#8100) reduce's
-   * passes its `accumulator` first.
+   * Get(object, `key`) into `value`, then the callback's call with it, its answer into `answer`; (#8100) `leading`
+   * arguments go first (reduce's accumulator).
    */
-  call(index: IrValueId, key: IrValueId, value: IrValueId, answer: IrValueId, accumulator?: IrValueId): IrInstr[];
+  call(
+    index: IrValueId,
+    key: IrValueId,
+    value: IrValueId,
+    answer: IrValueId,
+    leading?: readonly IrValueId[],
+  ): IrInstr[];
   /** {@link call}, then ToBoolean of its answer into `truth`. */
   apply(index: IrValueId, key: IrValueId, value: IrValueId, truth?: IrValueId): IrInstr[];
 }
@@ -98,9 +104,9 @@ export function visitor(
 ): Visitor {
   const zero = b.fresh();
   const receiver = thisArg ?? b.fresh();
-  const call: Visitor["call"] = (index, key, value, answer, accumulator) => {
+  const call: Visitor["call"] = (index, key, value, answer, leading = []) => {
     const boxedIndex = b.fresh();
-    const args = [...(accumulator === undefined ? [] : [accumulator]), value, boxedIndex, object];
+    const args = [...leading, value, boxedIndex, object];
     return [
       realmCall("js.object.get", [object, key, object], value),
       b.intrinsic(instr, "js.number.box", [index], boxedIndex),
@@ -205,7 +211,7 @@ interface Finding {
 const finding =
   ({ name, found, missing }: Finding): Iteration =>
   (b, instr, v, length, result) => {
-    const kept = b.slot(`${name} value`, { kind: "externref" });
+    const kept = b.slot(`${name} value`, VALUE);
     const [stopped, hit, value] = [b.fresh(), b.fresh(), b.fresh()];
     const truthy = (index: IrValueId, truth: IrValueId): IrInstr[] => {
       const [key, element] = [b.fresh(), b.fresh()];
@@ -235,7 +241,7 @@ const boxed =
  */
 export function selectInto(b: ObjectStaticBuilders, v: Visitor, length: IrValueId, target: IrValueId) {
   const descriptor = b.fresh();
-  const next = b.slot("filter result index", { kind: "f64" });
+  const next = b.slot("filter result index", INDEX);
   const instrs: IrInstr[] = [
     numberConst(FULL_DATA_DESCRIPTOR, descriptor),
     writeSlot(next, v.zero),
