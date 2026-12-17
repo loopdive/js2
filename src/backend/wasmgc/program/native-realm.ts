@@ -1226,6 +1226,7 @@ export function requireCompletedNativeRuntimeSlots(
             },
           }),
         isNumber: tx.physicalIndex(values.functions.isNumber),
+        boxNumber: tx.physicalIndex(values.functions.boxNumber),
         unboxNumber: tx.physicalIndex(values.functions.unboxNumber),
         boxedNumber: values.types.boxedNumber.typeIndex,
         primitiveTests: tx.physicalIndices(predicates),
