@@ -48,6 +48,7 @@ import {
   GENERATOR_METHODS,
   ARRAY_ITERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
@@ -412,23 +413,27 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 
 /**
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
- * (#7979) Reflect, (#8039) the Proxy constructor, (#8038) the generator family's objects, (#8070)
- * %TypedArray.prototype%; %IteratorPrototype% is on both iterator families' chains.
+ * (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%.
  */
-type GatedFamily = "collection" | "reflect" | "proxy" | "generator" | "typedArray" | "arrayIterator";
+type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
   [intrinsicId("Reflect"), ["reflect"]],
   [intrinsicId("Proxy"), ["proxy"]],
-  [GENERATOR_PROTOTYPE_ID, ["generator"]],
-  [ITERATOR_PROTOTYPE_ID, ["generator", "arrayIterator"]],
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
 ]);
 /**
  * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
- * %ArrayIteratorPrototype% (`next` is in its family's base).
+ * %ArrayIteratorPrototype% (`next` is in its family's base), (#8121) %IteratorPrototype% (its accessors' functions
+ * are in both iterator families' bases, and every helper a key of the program names is pinned) and
+ * %GeneratorPrototype% (its methods are in its family's base; its unheld `constructor` is Object.prototype's key
+ * too, so a miss of it is never certain).
  */
-const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([ARRAY_ITERATOR_PROTOTYPE_ID]);
+const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
+  ARRAY_ITERATOR_PROTOTYPE_ID,
+  ITERATOR_PROTOTYPE_ID,
+  GENERATOR_PROTOTYPE_ID,
+]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
 const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id) && !WHOLE_INTRINSICS.has(id));
@@ -613,6 +618,16 @@ const functionPrototypeKeys = realmStringKeys(FUNCTION_PROTOTYPE_ID);
  */
 export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
   [...functionPrototypeKeys].filter((key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, true)),
+);
+
+/**
+ * (#8121) %GeneratorPrototype%'s keys the realm lacks wherever it holds the generator family (`constructor`, whose
+ * value %GeneratorFunction.prototype% no family holds): an own-property query of it with one of them is unknown.
+ */
+export const GENERATOR_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
+  [...realmStringKeys(GENERATOR_PROTOTYPE_ID)].filter(
+    (key) => !familyKeys(GENERATOR_PROTOTYPE_ID, (id) => id !== GENERATOR_FUNCTION_PROTOTYPE_ID).has(key),
+  ),
 );
 
 /** Keys a function can inherit from a held Object.prototype without an intervening Function.prototype descriptor. */

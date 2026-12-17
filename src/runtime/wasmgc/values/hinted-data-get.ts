@@ -15,6 +15,7 @@ import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
+import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 
 const empty = { kind: "empty" } as const;
 
@@ -153,6 +154,10 @@ export function buildHintedDataGet(
         get(base),
         { op: "ref.cast", typeIdx: d.rootTypeIdx },
         ...bag(d.rootTypeIdx),
+        // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
+        ...(d.generatorFunctions
+          ? [...objectField(OBJECT_FIELD.flags), n(REALM_BRAND.generatorFunction), { op: "i32.and" } as const, miss]
+          : []),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },
         ...bag(parent.typeIdx),

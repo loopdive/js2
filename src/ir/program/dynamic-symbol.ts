@@ -25,11 +25,16 @@ import {
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
-import { holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  holdsFamily,
+  holdsIteratorPrototype,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import {
   FAMILY_PRIMITIVES,
   FUNCTION_PROTOTYPE_ID,
-  GENERATOR_PROTOTYPE_ID,
+  ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
 import { BOOLEAN, CARRIER, STRING, carried, statementIf } from "./dynamic-value-types.js";
@@ -111,19 +116,18 @@ export function unheldSymbolKeyOwners(
   const array = holdsFamily(program, "array") ? ["%Array.prototype%"] : [];
   const string = program.objects.wrappers.has("String") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
-  // (#8038) The generator family's own @@toStringTag property, and a generator function's inherited @@toStringTag
+  // (#8121) %IteratorPrototype%'s @@toStringTag accessor, and (#8038) a generator function's inherited @@toStringTag
   // (%GeneratorFunction.prototype%'s, before %Function.prototype% on its chain).
-  const generator = holdsFamily(program, "generator");
+  const iteratorTag = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
+  const generatorFunctionTag =
+    holdsFamily(program, "generator") && admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [];
   // (#8083) Map.prototype's and Set.prototype's @@iterator.
   const iterableCollections = holdsFamily(program, "collection")
     ? KEYED_COLLECTIONS.filter(({ weak }) => !weak).map(({ name }) => `%${name}.prototype%`)
     : [];
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
-    [
-      "toStringTag",
-      generator ? [GENERATOR_PROTOTYPE_ID, ...(admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [])] : [],
-    ],
+    ["toStringTag", [...iteratorTag, ...generatorFunctionTag]],
     ["unscopables", array],
     ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],
     [

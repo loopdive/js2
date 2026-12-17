@@ -253,7 +253,6 @@ var out = [t(function () { GP.next.call({}); }), t(function () { GP.throw.call({
     ["a generator function's constructor", "typeof g.constructor"],
     ["Object.prototype.toString of a generator function", "Object.prototype.toString.call(g)"],
     ["%GeneratorPrototype%'s constructor", "typeof g.prototype.constructor"],
-    ["an iterator helper", "typeof g().map"],
   ])(
     "ends at the run-time abort for %s, which the realm does not hold",
     async (_, read) => {
