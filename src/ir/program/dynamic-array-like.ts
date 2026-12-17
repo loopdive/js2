@@ -104,7 +104,7 @@ export interface Elements {
   readonly receive: (
     body: (object: IrValueId) => Arm,
     result: IrValueId,
-    onString: Arm | typeof STRING_ELEMENTS,
+    onString?: Arm | typeof STRING_ELEMENTS,
   ) => IrInstr[];
   readonly length: (object: IrValueId, result: IrValueId) => IrInstr[];
 }

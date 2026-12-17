@@ -6,17 +6,98 @@ import { ascending, descending, DOWN, indexSearch, UP, type Bounds, type Directi
 import { nonNegative, relativeIndex, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { passedArgument, realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, booleanConst, numberConst } from "./dynamic-value-types.js";
+import { boxedBoolean } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, numberConst } from "./dynamic-value-types.js";
 
 /** The search's bounds, from its `length` (positive) and the call's fromIndex. */
 type Range = (b: ObjectStaticBuilders, call: BuiltinCall, length: IrValueId) => Bounds;
 
+/** How a search compares an element with the search element, and what it answers. */
+interface Match {
+  /** Whether the element of `object` at `key` matches `element`, into the Boolean `found`. */
+  readonly matches: (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    object: IrValueId,
+    key: IrValueId,
+    element: IrValueId,
+    found: IrValueId,
+  ) => IrInstr[];
+  /** The answer of a search that stopped at the Number `index`, matched where the Boolean `hit` holds. */
+  readonly answer: (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    hit: IrValueId,
+    index: IrValueId,
+    result: IrValueId,
+  ) => IrInstr[];
+  /** The answer of an empty receiver. */
+  readonly miss: (b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId) => IrInstr[];
+}
+
+/** indexOf's and lastIndexOf's: a present element strictly equal to the search element; its index, else -1. */
+const STRICT_INDEX: Match = {
+  matches: (b, instr, object, key, element, found) => {
+    const present = b.fresh();
+    return [
+      realmCall("js.object.has", [object, key], present),
+      b.branch(
+        present,
+        (s) => {
+          const value = b.fresh();
+          return [
+            realmCall("js.object.get", [object, key, object], value),
+            b.intrinsic(instr, "js.value.strict_eq", [value, element], s),
+          ];
+        },
+        (s) => [booleanConst(false, s)],
+        found,
+        BOOLEAN,
+      ),
+    ];
+  },
+  answer: (b, instr, hit, index, result) => [
+    b.branch(
+      hit,
+      (r) => [b.intrinsic(instr, "js.number.box", [index], r)],
+      (r) => STRICT_INDEX.miss(b, instr, r),
+      result,
+      CARRIER,
+    ),
+  ],
+  miss: (b, instr, result) => {
+    const number = b.fresh();
+    return [numberConst(-1, number), b.intrinsic(instr, "js.number.box", [number], result)];
+  },
+};
+
 /**
- * The first index of its range in `direction` whose element is present and strictly equal to the search element, else
- * -1; an empty receiver answers -1 before fromIndex is converted.
+ * (#8122) includes': every element, a hole read as `undefined` (no HasProperty), SameValueZero to the search element:
+ * strictly equal, or both NaN (§7.2.11), the one value not strictly equal to itself. The answer is whether one is.
+ */
+const SAME_VALUE_ZERO: Match = {
+  matches: (b, instr, object, key, element, found) => {
+    const [value, equal, valueItself, elementItself, either, bothNaN] = Array.from({ length: 6 }, b.fresh);
+    return [
+      realmCall("js.object.get", [object, key, object], value),
+      b.intrinsic(instr, "js.value.strict_eq", [value, element], equal),
+      b.intrinsic(instr, "js.value.strict_eq", [value, value], valueItself),
+      b.intrinsic(instr, "js.value.strict_eq", [element, element], elementItself),
+      booleanOf("i32.or", valueItself, elementItself, either),
+      { kind: "unary", op: "i32.eqz", rand: either, result: bothNaN, resultType: BOOLEAN },
+      booleanOf("i32.or", equal, bothNaN, found),
+    ];
+  },
+  answer: (b, instr, hit, _index, result) => [b.intrinsic(instr, "js.boolean.box", [hit], result)],
+  miss: (b, instr, result) => boxedBoolean(b, instr, (no) => [booleanConst(false, no)], result),
+};
+
+/**
+ * The first index of its range in `direction` whose element `match`es the search element, answered by `match`; an
+ * empty receiver answers its miss before fromIndex is converted.
  */
 const elementSearch =
-  (method: string, direction: Direction, rangeOf: Range) =>
+  (method: string, direction: Direction, rangeOf: Range, match: Match = STRICT_INDEX) =>
   (elementsOf: ElementsOf) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const {
@@ -24,10 +105,6 @@ const elementSearch =
       args: [search],
     } = call;
     const elements = elementsOf(b, call, method);
-    const notFound = (r: IrValueId): IrInstr[] => {
-      const number = b.fresh();
-      return [numberConst(-1, number), b.intrinsic(instr, "js.number.box", [number], r)];
-    };
     const find =
       (object: IrValueId) =>
       (r: IrValueId): IrInstr[] => {
@@ -35,24 +112,8 @@ const elementSearch =
         const range = rangeOf(b, call, length);
         const element = search ?? b.fresh();
         const matches = (index: IrValueId, found: IrValueId): IrInstr[] => {
-          const [key, present] = [b.fresh(), b.fresh()];
-          return [
-            ...indexKey(b, index, key),
-            realmCall("js.object.has", [object, key], present),
-            b.branch(
-              present,
-              (s) => {
-                const value = b.fresh();
-                return [
-                  realmCall("js.object.get", [object, key, object], value),
-                  b.intrinsic(instr, "js.value.strict_eq", [value, element], s),
-                ];
-              },
-              (s) => [booleanConst(false, s)],
-              found,
-              BOOLEAN,
-            ),
-          ];
+          const key = b.fresh();
+          return [...indexKey(b, index, key), ...match.matches(b, instr, object, key, element, found)];
         };
         return [
           ...elements.length(object, length),
@@ -64,9 +125,9 @@ const elementSearch =
               ...range.instrs,
               ...indexSearch(b, `${method} index`, range.first, range.end, matches, stopped, direction),
               { kind: "binary", op: direction.within, lhs: stopped, rhs: range.end, result: hit, resultType: BOOLEAN },
-              b.branch(hit, (t) => [b.intrinsic(instr, "js.number.box", [stopped], t)], notFound, s, CARRIER),
+              ...match.answer(b, instr, hit, stopped, s),
             ],
-            notFound,
+            (s) => match.miss(b, instr, s),
             r,
           ),
         ];
@@ -75,14 +136,20 @@ const elementSearch =
     return elements.receive(find, result, (r) => b.abort(instr, onString, r));
   };
 
+/** Up from the relative index of fromIndex. */
+const fromRelativeIndex: Range = (b, { instr, args }, length) => {
+  const first = b.fresh();
+  return { ...ascending(first, length), instrs: relativeIndex(b, instr, args[1], length, first) };
+};
+
 /**
  * Array.prototype.indexOf (§23.1.3.17), and (#8070) %TypedArray.prototype%.indexOf over `elementsOf`, from the relative
  * index of fromIndex.
  */
-export const arrayIndexOf = elementSearch("indexOf", UP, (b, { instr, args }, length) => {
-  const first = b.fresh();
-  return { ...ascending(first, length), instrs: relativeIndex(b, instr, args[1], length, first) };
-});
+export const arrayIndexOf = elementSearch("indexOf", UP, fromRelativeIndex);
+
+/** (#8122) Array.prototype.includes (§23.1.3.16) and %TypedArray.prototype%.includes over `elementsOf`. */
+export const arrayIncludes = elementSearch("includes", UP, fromRelativeIndex, SAME_VALUE_ZERO);
 
 /**
  * (#8100) Array.prototype.lastIndexOf (§23.1.3.20) over `elementsOf`, down from ToIntegerOrInfinity of fromIndex where

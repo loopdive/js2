@@ -155,6 +155,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.find%",
       "%Array.prototype.findIndex%",
       "%Array.prototype.forEach%",
+      // (#8122) Array.prototype.includes
+      "%Array.prototype.includes%",
       "%Array.prototype.indexOf%",
       "%Array.prototype.join%",
       "%Array.prototype.keys%",
@@ -168,6 +170,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8070) Array.prototype.slice
       "%Array.prototype.slice%",
       "%Array.prototype.some%",
+      // (#8122) Array.prototype.sort
+      "%Array.prototype.sort%",
       "%Array.prototype.values%",
       "%Date%",
       "%Date.UTC%",

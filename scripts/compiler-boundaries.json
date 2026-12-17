@@ -18801,6 +18801,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-sort.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-merge-sort.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-number-format-methods.ts",
       "state": "clean",
       "layer": "ir-program"

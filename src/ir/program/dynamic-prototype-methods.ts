@@ -83,13 +83,14 @@ import { arrayReduce } from "./dynamic-array-reduce.js";
 import { DOWN, UP } from "./dynamic-index-loop.js";
 import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
-import { arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
+import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
+import { arraySort } from "./dynamic-array-sort.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /**
@@ -168,6 +169,7 @@ const ARRAY_ALGORITHMS = {
   pop: arrayPop,
   push: arrayPush,
   indexOf: arrayIndexOf(arrayLikeElements),
+  includes: arrayIncludes(arrayLikeElements),
   lastIndexOf: arrayLastIndexOf(arrayLikeElements),
   join: arrayJoin(arrayLikeElements),
   forEach: arrayCallback("forEach", arrayLikeElements),
@@ -181,6 +183,7 @@ const ARRAY_ALGORITHMS = {
   reduceRight: arrayReduce("reduceRight", DOWN)(arrayLikeElements),
   slice: arraySlice,
   reverse: arrayReverse,
+  sort: arraySort(arrayLikeElements),
   keys: arrayIteratorMethod("keys", arrayLikeElements),
   values: arrayIteratorMethod("values", arrayLikeElements),
   entries: arrayIteratorMethod("entries", arrayLikeElements),
