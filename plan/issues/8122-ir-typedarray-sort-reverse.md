@@ -41,8 +41,8 @@ because the algorithms are the same.
 
 - **includes** (`dynamic-array-index-of.ts`): `elementSearch` (indexOf / lastIndexOf) gains its `Match`: how an
   element is compared and what the search answers. indexOf's is the present element strictly equal, the index or -1;
-  includes' reads every index (no HasProperty) and compares by SameValueZero, built from `js.value.strict_eq` alone
-  (strictly equal, or neither operand equal to itself: both NaN), and answers a Boolean. indexOf and includes share
+  includes' reads every index (no HasProperty) and compares by SameValueZero, `js.value.strict_eq` or
+  `js.object.same-value` (Object.is's realm call; it adds exactly the pair NaN, NaN), and answers a Boolean. indexOf and includes share
   one range (`fromRelativeIndex`). Registered for Array.prototype (catalog row) and %TypedArray.prototype%.
 - **reverse** (`dynamic-array-reverse.ts`): `arrayReverse` becomes `reverseOf(elementsOf, unswappable?)`;
   Array.prototype's keeps its String-object guard as its `unswappable`, a TypedArray needs none. `Elements.receive`'s
@@ -54,6 +54,12 @@ because the algorithms are the same.
   holes (and deletes the indices past its sorted values) and sorts `undefined` last before either comparison, its
   default comparison is ToString by code units; a TypedArray reads every index and its default order is numeric
   (NaN last, -0 before +0, without a branch). comparefn's order (ToNumber of its answer above +0) is shared.
+  Neither `src/stdlib/array-sort.ts` (Timsort) nor `src/codegen/merge-sort.ts` is reused: both sort a typed raw
+  Wasm array (Timsort per element kind with a fixed numeric order; merge-sort emits legacy `Instr`s into a codegen
+  `FunctionContext`), while this sort runs on the Prepared path in IR instructions over carrier values in a realm
+  Array, where each comparison may be a comparefn call that throws.
+- **Shared append**: filter's selection and sort's list append through one `appendAt(b, slot, list, value)` in
+  `dynamic-array-like.ts` (CreateDataProperty at the slot's index, then its successor).
 - **toLocaleString** is left out: every test262 file of it also needs Array.prototype.toLocaleString and
   Number.prototype.toLocaleString, which the realm does not hold (next slice).
 
@@ -69,26 +75,26 @@ Acceptance:
 
 ## Result
 
-Measured 2026-12-17, census `scripts/ir-census/prepared-census.mts --harness real --jobs 1` (files cut off by the
-session's run limit or a census timeout on the loaded box were run again with `--timeout-s 240`; the table holds the
-last verdict of each file). Base = clean main 90d4304f6 (`/home/user/wt-base`); branch = this change on the same main.
+Measured 2026-12-17, census `scripts/ir-census/prepared-census.mts --harness real --jobs 1 --timeout-s 240`.
+Base = clean main b98475422 (with PR #8221, `/home/user/wt-base`); branch = this change merged with that main
+(after the review fixes).
 
 | Set | Files | Base pass | Branch pass | Pass → not pass |
 | --- | --- | --- | --- | --- |
-| ES2015 `.tmp/ta.txt` (`TypedArray/prototype/{includes,reverse,sort,toLocaleString}`) | 75 | 28 | 33 | 0 |
-| ES5 sample `/home/user/lanes/s5.txt` (base `/home/user/lanes/w9/s5-base.jsonl`, main 90d4304f6) | 1,200 | 989 | 989 | 0 |
-| Scratch: this change applied on PR #8221's branch (847448375), includes/reverse/sort files only | 54 | 21 (main) | 45 | 0 |
+| ES2015 `.tmp/ta.txt` (`TypedArray/prototype/{includes,reverse,sort,toLocaleString}`) | 75 | 28 | 52 | 0 |
+| ES5 files touching filter (16 of the sample, `appendAt`) and the 3 ES5 files that call sort | 19 | 17 | 17 | 0 |
+| ES5 sample `/home/user/lanes/s5.txt` (base `/home/user/lanes/w9/s5-base.jsonl`, main 90d4304f6; before the review fixes) | 1,200 | 989 | 989 | 0 |
 
-Gains on main: `includes/get-length-uses-internal-arraylength`, `reverse/{get-length-uses-internal-arraylength,
-returns-original-object,reverts}`, `sort/arraylength-internal`. Nineteen more of the subset reach their algorithm and
-stop at "the realm does not hold %Array.prototype%[Symbol.iterator]" (the harness's `makeCtorArg`, PR #8221): with
-that PR the includes/reverse/sort files go from 21 to 45 of 54 (the base there is main's figure, as #8221 alone leaves
-these methods at the abort; not run separately).
+By method (base → branch): includes 7 → 19 of 21, sort 7 → 16 of 20, reverse 7 → 10 of 13, toLocaleString 7 → 7
+of 21. The 1,200-file ES5 sample holds no file that calls sort, reverse or includes; the ES5 list's three files
+that call sort keep their verdicts: `built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-44` pass → pass,
+`language/expressions/property-accessors/S11.2.1_A4_T4` pass → pass, `language/statements/function/S13.2.1_A5_T1`
+fail → fail ("call through a value of a built-in the realm cannot call", on base too).
 
-What still blocks the subset (branch): `toLocaleString` 9 + 4 (calls through a value of Number.prototype's and
-Array.prototype's toLocaleString, which the realm does not hold); `prop-desc` of a prototype with unmodelled keys 4;
-`$DETACHBUFFER` (no detach in the realm) 3; a Symbol key on a TypedArray 1; a computed `[Symbol.toPrimitive]()` method
-1; `sort/stability` (a closure capturing an arrow, a backend setup gap) 1.
+What still blocks the subset (branch, 23): `toLocaleString` 14 (the method's own abort 9, calls through a value of
+Number.prototype's and Array.prototype's toLocaleString, which the realm does not hold, 4, other 1); `prop-desc` of a
+prototype with unmodelled keys 3; `$DETACHBUFFER` (no detach in the realm) 3; a Symbol key on a TypedArray 1; a
+computed `[Symbol.toPrimitive]()` method 1; `sort/stability` (a closure capturing an arrow, a backend setup gap) 1.
 
 Refused by name: a String receiver of Array.prototype.sort or includes whose String object has characters (the
 existing `STRING_ELEMENTS` / index-property aborts). Known limit, not this change's: a comparefn (or any callback)
