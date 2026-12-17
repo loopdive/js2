@@ -299,7 +299,7 @@ describe("#4515 wave-5 — measured residuals (owners named)", () => {
   // This is the root of `language/expressions/assignment/S8.12.5_A2` — whose
   // reported failure is a `__str_concat` null dereference in the assertion
   // MESSAGE, one step downstream of the wrong read.
-  it.fails("a heterogeneous object literal accepts a cross-type write (#4204)", async () => {
+  it("a heterogeneous object literal accepts a cross-type write (#4204)", async () => {
     expect(
       await runModule(`var m4515 = { 1: "one", two: 2 }; m4515.two = "duo";
        var __r4515 = (m4515.two === "duo") ? 1 : 0;`),
