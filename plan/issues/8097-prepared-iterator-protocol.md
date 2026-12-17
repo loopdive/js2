@@ -1,11 +1,11 @@
 ---
 id: 8097
-title: "Prepared IR path: the iterator protocol for program iterators in Array.from, Map, Set and TypedArray constructors"
+title: "Prepared IR path: the iterator protocol for program iterators in Array.from, Map, Set, TypedArray constructors and the Promise combinators"
 status: done
 assignee: ttraenkler/claude
 created: 2026-12-16
-updated: 2026-12-16
-completed: 2026-12-16
+updated: 2026-12-17
+completed: 2026-12-17
 priority: high
 horizon: s
 feasibility: medium
@@ -60,8 +60,11 @@ program iterator); for-of statements and array patterns, which this slice does n
   result is constructed before @@iterator is called, as §23.1.2.1 orders it; `closingIterator` removed), the TypedArray
   constructor (`listOf` lists the `ValueLoop`'s values: IterableToList), the Map and Set constructors (`addEntries`
   asks `forEachIterated`; its private index loop is removed).
-- Not touched: the Promise combinators (`dynamic-promise-statics.ts`, open PR #8196). Its `forEachIterated` (same
-  name, array walk only) should become this one in a follow-up, with its IfAbruptRejectPromise `try` around it.
+- **The Promise combinators** (`dynamic-promise-statics.ts`, merged from #8091 meanwhile, whose `forEachIterated`
+  walked an Array alone): they ask this `forEachIterated`, inside their IfAbruptRejectPromise `try`. A step's throw
+  closes the iterator first (IteratorClose where [[Done]] is false), a throw of `next` or of its answer does not.
+  The step is told the count of values before it (`ValueStep`'s `index`), which `all`/`allSettled` index their
+  element records by, as Array.from and the TypedArray list do: one counter, in the loop, for every consumer.
 
 Next slice (measured above, not in this one): the for-of statement and array binding/assignment patterns over a
 program iterator. They are front-end loops (`lowerForOfDynamic`, `dynamic-binding-pattern.ts`) whose body is source
@@ -102,11 +105,24 @@ ES5 guard: the 1,200-file sample `/home/user/lanes/s5.txt` on this branch agains
 (`s5-main.fixed.jsonl`): 978 → 988 pass, 0 pass → not-pass (one `child exited` row of the loaded box, rerun alone:
 pass). The 10 gains are not attributed to this slice: main moved from a68dffe5 to 44b62993 between the two runs.
 
+After merging main b27c8a29 (#8091's Promise statics): census of `built-ins/Promise/{all,race,allSettled}/**`
+(296 files, `--harness real`, 2026-12-17), base main b27c8a29 vs this branch: **174 → 201 pass, 0 lost** (+27:
+the `*-error-close`, `*-no-close`, `iter-*-reject` files and S25.4.4.1_A5.1_T1, S25.4.4.3_A4.1_T1/T2, which pass a
+program iterator). The ES5 guard is not rerun: the review fixes and the merge change only the iterating built-ins
+(Array.from, Map, Set, TypedArray constructors, Promise combinators), none of which an ES5 program reaches.
+
+The default array iterator's close reads %Object.prototype% only where the program holds the Object family (it can
+obtain the root, so a `return` there can exist). Reading it otherwise made the realm hold Object.prototype's
+`valueOf`, which the built-in caller then could not call: a Promise's ToPrimitive aborted in #8091's own test once
+`Promise.all` was held as a value next to an array (on main the same abort follows from Array.from).
+
 Still refused, by name: for-of and array patterns over anything but an Array (`for-of over a value whose iterator the
 realm does not run`, the next slice); a String's, Map's, Set's iterator (`the realm does not hold
 %Map.prototype%[Symbol.iterator]`, and siblings: the realm holds no built-in iterator object); a `return` the default
 array iterator inherits (`… closing an iterator whose \`return\` the program defined`).
 
-Tests: `tests/issue-8097-prepared-iterator-protocol.test.ts` (new); #7839, #8083, #7978 abort reasons follow the
+Tests: `tests/issue-8097-prepared-iterator-protocol.test.ts` (new; the Promise combinators over a program iterator,
+the close on a throwing step before the rejection); #8091's String abort now names its cause (`Promise.all over a
+string`); #7839, #8083, #7978 abort reasons follow the
 abort to its real cause (an object's own @@iterator now runs, and stops at `[][Symbol.iterator]`, which the realm
 does not hold, or at the for-of front end).

@@ -14,7 +14,7 @@ import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { toIndex, unlessUndefined } from "./dynamic-buffer.js";
 import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
-import { indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { I32, i32Const } from "./dynamic-value-chains.js";
@@ -98,20 +98,12 @@ function fromArrayLike(
  */
 function listOf(b: ObjectStaticBuilders, values: ValueLoop, result: IrValueId): IrInstr[] {
   const zero = b.fresh();
-  const slot = b.slot("typed array source count", { kind: "f64" });
   return [
     numberConst(0, zero),
     realmCall("js.object.create-array", [zero], result),
-    writeSlot(slot, zero),
-    ...values((value) => {
-      const [index, key, ok, next] = Array.from({ length: 4 }, b.fresh);
-      return [
-        readSlot(slot, index),
-        ...indexKey(b, index, key),
-        realmCall("js.object.set", [result, key, value, result], ok),
-        ...successor(b, index, next),
-        writeSlot(slot, next),
-      ];
+    ...values((value, index) => {
+      const [key, ok] = [b.fresh(), b.fresh()];
+      return [...indexKey(b, index, key), realmCall("js.object.set", [result, key, value, result], ok)];
     }),
   ];
 }

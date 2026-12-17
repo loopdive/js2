@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8097 — on the Prepared path the built-ins that iterate (Array.from, the Map and Set constructors, a TypedArray
-// constructor) run a program's iterator by the protocol: @@iterator is called and must answer an object, `next` is
+// constructor, the Promise combinators) run a program's iterator by the protocol: @@iterator is called and must answer an object, `next` is
 // read once, each answer must be an object whose `done` ends the loop, and a throw of the consumer's step closes the
 // iterator (its `return` called, the original error winning). A generator object is its own iterator
 // (%IteratorPrototype%[@@iterator]). Each compile takes seconds, so sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -65,5 +66,23 @@ var a = Array.from(gen);
 var s = new Set(g(4));
 var t = new Uint8Array(g(5));
 var out = a.join() + "|" + s.size + s.has(6) + "|" + t.join() + "|" + Array.from(gen).length;`),
+  SLOW,
+);
+
+it(
+  "the Promise combinators over a program iterator: a throwing step closes it before the rejection, `next`'s does not",
+  async () =>
+    printsAsNode(`${COUNTING}
+Promise.all(counting(3)).then(function (v) { print("all " + v.join("|")); });
+Promise.allSettled(counting(1)).then(function (v) { print("settled " + v[0].status + " " + v[0].value); });
+Promise.race(counting(2)).then(function (v) { print("race " + v); });
+function C(executor) { executor(function () {}, function (e) { print("C rejected " + e + " " + log.join()); }); }
+C.resolve = function () { throw "resolve threw"; };
+log = [];
+Promise.all.call(C, counting(2));
+var broken = {}; broken[Symbol.iterator] = function () { return { next: function () { throw "next threw"; },
+  "return": function () { print("never closed"); } }; };
+Promise.race(broken).then(null, function (e) { print("race rejected " + e); });
+print("sync " + log.length);`),
   SLOW,
 );

@@ -92,10 +92,9 @@ const fromIterated =
       ...created(b, call, [], zero)(array),
       numberConst(FULL_DATA_DESCRIPTOR, descriptor),
       writeSlot(slot, zero),
-      ...values((value) => {
-        const [index, next] = [b.fresh(), b.fresh()];
+      ...values((value, index) => {
+        const next = b.fresh();
         return [
-          readSlot(slot, index),
           ...defineMapped(b, map, array, descriptor, index, value),
           ...successor(b, index, next),
           writeSlot(slot, next),

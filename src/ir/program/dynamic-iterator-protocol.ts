@@ -8,19 +8,22 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { ITERATOR_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID, realmMethodId } from "./builtin-prototype-keys.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { attempt, callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, carried, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
 interface IteratorRecord {
   readonly iterator: IrValueId;
   readonly next: IrValueId;
 }
+
+/** The steps of one value an iteration yields, and the Number count of the values before it. */
+export type ValueStep = (value: IrValueId, index: IrValueId) => IrInstr[];
 
 /** A record and the instructions that read it. */
 export interface RecordRead {
@@ -109,12 +112,11 @@ function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[],
 function closeIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string, iterator: IrValueId): IrInstr[] {
   const [method, absent] = [b.fresh(), b.fresh()];
   const read = getNamed(b, iterator, "return", method);
-  const call: Arm = (r) => protocolCall(b, instr, what, "return", method, iterator, r);
   const close = [
     ...read.instrs,
     read.get,
     ...b.anyKind(instr, ["undefined", "null"], method, absent),
-    b.branch(absent, (r) => [carried(method, r)], call, b.fresh(), CARRIER),
+    statementIf(absent, [], protocolCall(b, instr, what, "return", method, iterator, b.fresh())),
   ];
   return [attempt(b, `${what} return error`, close, () => [])];
 }
@@ -122,13 +124,19 @@ function closeIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string, it
 /**
  * IteratorClose of a default array iterator, which this lowering never builds (it walks the indices in its place): no
  * program reaches %ArrayIteratorPrototype% (the realm omits every route to it), so a `return` the iterator inherits is
- * one on %IteratorPrototype%'s chain, Object.prototype's alone where the program holds no generator. Its call needs
- * the iterator object: a `return` there is the run-time abort, else the close does nothing.
+ * one on %IteratorPrototype%'s chain, Object.prototype's alone where the program holds no generator, and none where it
+ * cannot obtain the root either (it holds no Object family). Its call needs the iterator object: a `return` there is
+ * the run-time abort, else the close does nothing.
  */
-function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] {
+function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
+  const id = holdsFamily(b.program, "generator")
+    ? ITERATOR_PROTOTYPE_ID
+    : holdsFamily(b.program, "object")
+      ? OBJECT_PROTOTYPE_ID
+      : undefined;
+  if (id === undefined) return undefined;
   const [prototype, inherited] = [b.fresh(), b.fresh()];
   const key = namedKey(b, "return");
-  const id = holdsFamily(b.program, "generator") ? ITERATOR_PROTOTYPE_ID : OBJECT_PROTOTYPE_ID;
   return [
     ...b.realmIntrinsic(id, prototype),
     ...key.instrs,
@@ -141,26 +149,40 @@ function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: str
 }
 
 /** `steps` of a default array iterator's step, which close it where they throw ({@link closeDefaultIterator}). */
-export const closingDefaultIterator = (b: ObjectStaticBuilders, instr: IrInstr, what: string, steps: IrInstr[]) =>
-  closingOnThrow(b, what, closeDefaultIterator(b, instr, what), steps);
+export function closingDefaultIterator(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  steps: IrInstr[],
+): IrInstr[] {
+  const close = closeDefaultIterator(b, instr, what);
+  return close ? [closingOnThrow(b, what, close, steps)] : steps;
+}
 
 /**
  * `step` of each value `record` yields (§7.4.10 IteratorStepValue in a loop): IteratorNext calls `next`, whose answer
  * must be an Object; the loop ends where ToBoolean of its `done` holds, else `step` runs on Get(answer, "value").
  * What `step` throws closes the iterator ({@link closingOnThrow}); what the protocol's own steps throw does not.
+ * The count of values lives in the slot `${what} index`.
  */
 export function forEachIteratorValue(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
   { iterator, next }: IteratorRecord,
-  step: (value: IrValueId) => IrInstr[],
+  step: ValueStep,
 ): IrInstr[] {
   const answerSlot = b.slot(`${what} iterator result`, { kind: "externref" });
-  const [called, answer, done, truthy, proceed, current, value] = Array.from({ length: 7 }, b.fresh);
+  const countSlot = b.slot(`${what} index`, { kind: "f64" });
+  const [zero, called, answer, done, truthy, proceed, current, value, index, following] = Array.from(
+    { length: 10 },
+    b.fresh,
+  );
   const readDone = getNamed(b, answer, "done", done);
   const readValue = getNamed(b, current, "value", value);
   return [
+    numberConst(0, zero),
+    writeSlot(countSlot, zero),
     {
       kind: "while.loop",
       cond: [
@@ -177,7 +199,10 @@ export function forEachIteratorValue(
         readSlot(answerSlot, current, CARRIER),
         ...readValue.instrs,
         readValue.get,
-        closingOnThrow(b, what, closeIterator(b, instr, what, iterator), step(value)),
+        readSlot(countSlot, index),
+        closingOnThrow(b, what, closeIterator(b, instr, what, iterator), step(value, index)),
+        ...successor(b, index, following),
+        writeSlot(countSlot, following),
       ],
       result: null,
       resultType: null,

@@ -12,7 +12,7 @@
  *
  * (#8083) {@link iteratorMethodOf} also answers a built-in that reads an object without an iterator as an array-like
  * (Array.from, a TypedArray constructor), and (#8097) {@link forEachIterated} one that iterates (the Map and Set
- * constructors), each over a default iterator's indices or a program iterator's protocol
+ * constructors, the Promise combinators), each over a default iterator's indices or a program iterator's protocol
  * (`dynamic-iterator-protocol.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -27,6 +27,7 @@ import {
   iteratorFromMethod,
   selfIterator,
   type RecordRead,
+  type ValueStep,
 } from "./dynamic-iterator-protocol.js";
 import { keyPathReaches, unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -85,13 +86,14 @@ export function defaultIteratedArray(
 /**
  * (#8097) `step` of each value `iterable` yields (GetIterator, then IteratorStepValue until done), for `what`: a
  * default iterator's walk over indices or a program iterator's protocol, whose `step` closes it where it throws.
+ * The kind chain joins its arms at a value: the loop answers `undefined`, which no caller reads.
  */
 export function forEachIterated(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   iterable: IrValueId,
   what: string,
-  step: (value: IrValueId) => IrInstr[],
+  step: ValueStep,
 ): IrInstr[] {
   const iterated =
     (values: ValueLoop): Arm =>
@@ -108,7 +110,7 @@ export function dynamicLengthOfArrayLike(b: ObjectStaticBuilders, instr: Call): 
 type IteratedLength = (object: IrValueId, result: IrValueId) => IrInstr[];
 
 /** The loop that runs `step` on each value an iteration yields. */
-export type ValueLoop = (step: (value: IrValueId) => IrInstr[]) => IrInstr[];
+export type ValueLoop = (step: ValueStep) => IrInstr[];
 
 /**
  * The iterator GetIterator found: an Array's or a TypedArray's default one, whose `next` walks the indices, or
@@ -139,7 +141,7 @@ const indexedValues =
         return [
           ...indexKey(b, index, key),
           realmCall("js.object.get", [object, key, object], value),
-          closingDefaultIterator(b, instr, what, step(value)),
+          ...closingDefaultIterator(b, instr, what, step(value, index)),
           ...successor(b, index, next),
         ];
       }),
