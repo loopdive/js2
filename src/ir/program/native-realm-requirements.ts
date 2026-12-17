@@ -37,7 +37,7 @@ import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
   REALM_MATH_ALGORITHMS,
-  GENERATOR_METHODS,
+  GENERATOR_METHOD_IDS,
   GENERATOR_OBJECT_IDS,
   ARRAY_ITERATOR_CONTRACTS,
   DEFAULT_ITERATORS,
@@ -246,11 +246,7 @@ function bindsCaughtValue(program: PreparedIrProgram): boolean {
 /** (#8038) Whether the program owns a generator, whose factory creates a generator object. */
 const ownsGenerator = (program: PreparedIrProgram): boolean =>
   program.ir.functions.some((fn) => fn.asyncPlan?.kind === "generator");
-const GENERATOR_IDS = [
-  ...GENERATOR_OBJECT_IDS,
-  ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
-  ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
-];
+const GENERATOR_IDS = [...GENERATOR_OBJECT_IDS, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS, ...GENERATOR_METHOD_IDS];
 const ARRAY_ITERATOR_IDS = [
   ITERATOR_PROTOTYPE_ID,
   ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,

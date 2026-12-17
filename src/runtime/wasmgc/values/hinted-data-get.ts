@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr } from "../../../wasm/model/instructions.js";
+import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   BUILTIN_REALM_INITIALIZED,
   branchOnBuiltinMetadata,
@@ -15,7 +16,6 @@ import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
-import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 
 const empty = { kind: "empty" } as const;
 

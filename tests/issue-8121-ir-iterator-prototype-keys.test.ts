@@ -77,16 +77,30 @@ out += ("drop" in o) + "," + ("take" in o) + "," + ("next" in o) + "," + [5].val
     SLOW,
   );
 
+  it(
+    "Object.prototype.toString answers the generator and array-iterator prototypes' own tags before %IteratorPrototype%'s",
+    () =>
+      agreesWithNode(
+        `${generators}var t = Object.prototype.toString;
+var out = [t.call(it), t.call(GP), t.call(g.prototype), t.call([].values())].join();`,
+      ),
+    SLOW,
+  );
+
+  const GP_OWN = "an own-property operation on %GeneratorPrototype% with a key the realm's may lack";
+  const IP_TAG = "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter";
   it.each([
-    ["%GeneratorPrototype%'s own constructor", `GP.hasOwnProperty("constructor")`],
-    ["a key of %GeneratorPrototype% known only at run time", "GP.hasOwnProperty(Symbol.toStringTag)"],
-    ["a generator object's constructor", "typeof it.constructor"],
-    ["an array iterator's constructor", "typeof [].values().constructor"],
-    ["a call of an iterator helper", "it.toArray()"],
+    ["%GeneratorPrototype%'s own constructor", `GP.hasOwnProperty("constructor")`, GP_OWN],
+    ["any key of %GeneratorPrototype% known only at run time", "GP.hasOwnProperty(Symbol.toStringTag)", GP_OWN],
+    ["the tag of %IteratorPrototype%", "Object.prototype.toString.call(IP)", IP_TAG],
+    ["the tag of an heir of %IteratorPrototype%", "Object.prototype.toString.call(Object.create(IP))", IP_TAG],
+    ["a generator object's constructor", "typeof it.constructor", undefined],
+    ["an array iterator's constructor", "typeof [].values().constructor", undefined],
+    ["a call of an iterator helper", "it.toArray()", undefined],
   ])(
-    "ends at the run-time abort for %s, which the realm does not hold",
-    async (_, read) => {
-      await abortsAtRunTime(`var O = Object;\n${generators}var out = String(${read});`);
+    "ends at the run-time abort for %s",
+    async (_, read, reason) => {
+      await abortsAtRunTime(`var O = Object;\n${generators}var out = String(${read});`, runnerOptions(), reason);
     },
     SLOW,
   );

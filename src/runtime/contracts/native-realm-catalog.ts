@@ -495,7 +495,7 @@ export const ITERATOR_PROTOTYPE_ACCESSOR_IDS = ITERATOR_PROTOTYPE_ACCESSORS.flat
  * (#8121) §27.3.3: %GeneratorFunction.prototype%, `constructor` of %GeneratorPrototype%. No family holds it yet: its
  * [[Prototype]] is Function.prototype, which no realm object can link to.
  */
-export const GENERATOR_FUNCTION_PROTOTYPE_ID = "%GeneratorFunction.prototype%";
+const GENERATOR_FUNCTION_PROTOTYPE_ID = "%GeneratorFunction.prototype%";
 export const GENERATOR_METHODS = ["next", "return", "throw"] as const;
 export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
@@ -558,6 +558,7 @@ const functionMethods: readonly Method[] = [
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const ARRAY_ITERATOR_NEXT_ID = realmMethodId("ArrayIteratorPrototype", ...ARRAY_ITERATOR_METHODS);
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
+export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
@@ -1040,7 +1041,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...TYPED_ARRAY_ROW_IDS,
   ...plainObjectIds(REFLECT),
   ...GENERATOR_OBJECT_IDS,
-  ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
+  ...GENERATOR_METHOD_IDS,
   ...promiseRows().map(({ id }) => id),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
@@ -1397,8 +1398,8 @@ function proxyRows(): NativeRealmIntrinsic[] {
     ...members("Proxy", PROXY_STATICS),
   ].map((row) => ({ ...row, heldWith: PROXY_ID }));
 }
-/** An iterator prototype object of the iterator family: extensible, with the [[Prototype]] `prototype`. */
-const iteratorObject = (
+/** An ordinary object of the iterator families' rows: extensible, not callable, with the [[Prototype]] `prototype`. */
+const ordinaryObject = (
   id: string,
   prototype: string,
   properties: readonly NativeRealmProperty[],
@@ -1427,19 +1428,18 @@ function generatorRows(): NativeRealmIntrinsic[] {
   const methods = GENERATOR_METHODS.map((name): Method => [name, 1, ["GeneratorValidate", "GeneratorResume"]]);
   // Each takes one argument (§27.1.4.2-13) but `toArray`.
   const helpers = ITERATOR_HELPERS.map((name): Method => [name, name === "toArray" ? 0 : 1, ["GetIteratorDirect"]]);
-  const [constructorAccessor, tagAccessor] = ITERATOR_PROTOTYPE_ACCESSORS.map(([name]) =>
-    accessor(name, iteratorAccessorId("get", name), iteratorAccessorId("set", name)),
-  );
+  const iteratorAccessor = (name: string) =>
+    accessor(name, iteratorAccessorId("get", name), iteratorAccessorId("set", name));
   return [
-    iteratorObject(
+    ordinaryObject(
       ITERATOR_PROTOTYPE_ID,
       objectPrototype,
       [
+        iteratorAccessor("constructor"),
         ...methodProperties("IteratorPrototype", helpers),
-        constructorAccessor!,
-        symbolKeyed(tagAccessor!, "Symbol.toStringTag"),
+        symbolKeyed(iteratorAccessor("Symbol.toStringTag"), "Symbol.toStringTag"),
       ],
-      [...helpers.map(([name]) => name), "constructor"],
+      ["constructor", ...ITERATOR_HELPERS],
     ),
     ...members("IteratorPrototype", helpers),
     ...ITERATOR_PROTOTYPE_ACCESSORS.flatMap(([name, spelled]) => [
@@ -1448,8 +1448,10 @@ function generatorRows(): NativeRealmIntrinsic[] {
         "SetterThatIgnoresPrototypeProperties",
       ]),
     ]),
+    // Its `constructor`, %GeneratorFunction%, is left out of the catalog on purpose: a realm would need the
+    // dynamic-function compiler to hold it. The key stays in `initialStringKeys`, so a miss of it is never certain.
     {
-      ...iteratorObject(
+      ...ordinaryObject(
         GENERATOR_FUNCTION_PROTOTYPE_ID,
         functionPrototype,
         [reference("prototype", GENERATOR_PROTOTYPE_ID, false), toStringTag("GeneratorFunction")],
@@ -1457,7 +1459,7 @@ function generatorRows(): NativeRealmIntrinsic[] {
       ),
       identityOnly: ["prototype"],
     },
-    iteratorObject(
+    ordinaryObject(
       GENERATOR_PROTOTYPE_ID,
       ITERATOR_PROTOTYPE_ID,
       [
@@ -1489,7 +1491,7 @@ function arrayIteratorRows(): NativeRealmIntrinsic[] {
     (name): Method => [name, 0, ["RequireInternalSlot", "TypedArrayLength", "CreateIterResultObject"]],
   );
   return [
-    iteratorObject(
+    ordinaryObject(
       ARRAY_ITERATOR_PROTOTYPE_ID,
       ITERATOR_PROTOTYPE_ID,
       [...methodProperties("ArrayIteratorPrototype", next), toStringTag("Array Iterator")],

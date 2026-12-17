@@ -48,7 +48,7 @@ import {
   GENERATOR_METHODS,
   ARRAY_ITERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
-  GENERATOR_FUNCTION_PROTOTYPE_ID,
+  GENERATOR_METHOD_IDS,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
@@ -620,14 +620,15 @@ export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
   [...functionPrototypeKeys].filter((key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, true)),
 );
 
+/** (#8121) %GeneratorPrototype%'s keys the generator family holds: its methods. */
+const GENERATOR_FAMILY_KEYS = familyKeys(GENERATOR_PROTOTYPE_ID, (id) => GENERATOR_METHOD_IDS.includes(id));
+
 /**
  * (#8121) %GeneratorPrototype%'s keys the realm lacks wherever it holds the generator family (`constructor`, whose
  * value %GeneratorFunction.prototype% no family holds): an own-property query of it with one of them is unknown.
  */
 export const GENERATOR_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
-  [...realmStringKeys(GENERATOR_PROTOTYPE_ID)].filter(
-    (key) => !familyKeys(GENERATOR_PROTOTYPE_ID, (id) => id !== GENERATOR_FUNCTION_PROTOTYPE_ID).has(key),
-  ),
+  [...realmStringKeys(GENERATOR_PROTOTYPE_ID)].filter((key) => !GENERATOR_FAMILY_KEYS.has(key)),
 );
 
 /** Keys a function can inherit from a held Object.prototype without an intervening Function.prototype descriptor. */
