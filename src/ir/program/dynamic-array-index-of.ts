@@ -72,20 +72,18 @@ const STRICT_INDEX: Match = {
 };
 
 /**
- * (#8122) includes': every element, a hole read as `undefined` (no HasProperty), SameValueZero to the search element:
- * strictly equal, or both NaN (§7.2.11), the one value not strictly equal to itself. The answer is whether one is.
+ * (#8122) includes': every element, a hole read as `undefined` (no HasProperty), SameValueZero to the search element
+ * (§7.2.11): strictly equal, or SameValue, which adds the one pair `===` misses (NaN, NaN) and no other, as SameValue's
+ * one pair `===` holds and it does not (+0, -0) is `===`'s. The answer is whether one is.
  */
 const SAME_VALUE_ZERO: Match = {
   matches: (b, instr, object, key, element, found) => {
-    const [value, equal, valueItself, elementItself, either, bothNaN] = Array.from({ length: 6 }, b.fresh);
+    const [value, equal, same] = Array.from({ length: 3 }, b.fresh);
     return [
       realmCall("js.object.get", [object, key, object], value),
       b.intrinsic(instr, "js.value.strict_eq", [value, element], equal),
-      b.intrinsic(instr, "js.value.strict_eq", [value, value], valueItself),
-      b.intrinsic(instr, "js.value.strict_eq", [element, element], elementItself),
-      booleanOf("i32.or", valueItself, elementItself, either),
-      { kind: "unary", op: "i32.eqz", rand: either, result: bothNaN, resultType: BOOLEAN },
-      booleanOf("i32.or", equal, bothNaN, found),
+      realmCall("js.object.same-value", [value, element], same),
+      booleanOf("i32.or", equal, same, found),
     ];
   },
   answer: (b, instr, hit, _index, result) => [b.intrinsic(instr, "js.boolean.box", [hit], result)],

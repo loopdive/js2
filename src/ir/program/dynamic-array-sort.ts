@@ -8,7 +8,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
-  createDataElement,
+  appendAt,
   deleteOrThrow,
   emptyArray,
   getIndex,
@@ -18,7 +18,7 @@ import {
   STRING_ELEMENTS,
   type ElementsOf,
 } from "./dynamic-array-like.js";
-import { INDEX, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { INDEX, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { mergeSort, type SortAfter } from "./dynamic-merge-sort.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -97,15 +97,7 @@ function sortElements(
 ): IrInstr[] {
   const [list, zero, count, sorted] = Array.from({ length: 4 }, b.fresh);
   const listed = b.slot(`${METHOD} item count`, INDEX);
-  const append = (value: IrValueId): IrInstr[] => {
-    const [at, next] = [b.fresh(), b.fresh()];
-    return [
-      readSlot(listed, at),
-      ...createDataElement(b, list, at, value),
-      ...successor(b, at, next),
-      writeSlot(listed, next),
-    ];
-  };
+  const append = (value: IrValueId): IrInstr[] => appendAt(b, listed, list, value);
   const collect = (index: IrValueId): IrInstr[] => {
     const key = b.fresh();
     if (order.skipsHoles) return [...indexKey(b, index, key), ...presentElement(b, object, key, append)];

@@ -21,6 +21,7 @@ var out = "" + a.includes(NaN) + a.includes(0) + a.includes(-0) + a.includes(4, 
   a.includes("1") + a.includes() + new Int8Array(0).includes(0, { valueOf: function () { log += "x"; return 0; } }) +
   new Int8Array([7]).includes(7, Infinity) + new Int8Array([7]).includes(7, -Infinity) + "|" +
   [1, , 3].includes(undefined) + [1, , 3].indexOf(undefined) + [NaN].includes(NaN) + [NaN].indexOf(NaN) + ["a"].includes("a") +
+  [-0].includes(0) + [from].includes(from) + [{}].includes({}) + [true].includes(1) +
   Array.prototype.includes.call({ length: 2, 0: "x", 1: NaN }, NaN) + [].includes(undefined) + "|" + log +
   t(function () { return Int8Array.prototype.includes.call([1], 1); }) + Int8Array.prototype.includes.length +
   Array.prototype.includes.length;`),

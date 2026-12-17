@@ -14,6 +14,7 @@ import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
@@ -246,6 +247,20 @@ export function createDataElement(
 ): IrInstr[] {
   const word = b.fresh();
   return [numberConst(FULL_DATA_DESCRIPTOR, word), ...defineIndex(b, array, index, value, word)];
+}
+
+/**
+ * {@link createDataElement} of `value` at the index `slot` holds, then that slot's successor: the append of a loop
+ * that collects into `list` (filter's selection, sort's list of elements).
+ */
+export function appendAt(b: ObjectStaticBuilders, slot: number, list: IrValueId, value: IrValueId): IrInstr[] {
+  const [at, next] = [b.fresh(), b.fresh()];
+  return [
+    readSlot(slot, at),
+    ...createDataElement(b, list, at, value),
+    ...successor(b, at, next),
+    writeSlot(slot, next),
+  ];
 }
 
 /**

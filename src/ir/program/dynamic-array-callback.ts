@@ -1,14 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { createDataElement, defineIndex, indexKey, STRING_ELEMENTS, type ElementsOf } from "./dynamic-array-like.js";
+import { appendAt, createDataElement, indexKey, STRING_ELEMENTS, type ElementsOf } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { INDEX, indexLoop, indexSearch, readSlot, VALUE, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /**
  * §23.1.3.15 / §23.1.3.6 / §23.1.3.8, and (#8070) §23.2.3.15 / §23.2.3.9 over `elementsOf`. Snapshot length before
@@ -240,24 +239,16 @@ const boxed =
  * (CreateDataPropertyOrThrow), after `v.start`; `next`, the slot of the next index, ends at their count.
  */
 export function selectInto(b: ObjectStaticBuilders, v: Visitor, length: IrValueId, target: IrValueId) {
-  const descriptor = b.fresh();
   const next = b.slot("filter result index", INDEX);
   const instrs: IrInstr[] = [
-    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
     writeSlot(next, v.zero),
     ...indexLoop(b, "filter index", v.zero, length, (index) => {
-      const [key, has, value, selected, to, one, after] = Array.from({ length: 7 }, b.fresh);
+      const [key, has, value, selected] = Array.from({ length: 4 }, b.fresh);
       return [
         ...v.present(index, key, has),
         statementIf(has, [
           ...v.apply(index, key, value, selected),
-          statementIf(selected, [
-            readSlot(next, to),
-            ...defineIndex(b, target, to, value, descriptor),
-            numberConst(1, one),
-            { kind: "binary", op: "f64.add", lhs: to, rhs: one, result: after, resultType: F64 },
-            writeSlot(next, after),
-          ]),
+          statementIf(selected, appendAt(b, next, target, value)),
         ]),
       ];
     }),
