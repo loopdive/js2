@@ -8,7 +8,8 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { canMakeWrapper } from "./dynamic-value-kinds.js";
+import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind } from "./dynamic-value-kinds.js";
+import { isFamilyPrimitive } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -50,27 +51,47 @@ export function arrayLikeReceiver(
 ): IrInstr[] {
   const { instr, receiver, detached } = call;
   const object = b.fresh();
-  const toObject = b.kindChain(
-    instr,
-    receiver,
-    object,
-    (kind, r) => {
-      if (kind === "string" && typeof onString === "function") return onString(r);
-      const converted = toObjectOf(b, receiver, kind, r);
-      if (!converted) return typeErrorAnswer(b, instr, TO_OBJECT, r);
-      if (!canMakeWrapper(b.program.objects, converted.wrapper))
-        return b.abort(instr, `Array.prototype.${method} receiver needs an unheld primitive wrapper`, r);
-      return converted.instrs;
-    },
-    receiverKinds(b, receiver, detached),
-    CARRIER,
-  );
+  const kinds = receiverKinds(b, receiver, detached);
+  const string = typeof onString === "function" ? onString : undefined;
+  const toObject = arrayLikeObject(b, instr, receiver, kinds, `Array.prototype.${method} receiver`, string, object);
   if (onString === undefined) return [...toObject, ...body(object)(result)];
   if (onString === STRING_ELEMENTS)
     return [...toObject, ...unlessStringObject(b, instr, b.program, object, undefined, body(object))(result)];
   if (!b.program.objects.mayHoldStringObjects) return [...toObject, ...body(object)(result)];
   const stringObject = isStringObject(b, instr, object);
   return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
+}
+
+/**
+ * ToObject of `value` (held as one of `kinds`) into `object`, for `reader` to read as an array-like: a String answers
+ * `onString` where given. Null and undefined are ToObject's TypeError; a primitive whose wrapper the realm does not
+ * hold, and (#8120) a Symbol or a BigInt, whose wrapper objects are not implemented, are the run-time abort.
+ */
+export function arrayLikeObject(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  kinds: readonly CarrierKind[],
+  reader: string,
+  onString: Arm | undefined,
+  object: IrValueId,
+): IrInstr[] {
+  const unheld: Arm = (r) => b.abort(instr, `${reader} needs an unheld primitive wrapper`, r);
+  return b.kindChain(
+    instr,
+    value,
+    object,
+    (kind, r) => {
+      if (kind === "string" && onString) return onString(r);
+      const converted = toObjectOf(b, value, kind, r);
+      if (converted) return canMakeWrapper(b.program.objects, converted.wrapper) ? converted.instrs : unheld(r);
+      return isFamilyPrimitive(kind)
+        ? b.abort(instr, `${reader} of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r)
+        : typeErrorAnswer(b, instr, TO_OBJECT, r);
+    },
+    kinds,
+    CARRIER,
+  );
 }
 
 /**

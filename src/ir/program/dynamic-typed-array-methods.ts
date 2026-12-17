@@ -11,15 +11,17 @@ import { ARRAY_ITERATION_KINDS, REALM_BRAND, type TypedArrayMethod } from "./bui
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
-import { arrayIndexOf } from "./dynamic-array-index-of.js";
+import { arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayLength, type ElementsOf } from "./dynamic-array-like.js";
+import { arrayReduce } from "./dynamic-array-reduce.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { indexLoop } from "./dynamic-index-loop.js";
+import { DOWN, indexLoop, UP } from "./dynamic-index-loop.js";
 import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { typedArrayFilter, typedArrayMap, typedArraySlice, typedArraySubarray } from "./dynamic-typed-array-copies.js";
+import { typedArrayCopyWithin, typedArraySet } from "./dynamic-typed-array-set.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { carried, numberConst } from "./dynamic-value-types.js";
 
@@ -77,6 +79,7 @@ const validated =
     validateTypedArray(b, call, name, whole(b, call), result);
 
 const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
+  ["copyWithin", validated("copyWithin", typedArrayCopyWithin)],
   ["every", arrayCallback("every", typedArrayElements)],
   ["fill", validated("fill", fill)],
   ["filter", callbackMethod("filter", typedArrayFilter, typedArrayElements)],
@@ -85,7 +88,11 @@ const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["forEach", arrayCallback("forEach", typedArrayElements)],
   ["indexOf", arrayIndexOf(typedArrayElements)],
   ["join", arrayJoin(typedArrayElements)],
+  ["lastIndexOf", arrayLastIndexOf(typedArrayElements)],
   ["map", callbackMethod("map", typedArrayMap, typedArrayElements)],
+  ["reduce", arrayReduce("reduce", UP)(typedArrayElements)],
+  ["reduceRight", arrayReduce("reduceRight", DOWN)(typedArrayElements)],
+  ["set", validated("set", typedArraySet)],
   ["slice", validated("slice", typedArraySlice)],
   ["some", arrayCallback("some", typedArrayElements)],
   ["subarray", validated("subarray", typedArraySubarray)],
