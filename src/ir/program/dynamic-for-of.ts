@@ -17,8 +17,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { GENERATOR_PROTOTYPE_ID, REALM_BRAND, TYPED_ARRAY_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
-import { arrayLength } from "./dynamic-typed-array-methods.js";
+import { arrayLength, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import {

@@ -4,6 +4,7 @@ import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { generatorMethod } from "./dynamic-generators.js";
+import { arrayIteratorMethod, arrayIteratorNext } from "./dynamic-array-iterators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
@@ -28,6 +29,7 @@ import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
+  ARRAY_ITERATOR_NEXT_ID,
   BIGINT_ID,
   SYMBOL_ID,
   FUNCTION_PROTOTYPE_ID,
@@ -179,6 +181,9 @@ const ARRAY_ALGORITHMS = {
   reduceRight: arrayReduce("reduceRight", DOWN)(arrayLikeElements),
   slice: arraySlice,
   reverse: arrayReverse,
+  keys: arrayIteratorMethod("keys", arrayLikeElements),
+  values: arrayIteratorMethod("values", arrayLikeElements),
+  entries: arrayIteratorMethod("entries", arrayLikeElements),
 };
 
 /**
@@ -318,6 +323,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name,
           }),
         )
+      : []),
+    ...(holdsFamily(program, "arrayIterator")
+      ? [identityRung(ARRAY_ITERATOR_NEXT_ID, arrayIteratorNext, { name: "next" })]
       : []),
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")

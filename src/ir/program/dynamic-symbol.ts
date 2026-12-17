@@ -113,12 +113,14 @@ export function unheldSymbolKeyOwners(
   // (#8038) The generator family's own @@iterator and @@toStringTag properties, and a generator function's inherited
   // @@toStringTag (%GeneratorFunction.prototype%'s, before %Function.prototype% on its chain).
   const generator = holdsFamily(program, "generator");
+  // (#8114) %IteratorPrototype% is on an array iterator's chain too.
+  const iterators = generator || holdsFamily(program, "arrayIterator");
   // (#8083) Map.prototype's and Set.prototype's @@iterator.
   const iterableCollections = holdsFamily(program, "collection")
     ? KEYED_COLLECTIONS.filter(({ weak }) => !weak).map(({ name }) => `%${name}.prototype%`)
     : [];
   return new Map<WellKnownSymbolName, readonly string[]>([
-    ["iterator", [...array, ...string, ...(generator ? [ITERATOR_PROTOTYPE_ID] : []), ...iterableCollections]],
+    ["iterator", [...array, ...string, ...(iterators ? [ITERATOR_PROTOTYPE_ID] : []), ...iterableCollections]],
     [
       "toStringTag",
       generator ? [GENERATOR_PROTOTYPE_ID, ...(admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [])] : [],

@@ -176,6 +176,7 @@ import {
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
+import { ARRAY_ITERATOR_STORAGE_ROWS, type ArrayIteratorStorageDependencies } from "./native-realm-array-iterators.js";
 import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
@@ -195,7 +196,12 @@ import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies
-  extends CollectionStorageDependencies, GeneratorStorageDependencies, ProxyDependencies, PromiseDependencies {
+  extends
+    CollectionStorageDependencies,
+    GeneratorStorageDependencies,
+    ArrayIteratorStorageDependencies,
+    ProxyDependencies,
+    PromiseDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
@@ -694,6 +700,7 @@ const ROWS = {
   },
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
+  ...ARRAY_ITERATOR_STORAGE_ROWS,
   ...PROXY_ROWS,
   ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {

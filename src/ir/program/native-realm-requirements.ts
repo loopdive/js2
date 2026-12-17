@@ -39,6 +39,10 @@ import {
   REALM_MATH_ALGORITHMS,
   GENERATOR_METHODS,
   GENERATOR_OBJECT_IDS,
+  ARRAY_ITERATOR_CONTRACTS,
+  ARRAY_ITERATOR_NEXT_ID,
+  ARRAY_ITERATOR_PROTOTYPE_ID,
+  ITERATOR_PROTOTYPE_ID,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
@@ -243,6 +247,7 @@ const GENERATOR_IDS = [
   ...GENERATOR_OBJECT_IDS,
   ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
 ];
+const ARRAY_ITERATOR_IDS = [ITERATOR_PROTOTYPE_ID, ARRAY_ITERATOR_PROTOTYPE_ID, ARRAY_ITERATOR_NEXT_ID];
 /**
  * (#7354 G1, #7350 B3a) A family the realm can hold: its members (`NATIVE_VALUE_INTRINSICS` ids), the contracts that
  * use it, what it brings once used (`base`), what else makes it used (`implied`), (#7561) the members the uses
@@ -548,6 +553,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(["js.object.generator-resume", "js.object.generator-done"]),
     base: GENERATOR_IDS,
     implied: ownsGenerator,
+  },
+  // (#8114) The array iterators: %ArrayIteratorPrototype% with `next`, on %IteratorPrototype%, which every array
+  // iterator inherits.
+  {
+    members: ARRAY_ITERATOR_IDS,
+    contracts: new Set(ARRAY_ITERATOR_CONTRACTS),
+    base: ARRAY_ITERATOR_IDS,
   },
   // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
   {

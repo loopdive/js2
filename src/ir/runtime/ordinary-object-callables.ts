@@ -161,6 +161,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // the value the frame yields or returns; then whether that resume completed the generator.
   "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
+  // (#8114) A new array iterator over an object, of the kind `selector` (`ARRAY_ITERATION_KINDS`); its
+  // [[IteratedObject]] (`null` once exhausted), [[ArrayIteratorNextIndex]] and kind; and the write of the first two.
+  "js.object.create-array-iterator": declaration("js.object.create-array-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.array-iterator-object": declaration("js.object.array-iterator-object", [EXTERNAL], [EXTERNAL]),
+  "js.object.array-iterator-index": declaration("js.object.array-iterator-index", [EXTERNAL], [FLAGS]),
+  "js.object.array-iterator-kind": declaration("js.object.array-iterator-kind", [EXTERNAL], [I32]),
+  "js.object.array-iterator-advance": declaration("js.object.array-iterator-advance", [EXTERNAL, EXTERNAL, FLAGS], []),
   // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
   // [[ProxyHandler]].
   "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),

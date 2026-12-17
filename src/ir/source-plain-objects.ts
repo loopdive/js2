@@ -40,6 +40,7 @@ import {
   type RealmGlobals,
 } from "./realm-static-call.js";
 import {
+  ARRAY_ITERATION_KINDS,
   BUILTIN_RUNG_NAMES,
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
@@ -295,6 +296,12 @@ export function programObjects(
   if (mathOwnProperties) realmFamilies.add("math");
   // (#7978) A TypedArray is a view on an ArrayBuffer, which `buffer` reads.
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer");
+  // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator.
+  if (
+    (realmFamilies.has("array") || realmFamilies.has("typedArray")) &&
+    ARRAY_ITERATION_KINDS.some((name) => memberNames.has(name))
+  )
+    realmFamilies.add("arrayIterator");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though

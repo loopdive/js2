@@ -96,6 +96,10 @@ export const arrayLikeElements: ElementsOf = (b, call, method) => ({
   length: (object, result) => lengthOfArrayLike(b, call.instr, object, result).instrs,
 });
 
+/** (#8070) A TypedArray's [[ArrayLength]], a Number, into `result`. */
+export const arrayLength = (object: IrValueId, result: IrValueId): IrInstr =>
+  realmCall("js.object.typed-array-count", [object], result);
+
 /** The instructions of a read of `length`, and the "length" key they build (for a later Set of it). */
 export interface LengthRead {
   readonly instrs: IrInstr[];

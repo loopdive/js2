@@ -18,7 +18,7 @@ import { realmCall } from "./dynamic-realm-calls.js";
 import { carried, numberConst } from "./dynamic-value-types.js";
 
 /** CreateIterResultObject(`value`, `done`) (§7.4.14) into `result`; `done` is a Boolean `i32`. */
-function iterResult(
+export function iterResult(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   value: IrValueId,
