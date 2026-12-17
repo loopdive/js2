@@ -9,6 +9,7 @@ import { ts, forEachChild } from "../ts-api.js";
 import { identifierValueSymbol, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
+import { isAssignedByPatternOrForOfHead } from "./destructuring-pattern-shape.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
 import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "./from-ast.js";
@@ -363,8 +364,11 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
     : binding.kind === "local" && binding.type.kind === "boxed" && binding.type.inner.kind === "dynamic";
 }
 
-/** Locals and parameters explicitly assigned within this body, excluding nested functions. */
-export function collectMutatedLetNames(body: ts.ConciseBody | undefined, preparedForIn = false): Set<string> {
+/**
+ * Locals and parameters explicitly assigned within this body, excluding nested functions. (#7377, #8113) On the
+ * Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's target names.
+ */
+export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepared = false): Set<string> {
   const writes = new Set<string>();
   if (!body) return writes;
   const visit = (node: ts.Node): void => {
@@ -378,7 +382,7 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
     ) {
       return;
     }
-    if (preparedForIn && ts.isForInStatement(node)) {
+    if (prepared && ts.isForInStatement(node)) {
       const head = node.initializer;
       if (ts.isIdentifier(head)) writes.add(head.text);
       else if (ts.isVariableDeclarationList(head) && isVarDeclarationList(head)) {
@@ -386,6 +390,7 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
         if (name && ts.isIdentifier(name)) writes.add(name.text);
       }
     }
+    if (prepared && ts.isIdentifier(node) && isAssignedByPatternOrForOfHead(node)) writes.add(node.text);
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (

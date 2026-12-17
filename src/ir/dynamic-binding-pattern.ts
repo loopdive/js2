@@ -4,16 +4,24 @@
 // nested object and array patterns, element defaults and computed keys, read by ordinary [[Get]]s. An array pattern
 // runs as the realm array's default iterator runs it (the precondition the dynamic for-of uses, `IR_DYN_FOR_OF_ARRAY`):
 // each step reads the length, then the index, in pattern order; (#8109) in a program that may iterate by the protocol
-// it runs the iteration's steps (`dynamic-iteration.ts`), which close the iterator. from-ast owns the leaf bindings
-// and the lowering of an initializer or a computed key.
+// it runs the iteration's steps (`dynamic-iteration.ts`), which close the iterator. (#8113) An assignment pattern
+// (§13.15.5) runs the same walk over its own shape (`destructuring-pattern-shape.ts`). from-ast owns the leaves'
+// references and stores and the lowering of an initializer or a computed key.
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
 import { ts } from "../ts-api.js";
-import { type BindingLeaf, isBindingLeaf } from "./binding-pattern-plan.js";
+import type { BindingLeaf } from "./binding-pattern-plan.js";
 import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
 import { emitDefineDataProperty } from "./define-data-property.js";
+import {
+  type AssignmentPattern,
+  assignmentPatternShape,
+  bindingPatternShape,
+  type PatternElement,
+  type PatternShape,
+} from "./destructuring-pattern-shape.js";
 import { iterateDynamic } from "./dynamic-iteration.js";
 import { dynamicIndexRead } from "./dynamic-member-keys.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
@@ -25,12 +33,15 @@ import { emitThrowTypeErrorIfNullish } from "./throw-type-error.js";
 
 const F64 = irVal({ kind: "f64" });
 
-export interface DynamicPatternHost {
+export interface DynamicPatternHost<Leaf> {
   readonly builder: IrFunctionBuilder;
   /** A default or a computed key, as a dynamic value. */
   lowerDynamic(expression: ts.Expression): IrValueId;
-  /** Bind one leaf the way its declaration binds a name. */
-  bind(leaf: BindingLeaf, value: IrValueId): void;
+  /**
+   * (#8113) Evaluate `leaf`'s reference before its value is read (§13.15.5.5-6: an assignment target's receiver and
+   * key; a binding's is empty); the answer stores the value there, as its declaration binds or as PutValue writes.
+   */
+  reference(leaf: Leaf): (value: IrValueId) => void;
   readonly funcName: string;
   /** (#8109) An array pattern iterates by the protocol (`iteratesByProtocol`), else as a realm array. */
   readonly iteratesByProtocol: boolean;
@@ -48,32 +59,53 @@ export function isObjectCatchPattern(name: ts.BindingName): name is ts.ObjectBin
 export function lowerDynamicBindingPattern(
   pattern: ts.BindingPattern,
   source: IrValueId,
-  host: DynamicPatternHost,
+  host: DynamicPatternHost<BindingLeaf>,
 ): void {
-  const { builder } = host;
-  if (ts.isObjectBindingPattern(pattern)) {
+  lowerPattern(pattern, source, { shape: bindingPatternShape, host });
+}
+
+/** (#8113) Assign every target of `pattern` from the dynamic `source`, in pattern order (§13.15.5.2). */
+export function lowerDynamicAssignmentPattern(
+  pattern: AssignmentPattern,
+  source: IrValueId,
+  host: DynamicPatternHost<ts.Expression>,
+): void {
+  lowerPattern(pattern, source, { shape: assignmentPatternShape, host });
+}
+
+/** One syntax's walk: how a pattern reads as a shape, and how its leaves store. */
+interface PatternWalk<Pattern, Leaf> {
+  readonly shape: (pattern: Pattern) => PatternShape<Pattern, Leaf>;
+  readonly host: DynamicPatternHost<Leaf>;
+}
+
+function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: PatternWalk<Pattern, Leaf>): void {
+  const { builder } = walk.host;
+  const shape = walk.shape(pattern);
+  if (shape.kind === "object") {
     // §14.3.3.1: RequireObjectCoercible before the first property is read, also for an empty pattern.
     emitThrowTypeErrorIfNullish(builder, source, "Cannot destructure 'null' or 'undefined'", REALM_TYPE_ERROR);
-    for (const element of pattern.elements) {
-      refuseObjectRest(element, host);
-      lowerElement(element, builder.emitDynMemberGet(source, propertyKey(element, host)), host);
+    if (shape.rest) refuseObjectRest(walk.host);
+    for (const property of shape.properties) {
+      const key = propertyKey(property.key, walk.host);
+      lowerTarget(property, () => builder.emitDynMemberGet(source, key), walk);
     }
     return;
   }
-  if (host.iteratesByProtocol) {
-    iterateDynamic(builder, source, (iteration) => lowerArrayElements(pattern, iteration, host));
+  if (walk.host.iteratesByProtocol) {
+    iterateDynamic(builder, source, (iteration) => lowerArrayElements(shape, iteration, walk));
     return;
   }
   const array = builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [source], irDynamic())!;
   const done = builder.declareSlot("__pattern_done", { kind: "i32" });
   builder.emitSlotWrite(done, builder.emitConst({ kind: "bool", value: false }, irBool()));
   lowerArrayElements(
-    pattern,
+    shape,
     {
       step: (at) => arrayIteratorStep(array, done, at(), builder),
       value: (at) => dynamicIndexRead(builder, array, at()),
     },
-    host,
+    walk,
   );
 }
 
@@ -89,26 +121,35 @@ interface PatternSteps {
   readonly value: (at: () => IrValueId) => IrValueId;
 }
 
-/** Bind the elements of the array `pattern` from `steps`, in pattern order: an elision steps, a rest takes the rest. */
-function lowerArrayElements(pattern: ts.ArrayBindingPattern, steps: PatternSteps, host: DynamicPatternHost): void {
-  const { builder } = host;
-  pattern.elements.forEach((element, index) => {
-    if (!ts.isOmittedExpression(element) && element.dotDotDotToken) {
-      lowerElement(element, arrayRest(steps, index, builder), host);
-      return;
-    }
+/** Store the elements of an array pattern from `steps`, in pattern order: an elision steps, a rest takes the rest. */
+function lowerArrayElements<Pattern, Leaf>(
+  shape: Extract<PatternShape<Pattern, Leaf>, { kind: "array" }>,
+  steps: PatternSteps,
+  walk: PatternWalk<Pattern, Leaf>,
+): void {
+  const { builder } = walk.host;
+  shape.elements.forEach((element, index) => {
     let position: IrValueId | undefined;
     const at = () => (position ??= builder.emitConst({ kind: "f64", value: index }, F64));
-    const live = steps.step(at);
-    if (ts.isOmittedExpression(element)) return;
-    const raw = builder.emitIfElseValue(
-      live,
-      () => steps.value(at),
-      () => builder.emitDynUndefined(),
-      irDynamic(),
+    if (element === undefined) {
+      steps.step(at);
+      return;
+    }
+    lowerTarget(
+      element,
+      () =>
+        builder.emitIfElseValue(
+          steps.step(at),
+          () => steps.value(at),
+          () => builder.emitDynUndefined(),
+          irDynamic(),
+        ),
+      walk,
     );
-    lowerElement(element, raw, host);
   });
+  const { rest } = shape;
+  if (rest)
+    lowerTarget({ target: rest, initializer: undefined }, () => arrayRest(steps, shape.elements.length, builder), walk);
 }
 
 /**
@@ -169,16 +210,26 @@ function arrayRest(steps: PatternSteps, from: number, builder: IrFunctionBuilder
   return rest;
 }
 
-function lowerElement(element: ts.BindingElement, raw: IrValueId, host: DynamicPatternHost): void {
-  const { initializer } = element;
-  const value = initializer ? lowerDynamicDefault(host.builder, raw, () => host.lowerDynamic(initializer)) : raw;
-  if (isBindingLeaf(element)) host.bind(element, value);
-  else lowerDynamicBindingPattern(element.name as ts.BindingPattern, value, host);
+/**
+ * One element, in the order §13.15.5.5 runs an AssignmentElement and §14.3.3.3 a BindingElement: the leaf's reference,
+ * then the value `read` yields, its default where it is undefined, then the store or the nested pattern.
+ */
+function lowerTarget<Pattern, Leaf>(
+  element: PatternElement<Pattern, Leaf>,
+  read: () => IrValueId,
+  walk: PatternWalk<Pattern, Leaf>,
+): void {
+  const { target, initializer } = element;
+  const store =
+    "leaf" in target
+      ? walk.host.reference(target.leaf)
+      : (value: IrValueId) => lowerPattern(target.pattern, value, walk);
+  const raw = read();
+  store(initializer ? lowerDynamicDefault(walk.host.builder, raw, () => walk.host.lowerDynamic(initializer)) : raw);
 }
 
 /** The property an object-pattern element reads: its literal name, or its computed key's value. */
-function propertyKey(element: ts.BindingElement, host: DynamicPatternHost): IrValueId {
-  const name = element.propertyName ?? element.name;
+function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): IrValueId {
   if (ts.isComputedPropertyName(name)) return host.lowerDynamic(name.expression);
   if (!ts.isIdentifier(name) && !ts.isStringLiteral(name) && !ts.isNumericLiteral(name))
     demoteToLegacy(
@@ -190,10 +241,9 @@ function propertyKey(element: ts.BindingElement, host: DynamicPatternHost): IrVa
 }
 
 /** An object rest element (ES2018 CopyDataProperties without the keys read before it): not lowered yet. */
-function refuseObjectRest(element: ts.BindingElement, host: DynamicPatternHost): void {
-  if (element.dotDotDotToken)
-    demoteToLegacy(
-      "destructuring-param-complex",
-      `ir/from-ast: object rest element in a dynamic binding pattern (${host.funcName})`,
-    );
+function refuseObjectRest(host: DynamicPatternHost<unknown>): never {
+  return demoteToLegacy(
+    "destructuring-param-complex",
+    `ir/from-ast: object rest element in a dynamic binding pattern (${host.funcName})`,
+  );
 }
