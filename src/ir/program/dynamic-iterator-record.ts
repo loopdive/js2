@@ -16,14 +16,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import {
-  elementAt,
-  getIterator,
-  iteratedLength,
-  type IndexedFamily,
-  type Iterated,
-  type IteratedFamily,
-} from "./dynamic-for-of.js";
+import { elementAt, iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
+import { getIterator, type Iterated, type IteratedFamily } from "./dynamic-for-of.js";
 import {
   closeDefaultIterator,
   closeIterator,

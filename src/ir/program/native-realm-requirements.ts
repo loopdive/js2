@@ -40,9 +40,11 @@ import {
   GENERATOR_METHODS,
   GENERATOR_OBJECT_IDS,
   ARRAY_ITERATOR_CONTRACTS,
+  DEFAULT_ITERATORS,
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
+  ITERATOR_PROTOTYPE_ITERATOR_ID,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
@@ -561,6 +563,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(ARRAY_ITERATOR_CONTRACTS),
     base: ARRAY_ITERATOR_IDS,
   },
+  // (#8119) %IteratorPrototype%[@@iterator] where the IR reads it (`iteratorMethodOf`'s test), as well as where the
+  // program reads @@iterator (`heldSymbolKeyedValues`).
+  {
+    members: [ITERATOR_PROTOTYPE_ITERATOR_ID],
+    contracts: new Set(),
+    base: [ITERATOR_PROTOTYPE_ITERATOR_ID],
+  },
   // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
   {
     members: familyIntrinsics(["Proxy"]),
@@ -641,14 +650,22 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
   );
 }
 /**
- * (#8108) The `get [Symbol.species]` of each held constructor, where the program reads @@species: no other key reaches
- * it (a complete own-key query of an identity-only constructor refuses).
+ * The functions a well-known symbol key reaches on a held owner, by the symbol: (#8108) each constructor's
+ * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`).
  */
-function heldSpeciesGetters(uses: readonly Use[], held: ReadonlySet<string>): string[] {
-  const species = uses.some(
-    ({ feature, selector }) => feature === "js.object.well-known-symbol" && selector === WELL_KNOWN_SYMBOL_IDS.species,
+const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
+  ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),
+  ...[...DEFAULT_ITERATORS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.iterator, owner, value] as const),
+];
+/**
+ * The {@link SYMBOL_KEYED_VALUES} of each held owner, where the program reads the symbol: the realm then holds the
+ * owner's property under it, which a read by the key (the only key to a species getter) finds.
+ */
+function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>): string[] {
+  const read = new Set(
+    uses.flatMap(({ feature, selector }) => (feature === "js.object.well-known-symbol" ? [selector] : [])),
   );
-  return species ? SPECIES_CONSTRUCTORS.filter((name) => held.has(`%${name}%`)).map(speciesGetterId) : [];
+  return SYMBOL_KEYED_VALUES.flatMap(([symbol, owner, value]) => (read.has(symbol) && held.has(owner) ? [value] : []));
 }
 /** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
 const holdsValue =
@@ -790,7 +807,7 @@ function calculate(
   const held = new Set([
     ...families,
     ...heldPrototypeMethods(access.uses),
-    ...heldSpeciesGetters(access.uses, families),
+    ...heldSymbolKeyedValues(access.uses, families),
   ]);
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
     bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
