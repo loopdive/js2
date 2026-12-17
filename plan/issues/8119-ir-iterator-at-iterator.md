@@ -102,7 +102,24 @@ What remains in the family, by first blocker:
 | 8 | `yield` in for-of destructuring tests (front end) |
 | 12 | dynamic-value conversions in PropertyAssignment |
 
-Tests: `tests/issue-8119-ir-iterator-at-iterator.test.ts` (four Node-agreement cases: the held properties and their
+### Adversarial review fixes
+
+- The length a default iterator's walk reads follows the iterated object's brand, not the method that created it
+  (§23.1.5.2.1): `byIndexedFamily` (`dynamic-array-like.ts`) picks a TypedArray's own length for a branded object, and
+  both `arrayIteratorNext` and GetIterator's arm for `%Array.prototype.values%` ask it (a TypedArray whose @@iterator
+  is Array.prototype's `values` iterated its redefined `length`).
+- Where %ArrayIteratorPrototype%.next is not the realm's, GetIterator of a default iterator no longer calls
+  `values` through the realm's caller (which holds it only where the source spells `Symbol.iterator`, else an
+  unnamed trap): it runs CreateArrayIterator in place (`createArrayIterator`, shared with `arrayIteratorMethod`) and
+  steps the new iterator by the protocol.
+- `iterationByMethod` (`dynamic-for-of.ts`) is the identity ladder of the default iterators, lifted out of
+  `iteratorMethodOf`; `pristineNext` uses `builtinMethodChain`; `holdsIteratorPrototype` (`dynamic-value-kinds.ts`)
+  replaces the predicate written twice; `WHOLE_INTRINSICS` (`builtin-prototype-keys.ts`) names %ArrayIteratorPrototype%
+  instead of an empty family row; `closeDefaultIterator` finds its root in `DEFAULT_ITERATOR_ROOTS`.
+
+Tests: `tests/issue-8119-ir-iterator-at-iterator.test.ts` (six Node-agreement cases: a TypedArray whose @@iterator is
+Array.prototype's `values`, and a replaced %ArrayIteratorPrototype%.next in a program that never spells
+`Symbol.iterator`, besides the held properties and their
 identities, for-of and Array.from over array iterator objects and over a program iterator that returns one, a replaced
 `Array.prototype[@@iterator]` and `%ArrayIteratorPrototype%.next`, and a certain miss of `"next" in o`);
 `tests/issue-3518-native-realm-requirements.test.ts` (the new native row); `tests/issue-8083-prepared-array-from.test.ts`

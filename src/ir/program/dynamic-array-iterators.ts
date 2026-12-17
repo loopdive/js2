@@ -17,14 +17,20 @@ import {
   type ArrayIterationKind,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
-import { createDataElement, elementAt, emptyArray, iteratedLength, type ElementsOf } from "./dynamic-array-like.js";
-import { branded, requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import {
+  byIndexedFamily,
+  createDataElement,
+  elementAt,
+  emptyArray,
+  iteratedLength,
+  type ElementsOf,
+} from "./dynamic-array-like.js";
+import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { iterResult } from "./dynamic-generators.js";
 import { successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, numberConst } from "./dynamic-value-types.js";
 
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
@@ -39,19 +45,19 @@ export const arrayIteratorMethod =
   (kind: ArrayIterationKind, elementsOf: ElementsOf): Algorithm =>
   (b, call, result) =>
     elementsOf(b, call, kind).receive(
-      (object) => (r) =>
-        b.selectorCall("js.object.create-array-iterator", [object], ARRAY_ITERATION_KINDS.indexOf(kind), r),
+      (object) => (r) => createArrayIterator(b, object, kind, r),
       result,
       (r) => b.abort(call.instr, `Array.prototype.${kind} of a String`, r),
     );
 
-/** The length a step reads of `object`: a TypedArray's [[ArrayLength]], any other's LengthOfArrayLike. */
-function lengthOf(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, result: IrValueId): IrInstr[] {
-  const array: Arm = (r) => iteratedLength(b, instr, "array")(object, r);
-  if (!holdsFamily(b.program, "typedArray")) return array(result);
-  const typed: Arm = (r) => iteratedLength(b, instr, "typedArray")(object, r);
-  return branded(b, object, REALM_BRAND.typedArray, typed, array, F64)(result);
-}
+/** CreateArrayIterator(`object`, `kind`) (§23.1.5.1) into `result`. */
+export const createArrayIterator = (
+  b: ObjectStaticBuilders,
+  object: IrValueId,
+  kind: ArrayIterationKind,
+  result: IrValueId,
+): IrInstr[] =>
+  b.selectorCall("js.object.create-array-iterator", [object], ARRAY_ITERATION_KINDS.indexOf(kind), result);
 
 /** The result a step of the kind `kind` answers at the Number `index` of `object`: the key, the value, or both. */
 function kindResult(
@@ -132,7 +138,7 @@ export function arrayIteratorNext(b: ObjectStaticBuilders, call: InPlaceCall, re
       ];
       return [
         realmCall("js.object.array-iterator-index", [receiver], index),
-        ...lengthOf(b, instr, object, end),
+        ...byIndexedFamily(b, object, (family) => (s) => iteratedLength(b, instr, family)(object, s), F64)(end),
         booleanOf("f64.lt", index, end, below),
         b.branch(below, yielded, ended, r, CARRIER),
       ];

@@ -15,6 +15,7 @@ import {
   ITERATOR_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_ID,
   realmMethodId,
+  type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { arrayIteratorNext } from "./dynamic-array-iterators.js";
@@ -165,6 +166,13 @@ export function closeIterator(
   return completion === "throw" ? [attempt(b, `${what} return error`, close, () => [])] : close;
 }
 
+/** The first prototype on a default array iterator's chain that each family holds, in the order of the chain. */
+const DEFAULT_ITERATOR_ROOTS: readonly (readonly [family: RealmFamily, id: string])[] = [
+  ["arrayIterator", ARRAY_ITERATOR_PROTOTYPE_ID],
+  ["generator", ITERATOR_PROTOTYPE_ID],
+  ["object", OBJECT_PROTOTYPE_ID],
+];
+
 /**
  * IteratorClose of a default array iterator, which this lowering never builds (it walks the indices in its place): a
  * `return` the iterator inherits is one on %ArrayIteratorPrototype%'s chain where the program holds (#8119) array
@@ -173,13 +181,7 @@ export function closeIterator(
  * there is the run-time abort, else the close does nothing.
  */
 export function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
-  const id = holdsFamily(b.program, "arrayIterator")
-    ? ARRAY_ITERATOR_PROTOTYPE_ID
-    : holdsFamily(b.program, "generator")
-      ? ITERATOR_PROTOTYPE_ID
-      : holdsFamily(b.program, "object")
-        ? OBJECT_PROTOTYPE_ID
-        : undefined;
+  const id = DEFAULT_ITERATOR_ROOTS.find(([family]) => holdsFamily(b.program, family))?.[1];
   if (id === undefined) return undefined;
   const [prototype, inherited] = [b.fresh(), b.fresh()];
   const key = namedKey(b, "return");

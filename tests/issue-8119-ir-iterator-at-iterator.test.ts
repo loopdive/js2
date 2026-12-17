@@ -68,6 +68,42 @@ out += ";" + calls + Array.from([3]).join();`,
   );
 
   it(
+    "a default iterator over a TypedArray reads its own length, whichever prototype's values it is",
+    () =>
+      agreesWithNode(
+        `var out = "";
+var t = new Int8Array([1, 2, 3]);
+Object.defineProperty(t, "length", { value: 1 });
+t[Symbol.iterator] = Array.prototype.values;
+var n = 0;
+for (const x of t) n++;
+out += n + "|" + Array.from(t).length + "|" + Array.from(Array.prototype.values.call(t)).length;`,
+      ),
+    SLOW,
+  );
+
+  it(
+    "a replaced %ArrayIteratorPrototype%.next runs on the iterator the default @@iterator creates",
+    () =>
+      agreesWithNode(
+        `var out = "";
+var a = [1, 2, 3];
+var t = new Int8Array([4, 5]);
+var p = Object.getPrototypeOf(a.values());
+var next = p.next;
+p.next = function () { var r = next.call(this); if (!r.done) r.value = r.value * 10; return r; };
+for (let x of a) out += x + ",";
+out += "|" + Array.from(a).join() + "|" + Array.from(t).join();
+var [q, r] = a;
+out += "|" + q + r;`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
+  it(
     "a program that reads @@iterator off arrays keeps a certain miss of `next`",
     () =>
       agreesWithNode(

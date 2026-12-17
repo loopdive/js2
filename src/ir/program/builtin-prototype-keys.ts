@@ -413,9 +413,7 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 /**
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
  * (#7979) Reflect, (#8039) the Proxy constructor, (#8038) the generator family's objects, (#8070)
- * %TypedArray.prototype%, (#8114) %ArrayIteratorPrototype%; %IteratorPrototype% is on both iterator families' chains.
- * (#8119) A realm holds %ArrayIteratorPrototype% whole (`next` is in its family's base), so no family makes a miss of
- * its keys uncertain.
+ * %TypedArray.prototype%; %IteratorPrototype% is on both iterator families' chains.
  */
 type GatedFamily = "collection" | "reflect" | "proxy" | "generator" | "typedArray" | "arrayIterator";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
@@ -425,11 +423,15 @@ const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   [GENERATOR_PROTOTYPE_ID, ["generator"]],
   [ITERATOR_PROTOTYPE_ID, ["generator", "arrayIterator"]],
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
-  [ARRAY_ITERATOR_PROTOTYPE_ID, []],
 ]);
+/**
+ * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
+ * %ArrayIteratorPrototype% (`next` is in its family's base).
+ */
+const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([ARRAY_ITERATOR_PROTOTYPE_ID]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
-const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id));
+const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id) && !WHOLE_INTRINSICS.has(id));
 const GATED_CATALOG_KEYS: readonly (readonly [readonly GatedFamily[], ReadonlySet<string>])[] = [
   ...GATED_INTRINSICS,
 ].map(([id, families]) => [families, catalogKeysWhere((other) => other === id)]);
