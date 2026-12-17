@@ -277,10 +277,11 @@ export function symbolMethodAnswer(
 }
 
 /**
- * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null`: then the run-time abort, since the
- * realm honours no protocol property of a program's object (it calls no `@@toPrimitive` or `@@hasInstance` method and
- * reads no `@@toStringTag`). The Get is the operation's own first step, so a getter runs where the specification
- * runs it.
+ * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null` (nor (#8108) the realm's `own`, which
+ * the property answers where no program changed it: a constructor's `@@species`): then the run-time abort, since the
+ * realm honours no protocol property of a program's object (it calls no `@@toPrimitive` or `@@hasInstance` method,
+ * reads no `@@toStringTag` and constructs no species). The Get is the operation's own first step, so a getter runs
+ * where the specification runs it.
  */
 export function unlessSymbolProtocol(
   b: ChainBuilders,
@@ -291,17 +292,27 @@ export function unlessSymbolProtocol(
   result: IrValueId,
   resultType: IrType,
   unread: Arm,
+  own?: string,
 ): IrInstr[] {
   const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
+  const honoured: Arm = (r) => [
+    ...b.abort(instr, `an object's @@${name}, which the realm does not honour`, b.fresh()),
+    ...unread(r),
+  ];
+  const present: Arm =
+    own === undefined
+      ? honoured
+      : (r) => {
+          const [intrinsic, same] = [b.fresh(), b.fresh()];
+          return [
+            ...b.realmIntrinsic(own, intrinsic),
+            b.intrinsic(instr, "js.value.strict_eq", [method, intrinsic], same),
+            b.branch(same, ordinary, honoured, r, resultType),
+          ];
+        };
   return [
     ...wellKnownSymbol(b, name, key),
     ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
-    b.branch(
-      absent,
-      ordinary,
-      (r) => [...b.abort(instr, `an object's @@${name}, which the realm does not honour`, b.fresh()), ...unread(r)],
-      result,
-      resultType,
-    ),
+    b.branch(absent, ordinary, present, result, resultType),
   ];
 }

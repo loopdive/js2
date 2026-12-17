@@ -49,6 +49,7 @@ import {
   heldCatalogRows,
   heldValueIds,
   raisedErrors,
+  seedsAccessors,
   unheldKeysOf,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
@@ -170,6 +171,7 @@ import {
   nativeSymbolCarrierReservationInventory,
 } from "../resources/native-symbol-carrier.js";
 import { reserveNativeRealmSymbols } from "../resources/native-realm-symbols.js";
+import { reserveNativeRealmSpecies } from "../resources/native-realm-species.js";
 import {
   declareNativeObjectLayouts,
   reserveNativeObjectLayouts,
@@ -391,7 +393,7 @@ function beginRealm(
         : call !== undefined && (behavior === "native" || call.implementation === "native");
     if (!row || !call || !supported) fail("catalog row lacks its supported canonical behavior");
     const entry = behavior as NativeBuiltinFunctionBehavior;
-    const properties = familyProperties(row, entryOf, requirements.description.restrictedFunctionAccessors);
+    const properties = familyProperties(row, entryOf, seedsAccessors(row, requirements.description));
     return {
       id: index < catalog.bootstrap.length ? entry : id,
       behavior: entry,
@@ -649,6 +651,7 @@ function reserveKernelResources(
     features,
     pack.requirements.description.intrinsics,
   );
+  const species = reserveNativeRealmSpecies(tx, key, pack.requirements.description.intrinsics);
   const asciiMethodBag = holdsAsciiMethodBag ? reserveAsciiMethodBag(tx, key, layouts.object) : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
@@ -725,6 +728,7 @@ function reserveKernelResources(
       ...collections?.algorithms,
       ...buffers?.algorithms,
       ...realmSymbols.algorithms,
+      ...species?.algorithms,
     },
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
@@ -784,6 +788,7 @@ function reserveKernelResources(
     proxies,
     promises,
     realmSymbols,
+    species,
     asciiMethodBag,
     lookup,
     storage,
@@ -874,6 +879,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.generators?.functions ?? []),
     ...(buffers?.functions ?? []),
     ...k.realmSymbols.functions,
+    ...(k.species?.functions ?? []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -1019,6 +1025,7 @@ export function fillNativeRealmResources(
       symbols: k.symbols,
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
     });
+    k.species?.fill();
     const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
     return realmValues;
