@@ -907,8 +907,7 @@ function unheldOwnersGuard(
 /**
  * (#8083) Get(`recv`, `key`) of the well-known symbol `name` (`key` its value), a built-in's own step (GetMethod), into
  * the carrier `result`: the realm's ordinary [[Get]], behind {@link unheldOwnersGuard}'s aborts for a default the realm
- * omits. The caller has ruled out a walk through an identity-only object (`unmodelledKeyPath`) and one that reaches an
- * owner in `settled` first.
+ * omits. The caller has ruled out a walk through an identity-only object (`unmodelledKeyPath`).
  */
 export function wellKnownSymbolGet(
   b: MemberAccessBuilders,
@@ -916,12 +915,11 @@ export function wellKnownSymbolGet(
   recv: IrValueId,
   name: WellKnownSymbolName,
   key: IrValueId,
-  settled: readonly string[],
   result: IrValueId,
 ): IrInstr[] {
   const site: MemberSite = { instr, recv, key, mode: { kind: "read", receiver: recv } };
   const get: Arm = (r) => [realmCall("js.object.get", [recv, key, recv], r)];
-  const owners = (b.unheldSymbolKeys.get(name) ?? []).filter((id) => !settled.includes(id));
+  const owners = b.unheldSymbolKeys.get(name) ?? [];
   const abort: Abort = (reason, r) => b.abort(instr, reason, r);
   return unheldOwnersGuard(b, site, `Symbol.${name}`, owners, b.carrier, get, abort)(result);
 }

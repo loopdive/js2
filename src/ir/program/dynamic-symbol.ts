@@ -30,7 +30,6 @@ import {
   FAMILY_PRIMITIVES,
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
-  ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
 import { BOOLEAN, CARRIER, STRING, carried, statementIf } from "./dynamic-value-types.js";
@@ -101,7 +100,9 @@ export function wellKnownSymbolOf(
 /**
  * The built-in objects a realm of `program` holds whose own property under a well-known symbol (§20.4.2) the realm
  * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. Function.prototype is on
- * every function's chain, so it counts wherever a value may be a function.
+ * every function's chain, so it counts wherever a value may be a function. (#8119) A default iterator
+ * (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever the
+ * program reads @@iterator, so no walk for that key finds its owner unanswered.
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,
@@ -110,17 +111,15 @@ export function unheldSymbolKeyOwners(
   const array = holdsFamily(program, "array") ? ["%Array.prototype%"] : [];
   const string = program.objects.wrappers.has("String") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
-  // (#8038) The generator family's own @@iterator and @@toStringTag properties, and a generator function's inherited
-  // @@toStringTag (%GeneratorFunction.prototype%'s, before %Function.prototype% on its chain).
+  // (#8038) The generator family's own @@toStringTag property, and a generator function's inherited @@toStringTag
+  // (%GeneratorFunction.prototype%'s, before %Function.prototype% on its chain).
   const generator = holdsFamily(program, "generator");
-  // (#8114) %IteratorPrototype% is on an array iterator's chain too.
-  const iterators = generator || holdsFamily(program, "arrayIterator");
   // (#8083) Map.prototype's and Set.prototype's @@iterator.
   const iterableCollections = holdsFamily(program, "collection")
     ? KEYED_COLLECTIONS.filter(({ weak }) => !weak).map(({ name }) => `%${name}.prototype%`)
     : [];
   return new Map<WellKnownSymbolName, readonly string[]>([
-    ["iterator", [...array, ...string, ...(iterators ? [ITERATOR_PROTOTYPE_ID] : []), ...iterableCollections]],
+    ["iterator", [...string, ...iterableCollections]],
     [
       "toStringTag",
       generator ? [GENERATOR_PROTOTYPE_ID, ...(admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [])] : [],
