@@ -95,6 +95,31 @@ Census `prepared-census.mts --harness real --jobs 2`, the 820 files above, base 
 | `language/statements/variable/dstr/**` (every 3rd) | 30 | 22 | 27 |
 | **total** | **820** | **150** | **173** (+23, 0 lost) |
 
+### After the adversarial review (branch merged with main dcec14cf, 2026-12-17)
+
+The review found a wrong answer: an array-pattern leaf whose only use lies past the pattern (`const [a, b, c] = o;
+return [a, b, c].join()` gave `3,3,3` in a protocol-mode program). The leaf's value is defined inside the iteration's
+`try` body and used at the block's top level; the backend's emission schedule orders only a block's top-level
+instructions, so it emitted the value's slot read lazily at the `return`, out of the `try` and past the later steps
+that overwrite the value slot. This is a general motion bug of the IR backend, fixed there rather than worked around
+in the walker: `placeNestedValues` (`src/ir/analysis/nested-stackification.ts`) now holds both rules for a value a
+nested buffer defines: a pure single-use one stays a stack tree (the rule moved there from `lower-generic.ts`), and a
+non-pure one used at its block's top level is materialized where it is defined. Over the 300-file quarter of the
+ES5 sample, compiled on the Prepared path and the ordinary pipeline, the new rule fires in no program; it fires on
+the review's repros. Tests pin leaves used only past the pattern (`return a`, `return [a, b]`, a parameter pattern)
+over arrays in each kind of protocol-mode program and over a program iterator and a generator.
+
+Re-measured on the merged branch against main dcec14cf (census `--harness real --jobs 2`, 2026-12-17):
+
+| subset | files | base | branch |
+| --- | ---: | ---: | ---: |
+| `language/statements/for-of/**` (ES2015 edition) | 677 | 128 | 146 |
+| `language/statements/variable/dstr/**` (every 3rd) | 30 | 22 | 27 |
+| **total** | **707** | **150** | **173** (+23, 0 lost) |
+
+ES5 guard: the full 1,200-file sample `/home/user/lanes/s5.txt` (`--jobs 3 --timeout-s 240`) on the merged branch
+against `s5-main.fixed.jsonl` (main a68dffe5): 978 → 988 pass, 0 pass → not-pass, no `child exited` rows.
+
 All 23 `for-of over a value whose iterator the realm does not run` rows now pass (`*-ary-init-iter-close`,
 `*-iter-no-close`, `*-iter-get-err`, `*-iter-step-err`, `*-iter-val-err`, elisions and rest over a program iterator).
 The assignment-pattern subset is unchanged: assignment patterns are refused earlier (`binary operator '=' is
