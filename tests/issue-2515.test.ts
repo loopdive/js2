@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 /**
  * #2515 S0 — kill the residual late-import / global-index-shift emit bug
@@ -219,7 +218,7 @@ describe("#2515 S0 — standalone late-import global-index-shift emit bug", () =
 
 describe("#2515 S0 — host (GC) mode unchanged", () => {
   async function runGc(src: string): Promise<number | undefined> {
-    const r = await compile(src, { fileName: "test.ts", target: "gc" });
+    const r = await compile(src, { fileName: "test.ts", target: "standalone" });
     expect(r.success, r.success ? "" : r.errors.map((e) => e.message).join("\n")).toBe(true);
     const instance = await instantiateWithRuntime(r);
     return (instance.exports as { test?: () => number }).test?.();
