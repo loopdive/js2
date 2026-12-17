@@ -296,6 +296,12 @@ export interface ObjectCompileResult {
  * legacy front end without the caller's codegen options and leaves main with
  * those targets (#8057). Standalone objects come from the shared pipeline
  * (`compileToObjectSource` in compiler.ts).
+ *
+ * Known gap, not fixed here: because the legacy front end runs without the
+ * caller's codegen options, this route can return a `success: true` object
+ * that is not a valid module, e.g. for programs with classes or try/catch
+ * (an `__exn_render_prepare` cast mismatch). The route is removed with the
+ * JS-host targets in #8057 slice 3b.
  */
 export function compileHostObjectSource(source: string, options: CompileOptions = {}): ObjectCompileResult {
   const errors: CompileError[] = [];

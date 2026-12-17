@@ -2,29 +2,36 @@
 /**
  * Relocatable Wasm object file (.o) emitter.
  *
- * The module bytes are `emitBinary`'s own (via `emitRelocatableBinary`, which
- * pads and reports every index immediate of the code section), so an object
- * carries exactly the sections, index layout and validation of an executable
- * module. This file only adds the LLVM-style linking metadata:
- *   - "linking" custom section (version 2, symbol table)
+ * The module bytes are `emitBinary`'s own (via `emitRelocatableBinary`), so an
+ * object carries exactly the sections, index layout and validation of an
+ * executable module. This file only adds the LLVM-style linking metadata:
+ *   - "linking" custom section (version 2, symbol table: functions, globals, tags)
  *   - "reloc.CODE" custom section (relocation entries for the code section)
+ *
+ * What is relocatable: only the code section. Every function index (`call`,
+ * `return_call`, `ref.func`), global index (`global.get`/`global.set`), tag
+ * index (`throw`, `catch`, `try_table` clauses) and concrete type index
+ * (GC/reference opcodes, `call_indirect`/`call_ref` signatures, typed block
+ * types, reference value types in blocks and local declarations) in a body is
+ * a 5-byte padded LEB with a relocation.
+ *
+ * Not relocatable (plain LEBs with no reloc.* section, follow-up #8107):
+ * global initializers (`ref.func`/`global.get` in a constant expression),
+ * element segments (function lists and offsets), the start section, export
+ * descriptors, the `call_indirect` table index, and every type index outside
+ * the code section (type, import, function, tag and global sections). A linker
+ * must therefore treat those as fixed. The in-repo linker (`src/link`) cannot
+ * read these objects yet: it rejects GC type definitions ("Unsupported type
+ * form 0x50"), the same as for the gc target's objects on main.
  */
 
 import type { WasmModule } from "../ir/types.js";
 import { emitRelocatableBinary, type CodeRelocation } from "./binary.js";
 import { WasmEncoder } from "./encoder.js";
 import { LINKING_SUBSECTION, RELOC, SECTION, SYM_FLAGS, SYMTAB } from "./opcodes.js";
-import { resolveLayout } from "./resolve-layout.js";
+import type { ModuleLayout } from "./resolve-layout.js";
 
-// ── Types ────────────────────────────────────────────────────────────
-
-export interface RelocEntry {
-  type: number; // RELOC.R_WASM_*
-  offset: number; // byte offset within the section
-  symbolIndex: number; // index into linking symbol table
-}
-
-export interface SymbolInfo {
+interface SymbolInfo {
   kind: number; // SYMTAB.*
   name: string;
   index: number; // function/global/tag index in the wasm index space
@@ -35,8 +42,8 @@ export interface SymbolInfo {
 
 /** Emit a relocatable Wasm object file (.o) from an IR module */
 export function emitObject(mod: WasmModule): Uint8Array {
-  const { binary, relocations } = emitRelocatableBinary(mod);
-  const { symbols, firstSymbol } = buildSymbolTable(mod);
+  const { binary, relocations, codeSectionIndex, layout } = emitRelocatableBinary(mod);
+  const { symbols, firstSymbol } = buildSymbolTable(mod, layout);
   const enc = new WasmEncoder();
   enc.bytes(binary);
 
@@ -56,10 +63,10 @@ export function emitObject(mod: WasmModule): Uint8Array {
     s.bytes(tableBytes);
   });
 
-  if (relocations.length > 0) {
+  if (codeSectionIndex !== undefined && relocations.length > 0) {
     enc.section(SECTION.custom, (s) => {
       s.name("reloc.CODE");
-      s.u32(codeSectionOrdinal(binary));
+      s.u32(codeSectionIndex);
       s.vector(relocations, (r, e) => {
         e.byte(r.type);
         e.u32(r.offset);
@@ -78,8 +85,7 @@ type FirstSymbol = Record<"func" | "global" | "tag", number>;
  * its imports first, so a symbol sits at its kind's first position plus its
  * final index.
  */
-function buildSymbolTable(mod: WasmModule): { symbols: SymbolInfo[]; firstSymbol: FirstSymbol } {
-  const layout = resolveLayout(mod);
+function buildSymbolTable(mod: WasmModule, layout: ModuleLayout): { symbols: SymbolInfo[]; firstSymbol: FirstSymbol } {
   const exported = { func: new Set<number>(), global: new Set<number>() };
   for (const exp of mod.exports) {
     if (exp.desc.kind === "func") exported.func.add(layout.func(exp.desc.index));
@@ -88,15 +94,9 @@ function buildSymbolTable(mod: WasmModule): { symbols: SymbolInfo[]; firstSymbol
   const symbols: SymbolInfo[] = [];
   const firstSymbol: FirstSymbol = { func: 0, global: 0, tag: 0 };
   const spaces = [
-    { kind: SYMTAB.SYMTAB_FUNCTION, imports: "func", defined: mod.functions, exported: exported.func, prefix: "func" },
-    {
-      kind: SYMTAB.SYMTAB_GLOBAL,
-      imports: "global",
-      defined: mod.globals,
-      exported: exported.global,
-      prefix: "global",
-    },
-    { kind: SYMTAB.SYMTAB_EVENT, imports: "tag", defined: mod.tags, exported: new Set<number>(), prefix: "tag" },
+    { kind: SYMTAB.SYMTAB_FUNCTION, imports: "func", defined: mod.functions, exported: exported.func },
+    { kind: SYMTAB.SYMTAB_GLOBAL, imports: "global", defined: mod.globals, exported: exported.global },
+    { kind: SYMTAB.SYMTAB_EVENT, imports: "tag", defined: mod.tags, exported: new Set<number>() },
   ] as const;
   for (const space of spaces) {
     firstSymbol[space.imports] = symbols.length;
@@ -107,7 +107,7 @@ function buildSymbolTable(mod: WasmModule): { symbols: SymbolInfo[]; firstSymbol
     }
     for (const def of space.defined) {
       const flags = space.exported.has(index) ? SYM_FLAGS.WASM_SYM_EXPORTED : SYM_FLAGS.WASM_SYM_BINDING_LOCAL;
-      symbols.push({ kind: space.kind, name: def.name || `__${space.prefix}_${index}`, index: index++, flags });
+      symbols.push({ kind: space.kind, name: def.name || `__${space.imports}_${index}`, index: index++, flags });
     }
   }
   return { symbols, firstSymbol };
@@ -125,21 +125,4 @@ function relocationSymbol(r: CodeRelocation, firstSymbol: FirstSymbol): number {
     case RELOC.R_WASM_TAG_INDEX_LEB:
       return firstSymbol.tag + r.index;
   }
-}
-
-/** The position of the code section among the module's sections (reloc.CODE's target). */
-function codeSectionOrdinal(binary: Uint8Array): number {
-  let pos = 8; // magic + version
-  for (let ordinal = 0; pos < binary.length; ordinal++) {
-    const id = binary[pos++]!;
-    if (id === SECTION.code) return ordinal;
-    let size = 0;
-    for (let shift = 0; ; shift += 7) {
-      const byte = binary[pos++]!;
-      size += (byte & 0x7f) * 2 ** shift;
-      if ((byte & 0x80) === 0) break;
-    }
-    pos += size;
-  }
-  throw new Error("relocatable module has relocations but no code section");
 }

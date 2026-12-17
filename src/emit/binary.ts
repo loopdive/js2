@@ -48,11 +48,18 @@ export interface CodeRelocation {
   index: number;
 }
 
-/** The module bytes plus the relocations of their code section (#8082). */
+/** The module bytes plus what an object writer needs to relocate their code section (#8082). */
 export interface RelocatableEmitResult {
   binary: Uint8Array;
   relocations: CodeRelocation[];
+  /** Position of the code section among the module's sections; undefined when there are no bodies. */
+  codeSectionIndex: number | undefined;
+  /** The final index layout the bytes were encoded against. */
+  layout: ModuleLayout;
 }
+
+/** How function bodies are encoded: plain (DAG-cached), recorded (source-map offsets), or recorded and relocatable. */
+type BodyEncoding = "plain" | "recorded" | "relocatable";
 
 /** Return flattened inclusive group ranges; ordinary flat inputs retain historical grouping. */
 export function computeRecGroups(
@@ -281,7 +288,7 @@ function vStructField(typeIdx: number, fieldIdx: number, op: string): void {
 
 /** Emit a complete Wasm binary from an IR module */
 export function emitBinary(mod: WasmModule): Uint8Array {
-  return emitBinaryInternal(mod, false).binary;
+  return emitBinaryInternal(mod, "plain").binary;
 }
 
 /**
@@ -291,8 +298,8 @@ export function emitBinary(mod: WasmModule): Uint8Array {
  * relocatable object writer (`emitObject`) adds its linking metadata to this.
  */
 export function emitRelocatableBinary(mod: WasmModule): RelocatableEmitResult {
-  const relocations: CodeRelocation[] = [];
-  return { binary: emitBinaryInternal(mod, true, relocations).binary, relocations };
+  const { binary, relocations, codeSectionIndex, layout } = emitBinaryInternal(mod, "relocatable");
+  return { binary, relocations, codeSectionIndex, layout };
 }
 
 /**
@@ -304,20 +311,23 @@ export function emitRelocatableBinary(mod: WasmModule): RelocatableEmitResult {
  * JS2WASM_SKIP_INDEX_VALIDATION=1 is an escape hatch only.
  */
 export function emitBinaryWithSourceMap(mod: WasmModule): EmitResult {
-  return emitBinaryInternal(mod, true);
+  const { binary, sourceMapEntries } = emitBinaryInternal(mod, "recorded");
+  return { binary, sourceMapEntries };
 }
 
-/** `recordBodies` encodes each body with offset recording; `relocations` also pads and collects its index immediates. */
-function emitBinaryInternal(mod: WasmModule, recordBodies: boolean, relocations?: CodeRelocation[]): EmitResult {
-  relocationSink = relocations ?? null;
-  valCtx = readEnv("JS2WASM_SKIP_INDEX_VALIDATION") ? null : makeValidationCtx(mod);
-  // #1916/#2710 — resolve the final index layout once, at serialization: the
-  // single point that sees the fully-settled index space (post late imports,
-  // post DCE). All func/global references below dereference through it.
-  layout = resolveLayout(mod);
-  instrArrayEmitCache = null;
+function emitBinaryInternal(mod: WasmModule, encoding: BodyEncoding): EmitResult & RelocatableEmitResult {
+  const relocations: CodeRelocation[] = [];
   try {
-    return emitBinaryWithSourceMapUnguarded(mod, recordBodies);
+    relocationSink = encoding === "relocatable" ? relocations : null;
+    valCtx = readEnv("JS2WASM_SKIP_INDEX_VALIDATION") ? null : makeValidationCtx(mod);
+    // #1916/#2710 — resolve the final index layout once, at serialization: the
+    // single point that sees the fully-settled index space (post late imports,
+    // post DCE). All func/global references below dereference through it.
+    const finalLayout = resolveLayout(mod);
+    layout = finalLayout;
+    instrArrayEmitCache = null;
+    const emitted = emitBinaryWithSourceMapUnguarded(mod, encoding !== "plain");
+    return { ...emitted, relocations, layout: finalLayout };
   } finally {
     relocationSink = null;
     valCtx = null;
@@ -326,9 +336,12 @@ function emitBinaryInternal(mod: WasmModule, recordBodies: boolean, relocations?
   }
 }
 
-function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean): EmitResult {
+type UnguardedEmitResult = EmitResult & Pick<RelocatableEmitResult, "codeSectionIndex">;
+
+function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean): UnguardedEmitResult {
   const enc = new WasmEncoder();
   const sourceMapEntries: SourceMapEntry[] = [];
+  let codeSectionIndex: number | undefined;
 
   // Magic + Version
   enc.bytes([0x00, 0x61, 0x73, 0x6d]); // \0asm
@@ -620,9 +633,8 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
     // Write the code section: id byte + length + data
     // The absolute offset of the code section payload within the final binary:
     // current enc.length + 1 (section id byte) + sizeof(u32(codeSectionData.length))
-    const sectionIdPos = enc.length;
+    codeSectionIndex = enc.sectionCount;
     enc.byte(SECTION.code);
-    const lengthBefore = enc.length;
     enc.u32(codeSectionData.length);
     const codeSectionPayloadStart = enc.length;
     enc.bytes(codeSectionData);
@@ -698,19 +710,21 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
     }
   }
 
-  return { binary: enc.finish(), sourceMapEntries };
+  return { binary: enc.finish(), sourceMapEntries, codeSectionIndex };
+}
+
+/** The locals declaration that opens a function body. */
+function encodeLocalDecls(f: WasmFunction, body: WasmEncoder): void {
+  body.vector(groupLocals(f.locals), (group, e) => {
+    e.u32(group.count);
+    encodeValType(group.type, e);
+  });
 }
 
 /** Encode a function body when no source map was requested. */
 function encodeFunction(f: WasmFunction, enc: WasmEncoder): void {
   const body = new WasmEncoder();
-
-  const localGroups = groupLocals(f.locals);
-  body.vector(localGroups, (group, e) => {
-    e.u32(group.count);
-    encodeValType(group.type, e);
-  });
-
+  encodeLocalDecls(f, body);
   encodeInstrArray(f.body, body);
   body.byte(OP.end);
 
@@ -737,11 +751,6 @@ function encodeRecordedFunction(
   entries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos }[],
 ): void {
   const body = new WasmEncoder();
-  const localGroups = groupLocals(f.locals);
-  body.vector(localGroups, (group, e) => {
-    e.u32(group.count);
-    encodeValType(group.type, e);
-  });
   const recording: BodyRecordingContext = {
     encoder: body,
     entries: [],
@@ -751,6 +760,8 @@ function encodeRecordedFunction(
   const previousRecording = bodyRecording;
   bodyRecording = recording;
   try {
+    // Inside the recording scope, so typed locals' type indices are relocated too.
+    encodeLocalDecls(f, body);
     encodeInstrArray(f.body, body);
     body.byte(OP.end);
   } finally {
@@ -786,7 +797,10 @@ function indexImmediate(enc: WasmEncoder, type: CodeRelocationType, index: numbe
   enc.u32Padded(index);
 }
 
-/** An s33 heap-type immediate: only a concrete (non-negative) type index is relocatable. */
+/**
+ * An s33 type immediate (a heap type, or a block type's signature index): only a
+ * concrete (non-negative) type index is relocatable.
+ */
 function heapTypeImmediate(enc: WasmEncoder, typeIdx: number): void {
   // A padded unsigned LEB of a type index below 2^28 is also its valid s33 encoding.
   if (typeIdx >= 0 && relocationsFor(enc)) indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, typeIdx);
@@ -914,12 +928,12 @@ export function encodeValType(t: ValType, enc: WasmEncoder): void {
     case "ref":
       if (valCtx) vHeapType(t.typeIdx);
       enc.byte(TYPE.ref);
-      enc.i32(t.typeIdx);
+      heapTypeImmediate(enc, t.typeIdx);
       break;
     case "ref_null":
       if (valCtx) vHeapType(t.typeIdx);
       enc.byte(TYPE.ref_null);
-      enc.i32(t.typeIdx);
+      heapTypeImmediate(enc, t.typeIdx);
       break;
     case "eqref":
       enc.byte(TYPE.ref_null);
@@ -1065,7 +1079,7 @@ function encodeBlockType(bt: BlockType, enc: WasmEncoder): void {
         vIdx("block type", bt.typeIdx, valCtx.numTypes);
         vSignature(bt.typeIdx);
       }
-      enc.i32(bt.typeIdx);
+      heapTypeImmediate(enc, bt.typeIdx);
       break;
   }
 }

@@ -24,6 +24,7 @@ export class WasmEncoder {
    */
   private buf = new Uint8Array(1024);
   private len = 0;
+  private sections = 0;
 
   private ensure(extra: number): void {
     const need = this.len + extra;
@@ -140,6 +141,7 @@ export class WasmEncoder {
     const sub = new WasmEncoder();
     content(sub);
     const data = sub.finish();
+    this.sections++;
     this.byte(id);
     this.u32(data.length);
     this.bytes(data);
@@ -149,6 +151,11 @@ export class WasmEncoder {
   vector<T>(items: T[], encode: (item: T, enc: WasmEncoder) => void): void {
     this.u32(items.length);
     for (const item of items) encode(item, this);
+  }
+
+  /** Sections written so far with `section()`. */
+  get sectionCount(): number {
+    return this.sections;
   }
 
   /** Get current buffer length */

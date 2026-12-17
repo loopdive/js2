@@ -77,7 +77,10 @@ standalone, do not retire it.
    (functions, globals, tags in final index order; exports resolved through
    `resolveLayout`) + `reloc.CODE`. The duplicate encoder is deleted.
 3. **One pipeline** (`src/compiler.ts`). Standalone `compileToObjectSource`
-   is `compileSourceSync(…, relocatableObject = true)`: the same front end,
+   calls the private body of `compileSourceSync` (`compileSingleSource`) with
+   `relocatableObject` set on the `PipelineInput`; `runPipeline` passes it to
+   `finalizePipelineModule` with the other encoding choices. The public
+   `compileSourceSync` signature is unchanged. Same front end,
    codegen options, module finalization (`finalizeInternalGcProgram`,
    host-import gate, widening) and engine validation as `compile`; only step
    3 encodes with `emitObject` instead of `emitBinary`. When the public
@@ -112,6 +115,22 @@ body-recording context, `resolveLayout`, `compileSourceSync`/`runPipeline`/
   `tests/issue-4579-standalone-object-route.test.ts` now asserts the
   target-aware route instead of the refusal;
   `tests/error-reporting-catchpaths.test.ts` passes unpinned.
+- Completeness: `tests/object-file.test.ts` decodes the code section with an
+  independent spec-table walker (`tests/helpers/wasm-code-immediates.ts`) and
+  checks, on a class program and a try/throw program, that every function,
+  global, tag and type immediate (including typed block types and local
+  declarations) is a 5-byte LEB with a relocation of the matching type, that
+  their values equal the executable `compile` output's, and that each
+  symbol-based relocation names a symbol of the matching kind. On the
+  pre-review head this check found 2 (class) and 59 (try/throw) unrelocated
+  type immediates (block types, typed locals).
+- Relocatable sections: the code section only. Global initializers, element
+  segments, start, export descriptors and the `call_indirect` table index are
+  plain LEBs without relocations (follow-up
+  [#8107](8107-relocatable-object-non-code-relocations.md)).
+- The in-repo linker (`src/link`) cannot read these objects: `parseObject`
+  fails with `Unsupported type form 0x50` on the GC type section (also for the
+  gc target's objects). Included in #8107.
 - Not covered: the JS-host route still emits invalid objects for some inputs
   (`__exn_render_prepare` cast mismatch from its option-less legacy codegen);
   it is removed with gc (#8057 slice 3b). `tests/linker-e2e.test.ts` stays
@@ -119,16 +138,40 @@ body-recording context, `resolveLayout`, `compileSourceSync`/`runPipeline`/
 
 ## Review
 
-The fresh-context adversarial review agent could not be started in the
-authoring session (no subagent tool; the `claude` CLI is not signed in
-there). The author's rubric pass fixed: source-map-only names on the shared
-body-recording path (`BodyRecordingContext`, `encodeRecordedFunction`;
-the 376-line `emitBinaryWithSourceMapUnguarded` keeps its name so its
-function-budget key stays grandfathered), a one-field wrapper interface (now a `relocationSink`
-armed and cleared with `layout`, the file's existing per-emit state pattern), a second pass computing symbol
-bases (now recorded while the table is built), and an untyped relocation kind
-that needed a defensive `default` (now the `CodeRelocationType` union, so the
-switch is exhaustive). Rebutted: the legacy JS-host object route in
+Fresh-context adversarial review (2026-12-17): **pass with fixes**. Each
+finding:
+
+1. (must) Type immediates in blocks/local declarations not relocated —
+   **fixed**: `encodeValType` ref/ref_null and block type indices go through
+   `heapTypeImmediate`; local declarations are encoded inside the recording
+   scope (shared `encodeLocalDecls`). `prove-emit-identity`: IDENTICAL 60/60.
+2. Relocatable scope undocumented — **fixed**: `object.ts` header lists what
+   is and is not relocated; follow-up #8107 filed.
+3. `src/link` cannot read the objects — **fixed (documented)**: stated in
+   Result and in #8107.
+4. Weak tests — **fixed**: symbol-kind check per relocation, type relocations
+   checked against an independent decode and the executable output,
+   completeness check on a GC program, throw/try (tag) and module-global
+   (global) programs.
+5. Dead `RelocEntry` export — **fixed**: removed; `SymbolInfo` un-exported.
+6. Positional boolean on `compileSourceSync`; flag in
+   `PipelineOutputContext` — **fixed**: private `compileSingleSource`; the
+   flag lives on `PipelineInput` and is handed to `finalizePipelineModule`'s
+   encoding options, not the presentation context.
+7. Re-resolving the layout and re-parsing the code section — **fixed**:
+   `emitRelocatableBinary` returns `codeSectionIndex` (from a section counter
+   on `WasmEncoder`) and the final `layout`; the LEB walker is gone.
+8. Module state set outside `try`; redundant `recordBodies`/`relocations`
+   pair — **fixed**: assignments inside `try`; one `BodyEncoding` mode
+   (`plain` / `recorded` / `relocatable`). Also removed two unused locals
+   (`sectionIdPos`, `lengthBefore`) in the code-section writer.
+9. `prefix` duplicating `imports` — **fixed**.
+10. gc route can return invalid modules — **fixed (documented)** on
+    `compileHostObjectSource`.
+11. `emitBinary` vs source-map encoding — **fixed**: test asserts the
+    source-map binary is `emitBinary`'s bytes plus only the
+    `sourceMappingURL` section.
+
+Rebutted from the author pass (unchanged): the legacy JS-host object route in
 `compiler/output.ts` keeps its own front end; it is deleted with gc in #8057
-slice 3b, not rewritten here (JS-host output stays unchanged). An independent
-review is still owed before the hold is released.
+slice 3b.

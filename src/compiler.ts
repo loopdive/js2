@@ -1019,7 +1019,7 @@ export interface PipelineInput {
 /** Frontend presentation facts only; body generation never consumes this context. */
 export type PipelineOutputContext = Pick<
   PipelineInput,
-  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent" | "relocatableObject"
+  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent"
 > & {
   readonly codegenOptions: Pick<CodegenOptions, "link">;
   readonly preparedStartup?: Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>["startup"];
@@ -1152,7 +1152,12 @@ function runPipeline(input: PipelineInput): CompileResult {
     return failResult(errors, telemetry);
   }
 
-  return finalizePipelineModule(input, mod, telemetry, { targetProfile, emitWatOutput, emitSourceMap });
+  return finalizePipelineModule(input, mod, telemetry, {
+    targetProfile,
+    emitWatOutput,
+    emitSourceMap,
+    relocatableObject: input.relocatableObject === true,
+  });
 }
 
 /**
@@ -1238,7 +1243,12 @@ export function runPreparedIrPipelinePresentation(
     { ...prepared.output, preparedStartup: prepared.startup },
     finalization?.token.outputModule ?? prepared.emission.module,
     undefined,
-    { targetProfile, emitWatOutput: options.emitWat !== false, emitSourceMap: options.sourceMap === true },
+    {
+      targetProfile,
+      emitWatOutput: options.emitWat !== false,
+      emitSourceMap: options.sourceMap === true,
+      relocatableObject: false,
+    },
     finalization,
     wit,
   );
@@ -1313,12 +1323,14 @@ function finalizePipelineModule(
     targetProfile: ReturnType<typeof resolveCompileTargetProfile>;
     emitWatOutput: boolean;
     emitSourceMap: boolean;
+    /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
+    relocatableObject: boolean;
   },
   finalization?: PreparedMixedFinalization,
   wit?: PreparedWitFinalization,
 ): CompileResult {
   const { errors, options, entryAst, diagnosticAnchor } = input;
-  const { targetProfile, emitWatOutput, emitSourceMap } = output;
+  const { targetProfile, emitWatOutput, emitSourceMap, relocatableObject } = output;
   const targetEnvironment = targetProfile.environment;
   // The steps below rewrite function bodies in place; ledger-owned bodies stay locked.
   const mod = releaseOwnedFunctions(emitted);
@@ -1411,7 +1423,7 @@ function finalizePipelineModule(
         request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
       );
     }
-    if (input.relocatableObject) {
+    if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
@@ -1692,7 +1704,16 @@ export function compileSourceSync(
   options: CompileOptions = {},
   /** Optional persistent language service for incremental compilation */
   languageService?: IncrementalLanguageService,
-  relocatableObject = false,
+): CompileResult {
+  return compileSingleSource(source, options, languageService, false);
+}
+
+/** `compileSourceSync`'s body; `relocatableObject` is the internal `compileToObject` route (#8082). */
+function compileSingleSource(
+  source: string,
+  options: CompileOptions,
+  languageService: IncrementalLanguageService | undefined,
+  relocatableObject: boolean,
 ): CompileResult {
   // Reset compile-expression recursion depth counter for this compilation unit.
   // Without this, the depth accumulates across compilations in the same process
@@ -1979,7 +2000,7 @@ export function compileSourceSync(
  */
 export function compileToObjectSource(source: string, options: CompileOptions = {}): ObjectCompileResult {
   if (resolveCompileTargetProfile(options).target !== "standalone") return compileHostObjectSource(source, options);
-  const { success, binary, errors } = compileSourceSync(source, { ...options, emitWat: false }, undefined, true);
+  const { success, binary, errors } = compileSingleSource(source, { ...options, emitWat: false }, undefined, true);
   return { object: success ? binary : new Uint8Array(0), success, errors };
 }
 
