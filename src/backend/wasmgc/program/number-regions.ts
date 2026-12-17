@@ -56,6 +56,7 @@ function localEffects(body: Instr[], native: NumericProjection) {
   const writes = new WeakMap<Instr[], Set<number>>();
   const shared = new WeakSet<Instr[]>();
   const tested = new Set<number>();
+  let boxesLiteral = false;
   function visit(ops: Instr[]): Set<number> {
     const prior = writes.get(ops);
     if (prior) {
@@ -67,6 +68,7 @@ function localEffects(body: Instr[], native: NumericProjection) {
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
       if (op.op === "local.get" && native.isNumber(ops[i + 1])) tested.add(op.index);
+      if (op.op === "f64.const" && native.isBox(ops[i + 1])) boxesLiteral = true;
       if (op.op === "local.set" || op.op === "local.tee") targets.add(op.index);
       walkChildren(op, (child) => {
         for (const index of visit(child)) targets.add(index);
@@ -77,6 +79,7 @@ function localEffects(body: Instr[], native: NumericProjection) {
   visit(body);
   return {
     tested,
+    boxesLiteral,
     shared,
     invalidate(op: Instr, facts: Facts) {
       if (op.op === "local.set" || op.op === "local.tee") facts.delete(op.index);
@@ -88,8 +91,8 @@ function localEffects(body: Instr[], native: NumericProjection) {
 }
 
 function specialize(fn: WasmFunction, paramCount: number, native: NumericProjection): WasmFunction {
-  const { tested, shared, invalidate } = localEffects(fn.body, native);
-  if (!tested.size) return fn;
+  const { tested, boxesLiteral, shared, invalidate } = localEffects(fn.body, native);
+  if (!tested.size && !boxesLiteral) return fn;
   const locals = fn.locals.slice();
   function add(kind: "i32" | "f64") {
     const index = paramCount + locals.length;
@@ -121,6 +124,20 @@ function specialize(fn: WasmFunction, paramCount: number, native: NumericProject
     }
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
+      // Fold only the immediate signed i31 arm of buildBoxNumberBody.
+      // Negative zero needs its original f64 sign bit.
+      if (
+        op.op === "f64.const" &&
+        native.isBox(ops[i + 1]) &&
+        Number.isInteger(op.value) &&
+        !Object.is(op.value, -0) &&
+        op.value >= -0x40000000 &&
+        op.value < 0x40000000
+      ) {
+        out.push({ op: "i32.const", value: op.value }, { op: "ref.i31" });
+        i++;
+        continue;
+      }
       if (op.op === "local.get" && tested.has(op.index)) {
         const index = op.index;
         const known = facts.get(index);

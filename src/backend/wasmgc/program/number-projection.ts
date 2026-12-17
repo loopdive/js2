@@ -12,6 +12,7 @@ export interface NativeNumberSlots {
     readonly getters: ReadonlySet<number>;
   };
   readonly isNumber: number;
+  readonly boxNumber?: number;
   readonly unboxNumber: number;
   readonly boxedNumber: number;
   readonly primitiveTests: readonly number[];
@@ -100,10 +101,17 @@ export function numericProjection<M extends PhysicalModuleStorage>(original: M, 
     return;
 
   const call = directCallMatcher(closed);
+  const boxer = slots.boxNumber === undefined ? undefined : signature(slots.boxNumber);
+  const canBox =
+    boxer?.params.length === 1 &&
+    boxer.params[0]?.kind === "f64" &&
+    boxer.results.length === 1 &&
+    boxer.results[0]?.kind === "anyref";
   const target = closed.functions.length;
   let needed = false;
   return {
     signature,
+    isBox: (op?: Instr) => canBox && slots.boxNumber !== undefined && call(op, slots.boxNumber),
     isNumber: (op?: Instr) => call(op, slots.isNumber),
     isUnbox: (op?: Instr) => call(op, slots.unboxNumber),
     isPrimitiveTest: (op: Instr) =>
