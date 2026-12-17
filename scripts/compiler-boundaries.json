@@ -18755,6 +18755,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-iterator-protocol.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-pop.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19676,6 +19681,21 @@
     },
     {
       "path": "src/ir/program/dynamic-promise-jobs.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-promise-capability.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-promise-statics.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-promise-finally.ts",
       "state": "clean",
       "layer": "ir-program"
     },

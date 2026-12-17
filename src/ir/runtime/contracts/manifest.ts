@@ -578,6 +578,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.promise-settle",
   "js.object.promise-react",
   "js.object.promise-claim",
+  "js.object.promise-record-set",
   "js.object.enqueue-job",
   "js.object.take-jobs",
 ] as const);
@@ -747,6 +748,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.promise-settle",
   "native.js.object.promise-react",
   "native.js.object.promise-claim",
+  "native.js.object.promise-record-set",
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
 ] as const);

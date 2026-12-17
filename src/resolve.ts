@@ -8,6 +8,7 @@ import { foldStandaloneProcessEnvBranches } from "./cjs-standalone-env-fold.js";
 import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
 import { resolveConsumerDrivenImports } from "./resolve/consumer-driven-barrels.js";
+import { requestedCompileTarget } from "./target-profile.js";
 
 export interface ModuleResolutionDiagnostic {
   message: string;
@@ -77,10 +78,11 @@ export class ModuleResolver {
     this.extensions = options?.resolve?.extensions ?? [".ts", ".tsx", ".d.ts"];
     this.consumerDrivenBarrels = options?.resolve?.consumerDrivenBarrels === true;
     const define = options?.define;
-    this.esmPackageExports = options?.target === "standalone";
-    this.cjsRewriteOptions = { aliasedModuleExports: (options?.target ?? "gc") !== "gc" };
+    const target = requestedCompileTarget(options);
+    this.esmPackageExports = target === "standalone";
+    this.cjsRewriteOptions = { aliasedModuleExports: target !== "gc" };
     this.foldSource =
-      options?.target === "standalone"
+      target === "standalone"
         ? (source, filePath) =>
             hoistStandaloneNestedRequires(
               foldStandaloneProcessEnvBranches(source, define),

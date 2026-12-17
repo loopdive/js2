@@ -103,6 +103,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%SyntaxError%",
       "%TypeError%",
       "%URIError%",
+      // (#8096) AggregateError, Promise.any's rejection
+      "%AggregateError%",
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
@@ -191,11 +193,30 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get Symbol.prototype.description%",
       // (#8040) Promise: the constructor's TypeErrors
       "%Promise%",
+      // (#8091) the statics over NewPromiseCapability
+      "%Promise.all%",
+      "%Promise.allSettled%",
+      "%Promise.any%",
+      "%Promise.race%",
+      "%Promise.reject%",
+      "%Promise.resolve%",
       // (#8071) then, catch and the resolving functions' built-ins
       "%Promise.prototype.catch%",
+      "%Promise.prototype.finally%",
       "%Promise.prototype.then%",
       "%PromiseResolveFunctions%",
       "%PromiseRejectFunctions%",
+      // (#8091) GetCapabilitiesExecutor and the combinators' element functions
+      "%GetCapabilitiesExecutorFunctions%",
+      "%PromiseAllResolveElementFunctions%",
+      "%PromiseAllSettledResolveElementFunctions%",
+      "%PromiseAllSettledRejectElementFunctions%",
+      // (#8096) Promise.any's reject element functions and finally's closures
+      "%PromiseAnyRejectElementFunctions%",
+      "%PromiseThenFinallyFunctions%",
+      "%PromiseCatchFinallyFunctions%",
+      "%PromiseValueThunkFunctions%",
+      "%PromiseThrowerFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",

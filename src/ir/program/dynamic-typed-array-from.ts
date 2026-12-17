@@ -8,6 +8,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { iterableOrArrayLike, mapperOf, type Mapping } from "./dynamic-array-from.js";
+import type { ValueLoop } from "./dynamic-for-of.js";
 import { whereConstructor } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -28,15 +29,16 @@ function constructorThis(b: ObjectStaticBuilders, call: BuiltinCall, method: str
 }
 
 /**
- * TypedArrayCreate(C, «`length`»), then for each index below `length` Get(`items`, its key), mapped by `map`, and
- * Set on the new TypedArray (§23.2.2.1 steps 6.e-f and 10-12).
+ * LengthOfArrayLike(`items`), TypedArrayCreate(C, «len»), then for each index below it Get(`items`, its key), mapped
+ * by `map`, and Set on the new TypedArray (§23.2.2.1 steps 6.c-f and 8-12; an iterated source is its list).
  */
 const filled =
   (b: ObjectStaticBuilders, call: BuiltinCall, map: Mapping) =>
-  (items: IrValueId, length: IrValueId): Arm =>
+  (items: IrValueId): Arm =>
   (r) => {
-    const [target, zero] = [b.fresh(), b.fresh()];
+    const [length, target, zero] = [b.fresh(), b.fresh(), b.fresh()];
     return [
+      ...lengthOfArrayLike(b, call.instr, items, length).instrs,
       ...typedArrayCreate(b, call.instr, call.receiver, length)(target),
       numberConst(0, zero),
       ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
@@ -56,21 +58,15 @@ const filled =
  * iterated source listed whole before the result is created (IterableToList), any other read as an array-like.
  */
 export function typedArrayFrom(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const fromSource = (map: Mapping) =>
-    iterableOrArrayLike(
-      b,
-      call.instr,
-      call.args[0],
-      FROM,
-      (items, lengthOf) => (r) => {
-        const [length, list] = [b.fresh(), b.fresh()];
-        return [...listOf(b, items, lengthOf, length, list), ...filled(b, call, map)(list, length)(r)];
-      },
-      (items) => (r) => {
-        const length = b.fresh();
-        return [...lengthOfArrayLike(b, call.instr, items, length).instrs, ...filled(b, call, map)(items, length)(r)];
-      },
-    );
+  const fromSource = (map: Mapping) => {
+    const listed =
+      (values: ValueLoop): Arm =>
+      (r) => {
+        const list = b.fresh();
+        return [...listOf(b, values, list), ...filled(b, call, map)(list)(r)];
+      };
+    return iterableOrArrayLike(b, call.instr, call.args[0], FROM, listed, filled(b, call, map));
+  };
   return constructorThis(b, call, FROM, mapperOf(b, call, FROM, fromSource))(result);
 }
 

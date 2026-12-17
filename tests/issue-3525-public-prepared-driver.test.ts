@@ -218,7 +218,8 @@ describe("public output contract before prepared-program cutover", () => {
     const generator = vi.spyOn(gcCodegen, "generateModule").mockImplementation(() => {
       throw new Error("public legacy poison attachment");
     });
-    const result = compileToObject(scalar);
+    // (#8089) compileToObject has no standalone path (#8082 pending): stay on gc.
+    const result = compileToObject(scalar, { target: "gc" });
     expect(generator).toHaveBeenCalledOnce();
     expect(result.success).toBe(false);
     expect(result.object).toHaveLength(0);
@@ -244,7 +245,7 @@ describe("public output contract before prepared-program cutover", () => {
     expect(compileSourceSync(scalar, { optimize: false }).success).toBe(true);
     expect((await compileMulti({ "./entry.ts": scalar }, "./entry.ts", { optimize: false })).success).toBe(true);
     expect(await compileToWat(scalar)).toContain("calculate");
-    const object = compileToObject(scalar);
+    const object = compileToObject(scalar, { target: "gc" });
     expect(object.success).toBe(true);
     expect(object.object.length).toBeGreaterThan(0);
     const standalone = compileToObject(scalar, { target: "standalone" });

@@ -3,10 +3,10 @@
 // #8040 — on the Prepared path `Promise` is a realm constructor (§27.2): its identity, %Promise.prototype% with
 // `then`, `catch` and `finally` as non-enumerable members of the right `name` and `length`, and the prototype's own
 // @@toStringTag agree with node, as do the constructor's TypeErrors (a call without `new`, an executor that is not
-// callable). `finally` is the run-time abort by name (promise states and jobs are #8071), and a static the identity
+// callable). (#8096) `finally` is answered (promise states and jobs are #8071); a static the identity
 // row lacks is the compile refusal by name. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, gapText, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, gapText, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -52,16 +52,12 @@ var out = parts.join("|");`,
 );
 
 it(
-  "what the realm cannot answer is the run-time abort or the compile refusal by name",
+  "what the realm cannot answer is the compile refusal by name",
   async () => {
-    await abortsAtRunTime(
-      `var r = Promise.prototype.finally.call({ then: 1 });`,
-      runnerOptions(),
-      "call through a value of a built-in the realm cannot call",
-      () => undefined,
-    );
-    expect(await refusal(`var r = Promise.resolve(1);`, runnerOptions())).toContain(
-      gapText("Promise.resolve is not reachable on this path yet (#7350 B3bc)"),
+    // (#8091) `resolve`, `reject`, `all`, `allSettled` and `race` are answered, (#8096) `any` and `finally` too;
+    // `try` and `withResolvers` are not yet.
+    expect(await refusal(`var r = Promise.try(function () {});`, runnerOptions())).toContain(
+      gapText("Promise.try is not reachable on this path yet (#7350 B3bc)"),
     );
   },
   SLOW,

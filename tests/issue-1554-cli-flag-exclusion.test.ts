@@ -6,7 +6,8 @@ import path from "node:path";
 
 // Issue #1554 — --standalone and --allow-fs are logically mutually exclusive
 // (--standalone refuses all JS-host imports; --allow-fs enables node:fs JS-host
-// imports). The CLI must reject the combination at parse time.
+// imports). The CLI must reject the combination at parse time. Since #8089
+// standalone is the default target, so `--allow-fs` needs `--target node`.
 
 function runCli(extraArgs: string): { stdout: string; stderr: string; status: number } {
   const dir = mkdtempSync(path.join(tmpdir(), "issue-1554-cli-"));
@@ -30,13 +31,13 @@ describe("issue #1554 — --standalone and --allow-fs are mutually exclusive", (
   it("rejects --standalone --allow-fs with exit 1 and clear error", () => {
     const { stderr, status } = runCli("--standalone --allow-fs");
     expect(status).toBe(1);
-    expect(stderr).toMatch(/--standalone and --allow-fs are mutually exclusive/);
+    expect(stderr).toMatch(/--allow-fs needs a JS-host target/);
   });
 
   it("rejects --target standalone --allow-fs (long form) the same way", () => {
     const { stderr, status } = runCli("--target standalone --allow-fs");
     expect(status).toBe(1);
-    expect(stderr).toMatch(/--standalone and --allow-fs are mutually exclusive/);
+    expect(stderr).toMatch(/--allow-fs needs a JS-host target/);
   });
 
   it("accepts --standalone alone", () => {
@@ -44,8 +45,14 @@ describe("issue #1554 — --standalone and --allow-fs are mutually exclusive", (
     expect(status).toBe(0);
   });
 
-  it("accepts --allow-fs alone (default gc target)", () => {
-    const { status } = runCli("--allow-fs");
+  it("rejects --allow-fs alone (standalone default target)", () => {
+    const { stderr, status } = runCli("--allow-fs");
+    expect(status).toBe(1);
+    expect(stderr).toMatch(/--allow-fs needs a JS-host target/);
+  });
+
+  it("accepts --allow-fs with a JS-host target", () => {
+    const { status } = runCli("--target node --allow-fs");
     expect(status).toBe(0);
   });
 });

@@ -9,7 +9,9 @@
 # of this one (#7558). Every failure to compute the selection exits 1: a gate
 # that passes having selected nothing because git failed is the defect.
 #
-#   --list             print the selection (one path per line), run nothing
+#   --list             print the selection (one path per line), run nothing;
+#                      for a change to the IR or a named seam it includes the
+#                      Prepared-agreement pins (#7707)
 #   --run-list <file>  run the selection a `--list` call wrote, without
 #                      recomputing it (CI selects once, then runs that list)
 #                      and without a time bound: the caller's job owns that
@@ -110,8 +112,25 @@ else
       grep -vE '^tests/(linear-|c-abi\.|simd|test262-(chunk|vitest))' || true
   )"
 
+  # (#7707) The queue's selection also runs the Prepared-agreement pins
+  # (scripts/prepared-agreement-pins.json, which this script owns) when the
+  # change touches one of the manifest's triggers: the IR, a named seam, the
+  # pins' helpers or the manifest itself. A src-only change can redden them
+  # without touching a test. Only --list adds them, first and without repeating
+  # a changed one; the pre-push run stays the changed files alone. The per-shard
+  # cap below never counts a pin, so pins take no changed file's slot.
+  # --no-renames: a file renamed out of a trigger path still counts as changed
+  # there (with rename detection only its new path is printed).
   if [ "${1:-}" = "--list" ]; then
-    if [ -n "$changed" ]; then printf '%s\n' "$changed"; fi
+    if ! all_out="$(git -c core.quotepath=off diff --no-renames --name-only "$base")"; then
+      echo "changed-root-tests: git diff against $base failed; refusing to pass unchecked." >&2
+      exit 1
+    fi
+    if ! pins="$(printf '%s\n' "$all_out" | node scripts/lib/prepared-agreement-pins.mjs)"; then
+      echo "changed-root-tests: cannot read the pins in scripts/prepared-agreement-pins.json; refusing to pass unchecked." >&2
+      exit 1
+    fi
+    printf '%s\n%s\n' "$pins" "$changed" | awk 'NF && !seen[$0]++'
     exit 0
   fi
 fi
@@ -125,13 +144,31 @@ count="$(printf '%s\n' "$changed" | wc -l | tr -d ' ')"
 # (#6783) A mass edit used to skip this gate outright (`exit 0`), so a PR that
 # touched 21 root test files ran none of them. Run the first $max instead, and
 # name every file that is not run so the log shows exactly what was skipped.
+# (#7707) The cap counts changed files only: every Prepared-agreement pin in
+# the list runs on top of them, so 20 changed files + this shard's pins.
 max=20
 to_run="$changed"
 if [ "$count" -gt "$max" ]; then
-  to_run="$(printf '%s\n' "$changed" | sed -n "1,${max}p")"
-  echo "changed-root-tests: WARNING — $count root test files changed (>$max); running the first $max."
-  echo "changed-root-tests: NOT RUN ($((count - max)) file(s) beyond the first $max):"
-  printf '%s\n' "$changed" | sed -n "$((max + 1)),\$p" | sed 's/^/  /'
+  if ! pin_set="$(node scripts/lib/prepared-agreement-pins.mjs --all < /dev/null)"; then
+    echo "changed-root-tests: cannot read the pins in scripts/prepared-agreement-pins.json; refusing to pass unchecked." >&2
+    exit 1
+  fi
+  # Prints the pins and the first $max other files (keep=1), or the other
+  # files past the first $max (keep=0), in list order.
+  split_cap() {
+    printf '%s\n' "$changed" | PINS="$pin_set" awk -v max="$max" -v keep="$1" '
+      BEGIN { n = split(ENVIRON["PINS"], p, "\n"); for (i = 1; i <= n; i++) pin[p[i]] = 1 }
+      ($0 in pin) { if (keep) print; next }
+      { if ((++other <= max) == keep) print }'
+  }
+  to_run="$(split_cap 1)"
+  not_run="$(split_cap 0)"
+  if [ -n "$not_run" ]; then
+    skipped="$(printf '%s\n' "$not_run" | wc -l | tr -d ' ')"
+    echo "changed-root-tests: WARNING — more than $max changed root test files beside the pins; running the first $max and the pins."
+    echo "changed-root-tests: NOT RUN ($skipped file(s) beyond the first $max):"
+    printf '%s\n' "$not_run" | sed 's/^/  /'
+  fi
 fi
 
 # (#3505 follow-up) vitest.config.ts pins each fork worker's old-space via an

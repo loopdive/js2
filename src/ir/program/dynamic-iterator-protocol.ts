@@ -1,0 +1,211 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8097) The iterator protocol over a program's iterator (§7.4) in the dynamic-value legalization: GetIteratorFromMethod
+ * ({@link iteratorFromMethod}), the record of an iterator that is its own (%IteratorPrototype%[@@iterator], {@link
+ * selfIterator}), and the loop of IteratorStepValue whose consumer steps close the iterator when they throw
+ * ({@link forEachIteratorValue}, IfAbruptCloseIterator). A built-in that iterates asks `iteratorMethodOf`
+ * (`dynamic-for-of.ts`), which answers this protocol or the default array iterator's walk over indices.
+ */
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { ITERATOR_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID, realmMethodId } from "./builtin-prototype-keys.js";
+import { generatorMethod } from "./dynamic-generators.js";
+import { attempt, callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { holdsObject, type Arm } from "./dynamic-value-chains.js";
+import { holdsFamily } from "./dynamic-value-kinds.js";
+import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+
+/** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
+interface IteratorRecord {
+  readonly iterator: IrValueId;
+  readonly next: IrValueId;
+}
+
+/** The steps of one value an iteration yields, and the Number count of the values before it. */
+export type ValueStep = (value: IrValueId, index: IrValueId) => IrInstr[];
+
+/** A record and the instructions that read it. */
+export interface RecordRead {
+  readonly instrs: IrInstr[];
+  readonly record: IteratorRecord;
+}
+
+/**
+ * Call(`method`, `iterator`) of the protocol's `name`: %GeneratorPrototype%'s own method runs in place where `method`
+ * is it (the realm's caller holds that method only where the source names it as a value), any other through the caller.
+ */
+function protocolCall(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  name: "next" | "return",
+  method: IrValueId,
+  iterator: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const call: Arm = (r) => callbackCall(b, instr, what, method, iterator, [], r);
+  if (!holdsFamily(b.program, "generator")) return call(result);
+  const [builtin, pristine] = [b.fresh(), b.fresh()];
+  const resume: Arm = (r) => generatorMethod(b, name, { instr, receiver: iterator, args: [], detached: true }, r);
+  return [
+    ...b.realmIntrinsic(realmMethodId("GeneratorPrototype", name), builtin),
+    b.intrinsic(instr, "js.value.strict_eq", [method, builtin], pristine),
+    b.branch(pristine, resume, call, result, CARRIER),
+  ];
+}
+
+/** `value` into `result` where it is an Object, else the TypeError `message`. */
+function requireObject(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, message: string, result: IrValueId) {
+  const object = holdsObject(b, instr, value);
+  return [
+    ...object.instrs,
+    b.branch(
+      object.cond,
+      (r) => [carried(value, r)],
+      (r) => typeErrorAnswer(b, instr, message, r),
+      result,
+      CARRIER,
+    ),
+  ];
+}
+
+/** GetIteratorFromMethod (§7.4.3): Call(`method`, `object`), which must answer an Object, then Get(it, "next"). */
+export function iteratorFromMethod(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  object: IrValueId,
+  method: IrValueId,
+): RecordRead {
+  const [answer, iterator] = [b.fresh(), b.fresh()];
+  const self = selfIterator(b, iterator);
+  return {
+    record: self.record,
+    instrs: [
+      ...callbackCall(b, instr, what, method, object, [], answer),
+      ...requireObject(b, instr, answer, "Result of the Symbol.iterator method is not an object", iterator),
+      ...self.instrs,
+    ],
+  };
+}
+
+/** The record of `iterator` as its own iterator (§27.1.2.1 %IteratorPrototype%[@@iterator] returns `this`). */
+export function selfIterator(b: ObjectStaticBuilders, iterator: IrValueId): RecordRead {
+  const next = b.fresh();
+  const read = getNamed(b, iterator, "next", next);
+  return { record: { iterator, next }, instrs: [...read.instrs, read.get] };
+}
+
+/** `steps`, and where they throw, `close` before the error is rethrown (IfAbruptCloseIterator, §7.4.13). */
+function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
+  return attempt(b, `${what} step error`, steps, (error) => [
+    ...close,
+    { kind: "throw", value: error, result: null, resultType: null },
+  ]);
+}
+
+/**
+ * IteratorClose(`iterator`) of a throw completion (§7.4.11): `return` is read and called where it is neither
+ * `undefined` nor `null`, and what either throws gives way to the original error, as does a non-Object answer.
+ */
+function closeIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string, iterator: IrValueId): IrInstr[] {
+  const [method, absent] = [b.fresh(), b.fresh()];
+  const read = getNamed(b, iterator, "return", method);
+  const close = [
+    ...read.instrs,
+    read.get,
+    ...b.anyKind(instr, ["undefined", "null"], method, absent),
+    statementIf(absent, [], protocolCall(b, instr, what, "return", method, iterator, b.fresh())),
+  ];
+  return [attempt(b, `${what} return error`, close, () => [])];
+}
+
+/**
+ * IteratorClose of a default array iterator, which this lowering never builds (it walks the indices in its place): no
+ * program reaches %ArrayIteratorPrototype% (the realm omits every route to it), so a `return` the iterator inherits is
+ * one on %IteratorPrototype%'s chain, Object.prototype's alone where the program holds no generator, and none where it
+ * cannot obtain the root either (it holds no Object family). Its call needs the iterator object: a `return` there is
+ * the run-time abort, else the close does nothing.
+ */
+function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
+  const id = holdsFamily(b.program, "generator")
+    ? ITERATOR_PROTOTYPE_ID
+    : holdsFamily(b.program, "object")
+      ? OBJECT_PROTOTYPE_ID
+      : undefined;
+  if (id === undefined) return undefined;
+  const [prototype, inherited] = [b.fresh(), b.fresh()];
+  const key = namedKey(b, "return");
+  return [
+    ...b.realmIntrinsic(id, prototype),
+    ...key.instrs,
+    realmCall("js.object.has", [prototype, key.key], inherited),
+    statementIf(
+      inherited,
+      b.abort(instr, `${what} closing an iterator whose \`return\` the program defined`, b.fresh()),
+    ),
+  ];
+}
+
+/** `steps` of a default array iterator's step, which close it where they throw ({@link closeDefaultIterator}). */
+export function closingDefaultIterator(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  steps: IrInstr[],
+): IrInstr[] {
+  const close = closeDefaultIterator(b, instr, what);
+  return close ? [closingOnThrow(b, what, close, steps)] : steps;
+}
+
+/**
+ * `step` of each value `record` yields (§7.4.10 IteratorStepValue in a loop): IteratorNext calls `next`, whose answer
+ * must be an Object; the loop ends where ToBoolean of its `done` holds, else `step` runs on Get(answer, "value").
+ * What `step` throws closes the iterator ({@link closingOnThrow}); what the protocol's own steps throw does not.
+ * The count of values lives in the slot `${what} index`.
+ */
+export function forEachIteratorValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  { iterator, next }: IteratorRecord,
+  step: ValueStep,
+): IrInstr[] {
+  const answerSlot = b.slot(`${what} iterator result`, { kind: "externref" });
+  const countSlot = b.slot(`${what} index`, { kind: "f64" });
+  const [zero, called, answer, done, truthy, proceed, current, value, index, following] = Array.from(
+    { length: 10 },
+    b.fresh,
+  );
+  const readDone = getNamed(b, answer, "done", done);
+  const readValue = getNamed(b, current, "value", value);
+  return [
+    numberConst(0, zero),
+    writeSlot(countSlot, zero),
+    {
+      kind: "while.loop",
+      cond: [
+        ...protocolCall(b, instr, what, "next", next, iterator, called),
+        ...requireObject(b, instr, called, "Iterator result is not an object", answer),
+        writeSlot(answerSlot, answer),
+        ...readDone.instrs,
+        readDone.get,
+        b.intrinsic(instr, "js.value.to_boolean", [done], truthy),
+        { kind: "unary", op: "i32.eqz", rand: truthy, result: proceed, resultType: BOOLEAN },
+      ],
+      condValue: proceed,
+      body: [
+        readSlot(answerSlot, current, CARRIER),
+        ...readValue.instrs,
+        readValue.get,
+        readSlot(countSlot, index),
+        closingOnThrow(b, what, closeIterator(b, instr, what, iterator), step(value, index)),
+        ...successor(b, index, following),
+        writeSlot(countSlot, following),
+      ],
+      result: null,
+      resultType: null,
+    },
+  ];
+}

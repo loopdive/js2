@@ -72,7 +72,7 @@ import {
   type NativeRealmProperty,
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
-import { NATIVE_PROMISE_METHODS } from "../../shared/contracts/promise-members.js";
+import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
 const propertiesOf = (intrinsicIds: readonly string[]): readonly NativeRealmProperty[] =>
   NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => intrinsicIds.includes(id)).flatMap(({ properties }) => properties);
@@ -545,10 +545,13 @@ const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_R
 /** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
 const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter(({ native }) => native.some((method) => method === name));
-/** (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family. */
+/**
+ * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
+ * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common.
+ */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
-  ["promise", NATIVE_PROMISE_METHODS],
+  ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

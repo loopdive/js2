@@ -19,9 +19,8 @@ import {
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmMethodId, type RealmConstructor } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { defaultIteratedArray } from "./dynamic-for-of.js";
+import { forEachIterated } from "./dynamic-for-of.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -215,9 +214,9 @@ export function collectionMethod(
 
 /**
  * §24.1.1.1 / §24.2.1.1 steps 5-9 on the new `collection`: the adder is read once and must be callable, then called
- * with each value the iterable yields (a Map's as the entry object's `0` and `1`). The iterable is a realm array with
- * its default iterator (`defaultIteratedArray`), stepped as %ArrayIteratorPrototype%.next steps it. The pristine adder
- * is its algorithm in place: the realm's caller holds it only where the source names it as a value.
+ * with each value the iterable yields (a Map's as the entry object's `0` and `1`), by `forEachIterated`, whose iterator
+ * a throw of either closes. The pristine adder is its algorithm in place: the realm's caller holds it only where the
+ * source names it as a value.
  */
 function addEntries(
   b: ObjectStaticBuilders,
@@ -228,7 +227,7 @@ function addEntries(
   result: IrValueId,
 ): IrInstr[] {
   const name = adderName(collection);
-  const [adder, array] = [b.fresh(), b.fresh()];
+  const adder = b.fresh();
   const read = getNamed(b, target, name, adder);
   const callable = b.holds(instr, adder, ["function"]);
   const [builtin, pristine] = [b.fresh(), b.fresh()];
@@ -257,37 +256,12 @@ function addEntries(
     const invalid: Arm = (r) => typeErrorAnswer(b, instr, "Iterator value is not an entry object", r);
     return [...object.instrs, b.branch(object.cond, fields, invalid, b.fresh(), CARRIER)];
   };
-  const fill: Arm = (r) => {
-    const zero = b.fresh();
-    return [
-      ...defaultIteratedArray(b, instr, iterable, array),
-      ...b.realmIntrinsic(realmMethodId(`${collection.name}.prototype`, name), builtin),
-      b.intrinsic(instr, "js.value.strict_eq", [adder, builtin], pristine),
-      numberConst(0, zero),
-      ...slotLoop(
-        b,
-        b.slot(`${collection.name} entries index`, { kind: "f64" }),
-        zero,
-        (index, inside) => {
-          const length = b.fresh();
-          return [
-            ...lengthOfArrayLike(b, instr, array, length).instrs,
-            { kind: "binary", op: "f64.lt", lhs: index, rhs: length, result: inside, resultType: BOOLEAN },
-          ];
-        },
-        (index, next) => {
-          const [key, item] = [b.fresh(), b.fresh()];
-          return [
-            ...indexKey(b, index, key),
-            realmCall("js.object.get", [array, key, array], item),
-            ...entry(item),
-            ...successor(b, index, next),
-          ];
-        },
-      ),
-      carried(target, r),
-    ];
-  };
+  const fill: Arm = (r) => [
+    ...b.realmIntrinsic(realmMethodId(`${collection.name}.prototype`, name), builtin),
+    b.intrinsic(instr, "js.value.strict_eq", [adder, builtin], pristine),
+    ...forEachIterated(b, instr, iterable, `${collection.name} entries`, entry),
+    carried(target, r),
+  ];
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, `'${name}' of the new ${collection.name} is not a function`, r);
   return [...read.instrs, read.get, ...callable.instrs, b.branch(callable.cond, fill, invalid, result, CARRIER)];
 }

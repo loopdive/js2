@@ -3,17 +3,21 @@
  * (#8040, #8071) The Promise family (§27.2) of the dynamic-value legalization: the constructor, `then` and `catch` of
  * %Promise.prototype%, and the [[Call]] of the resolving functions' two built-ins. A promise is the realm's promise
  * carrier (`js.object.create-promise`, `realm-promise-bodies.ts`); the jobs and the resolving functions themselves are
- * `dynamic-promise-jobs.ts`'.
- *
- * A capability is always %Promise%'s: `then` on a promise whose `constructor` is another one is the run-time abort,
- * since NewPromiseCapability of such a constructor calls it with an executor built-in the realm does not hold.
+ * `dynamic-promise-jobs.ts`', (#8091) NewPromiseCapability `dynamic-promise-capability.ts`' and the statics
+ * `dynamic-promise-statics.ts`', (#8096) `finally` `dynamic-promise-finally.ts`'.
  */
-import { PROMISE_RESOLVING_FUNCTIONS, PROMISE_STATE } from "../../shared/contracts/promise-members.js";
+import { PROMISE_ABSTRACT_FUNCTIONS, PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { realmConstructorId, realmMethodId } from "./builtin-prototype-keys.js";
+import { realmMethodId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import {
+  capabilityExecutor,
+  capabilityOf,
+  invokeThen,
+  newPromiseCapability,
+  speciesConstructor,
+} from "./dynamic-promise-capability.js";
 import {
   createResolvingFunctions,
   enqueueReactionJob,
@@ -22,7 +26,6 @@ import {
 } from "./dynamic-promise-jobs.js";
 import {
   REALM_TYPE_ERROR,
-  TO_OBJECT,
   attempt,
   callbackCall,
   getNamed,
@@ -33,10 +36,10 @@ import {
   vectorOf,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
+import { PROMISE_FINALLY_ALGORITHMS } from "./dynamic-promise-finally.js";
+import { PROMISE_STATIC_ALGORITHMS } from "./dynamic-promise-statics.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
-
-const PROMISE_ID = realmConstructorId("Promise")!.id;
 
 /** `new Promise(executor)` or `Promise(executor)` at `instr`, into its result (§27.2.3.1). */
 export function dynamicPromiseConstruction(
@@ -145,27 +148,31 @@ function handlerOf(b: ObjectStaticBuilders, instr: IrInstr, handler: IrValueId, 
 }
 
 /**
- * §27.2.5.4 Promise.prototype.then(onFulfilled, onRejected) on the promise `promise` in the f64 `state`: the derived
- * promise of %Promise%'s capability, and PerformPromiseThen's reaction, appended while `promise` is pending, else its
- * job enqueued with the result.
+ * §27.2.5.4 Promise.prototype.then(onFulfilled, onRejected) on the promise `promise` in the f64 `state`, with the
+ * derived promise's `capability`: PerformPromiseThen's reaction, appended while `promise` is pending, else its job
+ * enqueued with the result.
  */
 function performThen(
   b: ObjectStaticBuilders,
   { instr, receiver: promise, args }: BuiltinCall,
   state: IrValueId,
+  capability: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
   const [onFulfilled, onRejected] = [operand(b, instr, args[0]), operand(b, instr, args[1])];
-  const [derived, fulfilled, rejected, reaction, pending, isPending, settledWith] = Array.from({ length: 7 }, b.fresh);
-  const capability = createResolvingFunctions(b, instr, derived);
+  const derived = capabilityOf(b, capability, "promise");
+  const resolve = capabilityOf(b, capability, "resolve");
+  const reject = capabilityOf(b, capability, "reject");
+  const [fulfilled, rejected, reaction, pending, isPending, settledWith] = Array.from({ length: 6 }, b.fresh);
   return [
     ...onFulfilled.instrs,
     ...onRejected.instrs,
-    realmCall("js.object.create-promise", [], derived),
-    ...capability.instrs,
+    ...derived.instrs,
+    ...resolve.instrs,
+    ...reject.instrs,
     ...handlerOf(b, instr, onFulfilled.value, fulfilled),
     ...handlerOf(b, instr, onRejected.value, rejected),
-    ...vectorOf(b, [capability.resolve, capability.reject, fulfilled, rejected], reaction),
+    ...vectorOf(b, [resolve.value, reject.value, fulfilled, rejected], reaction),
     numberConst(PROMISE_STATE.pending, pending),
     { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
     statementIf(
@@ -176,43 +183,18 @@ function performThen(
         ...enqueueReactionJob(b, instr, state, reaction, settledWith),
       ],
     ),
-    carried(derived, result),
+    carried(derived.value, result),
   ];
 }
 
-/**
- * `then` behind IsPromise's TypeError, then SpeciesConstructor(promise, %Promise%) (§7.3.22): a `constructor` that is
- * `undefined` or %Promise% is %Promise%'s capability, one that is no object a TypeError, any other object the run-time
- * abort (its @@species and capability are not modelled).
- */
+/** `then` behind IsPromise's TypeError, with NewPromiseCapability of the promise's SpeciesConstructor. */
 function then(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
-  const [state, none, isPromise, ctor] = Array.from({ length: 4 }, b.fresh);
-  const read = getNamed(b, receiver, "constructor", ctor);
-  const unset = b.holds(instr, ctor, ["undefined"]);
-  const object = holdsObject(b, instr, ctor);
-  const perform: Arm = (r) => performThen(b, call, state, r);
-  const capability: Arm = builtinMethodChain(
-    b,
-    [() => identityTest(b, instr, PROMISE_ID, ctor, perform)],
-    (r) => b.abort(instr, "a promise capability of a constructor other than %Promise%", r),
-    CARRIER,
-  );
-  const defined: Arm = (r) => [
-    ...object.instrs,
-    b.branch(
-      object.cond,
-      capability,
-      (s) => typeErrorAnswer(b, instr, "The promise's constructor is not an object", s),
-      r,
-      CARRIER,
-    ),
-  ];
-  const species: Arm = (r) => [
-    ...read.instrs,
-    read.get,
-    ...unset.instrs,
-    b.branch(unset.cond, perform, defined, r, CARRIER),
+  const [state, none, isPromise, ctor, capability] = Array.from({ length: 5 }, b.fresh);
+  const perform: Arm = (r) => [
+    ...speciesConstructor(b, instr, receiver, ctor),
+    ...newPromiseCapability(b, instr, ctor, capability),
+    ...performThen(b, call, state, capability, r),
   ];
   return [
     realmCall("js.object.promise-state", [receiver], state),
@@ -220,7 +202,7 @@ function then(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): Ir
     { kind: "binary", op: "f64.ne", lhs: state, rhs: none, result: isPromise, resultType: BOOLEAN },
     b.branch(
       isPromise,
-      species,
+      perform,
       (r) => typeErrorAnswer(b, instr, "Method Promise.prototype.then called on incompatible receiver", r),
       result,
       CARRIER,
@@ -228,47 +210,36 @@ function then(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): Ir
   ];
 }
 
-/**
- * §27.2.5.1 Promise.prototype.catch(onRejected): Invoke(promise, "then", « undefined, onRejected »). GetV's ToObject
- * throws for `undefined` and `null`; another primitive's `then` (its wrapper prototype's) is the run-time abort.
- */
+/** §27.2.5.1 Promise.prototype.catch(onRejected): Invoke(promise, "then", « undefined, onRejected »). */
 function catchMethod(b: ObjectStaticBuilders, { instr, receiver, args }: BuiltinCall, result: IrValueId): IrInstr[] {
   const onRejected = operand(b, instr, args[0]);
-  const [method, absent] = [b.fresh(), b.fresh()];
-  const read = getNamed(b, receiver, "then", method);
-  const object = holdsObject(b, instr, receiver);
-  const nullish = b.holds(instr, receiver, ["undefined", "null"]);
-  const invoke: Arm = (r) => [
-    ...read.instrs,
-    read.get,
+  const absent = b.fresh();
+  return [
+    ...onRejected.instrs,
     b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...callbackCall(b, instr, "Promise.prototype.catch", method, receiver, [absent, onRejected.value], r),
+    ...invokeThen(b, instr, "Promise.prototype.catch", receiver, [absent, onRejected.value], result),
   ];
-  const primitive: Arm = (r) => [
-    ...nullish.instrs,
-    b.branch(
-      nullish.cond,
-      (s) => typeErrorAnswer(b, instr, TO_OBJECT, s),
-      (s) => b.abort(instr, "Promise.prototype.catch on a primitive", s),
-      r,
-      CARRIER,
-    ),
-  ];
-  return [...onRejected.instrs, ...object.instrs, b.branch(object.cond, invoke, primitive, result, CARRIER)];
 }
 
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
-
-/** The Promise family's built-in algorithms, by the member a call reads them under (none for a resolving function). */
-export const PROMISE_ALGORITHMS: readonly {
+/** A Promise algorithm, by the member a call reads it under (none for an anonymous built-in). */
+export interface PromiseAlgorithm {
   readonly id: string;
   readonly name?: string;
-  /** A job calls a thenable's `then` through a value (`BuiltinRung.realmCalls`). */
+  /** The realm calls it through a value (`BuiltinRung.realmCalls`): a job calls `then`, a combinator `resolve`. */
   readonly realmCalls?: true;
-  readonly algorithm: Algorithm;
-}[] = [
+  readonly algorithm: (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+}
+
+/**
+ * The Promise family's built-in algorithms (`PromiseAlgorithm`), (#8091) the statics' and (#8096) `finally`'s among
+ * them.
+ */
+export const PROMISE_ALGORITHMS: readonly PromiseAlgorithm[] = [
   { id: realmMethodId("Promise.prototype", "then"), name: "then", realmCalls: true, algorithm: then },
   { id: realmMethodId("Promise.prototype", "catch"), name: "catch", algorithm: catchMethod },
-  { id: PROMISE_RESOLVING_FUNCTIONS.resolve, algorithm: resolveFunction },
-  { id: PROMISE_RESOLVING_FUNCTIONS.reject, algorithm: rejectFunction },
+  { id: PROMISE_ABSTRACT_FUNCTIONS.resolve.id, algorithm: resolveFunction },
+  { id: PROMISE_ABSTRACT_FUNCTIONS.reject.id, algorithm: rejectFunction },
+  { id: PROMISE_ABSTRACT_FUNCTIONS.executor.id, algorithm: capabilityExecutor },
+  ...PROMISE_STATIC_ALGORITHMS,
+  ...PROMISE_FINALLY_ALGORITHMS,
 ];

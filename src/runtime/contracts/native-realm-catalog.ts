@@ -11,8 +11,9 @@ import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
 import {
   NATIVE_PROMISE_METHODS,
+  NATIVE_PROMISE_STATICS,
+  PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
-  PROMISE_RESOLVING_FUNCTIONS,
 } from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
@@ -265,8 +266,8 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
-/** (#7354 G1) The Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors. */
-export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
+/** (#7354 G1) The ES5 Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors. */
+const ES5_ERROR_CONSTRUCTORS = [
   "Error",
   "EvalError",
   "RangeError",
@@ -274,7 +275,12 @@ export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
   "SyntaxError",
   "TypeError",
   "URIError",
-] as const);
+] as const;
+/**
+ * The Error constructors, in `js.object.create-error`'s selector order: (#8096) AggregateError (§20.5.7.1) follows the
+ * ES5 ones, so their selectors stay.
+ */
+export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([...ES5_ERROR_CONSTRUCTORS, "AggregateError"] as const);
 export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
 /**
  * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
@@ -464,6 +470,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
+  Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
@@ -663,21 +670,29 @@ const globalObjectRow: NativeRealmIntrinsic = {
   legacy: false,
   properties: globalValueProperties,
 };
+const ERROR_REQUIRES = [
+  "OrdinaryCreateFromConstructor",
+  "ToString",
+  "CreateNonEnumerableDataPropertyOrThrow",
+  "InstallErrorCause",
+];
 /**
- * (#7354 G1) §20.5.1-20.5.3, §20.5.6: a constructor (length 1, own `prototype` read only; a NativeError's
- * [[Prototype]] is %Error%) and its prototype object (`constructor`, `name`, `message` "", and Error.prototype's
- * `toString`; [[Prototype]] %Object.prototype% for Error.prototype, %Error.prototype% for the others).
+ * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7: a constructor (length 1, AggregateError's 2 with its
+ * IterableToList of `errors`; own `prototype` read only; a NativeError's and AggregateError's [[Prototype]] is %Error%)
+ * and its prototype object (`constructor`, `name`, `message` "", and Error.prototype's `toString`; [[Prototype]]
+ * %Object.prototype% for Error.prototype, %Error.prototype% for the others).
  */
 function errorRows(name: NativeErrorConstructor): NativeRealmIntrinsic[] {
   const id = `%${name}%`,
     prototype = `%${name}.prototype%`,
-    base = name === "Error";
+    base = name === "Error",
+    aggregate = name === "AggregateError";
   const ctor = callable(
     id,
     name,
-    1,
+    aggregate ? 2 : 1,
     name,
-    ["OrdinaryCreateFromConstructor", "ToString", "CreateNonEnumerableDataPropertyOrThrow", "InstallErrorCause"],
+    aggregate ? [...ERROR_REQUIRES, "IterableToList", "CreateArrayFromList"] : ERROR_REQUIRES,
     [reference("prototype", prototype, false, false)],
     true,
     "native",
@@ -883,7 +898,7 @@ export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
 const originalValueIntrinsics: readonly string[] = [
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
-  ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
+  ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
   realmMethodId("Error.prototype", errorToString[0]),
   ...NATIVE_WRAPPER_CONSTRUCTORS.map((name) => `%${name}%`),
   GLOBAL_OBJECT_ID,
@@ -1178,12 +1193,14 @@ function familyRows(
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
-/** (#8040) §27.2's rows; (#8071) the resolving functions' built-ins, which no property reaches. */
+/** (#8040) §27.2's rows, (#8091) the native statics modelled; (#8071) the anonymous built-ins no property reaches. */
 function promiseRows(): NativeRealmIntrinsic[] {
-  const resolving = Object.entries(PROMISE_RESOLVING_FUNCTIONS).map(([kind, id]) =>
-    callable(id, kind, 1, `Promise ${kind} functions`, [], [], false, "native"),
-  );
-  return [...familyRows(...PROMISE_FAMILY), ...resolving.map((row) => ({ ...row, heldWith: row.id }))];
+  const [ctor, ...rows] = familyRows(...PROMISE_FAMILY);
+  const abstract = Object.entries(PROMISE_ABSTRACT_FUNCTIONS).map(([kind, { id, length }]) => ({
+    ...callable(id, kind, length, `Promise ${kind} functions`, [], [], false, "native"),
+    heldWith: id,
+  }));
+  return [{ ...ctor!, identityOnly: [...ctor!.identityOnly!, ...NATIVE_PROMISE_STATICS] }, ...rows, ...abstract];
 }
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 const bigintRows = (): NativeRealmIntrinsic[] =>
@@ -1603,6 +1620,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   "%Object%",
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
+  // (#8096) Not with the ES5 Error constructors: appended, so no earlier selector moves.
+  "%AggregateError%",
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

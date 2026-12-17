@@ -5,6 +5,7 @@
  * `dynamic-function-methods.ts`), the key of an index, the visit of a possibly absent element, and Set /
  * DeletePropertyOrThrow with `true`.
  */
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { canMakeWrapper } from "./dynamic-value-kinds.js";
@@ -201,6 +202,25 @@ export function defineIndex(
 ): IrInstr[] {
   const key = b.fresh();
   return [...indexKey(b, index, key), realmCall("js.object.define-data", [object, key, value, descriptor])];
+}
+
+/** (#8096) ArrayCreate(0) into `array`: the list a collecting algorithm fills with {@link createDataElement}. */
+export function emptyArray(b: ObjectStaticBuilders, array: IrValueId): IrInstr[] {
+  const length = b.fresh();
+  return [numberConst(0, length), realmCall("js.object.create-array", [length], array)];
+}
+
+/**
+ * (#8096) {@link defineIndex} with the full data descriptor: CreateDataProperty(`array`, ToString(`index`), `value`).
+ */
+export function createDataElement(
+  b: ObjectStaticBuilders,
+  array: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
+): IrInstr[] {
+  const word = b.fresh();
+  return [numberConst(FULL_DATA_DESCRIPTOR, word), ...defineIndex(b, array, index, value, word)];
 }
 
 /**

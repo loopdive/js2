@@ -28,3 +28,8 @@ export const FULL_DATA_DESCRIPTOR =
   DESCRIPTOR_WORD.enumerableSpecified |
   DESCRIPTOR_WORD.configurableSpecified |
   DESCRIPTOR_WORD.hasValue;
+
+/**
+ * (#8096) {@link FULL_DATA_DESCRIPTOR} without `enumerable`: CreateNonEnumerableDataPropertyOrThrow's word (§7.3.8).
+ */
+export const NON_ENUMERABLE_DATA_DESCRIPTOR = FULL_DATA_DESCRIPTOR & ~DESCRIPTOR_WORD.enumerable;

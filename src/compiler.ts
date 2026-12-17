@@ -102,7 +102,7 @@ import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
 import { injectTimerShimOnly, preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import { resolveCompileTargetProfile } from "./target-profile.js";
+import { preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
 import { injectProcessStdinPrelude } from "./process-stdin-prelude.js";
 import { injectIteratorStaticsPrelude } from "./iterator-statics-prelude.js";
 import { applyIntlListFormatPrelude, applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
@@ -841,13 +841,14 @@ function buildCodegenOptions(
         `default gc-host lane (vacuous ${key} coverage). Use { target: "${key}" }. (#86)`,
     );
   }
-  if (options.directEval === "reified-host" && options.target !== undefined && options.target !== "gc") {
+  const targetProfile = resolveCompileTargetProfile(options);
+  if (options.directEval === "reified-host" && targetProfile.target !== "gc") {
     throw new Error(
       `Compile option directEval: "reified-host" requires the WasmGC JavaScript-host target; ` +
-        `target: "${options.target}" does not use that cell bridge.`,
+        `target: "${targetProfile.target}" does not use that cell bridge.`,
     );
   }
-  if (options.runtimeEvalProvider === false && options.target !== "standalone") {
+  if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone") {
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
   }
   if (options.standaloneGlobalThisImport !== undefined) {
@@ -855,7 +856,7 @@ function buildCodegenOptions(
     if ((owns !== undefined || get !== undefined) && (!owns || !get)) {
       throw new Error("standaloneGlobalThisImport.owns and get must be provided together and non-empty.");
     }
-    if (options.target !== "standalone") {
+    if (targetProfile.target !== "standalone") {
       throw new Error('Compile option standaloneGlobalThisImport requires target: "standalone".');
     }
     if (!options.standaloneGlobalThisImport.module || !options.standaloneGlobalThisImport.name) {
@@ -876,14 +877,13 @@ function buildCodegenOptions(
   }
   if (
     options.standaloneAllocationOwnerExport !== undefined &&
-    (options.target !== "standalone" || !options.standaloneAllocationOwnerExport)
+    (targetProfile.target !== "standalone" || !options.standaloneAllocationOwnerExport)
   ) {
     throw new Error("standaloneAllocationOwnerExport requires standalone and a non-empty export name.");
   }
-  const targetProfile = resolveCompileTargetProfile(options);
   if (
     options.standaloneScriptVarBindings &&
-    (options.target !== "standalone" ||
+    (targetProfile.target !== "standalone" ||
       !options.scriptGoal ||
       !options.standaloneGlobalThisImport?.owns ||
       !options.standaloneGlobalThisImport.get ||
@@ -895,7 +895,7 @@ function buildCodegenOptions(
   }
   if (options.standaloneMicrotaskNotifyImport !== undefined) {
     const { module, name } = options.standaloneMicrotaskNotifyImport;
-    if (options.target !== "standalone" || !module || !name || !options.link?.includes(module)) {
+    if (targetProfile.target !== "standalone" || !module || !name || !options.link?.includes(module)) {
       throw new Error(
         "standaloneMicrotaskNotifyImport requires standalone, non-empty module/name, and its namespace in link.",
       );
@@ -1189,7 +1189,7 @@ export function runPreparedIrPipelinePresentation(
   // early error (TS1213, `class let {}`) keeps its certified early rejection.
   if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
-  const target = options.target === "standalone" ? "standalone" : options.target === "wasi" ? "wasi" : "host";
+  const target = preparedBackendTarget(targetProfile.target);
   const backendOptions: PreparedIrBackendOptions = {
     backend: targetProfile.backend,
     target,
@@ -1400,7 +1400,7 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup && options.target === "standalone" && targetProfile.backend === "wasmgc") {
+    if (input.preparedStartup && targetProfile.target === "standalone" && targetProfile.backend === "wasmgc") {
       const request = options.propertyReadProfiling;
       encodingModule = finalizeInternalGcProgram(
         mod,

@@ -27,6 +27,22 @@ export type HostValueInteropPolicy = "required" | "enabled" | "off";
 export type AmbientPlatform = "node" | "deno";
 
 /**
+ * (#8089) The output target of a compile that names none. Standalone since the
+ * JS host mode left main (#8057); `target: "gc"` stays accepted until it does.
+ */
+const DEFAULT_COMPILE_TARGET: CompileTarget = "standalone";
+
+/** (#8089) The target `options` asks for, with the default applied: read this, never `options.target` raw. */
+export function requestedCompileTarget(options: { readonly target?: CompileTarget } | undefined): CompileTarget {
+  return options?.target ?? DEFAULT_COMPILE_TARGET;
+}
+
+/** The Prepared IR backend target of an output target: gc and linear both present as `host`. */
+export function preparedBackendTarget(target: CompileTarget): "standalone" | "wasi" | "host" {
+  return target === "standalone" ? "standalone" : target === "wasi" ? "wasi" : "host";
+}
+
+/**
  * (#6978) Named host accelerators for the native semantic regime. Each family
  * keeps its native provider as the default; selecting one swaps in the JS
  * host's implementation for that family only. The 2026-09-07 stakeholder
@@ -177,7 +193,15 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
   if (input.wasi && input.standalone) {
     throw new Error("Conflicting codegen target projections: wasi and standalone are both enabled");
   }
-  const target = input.target ?? (input.wasi ? "wasi" : input.standalone ? "standalone" : "gc");
+  // CodegenOptions project the target onto booleans; there `standalone: false` (without wasi) is the gc target.
+  const projected = input.wasi
+    ? "wasi"
+    : input.standalone === undefined
+      ? undefined
+      : input.standalone
+        ? "standalone"
+        : "gc";
+  const target = input.target ?? projected ?? DEFAULT_COMPILE_TARGET;
   const backend: CompileBackend = target === "linear" ? "linear" : "wasmgc";
   const environment: CompileEnvironment =
     target === "gc" ? "javascript" : target === "wasi" ? "wasi" : target === "standalone" ? "none" : "unknown";
