@@ -116,3 +116,19 @@ body-recording context, `resolveLayout`, `compileSourceSync`/`runPipeline`/
   (`__exn_render_prepare` cast mismatch from its option-less legacy codegen);
   it is removed with gc (#8057 slice 3b). `tests/linker-e2e.test.ts` stays
   `describe.skip` (unrelated, linear linker self-host).
+
+## Review
+
+The fresh-context adversarial review agent could not be started in the
+authoring session (no subagent tool; the `claude` CLI is not signed in
+there). The author's rubric pass fixed: source-map-only names on the shared
+body-recording path (`BodyRecordingContext`, `encodeRecordedFunction`;
+the 376-line `emitBinaryWithSourceMapUnguarded` keeps its name so its
+function-budget key stays grandfathered), a one-field wrapper interface (now a `relocationSink`
+armed and cleared with `layout`, the file's existing per-emit state pattern), a second pass computing symbol
+bases (now recorded while the table is built), and an untyped relocation kind
+that needed a defensive `default` (now the `CodeRelocationType` union, so the
+switch is exhaustive). Rebutted: the legacy JS-host object route in
+`compiler/output.ts` keeps its own front end; it is deleted with gc in #8057
+slice 3b, not rewritten here (JS-host output stays unchanged). An independent
+review is still owed before the hold is released.

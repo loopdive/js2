@@ -36,7 +36,7 @@ export interface SymbolInfo {
 /** Emit a relocatable Wasm object file (.o) from an IR module */
 export function emitObject(mod: WasmModule): Uint8Array {
   const { binary, relocations } = emitRelocatableBinary(mod);
-  const symbols = buildSymbolTable(mod);
+  const { symbols, firstSymbol } = buildSymbolTable(mod);
   const enc = new WasmEncoder();
   enc.bytes(binary);
 
@@ -57,26 +57,28 @@ export function emitObject(mod: WasmModule): Uint8Array {
   });
 
   if (relocations.length > 0) {
-    const symbolBase = symbolBases(symbols);
     enc.section(SECTION.custom, (s) => {
       s.name("reloc.CODE");
       s.u32(codeSectionOrdinal(binary));
       s.vector(relocations, (r, e) => {
         e.byte(r.type);
         e.u32(r.offset);
-        e.u32(relocationSymbol(r, symbolBase));
+        e.u32(relocationSymbol(r, firstSymbol));
       });
     });
   }
   return enc.finish();
 }
 
+/** Symbol-table position of the first function, global and tag symbol. */
+type FirstSymbol = Record<"func" | "global" | "tag", number>;
+
 /**
  * Symbols in final index order: functions, then globals, then tags, each with
- * its imports first. A function, global or tag symbol therefore sits at its
- * kind's base plus its final index.
+ * its imports first, so a symbol sits at its kind's first position plus its
+ * final index.
  */
-function buildSymbolTable(mod: WasmModule): SymbolInfo[] {
+function buildSymbolTable(mod: WasmModule): { symbols: SymbolInfo[]; firstSymbol: FirstSymbol } {
   const layout = resolveLayout(mod);
   const exported = { func: new Set<number>(), global: new Set<number>() };
   for (const exp of mod.exports) {
@@ -84,6 +86,7 @@ function buildSymbolTable(mod: WasmModule): SymbolInfo[] {
     else if (exp.desc.kind === "global") exported.global.add(layout.global(exp.desc.index));
   }
   const symbols: SymbolInfo[] = [];
+  const firstSymbol: FirstSymbol = { func: 0, global: 0, tag: 0 };
   const spaces = [
     { kind: SYMTAB.SYMTAB_FUNCTION, imports: "func", defined: mod.functions, exported: exported.func, prefix: "func" },
     {
@@ -96,6 +99,7 @@ function buildSymbolTable(mod: WasmModule): SymbolInfo[] {
     { kind: SYMTAB.SYMTAB_EVENT, imports: "tag", defined: mod.tags, exported: new Set<number>(), prefix: "tag" },
   ] as const;
   for (const space of spaces) {
+    firstSymbol[space.imports] = symbols.length;
     let index = 0;
     for (const imp of mod.imports) {
       if (imp.desc.kind !== space.imports) continue;
@@ -106,31 +110,20 @@ function buildSymbolTable(mod: WasmModule): SymbolInfo[] {
       symbols.push({ kind: space.kind, name: def.name || `__${space.prefix}_${index}`, index: index++, flags });
     }
   }
-  return symbols;
-}
-
-/** Symbol-table position of each kind's first symbol. */
-function symbolBases(symbols: SymbolInfo[]): Map<number, number> {
-  const bases = new Map<number, number>();
-  symbols.forEach((sym, position) => {
-    if (!bases.has(sym.kind)) bases.set(sym.kind, position);
-  });
-  return bases;
+  return { symbols, firstSymbol };
 }
 
 /** A type relocation names the type index itself; the others name a symbol. */
-function relocationSymbol(r: CodeRelocation, symbolBase: Map<number, number>): number {
+function relocationSymbol(r: CodeRelocation, firstSymbol: FirstSymbol): number {
   switch (r.type) {
     case RELOC.R_WASM_TYPE_INDEX_LEB:
       return r.index;
     case RELOC.R_WASM_FUNCTION_INDEX_LEB:
-      return symbolBase.get(SYMTAB.SYMTAB_FUNCTION)! + r.index;
+      return firstSymbol.func + r.index;
     case RELOC.R_WASM_GLOBAL_INDEX_LEB:
-      return symbolBase.get(SYMTAB.SYMTAB_GLOBAL)! + r.index;
+      return firstSymbol.global + r.index;
     case RELOC.R_WASM_TAG_INDEX_LEB:
-      return symbolBase.get(SYMTAB.SYMTAB_EVENT)! + r.index;
-    default:
-      throw new Error(`unexpected code relocation type ${r.type}`);
+      return firstSymbol.tag + r.index;
   }
 }
 

@@ -33,9 +33,16 @@ export interface EmitResult {
   sourceMapEntries: SourceMapEntry[];
 }
 
+/** The relocation kinds a code-section index immediate can carry. */
+export type CodeRelocationType =
+  | typeof RELOC.R_WASM_FUNCTION_INDEX_LEB
+  | typeof RELOC.R_WASM_GLOBAL_INDEX_LEB
+  | typeof RELOC.R_WASM_TAG_INDEX_LEB
+  | typeof RELOC.R_WASM_TYPE_INDEX_LEB;
+
 /** One relocatable index immediate of the code section; `offset` is relative to the section payload. */
 export interface CodeRelocation {
-  type: number; // RELOC.R_WASM_*
+  type: CodeRelocationType;
   offset: number;
   /** Final index in the operand's own space (function, global, tag or type). */
   index: number;
@@ -112,6 +119,9 @@ interface EmitValidationCtx {
 }
 
 let valCtx: EmitValidationCtx | null = null;
+
+/** Section-relative relocations of a relocatable emit (#8082); armed with `layout`, null otherwise. */
+let relocationSink: CodeRelocation[] | null = null;
 
 // ---------------------------------------------------------------------------
 // #1916/#2710 — handle→final-index resolution seam.
@@ -271,7 +281,7 @@ function vStructField(typeIdx: number, fieldIdx: number, op: string): void {
 
 /** Emit a complete Wasm binary from an IR module */
 export function emitBinary(mod: WasmModule): Uint8Array {
-  return emitBinaryInternal(mod, undefined).binary;
+  return emitBinaryInternal(mod, false).binary;
 }
 
 /**
@@ -282,7 +292,7 @@ export function emitBinary(mod: WasmModule): Uint8Array {
  */
 export function emitRelocatableBinary(mod: WasmModule): RelocatableEmitResult {
   const relocations: CodeRelocation[] = [];
-  return { binary: emitBinaryInternal(mod, { relocations }).binary, relocations };
+  return { binary: emitBinaryInternal(mod, true, relocations).binary, relocations };
 }
 
 /**
@@ -294,15 +304,12 @@ export function emitRelocatableBinary(mod: WasmModule): RelocatableEmitResult {
  * JS2WASM_SKIP_INDEX_VALIDATION=1 is an escape hatch only.
  */
 export function emitBinaryWithSourceMap(mod: WasmModule): EmitResult {
-  return emitBinaryInternal(mod, { relocations: undefined });
+  return emitBinaryInternal(mod, true);
 }
 
-/** Bodies are encoded with offset recording when present; `relocations` also pads and collects index immediates. */
-interface CodeRecording {
-  relocations: CodeRelocation[] | undefined;
-}
-
-function emitBinaryInternal(mod: WasmModule, recording: CodeRecording | undefined): EmitResult {
+/** `recordBodies` encodes each body with offset recording; `relocations` also pads and collects its index immediates. */
+function emitBinaryInternal(mod: WasmModule, recordBodies: boolean, relocations?: CodeRelocation[]): EmitResult {
+  relocationSink = relocations ?? null;
   valCtx = readEnv("JS2WASM_SKIP_INDEX_VALIDATION") ? null : makeValidationCtx(mod);
   // #1916/#2710 — resolve the final index layout once, at serialization: the
   // single point that sees the fully-settled index space (post late imports,
@@ -310,15 +317,16 @@ function emitBinaryInternal(mod: WasmModule, recording: CodeRecording | undefine
   layout = resolveLayout(mod);
   instrArrayEmitCache = null;
   try {
-    return emitBinaryWithSourceMapUnguarded(mod, recording);
+    return emitBinaryWithSourceMapUnguarded(mod, recordBodies);
   } finally {
+    relocationSink = null;
     valCtx = null;
     layout = null;
     instrArrayEmitCache = null;
   }
 }
 
-function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recording: CodeRecording | undefined): EmitResult {
+function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean): EmitResult {
   const enc = new WasmEncoder();
   const sourceMapEntries: SourceMapEntry[] = [];
 
@@ -593,8 +601,8 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recording: CodeRecord
         valCtx.maxLocals = params >= 0 ? params + f.locals.length : -1;
       }
       const bodyStartInSection = codeSectionBody.length;
-      if (recording) {
-        encodeFunctionWithSourceMap(f, codeSectionBody, bodyStartInSection, funcRelativeEntries, recording.relocations);
+      if (recordBodies) {
+        encodeRecordedFunction(f, codeSectionBody, bodyStartInSection, funcRelativeEntries);
       } else {
         instrArrayEmitCache = makeInstrArrayEmitCache(f.body);
         try {
@@ -711,7 +719,7 @@ function encodeFunction(f: WasmFunction, enc: WasmEncoder): void {
   enc.bytes(bodyBytes);
 }
 
-interface SourceMapRecordingContext {
+interface BodyRecordingContext {
   readonly encoder: WasmEncoder;
   readonly entries: { instrOffset: number; sourcePos: SourcePos }[];
   readonly activeArrays: Set<Instr[]>;
@@ -719,15 +727,14 @@ interface SourceMapRecordingContext {
   readonly relocations: CodeRelocation[] | undefined;
 }
 // Scoped to the actual function-body encoder; ordinary cached emission has no recorder.
-let sourceMapRecording: SourceMapRecordingContext | undefined;
+let bodyRecording: BodyRecordingContext | undefined;
 
 /** Encode a function body, tracking actual instruction offsets at every nesting level. */
-function encodeFunctionWithSourceMap(
+function encodeRecordedFunction(
   f: WasmFunction,
   enc: WasmEncoder,
   bodyStartInSection: number,
   entries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos }[],
-  relocations: CodeRelocation[] | undefined,
 ): void {
   const body = new WasmEncoder();
   const localGroups = groupLocals(f.locals);
@@ -735,19 +742,19 @@ function encodeFunctionWithSourceMap(
     e.u32(group.count);
     encodeValType(group.type, e);
   });
-  const recording: SourceMapRecordingContext = {
+  const recording: BodyRecordingContext = {
     encoder: body,
     entries: [],
     activeArrays: new Set(),
-    relocations: relocations && [],
+    relocations: relocationSink ? [] : undefined,
   };
-  const previousRecording = sourceMapRecording;
-  sourceMapRecording = recording;
+  const previousRecording = bodyRecording;
+  bodyRecording = recording;
   try {
     encodeInstrArray(f.body, body);
     body.byte(OP.end);
   } finally {
-    sourceMapRecording = previousRecording;
+    bodyRecording = previousRecording;
   }
   const bodyBytes = body.finish();
   const u32PrefixSize = leb128UnsignedSize(bodyBytes.length);
@@ -758,18 +765,18 @@ function encodeFunctionWithSourceMap(
       sourcePos: entry.sourcePos,
     });
   for (const r of recording.relocations ?? [])
-    relocations!.push({ ...r, offset: bodyStartInSection + u32PrefixSize + r.offset });
+    relocationSink!.push({ ...r, offset: bodyStartInSection + u32PrefixSize + r.offset });
   enc.u32(bodyBytes.length);
   enc.bytes(bodyBytes);
 }
 
 /** The relocation sink of a relocatable emission, when `enc` is the body being recorded. */
 function relocationsFor(enc: WasmEncoder): CodeRelocation[] | undefined {
-  return sourceMapRecording?.encoder === enc ? sourceMapRecording.relocations : undefined;
+  return bodyRecording?.encoder === enc ? bodyRecording.relocations : undefined;
 }
 
 /** A function, global, tag or type index immediate (unsigned LEB). */
-function indexImmediate(enc: WasmEncoder, type: number, index: number): void {
+function indexImmediate(enc: WasmEncoder, type: CodeRelocationType, index: number): void {
   const relocations = relocationsFor(enc);
   if (!relocations) {
     enc.u32(index);
@@ -787,7 +794,7 @@ function heapTypeImmediate(enc: WasmEncoder, typeIdx: number): void {
 }
 
 /** Record immediately before the real opcode, then use the ordinary serializer. */
-function encodeInstrWithSourceMap(instr: Instr, enc: WasmEncoder, recording: SourceMapRecordingContext): void {
+function encodeInstrWithSourceMap(instr: Instr, enc: WasmEncoder, recording: BodyRecordingContext): void {
   if (instr.sourcePos) recording.entries.push({ instrOffset: enc.length, sourcePos: instr.sourcePos });
   encodeInstr(instr, enc);
 }
@@ -1126,7 +1133,7 @@ function finishInstrArrayUse(cache: InstrArrayEmitCache, instrs: Instr[]): void 
 
 /** Encode one instruction array, reusing bytes only for shared DAG nodes. */
 function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
-  const recording = sourceMapRecording;
+  const recording = bodyRecording;
   if (recording?.encoder === enc) {
     if (recording.activeArrays.has(instrs))
       throw new Error("Codegen error: cyclic instruction-array graph cannot be emitted");
