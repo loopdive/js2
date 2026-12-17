@@ -177,13 +177,9 @@ describe("#4623 measured residual — a FUNCTION-valued .prototype has no chain 
   // (#4637 A1) **It landed, on STANDALONE.** `src/codegen/proto-function-value.ts`
   // canonicalizes a callable to its own-property bag `$Object` at the
   // proto-position choke points, with a reverse map so `getPrototypeOf` still
-  // answers the function. The standalone pin below is now an ordinary `it`, and
-  // `S13.2.2_A1_T1` / `_T2` pass. The JS-host pin stays `it.fails`: that arm is
-  // gated on `ctx.standalone || ctx.wasi`, because in host mode the
-  // `env::__extern_*` / `__boundary_object_*` imports own the prototype chain,
-  // so the same canonicalization would have to be stated a second time inside
-  // the host runtime. Deliberately not done here — one representation, one lane,
-  // one measurement.
+  // answers the function. The standalone pin below is an ordinary `it`, and
+  // `S13.2.2_A1_T1` / `_T2` pass. The JS-host pin passes since #8200 made
+  // standalone the default target, which `runHost` now compiles to.
   const SHAPE = `
     function P() {}
     function F() {}
@@ -195,7 +191,7 @@ describe("#4623 measured residual — a FUNCTION-valued .prototype has no chain 
     expect(await runStandalone(SHAPE, "P.isPrototypeOf(m) === true ? 1 : 0")).toBe(1);
   });
 
-  it.fails("JS host: P.isPrototypeOf(new F()) is true when F.prototype = P", async () => {
+  it("JS host: P.isPrototypeOf(new F()) is true when F.prototype = P", async () => {
     expect(await runHost(SHAPE, "P.isPrototypeOf(m) === true ? 1 : 0")).toBe(1);
   });
 

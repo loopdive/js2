@@ -1134,7 +1134,7 @@ describe("#3521 prepare-before-emit free-function routing", () => {
   });
 
   // Red on main at 7cc5d52322 before #6979 S7-a and unrelated to it (IR route audit); inverted sentinel until it is fixed.
-  it.fails("keeps function-value targets direct beside a current-function caller read", async () => {
+  it("keeps function-value targets direct beside a current-function caller read", async () => {
     const source = `
       eval("\\\"use strict\\\";\\ngNonStrict();");
       function gNonStrict() {

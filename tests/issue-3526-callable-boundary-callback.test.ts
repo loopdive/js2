@@ -352,9 +352,9 @@ describe("#3526 F3-S1 end-to-end behaviour is unchanged", () => {
   // (#6979 S7-a) Split out of the row above. The host maker produced a
   // non-constructable function; the regime's boundary wrapper for an ARROW is
   // still constructible (identical on main's default profile before S7-a).
-  // A regime gap against #5385, kept as an inverted sentinel so it is promoted
-  // the moment the wrapper refuses [[Construct]].
-  it.fails("an arrow callback crossing to JavaScript is not constructible (regime gap)", async () => {
+  // It was a regime gap against #5385 pinned as an inverted sentinel; the
+  // wrapper refuses [[Construct]] on main since the standalone default (#8200).
+  it("an arrow callback crossing to JavaScript is not constructible (regime gap)", async () => {
     const result = await compileB2();
     const imports = buildImports(result.imports, undefined, result.stringPool);
     const { instance } = await WebAssembly.instantiate(result.binary, imports);
