@@ -18745,6 +18745,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-reduce.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-like.ts",
       "state": "clean",
       "layer": "ir-program"

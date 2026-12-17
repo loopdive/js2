@@ -12,7 +12,7 @@ import {
 } from "./dynamic-array-like.js";
 import { forEachArgument } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { argumentCount, argumentCountOf, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 const METHOD = "push";
@@ -58,7 +58,7 @@ export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
       };
       return [
         ...read.instrs,
-        argumentVector === undefined ? numberConst(args.length, count) : argumentCount(argumentVector, count),
+        argumentCountOf(call, count),
         { kind: "binary", op: "f64.add", lhs: length, rhs: count, result: end, resultType: F64 },
         numberConst(Number.MAX_SAFE_INTEGER, max),
         { kind: "binary", op: "f64.le", lhs: end, rhs: max, result: fits, resultType: BOOLEAN },
