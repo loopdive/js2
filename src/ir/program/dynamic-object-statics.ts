@@ -9,6 +9,7 @@
  */
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
+import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
@@ -50,6 +51,8 @@ export function objectStaticOfHelper(symbol: string): NativeObjectStatic | undef
 export type ObjectStaticBuilders = ChainBuilders & {
   /** A fresh slot of the function being legalized, named `name`: a loop's index or accumulator. */
   readonly slot: (name: string, type: IrSlotDef["type"]) => number;
+  /** (#8109) The record slots of each iteration a front-end loop runs, by the value that names it. */
+  readonly iterations: Map<IrValueId, IterationSlots>;
   /** `held`: the kinds `value` may hold, where fewer than its own (one arm of a kind chain). */
   readonly stringOf: Conversion;
   /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */

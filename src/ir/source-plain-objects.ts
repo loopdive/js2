@@ -112,6 +112,7 @@ export function programObjects(
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
   let namesSymbol = false;
+  let iteratorKey = false;
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
   const gatedMethodValues = new Map<string, readonly RealmFamily[]>();
@@ -256,6 +257,11 @@ export function programObjects(
       isObjectLiteralMethod(node) ||
       isFunctionLocalDeclaration(node) ||
       isClassDefinition(node);
+    iteratorKey ||=
+      ts.isPropertyAccessExpression(node) &&
+      node.name.text === "iterator" &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "Symbol";
     namesSymbol ||=
       ts.isIdentifier(node) &&
       node.text === "Symbol" &&
@@ -339,6 +345,7 @@ export function programObjects(
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(reflectLists ? { reflectLists: true as const } : {}),
+    ...(iteratorKey ? { iteratorKey: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,

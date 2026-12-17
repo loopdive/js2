@@ -3,7 +3,7 @@
 // #7839 — on the Prepared path a for-of over a dynamic value runs as %ArrayIteratorPrototype%.next does for an
 // object whose iterator is the default array one (LengthOfArrayLike re-read each step, an ordinary [[Get]] per
 // element), throws GetIterator's TypeError for `undefined`, `null` and (#8083) an object without @@iterator, and ends
-// at the named run-time abort for anything else.
+// at the named run-time abort for anything else. (#8109) A program that may hold other iterators runs the protocol.
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -18,7 +18,6 @@ import {
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 300_000;
-const ABORT = "for-of over a value whose iterator the realm does not run";
 
 // `j` takes its iterable as an untyped parameter: a dynamic carrier on the Prepared lane.
 const J = 'function j(a) { var s = ""; for (let x of a) s = s + String(x) + ","; return s; }';
@@ -43,6 +42,8 @@ it.each([
     "a labeled continue of an outer loop",
     'function g(a) { var s = ""; outer: for (let x of a) { for (let y of a) { if (y > x) continue outer; s = s + String(x) + String(y); } } return s; }\nvar out = g([1, 2, 3]);',
   ],
+  // (#8109) A program holding TypedArrays iterates by the protocol steps, whose TypedArray walk reads its own length.
+  ["a TypedArray, by its own length", "var out = j(new Int8Array([1, 2]));"],
   [
     "a return from inside the loop",
     "function g(a) { for (let x of a) { if (x > 1) return x; } return 0; }\nvar out = String(g([1, 5, 9]));",
@@ -106,7 +107,6 @@ it.each([
   // node throws GetIterator's TypeError for a number; the realm does not read its wrapper's chain for `@@iterator`, so
   // it aborts rather than throw. The catch keeps node's run returning.
   ["a number", "try { j(5); } catch (e) {}", "for-of over a number"],
-  ["a TypedArray, whose iterator reads its length without a [[Get]]", "j(new Int8Array([1]));", ABORT],
 ])(
   "ends %s at the named abort",
   async (_, body, reason) => {
@@ -127,10 +127,11 @@ it.each([
     "var a = [1]; a.__proto__ = {}; try { n(a); } catch (e) {}",
     "member write '__proto__' of an object needs Object.prototype's accessor",
   ],
+  // (#8109) Its own @@iterator runs, and stops at `[][Symbol.iterator]`.
   [
     "its own @@iterator",
     "var a = [1]; a[Symbol.iterator] = function () { return [][Symbol.iterator](); }; n(a);",
-    ABORT,
+    UNHELD,
   ],
   // The realm holds neither %Array.prototype%[@@iterator] nor %ArrayIteratorPrototype%: reaching either aborts.
   [

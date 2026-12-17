@@ -97,7 +97,7 @@ import { jsTagOf } from "./js-tag-domain.js"; // #3954 — the TagId → JsTag c
 import { IrInvariantError } from "./outcomes.js";
 import { irImportFuncRef, irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import { parseIrDateSnapshotGetter } from "./date-runtime.js";
-import { stackifyMovableNestedValues } from "./nested-stackification.js";
+import { placeNestedValues, stackifyMovableNestedValues } from "./nested-stackification.js";
 import { createIrDynamicScratchLocals } from "./lowering-dynamic-scratch.js";
 import { IR_STRING_ITERATOR_CHAR_AT_FN } from "./string-runtime.js";
 import type { BlockType, Instr, LocalDef, ValType } from "./types.js";
@@ -482,15 +482,8 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   }
 
-  // Nested instruction buffers are structured regions, not basic-block
-  // boundaries for values that are both defined and consumed exactly once
-  // inside the same region. The historical synthetic `-1` accounting above
-  // deliberately materializes outer values before entering a loop/arm, but it
-  // also conservatively caught every buffer-internal temporary. A pure,
-  // single-use internal expression can stay as an ordinary Wasm stack tree:
-  // it cannot be observed across iterations/arms and moving a pure node to its
-  // sole consumer cannot reorder effects. Recover only that narrow subset;
-  // multi-use, effectful, cross-region, and carrier values retain their local.
+  // The lexical regions of nested buffers (negative ids) and of blocks decide
+  // where a buffer-internal value is emitted (`placeNestedValues`).
   const lexicalDefRegion = new Map<IrValueId, number>();
   const lexicalUseRegions = new Map<IrValueId, Set<number>>();
   const lexicalUseCounts = new Map<IrValueId, number>();
@@ -539,25 +532,15 @@ export function lowerIrFunctionBody<S, Slot>(
     for (const value of collectTerminatorUses(block)) recordLexicalUse(value, region, block.instrs.length);
   }
   const instrEffects = new Map<IrInstr, IrEffects>();
-  for (const value of [...crossBlock]) {
-    const defRegion = lexicalDefRegion.get(value);
-    const useRegions = lexicalUseRegions.get(value);
-    const def = defBy.get(value);
-    if (
-      defRegion === undefined ||
-      defRegion >= 0 ||
-      !def ||
-      !useRegions ||
-      useRegions.size !== 1 ||
-      !useRegions.has(defRegion) ||
-      lexicalUseCounts.get(value) !== 1 ||
-      !effectsArePure(effectsOf(def, instrEffects))
-    ) {
-      continue;
-    }
-    crossBlock.delete(value);
-    needsLocal.delete(value);
-  }
+  placeNestedValues({
+    crossBlock,
+    needsLocal,
+    definitions: defBy,
+    defRegions: lexicalDefRegion,
+    useRegions: lexicalUseRegions,
+    useCounts: lexicalUseCounts,
+    effects: instrEffects,
+  });
   // Numeric/null constants are cheaper and safer to rematerialize at each use
   // than to reserve a function local and emit local.tee/local.get traffic.
   // Unlike computed pure values, this remains a win across loop boundaries:
