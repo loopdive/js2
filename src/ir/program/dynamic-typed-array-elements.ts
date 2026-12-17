@@ -2,15 +2,17 @@
 /**
  * (#8098) The steps on one TypedArray that the constructors (`dynamic-typed-array.ts`), the statics and the
  * prototype's methods share, below all of them: a new TypedArray of a length or a view on a buffer, the element type
- * of a realm TypedArray constructor and the Set of one element.
+ * of a realm TypedArray constructor, the Set of one element and (#8120) the copy of a range of elements.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "./builtin-prototype-keys.js";
+import { getIndex } from "./dynamic-array-like.js";
 import { toIndex, unlessUndefined } from "./dynamic-buffer.js";
+import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 /** The new TypedArray of the element type `element` (an i32, as `js.object.create-typed-array` takes it). */
 export type Creation = (element: IrValueId) => Arm;
@@ -61,6 +63,59 @@ export function setTypedArrayElement(
 ): IrInstr[] {
   const number = b.fresh();
   return [...b.toNumber(instr, value, number), realmCall("js.object.typed-array-set", [target, index, number])];
+}
+
+/**
+ * Each element of `source` from `from` below `to`, Get then Set on the TypedArray `target` at its index less `from`
+ * plus `at`, in order: the copy of the constructor's array-like source, of slice and filter, and (#8120) of set's.
+ */
+export function copyElements(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  name: string,
+  source: IrValueId,
+  [from, to]: readonly [IrValueId, IrValueId],
+  target: IrValueId,
+  at: IrValueId,
+): IrInstr[] {
+  const shift = b.fresh();
+  return [
+    { kind: "binary", op: "f64.sub", lhs: at, rhs: from, result: shift, resultType: F64 },
+    ...indexLoop(b, name, from, to, (index) => {
+      const [value, written] = [b.fresh(), b.fresh()];
+      return [
+        ...getIndex(b, source, index, value),
+        { kind: "binary", op: "f64.add", lhs: index, rhs: shift, result: written, resultType: F64 },
+        ...setTypedArrayElement(b, instr, target, written, value),
+      ];
+    }),
+  ];
+}
+
+/**
+ * (#8120) {@link copyElements} of the TypedArray `source` through a new TypedArray of its element type that takes the
+ * range first, as `source` and `target` may share a buffer: SetTypedArrayFromTypedArray's clone of the source
+ * (§23.2.3.26.1) and copyWithin's overlapping move (§23.2.3.6). No program code runs between the two copies, so the
+ * clone is unobservable.
+ */
+export function copyThroughClone(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  name: string,
+  source: IrValueId,
+  [from, to]: readonly [IrValueId, IrValueId],
+  target: IrValueId,
+  at: IrValueId,
+): IrInstr[] {
+  const [element, count, clone, zero] = Array.from({ length: 4 }, b.fresh);
+  return [
+    realmCall("js.object.typed-array-element", [source], element),
+    { kind: "binary", op: "f64.sub", lhs: to, rhs: from, result: count, resultType: F64 },
+    ...allocated(count)(element)(clone),
+    numberConst(0, zero),
+    ...copyElements(b, instr, `${name} clone index`, source, [from, to], clone, zero),
+    ...copyElements(b, instr, name, clone, [zero, count], target, at),
+  ];
 }
 
 /**
