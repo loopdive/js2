@@ -19,18 +19,6 @@ describe("real-world: Node.js APIs", () => {
     `);
   });
 
-  it("compiles node:fs readFileSync (with allowFs)", async () => {
-    await compileValid(
-      `
-        import { readFileSync } from "node:fs";
-        export function read(p: string): string {
-          return readFileSync(p, "utf8");
-        }
-      `,
-      { allowFs: true },
-    );
-  });
-
   it("compiles node:crypto randomUUID", async () => {
     await compileValid(`
       import { randomUUID } from "node:crypto";
@@ -38,16 +26,6 @@ describe("real-world: Node.js APIs", () => {
         return randomUUID();
       }
     `);
-  });
-
-  it("lowers process.env access to a host import", async () => {
-    const result = await compileValid(`
-      declare const process: { env: Record<string, string> };
-      export function home(): string {
-        return process.env.HOME;
-      }
-    `);
-    expect(hostImportNames(result)).toContain("__get_process_env");
   });
 
   it("compiles process.stdout.write", async () => {

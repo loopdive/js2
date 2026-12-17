@@ -28,9 +28,24 @@ export type AmbientPlatform = "node" | "deno";
 
 /**
  * (#8089) The output target of a compile that names none. Standalone since the
- * JS host mode left main (#8057); `target: "gc"` stays accepted until it does.
+ * JS host mode left main (#8057).
  */
 const DEFAULT_COMPILE_TARGET: CompileTarget = "standalone";
+
+/** (#8110) The branch that keeps the JS host mode (the `gc` target) after it left main (#8057). */
+export const JS_HOST_MODE_BRANCH = "js-host-mode";
+
+/**
+ * (#8110) The error for a request that needs the JS host mode: `target: "gc"`, the CLI's
+ * `--target gc|web|node|deno`, host accelerators and `allowFs`. `spelling` names what the caller wrote.
+ */
+export function jsHostModeRemovedError(spelling: string): Error {
+  return new Error(
+    `${spelling} needs the JS host mode, which left main with #8057. Compile for target "standalone" ` +
+      `(the default), "wasi" or "linear", or use the JS host mode on branch ${JS_HOST_MODE_BRANCH} ` +
+      `(https://github.com/loopdive/js2/tree/${JS_HOST_MODE_BRANCH}).`,
+  );
+}
 
 /** (#8089) The target `options` asks for, with the default applied: read this, never `options.target` raw. */
 export function requestedCompileTarget(options: { readonly target?: CompileTarget } | undefined): CompileTarget {
@@ -79,7 +94,7 @@ export interface TargetProfileInput {
    */
   readonly nativeStrings?: boolean;
   readonly hostBridge?: "auto" | "always" | "off";
-  /** (#6978) Named host accelerators; validated by `resolveHostAccelerators`. */
+  /** (#6978) Named host accelerators: any request is a compile error since the JS host mode left main (#8110). */
   readonly hostAccelerators?: readonly string[];
 }
 
@@ -111,10 +126,8 @@ export interface CompileTargetProfile {
   readonly nativeRegime: boolean;
   readonly ambientPlatform?: AmbientPlatform;
   /**
-   * (#6978) Selected host accelerators, sorted and de-duplicated. Absent when
-   * none is selected, so a default profile — and the JSON adapter manifest that
-   * embeds it — is unchanged. An array rather than a `Set` because the profile
-   * is serialized into the adapter manifest. Query with `hasHostAccelerator`.
+   * (#6978) Selected host accelerators. Never set on main since the JS host mode
+   * left it (#8110); the field and its readers go with the host code (#8057 slice 4).
    */
   readonly accelerators?: readonly HostAcceleratorFamily[];
 }
@@ -141,53 +154,14 @@ export function hostIntlAvailable(profile: Pick<CompileTargetProfile, "backend" 
 }
 
 /**
- * (#6978) Validate a host-accelerator request against the resolved policy. An
- * accelerator swaps a native provider for the JS host's, so it needs a JS
- * environment that permits host imports; anything else is a compile error,
- * never a silent no-op.
+ * (#6978, #8110) An accelerator swaps a native provider for the JS host's, so it needs the
+ * JS host mode; on main every request is a compile error, never a silent no-op.
  */
-function resolveHostAccelerators(
-  requested: readonly string[] | undefined,
-  facts: { target: CompileTarget; environment: CompileEnvironment; capabilityPolicy: CapabilityPolicy },
-): readonly HostAcceleratorFamily[] {
-  if (requested === undefined || requested.length === 0) return [];
-  const known: readonly string[] = HOST_ACCELERATOR_FAMILIES;
-  for (const name of requested) {
-    if (!known.includes(name)) {
-      throw new Error(`Unknown host accelerator '${name}'; expected one of: ${HOST_ACCELERATOR_FAMILIES.join(", ")}`);
-    }
+function rejectHostAccelerators(requested: readonly string[] | undefined): void {
+  if (requested !== undefined && requested.length > 0) {
+    throw jsHostModeRemovedError(`Host accelerator(s) ${[...new Set(requested)].sort().join(", ")}`);
   }
-  const families = [...new Set(requested as readonly HostAcceleratorFamily[])].sort();
-  const list = families.join(", ");
-  if (facts.environment !== "javascript") {
-    throw new Error(
-      `Host accelerator(s) ${list} require a JavaScript environment; target '${facts.target}' has none. ` +
-        `Remove the accelerator or compile for the default JS target.`,
-    );
-  }
-  if (facts.capabilityPolicy !== "ambient-js") {
-    throw new Error(`Host accelerator(s) ${list} need host imports, which strictNoHostImports forbids.`);
-  }
-  const pending = families.filter((family) => PENDING_HOST_ACCELERATORS[family] !== undefined);
-  if (pending.length > 0) {
-    throw new Error(
-      `Host accelerator(s) ${pending.join(", ")} not available yet: ` +
-        pending.map((family) => PENDING_HOST_ACCELERATORS[family]).join("; "),
-    );
-  }
-  return Object.freeze(families);
 }
-
-/**
- * (#6978) Families the policy already classifies but whose host path does not
- * work under the native regime yet. Selecting one is an error rather than a
- * no-op; the measured gap is recorded in plan/issues/6978-host-accelerator-opt-ins.md.
- */
-const PENDING_HOST_ACCELERATORS: Partial<Record<HostAcceleratorFamily, string>> = {
-  "js-string":
-    "the regime's string providers (self-hosted stdlib, IR string ops) assume the native string struct, " +
-    "so a regime build cannot run on wasm:js-string strings",
-};
 
 export function resolveCompileTargetProfile(input: TargetProfileInput = {}): CompileTargetProfile {
   if (input.wasi && input.standalone) {
@@ -201,6 +175,7 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
       : input.standalone
         ? "standalone"
         : "gc";
+  if (input.target === "gc") throw jsHostModeRemovedError('Compile option target: "gc"');
   const target = input.target ?? projected ?? DEFAULT_COMPILE_TARGET;
   const backend: CompileBackend = target === "linear" ? "linear" : "wasmgc";
   const environment: CompileEnvironment =
@@ -228,7 +203,7 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
     semanticProviders = "native-first";
   }
 
-  const accelerators = resolveHostAccelerators(input.hostAccelerators, { target, environment, capabilityPolicy });
+  rejectHostAccelerators(input.hostAccelerators);
 
   const hostBridge = input.hostBridge ?? "auto";
   const hostValueInterop: HostValueInteropPolicy =
@@ -261,7 +236,6 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
     nativeRegime,
     nativeStringsRequiredByPolicy: strictEnvImportGate || semanticProviders === "native-first",
     ambientPlatform: input.ambientPlatform ?? ambientPlatformOf(input),
-    ...(accelerators.length > 0 ? { accelerators } : {}),
   });
 }
 
@@ -277,8 +251,7 @@ function removedSemanticProviderError(spelling: string): Error {
   return new Error(
     `Compile option ${spelling} selected the host-assisted semantic profile, which #6979 removed ` +
       `(last accepted by js2wasm ${REMOVED_SEMANTIC_PROVIDER_RELEASE}). The native semantic regime is the only ` +
-      "ECMAScript implementation; omit the option. Host `wasm:js-string` strings, RegExp, Date and Intl stay " +
-      "available as named host accelerators (hostAccelerators, #6978).",
+      "ECMAScript implementation; omit the option.",
   );
 }
 

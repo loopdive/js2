@@ -71,7 +71,6 @@ import {
 } from "./compiler/import-manifest.js";
 import {
   applyCabiTransform,
-  compileHostObjectSource,
   EMPTY_FAILURE_TELEMETRY,
   failResult,
   generateDts,
@@ -105,7 +104,7 @@ import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
 import { injectTimerShimOnly, preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import { preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
+import { jsHostModeRemovedError, preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
 import { injectProcessStdinPrelude } from "./process-stdin-prelude.js";
 import { injectIteratorStaticsPrelude } from "./iterator-statics-prelude.js";
 import { applyIntlListFormatPrelude, applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
@@ -843,6 +842,7 @@ function buildCodegenOptions(
         `default gc-host lane (vacuous ${key} coverage). Use { target: "${key}" }. (#86)`,
     );
   }
+  if (options.allowFs) throw jsHostModeRemovedError("Compile option allowFs: true");
   const targetProfile = resolveCompileTargetProfile(options);
   if (options.directEval === "reified-host" && targetProfile.target !== "gc") {
     throw new Error(
@@ -1995,11 +1995,10 @@ function compileSingleSource(
 }
 
 /**
- * Compile to a relocatable Wasm object file (.o). A standalone object is the
- * executable module of the same pipeline, encoded with relocations (#8082).
+ * Compile to a relocatable Wasm object file (.o): the executable module of the
+ * same pipeline, encoded with relocations (#8082).
  */
 export function compileToObjectSource(source: string, options: CompileOptions = {}): ObjectCompileResult {
-  if (resolveCompileTargetProfile(options).target !== "standalone") return compileHostObjectSource(source, options);
   const { success, binary, errors } = compileSingleSource(source, { ...options, emitWat: false }, undefined, true);
   return { object: success ? binary : new Uint8Array(0), success, errors };
 }
