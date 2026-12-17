@@ -28,7 +28,7 @@ import {
 } from "../ir/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
-import { resolveCompileTargetProfile } from "../target-profile.js";
+import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/abort-bodies.js";
 
 type DeadBindingElision = typeof elideDeadBindings;
@@ -710,10 +710,9 @@ function presentAnalyzed(
   if (!result.success || !result.adapterManifest || !result.targetProfile || !result.hostImportInventory)
     throw new Error("prepared artifacts lack finalized adapter/target metadata");
   const plan = emittedPhysicalSetupPlan(outcome.emission);
-  const requestedTarget = options.target ?? "gc";
-  const preparedTarget = requestedTarget === "gc" || requestedTarget === "linear" ? "host" : requestedTarget;
+  const requestedTarget = requestedCompileTarget(options);
   if (
-    plan.target !== preparedTarget ||
+    plan.target !== preparedBackendTarget(requestedTarget) ||
     plan.backend !== profile.backend ||
     plan.backend !== result.targetProfile.backend ||
     result.targetProfile.target !== requestedTarget

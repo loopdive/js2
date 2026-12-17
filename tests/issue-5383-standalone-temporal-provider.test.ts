@@ -649,10 +649,12 @@ describe("#5383 S2c — the shim re-keys the standalone provider and leaves the 
   const polyfillSource = "export const Temporal = { PlainDate: 1 };\n";
 
   it("standalone and wasi keys differ from `gc` and from each other", () => {
-    const gc = temporalProviderCacheKey({ polyfillSource });
+    const gc = temporalProviderCacheKey({ polyfillSource, compileOptions: { target: "gc" } as never });
     const standalone = temporalProviderCacheKey({ polyfillSource, compileOptions: { target: "standalone" } as never });
     const wasi = temporalProviderCacheKey({ polyfillSource, compileOptions: { target: "wasi" } as never });
     expect(new Set([gc, standalone, wasi]).size).toBe(3);
+    // (#8089) No target is the standalone default.
+    expect(temporalProviderCacheKey({ polyfillSource })).toBe(standalone);
   });
 
   it("the shim declares `Intl` once and prefixes its own binding", () => {

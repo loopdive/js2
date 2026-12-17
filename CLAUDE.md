@@ -372,9 +372,9 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 
 ## CLI Flags
 
-- `--target <t>` — the host axis: `web` (default), `node`, `deno`, `wasi`; it also accepts the backend names `gc`, `linear` and `standalone`
+- `--target <t>` — the output target: `standalone` (default since #8089), `wasi`, `linear`; the JS-host targets `web`, `node`, `deno` and `gc` are still accepted until they leave main (#8057, kept on branch `js-host-mode`)
 - `--target wasi` — emit WASI Preview 1 imports (fd_write, proc_exit) instead of JS host
-- `--standalone` — shorthand for `--target standalone`: pure WasmGC, no JS host, no WASI
+- `--standalone` — shorthand for `--target standalone` (the default): pure WasmGC, no JS host, no WASI
 - `--optimize` / `-O` — run Binaryen wasm-opt on compiled binary
 - `--wit` — generate WIT interface file for Component Model
 - `--utf8-storage` — dual i8/i16 string storage; implies `nativeStrings` on the WasmGC backend

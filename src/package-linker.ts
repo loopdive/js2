@@ -23,7 +23,7 @@ import type {
 import { compileMultiSource } from "./compiler.js";
 import type { ProjectModuleResolutions } from "./checker/index.js";
 import { getBarePackageName } from "./resolve.js";
-import { resolveCompileTargetProfile } from "./target-profile.js";
+import { requestedCompileTarget, resolveCompileTargetProfile } from "./target-profile.js";
 import { LINKED_IMPORT_GETTER_PREFIX, LINKED_IMPORT_REEXPORT_PREFIX } from "./linked-import-getter-names.js";
 import { defaultCacheDir, getDefaultEnvironment } from "./env.js";
 import { buildCompiledImports } from "./runtime.js";
@@ -155,7 +155,7 @@ function hashText(parts: readonly string[]): string {
 
 function compilerOptionFingerprint(options: CompileOptions): string {
   return JSON.stringify({
-    target: options.target ?? "gc",
+    target: requestedCompileTarget(options),
     fast: options.fast === true,
     nativeStrings: options.nativeStrings === true,
     utf8Storage: options.utf8Storage === true,
@@ -1389,7 +1389,7 @@ function topoPackages(packages: Map<string, PackageNode>): { order?: PackageNode
  * JS regime lowers eval the same way; WASI has no provider (#6979).
  */
 function standaloneProviderRuntimeImports(options: CompileOptions): string[] {
-  const regime = options.target === "standalone" || resolveCompileTargetProfile(options).environment === "javascript";
+  const regime = ["none", "javascript"].includes(resolveCompileTargetProfile(options).environment);
   return regime && options.runtimeEvalProvider !== false ? ["js2wasm:runtime-eval"] : [];
 }
 

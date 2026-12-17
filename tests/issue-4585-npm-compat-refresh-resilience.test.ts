@@ -3,8 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { type JavaScriptAdapterManifestV1, compile, validateJavaScriptAdapterManifest } from "../src/index.js";
-import { wrapCompiledExports } from "../src/runtime.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 const ACORN_PARSE_SHAPE = `
   var pp = {};
@@ -20,7 +19,8 @@ const ACORN_PARSE_SHAPE = `
 
 describe("#4585 npm compatibility refresh resilience", () => {
   // (#6708) parseInt is native now: the Acorn shape that once duplicated the ambient `env.parseInt` slot imports
-  // none, and the string argument reaches it through the export boundary policy (`wrapCompiledExports`).
+  // none. (#8089) It runs on the standalone default target with the harness text bridge; the JS-host adapter's
+  // duplicate-import check (a gc manifest row) left with the host mode.
   it("compiles the Acorn parseInt shape without an ambient parseInt import", async () => {
     const previous = process.env.JS2WASM_LIB_SCAN;
     try {
@@ -45,17 +45,9 @@ describe("#4585 npm compatibility refresh resilience", () => {
           scanner ?? "syntactic",
         ).toHaveLength(0);
 
-        const imports = result.importObject!;
-        const { instance } = await WebAssembly.instantiate(result.binary, imports);
-        imports.__setInstance?.(instance);
-        const exports = wrapCompiledExports(result, instance) as { run(value: string): number };
+        const { instance } = await WebAssembly.instantiate(result.binary, {});
+        const exports = jsFacingExports(result, instance) as unknown as { run(value: string): number };
         expect(exports.run("17")).toBe(30);
-
-        const [first] = manifest.imports;
-        const forged = { ...manifest, imports: [...manifest.imports, first!] } as JavaScriptAdapterManifestV1;
-        expect(validateJavaScriptAdapterManifest(forged)).toContain(
-          `duplicate adapter import '${first!.module}::${first!.name}' appears 2 times`,
-        );
       }
     } finally {
       if (previous === undefined) Reflect.deleteProperty(process.env, "JS2WASM_LIB_SCAN");

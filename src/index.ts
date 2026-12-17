@@ -533,11 +533,10 @@ export interface CompileOptions {
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
   sourceMapUrl?: string;
-  /** Compilation target: "gc" (WasmGC, default), "linear" (linear memory),
-   *  "wasi" (WASI-compatible GC), or "standalone" (pure WasmGC, no JS host
-   *  and no WASI runtime — #1470). `target: "standalone"` implies
-   *  `nativeStrings: true` and refuses to emit any `wasm:js-string` or
-   *  `env` JS-host string imports. */
+  /** Compilation target: "standalone" (default since #8089; pure WasmGC, no JS
+   *  host and no WASI runtime — #1470), "wasi" (WASI-compatible GC), "linear"
+   *  (linear memory), or "gc" (JS host; leaving main with #8057). Standalone
+   *  implies `nativeStrings: true` and refuses any JS-host string imports. */
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
    * Import the canonical realm-global object for a linked standalone runtime.
