@@ -161,8 +161,8 @@ export function constructValue(
 
 /**
  * (#8098) IsConstructor(`value`) (§7.2.4): `then` where it is a function with a [[Construct]], else `otherwise`. The
- * realm's bit answers a source function and a built-in alike (the catalog marks a built-in's, Symbol's and BigInt's
- * set though their [[Construct]] throws); a bound function's, its target's, is the run-time abort.
+ * realm's bit answers a source function and a built-in alike (the catalog sets a built-in's, and Symbol's and BigInt's
+ * are set though their [[Construct]] throws); a bound function's, its target's, is the run-time abort.
  */
 export const whereConstructor = (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm => {
   const bound = () => (r: IrValueId) => b.abort(instr, "IsConstructor of a bound function", r);
