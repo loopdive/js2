@@ -16,16 +16,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import {
-  CHILD_PERF_LANES,
-  childLaneFailureDiagnostic,
-  JS_HOST_PERF_LANE,
-  resolveNativeFirstPerfLane,
-  STANDALONE_PERF_LANES,
-} from "../scripts/lib/npm-compat-perf.mjs";
+import { childLaneFailureDiagnostic } from "../scripts/lib/npm-compat-perf.mjs";
 import { laneBudgetOverrun } from "../scripts/lib/npm-compat-opt-budget.mjs";
 
-// (#6979) The JS-host lane is the native regime; its child lane is `js-host`.
+// (#8054) The JS-host lane ended; the bounded child serves the two standalone lanes.
 // A real V8 heap exhaustion, the way a lane child dies on a graph too big for it.
 function oomChild() {
   const child = spawnSync(
@@ -42,89 +36,34 @@ function legacyChildDiagnostic(lane: string, child: { status: number | null; sig
   return `${lane} lane child exited ${child.status ?? child.signal ?? "abnormally"}: ${tail ?? "no output"}`;
 }
 
-describe("#6851 a host-blocked package's native-first lane runs in a bounded child", () => {
-  it("host-blocked → the bounded child; unblocked → in process", async () => {
-    const childLanes: string[] = [];
-    const blocked = await resolveNativeFirstPerfLane({
-      hostBlocked: true,
-      inProcess: () => {
-        throw new Error("a host-blocked graph must not be compiled in the generator's own process");
-      },
-      inChild: (lane: string) => {
-        childLanes.push(lane);
-        return { status: "compile-error", diagnostic: "js-host lane exceeded the 120000ms harness budget" };
-      },
-    });
-    expect(childLanes).toEqual(["js-host"]);
-    expect(blocked.diagnostic).toMatch(/^js-host lane exceeded/);
-
-    let inProcess = 0;
-    const unblocked = await resolveNativeFirstPerfLane({
-      hostBlocked: false,
-      inProcess: () => {
-        inProcess++;
-        return { status: "ok" };
-      },
-      inChild: () => {
-        throw new Error("an unblocked package needs no child");
-      },
-    });
-    expect(inProcess).toBe(1);
-    expect(unblocked.status).toBe("ok");
-  });
-
-  it("the child lane table maps js-host to the jsHost record on the js-host placement", () => {
-    expect(JS_HOST_PERF_LANE).toEqual({
-      lane: "js-host",
-      key: "jsHost",
-      placement: "js-host",
-      inputMode: "runtime-dynamic",
-    });
-    expect(CHILD_PERF_LANES.map((entry) => entry.lane)).toEqual([
-      ...STANDALONE_PERF_LANES.map((entry) => entry.lane),
-      "js-host",
-    ]);
-    for (const entry of CHILD_PERF_LANES.slice(0, STANDALONE_PERF_LANES.length)) {
-      expect(entry.placement).toBe("standalone");
-    }
-  });
-
+describe("#6851 a bounded lane child names its budget overrun and heap exhaustion", () => {
   it("names a child's heap exhaustion; the legacy tail quoted a native stack frame", () => {
     const child = oomChild();
     expect(child.output).toMatch(/heap out of memory|Reached heap limit/);
     // Anti-vacuity: the pre-fix text for a real OOM names nothing actionable.
-    const legacy = legacyChildDiagnostic("js-host", child);
+    const legacy = legacyChildDiagnostic("standalone-dynamic", child);
     expect(legacy).not.toMatch(/heap/i);
 
-    const diagnostic = childLaneFailureDiagnostic("js-host", child);
+    const diagnostic = childLaneFailureDiagnostic("standalone-dynamic", child);
     expect(diagnostic).toMatch(
-      /^js-host lane ran out of JS heap compiling the package graph \(V8: JavaScript heap out of memory; child exit /,
+      /^standalone-dynamic lane ran out of JS heap compiling the package graph \(V8: JavaScript heap out of memory; child exit /,
     );
   });
 
-  it("keeps the plain-exit text; a js-host overrun names its codegen phase", () => {
+  it("keeps the plain-exit text; an overrun names its codegen phase", () => {
     expect(childLaneFailureDiagnostic("standalone-static", { status: 1, output: "boom\nError: real reason\n" })).toBe(
       "standalone-static lane child exited 1: Error: real reason",
     );
-    expect(laneBudgetOverrun("js-host", 120_000, { phase: "codegen", atMs: 4100 }).diagnostic).toBe(
-      "js-host lane exceeded the 120000ms harness budget during codegen (started at 4100 ms) (compile-budget)",
+    expect(laneBudgetOverrun("standalone-static", 120_000, { phase: "codegen", atMs: 4100 }).diagnostic).toBe(
+      "standalone-static lane exceeded the 120000ms harness budget during codegen (started at 4100 ms) (compile-budget)",
     );
   });
 
-  it("the generator marks codegen for every lane child, not only standalone ones", () => {
+  it("the generator marks codegen before the Prepared compile of every lane", () => {
     const source = readFileSync(join(__dirname, "..", "scripts", "generate-npm-compat-report.mjs"), "utf-8");
-    const body = source.slice(source.indexOf("async function compileNpmCompatPerfLane("));
-    const compileFn = body.slice(0, body.indexOf("\n}\n"));
-    expect(compileFn).toMatch(/\n {2}markLanePhase\("codegen"\);/);
-    expect(compileFn).not.toContain('if (target === "standalone") markLanePhase("codegen")');
-  });
-
-  it("the generator routes the native-first lane through the resolver with the bounded child", () => {
-    const source = readFileSync(join(__dirname, "..", "scripts", "generate-npm-compat-report.mjs"), "utf-8");
-    const body = source.slice(source.indexOf("async function perfNpmCompatPackage("));
-    const perfFn = body.slice(0, body.indexOf("\n}\n"));
-    expect(perfFn).toContain("resolveNativeFirstPerfLane(");
-    expect(perfFn).toMatch(/inChild: \(lane\) => perfLaneInChild\(name, lane,/);
-    expect(perfFn).not.toMatch(/nativeFirstPerfLane\(\(\) => runHost\("js-host"\)\)/);
+    const body = source.slice(source.indexOf("async function buildPreparedLaneBinary("));
+    const buildFn = body.slice(0, body.indexOf("\n}\n"));
+    expect(buildFn).toMatch(/\n {2}markLanePhase\("codegen"\);/);
+    expect(buildFn.indexOf('markLanePhase("codegen")')).toBeLessThan(buildFn.indexOf("compilePreparedBenchmark("));
   });
 });

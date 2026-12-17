@@ -13,7 +13,8 @@ import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
-const ARRAY_ID = "%Array%";
+/** The realm's %Array%, the constructor whose species is ArrayCreate. */
+export const ARRAY_ID = "%Array%";
 
 /** IsArray(`value`) into the Boolean `answer`. */
 export const isArrayValue = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId) =>

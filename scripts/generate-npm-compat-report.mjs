@@ -10,8 +10,9 @@
 // compile/validate/differential-correctness data (each already does this,
 // no need to duplicate that logic) and adds head-to-head perf comparisons of
 // the compiled Wasm export against the SAME pinned package running natively
-// under Node. The explicit JS-host and standalone lanes distinguish whether
-// Node or Wasm owns the benchmark driver and repeated-call loop.
+// under Node. Both perf lanes compile the package and its driver on the
+// Prepared whole-program path (#8054); Wasm owns the repeated-call loop, and
+// the static and runtime-dynamic lanes differ in when the input is known.
 //
 // Scope: only packages with a real, committed, reproducible dogfood harness.
 // mustache/diff/dayjs were probed
@@ -29,18 +30,9 @@ import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 import { Session } from "node:inspector";
 
-import { compile, compileMulti, compileProject } from "../src/index.ts";
+import { compilePreparedBenchmark, PREPARED_COMPILER_PATH } from "../src/benchmarks/prepared-compile.ts";
+import { packageDriverProgram, resolvedDriverProgram } from "./lib/npm-compat-driver-program.mjs";
 import { optimizeBinaryAsync } from "../src/optimize.ts";
-import {
-  buildCompiledImports,
-  buildStringConstants,
-  wrapCompiledExports,
-  buildStringConstants16,
-  jsString,
-  wrapExports,
-} from "../src/runtime.ts";
-import { instantiateLinkedProviders } from "../src/linked-provider-runtime.ts";
-import { attachConditionalImportNamespaces } from "./test262-import-object.mjs";
 
 import { runHarness as runAcorn } from "../tests/dogfood/acorn-harness.mjs";
 import { runHarness as runAcornOfficialSuite } from "../tests/dogfood/acorn-official-suite.mjs";
@@ -64,7 +56,6 @@ import { runHarness as runPrettierUpstreamSuite } from "../tests/dogfood/prettie
 import { runHarness as runReact } from "../tests/dogfood/react-harness.mjs";
 import { runHarness as runReactUpstreamSuite } from "../tests/dogfood/react-upstream-suite.mjs";
 import { runHarness as runLitUpstreamSuite } from "../tests/dogfood/lit-upstream-suite.mjs";
-import { setupLitImplementation } from "../tests/dogfood/setup-lit-upstream-suite.mjs";
 import { runHarness as runReactDomUpstreamSuite } from "../tests/dogfood/react-dom-upstream-suite.mjs";
 import { runHarness as runHonoUpstreamSuite } from "../tests/dogfood/hono-upstream-suite.mjs";
 import { runHarness as runLodashUpstreamSuite } from "../tests/dogfood/lodash-upstream-suite.mjs";
@@ -91,23 +82,23 @@ import { setupPrettier } from "../tests/dogfood/setup-prettier.mjs";
 import { setupReact } from "../tests/dogfood/setup-react.mjs";
 import { CLSX_OPS } from "../tests/dogfood/clsx-ops.mjs";
 import { setupNpmCompatCatalogPackage } from "../tests/dogfood/npm-compat-catalog.mjs";
-import { isJsGrammarNoiseDiagnostic, packageEntryBlockReason } from "../tests/dogfood/package-entry-harness.mjs";
-import { buildNpmCompatPerfDriver, getNpmCompatPerfSpec } from "../tests/dogfood/npm-compat-perf-specs.mjs";
+import {
+  buildNpmCompatPerfDriver,
+  getNpmCompatPerfSpec,
+  labelDriverShapeRefusal,
+  NPM_COMPAT_PERF_BENCHMARK_EXPORT,
+} from "../tests/dogfood/npm-compat-perf-specs.mjs";
 import { COOKIE_OPS } from "../tests/dogfood/cookie-ops.mjs";
 import {
   failedPerfLane,
-  measureJsHostPerf,
   measureStandalonePerf,
   mergeNpmPerfHistory,
   npmPerfHistoryPoint,
-  npmPerfOptimizationFailure,
-  npmPerfOptimizationOmittedPasses,
   npmPerfRows,
   packagePerfRecord,
-  resolveNativeFirstPerfLane,
   resolveStandalonePerfLanes,
   skippedPerfLane,
-  CHILD_PERF_LANES,
+  STANDALONE_PERF_LANES,
   childLaneFailureDiagnostic,
 } from "./lib/npm-compat-perf.mjs";
 import {
@@ -118,7 +109,7 @@ import {
   writeLanePhase,
 } from "./lib/npm-compat-opt-budget.mjs";
 import { summarizePlaygroundFiles } from "./lib/npm-compat-playground.mjs";
-import { renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
+import { abortSiteOf, renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PACKAGE_NAMES = [...NPM_COMPAT_ALL_PACKAGE_NAMES];
@@ -227,16 +218,6 @@ if (partialOutputPath && !focusedRun) {
   throw new Error("--partial-output requires a focused run via --only");
 }
 const writeArtifacts = !cliArgs.includes("--no-write") && !focusedRun;
-const inspectWatFunctions = optionValue("--inspect-wat")
-  ?.split(",")
-  .map((name) => name.trim())
-  .filter(Boolean);
-const inspectWatOutputPath = optionValue("--wat-output");
-const inspectConstantFloor = cliArgs.includes("--inspect-constant-floor");
-const inspectBoundaries = cliArgs.includes("--inspect-boundaries");
-const inspectImports = cliArgs.includes("--inspect-imports");
-const inspectResultFloor = cliArgs.includes("--inspect-result-floor");
-const inspectIr = cliArgs.includes("--inspect-ir");
 const inspectRuntimeErrors = cliArgs.includes("--inspect-runtime-errors");
 const inspectBinaryPath = optionValue("--inspect-binary");
 // (#6742) Wall-clock budget of a bounded lane child (`standaloneLaneInChild`).
@@ -258,36 +239,28 @@ function markLanePhase(phase) {
  * Keep an optimization-error module inspectable: that status usually means the
  * raw module is invalid, and `wasm-opt` run by hand on it names the bad function.
  */
-function writeUnoptimizedInspectBinary(result) {
-  if (!inspectBinaryPath || !result.binary?.length) return;
-  writeFileSync(inspectBinaryPath, result.binary);
+function writeUnoptimizedInspectBinary(binary) {
+  if (!inspectBinaryPath) return;
+  writeFileSync(inspectBinaryPath, binary);
   console.log(`[npm-compat] wrote unoptimized standalone binary to ${inspectBinaryPath}`);
 }
 const preserveDebugNames = cliArgs.includes("--preserve-debug-names");
-const linkedStandalone = cliArgs.includes("--linked-standalone");
 const reuseStandaloneBinaryPath = optionValue("--reuse-standalone-binary");
 const profileRuntime = optionValue("--profile-runtime");
 const profileOutputPath = optionValue("--profile-output");
 const profileIterations = Number(optionValue("--profile-iterations") ?? 40);
 const perfOnly = cliArgs.includes("--perf-only");
-const diagnosticsOnly = cliArgs.includes("--diagnostics-only");
 const selectedLane = optionValue("--lane") ?? "both";
-const NPM_COMPAT_LANES = ["both", "js-host", "standalone", "standalone-static", "standalone-dynamic"];
+// (#8054) `both` is the two standalone lanes. The JS-host lane ended: CI measures the Prepared path only.
+const NPM_COMPAT_LANES = ["both", "standalone", "standalone-static", "standalone-dynamic"];
 if (!NPM_COMPAT_LANES.includes(selectedLane)) {
   throw new Error(`--lane expects one of ${NPM_COMPAT_LANES.join(", ")}`);
 }
-// (#6708 S6, #6979 S7) The JS-host lane measures the native regime, the only
-// semantic implementation; the S6 `js-host-native` alias and `js-host-assisted`
-// control lanes are gone.
-const runJsHostLane = selectedLane === "both" || selectedLane === "js-host";
 const runStandaloneLane =
   selectedLane === "both" || selectedLane === "standalone" || selectedLane === "standalone-static";
 const runStandaloneDynamicLane = selectedLane === "both" || selectedLane === "standalone-dynamic";
 if (perfOnly && selectedPackages.size !== 1) {
   throw new Error("--perf-only requires exactly one package via --only");
-}
-if ((diagnosticsOnly || inspectBoundaries) && !runJsHostLane) {
-  throw new Error("--diagnostics-only and --inspect-boundaries require --lane js-host or --lane both");
 }
 if (profileRuntime && !["wasm", "node"].includes(profileRuntime)) {
   throw new Error("--profile-runtime expects wasm or node");
@@ -349,17 +322,9 @@ function committedHistoryPoints() {
         // PREVIOUS run — labelling that point `sourceRevision: HEAD` made it
         // collide with the live point (also HEAD) and the previous run was
         // dropped on every single refresh. See mergeNpmPerfHistory.
-        const { generatedAt, optimizationLevels, packages } = npmPerfHistoryPoint(
-          report.packages ?? [],
-          report.generatedAt,
-          null,
-          report.performanceMethodology?.optimizationLevels,
-        );
         return {
-          generatedAt,
+          ...npmPerfHistoryPoint(report.packages ?? [], report.generatedAt, null, report.performanceMethodology),
           recordedIn: revision,
-          ...(optimizationLevels ? { optimizationLevels } : {}),
-          packages,
         };
       })
       .filter((point) => Object.keys(point.packages).length > 0);
@@ -381,115 +346,50 @@ function currentRevision() {
   }
 }
 
-function instrumentImports(importObject, { callbacks = true } = {}) {
-  const importCalls = new Map();
-  const callbackCalls = new Map();
-  const observedExports = (exports) => {
-    const wrapped = Object.create(null);
-    for (const [name, value] of Object.entries(exports)) {
-      // Compiler-authored physical aliases are identity-bearing capability
-      // evidence. Keep those exact while observing ordinary export callbacks.
-      wrapped[name] =
-        typeof value === "function" && !name.startsWith("$")
-          ? new Proxy(value, {
-              apply(target, thisArg, args) {
-                callbackCalls.set(name, (callbackCalls.get(name) ?? 0) + 1);
-                return Reflect.apply(target, thisArg, args);
-              },
-            })
-          : value;
-    }
-    return wrapped;
-  };
-  if (importObject.__startImportCounting && importObject.__takeImportCounts && !callbacks) {
-    importObject.__startImportCounting();
-    return {
-      instrumented: importObject,
-      importCalls,
-      callbackCalls,
-      stop() {
-        for (const [name, count] of Object.entries(importObject.__takeImportCounts())) {
-          if (count > 0) importCalls.set(`env.${name}`, count);
-        }
-      },
-    };
-  }
-  const instrumented = Object.create(null);
-  for (const [moduleName, namespace] of Object.entries(importObject)) {
-    instrumented[moduleName] = Object.create(null);
-    for (const [name, value] of Object.entries(namespace)) {
-      instrumented[moduleName][name] =
-        typeof value === "function" && moduleName === "env"
-          ? new Proxy(value, {
-              apply(target, thisArg, args) {
-                const key = `${moduleName}.${name}`;
-                importCalls.set(key, (importCalls.get(key) ?? 0) + 1);
-                return Reflect.apply(target, thisArg, args);
-              },
-            })
-          : value;
-    }
-  }
-  if (importObject.__setExports) {
-    Object.defineProperty(instrumented, "__setExports", {
-      value(exports) {
-        if (!callbacks) {
-          importObject.__setExports(exports);
-          return;
-        }
-        importObject.__setExports(observedExports(exports));
-      },
-    });
-  }
-  if (importObject.__setInstance) {
-    Object.defineProperty(instrumented, "__setInstance", {
-      value(instance) {
-        // Establish every branded/identity-bearing helper from the physical
-        // instance before installing the separate observational export view.
-        importObject.__setInstance(instance);
-        if (callbacks && importObject.__setExports) {
-          // Deliberate raw compatibility call: the branded instance has
-          // already established authority; this second view only instruments
-          // callback counts without replacing identity-bearing helpers.
-          importObject.__setExports(observedExports(instance.exports));
-        }
-      },
-    });
-  }
-  return { instrumented, importCalls, callbackCalls, stop() {} };
-}
-
-const STANDALONE_BENCHMARK_EXPORT = "__npmCompatStandaloneBenchmark";
+// ---------------------------------------------------------------------------
+// Performance lanes (#8054): every lane compiles its package and driver on the
+// Prepared whole-program path (`compilePreparedBenchmark`), standalone, host-free.
+// A refusal is the lane's failed record (#3904), never a fallback compile.
+// ---------------------------------------------------------------------------
 const STANDALONE_STATIC_OPERATION_EXPORT = "__npmCompatStaticOperation";
 const CLSX_PERF_OP_NAME = "op_two_strings";
-const LIT_WHEN_PERF_EXPORT = "__npmCompatLitWhen";
-const NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL = 4,
-  NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL = 4;
+const NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL = 4;
+const GENERIC_PERF_RUNTIME_SEED = 4381;
+const SELECTED_PERF_LANES = { "standalone-static": runStandaloneLane, "standalone-dynamic": runStandaloneDynamicLane };
 
-function npmCompatOptimizationLevel(placement) {
-  return placement === "standalone" ? NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL : NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL;
-}
-
-function requestedOptimizationMetadata(placement, extra = {}) {
+function requestedOptimizationMetadata(extra = {}) {
   return {
     optimizationRequested: true,
     optimizationVerified: false,
     ...extra,
-    // (#6742) A standalone lane records the level that actually produced its
-    // artifact, which the size/time budget may have lowered.
-    optimizationLevel: extra.optimizationLevel ?? npmCompatOptimizationLevel(placement),
+    // (#6742) A lane records the level that actually produced its artifact, which the size/time budget may lower.
+    optimizationLevel: extra.optimizationLevel ?? NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
   };
 }
 
-function verifiedOptimizationMetadata(placement, extra = {}) {
-  return {
-    ...requestedOptimizationMetadata(placement, extra),
-    optimizationVerified: true,
-  };
+/** Harness phases that run before any compile: the package setup and the resolve of its graph. */
+const HARNESS_PHASES = new Set(["setup", "resolve"]);
+
+/**
+ * A failed lane. It names the Prepared compile path, except for a failure in a harness phase before any compile, so
+ * that one is not read as a Prepared refusal.
+ */
+function failedLane(inputMode, status, diagnostic, extra = {}) {
+  const compiled = !HARNESS_PHASES.has(extra.phase);
+  return failedPerfLane(
+    "standalone",
+    status,
+    diagnostic,
+    requestedOptimizationMetadata({
+      ...(compiled ? { compilerPath: PREPARED_COMPILER_PATH } : {}),
+      inputMode,
+      ...extra,
+    }),
+  );
 }
 
-function failedOptimizedPerfLane(placement, status, diagnostic, extra = {}) {
-  return failedPerfLane(placement, status, diagnostic, requestedOptimizationMetadata(placement, extra));
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function chunkedStringArray(value, chunkSize = 1024) {
@@ -498,34 +398,6 @@ function chunkedStringArray(value, chunkSize = 1024) {
     chunks.push(JSON.stringify(value.slice(offset, offset + chunkSize)));
   }
   return `[${chunks.join(",\n")}]`;
-}
-
-function moduleImportMetadata(moduleImports) {
-  return {
-    moduleImportCount: moduleImports.length,
-    functionImportCount: moduleImports.filter((entry) => entry.endsWith(":function")).length,
-    ...(inspectImports ? { moduleImports } : {}),
-  };
-}
-
-function firstCompileDiagnostic(result) {
-  const errors = result?.errors ?? [];
-  const reportable = (entry) => typeof entry?.message === "string" && !isJsGrammarNoiseDiagnostic(entry.message);
-  // (#6843) A failed compile failed on an error; a warning recorded earlier
-  // (a host-import leak, a #6843 package-declaration note) must not stand in for it.
-  const error =
-    errors.find((entry) => entry?.severity === "error" && reportable(entry)) ??
-    errors.find(reportable) ??
-    errors[0] ??
-    result?.diagnostics?.[0];
-  const value = error?.messageText ?? error?.message ?? error;
-  if (typeof value === "string") return value;
-  if (value && typeof value.messageText === "string") return value.messageText;
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value ?? "compile returned no binary");
-  }
 }
 
 function inspectorPost(session, method) {
@@ -551,251 +423,178 @@ async function captureRuntimeProfile(operation) {
   }
 }
 
-async function compileStandaloneLane({
-  source,
-  driver,
-  packageFileName,
-  sampleOp,
-  nodeOperation,
-  inlineDriver = false,
-  staticOperationExport,
-  inputMode = "compile-time-static",
-  runtimeArgument,
-}) {
-  let optimizationVerified = false;
-  let optimizationOmittedPasses = [];
-  const failStandalone = (status, diagnostic, extra = {}) =>
-    failedOptimizedPerfLane("standalone", status, diagnostic, {
-      inputMode,
-      optimizationVerified,
-      ...extra,
-    });
-  const compileStarted = performance.now();
-  let result;
-  let staticEvaluation;
+/**
+ * (#6661, #6666) Render a module-init throw. Every standalone module that can
+ * throw publishes an `__exn_render_*` pair, so an opaque label that survives
+ * means either a binary without the pair, or a payload that is neither an Error
+ * nor a string reaching the lite renderer; name which.
+ */
+function renderModuleInitThrow(error, instance) {
+  const text = renderHarnessThrownText(error, instance);
+  if (!instance || !text.includes("non-stringifiable payload")) return text;
+  if (typeof instance.exports?.__exn_render_prepare === "function") {
+    return `${text}: the payload is not an Error or string the module's renderer can read (see #6666)`;
+  }
+  return `${text}: the module publishes no __exn_render_* exports (see #6666)`;
+}
+
+/** A trap at a run-time abort site names the dynamic operation the Prepared path could not perform (#7486). */
+function laneRuntimeError(error, instance, abortSites) {
+  const site = abortSiteOf(instance, abortSites);
+  return renderHarnessThrownText(error, instance) + (site ? ` (abort site in ${site.name}: ${site.detail})` : "");
+}
+
+function refusalRecord(build) {
+  return {
+    status: build.stage === "host-import" ? "host-import-error" : "compile-error",
+    diagnostic: `${build.stage}: ${build.error}`,
+  };
+}
+
+/**
+ * Acorn's compile-time-static lane: run the static operation once in Wasm, then measure the residual module
+ * `iterations * value`, so the lane shows what compile-time evaluation leaves of the workload.
+ */
+async function foldStaticOperation(lane, fail, elapsed) {
+  const stage = await compilePreparedBenchmark(lane.program, { target: "standalone" });
+  if (!stage.ok) {
+    const { status, diagnostic } = refusalRecord(stage);
+    return { failure: fail(status, diagnostic, { phase: "static-evaluation", compileDurationMs: elapsed() }) };
+  }
+  let instance;
+  let value;
+  let stageDurationMs;
   try {
-    const compileOptions = {
-      allowJs: true,
-      skipSemanticDiagnostics: true,
-      optimize: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
-      target: "standalone",
-      // The lane instantiates with ZERO imports, so no runtime-eval provider is
-      // linked: dynamic `Function(src)` must refuse in-module (EvalError), not
-      // import the interpreter.
-      runtimeEvalProvider: false,
-      // Linked npm graphs can need their complete instance (including
-      // internal callback exports) while module initialization runs. Keep
-      // the binary host-free, but invoke the exported initializer
-      // immediately after instantiation instead of using the Wasm start
-      // section (#3782).
-      deferTopLevelInit: true,
-      trackIrOutcomes: inspectIr,
-      preserveDebugNames,
-      ...(inspectWatFunctions?.length
-        ? {
-            emitWat: true,
-            emitWatOnlyFunctions: inspectWatFunctions,
-          }
-        : {}),
-    };
-    result = reuseStandaloneBinaryPath
-      ? {
-          success: true,
-          binary: readFileSync(reuseStandaloneBinaryPath),
-          irCompiledFuncs: [],
-        }
-      : inlineDriver
-        ? await compile(`${source}\n${driver}`, {
-            ...compileOptions,
-            fileName: packageFileName,
-          })
-        : await compileMulti(
-            {
-              [packageFileName]: source,
-              "__npm-compat-benchmark.mjs": driver,
-            },
-            "__npm-compat-benchmark.mjs",
-            compileOptions,
-          );
-    if (staticOperationExport && !reuseStandaloneBinaryPath) {
-      if (!result.success || !result.binary?.length) {
-        return failStandalone("compile-error", firstCompileDiagnostic(result), {
-          compileDurationMs: performance.now() - compileStarted,
-        });
-      }
-      const stageOptimizationFailure = npmPerfOptimizationFailure(result, NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL);
-      if (stageOptimizationFailure) {
-        writeUnoptimizedInspectBinary(result);
-        return failStandalone("optimization-error", stageOptimizationFailure, {
-          compileDurationMs: performance.now() - compileStarted,
-        });
-      }
-      const stageModule = await WebAssembly.compile(result.binary);
-      const stageImports = WebAssembly.Module.imports(stageModule);
-      if (stageImports.length > 0) {
-        return failStandalone(
-          "host-import-error",
-          `static evaluation candidate retained ${stageImports.length} host import(s)`,
-          {
-            compileDurationMs: performance.now() - compileStarted,
-            binaryBytes: result.binary.length,
-            ...moduleImportMetadata(
-              stageImports.map(({ module: namespace, name, kind }) => `${namespace}.${name}:${kind}`),
-            ),
-          },
-        );
-      }
-      const stageInstance = await WebAssembly.instantiate(stageModule, {});
-      const stageInit = stageInstance.exports.__module_init;
-      if (typeof stageInit === "function") stageInit();
-      const stageOperation = stageInstance.exports[staticOperationExport];
-      if (typeof stageOperation !== "function") {
-        return failStandalone("runtime-error", `missing static operation export ${staticOperationExport}`, {
-          phase: "static-evaluation",
-          compileDurationMs: performance.now() - compileStarted,
-          binaryBytes: result.binary.length,
-        });
-      }
-      const stageStarted = performance.now();
-      const staticResult = stageOperation();
-      const stageDurationMs = performance.now() - stageStarted;
-      if (typeof staticResult !== "number" || !Number.isFinite(staticResult)) {
-        return failStandalone(
-          "runtime-error",
-          `static operation must return a finite number, received ${String(staticResult)}`,
-          {
-            phase: "static-evaluation",
-            compileDurationMs: performance.now() - compileStarted,
-            binaryBytes: result.binary.length,
-          },
-        );
-      }
-      const residualValue = Object.is(staticResult, -0) ? "-0" : String(staticResult);
-      const residualSource = `
-/** @param {number} iterations */
-export function ${STANDALONE_BENCHMARK_EXPORT}(iterations) {
-  return iterations * ${residualValue};
-}`;
-      const residual = await compile(residualSource, {
-        ...compileOptions,
-        fileName: `__npm-compat-static-${packageFileName}`,
-      });
-      if (!residual.success || !residual.binary?.length) {
-        return failStandalone("compile-error", firstCompileDiagnostic(residual), {
-          phase: "static-residual",
-          compileDurationMs: performance.now() - compileStarted,
-        });
-      }
-      const residualOptimizationFailure = npmPerfOptimizationFailure(residual, NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL);
-      if (residualOptimizationFailure) {
-        return failStandalone("optimization-error", residualOptimizationFailure, {
-          phase: "static-residual",
-          compileDurationMs: performance.now() - compileStarted,
-        });
-      }
-      staticEvaluation = {
-        operationEvaluatedInWasm: true,
-        operationResultType: "number",
-        stageDurationMs,
-        stageBinaryBytes: result.binary.length,
-        stageModuleImportCount: 0,
-      };
-      result = residual;
-    }
+    ({ instance } = await WebAssembly.instantiate(stage.binary, {}));
+    instance.exports.__module_init?.();
+    const started = performance.now();
+    value = instance.exports[lane.staticOperationExport]();
+    stageDurationMs = performance.now() - started;
   } catch (error) {
-    return failStandalone("compile-error", error instanceof Error ? error.message : String(error), {
-      compileDurationMs: performance.now() - compileStarted,
-    });
+    return {
+      failure: fail("runtime-error", laneRuntimeError(error, instance, stage.abortSites), {
+        phase: "static-evaluation",
+        compileDurationMs: elapsed(),
+        binaryBytes: stage.binary.length,
+      }),
+    };
   }
-  const compileDurationMs = performance.now() - compileStarted;
-  if (!result.success || !result.binary?.length) {
-    return failStandalone("compile-error", firstCompileDiagnostic(result), { compileDurationMs });
+  if (!Number.isFinite(value)) {
+    return {
+      failure: fail("runtime-error", `static operation must return a finite number, received ${String(value)}`, {
+        phase: "static-evaluation",
+        compileDurationMs: elapsed(),
+        binaryBytes: stage.binary.length,
+      }),
+    };
   }
-  if (!reuseStandaloneBinaryPath) {
-    const optimizationFailure = npmPerfOptimizationFailure(result, NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL);
-    if (optimizationFailure) {
-      writeUnoptimizedInspectBinary(result);
-      return failStandalone("optimization-error", optimizationFailure, { compileDurationMs });
-    }
-    optimizationOmittedPasses = npmPerfOptimizationOmittedPasses(result, NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL);
-    optimizationVerified = true;
+  const residual = Object.is(value, -0) ? "-0" : String(value);
+  return {
+    program: {
+      files: {
+        "residual.ts": `export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations: number): number {\n  return iterations * ${residual};\n}\n`,
+      },
+      entry: "residual.ts",
+    },
+    staticEvaluation: {
+      operationEvaluatedInWasm: true,
+      operationResultType: "number",
+      stageDurationMs,
+      stageBinaryBytes: stage.binary.length,
+      stageModuleImportCount: 0,
+    },
+  };
+}
+
+/** Prepared compile (after the static fold, if any), then wasm-opt under the lane's size/time budget (#6742). */
+async function buildPreparedLaneBinary(lane, fail) {
+  if (reuseStandaloneBinaryPath) {
+    return {
+      binary: readFileSync(reuseStandaloneBinaryPath),
+      compileDurationMs: 0,
+      optimizationMetadata: requestedOptimizationMetadata({ binaryProvenance: "reused-unverified" }),
+      abortSites: [],
+    };
   }
-  if (inspectWatFunctions?.length) {
-    if (inspectWatOutputPath) {
-      writeFileSync(inspectWatOutputPath, result.wat ?? "");
-      console.log(`[npm-compat] wrote standalone WAT to ${inspectWatOutputPath}`);
-    } else {
-      console.log(`[npm-compat] standalone WAT (${inspectWatFunctions.join(", ")})\n${result.wat ?? "(unavailable)"}`);
-    }
+  markLanePhase("codegen");
+  const started = performance.now();
+  const elapsed = () => performance.now() - started;
+  let { program } = lane;
+  let staticEvaluation;
+  if (lane.staticOperationExport) {
+    const folded = await foldStaticOperation(lane, fail, elapsed);
+    if (folded.failure) return folded;
+    ({ program, staticEvaluation } = folded);
   }
-  if (inspectIr) {
-    const outcomes = result.irOutcomes ?? [];
-    const histogram = {};
-    for (const outcome of outcomes) {
-      const key = outcome.kind === "emitted" ? "emitted" : `${outcome.kind}:${outcome.stage}:${outcome.code}`;
-      histogram[key] = (histogram[key] ?? 0) + 1;
-    }
-    console.log(
-      "[npm-compat] standalone IR outcomes",
-      JSON.stringify(
-        {
-          histogram,
-          outcomes: outcomes.map((outcome) => ({
-            file: outcome.file,
-            name: outcome.displayName,
-            unitKind: outcome.unitKind,
-            line: outcome.line,
-            column: outcome.column,
-            kind: outcome.kind,
-            stage: outcome.stage,
-            ...(outcome.kind === "emitted"
-              ? {}
-              : {
-                  code: outcome.code,
-                  detail: outcome.detail,
-                }),
-            legacyBodyEmitted: outcome.legacyBodyEmitted,
-            irBodyEmitted: outcome.irBodyEmitted,
-          })),
-        },
-        null,
-        2,
-      ),
-    );
+  const build = await compilePreparedBenchmark(program, { target: "standalone" });
+  if (!build.ok) {
+    const { status, diagnostic } = refusalRecord(build);
+    return {
+      failure: fail(status, diagnostic, {
+        ...(staticEvaluation ? { phase: "static-residual" } : {}),
+        compileDurationMs: elapsed(),
+      }),
+    };
   }
+  writeUnoptimizedInspectBinary(build.binary);
+  const optimized = await optimizeStandaloneLaneBinary(build.binary, {
+    optimize: optimizeBinaryAsync,
+    requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
+    deadline: standaloneOptimizationDeadline(),
+    preserveNames: preserveDebugNames,
+    onAttempt: ({ level, timeoutMs }) => markLanePhase(`wasm-opt -O${level} (limit ${timeoutMs} ms)`),
+  });
+  markLanePhase(`instantiate and measure (optimized at -O${optimized.metadata.optimizationLevel})`);
+  return {
+    binary: optimized.binary,
+    compileDurationMs: elapsed(),
+    preparedCompileDurationMs: build.compileMs,
+    optimizationMetadata: optimized.metadata,
+    abortSites: build.abortSites,
+    ...(staticEvaluation ? { staticEvaluation } : {}),
+  };
+}
+
+/**
+ * Compile, instantiate host-free, check the checksum against native Node, and time one lane.
+ *
+ * @param {{ inputMode: string, sampleOp: string, program: object, staticOperationExport?: string,
+ *   runtimeArgument?: number, nodeOperation: (runtimeArgument: number | undefined, index: number) => number,
+ *   oracleFailure?: string }} lane
+ */
+async function measurePreparedLane(lane) {
+  const { inputMode, runtimeArgument } = lane;
+  const fail = (status, diagnostic, extra = {}) => failedLane(inputMode, status, diagnostic, extra);
+  const built = await buildPreparedLaneBinary(lane, fail);
+  if (built.failure) return built.failure;
+  const { binary, abortSites } = built;
+  const receipt = {
+    compileDurationMs: built.compileDurationMs,
+    ...(built.preparedCompileDurationMs === undefined
+      ? {}
+      : { preparedCompileDurationMs: built.preparedCompileDurationMs }),
+    binaryBytes: binary.length,
+    ...built.optimizationMetadata,
+  };
   if (inspectBinaryPath) {
-    writeFileSync(inspectBinaryPath, result.binary);
+    writeFileSync(inspectBinaryPath, binary);
     console.log(`[npm-compat] wrote standalone binary to ${inspectBinaryPath}`);
   }
 
   let module;
   const moduleCompileStarted = performance.now();
-  let moduleCompileDurationMs;
   try {
-    module = await WebAssembly.compile(result.binary);
-    moduleCompileDurationMs = performance.now() - moduleCompileStarted;
+    module = await WebAssembly.compile(binary);
   } catch (error) {
-    return failStandalone("validation-error", error instanceof Error ? error.message : String(error), {
-      compileDurationMs,
-      binaryBytes: result.binary.length,
-    });
+    return fail("validation-error", errorText(error), receipt);
   }
-  const moduleImports = WebAssembly.Module.imports(module).map(
-    ({ module: namespace, name, kind }) => `${namespace}.${name}:${kind}`,
-  );
-  if (moduleImports.length > 0) {
-    return failStandalone("host-import-error", `standalone binary retained ${moduleImports.length} host import(s)`, {
-      compileDurationMs,
-      binaryBytes: result.binary.length,
-      ...moduleImportMetadata(moduleImports),
-    });
-  }
+  const moduleCompileDurationMs = performance.now() - moduleCompileStarted;
 
   let instance;
-  const instantiateStarted = performance.now();
   let instantiateDurationMs;
   let moduleInitDurationMs;
   try {
+    const instantiateStarted = performance.now();
     instance = await WebAssembly.instantiate(module, {});
     instantiateDurationMs = performance.now() - instantiateStarted;
     const moduleInit = instance.exports.__module_init;
@@ -805,28 +604,32 @@ export function ${STANDALONE_BENCHMARK_EXPORT}(iterations) {
       moduleInitDurationMs = performance.now() - moduleInitStarted;
     }
   } catch (error) {
-    return failStandalone("runtime-error", renderHarnessThrownText(error, instance), {
+    return fail("runtime-error", renderModuleInitThrow(error, instance), {
       phase: instance ? "module-init" : "instantiate",
-      compileDurationMs,
-      binaryBytes: result.binary.length,
-      ...moduleImportMetadata(moduleImports),
+      ...receipt,
     });
   }
-  const wasmBatch = instance.exports[STANDALONE_BENCHMARK_EXPORT];
+  const timings = { ...receipt, moduleCompileDurationMs, instantiateDurationMs, moduleInitDurationMs };
+  const wasmBatch = instance.exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT];
   if (typeof wasmBatch !== "function") {
-    return failStandalone("runtime-error", `missing ${STANDALONE_BENCHMARK_EXPORT} export`, {
+    return fail("runtime-error", `missing ${NPM_COMPAT_PERF_BENCHMARK_EXPORT} export`, {
       phase: "resolve-export",
-      compileDurationMs,
-      binaryBytes: result.binary.length,
-      ...moduleImportMetadata(moduleImports),
+      ...timings,
     });
+  }
+  if (lane.oracleFailure) {
+    return fail(
+      "oracle-unavailable",
+      `standalone lane compiled (${binary.length} bytes) but cannot be checked: ${lane.oracleFailure}`,
+      { phase: "checksum", ...timings },
+    );
   }
 
   const invokeWasmBatch = (iterations) =>
     runtimeArgument === undefined ? wasmBatch(iterations) : wasmBatch(iterations, runtimeArgument);
   const nodeBatch = (iterations) => {
     let checksum = 0;
-    for (let index = 0; index < iterations; index++) checksum += nodeOperation(runtimeArgument, index);
+    for (let index = 0; index < iterations; index++) checksum += lane.nodeOperation(runtimeArgument, index);
     return checksum;
   };
 
@@ -839,36 +642,19 @@ export function ${STANDALONE_BENCHMARK_EXPORT}(iterations) {
     actualChecksum = invokeWasmBatch(1);
     firstBatchDurationMs = performance.now() - firstBatchStarted;
   } catch (error) {
-    if (inspectRuntimeErrors) {
-      console.error("[npm-compat] standalone checksum error", error);
-    }
-    return failStandalone("runtime-error", renderHarnessThrownText(error, instance), {
+    if (inspectRuntimeErrors) console.error("[npm-compat] standalone checksum error", error);
+    return fail("runtime-error", laneRuntimeError(error, instance, abortSites), {
       phase: "checksum",
-      compileDurationMs,
-      moduleCompileDurationMs,
-      instantiateDurationMs,
-      moduleInitDurationMs,
+      ...timings,
       firstBatchDurationMs,
-      binaryBytes: result.binary.length,
-      ...moduleImportMetadata(moduleImports),
     });
   }
+  const checked = { ...timings, firstBatchDurationMs, expectedChecksum, actualChecksum };
   if (!Object.is(actualChecksum, expectedChecksum)) {
-    return failStandalone(
+    return fail(
       "result-mismatch",
       `checksum mismatch: Wasm ${String(actualChecksum)}, Node ${String(expectedChecksum)}`,
-      {
-        phase: "checksum",
-        compileDurationMs,
-        moduleCompileDurationMs,
-        instantiateDurationMs,
-        moduleInitDurationMs,
-        firstBatchDurationMs,
-        binaryBytes: result.binary.length,
-        ...moduleImportMetadata(moduleImports),
-        expectedChecksum,
-        actualChecksum,
-      },
+      { phase: "checksum", ...checked },
     );
   }
 
@@ -876,410 +662,97 @@ export function ${STANDALONE_BENCHMARK_EXPORT}(iterations) {
     if (profileRuntime === "wasm") await captureRuntimeProfile(() => invokeWasmBatch(1));
     if (profileRuntime === "node") await captureRuntimeProfile(() => nodeBatch(1));
     return {
-      ...measureStandalonePerf(sampleOp, invokeWasmBatch, nodeBatch, { inputMode }),
-      compileDurationMs,
-      moduleCompileDurationMs,
-      instantiateDurationMs,
-      moduleInitDurationMs,
-      firstBatchDurationMs,
-      binaryBytes: result.binary.length,
-      ...moduleImportMetadata(moduleImports),
-      expectedChecksum,
-      actualChecksum,
-      testCompiledToWasm: true,
-      benchmarkUsesIr: result.irCompiledFuncs?.includes(STANDALONE_BENCHMARK_EXPORT) ?? false,
-      irCompiledFunctions: result.irCompiledFuncs ?? [],
-      target: "standalone",
-      ...(optimizationVerified
-        ? verifiedOptimizationMetadata("standalone", {
-            ...(optimizationOmittedPasses.length > 0 ? { optimizationOmittedPasses } : {}),
-          })
-        : requestedOptimizationMetadata("standalone", { binaryProvenance: "reused-unverified" })),
+      ...measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { inputMode }),
+      compilerPath: PREPARED_COMPILER_PATH,
+      ...checked,
       ...(runtimeArgument === undefined ? {} : { runtimeArgumentSuppliedAfterCompile: true }),
-      ...(staticEvaluation ? { staticEvaluation } : {}),
+      ...(built.staticEvaluation ? { staticEvaluation: built.staticEvaluation } : {}),
     };
   } catch (error) {
-    return failStandalone("runtime-error", renderHarnessThrownText(error, instance), {
-      phase: "measure",
-      compileDurationMs,
-      moduleCompileDurationMs,
-      instantiateDurationMs,
-      firstBatchDurationMs,
-      binaryBytes: result.binary.length,
-      ...moduleImportMetadata(moduleImports),
-      expectedChecksum,
-      actualChecksum,
-    });
+    return fail("runtime-error", laneRuntimeError(error, instance, abortSites), { phase: "measure", ...checked });
   }
+}
+
+/** The selected standalone lanes of one package, measured in process. */
+async function selectedPerfRecord(sampleOp, measureLane) {
+  const lanes = await resolveStandalonePerfLanes({
+    bounded: false,
+    selected: SELECTED_PERF_LANES,
+    inProcess: measureLane,
+  });
+  return packagePerfRecord(sampleOp, lanes);
 }
 
 // ---------------------------------------------------------------------------
-// Per-package perf probes — each returns a `measurePerf(...)` result or null
-// if the package doesn't validate/run (perf is meaningless on a red surface).
+// Bespoke package lanes: Acorn parses its own bundle, clsx and cookie keep
+// their pinned operations. The driver's state lives inside the exported
+// function and the accumulated value is a `Number(...)` (see the generic
+// driver in tests/dogfood/npm-compat-perf-specs.mjs for why).
 // ---------------------------------------------------------------------------
-async function perfAcornJsHost() {
-  const { entryModulePath } = setupAcorn();
-  const source = readFileSync(entryModulePath, "utf-8");
-  const resultFloorExport = "__npmCompatParseBodyLength";
-  const compileSourceText = inspectResultFloor
-    ? `${source}
-export function ${resultFloorExport}(input, options) {
-  return parse(input, options).body.length;
-}`
-    : source;
-  // JS-host O4 — perf numbers must reflect a realistic wasm-opt deployment,
-  // not the debug-friendly unoptimized binary the correctness harnesses use.
-  const compileStart = performance.now();
-  const result = await compile(compileSourceText, {
-    fileName: "acorn.mjs",
-    skipSemanticDiagnostics: true,
-    optimize: NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL,
-    ...(inspectWatFunctions?.length
-      ? {
-          emitWat: true,
-          emitWatOnlyFunctions: inspectWatFunctions,
-        }
-      : {}),
-  });
-  const compileDurationMs = performance.now() - compileStart;
-  if (!result.success || !result.binary?.length)
-    return failedOptimizedPerfLane("js-host", "compile-error", firstCompileDiagnostic(result));
-  const optimizationFailure = npmPerfOptimizationFailure(result, NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL);
-  if (optimizationFailure) return failedOptimizedPerfLane("js-host", "optimization-error", optimizationFailure);
-  if (inspectWatFunctions?.length) {
-    console.log(`[npm-compat] acorn WAT (${inspectWatFunctions.join(", ")})\n${result.wat ?? "(unavailable)"}`);
-  }
-  const importObject = result.importObject ?? {};
-  const parseOptions = { ecmaVersion: 2022, sourceType: "module" };
-  const wasmCompileStart = performance.now();
-  const compiledModule = await WebAssembly.compile(result.binary);
-  const wasmCompileMs = performance.now() - wasmCompileStart;
-  const moduleImports = WebAssembly.Module.imports(compiledModule).map(
-    ({ module, name, kind }) => `${module}.${name}:${kind}`,
-  );
-  const instantiateStart = performance.now();
-  const instance = await WebAssembly.instantiate(compiledModule, importObject);
-  const instantiateMs = performance.now() - instantiateStart;
-  const wireStart = performance.now();
-  importObject.__setInstance?.(instance);
-  const wireMs = performance.now() - wireStart;
-  const wrapStart = performance.now();
-  const exp = npmCompatWrapExports(result, instance);
-  const wrapMs = performance.now() - wrapStart;
-  const compiledOperation = inspectResultFloor
-    ? (input, options) => exp[resultFloorExport](input, options)
-    : (input, options) => exp.parse(input, options);
-  if (
-    (inspectResultFloor && typeof exp[resultFloorExport] !== "function") ||
-    (!inspectResultFloor && typeof exp.parse !== "function")
-  ) {
-    return null;
-  }
-  let boundaryCensus;
-  if (inspectBoundaries) {
-    compiledOperation(source, parseOptions);
-    const { importCalls, callbackCalls, stop } = instrumentImports(importObject, { callbacks: false });
-    compiledOperation(source, parseOptions);
-    stop();
-    const identicalInput = {
-      wrapperCalls: 1,
-      jsToWasmExportCalls: 1,
-      wasmToHostCalls: [...importCalls.values()].reduce((sum, count) => sum + count, 0),
-      hostToWasmCallbacks: [...callbackCalls.values()].reduce((sum, count) => sum + count, 0),
-      imports: Object.fromEntries([...importCalls].sort(([a], [b]) => a.localeCompare(b))),
-      callbacks: Object.fromEntries([...callbackCalls].sort(([a], [b]) => a.localeCompare(b))),
-    };
-    const changedSourceProbe = instrumentImports(importObject, { callbacks: false });
-    let changedSourceError;
-    try {
-      compiledOperation(`${source}\n`, parseOptions);
-    } catch (error) {
-      changedSourceError = error instanceof Error ? error.message : String(error);
-    }
-    changedSourceProbe.stop();
-    const changedSourceCall = {
-      wrapperCalls: 1,
-      jsToWasmExportCalls: 1,
-      wasmToHostCalls: [...changedSourceProbe.importCalls.values()].reduce((sum, count) => sum + count, 0),
-      hostToWasmCallbacks: null,
-      imports: Object.fromEntries([...changedSourceProbe.importCalls].sort(([a], [b]) => a.localeCompare(b))),
-      callbacks: "not instrumented: wrapping Acorn callback exports changes its closure ABI",
-      ...(changedSourceError ? { error: changedSourceError } : {}),
-    };
-    boundaryCensus = {
-      changedSourceCall,
-      identicalInput,
-    };
-    console.log("[npm-compat] Acorn boundary census", JSON.stringify(boundaryCensus));
-  }
-
-  const oracleMod = await import(pathToFileURL(entryModulePath).href);
-  // Self-hosting sample: parse acorn's own ~6,300-line dist bundle — a real,
-  // deterministic, decently-sized workload rather than a synthetic snippet.
-  if (diagnosticsOnly) {
-    const firstStart = performance.now();
-    const ast = compiledOperation(source, parseOptions);
-    const firstCallMs = performance.now() - firstStart;
-    const secondStart = performance.now();
-    const secondAst = compiledOperation(source, parseOptions);
-    const secondCallMs = performance.now() - secondStart;
-    return {
-      sampleOp: `parse(own ${Math.round(source.length / 1024)}KB dist bundle)`,
-      firstCallMs,
-      secondCallMs,
-      freshResultIdentity: inspectResultFloor ? null : secondAst !== ast,
-      resultObservation: inspectResultFloor ? "inside-wasm-number" : "js-host-full-ast",
-      compileDurationMs,
-      wasmCompileMs,
-      instantiateMs,
-      wireMs,
-      wrapMs,
-      binaryBytes: result.binary.length,
-      ...moduleImportMetadata(moduleImports),
-    };
-  }
-  const sampleOp = `parse(own ${Math.round(source.length / 1024)}KB dist bundle).body.length`;
-  const expectedChecksum = oracleMod.parse(source, parseOptions).body.length;
-  const actualChecksum = inspectResultFloor
-    ? compiledOperation(source, parseOptions)
-    : compiledOperation(source, parseOptions).body.length;
-  if (actualChecksum !== expectedChecksum) {
-    return failedOptimizedPerfLane(
-      "js-host",
-      "result-mismatch",
-      `Acorn checksum mismatch: ${actualChecksum} !== ${expectedChecksum}`,
-      { expectedChecksum, actualChecksum, optimizationVerified: true },
-    );
-  }
-  return {
-    ...measureJsHostPerf(
-      sampleOp,
-      () =>
-        inspectResultFloor
-          ? compiledOperation(source, parseOptions)
-          : compiledOperation(source, parseOptions).body.length,
-      () => oracleMod.parse(source, parseOptions).body.length,
-    ),
-    compileDurationMs,
-    wasmCompileMs,
-    instantiateMs,
-    wireMs,
-    wrapMs,
-    binaryBytes: result.binary.length,
-    ...moduleImportMetadata(moduleImports),
-    expectedChecksum,
-    actualChecksum,
-    testCompiledToWasm: false,
-    target: "js-host",
-    ...verifiedOptimizationMetadata("js-host"),
-    resultObservation: inspectResultFloor ? "inside-wasm-number" : "js-host-full-ast",
-    ...(boundaryCensus ? { boundaryCensus } : {}),
-  };
-}
-
-async function perfAcornStandalone() {
-  const { entryModulePath } = setupAcorn();
-  const source = readFileSync(entryModulePath, "utf-8");
-  const oracleMod = await import(pathToFileURL(entryModulePath).href);
-  const parseOptions = { ecmaVersion: 2022, sourceType: "module" };
-  const sampleOp = `parse(own ${Math.round(source.length / 1024)}KB dist bundle).body.length`;
-  const driver = `${linkedStandalone ? 'import { parse } from "./acorn.mjs";' : ""}
-var __npmCompatChunks = ${chunkedStringArray(source)};
-var __npmCompatInput = "";
-for (var __npmCompatChunkIndex = 0; __npmCompatChunkIndex < __npmCompatChunks.length; __npmCompatChunkIndex++) {
-  __npmCompatInput += __npmCompatChunks[__npmCompatChunkIndex];
-}
-var __npmCompatOptions = { ecmaVersion: 2022, sourceType: "module" };
-
-/** @returns {number} */
-export function ${STANDALONE_STATIC_OPERATION_EXPORT}() {
-  return parse(__npmCompatInput, __npmCompatOptions).body.length;
-}
-
-/** @param {number} iterations */
-export function ${STANDALONE_BENCHMARK_EXPORT}(iterations) {
-  var checksum = 0;
-  for (var index = 0; index < iterations; index++) {
-    checksum += ${STANDALONE_STATIC_OPERATION_EXPORT}();
-  }
-  return checksum;
-}`;
-  return compileStandaloneLane({
-    source,
-    driver,
-    packageFileName: "acorn.mjs",
-    sampleOp,
-    nodeOperation: () => oracleMod.parse(source, parseOptions).body.length,
-    inlineDriver: !linkedStandalone,
-    staticOperationExport: STANDALONE_STATIC_OPERATION_EXPORT,
-  });
-}
-
-async function perfAcornStandaloneDynamic() {
-  const { entryModulePath } = setupAcorn();
-  const source = readFileSync(entryModulePath, "utf-8");
-  const oracleMod = await import(pathToFileURL(entryModulePath).href);
-  const parseOptions = { ecmaVersion: 2022, sourceType: "module" };
-  const sampleOp = `parse(runtime-suffixed own ${Math.round(source.length / 1024)}KB dist bundle).body.length`;
-  const driver = `${linkedStandalone ? 'import { parse } from "./acorn.mjs";' : ""}
-var __npmCompatChunks = ${chunkedStringArray(source)};
-var __npmCompatInput = "";
-for (var __npmCompatChunkIndex = 0; __npmCompatChunkIndex < __npmCompatChunks.length; __npmCompatChunkIndex++) {
-  __npmCompatInput += __npmCompatChunks[__npmCompatChunkIndex];
-}
-var __npmCompatOptions = { ecmaVersion: 2022, sourceType: "module" };
-
-/**
- * @param {number} iterations
- * @param {number} runtimeSeed
- */
-export function ${STANDALONE_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
-  var checksum = 0;
-  for (var index = 0; index < iterations; index++) {
-    var runtimeInput = __npmCompatInput + "\\n/* npm-compat-runtime:" + runtimeSeed + ":" + index + " */";
-    checksum += parse(runtimeInput, __npmCompatOptions).body.length;
-  }
-  return checksum;
-}`;
-  return compileStandaloneLane({
-    source,
-    driver,
-    packageFileName: "acorn.mjs",
-    sampleOp,
-    nodeOperation: (runtimeSeed, index) =>
-      oracleMod.parse(`${source}\n/* npm-compat-runtime:${runtimeSeed}:${index} */`, parseOptions).body.length,
-    inlineDriver: !linkedStandalone,
-    inputMode: "runtime-dynamic",
-    // The numeric seed enters only when the already-compiled Wasm export is
-    // invoked. It makes the parsed string depend on a post-compile value while
-    // keeping the complete test loop and result observation inside Wasm.
-    runtimeArgument: 3780,
-  });
-}
-
 async function perfAcorn() {
-  const jsHost = runJsHostLane ? await collectJsHostPerfLane(() => perfAcornJsHost()) : skippedPerfLane("js-host");
-  if (diagnosticsOnly) return jsHost;
-  const standalone = runStandaloneLane ? await perfAcornStandalone() : skippedPerfLane("standalone");
-  const standaloneDynamic = runStandaloneDynamicLane
-    ? await perfAcornStandaloneDynamic()
-    : skippedPerfLane("standalone", "runtime-dynamic");
-  return packagePerfRecord(
-    jsHost?.sampleOp ?? standalone?.sampleOp ?? "parse(own dist bundle).body.length",
-    jsHost ?? failedOptimizedPerfLane("js-host", "compile-error", "host compilation failed"),
-    standalone,
-    { standaloneDynamic },
-  );
+  const { entryModulePath } = setupAcorn();
+  const source = readFileSync(entryModulePath, "utf-8");
+  const oracleMod = await import(pathToFileURL(entryModulePath).href);
+  const parseOptions = { ecmaVersion: 2022, sourceType: "module" };
+  const kilobytes = Math.round(source.length / 1024);
+  const sampleOp = `parse(own ${kilobytes}KB dist bundle).body.length`;
+  const input = `import { parse } from "./acorn.mjs";
+
+function __npmCompatInput() {
+  var chunks = ${chunkedStringArray(source)};
+  var input = "";
+  for (var index = 0; index < chunks.length; index++) input += chunks[index];
+  return input;
+}
+`;
+  const lanes = {
+    "standalone-static": () =>
+      measurePreparedLane({
+        inputMode: "compile-time-static",
+        sampleOp,
+        program: packageDriverProgram(
+          "acorn.mjs",
+          source,
+          `${input}
+export function ${STANDALONE_STATIC_OPERATION_EXPORT}() {
+  return parse(__npmCompatInput(), { ecmaVersion: 2022, sourceType: "module" }).body.length;
+}`,
+          [{ name: STANDALONE_STATIC_OPERATION_EXPORT, arity: 0 }],
+        ),
+        staticOperationExport: STANDALONE_STATIC_OPERATION_EXPORT,
+        nodeOperation: () => oracleMod.parse(source, parseOptions).body.length,
+      }),
+    // The numeric seed enters only when the compiled export is invoked: the parsed string depends on a post-compile
+    // value while the whole loop and the result observation stay inside Wasm.
+    "standalone-dynamic": () =>
+      measurePreparedLane({
+        inputMode: "runtime-dynamic",
+        sampleOp: `parse(runtime-suffixed own ${kilobytes}KB dist bundle).body.length`,
+        program: packageDriverProgram(
+          "acorn.mjs",
+          source,
+          `${input}
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
+  var source = __npmCompatInput();
+  var options = { ecmaVersion: 2022, sourceType: "module" };
+  var checksum = 0;
+  for (var index = 0; index < iterations; index++) {
+    var runtimeInput = source + "\\n/* npm-compat-runtime:" + runtimeSeed + ":" + index + " */";
+    checksum += Number(parse(runtimeInput, options).body.length);
+  }
+  return checksum;
+}`,
+          [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 2 }],
+        ),
+        runtimeArgument: 3780,
+        nodeOperation: (runtimeSeed, index) =>
+          oracleMod.parse(`${source}\n/* npm-compat-runtime:${runtimeSeed}:${index} */`, parseOptions).body.length,
+      }),
+  };
+  return selectedPerfRecord(sampleOp, (lane) => lanes[lane]());
 }
 
-async function perfClsxJsHost() {
-  const { entryModulePath } = setupClsx();
-  const clsxSource = readFileSync(entryModulePath, "utf-8");
-  // Reuse one already-verified-equal op (see clsx-harness.mjs) as the
-  // representative perf workload — comparing timings on an op we've already
-  // confirmed produces IDENTICAL output keeps the comparison meaningful.
-  const op = CLSX_OPS.find((candidate) => candidate.name === CLSX_PERF_OP_NAME);
-  const epilogue = `
-export function ${op.name}(first, second) {
-  return clsx(first, second);
-}`;
-  const result = await compile(clsxSource + "\n" + epilogue, {
-    fileName: "clsx.mjs",
-    skipSemanticDiagnostics: true,
-    optimize: NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL,
-    ...(inspectWatFunctions?.length
-      ? {
-          emitWat: true,
-          emitWatOnlyFunctions: inspectWatFunctions,
-        }
-      : {}),
-  });
-  if (!result.success || !result.binary?.length)
-    return failedOptimizedPerfLane("js-host", "compile-error", firstCompileDiagnostic(result));
-  const optimizationFailure = npmPerfOptimizationFailure(result, NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL);
-  if (optimizationFailure) return failedOptimizedPerfLane("js-host", "optimization-error", optimizationFailure);
-  if (inspectWatFunctions?.length) {
-    console.log(`[npm-compat] clsx WAT (${inspectWatFunctions.join(", ")})\n${result.wat ?? "(unavailable)"}`);
-  }
-  const importObject = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, importObject);
-  importObject.__setInstance?.(instance);
-  const exp = npmCompatWrapExports(result, instance);
-  if (typeof exp[op.name] !== "function") return null;
-
-  const cjsEntryPath = entryModulePath.replace(/\/clsx\.mjs$/, "/clsx.js");
-  const { createRequire } = await import("node:module");
-  const nativeClsx = createRequire(import.meta.url)(cjsEntryPath).clsx;
-  const hostArguments = ["foo", "bar"];
-  const expected = nativeClsx(...hostArguments);
-  const actual = exp[op.name](...hostArguments);
-  if (actual !== expected) {
-    return failedOptimizedPerfLane(
-      "js-host",
-      "result-mismatch",
-      `clsx result mismatch: ${String(actual)} !== ${expected}`,
-      {
-        optimizationVerified: true,
-      },
-    );
-  }
-  const sampleOp = `${op.name}.length (host-owned arguments)`;
-  const moduleImports = WebAssembly.Module.imports(await WebAssembly.compile(result.binary)).map(
-    ({ module, name, kind }) => `${module}.${name}:${kind}`,
-  );
-
-  const measured = {
-    ...measureJsHostPerf(
-      sampleOp,
-      () => exp[op.name](...hostArguments).length,
-      () => nativeClsx(...hostArguments).length,
-    ),
-    binaryBytes: result.binary.length,
-    ...moduleImportMetadata(moduleImports),
-    expectedChecksum: expected.length,
-    actualChecksum: actual.length,
-    testCompiledToWasm: false,
-    target: "js-host",
-    ...verifiedOptimizationMetadata("js-host"),
-  };
-  if (!inspectConstantFloor) return measured;
-
-  const floorResult = await compile(`export function ${op.name}() { return ${JSON.stringify(expected)}; }`, {
-    fileName: "clsx-constant-floor.mjs",
-    skipSemanticDiagnostics: true,
-    optimize: NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL,
-  });
-  if (!floorResult.success || !floorResult.binary?.length) return measured;
-  const floorOptimizationFailure = npmPerfOptimizationFailure(floorResult, NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL);
-  if (floorOptimizationFailure) {
-    return failedOptimizedPerfLane("js-host", "optimization-error", floorOptimizationFailure, {
-      phase: "constant-floor",
-    });
-  }
-  const floorImports = {
-    env: {},
-    "wasm:js-string": jsString,
-    string_constants: buildStringConstants(floorResult.stringPool),
-    string_constants16: buildStringConstants16(floorResult.stringPool),
-  };
-  const { instance: floorInstance } = await WebAssembly.instantiate(floorResult.binary, floorImports);
-  floorImports.__setInstance?.(floorInstance);
-  const floorExports = wrapExports(floorInstance, { signatures: floorResult.exportSignatures });
-  const constantFloor = measureJsHostPerf(
-    `${op.name}_constant_floor`,
-    () => floorExports[op.name]().length,
-    () => nativeClsx(...hostArguments).length,
-  );
-  return {
-    ...measured,
-    constantFloor: {
-      ...constantFloor,
-      binaryBytes: floorResult.binary.length,
-    },
-  };
-}
-
-async function perfClsxStandalone() {
+async function perfClsx() {
   const { entryModulePath } = setupClsx();
   const source = readFileSync(entryModulePath, "utf-8");
   const op = CLSX_OPS.find((candidate) => candidate.name === CLSX_PERF_OP_NAME);
@@ -1289,209 +762,94 @@ async function perfClsxStandalone() {
   const nativeClsx = createRequire(import.meta.url)(cjsEntryPath).clsx;
   const nodeFn = new Function("clsx", op.code);
   const sampleOp = `${op.name}.length (driver compiled to Wasm)`;
-  const driver = `
-import { clsx } from "./clsx.mjs";
+  const lanes = {
+    "standalone-static": () =>
+      measurePreparedLane({
+        inputMode: "compile-time-static",
+        sampleOp,
+        program: packageDriverProgram(
+          "clsx.mjs",
+          source,
+          `import { clsx } from "./clsx.mjs";
 
-/** @param {number} iterations */
-export function ${STANDALONE_BENCHMARK_EXPORT}(iterations) {
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations) {
   var checksum = 0;
   for (var index = 0; index < iterations; index++) {
-    checksum += (${expression}).length;
+    checksum += Number((${expression}).length);
   }
   return checksum;
-}`;
-  return compileStandaloneLane({
-    source,
-    driver,
-    packageFileName: "clsx.mjs",
-    sampleOp,
-    nodeOperation: () => nodeFn(nativeClsx).length,
-  });
-}
+}`,
+          [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 1 }],
+        ),
+        nodeOperation: () => nodeFn(nativeClsx).length,
+      }),
+    "standalone-dynamic": () =>
+      measurePreparedLane({
+        inputMode: "runtime-dynamic",
+        sampleOp: `${CLSX_PERF_OP_NAME}.length (runtime-generated arguments; driver compiled to Wasm)`,
+        program: packageDriverProgram(
+          "clsx.mjs",
+          source,
+          `import { clsx } from "./clsx.mjs";
 
-async function perfClsxStandaloneDynamic() {
-  const { entryModulePath } = setupClsx();
-  const source = readFileSync(entryModulePath, "utf-8");
-  const cjsEntryPath = entryModulePath.replace(/\/clsx\.mjs$/, "/clsx.js");
-  const { createRequire } = await import("node:module");
-  const nativeClsx = createRequire(import.meta.url)(cjsEntryPath).clsx;
-  const sampleOp = `${CLSX_PERF_OP_NAME}.length (runtime-generated arguments; driver compiled to Wasm)`;
-  const driver = `
-import { clsx } from "./clsx.mjs";
-
-/**
- * @param {number} iterations
- * @param {number} runtimeSeed
- */
-export function ${STANDALONE_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
   var checksum = 0;
   for (var index = 0; index < iterations; index++) {
     var first = "foo-" + runtimeSeed + "-" + index;
-    checksum += clsx(first, "bar").length;
+    checksum += Number(clsx(first, "bar").length);
   }
   return checksum;
-}`;
-  return compileStandaloneLane({
-    source,
-    driver,
-    packageFileName: "clsx.mjs",
-    sampleOp,
-    nodeOperation: (runtimeSeed, index) => nativeClsx(`foo-${runtimeSeed}-${index}`, "bar").length,
-    inputMode: "runtime-dynamic",
-    runtimeArgument: 3748,
-  });
-}
-
-async function perfClsx() {
-  const jsHost = runJsHostLane ? await collectJsHostPerfLane(() => perfClsxJsHost()) : skippedPerfLane("js-host");
-  const standalone = runStandaloneLane ? await perfClsxStandalone() : skippedPerfLane("standalone");
-  const standaloneDynamic = runStandaloneDynamicLane
-    ? await perfClsxStandaloneDynamic()
-    : skippedPerfLane("standalone", "runtime-dynamic");
-  return packagePerfRecord(
-    jsHost?.sampleOp ?? standalone?.sampleOp ?? standaloneDynamic?.sampleOp ?? `${CLSX_PERF_OP_NAME}.length`,
-    jsHost ?? failedOptimizedPerfLane("js-host", "compile-error", "host compilation failed"),
-    standalone,
-    { standaloneDynamic },
-  );
-}
-
-async function perfCookieJsHost() {
-  const { entryModulePath } = setupCookie();
-  const cookieSource = readFileSync(entryModulePath, "utf-8");
-  const result = await compile(cookieSource, {
-    fileName: "index.js",
-    skipSemanticDiagnostics: true,
-    optimize: NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL,
-    ...(inspectWatFunctions?.length
-      ? {
-          emitWat: true,
-          emitWatOnlyFunctions: inspectWatFunctions,
-        }
-      : {}),
-  });
-  if (!result.success || !result.binary?.length)
-    return failedOptimizedPerfLane("js-host", "compile-error", firstCompileDiagnostic(result));
-  const optimizationFailure = npmPerfOptimizationFailure(result, NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL);
-  if (optimizationFailure) return failedOptimizedPerfLane("js-host", "optimization-error", optimizationFailure);
-  if (inspectWatFunctions?.length) {
-    console.log(`[npm-compat] cookie WAT (${inspectWatFunctions.join(", ")})\n${result.wat ?? "(unavailable)"}`);
-  }
-  const importObject = result.importObject ?? {};
-  // A heavier, realistic multi-attribute Cookie header (8 pairs) rather than
-  // the harness's minimal correctness fixtures.
-  const header = "a=1; b=2; c=3; d=4; e=5; f=6; g=7; h=8";
-  let boundaryCensus;
-  if (inspectBoundaries) {
-    const { instrumented, importCalls, callbackCalls } = instrumentImports(importObject);
-    const { instance: probeInstance } = await WebAssembly.instantiate(result.binary, instrumented);
-    instrumented.__setInstance?.(probeInstance);
-    const probeExports = npmCompatWrapExports(result, probeInstance);
-    const snapshot = (jsToWasmExportCalls) => ({
-      wrapperCalls: 1,
-      jsToWasmExportCalls,
-      wasmToHostCalls: [...importCalls.values()].reduce((sum, count) => sum + count, 0),
-      hostToWasmCallbacks: [...callbackCalls.values()].reduce((sum, count) => sum + count, 0),
-      imports: Object.fromEntries([...importCalls].sort(([a], [b]) => a.localeCompare(b))),
-      callbacks: Object.fromEntries([...callbackCalls].sort(([a], [b]) => a.localeCompare(b))),
-    });
-    importCalls.clear();
-    callbackCalls.clear();
-    probeExports.parseCookie(header);
-    boundaryCensus = {
-      firstCall: snapshot(1),
-      identicalInput: null,
-    };
-    importCalls.clear();
-    callbackCalls.clear();
-    probeExports.parseCookie(header);
-    boundaryCensus.identicalInput = snapshot(1);
-  }
-  const { instance } = await WebAssembly.instantiate(result.binary, importObject);
-  importObject.__setInstance?.(instance);
-  const exp = npmCompatWrapExports(result, instance);
-  if (typeof exp.parseCookie !== "function") return null;
-
-  const nativeModule = await import(pathToFileURL(entryModulePath).href);
-  const observe = (parsed) => (parsed.a === "1" && parsed.h === "8" ? 1 : 0);
-  const expectedChecksum = observe(nativeModule.parseCookie(header));
-  const actualChecksum = observe(exp.parseCookie(header));
-  if (actualChecksum !== expectedChecksum) {
-    return failedOptimizedPerfLane(
-      "js-host",
-      "result-mismatch",
-      `cookie checksum mismatch: ${actualChecksum} !== ${expectedChecksum}`,
-      { optimizationVerified: true },
-    );
-  }
-  const sampleOp = "parseCookie(8-pair header); verify a/h";
-  const moduleImports = WebAssembly.Module.imports(await WebAssembly.compile(result.binary)).map(
-    ({ module, name, kind }) => `${module}.${name}:${kind}`,
-  );
-  return {
-    ...measureJsHostPerf(
-      sampleOp,
-      () => observe(exp.parseCookie(header)),
-      () => observe(nativeModule.parseCookie(header)),
-    ),
-    binaryBytes: result.binary.length,
-    ...moduleImportMetadata(moduleImports),
-    expectedChecksum,
-    actualChecksum,
-    testCompiledToWasm: false,
-    target: "js-host",
-    ...verifiedOptimizationMetadata("js-host"),
-    ...(boundaryCensus ? { boundaryCensus } : {}),
+}`,
+          [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 2 }],
+        ),
+        runtimeArgument: 3748,
+        nodeOperation: (runtimeSeed, index) => nativeClsx(`foo-${runtimeSeed}-${index}`, "bar").length,
+      }),
   };
+  return selectedPerfRecord(sampleOp, (lane) => lanes[lane]());
 }
 
-async function perfCookieStandalone() {
+async function perfCookie() {
   const { entryModulePath } = setupCookie();
   const source = readFileSync(entryModulePath, "utf-8");
   const nativeModule = await import(pathToFileURL(entryModulePath).href);
   const header = "a=1; b=2; c=3; d=4; e=5; f=6; g=7; h=8";
   const sampleOp = "parseCookie(8-pair header); verify a/h";
-  const driver = `
-import { parseCookie } from "./cookie.js";
+  const lanes = {
+    "standalone-static": () =>
+      measurePreparedLane({
+        inputMode: "compile-time-static",
+        sampleOp,
+        program: packageDriverProgram(
+          "cookie.js",
+          source,
+          `import { parseCookie } from "./cookie.js";
 
-function cookieOperation() {
-  var parsed = parseCookie(${JSON.stringify(header)});
-  return parsed.a === "1" && parsed.h === "8" ? 1 : 0;
-}
-
-/** @param {number} iterations */
-export function ${STANDALONE_BENCHMARK_EXPORT}(iterations) {
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations) {
   var checksum = 0;
   for (var index = 0; index < iterations; index++) {
-    checksum += cookieOperation();
+    var parsed = parseCookie(${JSON.stringify(header)});
+    checksum += parsed.a === "1" && parsed.h === "8" ? 1 : 0;
   }
   return checksum;
-}`;
-  return compileStandaloneLane({
-    source,
-    driver,
-    packageFileName: "cookie.js",
-    sampleOp,
-    nodeOperation: () => {
-      const parsed = nativeModule.parseCookie(header);
-      return parsed.a === "1" && parsed.h === "8" ? 1 : 0;
-    },
-  });
-}
+}`,
+          [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 1 }],
+        ),
+        nodeOperation: () => {
+          const parsed = nativeModule.parseCookie(header);
+          return parsed.a === "1" && parsed.h === "8" ? 1 : 0;
+        },
+      }),
+    "standalone-dynamic": () =>
+      measurePreparedLane({
+        inputMode: "runtime-dynamic",
+        sampleOp: "parseCookie(8-pair runtime-generated header); verify a/h",
+        program: packageDriverProgram(
+          "cookie.js",
+          source,
+          `import { parseCookie } from "./cookie.js";
 
-async function perfCookieStandaloneDynamic() {
-  const { entryModulePath } = setupCookie();
-  const source = readFileSync(entryModulePath, "utf-8");
-  const nativeModule = await import(pathToFileURL(entryModulePath).href);
-  const sampleOp = "parseCookie(8-pair runtime-generated header); verify a/h";
-  const driver = `
-import { parseCookie } from "./cookie.js";
-
-/**
- * @param {number} iterations
- * @param {number} runtimeSeed
- */
-export function ${STANDALONE_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
   var checksum = 0;
   for (var index = 0; index < iterations; index++) {
     var first = "" + (runtimeSeed + index);
@@ -1500,151 +858,34 @@ export function ${STANDALONE_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
     checksum += parsed.a === first && parsed.h === "8" ? 1 : 0;
   }
   return checksum;
-}`;
-  return compileStandaloneLane({
-    source,
-    driver,
-    packageFileName: "cookie.js",
-    sampleOp,
-    nodeOperation: (runtimeSeed, index) => {
-      const first = String(runtimeSeed + index);
-      const parsed = nativeModule.parseCookie(`a=${first}; b=2; c=3; d=4; e=5; f=6; g=7; h=8`);
-      return parsed.a === first && parsed.h === "8" ? 1 : 0;
-    },
-    inputMode: "runtime-dynamic",
-    runtimeArgument: 3751,
-  });
-}
-
-async function perfCookie() {
-  const jsHost = runJsHostLane ? await collectJsHostPerfLane(() => perfCookieJsHost()) : skippedPerfLane("js-host");
-  const standalone = runStandaloneLane ? await perfCookieStandalone() : skippedPerfLane("standalone");
-  const standaloneDynamic = runStandaloneDynamicLane
-    ? await perfCookieStandaloneDynamic()
-    : skippedPerfLane("standalone", "runtime-dynamic");
-  return packagePerfRecord(
-    jsHost?.sampleOp ?? standalone?.sampleOp ?? standaloneDynamic?.sampleOp ?? "parseCookie(8-pair header); verify a/h",
-    jsHost ?? failedOptimizedPerfLane("js-host", "compile-error", "host compilation failed"),
-    standalone,
-    { standaloneDynamic },
-  );
-}
-
-function litWhenModule() {
-  const implementation = setupLitImplementation();
-  const packageRecord = implementation.packages.find((entry) => entry.name === "lit-html");
-  if (!packageRecord) throw new Error("[npm-compat] pinned lit-html implementation is missing");
-  const entryModulePath = join(packageRecord.packageDir, "directives", "when.js");
-  return { entryModulePath, source: readFileSync(entryModulePath, "utf-8") };
-}
-
-async function perfLitJsHost() {
-  const { entryModulePath, source } = litWhenModule();
-  const compileStarted = performance.now();
-  const result = await compile(
-    `${source}\nexport function ${LIT_WHEN_PERF_EXPORT}(condition, truthy, falsy) { return n(condition, truthy, falsy); }`,
-    {
-      fileName: "when.js",
-      skipSemanticDiagnostics: true,
-      optimize: NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL,
-    },
-  );
-  const compileDurationMs = performance.now() - compileStarted;
-  if (!result.success || !result.binary?.length)
-    return failedOptimizedPerfLane("js-host", "compile-error", firstCompileDiagnostic(result));
-  const optimizationFailure = npmPerfOptimizationFailure(result, NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL);
-  if (optimizationFailure) return failedOptimizedPerfLane("js-host", "optimization-error", optimizationFailure);
-  if (inspectBinaryPath) {
-    writeFileSync(inspectBinaryPath, result.binary);
-    console.log(`[npm-compat] wrote lit JS-host binary to ${inspectBinaryPath}`);
-  }
-
-  const importObject = result.importObject ?? {};
-  const module = await WebAssembly.compile(result.binary);
-  const moduleImports = WebAssembly.Module.imports(module).map(
-    ({ module: namespace, name, kind }) => `${namespace}.${name}:${kind}`,
-  );
-  const instance = await WebAssembly.instantiate(module, importObject);
-  importObject.__setInstance?.(instance);
-  const exports = npmCompatWrapExports(result, instance.exports);
-  if (typeof exports[LIT_WHEN_PERF_EXPORT] !== "function") return null;
-
-  const nativeModule = await import(pathToFileURL(entryModulePath).href);
-  const truthy = () => 7;
-  const falsy = () => 11;
-  const expectedChecksum = nativeModule.when(true, truthy, falsy);
-  const actualChecksum = exports[LIT_WHEN_PERF_EXPORT](true, truthy, falsy);
-  if (!Object.is(actualChecksum, expectedChecksum)) {
-    return failedOptimizedPerfLane(
-      "js-host",
-      "result-mismatch",
-      `lit when checksum mismatch: ${String(actualChecksum)} !== ${String(expectedChecksum)}`,
-      { optimizationVerified: true },
-    );
-  }
-  const sampleOp = "select one of two runtime-owned callbacks";
-  return {
-    ...measureJsHostPerf(
-      sampleOp,
-      () => exports[LIT_WHEN_PERF_EXPORT](true, truthy, falsy),
-      () => nativeModule.when(true, truthy, falsy),
-    ),
-    compileDurationMs,
-    binaryBytes: result.binary.length,
-    ...moduleImportMetadata(moduleImports),
-    expectedChecksum,
-    actualChecksum,
-    testCompiledToWasm: false,
-    target: "js-host",
-    ...verifiedOptimizationMetadata("js-host"),
+}`,
+          [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 2 }],
+        ),
+        runtimeArgument: 3751,
+        nodeOperation: (runtimeSeed, index) => {
+          const first = String(runtimeSeed + index);
+          const parsed = nativeModule.parseCookie(`a=${first}; b=2; c=3; d=4; e=5; f=6; g=7; h=8`);
+          return parsed.a === first && parsed.h === "8" ? 1 : 0;
+        },
+      }),
   };
-}
-
-async function perfLit() {
-  const jsHost = runJsHostLane ? await collectJsHostPerfLane(() => perfLitJsHost()) : skippedPerfLane("js-host");
-  const standalone = {
-    ...skippedPerfLane("standalone"),
-    reason: "the pinned Lit callback probe currently covers the JS-host lane only",
-  };
-  const standaloneDynamic = {
-    ...skippedPerfLane("standalone", "runtime-dynamic"),
-    reason: "the pinned Lit callback probe currently covers the JS-host lane only",
-  };
-  return packagePerfRecord(
-    jsHost?.sampleOp ?? standalone?.sampleOp ?? standaloneDynamic?.sampleOp ?? "select one of two callbacks",
-    jsHost ?? failedOptimizedPerfLane("js-host", "compile-error", "host compilation failed"),
-    standalone,
-    { standaloneDynamic },
-  );
+  return selectedPerfRecord(sampleOp, (lane) => lanes[lane]());
 }
 
 // ---------------------------------------------------------------------------
-// Generic npm-package performance probes
+// Generic npm-package lanes: the generated driver is placed next to the
+// extracted package so its real dependency graph is resolved, and each lane
+// gets its own driver so a static lane cannot be contaminated by the dynamic
+// export.
 // ---------------------------------------------------------------------------
-// The older Acorn/clsx/cookie probes intentionally retain their package
-// specific diagnostics.  Every other package uses the same project compiler
-// path here: the generated driver is placed next to the extracted package so
-// its real dependency graph is resolved, and each lane gets a separate driver
-// so a static lane cannot be contaminated by the dynamic export.
-const GENERIC_PERF_RUNTIME_SEED = 4381;
-
-async function collectJsHostPerfLane(run) {
-  try {
-    return (await run()) ?? failedOptimizedPerfLane("js-host", "runtime-error", "probe returned no result");
-  } catch (error) {
-    return failedOptimizedPerfLane("js-host", "runtime-error", renderHarnessThrownText(error));
+function packagePerfFailure(spec, diagnostic) {
+  const lanes = {};
+  for (const { lane, key, inputMode } of STANDALONE_PERF_LANES) {
+    lanes[key] = SELECTED_PERF_LANES[lane]
+      ? failedLane(inputMode, "compile-error", diagnostic, { phase: "setup" })
+      : skippedPerfLane("standalone", inputMode);
   }
-}
-
-function packagePerfFailure(spec, diagnostic, status = "compile-error") {
-  const jsHost = runJsHostLane ? failedOptimizedPerfLane("js-host", status, diagnostic) : skippedPerfLane("js-host");
-  const standalone = runStandaloneLane
-    ? failedOptimizedPerfLane("standalone", status, diagnostic)
-    : skippedPerfLane("standalone");
-  const standaloneDynamic = runStandaloneDynamicLane
-    ? failedOptimizedPerfLane("standalone", status, diagnostic, { inputMode: "runtime-dynamic" })
-    : skippedPerfLane("standalone", "runtime-dynamic");
-  return packagePerfRecord(spec.sampleOp, jsHost, standalone, { standaloneDynamic });
+  return packagePerfRecord(spec.sampleOp, lanes);
 }
 
 function packageSpecifierFor(setup) {
@@ -1652,249 +893,25 @@ function packageSpecifierFor(setup) {
   return `./${entry.replace(/^\.\//, "")}`;
 }
 
-/**
- * (#6779) `result.importObject` is built with the library's fail-closed
- * dynamic-code default (`deny`). The perf lanes measure packages as they always
- * ran — lodash's root detection reaches `Function("return this")()` — so build
- * the same import object with the explicit `hostEval` policy.
- */
-function npmCompatHostImportObject(result, rootModule) {
-  const options = { dynamicCode: "hostEval" };
-  const imports = buildCompiledImports(result, undefined, options);
-  // (#6749) The native-first lane compiles eval-shaped spellings against the
-  // `js2wasm:runtime-eval` seam instead of a host accelerator; link the cached
-  // provider exactly as the test262 lane does (a no-op when nothing imports
-  // it). Before the linked providers:
-  // they inherit this import object and may carry the seam themselves.
-  attachConditionalImportNamespaces(rootModule ?? new WebAssembly.Module(result.binary), imports, {
-    linkedProviderModules: (result.linkedModules ?? []).map((artifact) => new WebAssembly.Module(artifact.binary)),
-    providerLabel: "npm-compat",
-  });
-  if (result.linkedModules?.length) instantiateLinkedProviders(result.linkedModules, imports, { options });
-  return imports;
-}
-
-/**
- * (#6749) Wrap a JS-host lane's exports. A native-first (regime) build presents
- * its objects at the boundary through the export boundary policies the compile
- * result carries — without them a returned object reaches JS as `{}` and every
- * checksum over a parsed object reads 0 (cookie/hono/redux). (#6979) Every
- * WasmGC build is a regime build.
- */
-function npmCompatWrapExports(result, instanceOrExports) {
-  return wrapCompiledExports(result, instanceOrExports);
-}
-
-async function compileNpmCompatPerfLane({ setup, spec, lane, compileOptions }) {
-  const target = lane === "js-host" ? "gc" : "standalone";
-  const driverPath = join(setup.root, `.js2-npm-compat-perf-${lane}.mjs`);
-  const packageSpecifier = packageSpecifierFor(setup);
-  writeFileSync(driverPath, buildNpmCompatPerfDriver(spec, packageSpecifier, lane));
-  // (#6851) Every bounded child marks codegen, the js-host one too, so
-  // its overrun says where the budget went (a no-op outside a lane child).
-  markLanePhase("codegen");
-  const compileStarted = performance.now();
-  let result;
-  try {
-    result = await compileProject(driverPath, {
-      allowJs: true,
-      skipSemanticDiagnostics: true,
-      ...(compileOptions ?? {}),
-      // Project graphs can initialize package singletons while they are being
-      // instantiated.  Defer that start work until the generated import
-      // object has wired the instance, for both host and standalone lanes.
-      deferTopLevelInit: true,
-      ...(target === "gc" ? { platform: "node" } : {}),
-      // The report owns its deployment tier. Per-package compatibility
-      // options may not silently change the artifact being compared.
-      target,
-      // Standalone lanes instantiate with zero imports: no runtime-eval provider.
-      ...(target === "standalone" ? { runtimeEvalProvider: false } : {}),
-      // (#6742) Standalone lanes run wasm-opt themselves, under the size/time
-      // budget, so the level that produced the artifact is known and recorded.
-      optimize: target === "standalone" ? false : npmCompatOptimizationLevel("js-host"),
-      preserveDebugNames,
-    });
-  } catch (error) {
-    return {
-      failure: failedOptimizedPerfLane(
-        target === "gc" ? "js-host" : "standalone",
-        "compile-error",
-        error instanceof Error ? error.message : String(error),
-        lane === "standalone-dynamic" ? { inputMode: "runtime-dynamic" } : {},
-      ),
-    };
-  }
-  let compileDurationMs = performance.now() - compileStarted;
-  if (!result.success || !result.binary?.length) {
-    return {
-      failure: failedOptimizedPerfLane(
-        target === "gc" ? "js-host" : "standalone",
-        "compile-error",
-        firstCompileDiagnostic(result),
-        {
-          ...(lane === "standalone-dynamic" ? { inputMode: "runtime-dynamic" } : {}),
-          compileDurationMs,
-        },
-      ),
-    };
-  }
-  const placement = target === "standalone" ? "standalone" : "js-host";
-  let laneOptimization;
-  if (target === "standalone") {
-    writeUnoptimizedInspectBinary(result);
-    const optimized = await optimizeStandaloneLaneBinary(result.binary, {
-      optimize: optimizeBinaryAsync,
-      requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
-      deadline: standaloneOptimizationDeadline(),
-      preserveNames: preserveDebugNames,
-      onAttempt: ({ level, timeoutMs }) => markLanePhase(`wasm-opt -O${level} (limit ${timeoutMs} ms)`),
-    });
-    result.binary = optimized.binary;
-    laneOptimization = optimized.metadata;
-    compileDurationMs = performance.now() - compileStarted;
-    markLanePhase(`instantiate and measure (optimized at -O${laneOptimization.optimizationLevel})`);
-  }
-  const optimizationFailure = npmPerfOptimizationFailure(result, npmCompatOptimizationLevel(placement));
-  if (optimizationFailure) {
-    writeUnoptimizedInspectBinary(result);
-    return {
-      failure: failedOptimizedPerfLane(placement, "optimization-error", optimizationFailure, {
-        ...(lane === "standalone-dynamic" ? { inputMode: "runtime-dynamic" } : {}),
-        compileDurationMs,
-        optimizationVerified: false,
-      }),
-    };
-  }
-  const optimizationOmittedPasses = npmPerfOptimizationOmittedPasses(result, npmCompatOptimizationLevel(placement));
-  const optimizationMetadata =
-    laneOptimization ??
-    verifiedOptimizationMetadata(placement, {
-      ...(optimizationOmittedPasses.length > 0 ? { optimizationOmittedPasses } : {}),
-    });
-
-  let module;
-  const moduleCompileStarted = performance.now();
-  try {
-    module = await WebAssembly.compile(result.binary);
-  } catch (error) {
-    return {
-      failure: failedOptimizedPerfLane(
-        target === "gc" ? "js-host" : "standalone",
-        "validation-error",
-        error instanceof Error ? error.message : String(error),
-        {
-          ...(lane === "standalone-dynamic" ? { inputMode: "runtime-dynamic" } : {}),
-          ...optimizationMetadata,
-          compileDurationMs,
-          binaryBytes: result.binary.length,
-        },
-      ),
-    };
-  }
-  const moduleCompileDurationMs = performance.now() - moduleCompileStarted;
-  const moduleImports = WebAssembly.Module.imports(module).map(
-    ({ module: namespace, name, kind }) => `${namespace}.${name}:${kind}`,
-  );
-  if (target === "standalone" && moduleImports.length > 0) {
-    return {
-      failure: failedOptimizedPerfLane(
-        "standalone",
-        "host-import-error",
-        `standalone binary retained ${moduleImports.length} host import(s)`,
-        {
-          inputMode: lane === "standalone-dynamic" ? "runtime-dynamic" : "compile-time-static",
-          ...optimizationMetadata,
-          compileDurationMs,
-          moduleCompileDurationMs,
-          binaryBytes: result.binary.length,
-          ...moduleImportMetadata(moduleImports),
-        },
-      ),
-    };
-  }
-
-  let instance;
-  const instantiateStarted = performance.now();
-  try {
-    const importObject = target === "standalone" ? {} : npmCompatHostImportObject(result, module);
-    instance = await WebAssembly.instantiate(module, importObject);
-    importObject.setInstance?.(instance);
-    const init = instance.exports.__module_init;
-    if (typeof init === "function") init();
-  } catch (error) {
-    return {
-      failure: failedOptimizedPerfLane(
-        target === "gc" ? "js-host" : "standalone",
-        "runtime-error",
-        renderModuleInitThrow(error, instance),
-        {
-          inputMode:
-            lane === "standalone-dynamic"
-              ? "runtime-dynamic"
-              : target === "gc"
-                ? "runtime-dynamic"
-                : "compile-time-static",
-          phase: instance ? "module-init" : "instantiate",
-          ...optimizationMetadata,
-          compileDurationMs,
-          moduleCompileDurationMs,
-          binaryBytes: result.binary.length,
-          ...moduleImportMetadata(moduleImports),
-        },
-      ),
-    };
-  }
-  const exports = target === "standalone" ? instance.exports : npmCompatWrapExports(result, instance);
-  return {
-    result,
-    exports,
-    // (#6672) The thrown-value renderer reads `instance.exports.__exn_tag`;
-    // handing it `exports` (as the checksum/measure catches did) meant the
-    // payload was never decoded and every such throw read
-    // `[object WebAssembly.Exception]`.
-    instance,
-    moduleImports,
-    compileDurationMs,
-    moduleCompileDurationMs,
-    instantiateDurationMs: performance.now() - instantiateStarted,
-    optimizationMetadata,
-  };
-}
-
-/**
- * (#6661, #6666) Render a module-init throw for a generic npm-compat lane.
- * Since #6666 every standalone/WASI module that can throw publishes an
- * `__exn_render_*` pair — the full `__any_to_string` renderer when the source
- * has a `throw`, else a lite one that renders the compiler-synthesized
- * `$Error_struct` / string payloads (e.g. "ReferenceError: require is not
- * defined", a null-guard "TypeError: … at L:C"). So an opaque label that
- * survives means either an older binary without the pair, or a payload that is
- * neither an Error nor a string reaching the lite renderer; name which.
- */
-function renderModuleInitThrow(error, instance) {
-  const text = renderHarnessThrownText(error, instance);
-  if (!instance || !text.includes("non-stringifiable payload")) return text;
-  if (typeof instance.exports?.__exn_render_prepare === "function") {
-    return `${text}: the payload is not an Error or string the module's renderer can read (see #6666)`;
-  }
-  return `${text}: the module publishes no __exn_render_* exports (see #6666)`;
-}
-
 const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-report.mjs");
+/**
+ * Wall-clock budget of one generic package lane's child: its Prepared compile, wasm-opt and measurement. The child's
+ * fixed cost (tsx start, resolve, a refusing Prepared compile) measured at most 33 s (#8054); raise it per package from
+ * a measured child time once a graph compiles and overruns.
+ */
+const PERF_LANE_BUDGET_MS = 120_000;
 
 /**
- * (#6661, #6660, #6851) Measure one package's lane (`standalone-static`,
- * `standalone-dynamic` or `js-host`) in a child process with a
- * wall-clock budget. Used when the JS-host package-entry gate failed: the
+ * (#6661, #6660, #6851) Measure one package's lane (`standalone-static` or
+ * `standalone-dynamic`) in a child process with a wall-clock budget. The
  * in-process lane has no budget and shares the generator's heap, and a graph
- * that exhausted the host harness (TypeScript, webpack, jsdom, ...) would
- * otherwise stall — or, out of memory, kill — the whole refresh. Returns the
- * child's lane record verbatim, or a failed lane naming the budget overrun /
- * heap exhaustion / child failure — never the host lane's diagnostic.
+ * that exhausts the compiler (TypeScript, webpack, jsdom, ...) would otherwise
+ * stall — or, out of memory, kill — the whole refresh. Returns the child's lane
+ * record verbatim, or a failed lane naming the budget overrun / heap
+ * exhaustion / child failure.
  */
 function perfLaneInChild(name, lane, budgetMs) {
-  const { key, inputMode, placement } = CHILD_PERF_LANES.find((entry) => entry.lane === lane);
+  const { key, inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
   const partial = join(ROOT, ".tmp", "npm-compat-lane", `${name}-${lane}-${process.pid}.json`);
   const args = ["--import", "tsx", NPM_COMPAT_REPORT_SCRIPT, "--only", name, "--no-write", "--perf-only"];
   args.push("--lane", lane, "--partial-output", partial, "--lane-budget-ms", String(budgetMs));
@@ -1907,15 +924,12 @@ function perfLaneInChild(name, lane, budgetMs) {
     timeout: budgetMs,
     killSignal: "SIGKILL",
   });
-  const extra = { inputMode, compileDurationMs: performance.now() - started };
+  const extra = { compileDurationMs: performance.now() - started };
   const marker = takeLanePhase(partial);
   if (child.error?.code === "ETIMEDOUT") {
     rmSync(partial, { force: true });
     const overrun = laneBudgetOverrun(lane, budgetMs, marker);
-    return failedOptimizedPerfLane(placement, "compile-error", overrun.diagnostic, {
-      ...extra,
-      phase: overrun.phase,
-    });
+    return failedLane(inputMode, "compile-error", overrun.diagnostic, { ...extra, phase: overrun.phase });
   }
   try {
     const record = JSON.parse(readFileSync(partial, "utf-8")).packages?.find((entry) => entry.name === name)?.perf
@@ -1931,281 +945,66 @@ function perfLaneInChild(name, lane, budgetMs) {
     signal: child.signal,
     output: `${child.stderr ?? ""}${child.stdout ?? ""}`,
   });
-  return failedOptimizedPerfLane(placement, "compile-error", diagnostic, extra);
+  return failedLane(inputMode, "compile-error", diagnostic, extra);
 }
 
-async function perfNpmCompatPackage(name, { setupFactory, report, compileOptions } = {}) {
+async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const spec = getNpmCompatPerfSpec(name);
 
   let setup;
   try {
     setup = setupFactory();
   } catch (error) {
-    return packagePerfFailure(spec, error instanceof Error ? error.message : String(error));
+    return packagePerfFailure(spec, errorText(error));
   }
+  // (#6660) Without the native module there is no checksum oracle. Each lane still runs its own compile so the
+  // record shows ITS compile status, and only the unmeasurable checksum is attributed to the missing oracle.
   let nativeModule;
-  let nativeImportFailure = null;
+  let oracleFailure;
   try {
     nativeModule = await import(pathToFileURL(setup.entryModulePath).href);
   } catch (error) {
-    nativeImportFailure = `native package import failed: ${error instanceof Error ? error.message : String(error)}`;
+    oracleFailure = `native package import failed: ${errorText(error)}`;
   }
-  // (#6660) Without the native module there is no checksum oracle. The JS-host
-  // lanes keep reporting that as their failure; a standalone lane still runs
-  // its own compile so the record shows ITS compile status, and only the
-  // unmeasurable checksum is attributed to the missing oracle.
-  const oracleUnavailable = (compiled, inputMode) =>
-    failedOptimizedPerfLane(
-      "standalone",
-      "oracle-unavailable",
-      `standalone lane compiled (${compiled.result.binary.length} bytes) but cannot be checked: ${nativeImportFailure}`,
-      {
-        phase: "checksum",
-        inputMode,
-        ...compiled.optimizationMetadata,
-        compileDurationMs: compiled.compileDurationMs,
-        binaryBytes: compiled.result.binary.length,
-        ...moduleImportMetadata(compiled.moduleImports),
-      },
-    );
 
-  const runHost = async (lane = "js-host") => {
-    const compiled = await compileNpmCompatPerfLane({ setup, spec, lane, compileOptions });
-    if (compiled.failure) return compiled.failure;
-    const input = spec.dynamicInput(spec.staticInput, GENERIC_PERF_RUNTIME_SEED, 0);
-    let expectedChecksum;
-    let actualChecksum;
+  const measureLane = async (lane) => {
+    const { inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
+    const dynamic = inputMode === "runtime-dynamic";
+    let program;
     try {
-      expectedChecksum = spec.nativeOperation(nativeModule, input);
-      actualChecksum = compiled.exports.__npmCompatPerf(input);
-    } catch (error) {
-      return failedOptimizedPerfLane("js-host", "runtime-error", renderHarnessThrownText(error), {
-        phase: "checksum",
-        optimizationVerified: true,
-        inputMode: "runtime-dynamic",
-        compileDurationMs: compiled.compileDurationMs,
-        binaryBytes: compiled.result.binary.length,
-        ...moduleImportMetadata(compiled.moduleImports),
-      });
-    }
-    if (!Object.is(actualChecksum, expectedChecksum)) {
-      return failedOptimizedPerfLane(
-        "js-host",
-        "result-mismatch",
-        `checksum mismatch: Wasm ${String(actualChecksum)}, Node ${String(expectedChecksum)}`,
-        { expectedChecksum, actualChecksum, optimizationVerified: true },
-      );
-    }
-    let wasmIndex = 0;
-    let nodeIndex = 0;
-    let measured;
-    try {
-      measured = measureJsHostPerf(
-        spec.sampleOp,
-        () =>
-          compiled.exports.__npmCompatPerf(spec.dynamicInput(spec.staticInput, GENERIC_PERF_RUNTIME_SEED, wasmIndex++)),
-        () =>
-          spec.nativeOperation(
-            nativeModule,
-            spec.dynamicInput(spec.staticInput, GENERIC_PERF_RUNTIME_SEED, nodeIndex++),
-          ),
+      program = resolvedDriverProgram(
+        setup.root,
+        lane,
+        buildNpmCompatPerfDriver(spec, packageSpecifierFor(setup), lane),
       );
     } catch (error) {
-      return failedOptimizedPerfLane("js-host", "runtime-error", renderHarnessThrownText(error), {
-        phase: "measure",
-        optimizationVerified: true,
-        inputMode: "runtime-dynamic",
-        compileDurationMs: compiled.compileDurationMs,
-        binaryBytes: compiled.result.binary.length,
-        ...moduleImportMetadata(compiled.moduleImports),
-      });
+      return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
     }
-    return {
-      ...measured,
-      compileDurationMs: compiled.compileDurationMs,
-      moduleCompileDurationMs: compiled.moduleCompileDurationMs,
-      instantiateDurationMs: compiled.instantiateDurationMs,
-      binaryBytes: compiled.result.binary.length,
-      ...moduleImportMetadata(compiled.moduleImports),
-      expectedChecksum,
-      actualChecksum,
-      testCompiledToWasm: false,
-      target: "js-host",
-      ...compiled.optimizationMetadata,
-    };
+    const record = await measurePreparedLane({
+      inputMode,
+      sampleOp: spec.sampleOp,
+      program,
+      ...(dynamic ? { runtimeArgument: GENERIC_PERF_RUNTIME_SEED } : {}),
+      ...(oracleFailure ? { oracleFailure } : {}),
+      nodeOperation: dynamic
+        ? (seed, index) => spec.nativeOperation(nativeModule, spec.dynamicInput(spec.staticInput, seed, index))
+        : () => spec.nativeOperation(nativeModule, spec.staticInput),
+    });
+    return record.status === "compile-error"
+      ? { ...record, diagnostic: labelDriverShapeRefusal(spec, record.diagnostic) }
+      : record;
   };
 
-  const runStatic = async () => {
-    const compiled = await compileNpmCompatPerfLane({ setup, spec, lane: "standalone-static", compileOptions });
-    if (compiled.failure) return compiled.failure;
-    if (nativeImportFailure) return oracleUnavailable(compiled, "compile-time-static");
-    let expectedChecksum;
-    let actualChecksum;
-    try {
-      expectedChecksum = spec.nativeOperation(nativeModule, spec.staticInput);
-      actualChecksum = compiled.exports.__npmCompatStandaloneBenchmark(1);
-    } catch (error) {
-      return failedOptimizedPerfLane("standalone", "runtime-error", renderHarnessThrownText(error, compiled.instance), {
-        phase: "checksum",
-        ...compiled.optimizationMetadata,
-        inputMode: "compile-time-static",
-        compileDurationMs: compiled.compileDurationMs,
-        binaryBytes: compiled.result.binary.length,
-        ...moduleImportMetadata(compiled.moduleImports),
-      });
-    }
-    if (!Object.is(actualChecksum, expectedChecksum)) {
-      return failedOptimizedPerfLane(
-        "standalone",
-        "result-mismatch",
-        `checksum mismatch: Wasm ${String(actualChecksum)}, Node ${String(expectedChecksum)}`,
-        { expectedChecksum, actualChecksum, ...compiled.optimizationMetadata },
-      );
-    }
-    let measured;
-    try {
-      measured = measureStandalonePerf(
-        spec.sampleOp,
-        (iterations) => compiled.exports.__npmCompatStandaloneBenchmark(iterations),
-        (iterations) => {
-          let checksum = 0;
-          for (let index = 0; index < iterations; index++) {
-            checksum += spec.nativeOperation(nativeModule, spec.staticInput);
-          }
-          return checksum;
-        },
-      );
-    } catch (error) {
-      return failedOptimizedPerfLane("standalone", "runtime-error", renderHarnessThrownText(error, compiled.instance), {
-        phase: "measure",
-        ...compiled.optimizationMetadata,
-        inputMode: "compile-time-static",
-        compileDurationMs: compiled.compileDurationMs,
-        binaryBytes: compiled.result.binary.length,
-        ...moduleImportMetadata(compiled.moduleImports),
-      });
-    }
-    return {
-      ...measured,
-      compileDurationMs: compiled.compileDurationMs,
-      moduleCompileDurationMs: compiled.moduleCompileDurationMs,
-      instantiateDurationMs: compiled.instantiateDurationMs,
-      binaryBytes: compiled.result.binary.length,
-      ...moduleImportMetadata(compiled.moduleImports),
-      expectedChecksum,
-      actualChecksum,
-      testCompiledToWasm: true,
-      benchmarkUsesIr: compiled.result.irCompiledFuncs?.includes(STANDALONE_BENCHMARK_EXPORT) ?? false,
-      irCompiledFunctions: compiled.result.irCompiledFuncs ?? [],
-      target: "standalone",
-      ...compiled.optimizationMetadata,
-    };
-  };
-
-  const runDynamic = async () => {
-    const compiled = await compileNpmCompatPerfLane({ setup, spec, lane: "standalone-dynamic", compileOptions });
-    if (compiled.failure) return compiled.failure;
-    if (nativeImportFailure) return oracleUnavailable(compiled, "runtime-dynamic");
-    const seed = GENERIC_PERF_RUNTIME_SEED;
-    let expectedChecksum;
-    let actualChecksum;
-    try {
-      expectedChecksum = spec.nativeOperation(nativeModule, spec.dynamicInput(spec.staticInput, seed, 0));
-      actualChecksum = compiled.exports.__npmCompatStandaloneDynamic(1, seed);
-    } catch (error) {
-      return failedOptimizedPerfLane("standalone", "runtime-error", renderHarnessThrownText(error, compiled.instance), {
-        phase: "checksum",
-        ...compiled.optimizationMetadata,
-        inputMode: "runtime-dynamic",
-        compileDurationMs: compiled.compileDurationMs,
-        binaryBytes: compiled.result.binary.length,
-        ...moduleImportMetadata(compiled.moduleImports),
-      });
-    }
-    if (!Object.is(actualChecksum, expectedChecksum)) {
-      return failedOptimizedPerfLane(
-        "standalone",
-        "result-mismatch",
-        `checksum mismatch: Wasm ${String(actualChecksum)}, Node ${String(expectedChecksum)}`,
-        { expectedChecksum, actualChecksum, ...compiled.optimizationMetadata },
-      );
-    }
-    let measured;
-    try {
-      measured = measureStandalonePerf(
-        spec.sampleOp,
-        (iterations) => compiled.exports.__npmCompatStandaloneDynamic(iterations, seed),
-        (iterations) => {
-          let checksum = 0;
-          for (let index = 0; index < iterations; index++) {
-            checksum += spec.nativeOperation(nativeModule, spec.dynamicInput(spec.staticInput, seed, index));
-          }
-          return checksum;
-        },
-        { inputMode: "runtime-dynamic" },
-      );
-    } catch (error) {
-      return failedOptimizedPerfLane("standalone", "runtime-error", renderHarnessThrownText(error, compiled.instance), {
-        phase: "measure",
-        ...compiled.optimizationMetadata,
-        inputMode: "runtime-dynamic",
-        compileDurationMs: compiled.compileDurationMs,
-        binaryBytes: compiled.result.binary.length,
-        ...moduleImportMetadata(compiled.moduleImports),
-      });
-    }
-    return {
-      ...measured,
-      compileDurationMs: compiled.compileDurationMs,
-      moduleCompileDurationMs: compiled.moduleCompileDurationMs,
-      instantiateDurationMs: compiled.instantiateDurationMs,
-      binaryBytes: compiled.result.binary.length,
-      ...moduleImportMetadata(compiled.moduleImports),
-      expectedChecksum,
-      actualChecksum,
-      testCompiledToWasm: true,
-      benchmarkUsesIr: compiled.result.irCompiledFuncs?.includes(STANDALONE_BENCHMARK_EXPORT) ?? false,
-      irCompiledFunctions: compiled.result.irCompiledFuncs ?? [],
-      target: "standalone",
-      ...compiled.optimizationMetadata,
-      runtimeArgumentSuppliedAfterCompile: true,
-    };
-  };
-
-  // The package-entry gate decides whether the JS-host lane runs in process
-  // or in a bounded child.
-  const hostBlocked = Boolean(report && (report.compile?.success === false || report.validation?.validates === false));
-  let jsHost;
-  if (nativeImportFailure) {
-    ({ jsHost } = packagePerfFailure(spec, nativeImportFailure).lanes);
-  } else {
-    // (#6851, #6708) The JS-host lane is the native-first lane since S6. A
-    // host-blocked graph is compiled in a bounded child, like the standalone
-    // lanes below: in process it has no budget and shares this generator's
-    // heap, and for webpack/jsdom it ran that heap out — killing the measure
-    // job, so no partial was written and the dashboard kept serving stale rows.
-    jsHost = runJsHostLane
-      ? await collectJsHostPerfLane(() =>
-          resolveNativeFirstPerfLane({
-            hostBlocked,
-            inProcess: () => runHost(),
-            inChild: (lane) => perfLaneInChild(name, lane, report.compile?.timeoutMs ?? 120_000),
-          }),
-        )
-      : skippedPerfLane("js-host");
-  }
-  // (#6661, #6660) Both standalone lanes compile their own host-free graph, so
-  // a JS-host compile/validation failure is not evidence about them. When the
-  // host gate blocked, each selected lane is measured in a bounded child
-  // process (the same `--perf-only --lane <lane>` run a developer would use)
-  // so its own error — or its own budget overrun — is what the report shows.
-  const { standalone, standaloneDynamic } = await resolveStandalonePerfLanes({
-    hostBlocked,
-    selected: { "standalone-static": runStandaloneLane, "standalone-dynamic": runStandaloneDynamicLane },
-    inProcess: (lane) => (lane === "standalone-static" ? runStatic() : runDynamic()),
-    inChild: (lane) => perfLaneInChild(name, lane, report.compile?.timeoutMs ?? 120_000),
+  // (#6661, #6660, #6851, #8054) A refresh measures each selected lane in a bounded child process (the same
+  // `--perf-only --lane <lane>` run a developer would use), so a Prepared compile that exhausts the budget or the heap
+  // fails its own lane instead of stalling or killing the refresh. That `--perf-only` run measures in process.
+  const lanes = await resolveStandalonePerfLanes({
+    bounded: !perfOnly,
+    selected: SELECTED_PERF_LANES,
+    inProcess: measureLane,
+    inChild: (lane) => perfLaneInChild(name, lane, PERF_LANE_BUDGET_MS),
   });
-  return packagePerfRecord(spec.sampleOp, jsHost, standalone, { standaloneDynamic });
+  return packagePerfRecord(spec.sampleOp, lanes);
 }
 
 // ---------------------------------------------------------------------------
@@ -2564,7 +1363,7 @@ if (perfOnly) {
     shape = "esm-direct";
   } else if (name === "lit") {
     const litEntry = catalogEntry;
-    perf = await perfLit();
+    perf = await perfNpmCompatPackage("lit", { setupFactory: () => setupNpmCompatCatalogPackage("lit") });
     version = litEntry.version;
     entryFile = litEntry.entryModule.replace(/^package\//, "");
     shape = litEntry.shape;
@@ -2577,7 +1376,6 @@ if (perfOnly) {
     else setupFactory = () => setupNpmCompatCatalogPackage(name);
     perf = await perfNpmCompatPackage(name, {
       setupFactory,
-      compileOptions: catalogEntry?.compileOptions,
     });
     setup = setupFactory();
     version = setup.version;
@@ -2686,7 +1484,6 @@ if (!perfOnly && selectedPackages.has("marked")) {
       }),
       perf: await perfNpmCompatPackage("marked", {
         setupFactory: setupMarked,
-        report: markedReport,
       }),
     }),
   );
@@ -2860,7 +1657,6 @@ if (!perfOnly && selectedPackages.has("eslint")) {
       }),
       perf: await perfNpmCompatPackage("eslint", {
         setupFactory: setupEslint,
-        report: eslintReport,
       }),
     }),
   );
@@ -2899,7 +1695,6 @@ if (!perfOnly && selectedPackages.has("prettier")) {
       },
       perf: await perfNpmCompatPackage("prettier", {
         setupFactory: setupPrettier,
-        report: prettierReport,
       }),
     }),
   );
@@ -2942,7 +1737,6 @@ if (!perfOnly && selectedPackages.has("react")) {
       }),
       perf: await perfNpmCompatPackage("react", {
         setupFactory: setupReact,
-        report: reactReport,
       }),
     }),
   );
@@ -2958,7 +1752,7 @@ if (!perfOnly && selectedPackages.has("lit")) {
       issue: 3977,
       entryFile: litEntry.entryModule.replace(/^package\//, ""),
       shape: litEntry.shape,
-      perf: await perfLit(),
+      perf: await perfNpmCompatPackage("lit", { setupFactory: () => setupNpmCompatCatalogPackage("lit") }),
       knownBugs: knownBugsFor("lit"),
     });
   } else {
@@ -3000,7 +1794,9 @@ if (!perfOnly && selectedPackages.has("lit")) {
         playground: buildNpmSuitePlayground(litSuite, {
           label: "Lit upstream unit tests",
         }),
-        perf: await perfLit(),
+        perf: await perfNpmCompatPackage("lit", {
+          setupFactory: () => setupNpmCompatCatalogPackage("lit"),
+        }),
       }),
     );
   }
@@ -3160,7 +1956,6 @@ if (!perfOnly && selectedPackages.has("react-dom")) {
       }),
       perf: await perfNpmCompatPackage("react-dom", {
         setupFactory: () => setupNpmCompatCatalogPackage("react-dom"),
-        report: reactDomImplementationReport,
       }),
     }),
   );
@@ -3269,8 +2064,6 @@ for (const entry of NPM_COMPAT_CATALOG) {
       }),
       perf: await perfNpmCompatPackage(entry.name, {
         setupFactory: () => setupNpmCompatCatalogPackage(entry.name),
-        report,
-        compileOptions: entry.compileOptions,
       }),
     }),
   );
@@ -3322,10 +2115,9 @@ const summary = {
   },
   performanceMethodology: {
     baseline: "same pinned package, inputs, and result observation in native Node",
-    optimizationLevels: {
-      "js-host": NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL,
-      standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
-    },
+    // (#8054) Every lane compiles on the Prepared whole-program path; earlier history points did not.
+    compilerPath: PREPARED_COMPILER_PATH,
+    optimizationLevels: { standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL },
     optimizationPassPolicy:
       "Binaryen O4 is requested. Standardized-EH modules may omit only the unsupported Flatten pass; the omission is recorded on each affected lane. " +
       "Standalone lanes lower the level when the raw module is too large or the lane budget too small for it, or when a level fails; " +
@@ -3374,7 +2166,7 @@ function assertMeasuredOptimizationReceipts(packageRows) {
   for (const packageRow of packageRows) {
     for (const [laneName, lane] of Object.entries(packageRow.perf?.lanes ?? {})) {
       if (lane?.status !== "measured") continue;
-      const expectedLevel = npmCompatOptimizationLevel(lane.placement);
+      const expectedLevel = NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL;
       if (!optimizationReceiptHolds(lane, expectedLevel)) {
         throw new Error(
           `${packageRow.name}.${laneName} lacks a verified O${expectedLevel} optimizer receipt ` +
@@ -3395,12 +2187,7 @@ const perfHistory = mergeNpmPerfHistory(
   readHistoryArtifact(),
   [
     ...committedHistoryPoints(),
-    npmPerfHistoryPoint(
-      packages,
-      summary.generatedAt,
-      currentRevision(),
-      summary.performanceMethodology.optimizationLevels,
-    ),
+    npmPerfHistoryPoint(packages, summary.generatedAt, currentRevision(), summary.performanceMethodology),
   ],
   { preserveDistinctMeasurements: true },
 );

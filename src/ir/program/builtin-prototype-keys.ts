@@ -57,6 +57,7 @@ import {
   UNHELD_ACCESS,
   NUMBER_DECIMAL_FORMAT_METHODS,
   NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
+  ARRAY_STATICS,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
@@ -70,7 +71,7 @@ import {
   type NativeRealmProperty,
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
-import { NATIVE_PROMISE_METHODS } from "../../shared/contracts/promise-members.js";
+import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
 const propertiesOf = (intrinsicIds: readonly string[]): readonly NativeRealmProperty[] =>
   NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => intrinsicIds.includes(id)).flatMap(({ properties }) => properties);
@@ -350,6 +351,8 @@ export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, W
 export { BUFFER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
+/** (#8083) %TypedArray.prototype%, whose default `@@iterator` the realm omits. */
+export { TYPED_ARRAY_PROTOTYPE_ID };
 export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8070) %TypedArray.prototype%'s methods. */
 export type { TypedArrayMethod } from "../../runtime/contracts/native-realm-catalog.js";
@@ -530,7 +533,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,
   dateUTC: DATE_UTC_METHOD,
-  isArray: "isArray",
+  arrayStatics: ARRAY_STATICS,
   array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   statics: HELD_OBJECT_STATICS,
 } as const);
@@ -538,10 +541,13 @@ const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_R
 /** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
 const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter(({ native }) => native.some((method) => method === name));
-/** (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family. */
+/**
+ * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
+ * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common.
+ */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
-  ["promise", NATIVE_PROMISE_METHODS],
+  ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

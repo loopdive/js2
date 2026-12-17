@@ -10,6 +10,7 @@ import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
+import { outlineFailureArms } from "./cold-branches.js";
 
 /** Complete the backend-only projection before the compiler encodes its standalone module. */
 export function finalizeInternalGcProgram<
@@ -18,7 +19,7 @@ export function finalizeInternalGcProgram<
   const closed = internalGcCarriers(mod);
   if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
   return fusePropertyReads(mod, liftInvocationContext(closed), profiling, (fused) =>
-    specializeNumberRegions(mod, fused),
+    specializeNumberRegions(mod, outlineFailureArms(fused)),
   );
 }
 

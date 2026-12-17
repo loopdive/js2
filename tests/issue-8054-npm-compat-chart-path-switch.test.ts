@@ -1,0 +1,74 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8054 — the npm-compat speed history switched from the ordinary compiler to the Prepared path. A series must not
+// draw one unlabelled line across the switch: it breaks there, and a marker names the path the later points measure.
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
+import { afterEach, describe, expect, it } from "vitest";
+
+const script = readFileSync(new URL("../website/components/npm-compat-chart.js", import.meta.url), "utf8");
+const windows: JSDOM[] = [];
+afterEach(() => {
+  for (const dom of windows.splice(0)) dom.window.close();
+});
+
+function render(lanes: object, history: object) {
+  const dom = new JSDOM("<!doctype html><body></body>", { runScripts: "outside-only", pretendToBeVisual: true });
+  windows.push(dom);
+  dom.window.eval(script);
+  const element = dom.window.document.createElement("npm-compat-chart") as HTMLElement & {
+    _render: (data: unknown, history: unknown) => void;
+  };
+  dom.window.document.body.append(element);
+  element._render(
+    {
+      generatedAt: "2026-12-16T00:00:00.000Z",
+      performanceMethodology: { compilerPath: "prepared-ir" },
+      packages: [
+        {
+          name: "pkg",
+          version: "1.0.0",
+          entryFile: "index.js",
+          compile: { success: true },
+          perf: { lanes },
+        },
+      ],
+    },
+    history,
+  );
+  return element.shadowRoot!;
+}
+
+const lane = { status: "measured", wasmUs: 2, nodeUs: 1, ratio: 0.5 };
+const speedChart = (history: object) =>
+  render({ standaloneDynamic: lane }, history).querySelector(".standalone-dynamic-chart svg")!;
+const hostToggle = (lanes: object) =>
+  render(lanes, { runs: [] }).querySelector('button[data-target-value="host"]')!.textContent;
+
+const run = (day: number, compilerPath?: string) => ({
+  generatedAt: `2026-12-${String(day).padStart(2, "0")}T00:00:00.000Z`,
+  ...(compilerPath ? { compilerPath } : {}),
+  packages: { pkg: { jsHost: {}, standalone: { dynamic: day / 10 } } },
+});
+
+describe("#8054 npm-compat speed history across the Prepared switch", () => {
+  it("breaks the series at the switch and marks it with the new compile path", () => {
+    const svg = speedChart({ runs: [run(1), run(2), run(3, "prepared-ir")] });
+    const markers = [...svg.querySelectorAll("line title")].map((title) => title.textContent);
+    expect(markers).toEqual(["Compile path switched to prepared-ir"]);
+    const line = svg.querySelector('path[fill="none"]')!.getAttribute("d")!;
+    // Ordinary runs 1-2, then Prepared runs 3 and the current report: two segments, each starting with a move.
+    expect(line.match(/M /g)).toHaveLength(2);
+  });
+
+  it("draws one unmarked series when every run is on one path", () => {
+    const svg = speedChart({ runs: [run(1, "prepared-ir"), run(2, "prepared-ir")] });
+    expect(svg.querySelectorAll("line title")).toHaveLength(0);
+    expect(svg.querySelector('path[fill="none"]')!.getAttribute("d")!.match(/M /g)).toHaveLength(1);
+  });
+
+  it("labels the JS-host view as ended when the current report has no JS-host lane", () => {
+    expect(hostToggle({ standaloneDynamic: lane })).toBe("JS host (ended)");
+    expect(hostToggle({ jsHost: lane, standaloneDynamic: lane })).toBe("JS host");
+  });
+});

@@ -33,7 +33,7 @@ const validateTypedArray = (
 ) => requireReceiverBrand(b, call, REALM_BRAND.typedArray, "%TypedArray%", method, whole, result);
 
 /** The receiver's [[ArrayLength]], a Number, into `result`. */
-const arrayLength = (object: IrValueId, result: IrValueId): IrInstr =>
+export const arrayLength = (object: IrValueId, result: IrValueId): IrInstr =>
   realmCall("js.object.typed-array-count", [object], result);
 
 /**

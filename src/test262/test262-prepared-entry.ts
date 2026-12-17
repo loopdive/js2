@@ -2,7 +2,11 @@
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
-import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
+import {
+  multiFileScriptKind,
+  normalizeMultiFileName,
+  type ProjectModuleResolutions,
+} from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import {
@@ -37,6 +41,8 @@ export interface RequiredPreparedRequest {
 export interface Test262CompileOptions extends CompileOptions {
   readonly wholeProgram?: RequiredPreparedRequest;
   readonly backend?: "wasmgc" | "linear";
+  /** (#8054) A Prepared compile of a package graph resolved on disk: the import edges `keyedProjectGraph` found. */
+  readonly projectResolutions?: ProjectModuleResolutions;
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
@@ -146,6 +152,22 @@ function sourceGraph(files: Record<string, string>, entryFile: string): Record<s
   }
   if (!names.has(normalizeMultiFileName(entryFile))) invalidRequest("entry absent from source graph");
   return copy;
+}
+/** (#8054) Every import edge joins two supplied sources: an importer or target outside the graph is a malformed request. */
+function checkProjectResolutions(resolutions: unknown, files: Record<string, string>): void {
+  if (resolutions === undefined) return;
+  const names = new Set(Object.keys(files).map(normalizeMultiFileName));
+  const supplied = (name: unknown): boolean => typeof name === "string" && names.has(normalizeMultiFileName(name));
+  if (resolutions === null || typeof resolutions !== "object") invalidRequest("projectResolutions must be a record");
+  for (const [importer, targets] of Object.entries(resolutions)) {
+    if (!supplied(importer)) invalidRequest(`projectResolutions importer is not a supplied source: ${importer}`);
+    if (targets === null || typeof targets !== "object")
+      invalidRequest(`projectResolutions of ${importer} must be a record`);
+    for (const [specifier, target] of Object.entries(targets)) {
+      if (!supplied(target))
+        invalidRequest(`projectResolutions target of ${importer} -> ${specifier} is not a supplied source`);
+    }
+  }
 }
 
 /** The frontend must retain EVERY supplied root, including unreachable fixtures. */
@@ -480,6 +502,7 @@ function present(
   unlowerableBodies: UnlowerableBodies = "abort",
 ): CompileResult {
   const exactFiles = sourceGraph(files, entryFile);
+  checkProjectResolutions(options.projectResolutions, exactFiles);
   const profile = resolveCompileTargetProfile(options);
   if (options.backend !== undefined && options.backend !== profile.backend)
     return adapterRefusal(entryFile, "prepared-backend-target-mismatch", "explicit backend contradicts resolved target");
@@ -498,13 +521,19 @@ function present(
       "strict compilation preserves exact source text",
     );
   const analyze = (graph: Record<string, string>) =>
-    analyzeMultiSource(graph, entryFile, undefined, {
-      allowJs: options.allowJs,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-      // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
-      jsDocIsComment: profile.target === "standalone",
-      ...(options.platform ? { platform: options.platform } : {}),
-    });
+    analyzeMultiSource(
+      graph,
+      entryFile,
+      undefined,
+      {
+        allowJs: options.allowJs,
+        skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+        // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
+        jsDocIsComment: profile.target === "standalone",
+        ...(options.platform ? { platform: options.platform } : {}),
+      },
+      options.projectResolutions,
+    );
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const maskComments =

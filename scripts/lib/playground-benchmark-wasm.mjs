@@ -34,13 +34,12 @@ export function playgroundKernelSource(root, path) {
 
 /**
  * Compile one kernel export host-free (Prepared standalone, wasm-opt O4 to a fixpoint). A refusal or an
- * unoptimizable binary throws with the Prepared path's own message: the sidebar artifact publishes every chart
- * entry or none.
+ * unoptimizable binary throws with the Prepared path's own message.
  *
  * @param {string} kernel TypeScript kernel source (see `playgroundKernelSource`)
  * @param {string} exportName the niladic number export to measure
  */
-export async function compilePlaygroundKernel(kernel, exportName) {
+async function compilePlaygroundKernel(kernel, exportName) {
   const build = await compilePreparedBenchmark(
     typedEntryProgram(stripTypes(kernel), [{ name: exportName, arity: 0 }]),
     {
@@ -56,7 +55,8 @@ export async function compilePlaygroundKernel(kernel, exportName) {
   return build;
 }
 
-function stripImportsAndExports(source) {
+/** The kernel module as a script body: its imports and `export` keywords removed. */
+export function stripImportsAndExports(source) {
   return source.replace(/^\s*import\s+[^;]+;\s*$/gm, "").replace(/^export\s+/gm, "");
 }
 
@@ -91,10 +91,31 @@ function smokeTest(fn) {
 }
 
 /**
- * Compile one chart entry, check in process that the Wasm export and the JS kernel return the same number, and write
- * the two artifacts the measurement child loads. The check is a sanity gate, not a measurement: it runs under the
- * parent's own V8 flags. A JS kernel that returns anything but a number fails here, because the typed entry would
- * coerce it with `Number(...)` and the two lanes would no longer compute the same thing.
+ * Compile one kernel export and check in process that the Wasm export and the JS kernel return the same number. The
+ * check is a sanity gate, not a measurement: it runs under the caller's own V8 flags. A JS kernel that returns anything
+ * but a number fails here, because the typed entry would coerce it with `Number(...)` and the two lanes would no
+ * longer compute the same thing. Every generator that publishes a kernel module goes through here.
+ *
+ * @param {string} kernel TypeScript kernel source (see `playgroundKernelSource`)
+ * @param {string} exportName the niladic number export to measure
+ * @param {string} label the kernel's name in error messages
+ */
+export async function compileCheckedKernel(kernel, exportName, label) {
+  const build = await compilePlaygroundKernel(kernel, exportName);
+  const wasmValue = smokeTest(await instantiateKernel(build.binary, exportName));
+  const jsValue = smokeTest(new Function(jsFactorySource(kernel, exportName, false))()[exportName]);
+  if (typeof jsValue !== "number") {
+    throw new Error(`JS kernel ${exportName} in ${label} returns a ${typeof jsValue}, not a number`);
+  }
+  if (!Object.is(wasmValue, jsValue)) {
+    throw new Error(`Value mismatch for ${label}: Wasm=${wasmValue}, JS=${jsValue}`);
+  }
+  return build;
+}
+
+/**
+ * Compile and check one chart entry (`compileCheckedKernel`), then write the two artifacts the measurement child
+ * loads.
  *
  * @param {string} root repository root
  * @param {{ path: string, exportName: string }} entry
@@ -103,17 +124,7 @@ function smokeTest(fn) {
  */
 export async function preparePlaygroundArtifacts(root, entry, artifactDir, { forceOptimizedJs }) {
   const kernel = playgroundKernelSource(root, entry.path);
-  const { binary } = await compilePlaygroundKernel(kernel, entry.exportName);
-
-  const wasmValue = smokeTest(await instantiateKernel(binary, entry.exportName));
-  const jsValue = smokeTest(new Function(jsFactorySource(kernel, entry.exportName, false))()[entry.exportName]);
-  if (typeof jsValue !== "number") {
-    throw new Error(`JS kernel ${entry.exportName} in ${entry.path} returns a ${typeof jsValue}, not a number`);
-  }
-  if (!Object.is(wasmValue, jsValue)) {
-    throw new Error(`Value mismatch for ${entry.path}: Wasm=${wasmValue}, JS=${jsValue}`);
-  }
-
+  const { binary } = await compileCheckedKernel(kernel, entry.exportName, entry.path);
   const slug = entry.path.replace(/[^a-z0-9]+/gi, "_");
   const wasmPath = resolve(artifactDir, `${slug}.wasm`);
   const jsSourcePath = resolve(artifactDir, `${slug}.factory.js`);

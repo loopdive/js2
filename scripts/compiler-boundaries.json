@@ -336,6 +336,7 @@
         "src/backend/wasmgc/resources/native-closures.ts",
         "src/backend/wasmgc/resources/native-resource-declarations.ts",
         "src/backend/wasmgc/program/canonical-gc-types.ts",
+        "src/backend/wasmgc/program/cold-branches.ts",
         "src/backend/wasmgc/program/fused-property-numbers.ts",
         "src/backend/wasmgc/program/fused-property-read.ts",
         "src/backend/wasmgc/program/number-projection.ts",
@@ -2522,6 +2523,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/predicate-flow.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/cold-branches.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -18804,6 +18810,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-from.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-species.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19645,6 +19656,16 @@
     },
     {
       "path": "src/ir/program/dynamic-promise-jobs.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-promise-capability.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-promise-statics.ts",
       "state": "clean",
       "layer": "ir-program"
     },

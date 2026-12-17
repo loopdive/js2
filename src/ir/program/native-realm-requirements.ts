@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { KEYED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
-import { PROMISE_RESOLVING_FUNCTIONS } from "../../shared/contracts/promise-members.js";
+import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { globalObjectEnumeration, realmGlobalMayHold } from "./builtin-prototype-keys.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
@@ -378,8 +378,11 @@ const pinnedMembers =
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
-/** (#8071) The Promise family with the resolving functions' built-ins. */
-const PROMISE_HELD = [...familyIntrinsics(["Promise"]), ...Object.values(PROMISE_RESOLVING_FUNCTIONS)];
+/** (#8071) The Promise family with its anonymous built-ins. */
+const PROMISE_HELD = [
+  ...familyIntrinsics(["Promise"]),
+  ...Object.values(PROMISE_ABSTRACT_FUNCTIONS).map(({ id }) => id),
+];
 /** (#7932) What a realm holding the buffers holds whatever the program reads. */
 const BUFFER_BASE = [
   ...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
@@ -417,8 +420,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [],
     pinned: pinnedMembers(WRAPPER_PROTOTYPES),
   },
-  // (#7352) The Array family: `Array` with its static `isArray`; the prototype and its methods as pinned. An array's
-  // `length` throws the realm's RangeError (ArraySetLength), which a caught value can be.
+  // (#7352) The Array family: `Array` with its static `isArray` ((#8083) `from` and `of` only where the program reads
+  // them); the prototype and its methods as pinned. An array's `length` throws the realm's RangeError (ArraySetLength),
+  // which a caught value can be.
   {
     members: familyIntrinsics(["Array"]),
     contracts: ARRAY_CONTRACTS,
@@ -561,6 +565,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.promise-settle",
       "js.object.promise-react",
       "js.object.promise-claim",
+      "js.object.promise-record-set",
       "js.object.enqueue-job",
       "js.object.take-jobs",
     ]),

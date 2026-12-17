@@ -1221,7 +1221,7 @@ import * as path from "path";
 import { IncrementalLanguageService, IncrementalProjectLanguageService } from "./checker/index.js";
 import { compileFilesSource, compileMultiSource, compileSource, compileToObjectSource } from "./compiler.js";
 import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
-import { ModuleResolver, resolveAllImports } from "./resolve.js";
+import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import { compileLinkedProject } from "./package-linker.js";
@@ -1440,36 +1440,8 @@ export async function compileProject(entryFile: string, options?: CompileOptions
     });
   }
 
-  // Convert to the Record<string, string> format expected by compileMulti
-  const files: Record<string, string> = {};
-  const fileKeys = new Map<string, string>();
-  for (const [filePath, content] of allFiles) {
-    // Use relative paths from root dir as keys
-    const relPath = path.relative(rootDir, filePath);
-    // Ensure paths start with ./ for the multi-file compiler
-    const key = relPath.startsWith(".") ? relPath : `./${relPath}`;
-    files[key] = content;
-    fileKeys.set(resolver.canonicalize(filePath), key);
-  }
-
+  const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
   const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
-
-  // Preserve the exact importer→specifier→target edges discovered against the
-  // physical filesystem. The virtual checker cannot reconstruct pnpm's private
-  // dependency tree from flattened in-memory file names (#3654).
-  const projectResolutions: Record<string, Record<string, string>> = {};
-  for (const filePath of allFiles.keys()) {
-    const importerKey = fileKeys.get(resolver.canonicalize(filePath));
-    if (!importerKey) continue;
-    const resolutions: Record<string, string> = {};
-    for (const [specifier, targetPath] of resolver.getResolvedImports(filePath)) {
-      const targetKey = fileKeys.get(resolver.canonicalize(targetPath));
-      if (targetKey) resolutions[specifier] = targetKey;
-    }
-    if (Object.keys(resolutions).length > 0) {
-      projectResolutions[importerKey] = resolutions;
-    }
-  }
 
   const linkedAttempt = await compileLinkedProject({
     allFiles,
@@ -1580,7 +1552,7 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 }
 
 export { entryHasRelativeImports } from "./compiler.js";
-export { getBarePackageName, ModuleResolver, resolveAllImports } from "./resolve.js";
+export { getBarePackageName, keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 export { preloadLibFiles } from "./checker/index.js";
 export { getEntryExportNames, treeshake } from "./treeshake.js";
 export { generateWit } from "./wit-generator.js";
