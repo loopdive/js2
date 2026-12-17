@@ -150,7 +150,7 @@ function lowerUnitOnce(
     // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
     const declarations = imported
       ? [symbol?.valueDeclaration]
-      : bindingDeclarationCandidates(node, input.checker, "with-for-in-heads");
+      : bindingDeclarationCandidates(node, input.checker, "with-for-in-of-heads");
     const global =
       lowering.blockFunctionHomes?.resolve(node, symbol) ??
       (shorthand && symbol?.valueDeclaration ? lowering.globalByDeclaration.get(symbol.valueDeclaration) : undefined) ??
@@ -170,7 +170,7 @@ function lowerUnitOnce(
     readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
     ownsEvalVar: (node) => lowering.literalCode.publishingEvalSources.has(node.getSourceFile()),
     scriptPropertyMayBeAbsent: dynamicContracts.scriptVarProperties?.mayBeAbsent,
-    scriptVarModel: () => "with-for-in-heads",
+    scriptVarModel: () => "with-for-in-of-heads",
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
       lowering.functionValues.filter((value) => value.declaration.getSourceFile() === source),

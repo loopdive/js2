@@ -272,7 +272,7 @@ export function scriptBlockFunctionHomes(
     blockFunctions,
     identity.sourceIdBySourceFile.get(source)!,
     identity.moduleInitUnitIdBySourceFile.get(source)!,
-    blockFunctionFirstOrdinal(source, contracts.declarationValues, "with-for-in-heads"),
+    blockFunctionFirstOrdinal(source, contracts.declarationValues, "with-for-in-of-heads"),
     existing,
   );
 }

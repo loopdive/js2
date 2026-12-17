@@ -157,14 +157,11 @@ it.each([
 );
 
 it(
-  "refuses a var head, whose binding is the function's, not a per-iteration one",
-  async () => {
-    expect(
-      await abortBodies(
-        "function g(a) { var c = 0; for (var x of a) c = c + 1; return c; }\nvar out = String(g([1, 2]));",
-      ),
-    ).toEqual(["g: ir/from-ast: for-of over a dynamic value with a var head in g"]);
-  },
+  "(#8115) a var head assigns the function's one binding, which the code after the loop reads",
+  async () =>
+    agreesWithNode(
+      'function g(a) { var c = 0; for (var x of a) c = c + 1; return c + ":" + x; }\nvar out = g([1, 2]) + g([]);',
+    ),
   SLOW,
 );
 

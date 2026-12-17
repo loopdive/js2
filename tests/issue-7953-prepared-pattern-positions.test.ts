@@ -142,13 +142,10 @@ var out = log + a + b + "|" + v + w + "|" + s + "|" + labelled([[1, [{ c: 1 }]],
 );
 
 it(
-  "an object rest element, a var for-of head, a write to a const leaf and a leaf sharing a function's name are refused by name",
+  "an object rest element, a write to a const leaf and a leaf sharing a function's name are refused by name",
   async () => {
     expect(await refusal(`function f(o) { var { a, ...r } = o; return a; } var out = f({ a: 1 });`)).toContain(
       "object rest element in a dynamic destructuring pattern",
-    );
-    expect(await refusal(`function f(o) { for (var [a] of o) return a; } var out = f([[1]]);`)).toContain(
-      "for-of over a dynamic value with a var head",
     );
     expect(await refusal(`const [c] = [1]; c = 2; var out = c;`, runnerOptions())).toContain("const-write");
     expect(await refusal(`var [f] = [1]; function f() {} var out = typeof f;`, runnerOptions())).toContain(
