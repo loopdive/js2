@@ -4,20 +4,19 @@
  * %Promise.prototype%, and the [[Call]] of the resolving functions' two built-ins. A promise is the realm's promise
  * carrier (`js.object.create-promise`, `realm-promise-bodies.ts`); the jobs and the resolving functions themselves are
  * `dynamic-promise-jobs.ts`', (#8091) NewPromiseCapability `dynamic-promise-capability.ts`' and the statics
- * `dynamic-promise-statics.ts`'.
+ * `dynamic-promise-statics.ts`', (#8096) `finally` `dynamic-promise-finally.ts`'.
  */
 import { PROMISE_ABSTRACT_FUNCTIONS, PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
-  PROMISE_ID,
   capabilityExecutor,
   capabilityOf,
   invokeThen,
   newPromiseCapability,
+  speciesConstructor,
 } from "./dynamic-promise-capability.js";
 import {
   createResolvingFunctions,
@@ -37,10 +36,9 @@ import {
   vectorOf,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
+import { PROMISE_FINALLY_ALGORITHMS } from "./dynamic-promise-finally.js";
 import { PROMISE_STATIC_ALGORITHMS } from "./dynamic-promise-statics.js";
-import { wellKnownSymbol } from "./dynamic-symbol.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** `new Promise(executor)` or `Promise(executor)` at `instr`, into its result (§27.2.3.1). */
@@ -189,38 +187,6 @@ function performThen(
   ];
 }
 
-/**
- * SpeciesConstructor(`promise`, %Promise%) (§7.3.22) into `result`: %Promise% where `constructor` is `undefined`, is
- * %Promise% itself (whose @@species getter answers it) or has an `undefined` or `null` @@species; a `constructor` that
- * is no object is a TypeError.
- */
-function speciesConstructor(b: ObjectStaticBuilders, instr: IrInstr, promise: IrValueId, result: IrValueId): IrInstr[] {
-  const [ctor, key, species] = Array.from({ length: 3 }, b.fresh);
-  const read = getNamed(b, promise, "constructor", ctor);
-  const intrinsic: Arm = (r) => b.realmIntrinsic(PROMISE_ID, r);
-  const unset = (value: IrValueId, kinds: readonly CarrierKind[], otherwise: Arm): Arm => {
-    const test = b.holds(instr, value, kinds);
-    return (r) => [...test.instrs, b.branch(test.cond, intrinsic, otherwise, r, CARRIER)];
-  };
-  const fromSpecies: Arm = (r) => [
-    ...wellKnownSymbol(b, "species", key),
-    realmCall("js.object.get", [ctor, key, ctor], species),
-    ...unset(species, ["undefined", "null"], (s) => [carried(species, s)])(r),
-  ];
-  const object = holdsObject(b, instr, ctor);
-  const defined: Arm = (r) => [
-    ...object.instrs,
-    b.branch(
-      object.cond,
-      builtinMethodChain(b, [() => identityTest(b, instr, PROMISE_ID, ctor, intrinsic)], fromSpecies, CARRIER),
-      (s) => typeErrorAnswer(b, instr, "The promise's constructor is not an object", s),
-      r,
-      CARRIER,
-    ),
-  ];
-  return [...read.instrs, read.get, ...unset(ctor, ["undefined"], defined)(result)];
-}
-
 /** `then` behind IsPromise's TypeError, with NewPromiseCapability of the promise's SpeciesConstructor. */
 function then(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
@@ -264,7 +230,10 @@ export interface PromiseAlgorithm {
   readonly algorithm: (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 }
 
-/** The Promise family's built-in algorithms (`PromiseAlgorithm`), (#8091) the statics' among them. */
+/**
+ * The Promise family's built-in algorithms (`PromiseAlgorithm`), (#8091) the statics' and (#8096) `finally`'s among
+ * them.
+ */
 export const PROMISE_ALGORITHMS: readonly PromiseAlgorithm[] = [
   { id: realmMethodId("Promise.prototype", "then"), name: "then", realmCalls: true, algorithm: then },
   { id: realmMethodId("Promise.prototype", "catch"), name: "catch", algorithm: catchMethod },
@@ -272,4 +241,5 @@ export const PROMISE_ALGORITHMS: readonly PromiseAlgorithm[] = [
   { id: PROMISE_ABSTRACT_FUNCTIONS.reject.id, algorithm: rejectFunction },
   { id: PROMISE_ABSTRACT_FUNCTIONS.executor.id, algorithm: capabilityExecutor },
   ...PROMISE_STATIC_ALGORITHMS,
+  ...PROMISE_FINALLY_ALGORITHMS,
 ];

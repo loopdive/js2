@@ -13,41 +13,112 @@
  * argument (ES2022 `options`, whose `cause` InstallErrorCause reads) refuses by name. Any other callee holding the
  * constructor (through a variable) reaches the dispatcher, whose built-in arm is the run-time abort.
  *
+ * (#8096) AggregateError (§20.5.7.1.1) takes `errors` first and `message` second: after the message, IterableToList of
+ * `errors` (the realm's iteration, `forEachIterated`: an iterable other than a realm array is its named abort) is its
+ * own `errors` array, non-enumerable. Promise.any rejects with one ({@link aggregateError}).
+ *
  * Premise re-proof. C2's `instanceof` and P1's `isPrototypeOf` answer `false` for a function's chain because it holds
  * only realm objects no program obtains. With the Error family held, `%Error%` is a value and a NativeError
  * constructor's [[Prototype]] (§20.5.6.2): so where a value may be an error, a function's chain answers `false` unless
  * the prototype sought is `%Error%`, which is the run-time abort (`functionChainAnswer`, `dynamic-function-operations.ts`); `%Error%` is the one
  * value on a function's chain a program can hold (`F.prototype = Error; TypeError instanceof F`).
  */
+import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { RealmConstructor } from "./builtin-prototype-keys.js";
-import { CARRIER, carried } from "./dynamic-value-chains.js";
-import { unlessUndefined, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
+import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
+import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { forEachIterated } from "./dynamic-for-of.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
+import { numberConst } from "./dynamic-value-types.js";
 
-/** `X(message)` / `new X(message)` of the Error constructor `ctor`, into the instruction's result. */
-export function dynamicErrorConstruction(
-  b: RealmConstructionBuilders,
+const AGGREGATE_ERROR = realmConstructorId("AggregateError") as RealmConstructor<"error">;
+
+type ErrorBuilders = Pick<ChainBuilders, "fresh" | "text" | "selectorCall">;
+
+/** A new error of `ctor` with the `message` carrier (null: none) into `result` (`js.object.create-error`). */
+const createError = (b: ErrorBuilders, ctor: RealmConstructor<"error">, message: IrValueId, result: IrValueId) =>
+  b.selectorCall("js.object.create-error", [message], ctor.selector, result);
+
+/** The null carrier, `js.object.create-error`'s message where none was given. */
+const noMessage = (result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "null", ty: CARRIER },
+  result,
+  resultType: CARRIER,
+});
+
+/** DefinePropertyOrThrow(`error`, "errors", {writable, !enumerable, configurable, `errors`}) (§20.5.7.1.1 step 5). */
+function defineErrors(b: ErrorBuilders, error: IrValueId, errors: IrValueId): IrInstr[] {
+  const { key, instrs } = namedKey(b, "errors");
+  const word = b.fresh();
+  return [
+    ...instrs,
+    numberConst(NON_ENUMERABLE_DATA_DESCRIPTOR, word),
+    realmCall("js.object.define-data", [error, key, errors, word]),
+  ];
+}
+
+/** (#8096) A new AggregateError without a message whose `errors` is the realm array `errors` into `result`. */
+export function aggregateError(b: ErrorBuilders, errors: IrValueId, result: IrValueId): IrInstr[] {
+  const absent = b.fresh();
+  return [noMessage(absent), ...createError(b, AGGREGATE_ERROR, absent, result), ...defineErrors(b, result, errors)];
+}
+
+/** IterableToList(`iterable`) as CreateArrayFromList of it into `result` (§20.5.7.1.1 steps 4-5). */
+function listedErrors(b: ObjectStaticBuilders, instr: IrInstr, iterable: IrValueId, result: IrValueId): IrInstr[] {
+  return [
+    ...emptyArray(b, result),
+    ...forEachIterated(b, instr, iterable, "AggregateError", (value, index) =>
+      createDataElement(b, result, index, value),
+    ),
+  ];
+}
+
+/** A new error of `ctor` with ToString(`message`) as its own `message`, none where it is `undefined`, into `result`. */
+function errorWithMessage(
+  b: ObjectStaticBuilders,
   instr: RealmConstruction,
   ctor: RealmConstructor<"error">,
-  args: readonly IrValueId[],
+  message: IrValueId | undefined,
+  result: IrValueId,
 ): IrInstr[] {
-  if (args.length > 1) gap(`${ctor.name} with a second argument (options.cause)`);
-  const message = args[0];
-  const create = (value: IrValueId, r: IrValueId) =>
-    b.selectorCall("js.object.create-error", [value], ctor.selector, r);
   const none = (r: IrValueId): IrInstr[] => {
     const absent = b.fresh();
-    return [
-      { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-      ...create(absent, r),
-    ];
+    return [noMessage(absent), ...createError(b, ctor, absent, r)];
   };
   const converted =
     (held: IrValueId) =>
     (r: IrValueId): IrInstr[] => {
       const [text, value] = [b.fresh(), b.fresh()];
-      return [...b.stringOf(instr, held, text), carried(text, value), ...create(value, r)];
+      return [...b.stringOf(instr, held, text), carried(text, value), ...createError(b, ctor, value, r)];
     };
-  return unlessUndefined(b, instr, message, { absent: none, present: converted }, instr.result!, CARRIER);
+  return unlessUndefined(b, instr, message, { absent: none, present: converted }, result, CARRIER);
+}
+
+/**
+ * `X(message)` / `new X(message)` of the Error constructor `ctor`, (#8096) `AggregateError(errors, message)`, into the
+ * instruction's result.
+ */
+export function dynamicErrorConstruction(
+  b: ObjectStaticBuilders,
+  instr: RealmConstruction,
+  ctor: RealmConstructor<"error">,
+  args: readonly IrValueId[],
+): IrInstr[] {
+  const aggregate = ctor === AGGREGATE_ERROR;
+  const [errors, message, options] = aggregate ? args : [undefined, ...args];
+  if (options !== undefined) gap(`${ctor.name} with ${aggregate ? "a third" : "a second"} argument (options.cause)`);
+  if (!aggregate) return errorWithMessage(b, instr, ctor, message, instr.result!);
+  const [error, list] = [b.fresh(), b.fresh()];
+  const iterable = operand(b, instr, errors);
+  return [
+    ...errorWithMessage(b, instr, ctor, message, error),
+    ...iterable.instrs,
+    ...listedErrors(b, instr, iterable.value, list),
+    ...defineErrors(b, error, list),
+    carried(error, instr.result!),
+  ];
 }
