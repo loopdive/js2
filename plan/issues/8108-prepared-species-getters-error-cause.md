@@ -18,7 +18,7 @@ related: [8096, 8091, 8071, 7354]
 loc-budget-allow:
   # 2026-12-17 (#8108): the species accessor joins each species constructor's row (`withSpecies`) and the seven getter
   # rows and their appended selectors are catalog rows themselves; the names and ids live in
-  # src/shared/contracts/realm-species.ts. +LOC_PLACEHOLDER lines over main f8bd650f.
+  # src/shared/contracts/realm-species.ts. +25 lines over main ff07cf779.
   - src/runtime/contracts/native-realm-catalog.ts
 ---
 
@@ -59,13 +59,12 @@ every Symbol.species file aborts (`unmodelled:%Array%` … 4 each, Promise 5); `
 - **Fast paths honour a redefinition.** A program can redefine a species getter only where it holds Symbols:
   - Promise's SpeciesConstructor (`dynamic-promise-capability.ts`) skips the read for %Promise% only where Symbols are
     not admitted; otherwise it reads %Promise%[@@species] (the getter answers %Promise%).
-  - ArraySpeciesCreate (`dynamic-array-species.ts`), whose symbol arm already read `@@species` of any other
-    constructor, reads %Array%'s too: `unlessSymbolProtocol` takes the realm's `own` answer (`%Array%`) as ordinary,
-    so a redefined species that is not %Array%, `undefined` or `null` is the named abort "an object's @@species, which
-    the realm does not honour".
+  - ArraySpeciesCreate (`dynamic-array-species.ts`) and TypedArraySpeciesCreate (`dynamic-typed-array-species.ts`,
+    #8098) keep their realm-constructor shortcut, guarded by one shared check `requireOwnSpecies`
+    (`dynamic-symbol.ts`) where Symbols are admitted: `C[@@species]` must still be `C`, otherwise the named abort "a
+    redefined @@species of a realm constructor". A species redefined to a value the realm would answer (e.g.
+    `undefined` for %Array%) also aborts: precise, not wrong; a precise answer is a later slice.
   - RegExp's @@split SpeciesConstructor stays unread: a program that names `Symbol` refuses `split` already.
-  - TypedArraySpeciesCreate is not on main (#8098's branch, open): its realm-constructor shortcut must read the
-    inherited %TypedArray%[@@species] once both land.
 - **InstallErrorCause** (`dynamic-error-constructors.ts`): `installErrorCause` beside `errorWithMessage`: where
   `options` is an object and HasProperty(options, "cause"), Get and CreateNonEnumerableDataPropertyOrThrow, after the
   message and (AggregateError) before IterableToList. It reuses `presentElement` (HasProperty then Get) and the one
@@ -79,7 +78,7 @@ Not in this slice (refused or aborted by name, never answered wrongly):
   Next slice.
 - A species getter called through a value (`desc.get.call(x)`, the `return-value.js` files): the built-in caller has
   no rung for it ("call through a value of a built-in the realm cannot call").
-- `Int8Array[Symbol.species]`: the TypedArray constructors are identity-only rows on main (#8098 makes them complete).
+- An %Array% or %TypedArray% species redefined to `undefined` aborts by name (see above) instead of answering.
 
 Acceptance:
 
@@ -96,4 +95,24 @@ Acceptance:
 
 ## Result
 
-RESULT_PLACEHOLDER
+Census `prepared-census.mts --harness real --jobs 2` (2026-12-17). Base: main f8bd650f. Branch: 872b6d5d6 (merged
+with main dcec14cf).
+
+| Directory | Base pass | Branch pass | Files |
+| --- | ---: | ---: | ---: |
+| `built-ins/*/Symbol.species` (7 dirs) | 0 | 15 | 29 |
+| `built-ins/Error` | 36 | 37 | 93 |
+| `built-ins/NativeErrors` | 79 | 80 | 94 |
+| `built-ins/AggregateError` | 15 | 15 | 25 |
+| **Total** | 130 | 147 | 241 |
+
+- 0 pass → not-pass.
+- ES5 guard (`/home/user/lanes/s5.txt`, 1,200 files, against `s5-main.fixed.jsonl`): 978 → 989 pass, 0 real losses.
+  Two eval-code files timed out under load; both pass when re-run alone.
+- The four ES5 probe programs compile byte-identical to main dcec14cf (sha256).
+- Still failing, each as a named abort or a refusal:
+  - `symbol-species.js` ×6 and Promise `prop-desc.js`: the deleted-modelled-key own miss.
+  - `return-value.js` ×6: the getter called through a value.
+  - TypedArray `result.js`.
+  - `cause_property*.js`: a shorthand property refusal, and SuppressedError is not in scope.
+  - `cause_abrupt.js`.
