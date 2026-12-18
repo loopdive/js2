@@ -220,6 +220,13 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * iterated.
  */
 export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | IteratorObjectFamily;
+/**
+ * (#8138) Whether a realm holds %GeneratorFunction%, by the families it `holds`: both the Function family (its
+ * [[Prototype]], %Function%) and the generator family (its `prototype`, %GeneratorFunction.prototype%). The
+ * legalization asks it of the program's families, the realm requirements of the families its IR uses.
+ */
+export const holdsGeneratorFunction = (holds: (family: "function" | "generator") => boolean): boolean =>
+  holds("function") && holds("generator");
 /** (#8114, #8126, #8129) The family holding the iterator objects of each kind. */
 export const ITERATOR_OBJECT_FAMILIES = {
   Array: "arrayIterator",

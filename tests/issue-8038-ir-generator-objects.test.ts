@@ -22,7 +22,7 @@ import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalizat
 import { asBlockId, asValueId, irDynamic, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -253,18 +253,6 @@ var out = [Object.getPrototypeOf(a).x, Object.getPrototypeOf(b) === GP, GP.next.
 var out = [t(function () { GP.next.call({}); }), t(function () { GP.throw.call({}); }),
   t(function () { GP.return.call(1); })].join();`,
       ),
-    SLOW,
-  );
-
-  // (#8130) %GeneratorFunction.prototype% is held: a generator function's [[Prototype]], tag and %GeneratorPrototype%'s
-  // `constructor` agree with node (`tests/issue-8130-ir-generator-function-prototype.test.ts`); its `constructor`,
-  // %GeneratorFunction%, is not held.
-  it.each([["a generator function's constructor", "typeof g.constructor"]])(
-    "ends at the run-time abort for %s, which the realm does not hold",
-    async (_, read) => {
-      // `Function` is read, so a member read of a function is the realm's [[Get]].
-      await abortsAtRunTime(`var F = Function;\n${generators}var out = String(${read});`);
-    },
     SLOW,
   );
 

@@ -130,6 +130,9 @@ export const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, l
     },
   ];
 };
+/** (#8138) Whether the object in the global `singleton` is a partial shape the realm seeded whole. */
+const isWholeShape = (d: BuiltinFunctionPrototypeOperands, singleton: number): boolean =>
+  d.partialObjectShapes.some((shape) => shape.whole && shape.singleton === singleton);
 /** Returns actual parent, or an explicit gap. Null on the incomplete anchor is not public absence. */
 export function ordinaryParent(
   d: BuiltinFunctionPrototypeOperands,
@@ -207,8 +210,9 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               [get(cursor), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }],
               d.rootTypeIdx,
             ),
-            // (#8130) A generator function's parent is %GeneratorFunction.prototype%, probed in place; while its own
-            // link is unresolved, its parent is Function.prototype, probed next.
+            // (#8130) A generator function's parent is %GeneratorFunction.prototype%, probed in place ((#8138) its
+            // storage alone where the realm seeded its shape whole); while its own link is unresolved, its parent is
+            // Function.prototype, probed next.
             ...(d.generatorFunctionPrototype === undefined
               ? []
               : [
@@ -219,7 +223,9 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
                     then: [
                       { op: "global.get", index: d.generatorFunctionPrototype },
                       set(cursor),
-                      ...findInStorage(d, cursor, 1),
+                      ...(isWholeShape(d, d.generatorFunctionPrototype)
+                        ? [...object(d, cursor), get(1), call(d.findOrdinary)]
+                        : findInStorage(d, cursor, 1)),
                       { op: "local.tee", index: entry },
                       { op: "ref.is_null" },
                       { op: "i32.eqz" },
