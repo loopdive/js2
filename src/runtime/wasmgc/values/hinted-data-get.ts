@@ -155,7 +155,7 @@ export function buildHintedDataGet(
         { op: "ref.cast", typeIdx: d.rootTypeIdx },
         ...bag(d.rootTypeIdx),
         // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
-        ...(d.generatorFunctions
+        ...(d.generatorFunctionPrototype !== undefined
           ? [...objectField(OBJECT_FIELD.flags), n(REALM_BRAND.generatorFunction), { op: "i32.and" } as const, miss]
           : []),
         ...requireAbsent(),

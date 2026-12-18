@@ -31,8 +31,10 @@ import {
 import {
   ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   OBJECT_PROTOTYPE_ID,
+  holdsGeneratorFunction,
   isCatalogConstructor,
 } from "./builtin-prototype-keys.js";
 import {
@@ -515,8 +517,11 @@ const ERROR_WALK = "a function's [[Prototype]] walk for %Error%";
  * The answer of a walk over the function `fn`'s [[Prototype]] chain for `prototype` (OrdinaryHasInstance's step 6,
  * isPrototypeOf's step 3): `no` (false), but (#7574) `true` where the program holds the Object family and `prototype`
  * is the realm's root, which ends every function's chain, (#7557) where it holds the Function family and `prototype`
- * is %Function.prototype%, on every function's chain but its own, and where the program holds the Error family and
- * `prototype` is `%Error%` the run-time abort, which ends the program before the arm's own (unread) answer (`dynamic-error-constructors.ts`).
+ * is %Function.prototype%, on every function's chain but its own, (#8130) where it holds the generator family and
+ * `prototype` is %GeneratorFunction.prototype%, whether that is `fn`'s [[Prototype]] (a generator function's), (#8138)
+ * where it holds both and `prototype` is %Function%, whether that is `fn`'s (%GeneratorFunction%'s), and where
+ * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
+ * arm's own (unread) answer (`dynamic-error-constructors.ts`).
  */
 export function functionChainAnswer(
   b: ChainBuilders,
@@ -534,8 +539,23 @@ export function functionChainAnswer(
     const own = identityTest(b, instr, FUNCTION_PROTOTYPE_ID, fn, no);
     return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
   };
+  // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
+  // exact while no function's chain reaches %GeneratorFunction.prototype% or %Function% further up: a class whose heritage is a generator function,
+  // %GeneratorFunction% or `Function` is refused at select (its `extends` clause), and Object.setPrototypeOf of a
+  // function aborts (tests/issue-8138-ir-generator-function-constructor.test.ts).
+  const parentTest = (id: string) => () =>
+    identityTest(b, instr, id, prototype, (s) => {
+      const [parent, expected] = [b.fresh(), b.fresh()];
+      return [
+        realmCall("js.object.get-prototype-of", [fn], parent),
+        ...b.realmIntrinsic(id, expected),
+        b.intrinsic(instr, "js.value.strict_eq", [parent, expected], s),
+      ];
+    });
   const tests = [
     ...(holdsFamily(program, "object") ? [() => identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, yes)] : []),
+    ...(holdsFamily(program, "generator") ? [parentTest(GENERATOR_FUNCTION_PROTOTYPE_ID)] : []),
+    ...(holdsGeneratorFunction((family) => holdsFamily(program, family)) ? [parentTest("%Function%")] : []),
     ...(holdsFamily(program, "function")
       ? [() => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, functionPrototype)]
       : []),

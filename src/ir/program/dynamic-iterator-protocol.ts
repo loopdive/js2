@@ -10,17 +10,19 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import {
-  ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
-  COLLECTION_ITERATOR_KINDS,
+  ITERATOR_OBJECT_FAMILIES,
+  ITERATOR_OBJECT_KINDS,
   ITERATOR_PROTOTYPE_ID,
   iteratorNextId,
+  type IteratorObjectKind,
   OBJECT_PROTOTYPE_ID,
   realmMethodId,
 } from "./builtin-prototype-keys.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { arrayIteratorNext } from "./dynamic-array-iterators.js";
 import { collectionIteratorNext } from "./dynamic-collection-iterators.js";
+import { stringIteratorNext } from "./dynamic-string-iterators.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { attempt, callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -46,21 +48,23 @@ export interface RecordRead {
 /** A built-in method a protocol step runs in place: its catalog id and its algorithm. */
 type InPlaceMethod = readonly [id: string, algorithm: (call: InPlaceCall, result: IrValueId) => IrInstr[]];
 
+type NextAlgorithm = (b: ObjectStaticBuilders, call: InPlaceCall, result: IrValueId) => IrInstr[];
 /** The `next` of an iterator object family: its catalog id and its algorithm. */
-type IteratorNext = readonly [
-  id: string,
-  next: (b: ObjectStaticBuilders, call: InPlaceCall, result: IrValueId) => IrInstr[],
-];
+type IteratorNext = readonly [id: string, next: NextAlgorithm];
 
-/** (#8114, #8126) The `next` of each iterator object family the program holds. */
-export const heldIteratorNexts = (program: LegalizationProgram): readonly IteratorNext[] => [
-  ...(holdsFamily(program, "arrayIterator") ? [[ARRAY_ITERATOR_NEXT_ID, arrayIteratorNext] as const] : []),
-  ...(holdsFamily(program, "collectionIterator")
-    ? COLLECTION_ITERATOR_KINDS.map(
-        (kind): IteratorNext => [iteratorNextId(kind), (b, call, r) => collectionIteratorNext(b, kind, call, r)],
-      )
-    : []),
-];
+/** (#8114, #8126, #8129) The `next` of the iterator objects of each kind. */
+const ITERATOR_NEXTS: Readonly<Record<IteratorObjectKind, NextAlgorithm>> = {
+  Array: arrayIteratorNext,
+  Map: (b, call, r) => collectionIteratorNext(b, "Map", call, r),
+  Set: (b, call, r) => collectionIteratorNext(b, "Set", call, r),
+  String: stringIteratorNext,
+};
+
+/** The `next` of each iterator object family the program holds. */
+export const heldIteratorNexts = (program: LegalizationProgram): readonly IteratorNext[] =>
+  ITERATOR_OBJECT_KINDS.filter((kind) => holdsFamily(program, ITERATOR_OBJECT_FAMILIES[kind])).map(
+    (kind): IteratorNext => [iteratorNextId(kind), ITERATOR_NEXTS[kind]],
+  );
 
 /**
  * The built-in methods the protocol's `name` runs in place (the realm's caller holds such a method only where the

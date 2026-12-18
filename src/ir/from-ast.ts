@@ -5284,6 +5284,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     if (deleted !== null) return deleted;
     demoteToLegacy("body-shape-rejected", `ir/from-ast: delete has no IR lowering in ${cx.funcName}`);
   }
+  if (ts.isYieldExpression(expr) && !expr.asteriskToken) return lowerYield(expr, cx)!;
   // Prepared consumers apply their own conversions to the JS value of void.
   if (ts.isVoidExpression(expr)) {
     lowerDiscardedExpression(expr.expression, cx);
@@ -10634,12 +10635,12 @@ function lowerConstructorFieldInitializers(
  * (#7850) Lower a statement-level `yield` to `gen.yield`, whose result (the sent value) no statement reads. An f64
  * or i32 value stays native: the generator producer boxes f64 through the number bridge and refuses i32. Any other
  * value, and the `undefined` of a bare `yield;`, crosses as externref, (#8125) a Boolean as its box. `yield*` keeps
- * its eager `gen.yieldStar`, which the generator producer refuses until delegation lands (#7851).
+ * its eager `gen.yieldStar`, which the generator producer refuses until delegation lands (#7851), and has no value.
+ * (#8128) A `yield`'s value is the dynamic value `next(v)` sends.
  */
-function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): void {
+function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId | undefined {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
-    withNodeSourceSite(cx, expr, () => lowerYield(expr, cx));
-    return;
+    return withNodeSourceSite(cx, expr, () => lowerYield(expr, cx));
   }
   if (cx.funcKind !== "generator") {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: yield outside generator function in ${cx.funcName}`);
@@ -10647,7 +10648,7 @@ function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): void {
   const externref = irVal({ kind: "externref" });
   if (expr.asteriskToken) {
     cx.builder.emitGenYieldStar(coerceIrValueToExternref(cx.builder, lowerExpr(expr.expression!, cx, externref)));
-    return;
+    return undefined;
   }
   const value = expr.expression
     ? lowerExpr(expr.expression, cx, externref)
@@ -10655,7 +10656,7 @@ function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): void {
   const type = cx.builder.typeOf(value);
   const native = asVal(type)?.kind;
   const boxed = irTypeIsBoolean(type) ? boxConcreteToDynamic(value, type, expr.expression!, cx) : null;
-  cx.builder.emitGenYield(
+  return cx.builder.emitGenYield(
     boxed ?? (native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value)),
   );
 }
@@ -10858,9 +10859,13 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const iterableT = cx.builder.typeOf(iterableV);
   // (#7839, #7953, #8113) A dynamic value iterates as the realm array it must be; its head is any declaration or
-  // assignment target.
-  if (iterableT.kind === "dynamic" && functionObjects.onPreparedDynamicLane(cx.resolver)) {
-    lowerForOfDynamic(stmt, cx, iterableV);
+  // assignment target. (#8129) A string iterates as one, on the carrier, by the realm's String iterator.
+  if (
+    (iterableT.kind === "dynamic" || iterableT.kind === "string") &&
+    functionObjects.onPreparedDynamicLane(cx.resolver)
+  ) {
+    const host = functionObjectLoweringHost(cx);
+    lowerForOfDynamic(stmt, cx, functionObjects.dynamicStoreOperand(iterableV, stmt.expression, host, "iterable"));
     return;
   }
 
@@ -12776,15 +12781,6 @@ function lowerEarlyReturn(stmt: ts.ReturnStatement, cx: LowerCtx): void {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
     withNodeSourceSite(cx, stmt, () => lowerEarlyReturn(stmt, cx));
     return;
-  }
-  if (cx.funcKind === "generator") {
-    // A generator's `return` routes through __gen_set_return / the buffer
-    // epilogue — a plain Wasm return would skip the generator wrap. The
-    // selector rejects the shape; this is the defensive mirror.
-    demoteToLegacy(
-      "return-type-legacy-coupling",
-      `ir/from-ast: early return inside a generator not in IR scope (${cx.funcName})`,
-    );
   }
   if (cx.noEarlyReturn) {
     demoteToLegacy(

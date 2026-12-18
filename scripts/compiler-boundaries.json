@@ -12942,6 +12942,30 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/suspending-state-graph.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8128",
+      "nextBoundary": "The state graph of a suspending body (#8128): pure IR over the plan contract; moves with async-linear-prepare.ts once the producer leaves its frame-layout import."
+    },
+    {
+      "path": "src/ir/suspending-state-joins.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8137",
+      "nextBoundary": "The states, slots, phis and joins of a suspending body's state graph (#8128, split out by #8137): pure IR over the plan contract; moves with suspending-state-graph.ts."
+    },
+    {
+      "path": "src/ir/suspending-try-regions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8137",
+      "nextBoundary": "The protected regions (try/catch/finally handlers and completion records) of a suspending body's state graph (#8137): pure IR over the plan contract; moves with suspending-state-graph.ts."
+    },
+    {
       "path": "src/ir/generator-closures.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19805,6 +19829,11 @@
     },
     {
       "path": "src/ir/program/dynamic-collection-iterators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
     },

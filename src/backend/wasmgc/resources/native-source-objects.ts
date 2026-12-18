@@ -1088,11 +1088,7 @@ const ROWS = {
   },
   "js.object.inherits": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ layouts, kernel }, tx) =>
-      buildSourceObjectInheritsDefinition({
-        objectTypeIdx: layouts.object.typeIndex,
-        sameValue: nativeBuiltinFunctionOperands(tx, kernel).sameValue,
-      }),
+    body: ({ kernel }, tx) => buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.get-prototype-of": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },

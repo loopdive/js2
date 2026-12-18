@@ -1353,8 +1353,8 @@ export interface IrInstrThrow extends IrInstrBase {
  *   - NOT valid inside `forof.iter` bodies — the iterator protocol's
  *     `iter.return` cleanup would be skipped (spec: `return` inside
  *     for-of calls the iterator's return()).
- *   - NOT valid in generators (their return routes through the buffer
- *     epilogue, not a plain Wasm return).
+ *   - In a generator (#8128) the generator producer ends its state in
+ *     the plan's return completion instead.
  *   Plain `while`/`for`/`do` bodies (and `if.stmt` arms nested in them)
  *   are the supported contexts — a Wasm `return` there is exactly JS's
  *   early-exit semantics.
