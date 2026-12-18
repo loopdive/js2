@@ -236,6 +236,12 @@ describe("#1373b IrAsyncPlan contract", () => {
     (updatedParam.states[1] as { updates: unknown }).updates = [{ target: asValueId(1), value: asValueId(1) }];
     expect(errorCodes(updatedParam)).toContain("invalid-spill-update");
 
+    const updatedResume = makePlan();
+    (updatedResume.states[1] as { updates: unknown }).updates = [{ target: asValueId(3), value: asValueId(4) }];
+    expect(verifyIrAsyncPlan(updatedResume).map(({ message }) => message)).toContain(
+      "state 1 updates resume value 3, which its resumption defines",
+    );
+
     const crossDependent = makePlan();
     crossDependent.values.push({ value: asValueId(7), type: F64 });
     crossDependent.spills.push({ value: asValueId(7), type: F64, storage: "ssa" });

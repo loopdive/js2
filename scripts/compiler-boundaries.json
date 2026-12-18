@@ -12942,6 +12942,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/suspending-state-graph.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8128",
+      "nextBoundary": "The state graph of a suspending body (#8128): pure IR over the plan contract; moves with async-linear-prepare.ts once the producer leaves its frame-layout import."
+    },
+    {
       "path": "src/ir/generator-closures.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

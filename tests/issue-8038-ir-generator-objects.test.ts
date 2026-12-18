@@ -22,13 +22,7 @@ import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalizat
 import { asBlockId, asValueId, irDynamic, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  refusal,
-  runnerOptions,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -90,26 +84,29 @@ function branching(funcKind: "async" | "generator", suspend: (operand: number, r
 describe("#8038 a suspension-free `if` in a generator body", () => {
   it("is one helper, whether it is a value or a statement `if`", () => {
     // (#8125) The function object the start suspend hands out is a parameter of the body unit; the last helper is
-    // the body's `undefined` completion.
+    // the body's `undefined` completion. (#8128) A helper defines the constants it reads.
     expect(helperKinds("function* g(n: number) { const m = n > 1 ? n + 1 : 0; yield m; return; }")).toEqual([
-      "binary",
+      "const+binary",
       "if",
       "intrinsic",
     ]);
     expect(helperKinds("function* g(n: number) { if (n > 1) { Math.sqrt(n); } yield n; return; }")).toEqual([
-      "binary",
+      "const+binary",
       "if.stmt",
       "intrinsic",
     ]);
   });
 
-  // (#8125) The body unit's lowering runs the producer and refuses by name.
-  it("is still refused where a branch writes a slot of the function or suspends", () => {
-    const refused = "ir/from-ast: g__generator: the generator producer cannot represent its body";
-    expect(() => lowered("function* g(n: number) { let x = 0; if (n > 1) { x = n; } yield x; return; }")).toThrow(
-      refused,
-    );
-    expect(() => lowered("function* g(n: number) { if (n > 1) { yield n; } return; }")).toThrow(refused);
+  // (#8128) Where a branch writes a slot of the function or suspends, the producer takes it apart into states.
+  it("is taken apart where a branch writes a slot of the function or suspends", () => {
+    expect(helperKinds("function* g(n: number) { let x = 0; if (n > 1) { x = n; } yield x; return; }")).toEqual([
+      "const+binary",
+      "intrinsic",
+    ]);
+    expect(helperKinds("function* g(n: number) { if (n > 1) { yield n; } return; }")).toEqual([
+      "const+binary",
+      "intrinsic",
+    ]);
   });
 
   it("is refused by the async profile, so the host lane's async plans do not change", () => {
@@ -126,10 +123,10 @@ describe("#8038 a suspension-free `if` in a generator body", () => {
       resultType: F64,
     }));
     const helper = prepareLinearSuspendingIrFunction(generator, GENERATOR_SUSPENSION)!.stateFunctions.find(
-      (fn) => fn.blocks[0]!.instrs[0]!.kind === "if",
+      (fn) => fn.blocks[0]!.instrs.at(-1)!.kind === "if",
     )!;
-    // The helper takes the `if`'s outer reads, not the values its branches define.
-    expect(helper.params.map(({ value }) => value)).toEqual([asValueId(2), asValueId(0), asValueId(1)]);
+    // The helper takes the `if`'s outer reads, not the values its branches define; (#8128) it defines the constant.
+    expect(helper.params.map(({ value }) => value)).toEqual([asValueId(2), asValueId(0)]);
     expect(prepareLinearSuspendingIrFunction(async, ASYNC_SUSPENSION)).toBeNull();
   });
 
@@ -146,12 +143,12 @@ var it = g(9);`;
   );
 
   it(
-    "refuses a Prepared generator whose branch writes a local by name",
+    "runs a Prepared generator whose branch writes a local (#8128)",
     async () => {
-      const source = `export function* g(a) { var x = 0; if (a) { x = 1; } return x; } g(1);`;
-      expect(await refusal(source)).toContain(
-        "ir/from-ast: g__generator: the generator producer cannot represent its body",
-      );
+      const program = `export function* g(a) { var x = 0; if (a) { x = 1; } return x; }
+var r = g(1).next();`;
+      expect(await runPrepared(`${program}\nif (r.value !== 1 || !r.done) throw 1;`)).toBe("returned");
+      expect(await runPrepared(`${program}\nif (r.value !== 0) throw 1;`)).toBe("threw");
     },
     SLOW,
   );
