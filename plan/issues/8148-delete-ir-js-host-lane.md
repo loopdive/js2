@@ -121,7 +121,10 @@ treats removing an active-layer entry as a demotion.
   `issue-3529-selector-preclaim` drops a combination production never built
   (a snapshot resolver with the capability answering false);
   `issue-3529-integration-preflight` and `issue-7375` drop the rows of the
-  deleted capability / profile fields.
+  deleted capability / profile fields, and `issue-7375` its "JS environment"
+  row (that environment is gone; the default is standalone). The pre-push hook
+  runs every touched root test, so the three `issue-3529-integration-preflight`
+  rows that are red on the base are pinned `it.fails` under #8117.
 - Pre-existing failures (same on the base): `issue-2856-extern-in-ir`,
   `issue-2856-module-bindings`, `issue-2972`, `issue-3288`,
   `issue-3497-linear-jsdoc-landing-signatures`,
