@@ -36,7 +36,7 @@ import { compile, type IrModuleBindingRefusal, type IrObservedOutcome } from "..
 
 type Lane = "gc" | "standalone";
 
-const LANES: readonly Lane[] = ["gc", "standalone"];
+const LANES: readonly Lane[] = ["standalone"];
 
 const DIAG = "JS2WASM_IR_SHAPE_DIAG";
 

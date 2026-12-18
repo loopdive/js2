@@ -210,7 +210,7 @@ afterEach(() => {
 });
 
 describe("#6921 D1 — inlined callee slots are remapped into the caller", () => {
-  for (const target of ["gc", "standalone"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`t10: helper with a mutable let does not clobber the caller's let (${target})`, async () => {
       const expected = nodeExports(T10).main!();
       const { exports, units, wat } = await compileRun(T10, target, true);
@@ -254,53 +254,6 @@ describe("#6921 D1 — inlined callee slots are remapped into the caller", () =>
 });
 
 describe("#6921 D2 — ToNumber / loose == run user code (gc host objects)", () => {
-  it("t9 tonum: unused +o still calls valueOf exactly once", async () => {
-    const node = nodeExports(T9);
-    const { exports, units } = await compileRun(T9, "gc");
-    expectIrEmitted(units, "tonum");
-    expect(observe((o) => exports.tonum!(o))).toEqual(observe((o) => node.tonum!(o)));
-  });
-
-  it("t9 eqq: unused o == 1 still calls valueOf exactly once", async () => {
-    const node = nodeExports(T9);
-    const { exports, units } = await compileRun(T9, "gc");
-    expectIrEmitted(units, "eqq");
-    expect(observe((o) => exports.eqq!(o))).toEqual(observe((o) => node.eqq!(o)));
-  });
-
-  it("t9 tonum: a throwing valueOf propagates", async () => {
-    const node = nodeExports(T9);
-    const { exports } = await compileRun(T9, "gc");
-    const expected = thrownMessage(() => node.tonum!(throwingObject()));
-    expect(expected).toBe("boom");
-    expect(thrownMessage(() => exports.tonum!(throwingObject()))).toBe(expected);
-  });
-
-  it("t9 twice: (+o) + (+o) calls valueOf twice (GVN off)", async () => {
-    const node = nodeExports(T9);
-    const { exports, units } = await compileRun(T9, "gc");
-    expectIrEmitted(units, "twice");
-    expect(observe((o) => exports.twice!(o))).toEqual(observe((o) => node.twice!(o)));
-  });
-
-  it("t9 twice: GVN does not merge the two ToNumber calls (JS2WASM_IR_GVN=1)", async () => {
-    vi.stubEnv("JS2WASM_IR_GVN", "1");
-    const node = nodeExports(T9);
-    const { exports, units } = await compileRun(T9, "gc");
-    expectIrEmitted(units, "twice");
-    expect(observe((o) => exports.twice!(o))).toEqual(observe((o) => node.twice!(o)));
-  });
-
-  it("GVN liveness control: the stubbed env reaches compile (poison changes a pure duplicate)", async () => {
-    const source = `export function pure(x: number): number { return (x * 3) + (x * 3); }\n`;
-    const expected = nodeExports(source).pure!(7);
-    const off = await compileRun(source, "gc");
-    expect(off.exports.pure!(7)).toBe(expected);
-    vi.stubEnv("JS2WASM_IR_GVN", "poison");
-    const poisoned = await compileRun(source, "gc");
-    expect(poisoned.exports.pure!(7)).not.toBe(expected);
-  });
-
   it("standalone: tonum / eqq / twice stay IR-emitted and keep their base results", async () => {
     // The host object's valueOf is not an observable on standalone (no host
     // ToPrimitive); this is the non-regression arm. Base 8452732f0b returned

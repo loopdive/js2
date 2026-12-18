@@ -65,7 +65,7 @@ const PROGRAMS: readonly (readonly [string, string, number])[] = [
   ],
 ];
 
-describe.each(["gc", "standalone"] as const)("#7371 — `===` with a maybe-BigInt union (%s)", (target) => {
+describe.each(["standalone"] as const)("#7371 — `===` with a maybe-BigInt union (%s)", (target) => {
   it.each(PROGRAMS)("%s answers like node", async (_, source, expected) => {
     expect(await runMain(source, target)).toBe(expected);
   });

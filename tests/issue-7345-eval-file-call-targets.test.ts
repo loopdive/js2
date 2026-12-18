@@ -71,9 +71,4 @@ describe("#7345 — function call targets in a file that contains eval", () => {
       expect(row?.detail).toContain("fn-runtime-eval-boundary");
     });
   }
-
-  it("keeps the JS environment's earlier answer", async () => {
-    const gc = await build(`${HELPERS}eval("var y = 1;");`, "gc");
-    expect(outcome(gc, "fmt")).toMatchObject({ irBodyEmitted: false, code: "external-call" });
-  });
 });

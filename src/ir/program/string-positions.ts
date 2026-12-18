@@ -69,6 +69,9 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
     /** §22.1.3.22 step 4: `n` from the end where it is negative, clamped to `[0, length]`. */
     relative: (n: IrValueId, length: IrValueId) =>
       select(below(n, constant(0)), max(add(length, n), constant(0)), min(n, length)),
+    /** (#8129) Whether `value` lies in `[first, first + count)`. */
+    inRange: (value: IrValueId, first: number, count: number) =>
+      binary("i32.lt_u", BOOLEAN)(sub(value, constant(first)), constant(count)),
     /** The end of the one code unit at `at`: `at` itself, an empty substring, where it is past the end. */
     unitEnd: (at: IrValueId, length: IrValueId) => select(below(at, length), add(at, constant(1)), at),
   };

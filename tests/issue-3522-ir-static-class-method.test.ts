@@ -21,7 +21,7 @@ async function instantiate(result: CompileResult): Promise<Record<string, Functi
 }
 
 describe("#3522 static class-method IR integration", () => {
-  it.each(["gc", "standalone"] as const)("patches a %s static method through IR without a receiver", async (target) => {
+  it.each(["standalone"] as const)("patches a %s static method through IR without a receiver", async (target) => {
     const result = await compile(
       `
       class MathBox {

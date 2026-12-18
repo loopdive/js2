@@ -106,7 +106,7 @@ describe("#7106 — generic dynamic instanceof at legacy parity", () => {
     expect(node.arrayIsArrayAndObject).toBe(2);
   });
 
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     const target = lane === "standalone" ? { target: "standalone" } : {};
 
     it(`${lane}: isInst ships an IR body and every row answers exactly as legacy`, async () => {

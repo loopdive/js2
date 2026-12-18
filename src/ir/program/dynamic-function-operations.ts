@@ -31,11 +31,19 @@ import {
 import {
   ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   OBJECT_PROTOTYPE_ID,
+  holdsGeneratorFunction,
   isCatalogConstructor,
 } from "./builtin-prototype-keys.js";
-import { bindsFunctions, boundFunctionTest, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import {
+  bindsFunctions,
+  boundFunctionTest,
+  builtinMethodChain,
+  identityTest,
+  type BuiltinMethodTest,
+} from "./dynamic-builtin-methods.js";
 
 import { callWithList } from "./dynamic-function-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
@@ -137,17 +145,32 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
 export function dynamicConstruct(b: Builders, instr: Construct, prototypeMethod?: string): IrInstr[] {
-  const { callee, args, result } = instr;
-  b.kinds.learn(result!, b.objects);
-  const typeError = notConstructor(b, instr);
-  return whereFunction(
-    b,
-    instr,
-    callee,
-    construction(b, instr, callee, args, typeError, prototypeMethod),
-    typeError,
-  )(result!);
+  b.kinds.learn(instr.result!, b.objects);
+  return constructValue(b, instr, instr.callee, instr.args, prototypeMethod)(instr.result!);
 }
+
+/** (#8098) Construct(`callee`, `args`) (§7.3.15) behind IsConstructor's TypeError: `new`'s steps after operands. */
+export function constructValue(
+  b: Builders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  prototypeMethod?: string,
+): Arm {
+  const typeError = notConstructor(b, instr);
+  return whereFunction(b, instr, callee, construction(b, instr, callee, args, typeError, prototypeMethod), typeError);
+}
+
+/**
+ * (#8098) IsConstructor(`value`) (§7.2.4): `then` where it is a function with a [[Construct]], else `otherwise`. The
+ * realm's bit answers a source function and a built-in alike (the catalog sets a built-in's, and Symbol's and BigInt's
+ * are set though their [[Construct]] throws); a bound function's, its target's, is the run-time abort.
+ */
+export const whereConstructor = (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm => {
+  const bound = () => (r: IrValueId) => b.abort(instr, "IsConstructor of a bound function", r);
+  const chain = builtinMethodChain(b, boundTests(b, value, bound), constructorBit(b, value, then, otherwise), CARRIER);
+  return whereFunction(b, instr, value, chain, otherwise);
+};
 
 /**
  * (#8083) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`: the constructor-generic step of
@@ -208,9 +231,9 @@ const whereFunction =
 
 /**
  * `then` where the function value `value` has a source closure's layout, else `otherwise` (a built-in). A bound function
- * has that layout too, so every caller rules it out first.
+ * has that layout too.
  */
-const whereSourceClosure =
+export const whereSourceClosure =
   (b: Builders, value: IrValueId, then: Arm, otherwise: Arm, resultType: IrType = CARRIER): Arm =>
   (r) => {
     const layout = b.fresh();
@@ -283,17 +306,10 @@ function constructChain(
   // (#7354 G1) Without a source function no dispatcher exists, and a function value is a built-in the realm holds,
   // whose [[Construct]] through a value is the run-time abort (the dispatcher's own answer for a built-in).
   const builtin = (r: IrValueId): IrInstr[] => b.abort(instr, "new on a built-in function the realm holds", r);
-  const source = (r: IrValueId): IrInstr[] => {
-    const test = b.fresh();
-    return [
-      realmCall("js.object.is-constructor", [callee], test),
-      b.branch(test, construct, nonConstructor, r, CARRIER),
-    ];
-  };
   // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
   // its target's (§10.4.1.2), which the dispatcher's call of it is not. Holding `bind`, or any id in `nonConstructors`,
   // installs the built-in caller, which sets `objects.functions`, so neither test below needs that flag.
-  const methods = bindsFunctions(b.program) ? [() => boundFunctionTest(b, callee, bound)] : [];
+  const methods = boundTests(b, callee, bound);
   // (#7979) With a dispatcher, the source test's bit answers a built-in the catalog does not mark constructible; only
   // the held ones it marks constructible (Symbol and BigInt, whose [[Construct]] throws) need their identity.
   const thrown = b.nonConstructors.filter(isCatalogConstructor);
@@ -312,8 +328,21 @@ function constructChain(
       };
     });
   }
+  const source = constructorBit(b, callee, construct, nonConstructor);
   return builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER);
 }
+
+/** The bound-function test of `value` with `bound`'s answer over its record, where the program can bind one. */
+const boundTests = (b: Builders, value: IrValueId, bound: (record: IrValueId) => Arm): (() => BuiltinMethodTest)[] =>
+  bindsFunctions(b.program) ? [() => boundFunctionTest(b, value, bound)] : [];
+
+/** `then` where the function object `value` carries the realm's IsConstructor bit, else `otherwise`. */
+const constructorBit =
+  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  (r) => {
+    const test = b.fresh();
+    return [realmCall("js.object.is-constructor", [value], test), b.branch(test, then, otherwise, r, CARRIER)];
+  };
 
 /**
  * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
@@ -333,10 +362,7 @@ export function reflectConstruct(
 ): IrInstr[] {
   b.kinds.learn(result, b.objects);
   const bound = () => (r: IrValueId) => b.abort(instr, "Reflect.construct of a bound function", r);
-  const chain = (fn: IrValueId, then: Arm, c: Builders = b) => {
-    const typeError = notConstructor(c, instr);
-    return whereFunction(c, instr, fn, constructChain(c, instr, fn, then, bound, typeError), typeError);
-  };
+  const typeError = notConstructor(b, instr);
   const construct = withList((list) =>
     ordinaryConstruct(b, instr, target, (fn, object, answer) => callWithList(fn, object)(list)(answer), newTarget),
   );
@@ -351,9 +377,7 @@ export function reflectConstruct(
             b.branch(same, construct, other, r, CARRIER),
           ];
         };
-  // newTarget's IsConstructor is the realm's bit alone: `nonConstructors` also holds Symbol and BigInt, constructors
-  // whose [[Construct]] throws, which `new` answers by identity.
-  const checkedNewTarget = (value: IrValueId) => chain(value, sameTarget, { ...b, nonConstructors: [] });
+  const checkedNewTarget = (value: IrValueId) => whereConstructor(b, instr, value, sameTarget, typeError);
   /** `then` where the target, which passed IsConstructor's source test, is a source closure, not a built-in. */
   const sourceTarget = whereSourceClosure(
     b,
@@ -361,7 +385,13 @@ export function reflectConstruct(
     newTarget === undefined ? construct : checkedNewTarget(newTarget),
     (s) => b.abort(instr, "Reflect.construct of a built-in target", s),
   );
-  return chain(target, sourceTarget)(result);
+  return whereFunction(
+    b,
+    instr,
+    target,
+    constructChain(b, instr, target, sourceTarget, bound, typeError),
+    typeError,
+  )(result);
 }
 
 /**
@@ -487,8 +517,11 @@ const ERROR_WALK = "a function's [[Prototype]] walk for %Error%";
  * The answer of a walk over the function `fn`'s [[Prototype]] chain for `prototype` (OrdinaryHasInstance's step 6,
  * isPrototypeOf's step 3): `no` (false), but (#7574) `true` where the program holds the Object family and `prototype`
  * is the realm's root, which ends every function's chain, (#7557) where it holds the Function family and `prototype`
- * is %Function.prototype%, on every function's chain but its own, and where the program holds the Error family and
- * `prototype` is `%Error%` the run-time abort, which ends the program before the arm's own (unread) answer (`dynamic-error-constructors.ts`).
+ * is %Function.prototype%, on every function's chain but its own, (#8130) where it holds the generator family and
+ * `prototype` is %GeneratorFunction.prototype%, whether that is `fn`'s [[Prototype]] (a generator function's), (#8138)
+ * where it holds both and `prototype` is %Function%, whether that is `fn`'s (%GeneratorFunction%'s), and where
+ * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
+ * arm's own (unread) answer (`dynamic-error-constructors.ts`).
  */
 export function functionChainAnswer(
   b: ChainBuilders,
@@ -506,8 +539,23 @@ export function functionChainAnswer(
     const own = identityTest(b, instr, FUNCTION_PROTOTYPE_ID, fn, no);
     return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
   };
+  // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
+  // exact while no function's chain reaches %GeneratorFunction.prototype% or %Function% further up: a class whose heritage is a generator function,
+  // %GeneratorFunction% or `Function` is refused at select (its `extends` clause), and Object.setPrototypeOf of a
+  // function aborts (tests/issue-8138-ir-generator-function-constructor.test.ts).
+  const parentTest = (id: string) => () =>
+    identityTest(b, instr, id, prototype, (s) => {
+      const [parent, expected] = [b.fresh(), b.fresh()];
+      return [
+        realmCall("js.object.get-prototype-of", [fn], parent),
+        ...b.realmIntrinsic(id, expected),
+        b.intrinsic(instr, "js.value.strict_eq", [parent, expected], s),
+      ];
+    });
   const tests = [
     ...(holdsFamily(program, "object") ? [() => identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, yes)] : []),
+    ...(holdsFamily(program, "generator") ? [parentTest(GENERATOR_FUNCTION_PROTOTYPE_ID)] : []),
+    ...(holdsGeneratorFunction((family) => holdsFamily(program, family)) ? [parentTest("%Function%")] : []),
     ...(holdsFamily(program, "function")
       ? [() => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, functionPrototype)]
       : []),

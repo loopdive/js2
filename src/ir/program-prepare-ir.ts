@@ -81,13 +81,16 @@ export function prepareTypedIrProgram(
   const initialRuntime = prepareIrProgramRuntimeCallables(source);
   if (initialRuntime.kind !== "prepared") return initialRuntime;
   const initialEntries = prepareIrProgramAbiEntries(source, initialRuntime.declarations);
-  const async = prepareWholeProgramAsyncFunctions({
-    inventory: source.inventory,
-    ir: source.ir,
-    derivedUnits: source.derivedUnits,
-    abi: preparedIrDraftAbiLookup(initialEntries),
-    policy: resolved.policy,
-  });
+  const async = prepareWholeProgramAsyncFunctions(
+    {
+      inventory: source.inventory,
+      ir: source.ir,
+      derivedUnits: source.derivedUnits,
+      abi: preparedIrDraftAbiLookup(initialEntries),
+      policy: resolved.policy,
+    },
+    allocations,
+  );
   if (async.kind !== "prepared") return async;
   const transformed = { ...source, ir: { ...source.ir, functions: async.functions }, derivedUnits: async.derivedUnits };
   const transformedRuntime = prepareIrProgramRuntimeCallables(transformed);

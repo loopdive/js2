@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { RESUME_MODE } from "../../../shared/contracts/frame-auxiliaries.js";
+import { RESUME_MODE, STEP_COMPLETION } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type {
   PreparedFrameFunction,
@@ -53,10 +53,11 @@ function bindGenerator(r: PreparedGeneratorFrameResources): BoundFrame {
 }
 
 /**
- * The resume `(frame, mode, sent) → (value, done)`. The state lives in a local while the body runs; frame field 0
+ * The resume `(frame, mode, sent) → (value, completion)` (`STEP_COMPLETION`). The state lives in a local while the body runs; frame field 0
  * holds EXECUTING then, so a nested resume throws the re-entrancy TypeError.
  */
 function generatorFrameKind(
+  plan: PreparedFramePlan<PreparedFrameYield>,
   r: PreparedGeneratorFrameResources,
   bound: BoundFrame,
   undefinedValue: PreparedFrameFunction,
@@ -65,7 +66,23 @@ function generatorFrameKind(
   const throwTag: Instr = { op: "throw", tagIdx: bound.tag };
   const enter = (state: number): Instr[] => [get(0), constant(state), store(0)];
   const when = (local: number, value: number, then: Instr[]): Instr[] => whenEquals([get(local)], value, then);
-  const done = (value: Instr): Instr[] => [value, constant(1), { op: "return" }];
+  const done = (value: Instr): Instr[] => [value, constant(STEP_COMPLETION.completed), { op: "return" }];
+  const returns = plan.states.filter((state) => state.returnTo !== undefined);
+  const returning = (at: number, completes: Instr[]): Instr[] =>
+    returns.length
+      ? [
+          {
+            op: "block",
+            blockType: { kind: "empty" },
+            body: [
+              ...returns.flatMap((state) =>
+                when(at, state.id, [constant(state.returnTo!), set(at), { op: "br", depth: 1 }]),
+              ),
+              ...completes,
+            ],
+          },
+        ]
+      : completes;
   return {
     scratch: [{ name: "at", type: { kind: "i32" } }],
     bind({ scratch: [at], reason }) {
@@ -76,8 +93,8 @@ function generatorFrameKind(
           field(0),
           set(at),
           ...when(at, EXECUTING, [...r.typeError.message, call(r.typeError.construct), throwTag]),
-          // `return(v)` completes from any state; B2 plans have no `finally` to run first.
-          ...when(1, RETURN, [...enter(COMPLETED), ...done(get(2))]),
+          // `return(v)` completes, (#8137) unless it is delivered inside a `finally`, whose return entry runs it first.
+          ...when(1, RETURN, returning(at, [...enter(COMPLETED), ...done(get(2))])),
           ...when(at, COMPLETED, [...when(1, THROW_MODE, [get(2), throwTag]), ...done(call(undefinedValue))]),
           get(0),
           get(2),
@@ -93,12 +110,13 @@ function generatorFrameKind(
         catches: [],
         suspend(term, e, park) {
           term.yielded(e);
-          e.body.push(...park, constant(0), { op: "return" });
+          const completion = term.delegated ? STEP_COMPLETION.delegated : STEP_COMPLETION.yielded;
+          e.body.push(...park, constant(completion), { op: "return" });
         },
         resolve(value, e) {
           e.body.push(...enter(COMPLETED));
           value(e);
-          e.body.push(constant(1), { op: "return" });
+          e.body.push(constant(STEP_COMPLETION.completed), { op: "return" });
         },
       };
     },
@@ -118,7 +136,7 @@ export function emitPreparedGeneratorFrame(
   const undefinedValue = preflightGeneratorFrame(plan, r);
   const bound = bindGenerator(r);
   const { call, functionIndex } = bound;
-  const resume = emitFrameDispatch(plan, r, bound, 3, generatorFrameKind(r, bound, undefinedValue));
+  const resume = emitFrameDispatch(plan, r, bound, 3, generatorFrameKind(plan, r, bound, undefinedValue));
   const frame = plan.values.filter((v) => v.param !== undefined).length;
   const output: PreparedGeneratorFrameOutput = {
     entry: {

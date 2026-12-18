@@ -8,6 +8,7 @@
 import { GENERATOR_PROTOTYPE_ID, REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
   buildGeneratorCreate,
+  buildGeneratorDelegated,
   buildGeneratorDone,
   buildGeneratorResume,
   type GeneratorOperands,
@@ -103,5 +104,10 @@ export const GENERATOR_STORAGE_ROWS = {
     signature: { params: [EXT], results: [I32] },
     body: (dependencies: GeneratorStorageDependencies, tx: PhysicalModuleReservations) =>
       buildGeneratorDone(storageOperands(dependencies, tx)),
+  },
+  "js.object.generator-delegated": {
+    signature: { params: [EXT], results: [I32] },
+    body: (dependencies: GeneratorStorageDependencies, tx: PhysicalModuleReservations) =>
+      buildGeneratorDelegated(storageOperands(dependencies, tx)),
   },
 } as const;

@@ -1,12 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
-import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
+import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { generatorMethod } from "./dynamic-generators.js";
+import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
+import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
+import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
+import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
 import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
@@ -27,6 +31,8 @@ import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
+  ITERATOR_PROTOTYPE_ITERATOR_ID,
+  STRING_ITERATOR_ID,
   BIGINT_ID,
   SYMBOL_ID,
   FUNCTION_PROTOTYPE_ID,
@@ -70,21 +76,29 @@ import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { CARRIER } from "./dynamic-value-types.js";
-import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
+import {
+  holdsFamily,
+  holdsIteratorPrototype,
+  holdsRegExpExec,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayLikeElements } from "./dynamic-array-like.js";
+import { arrayReduce } from "./dynamic-array-reduce.js";
+import { DOWN, UP } from "./dynamic-index-loop.js";
 import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
-import { arrayIndexOf } from "./dynamic-array-index-of.js";
+import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
+import { arraySort } from "./dynamic-array-sort.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /**
@@ -155,17 +169,32 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
 /** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
 const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
 
+/** (#8098) %TypedArray%'s statics, each constructing its result from its `this`. */
+const TYPED_ARRAY_STATIC_ALGORITHMS = { from: typedArrayFrom, of: typedArrayOf };
+
 const ARRAY_ALGORITHMS = {
   concat: arrayConcat,
   pop: arrayPop,
   push: arrayPush,
   indexOf: arrayIndexOf(arrayLikeElements),
+  includes: arrayIncludes(arrayLikeElements),
+  lastIndexOf: arrayLastIndexOf(arrayLikeElements),
   join: arrayJoin(arrayLikeElements),
   forEach: arrayCallback("forEach", arrayLikeElements),
   every: arrayCallback("every", arrayLikeElements),
+  some: arrayCallback("some", arrayLikeElements),
+  find: arrayCallback("find", arrayLikeElements),
+  findIndex: arrayCallback("findIndex", arrayLikeElements),
   filter: arrayCallback("filter", arrayLikeElements),
+  map: arrayCallback("map", arrayLikeElements),
+  reduce: arrayReduce("reduce", UP)(arrayLikeElements),
+  reduceRight: arrayReduce("reduceRight", DOWN)(arrayLikeElements),
   slice: arraySlice,
   reverse: arrayReverse,
+  sort: arraySort(arrayLikeElements),
+  keys: arrayIteratorMethod("keys", arrayLikeElements),
+  values: arrayIteratorMethod("values", arrayLikeElements),
+  entries: arrayIteratorMethod("entries", arrayLikeElements),
 };
 
 /**
@@ -212,13 +241,18 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         )
       : []),
     ...(holdsFamily(program, "typedArray")
-      ? BUILTIN_RUNG_NAMES.typedArray.map((name) =>
-          identityRung(
-            realmMethodId("TypedArray.prototype", name),
-            (b, call, r) => typedArrayMethod(b, call, name, r),
-            { name },
+      ? [
+          ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>
+            identityRung(realmMethodId("TypedArray", name), TYPED_ARRAY_STATIC_ALGORITHMS[name], { name }),
           ),
-        )
+          ...BUILTIN_RUNG_NAMES.typedArray.map((name) =>
+            identityRung(
+              realmMethodId("TypedArray.prototype", name),
+              (b, call, r) => typedArrayMethod(b, call, name, r),
+              { name },
+            ),
+          ),
+        ]
       : []),
     ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
       object.methods.flatMap((name) => {
@@ -285,10 +319,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "collection")
       ? KEYED_COLLECTIONS.flatMap((collection) =>
-          collection.native.map((name) =>
+          nativeCollectionMembers(collection).map(([name, method]) =>
             identityRung(
-              realmMethodId(`${collection.name}.prototype`, name),
-              (b, call, r) => collectionMethod(b, collection, name, call, r),
+              realmMethodId(`${collection.name}.prototype`, method),
+              (b, call, r) => collectionMethod(b, collection, method, call, r),
               { name },
             ),
           ),
@@ -300,6 +334,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name,
           }),
         )
+      : []),
+    ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
+    // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
+    ...(holdsIteratorPrototype(program) && objects.iteratorKey
+      ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
+      : []),
+    // (#8129) String.prototype[@@iterator] alike.
+    ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
+      ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]
       : []),
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")

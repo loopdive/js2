@@ -125,7 +125,7 @@ describe("#5348 `= {}` default parameter keeps object identity", () => {
       allowJs: true,
       platform: "node",
       skipSemanticDiagnostics: true,
-      target: "gc",
+      target: "standalone",
     });
     const exports = await instantiate(result);
 

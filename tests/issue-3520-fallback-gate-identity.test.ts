@@ -87,7 +87,7 @@ describe("#3520 fallback telemetry planning identity", () => {
       line: 1,
       column: 1,
       backend: "wasmgc",
-      target: "gc",
+      target: "standalone",
       kind: "emitted",
       stage: "patch",
       legacyBodyEmitted: false,

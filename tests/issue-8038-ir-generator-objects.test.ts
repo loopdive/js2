@@ -17,16 +17,12 @@ import {
   prepareLinearSuspendingIrFunction,
 } from "../src/ir/async-linear-prepare.js";
 import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
+import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
+import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalization.js";
 import { asBlockId, asValueId, irDynamic, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  refusal,
-  runnerOptions,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -36,14 +32,16 @@ const EXTERN = irVal({ kind: "externref" });
 const BOOL = irVal({ kind: "i32", boolean: true });
 const SLOW = 180_000;
 
+/** (#8125) The declaration's body unit, the generator its ordinary entry calls, legalized as the lane legalizes it. */
 function lowered(code: string): IrFunction {
   const fn = analyzeSource(code).sourceFile.statements.find(ts.isFunctionDeclaration)!;
-  return lowerFunctionAstToIr(fn, {
+  const unit = lowerFunctionAstToIr(fn, {
     ownerUnitId: identities.next(fn.name!.text).unitId,
     paramTypeOverrides: [F64],
     returnTypeOverride: null,
     ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
-  }).main;
+  }).lifted.find((lifted) => lifted.funcKind === "generator")!;
+  return legalizeDynamicValues(unit, new AllocSiteRegistry());
 }
 
 /** The kinds of each state function's one instruction. */
@@ -85,22 +83,30 @@ function branching(funcKind: "async" | "generator", suspend: (operand: number, r
 
 describe("#8038 a suspension-free `if` in a generator body", () => {
   it("is one helper, whether it is a value or a statement `if`", () => {
-    // The first helper reads the generator's function object, which the start suspend hands out.
+    // (#8125) The function object the start suspend hands out is a parameter of the body unit; the last helper is
+    // the body's `undefined` completion. (#8128) A helper defines the constants it reads.
     expect(helperKinds("function* g(n: number) { const m = n > 1 ? n + 1 : 0; yield m; return; }")).toEqual([
-      "global.get",
-      "binary",
+      "const+binary",
       "if",
+      "intrinsic",
     ]);
     expect(helperKinds("function* g(n: number) { if (n > 1) { Math.sqrt(n); } yield n; return; }")).toEqual([
-      "global.get",
-      "binary",
+      "const+binary",
       "if.stmt",
+      "intrinsic",
     ]);
   });
 
-  it("is still refused where a branch writes a slot of the function or suspends", () => {
-    expect(helperKinds("function* g(n: number) { let x = 0; if (n > 1) { x = n; } yield x; return; }")).toBeNull();
-    expect(helperKinds("function* g(n: number) { if (n > 1) { yield n; } return; }")).toBeNull();
+  // (#8128) Where a branch writes a slot of the function or suspends, the producer takes it apart into states.
+  it("is taken apart where a branch writes a slot of the function or suspends", () => {
+    expect(helperKinds("function* g(n: number) { let x = 0; if (n > 1) { x = n; } yield x; return; }")).toEqual([
+      "const+binary",
+      "intrinsic",
+    ]);
+    expect(helperKinds("function* g(n: number) { if (n > 1) { yield n; } return; }")).toEqual([
+      "const+binary",
+      "intrinsic",
+    ]);
   });
 
   it("is refused by the async profile, so the host lane's async plans do not change", () => {
@@ -117,10 +123,10 @@ describe("#8038 a suspension-free `if` in a generator body", () => {
       resultType: F64,
     }));
     const helper = prepareLinearSuspendingIrFunction(generator, GENERATOR_SUSPENSION)!.stateFunctions.find(
-      (fn) => fn.blocks[0]!.instrs[0]!.kind === "if",
+      (fn) => fn.blocks[0]!.instrs.at(-1)!.kind === "if",
     )!;
-    // The helper takes the `if`'s outer reads, not the values its branches define.
-    expect(helper.params.map(({ value }) => value)).toEqual([asValueId(2), asValueId(0), asValueId(1)]);
+    // The helper takes the `if`'s outer reads, not the values its branches define; (#8128) it defines the constant.
+    expect(helper.params.map(({ value }) => value)).toEqual([asValueId(2), asValueId(0)]);
     expect(prepareLinearSuspendingIrFunction(async, ASYNC_SUSPENSION)).toBeNull();
   });
 
@@ -137,10 +143,12 @@ var it = g(9);`;
   );
 
   it(
-    "refuses a Prepared generator whose branch writes a local by name",
+    "runs a Prepared generator whose branch writes a local (#8128)",
     async () => {
-      const source = `export function* g(a) { var x = 0; if (a) { x = 1; } return x; } g(1);`;
-      expect(await refusal(source)).toContain("generator-plan producer cannot represent the complete body of g");
+      const program = `export function* g(a) { var x = 0; if (a) { x = 1; } return x; }
+var r = g(1).next();`;
+      expect(await runPrepared(`${program}\nif (r.value !== 1 || !r.done) throw 1;`)).toBe("returned");
+      expect(await runPrepared(`${program}\nif (r.value !== 0) throw 1;`)).toBe("threw");
     },
     SLOW,
   );
@@ -245,21 +253,6 @@ var out = [Object.getPrototypeOf(a).x, Object.getPrototypeOf(b) === GP, GP.next.
 var out = [t(function () { GP.next.call({}); }), t(function () { GP.throw.call({}); }),
   t(function () { GP.return.call(1); })].join();`,
       ),
-    SLOW,
-  );
-
-  it.each([
-    ["Object.getPrototypeOf(g)", "Object.getPrototypeOf(g) === Function.prototype"],
-    ["a generator function's constructor", "typeof g.constructor"],
-    ["Object.prototype.toString of a generator function", "Object.prototype.toString.call(g)"],
-    ["%GeneratorPrototype%'s constructor", "typeof g.prototype.constructor"],
-    ["an iterator helper", "typeof g().map"],
-  ])(
-    "ends at the run-time abort for %s, which the realm does not hold",
-    async (_, read) => {
-      // `Function` is read, so a member read of a function is the realm's [[Get]].
-      await abortsAtRunTime(`var F = Function;\n${generators}var out = String(${read});`);
-    },
     SLOW,
   );
 

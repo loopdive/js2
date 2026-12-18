@@ -103,7 +103,7 @@ export function out() { var n = 0; try { subject.f(2, 0); } catch (e) { if (e ==
     "claims %s on every lane and agrees with legacy and node",
     async (_name, source) => {
       const expected = node(source);
-      for (const lane of ["standalone", "wasi", "gc"] as const) {
+      for (const lane of ["standalone", "wasi"] as const) {
         const ir = await compile(source, { ...OPTIONS, target: lane });
         expect(initRow(ir).irBodyEmitted, lane).toBe(true);
         const legacy = await compile(source, { ...OPTIONS, target: lane, experimentalIR: false });

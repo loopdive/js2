@@ -138,10 +138,14 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-length": declaration("js.object.typed-array-length", [EXTERNAL, FLAGS], []),
   "js.object.typed-array-set": declaration("js.object.typed-array-set", [EXTERNAL, FLAGS, FLAGS], []),
   // The element index the key names on the object (-1 past the elements, -2 for no TypedArray or no canonical numeric
-  // key), a TypedArray's builtinTag (`[object Int8Array]`) and (#8070) its [[ArrayLength]].
+  // key), a TypedArray's builtinTag (`[object Int8Array]`), (#8070) its [[ArrayLength]] and (#8098) its element type
+  // (as `create-typed-array` takes it), [[ViewedArrayBuffer]] and the byte offset of the element at an index.
   "js.object.typed-array-key": declaration("js.object.typed-array-key", [EXTERNAL, EXTERNAL], [FLAGS]),
   "js.object.typed-array-tag": declaration("js.object.typed-array-tag", [EXTERNAL], [EXTERNAL]),
   "js.object.typed-array-count": declaration("js.object.typed-array-count", [EXTERNAL], [FLAGS]),
+  "js.object.typed-array-element": declaration("js.object.typed-array-element", [EXTERNAL], [I32]),
+  "js.object.typed-array-buffer": declaration("js.object.typed-array-buffer", [EXTERNAL], [EXTERNAL]),
+  "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
@@ -154,9 +158,23 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.collection-remove": declaration("js.object.collection-remove", [EXTERNAL, FLAGS], []),
   "js.object.collection-clear": declaration("js.object.collection-clear", [EXTERNAL], []),
   // (#8038) A resume of a generator object's frame in the mode `selector` (`RESUME_MODE`) with the value it sends:
-  // the value the frame yields or returns; then whether that resume completed the generator.
+  // the value the frame yields or returns; then whether that resume completed the generator, or (#8139) yielded a
+  // `yield*`'s inner result object.
   "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
+  "js.object.generator-delegated": declaration("js.object.generator-delegated", [EXTERNAL], [BOOLEAN]),
+  // (#8114) A new array iterator over an object, of the kind `selector` (`ITERATION_KINDS`), and (#8126) a new
+  // Map or Set iterator over a collection; an iterator's [[IteratedObject]] (`null` once exhausted), next index and
+  // kind; and the write of the first two.
+  "js.object.create-array-iterator": declaration("js.object.create-array-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.create-map-iterator": declaration("js.object.create-map-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.create-set-iterator": declaration("js.object.create-set-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  // (#8129) A new String iterator over a string.
+  "js.object.create-string-iterator": declaration("js.object.create-string-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.iterator-object": declaration("js.object.iterator-object", [EXTERNAL], [EXTERNAL]),
+  "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
+  "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
+  "js.object.iterator-advance": declaration("js.object.iterator-advance", [EXTERNAL, EXTERNAL, FLAGS], []),
   // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
   // [[ProxyHandler]].
   "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),

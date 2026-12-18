@@ -22,7 +22,7 @@ it("does not load the source runtime for a never-linked invocation", async () =>
   }
 });
 
-for (const target of ["gc", "standalone"]) {
+for (const target of ["standalone"]) {
   it(`retires the supplied runtime before an unlinked ${target} invocation`, async () => {
     const registry = createCrossModuleStructOwners(() => true);
     const object = {};

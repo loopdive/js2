@@ -103,6 +103,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%SyntaxError%",
       "%TypeError%",
       "%URIError%",
+      // (#8096) AggregateError, Promise.any's rejection
+      "%AggregateError%",
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
@@ -130,6 +132,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.valueOf%",
       // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",
+      // (#8129) String.prototype[@@iterator], which creates a String iterator
+      "%String.prototype[@@iterator]%",
       "%Number%",
       // (#7007) the decimal formats precede thisNumberValue's two in §21.1.3 order
       "%Number.prototype.toFixed%",
@@ -145,16 +149,32 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.isArray%",
       "%Array.of%",
       "%Array.prototype.concat%",
+      // (#8114) entries, keys and values create an array iterator
+      "%Array.prototype.entries%",
       "%Array.prototype.every%",
       "%Array.prototype.filter%",
+      // (#8100) Array.prototype.find, findIndex, lastIndexOf, map, reduce, reduceRight and some
+      "%Array.prototype.find%",
+      "%Array.prototype.findIndex%",
       "%Array.prototype.forEach%",
+      // (#8122) Array.prototype.includes
+      "%Array.prototype.includes%",
       "%Array.prototype.indexOf%",
       "%Array.prototype.join%",
+      "%Array.prototype.keys%",
+      "%Array.prototype.lastIndexOf%",
+      "%Array.prototype.map%",
       "%Array.prototype.pop%",
       "%Array.prototype.push%",
+      "%Array.prototype.reduce%",
+      "%Array.prototype.reduceRight%",
       "%Array.prototype.reverse%",
       // (#8070) Array.prototype.slice
       "%Array.prototype.slice%",
+      "%Array.prototype.some%",
+      // (#8122) Array.prototype.sort
+      "%Array.prototype.sort%",
+      "%Array.prototype.values%",
       "%Date%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",
@@ -194,11 +214,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8091) the statics over NewPromiseCapability
       "%Promise.all%",
       "%Promise.allSettled%",
+      "%Promise.any%",
       "%Promise.race%",
       "%Promise.reject%",
       "%Promise.resolve%",
       // (#8071) then, catch and the resolving functions' built-ins
       "%Promise.prototype.catch%",
+      "%Promise.prototype.finally%",
       "%Promise.prototype.then%",
       "%PromiseResolveFunctions%",
       "%PromiseRejectFunctions%",
@@ -207,6 +229,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseAllResolveElementFunctions%",
       "%PromiseAllSettledResolveElementFunctions%",
       "%PromiseAllSettledRejectElementFunctions%",
+      // (#8096) Promise.any's reject element functions and finally's closures
+      "%PromiseAnyRejectElementFunctions%",
+      "%PromiseThenFinallyFunctions%",
+      "%PromiseCatchFinallyFunctions%",
+      "%PromiseValueThunkFunctions%",
+      "%PromiseThrowerFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",
@@ -227,15 +255,21 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Map.prototype.delete%",
       "%Map.prototype.has%",
       "%Map.prototype.clear%",
+      // (#8126) entries, keys and values create a Map or Set iterator
+      "%Map.prototype.entries%",
       "%Map.prototype.forEach%",
+      "%Map.prototype.values%",
       "%Map.prototype.get%",
       "%Map.prototype.set%",
+      "%Map.prototype.keys%",
       "%get Map.prototype.size%",
       "%Set%",
       "%Set.prototype.delete%",
       "%Set.prototype.has%",
       "%Set.prototype.clear%",
+      "%Set.prototype.entries%",
       "%Set.prototype.forEach%",
+      "%Set.prototype.values%",
       "%Set.prototype.add%",
       "%get Set.prototype.size%",
       "%WeakMap%",
@@ -247,10 +281,20 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
+      // (#8138) %GeneratorFunction%, held as an identity whose call refuses
+      "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame
       "%GeneratorPrototype.next%",
       "%GeneratorPrototype.return%",
       "%GeneratorPrototype.throw%",
+      // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`
+      "%IteratorPrototype[@@iterator]%",
+      // (#8114) %ArrayIteratorPrototype%.next, (#8126) %MapIteratorPrototype%'s and %SetIteratorPrototype%'s
+      "%ArrayIteratorPrototype.next%",
+      "%MapIteratorPrototype.next%",
+      "%SetIteratorPrototype.next%",
+      // (#8129) %StringIteratorPrototype%.next
+      "%StringIteratorPrototype.next%",
       // (#8039) the Proxy constructor (`revocable` is a function object without an algorithm yet)
       "%Proxy%",
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
@@ -313,6 +357,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%TypedArray.prototype.toSorted%",
       "%TypedArray.prototype.values%",
       "%TypedArray.prototype.with%",
+      // (#8098) %TypedArray%'s statics, each constructing from its `this`
+      "%TypedArray.from%",
+      "%TypedArray.of%",
       "%Int8Array%",
       "%Uint8Array%",
       "%Int16Array%",
@@ -322,6 +369,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Float32Array%",
       "%Float64Array%",
       "%Uint8ClampedArray%",
+      // (#8108) the constructors' `get [Symbol.species]`
+      "%get Array[@@species]%",
+      "%get ArrayBuffer[@@species]%",
+      "%get Map[@@species]%",
+      "%get Promise[@@species]%",
+      "%get RegExp[@@species]%",
+      "%get Set[@@species]%",
+      "%get TypedArray[@@species]%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

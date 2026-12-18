@@ -84,9 +84,11 @@ import {
   type ErrorCreateOperands,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   initialObjectStringKeys,
+  listsEveryOwnKey,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -120,6 +122,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly buffer?: TypeReservation;
   /** (#8038) Where the realm holds generator objects: their carrier. */
   readonly generator?: TypeReservation;
+  /** (#8114) Where the realm holds iterator objects: their carrier. */
+  readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
   readonly promise?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
@@ -237,6 +241,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "collection",
           "buffer",
           "generator",
+          "iterator",
           "promise",
           "algorithms",
           "indexKey",
@@ -303,6 +308,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   for (const [name, carrier] of [
     ["buffer", d.buffer],
     ["generator", d.generator],
+    ["iterator", d.iterator],
     ["promise", d.promise],
   ] as const) {
     const shape = carrier?.object;
@@ -316,6 +322,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     d.collection !== undefined ||
     d.buffer !== undefined ||
     d.generator !== undefined ||
+    d.iterator !== undefined ||
     d.promise !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
@@ -399,6 +406,7 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.regexp) tx.assertTypeReservation(d.regexp);
   if (d.buffer) tx.assertTypeReservation(d.buffer);
   if (d.generator) tx.assertTypeReservation(d.generator);
+  if (d.iterator) tx.assertTypeReservation(d.iterator);
   if (d.promise) tx.assertTypeReservation(d.promise);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
@@ -636,7 +644,8 @@ function operands(
     dd = owner.dependencies.descriptorDependencies,
     calls = owner.dependencies.accessorCalls,
     wrappers = owner.dependencies.wrappers,
-    algorithms = owner.dependencies.algorithms;
+    algorithms = owner.dependencies.algorithms,
+    requirementObjects = pack.requests.requirements.objects ?? [];
   const unmodelledAbort = (id: string) => {
     const row = pack.unmodelled?.rows.find((candidate) => candidate.id === id);
     return row && { unmodelledAbort: row.abort.handle };
@@ -681,7 +690,7 @@ function operands(
     createWithPrototype: dd.storage.createWithPrototype.handle,
     text: (text) => literal(text),
     rootProperties: pack.requests.requirements.root ?? [],
-    objects: (pack.requests.requirements.objects ?? []).map((row, index) => ({
+    objects: requirementObjects.map((row, index) => ({
       ...row,
       global: tx.physicalIndex(pack.objects[index]!.global),
       ...unmodelledAbort(row.id),
@@ -704,7 +713,7 @@ function operands(
       ...unmodelledAbort(entry.id),
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
-    partialObjectShapes: (pack.requests.requirements.objects ?? []).flatMap((row, index) => {
+    partialObjectShapes: requirementObjects.flatMap((row, index) => {
       // (#8045) An enumerated global object's prototype is known too; its storage misses only the keys it lists.
       const initialKeys = row.globalEnumeration
         ? Object.values(row.globalEnumeration).flat()
@@ -712,7 +721,11 @@ function operands(
       if (!initialKeys) return [];
       const omitted = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
       return [
-        { singleton: tx.physicalIndex(pack.objects[index]!.global), hiddenKeys: omitted.map((name) => literal(name)) },
+        {
+          singleton: tx.physicalIndex(pack.objects[index]!.global),
+          hiddenKeys: omitted.map((name) => literal(name)),
+          ...(listsEveryOwnKey(row.id) && !omitted.length ? { whole: true as const } : {}),
+        },
       ];
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,
@@ -761,8 +774,17 @@ function operands(
         ),
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
-    ...(owner.dependencies.generator && { generatorFunctions: true as const }),
+    ...(owner.dependencies.generator && {
+      generatorFunctionPrototype: tx.physicalIndex(
+        pack.objects[generatorFunctionPrototypeIndex(requirementObjects)]!.global,
+      ),
+    }),
   };
+}
+/** (#8130) The requirement row of %GeneratorFunction.prototype%, held wherever the realm holds generator functions. */
+function generatorFunctionPrototypeIndex(objects: readonly { readonly id: string }[]): number {
+  const index = objects.findIndex(({ id }) => id === GENERATOR_FUNCTION_PROTOTYPE_ID);
+  return index < 0 ? fail("generator functions are held without %GeneratorFunction.prototype%") : index;
 }
 /**
  * (#7354 C) The kernel's own operand record, for a body that a realm owner builds over the kernel (the source-callable

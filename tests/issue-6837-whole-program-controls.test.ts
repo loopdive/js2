@@ -126,7 +126,7 @@ function input(files: Record<string, string>, backend: Backend) {
     sourcesContent: new Map(ast.sourceFiles.map((source) => [source.fileName, source.text])),
     diagnosticAnchor: ast.entryFile,
     options: {
-      target: backend === "linear" ? ("linear" as const) : ("gc" as const),
+      target: backend === "linear" ? ("linear" as const) : ("standalone" as const),
       sourceMap: false,
       optimize: false,
       moduleName: "whole-program-controls",

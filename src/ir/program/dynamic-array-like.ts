@@ -5,13 +5,17 @@
  * `dynamic-function-methods.ts`), the key of an index, the visit of a possibly absent element, and Set /
  * DeletePropertyOrThrow with `true`.
  */
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { canMakeWrapper } from "./dynamic-value-kinds.js";
-import { receiverKinds } from "./dynamic-builtin-methods.js";
+import { REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
+import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
+import { branded, receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
@@ -49,27 +53,47 @@ export function arrayLikeReceiver(
 ): IrInstr[] {
   const { instr, receiver, detached } = call;
   const object = b.fresh();
-  const toObject = b.kindChain(
-    instr,
-    receiver,
-    object,
-    (kind, r) => {
-      if (kind === "string" && typeof onString === "function") return onString(r);
-      const converted = toObjectOf(b, receiver, kind, r);
-      if (!converted) return typeErrorAnswer(b, instr, TO_OBJECT, r);
-      if (!canMakeWrapper(b.program.objects, converted.wrapper))
-        return b.abort(instr, `Array.prototype.${method} receiver needs an unheld primitive wrapper`, r);
-      return converted.instrs;
-    },
-    receiverKinds(b, receiver, detached),
-    CARRIER,
-  );
+  const kinds = receiverKinds(b, receiver, detached);
+  const string = typeof onString === "function" ? onString : undefined;
+  const toObject = arrayLikeObject(b, instr, receiver, kinds, `Array.prototype.${method} receiver`, string, object);
   if (onString === undefined) return [...toObject, ...body(object)(result)];
   if (onString === STRING_ELEMENTS)
     return [...toObject, ...unlessStringObject(b, instr, b.program, object, undefined, body(object))(result)];
   if (!b.program.objects.mayHoldStringObjects) return [...toObject, ...body(object)(result)];
   const stringObject = isStringObject(b, instr, object);
   return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
+}
+
+/**
+ * ToObject of `value` (held as one of `kinds`) into `object`, for `reader` to read as an array-like: a String answers
+ * `onString` where given. Null and undefined are ToObject's TypeError; a primitive whose wrapper the realm does not
+ * hold, and (#8120) a Symbol or a BigInt, whose wrapper objects are not implemented, are the run-time abort.
+ */
+export function arrayLikeObject(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  kinds: readonly CarrierKind[],
+  reader: string,
+  onString: Arm | undefined,
+  object: IrValueId,
+): IrInstr[] {
+  const unheld: Arm = (r) => b.abort(instr, `${reader} needs an unheld primitive wrapper`, r);
+  return b.kindChain(
+    instr,
+    value,
+    object,
+    (kind, r) => {
+      if (kind === "string" && onString) return onString(r);
+      const converted = toObjectOf(b, value, kind, r);
+      if (converted) return canMakeWrapper(b.program.objects, converted.wrapper) ? converted.instrs : unheld(r);
+      return isFamilyPrimitive(kind)
+        ? b.abort(instr, `${reader} of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r)
+        : typeErrorAnswer(b, instr, TO_OBJECT, r);
+    },
+    kinds,
+    CARRIER,
+  );
 }
 
 /**
@@ -82,7 +106,7 @@ export interface Elements {
   readonly receive: (
     body: (object: IrValueId) => Arm,
     result: IrValueId,
-    onString: Arm | typeof STRING_ELEMENTS,
+    onString?: Arm | typeof STRING_ELEMENTS,
   ) => IrInstr[];
   readonly length: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
@@ -94,6 +118,10 @@ export const arrayLikeElements: ElementsOf = (b, call, method) => ({
   receive: (body, result, onString) => arrayLikeReceiver(b, call, method, onString, body, result),
   length: (object, result) => lengthOfArrayLike(b, call.instr, object, result).instrs,
 });
+
+/** (#8070) A TypedArray's [[ArrayLength]], a Number, into `result`. */
+export const arrayLength = (object: IrValueId, result: IrValueId): IrInstr =>
+  realmCall("js.object.typed-array-count", [object], result);
 
 /** The instructions of a read of `length`, and the "length" key they build (for a later Set of it). */
 export interface LengthRead {
@@ -167,6 +195,12 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
   ];
 }
 
+/** (#8098) Get(`object`, ToString(`index`)) of an integral Number `index` into `value`. */
+export function getIndex(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
+  const key = b.fresh();
+  return [...indexKey(b, index, key), realmCall("js.object.get", [object, key, object], value)];
+}
+
 /**
  * HasProperty(`object`, `key`), then where it holds Get(`object`, `key`) and `present` of the value, else `absent`: an
  * Array.prototype algorithm's visit of a possibly absent element.
@@ -195,6 +229,39 @@ export function defineIndex(
 ): IrInstr[] {
   const key = b.fresh();
   return [...indexKey(b, index, key), realmCall("js.object.define-data", [object, key, value, descriptor])];
+}
+
+/** (#8096) ArrayCreate(0) into `array`: the list a collecting algorithm fills with {@link createDataElement}. */
+export function emptyArray(b: ObjectStaticBuilders, array: IrValueId): IrInstr[] {
+  const length = b.fresh();
+  return [numberConst(0, length), realmCall("js.object.create-array", [length], array)];
+}
+
+/**
+ * (#8096) {@link defineIndex} with the full data descriptor: CreateDataProperty(`array`, ToString(`index`), `value`).
+ */
+export function createDataElement(
+  b: ObjectStaticBuilders,
+  array: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
+): IrInstr[] {
+  const word = b.fresh();
+  return [numberConst(FULL_DATA_DESCRIPTOR, word), ...defineIndex(b, array, index, value, word)];
+}
+
+/**
+ * {@link createDataElement} of `value` at the index `slot` holds, then that slot's successor: the append of a loop
+ * that collects into `list` (filter's selection, sort's list of elements).
+ */
+export function appendAt(b: ObjectStaticBuilders, slot: number, list: IrValueId, value: IrValueId): IrInstr[] {
+  const [at, next] = [b.fresh(), b.fresh()];
+  return [
+    readSlot(slot, at),
+    ...createDataElement(b, list, at, value),
+    ...successor(b, at, next),
+    writeSlot(slot, next),
+  ];
 }
 
 /**
@@ -262,4 +329,50 @@ export function setLength(
 ): IrInstr[] {
   const boxed = b.fresh();
   return [b.intrinsic(instr, "js.number.box", [length], boxed), ...setOrThrow(b, method, object, key, boxed)];
+}
+
+/** The length an array iterator's `next` reads of what it iterates on each step (§23.1.5.2.1), into the Number `result`. */
+type IteratedLength = (object: IrValueId, result: IrValueId) => IrInstr[];
+
+/** The default iterators, whose `next` walks the indices of what they iterate. */
+export type IndexedFamily = "array" | "typedArray";
+
+/** The length `family`'s iterator reads: an Array's LengthOfArrayLike, a TypedArray's own length. */
+export const iteratedLength =
+  (b: ObjectStaticBuilders, instr: IrInstr, family: IndexedFamily): IteratedLength =>
+  (object, result) =>
+    family === "array" ? lengthOfArrayLike(b, instr, object, result).instrs : [arrayLength(object, result)];
+
+/**
+ * `arm` of the family whose length an array iterator over `object` reads (§23.1.5.2.1): a TypedArray's where `object`
+ * carries its brand, whichever method created the iterator, else an Array's; of `type`.
+ */
+export const byIndexedFamily = (
+  b: ObjectStaticBuilders,
+  object: IrValueId,
+  arm: (family: IndexedFamily) => Arm,
+  type: IrType = CARRIER,
+): Arm =>
+  holdsFamily(b.program, "typedArray")
+    ? branded(b, object, REALM_BRAND.typedArray, arm("typedArray"), arm("array"), type)
+    : arm("array");
+
+/**
+ * {@link getIndex} into `value`: the value a default iterator yields at the Number `index`. (#8126) A realm array's own
+ * data element is read without making its key (`js.object.try-array-index-read`, which answers `null` for any other).
+ */
+export function elementAt(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
+  if (!holdsFamily(b.program, "array")) return getIndex(b, object, index, value);
+  const [element, missed] = [b.fresh(), b.fresh()];
+  return [
+    realmCall("js.object.try-array-index-read", [object, index], element),
+    { kind: "unary", op: "ref.is_null", rand: element, result: missed, resultType: BOOLEAN },
+    b.branch(
+      missed,
+      (r) => getIndex(b, object, index, r),
+      (r) => [carried(element, r)],
+      value,
+      CARRIER,
+    ),
+  ];
 }

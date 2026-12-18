@@ -827,8 +827,27 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
         };
         return [narrowed, ...stringKeyRead(b, instr, recv, key, read, s)];
       };
-      const byKey = (keyKind: CarrierKind, s: IrValueId) =>
-        keyKind === "number" ? byNumber(s) : keyKind === "string" ? byString(s) : abort(s);
+      // (#8129) A Symbol key, where the realm holds String iterators: [[Get]] on String.prototype's chain, as an
+      // object's Symbol key reads it. A string owns no Symbol-keyed property.
+      const bySymbol = (s: IrValueId): IrInstr[] => {
+        const prototype = primitiveBase(b, kind);
+        if (prototype === undefined) return abort(s);
+        const [narrowed, key] = keyAs("symbol");
+        const base = b.fresh();
+        const get: Arm = (t) => [realmCall("js.object.get", [base, key, recv], t)];
+        const aborted: Abort = (reason, t) => b.abort(instr, reason, t);
+        return [
+          narrowed,
+          ...b.realmIntrinsic(prototype, base),
+          ...accessSymbolKey(b, { ...site, recv: base, key }, wellKnown, s, resultType, get, aborted),
+        ];
+      };
+      const symbols = b.objects.realmFamilies.has("stringIterator");
+      const byKey = (keyKind: CarrierKind, s: IrValueId) => {
+        if (keyKind === "number") return byNumber(s);
+        if (keyKind === "string") return byString(s);
+        return keyKind === "symbol" && symbols ? bySymbol(s) : abort(s);
+      };
       return b.kindChain(instr, site.key, r, byKey, b.kindsOf(site.key), resultType);
     },
   };
@@ -907,8 +926,7 @@ function unheldOwnersGuard(
 /**
  * (#8083) Get(`recv`, `key`) of the well-known symbol `name` (`key` its value), a built-in's own step (GetMethod), into
  * the carrier `result`: the realm's ordinary [[Get]], behind {@link unheldOwnersGuard}'s aborts for a default the realm
- * omits. The caller has ruled out a walk through an identity-only object (`unmodelledKeyPath`) and one that reaches an
- * owner in `settled` first.
+ * omits. The caller has ruled out a walk through an identity-only object (`unmodelledKeyPath`).
  */
 export function wellKnownSymbolGet(
   b: MemberAccessBuilders,
@@ -916,12 +934,11 @@ export function wellKnownSymbolGet(
   recv: IrValueId,
   name: WellKnownSymbolName,
   key: IrValueId,
-  settled: readonly string[],
   result: IrValueId,
 ): IrInstr[] {
   const site: MemberSite = { instr, recv, key, mode: { kind: "read", receiver: recv } };
   const get: Arm = (r) => [realmCall("js.object.get", [recv, key, recv], r)];
-  const owners = (b.unheldSymbolKeys.get(name) ?? []).filter((id) => !settled.includes(id));
+  const owners = b.unheldSymbolKeys.get(name) ?? [];
   const abort: Abort = (reason, r) => b.abort(instr, reason, r);
   return unheldOwnersGuard(b, site, `Symbol.${name}`, owners, b.carrier, get, abort)(result);
 }

@@ -83,7 +83,7 @@ export function main() {
 `;
 
 describe("#6950 top-level member-held fnctor prototype writes are kept", () => {
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     it(`typeof through member and alias (${lane})`, async () => {
       expect(await run(TYPEOF_THROUGH_MEMBER, lane)).toBe(15);
     });

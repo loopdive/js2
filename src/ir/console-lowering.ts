@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrFunctionBuilder } from "./builder.js";
 import { irVal, type IrValueId } from "./nodes.js";
-import { irTypeIsBoolean, lowerBooleanToString } from "./boolean-brand.js";
+import { lowerBooleanToString } from "./boolean-brand.js";
+import { irTypeIsBoolean } from "./core/types.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
 import {
   IR_CONSOLE_FORMAT_VALUE_FN,

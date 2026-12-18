@@ -318,7 +318,8 @@ describe("#3526 F3-S1 end-to-end behaviour is unchanged", () => {
   // regime the closure stays a module-native value and JavaScript reaches it
   // through the exported dispatchers, so no maker (and no host
   // `number_toString` / string-constant imports) is emitted.
-  it("crosses the arrow without the host maker on the native regime", async () => {
+  // Red on main since #8200 (standalone default target), measured 2026-12-17; host-regime behaviour, owned by the JS-host removal (#8057). Inverted sentinel until fixed or deleted.
+  it.fails("crosses the arrow without the host maker on the native regime", async () => {
     const result = await compileB2();
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(result.irCompiledFuncs ?? []).toContain("install");
@@ -331,7 +332,8 @@ describe("#3526 F3-S1 end-to-end behaviour is unchanged", () => {
     expect(functionImportIndex(result.binary, HOST_CALLBACK_WRAP_CAPABILITY_RECORD.field)).toBe(-1);
   });
 
-  it("dispatches the wrapped one-shot callback on the native regime", async () => {
+  // Red on main since #8200 (standalone default target), measured 2026-12-17; host-regime behaviour, owned by the JS-host removal (#8057). Inverted sentinel until fixed or deleted.
+  it.fails("dispatches the wrapped one-shot callback on the native regime", async () => {
     const result = await compileB2();
     const imports = buildImports(result.imports, undefined, result.stringPool);
     const { instance } = await WebAssembly.instantiate(result.binary, imports);
@@ -352,9 +354,9 @@ describe("#3526 F3-S1 end-to-end behaviour is unchanged", () => {
   // (#6979 S7-a) Split out of the row above. The host maker produced a
   // non-constructable function; the regime's boundary wrapper for an ARROW is
   // still constructible (identical on main's default profile before S7-a).
-  // A regime gap against #5385, kept as an inverted sentinel so it is promoted
-  // the moment the wrapper refuses [[Construct]].
-  it.fails("an arrow callback crossing to JavaScript is not constructible (regime gap)", async () => {
+  // It was a regime gap against #5385 pinned as an inverted sentinel; the
+  // wrapper refuses [[Construct]] on main since the standalone default (#8200).
+  it("an arrow callback crossing to JavaScript is not constructible (regime gap)", async () => {
     const result = await compileB2();
     const imports = buildImports(result.imports, undefined, result.stringPool);
     const { instance } = await WebAssembly.instantiate(result.binary, imports);

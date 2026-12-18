@@ -128,7 +128,7 @@ describe("#2503b any-vs-typed-string `==` no NaN mis-coercion (standalone)", () 
 describe("#2503b any-vs-typed-string `==` (JS-host mode — compiles & validates)", () => {
   for (const [name, src] of cases) {
     it(name, async () => {
-      const r = await compile(src, { fileName: "issue-2503b-host.ts", target: "gc" });
+      const r = await compile(src, { fileName: "issue-2503b-host.ts", target: "standalone" });
       expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
       await expect(WebAssembly.compile(r.binary)).resolves.toBeDefined();
     });

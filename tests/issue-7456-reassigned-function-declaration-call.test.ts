@@ -95,7 +95,7 @@ const SCRIPT_VAR_ROWS: readonly (readonly [string, "js" | "ts", string, string])
 const nodeAnswer = (declarations: string, body: string): unknown =>
   new Function(ts.transpile(`${declarations}\nfunction g() { ${body} }\nreturn g();`))();
 
-async function runOrdinary(ext: "js" | "ts", declarations: string, body: string, target: "gc" | "standalone") {
+async function runOrdinary(ext: "js" | "ts", declarations: string, body: string, target: "standalone" | "standalone") {
   const result = await compile(`${declarations}\nexport function g() { ${body} }`, {
     fileName: `test.${ext}`,
     allowJs: true,
@@ -109,16 +109,13 @@ async function runOrdinary(ext: "js" | "ts", declarations: string, body: string,
   return (instance.exports.g as () => unknown)();
 }
 
-describe.each(["gc", "standalone"] as const)(
-  "#7456 — reassigned function declarations and script vars (%s)",
-  (target) => {
-    it.each([...FUNCTION_DECLARATION_ROWS, ...UNCHANGED_ROWS, ...SCRIPT_VAR_ROWS])(
-      "%s",
-      async (_, ext, declarations, body) => {
-        const expected = nodeAnswer(declarations, body);
-        const actual = await runOrdinary(ext, declarations, body, target);
-        expect(typeof expected === "boolean" ? actual === 1 || actual === true : actual).toBe(expected);
-      },
-    );
-  },
-);
+describe.each(["standalone"] as const)("#7456 — reassigned function declarations and script vars (%s)", (target) => {
+  it.each([...FUNCTION_DECLARATION_ROWS, ...UNCHANGED_ROWS, ...SCRIPT_VAR_ROWS])(
+    "%s",
+    async (_, ext, declarations, body) => {
+      const expected = nodeAnswer(declarations, body);
+      const actual = await runOrdinary(ext, declarations, body, target);
+      expect(typeof expected === "boolean" ? actual === 1 || actual === true : actual).toBe(expected);
+    },
+  );
+});

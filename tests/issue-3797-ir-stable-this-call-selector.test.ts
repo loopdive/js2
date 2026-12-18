@@ -316,7 +316,7 @@ describe("#3797 finishNodeAt selector preclaim", () => {
     expect(selected.reason).toBeDefined();
   });
 
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "does not prematurely claim the target in a production %s compile",
     async (target) => {
       const result = await compile(

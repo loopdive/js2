@@ -38,7 +38,7 @@ function manifest(
     runTimestamp: "5215-test",
     chunkIndex,
     chunkTotal: 2,
-    target: "gc",
+    target: "standalone",
     registeredTests: registeredPaths.length,
     registeredPaths,
     recordedRows: verdictCount,

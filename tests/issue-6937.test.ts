@@ -95,7 +95,7 @@ function main() { return top === undefined ? -1 : 1; }
 main();
 `;
 
-for (const lane of ["gc", "standalone"] as const) {
+for (const lane of ["standalone"] as const) {
   describe(`#6937 Script-goal single-file compile (${lane})`, () => {
     it("implicit global assignment creates a global (crypto setupEngine)", async () => {
       expect(await outcome(R1_IMPLICIT_GLOBAL, lane, true)).toBe(42);

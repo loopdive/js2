@@ -61,11 +61,12 @@ numbers();`,
   it(
     "a body the frame cannot hold is refused by name: by the producer, or as the generator's abort body at its call",
     async () => {
-      const producer = "generator-plan producer cannot represent the complete body of g";
-      expect(await refusal(`export function* g(a) { if (a) { yield 1; } } g(1);`)).toContain(producer);
-      expect(await refusal(`export function* g(a) { yield* [1, 2]; } g(1);`)).toContain(producer);
-      const sent = `export function* g() { var x = yield 1; return x; }`;
-      const name = "ir/from-ast: unsupported expression kind YieldExpression in g";
+      // (#8125) The producer runs on the body unit as it is lowered, so its refusal is the declaration's, by name.
+      expect(await abortBodies(`export function* g(a) { var s = typeof a; yield 1; yield s; } g(1);`)).toEqual([
+        "g: ir/from-ast: g__generator: its frame cannot hold value 3 of type string",
+      ]);
+      const sent = `export function* g() { yield arguments[0]; }`;
+      const name = "ir/from-ast: a generator's arguments object (g)";
       expect(await refusal(`${sent} g();`)).toContain(name);
       // A lowering refusal the generator owns leaves it without a frame, as before #7874: the program compiles, a
       // program that never calls the generator runs to its end, and the call is the abort.

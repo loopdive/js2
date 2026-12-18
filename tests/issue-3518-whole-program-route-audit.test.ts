@@ -38,7 +38,7 @@ function sessionFor(route: IrCompileRoute = "compile", pipeline?: IrBodyRouteAud
     line: unit.line,
     column: unit.column,
     backend: "wasmgc",
-    target: "gc",
+    target: "standalone",
     kind: "emitted",
     stage: "patch",
     legacyBodyEmitted: false,

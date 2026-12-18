@@ -17,10 +17,16 @@ import {
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { realmMethodId, type RealmConstructor } from "./builtin-prototype-keys.js";
+import {
+  collectionIteratorKind,
+  realmMethodId,
+  type IterationKind,
+  type RealmConstructor,
+} from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { forEachIterated } from "./dynamic-for-of.js";
+import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -184,14 +190,26 @@ const forEach: Algorithm = (b, collection, { instr, receiver, args }, result) =>
   return [...callback.instrs, ...callable.instrs, b.branch(callable.cond, visit, invalid, result, CARRIER)];
 };
 
+/**
+ * (#8126) `entries`, `keys` and `values`: CreateMapIterator / CreateSetIterator (§24.1.5.1, §24.2.5.1) of the kind the
+ * method names. Only a collection that is not weak has them (`KEYED_COLLECTIONS`' `native`).
+ */
+const iterate =
+  (kind: IterationKind): Algorithm =>
+  (b, collection, { receiver }, result) =>
+    createIteratorObject(b, collectionIteratorKind(collection.name), receiver, kind, result);
+
 const ALGORITHMS: Readonly<Record<CollectionMethod, Algorithm>> = {
   add: put,
   clear,
   delete: remove,
+  entries: iterate("entries"),
   forEach,
   get,
   has,
+  keys: iterate("keys"),
   set: put,
+  values: iterate("values"),
 };
 
 /** The name of the collection's adder, which its constructor reads (`set` of a keyed one, else `add`). */
@@ -214,9 +232,9 @@ export function collectionMethod(
 
 /**
  * §24.1.1.1 / §24.2.1.1 steps 5-9 on the new `collection`: the adder is read once and must be callable, then called
- * with each value the iterable yields (a Map's as the entry object's `0` and `1`). The iterable is a realm array with
- * its default iterator (`defaultIteratedArray`), stepped as %ArrayIteratorPrototype%.next steps it. The pristine adder
- * is its algorithm in place: the realm's caller holds it only where the source names it as a value.
+ * with each value the iterable yields (a Map's as the entry object's `0` and `1`), by `forEachIterated`, whose iterator
+ * a throw of either closes. The pristine adder is its algorithm in place: the realm's caller holds it only where the
+ * source names it as a value.
  */
 function addEntries(
   b: ObjectStaticBuilders,

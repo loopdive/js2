@@ -63,7 +63,7 @@ async function runProgram(main: string, target: "standalone" | "gc"): Promise<nu
 }
 
 describe("#6669 — cross-module variable shadowing a foreign function name", () => {
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`${target}: calls the module's own closure, not the other module's function`, async () => {
       expect(await runProgram(MAIN, target)).toBe(42_007);
     });

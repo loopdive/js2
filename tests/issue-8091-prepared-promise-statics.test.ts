@@ -93,13 +93,9 @@ Promise.race.call(P, [7, "s", true]);`),
 );
 
 it(
-  "an iterable other than a realm array is the run-time abort by name",
+  "a String's code points (#8097: no lowering yet) are the run-time abort by name",
   async () => {
-    await abortsAtRunTime(
-      `var p = Promise.all("ab");`,
-      runnerOptions(),
-      "for-of over a value whose iterator the realm does not run",
-    );
+    await abortsAtRunTime(`var p = Promise.all("ab");`, runnerOptions(), "Promise.all over a string");
   },
   SLOW,
 );

@@ -34,7 +34,7 @@ async function compileValidate(src: string, target: "standalone" | "wasi" | "gc"
 }
 
 describe("#329 assignment-form closure late-shift", () => {
-  for (const target of ["standalone", "wasi", "gc"] as const) {
+  for (const target of ["standalone", "wasi"] as const) {
     it(`initializer form stays valid [${target}]`, async () => {
       await compileValidate(initOk, target);
     });

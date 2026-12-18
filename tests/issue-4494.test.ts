@@ -30,7 +30,7 @@ function outcome(result: CompileResult, unitKind: string, displayName: string): 
  * newly-claimable constructing owner claims and then degrades after the fact.
  */
 describe("#4494 claim ⇔ preparability parity over construction edges", () => {
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "withdraws a constructing owner whose constructor family is not preparable in the %s lane",
     async (target) => {
       // `A`'s constructor dispatches virtually on the receiver, so
@@ -78,7 +78,7 @@ describe("#4494 claim ⇔ preparability parity over construction edges", () => {
     },
   );
 
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "keeps co-preparing a constructing owner whose constructor family IS preparable in the %s lane",
     async (target) => {
       // The minimal co-preparation shape: nothing here blocks the constructor,
@@ -114,7 +114,7 @@ describe("#4494 claim ⇔ preparability parity over construction edges", () => {
     },
   );
 
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "does not withdraw a constructing owner over an implicit constructor in the %s lane",
     async (target) => {
       // An implicit constructor's `_init` is an AST-free support body that

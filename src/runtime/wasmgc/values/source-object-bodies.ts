@@ -23,9 +23,11 @@ import {
   type StorageLookupOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { entryLinkedObjects } from "./realm-family-bodies.js";
 import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
 import {
   buildBuiltinFunctionParentStep,
+  entryLink,
   type BuiltinFunctionPrototypeOperands,
 } from "./builtin-function-prototype-bodies.js";
 
@@ -79,13 +81,35 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
  * (#7354 C2) `js.object.inherits(object, prototype) -> i32`: OrdinaryHasInstance's walk (§7.3.21 step 6) over an
  * ordinary object's [[Prototype]] links. Every link of such an object is an explicit ordinary object
  * (`create-default`, `create-with-prototype`) ending at the realm's Object.prototype, whose link is null, so the walk
- * meets no other layout.
+ * meets no other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), the
+ * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]].
  */
-export function buildSourceObjectInheritsDefinition(d: {
-  readonly objectTypeIdx: TypeHandle;
-  readonly sameValue: FuncHandle;
-}): SourceObjectDefinition {
+export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
   const cursor = 2;
+  const ordinaryLink: Instr[] = [
+    { op: "local.get", index: cursor },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+    { op: "extern.convert_any" },
+  ];
+  const link: Instr[] =
+    entryLinkedObjects(d).length === 0
+      ? ordinaryLink
+      : [
+          { op: "local.get", index: cursor },
+          { op: "any.convert_extern" },
+          { op: "ref.test", typeIdx: d.objectTypeIdx },
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "externref" } },
+            then: entryLink(d, cursor, ordinaryLink),
+            else: [
+              { op: "local.get", index: cursor },
+              { op: "call", funcIdx: d.getPrototypeOf },
+            ],
+          },
+        ];
   return {
     locals: [{ name: "cursor", type: { kind: "externref" } }],
     body: [
@@ -95,11 +119,7 @@ export function buildSourceObjectInheritsDefinition(d: {
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          { op: "local.get", index: cursor },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-          { op: "extern.convert_any" },
+          ...link,
           { op: "local.tee", index: cursor },
           { op: "ref.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
@@ -130,22 +150,26 @@ export function buildSourceObjectGetPrototypeOfDefinition(d: BuiltinFunctionProt
 
 /** Whether the projected prototype, an identity-only object, or a fixed write receiver
  * prevents resolving this key. An absent prototype argument asks only about the object marks.
- * No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */
+ * (#8108) An identity-only object's own key is its real property (a constructor's `@@species`): only a miss there is
+ * unknown. No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */
 export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
   const [cursor, prototype, key, write, next] = [0, 1, 2, 3, 4];
   const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
-  const marked = (flag: number) =>
-    abortWhereMarked(
-      d.objectTypeIdx,
-      [
-        { op: "local.get", index: cursor },
-        { op: "call", funcIdx: d.bag },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: d.objectTypeIdx },
-      ],
-      flag,
-      answer(1),
-    );
+  const storage: Instr[] = [
+    { op: "local.get", index: cursor },
+    { op: "call", funcIdx: d.bag },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+  ];
+  const marked = (flag: number, onMarked = answer(1)) => abortWhereMarked(d.objectTypeIdx, storage, flag, onMarked);
+  const ownOrUnknown: Instr[] = [
+    ...storage,
+    { op: "local.get", index: key },
+    { op: "call", funcIdx: d.findOrdinary },
+    { op: "ref.is_null" },
+    { op: "if", blockType: { kind: "empty" }, then: answer(1) },
+    ...answer(0),
+  ];
   return {
     locals: [{ name: "next", type: { kind: "externref" } }],
     body: [
@@ -155,7 +179,7 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...marked(BUILTIN_IDENTITY_ONLY_FLAG),
+          ...marked(BUILTIN_IDENTITY_ONLY_FLAG, ownOrUnknown),
           { op: "local.get", index: cursor },
           { op: "local.get", index: key },
           { op: "call", funcIdx: d.findOwn },

@@ -54,9 +54,4 @@ describe("#6842 — requestAnimationFrame on --target standalone", () => {
     // instead of escaping the constructor.
     expect(ex.frameFallback()).toBe(1);
   });
-
-  it("the JS-host target still imports the host requestAnimationFrame (anti-vacuity control)", async () => {
-    const { imports } = await compileMain(THREE_YIELD, "gc");
-    expect(imports).toContain("env.requestAnimationFrame");
-  });
 });

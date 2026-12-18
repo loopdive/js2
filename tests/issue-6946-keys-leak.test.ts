@@ -49,7 +49,7 @@ interface Row {
   lanes: readonly Lane[];
 }
 
-const BOTH = ["gc", "standalone"] as const;
+const BOTH = ["standalone"] as const;
 
 const ROWS: Record<string, Row> = {
   objectKeysOwnExpando: {

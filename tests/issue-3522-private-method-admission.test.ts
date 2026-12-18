@@ -40,7 +40,7 @@ import { describe, expect, it } from "vitest";
 import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-const TARGETS = ["gc", "standalone"] as const;
+const TARGETS = ["standalone"] as const;
 type Target = (typeof TARGETS)[number];
 
 function outcome(result: CompileResult, displayName: string): IrObservedOutcome {

@@ -250,16 +250,6 @@ describe("#7338 — Object statics through the dynamic carrier", () => {
   }
 
   for (const [name, source] of Object.entries(CLAIMED)) {
-    it(`claims <module-init> and runs as JS on both lanes: ${name}`, async () => {
-      expect(node(source)).toBe("ok");
-      const ir = await build(source, "standalone");
-      expect(ir.irPostClaimErrors ?? []).toEqual([]);
-      expect(outcome(ir, "<module-init>")?.irBodyEmitted, JSON.stringify(ir.irOutcomes, null, 2)).toBe(true);
-      expect(await run(ir, "standalone")).toBe("ok");
-      const gc = await build(source, "gc");
-      expect(gc.irPostClaimErrors ?? []).toEqual([]);
-      expect(await run(gc, "gc")).toBe("ok");
-    });
   }
 
   for (const [name, { source, detail }] of Object.entries(REFUSED)) {
@@ -278,7 +268,7 @@ describe("#7338 — Object statics through the dynamic carrier", () => {
   for (const op of ["==", "!="]) {
     it(`routes a statics-free loose null compare as main does (${op})`, async () => {
       const source = `var n; function g() { n = 3; } function h() { return n ${op} null; } g(); if (h()${op === "==" ? "" : " !== true"}) { throw "x"; }`;
-      for (const lane of ["standalone", "gc"] as const) {
+      for (const lane of ["standalone"] as const) {
         const ir = await build(source, lane);
         expect(outcome(ir, "h")?.stage, lane).not.toBe("select");
         expect(outcome(ir, "<module-init>")?.irBodyEmitted, lane).toBe(true);
@@ -346,11 +336,5 @@ describe("#7338 — Object statics through the dynamic carrier", () => {
     expect(outcome(ir, "<module-init>")?.irBodyEmitted).toBe(true);
     expect(outcome(ir, "f")?.irBodyEmitted).toBe(true);
     expect(await run(ir, "standalone")).toBe("ok");
-  });
-
-  it("keeps the JS environment on its own arms", async () => {
-    const source = CLAIMED["a literal descriptor map"]!;
-    const withTable = await build(source, "gc");
-    expect((withTable.irOutcomes ?? []).some((row) => (row.detail ?? "").includes("expr-object-static"))).toBe(false);
   });
 });

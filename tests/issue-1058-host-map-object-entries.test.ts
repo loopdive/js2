@@ -6,7 +6,7 @@ import { compile, wrapExports } from "../src/index.js";
 
 async function compileAndRun(source: string) {
   const result = await compile(source, {
-    target: "gc",
+    target: "standalone",
     platform: "node",
     skipSemanticDiagnostics: true,
   });

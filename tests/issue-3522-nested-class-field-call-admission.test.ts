@@ -29,7 +29,7 @@ import { describe, expect, it } from "vitest";
 import { compile, compileMulti, type CompileResult, type IrObservedOutcome } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-const TARGETS = ["gc", "standalone"] as const;
+const TARGETS = ["standalone"] as const;
 
 function outcome(result: CompileResult, name: string): IrObservedOutcome {
   const observed = (result.irOutcomes ?? []).filter((candidate) => candidate.displayName.startsWith(name));

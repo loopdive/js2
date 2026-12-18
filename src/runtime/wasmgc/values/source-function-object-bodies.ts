@@ -136,8 +136,8 @@ export function buildSourceFunctionInitDefinition(d: {
 
 /**
  * (#8038) `otherwise`, unless the kind is a generator's (§15.5.4 InstantiateGeneratorFunctionObject): then its bag
- * carries the generator-function brand (its [[Prototype]], %GeneratorFunction.prototype%, which the realm does not hold:
- * the kernel aborts a read of it, `abortIfGeneratorFunction`), and its writable `prototype` is a fresh object that
+ * carries the generator-function brand (its [[Prototype]] is %GeneratorFunction.prototype%, the kernel's
+ * `sourceClosurePrototype`), and its writable `prototype` is a fresh object that
  * inherits %GeneratorPrototype% and has no `constructor`.
  */
 function generatorOr(

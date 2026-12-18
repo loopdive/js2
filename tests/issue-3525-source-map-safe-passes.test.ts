@@ -221,7 +221,7 @@ async function artifact(
   if (typeof callable !== "function") throw new Error("real numeric export absent");
   const direct = args.map((value) => callable(value));
   const manifest = createJavaScriptAdapterManifest({
-    targetProfile: resolveCompileTargetProfile({ target: backend === "linear" ? "linear" : "gc" }),
+    targetProfile: resolveCompileTargetProfile({ target: backend === "linear" ? "linear" : "standalone" }),
     imports: [],
     stringPool: emitted.module.stringPool,
     exportSignatures: emitted.module.exportSignatures,

@@ -245,7 +245,7 @@ const GRAPHS: readonly (readonly [string, Record<string, string>, number])[] = [
   ],
 ];
 
-describe.each(["gc", "standalone"] as const)("#7366 — an uninitialised f64 slot holds `undefined` (%s)", (target) => {
+describe.each(["standalone"] as const)("#7366 — an uninitialised f64 slot holds `undefined` (%s)", (target) => {
   it.each(PROGRAMS)("%s answers like node", async (_, source, expected) => {
     expect(await runMain(source, target)).toBe(expected);
   });

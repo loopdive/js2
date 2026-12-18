@@ -105,3 +105,29 @@ export function relativeEnd(
     end,
   };
 }
+
+/**
+ * (#8098) The range a start and an end select of `length` elements (slice, subarray): the {@link relativeIndex} of
+ * `start` (`from`), the {@link relativeEnd} of `end` (`to`) and their distance, at least 0 (`count`).
+ */
+export function relativeRange(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic" | "holds">,
+  instr: IrInstr,
+  start: IrValueId | undefined,
+  end: IrValueId | undefined,
+  length: IrValueId,
+) {
+  const [from, distance, count] = [b.fresh(), b.fresh(), b.fresh()];
+  const to = relativeEnd(b, instr, end, length);
+  return {
+    from,
+    to: to.end,
+    count,
+    instrs: [
+      ...relativeIndex(b, instr, start, length, from),
+      ...to.instrs,
+      { kind: "binary", op: "f64.sub", lhs: to.end, rhs: from, result: distance, resultType: F64 },
+      ...nonNegative(b, distance, count),
+    ] satisfies IrInstr[],
+  };
+}

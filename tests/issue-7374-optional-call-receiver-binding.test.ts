@@ -96,7 +96,7 @@ const PROGRAMS: readonly (readonly [string, string, number])[] = [
   ],
 ];
 
-describe.each(["gc", "standalone"] as const)("#7374 — `?.` binds a non-repeatable receiver once (%s)", (target) => {
+describe.each(["standalone"] as const)("#7374 — `?.` binds a non-repeatable receiver once (%s)", (target) => {
   it.each(PROGRAMS)("%s answers like node", async (_, source, expected) => {
     expect(await runMain(source, target)).toBe(expected);
   });

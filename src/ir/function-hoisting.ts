@@ -8,8 +8,10 @@
 import { ts, forEachChild } from "../ts-api.js";
 import { identifierValueSymbol, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictContext } from "../shared/is-strict-function.js";
-import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
+import { isForOfVarHeadList, isVarDeclarationList } from "../shared/var-declaration-lists.js";
+import { isAssignedByPatternOrForOfHead } from "./destructuring-pattern-shape.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
+import { patternLeaves } from "./binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "./from-ast.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
@@ -108,8 +110,8 @@ const analysed = new WeakMap<ts.Block, BodyBindings>();
  * The names `body` binds at entry besides its top-level function declarations: a `var` that a function inside the
  * body reads or writes (one cell per activation, wherever the function is created), or that code reaches outside the
  * statement declaring it or before its declaration (from-ast binds a declaration where it stands), and the var binding
- * of each Annex B function (B.3.3.1). A `for-in` head writes the hoisted `var`. A name shared with a `for-of` head stays excluded because
- * that loop binds its own slot. Analysed once per body.
+ * of each Annex B function (B.3.3.1). A `for-in` or (#8115) `for-of` head, a pattern's leaves too, writes the hoisted
+ * `var`. Analysed once per body.
  */
 export function hoistedBodyNames(body: ts.Block, checker: ts.TypeChecker): ReadonlyMap<string, HoistedStorage> {
   return bodyBindings(body, checker).names;
@@ -147,24 +149,23 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     }
     if (ts.isIdentifier(node) && inFunction && !isOwnName(node)) namedInFunction.add(node.text);
     // The checker gives a `var` in a `with` body no symbol: it keeps its own lowering.
-    const own = isBodyVar(node, body) ? checker.getSymbolAtLocation(node.name) : undefined;
-    if (own !== undefined) add(declarations, own, node as ts.VariableDeclaration);
+    for (const name of bodyVarNames(node, body)) {
+      const own = checker.getSymbolAtLocation(name);
+      if (own !== undefined) add(declarations, own, node as ts.VariableDeclaration);
+    }
     if (ts.isFunctionDeclaration(node) && enclosingFunctionBody(node) === body && annexBApplies(node))
       hoisted.add(node.name!.text);
     ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node)));
   };
   ts.forEachChild(body, (child) => visit(child, false));
-  const loopHeads: string[] = [];
   for (const [symbol, declared] of declarations) {
-    if (declared.some((d) => ts.isForOfStatement(d.parent.parent))) loopHeads.push(symbol.name);
-    else if (
-      declared.some((d) => ts.isForInStatement(d.parent.parent)) ||
+    if (
+      declared.some((d) => ts.isForInStatement(d.parent.parent) || ts.isForOfStatement(d.parent.parent)) ||
       readByFunction.has(symbol) ||
       references.get(symbol)!.some((r) => declared.some((d) => outside(r, d)))
     )
       hoisted.add(symbol.name);
   }
-  for (const name of loopHeads) hoisted.delete(name);
   const names = new Map([...hoisted].map((name) => [name, namedInFunction.has(name) ? "cell" : "slot"] as const));
   const captured = new Set(
     [...readByFunction].flatMap((symbol) => (symbol.declarations ?? []).filter((d) => isCellBinding(d, body))),
@@ -203,11 +204,25 @@ export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.Ty
   );
 }
 
+/** The names a `var` declarator of `body`'s function binds: its plain name, or (#8115) a for-of head pattern's leaves. */
+function bodyVarNames(node: ts.Node, body: ts.Block): readonly ts.Identifier[] {
+  if (!isBodyVarDeclarator(node, body)) return [];
+  if (ts.isIdentifier(node.name)) return [node.name];
+  return isForOfVarHeadList(node.parent) ? [...patternLeaves(node.name)].map((leaf) => leaf.name) : [];
+}
+
 /** A `var` declarator with a plain name whose function is `body`'s. */
 function isBodyVar(node: ts.Node, body: ts.Block): node is ts.VariableDeclaration & { name: ts.Identifier } {
+  return isBodyVarDeclarator(node, body) && ts.isIdentifier(node.name);
+}
+
+/** A `var` declarator whose function is `body`'s. */
+function isBodyVarDeclarator(
+  node: ts.Node,
+  body: ts.Block,
+): node is ts.VariableDeclaration & { parent: ts.VariableDeclarationList } {
   return (
     ts.isVariableDeclaration(node) &&
-    ts.isIdentifier(node.name) &&
     ts.isVariableDeclarationList(node.parent) &&
     isVarDeclarationList(node.parent) &&
     enclosingFunctionBody(node) === body
@@ -363,8 +378,11 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
     : binding.kind === "local" && binding.type.kind === "boxed" && binding.type.inner.kind === "dynamic";
 }
 
-/** Locals and parameters explicitly assigned within this body, excluding nested functions. */
-export function collectMutatedLetNames(body: ts.ConciseBody | undefined, preparedForIn = false): Set<string> {
+/**
+ * Locals and parameters explicitly assigned within this body, excluding nested functions. (#7377, #8113) On the
+ * Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's target names.
+ */
+export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepared = false): Set<string> {
   const writes = new Set<string>();
   if (!body) return writes;
   const visit = (node: ts.Node): void => {
@@ -378,7 +396,7 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
     ) {
       return;
     }
-    if (preparedForIn && ts.isForInStatement(node)) {
+    if (prepared && ts.isForInStatement(node)) {
       const head = node.initializer;
       if (ts.isIdentifier(head)) writes.add(head.text);
       else if (ts.isVariableDeclarationList(head) && isVarDeclarationList(head)) {
@@ -386,6 +404,7 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
         if (name && ts.isIdentifier(name)) writes.add(name.text);
       }
     }
+    if (prepared && ts.isIdentifier(node) && isAssignedByPatternOrForOfHead(node)) writes.add(node.text);
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (

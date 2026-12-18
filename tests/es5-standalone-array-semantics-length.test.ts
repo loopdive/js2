@@ -45,7 +45,7 @@ describe("#4222 — invalid `arr.length =` values throw RangeError", () => {
     ["Infinity", "Infinity"],
   ];
   for (const [label, value] of cases) {
-    for (const target of ["standalone", "gc"] as const) {
+    for (const target of ["standalone"] as const) {
       it(`${label} (${target})`, async () => {
         expect(await run(assignLength(value), target)).toBe(1);
       });
@@ -54,7 +54,7 @@ describe("#4222 — invalid `arr.length =` values throw RangeError", () => {
 });
 
 describe("#4222 — valid `arr.length =` values are unaffected", () => {
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`truncation, extension, zero and -0 still succeed (${target})`, async () => {
       expect(
         await run(`export function test(): number { const a = [0, 1, 2, 3]; a.length = 2; return a.length; }`, target),

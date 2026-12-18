@@ -61,7 +61,7 @@ export function run(xs: any[], cmp: any): number {
 `;
 
 describe("#6703 lodash standalone raw-module validity", () => {
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`keeps a bare dynamic call's receiver reset externref inside a tail call (${target})`, async () => {
       const binary = await laneBinary(TYPED_TAIL_CALL_WITH_BARE_DYNAMIC_ARG, "tail.ts", target);
       expect(validationError(binary)).toBeNull();

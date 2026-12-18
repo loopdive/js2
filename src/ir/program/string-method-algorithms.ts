@@ -131,15 +131,18 @@ export function stringMethod(
   const method = METHODS[name];
   const run = (r: IrValueId): IrInstr[] =>
     "algorithm" in method ? method.algorithm(b, call, r) : nativeRow(b, call, name, method, r);
-  return requireObjectCoercible(b, call, name, run, result);
+  return requireObjectCoercible(b, call, `String.prototype.${name}`, run, result);
 }
 
-/** RequireObjectCoercible(this value): the TypeError where the receiver may be `null` or `undefined`, else `run`. */
-function requireObjectCoercible(
+/**
+ * RequireObjectCoercible(this value) of the String.prototype method `method`: the TypeError where the receiver may be
+ * `null` or `undefined`, else `run`.
+ */
+export function requireObjectCoercible(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
-  name: NativeStringPrototypeAlgorithm,
-  run: (result: IrValueId) => IrInstr[],
+  method: string,
+  run: Arm,
   result: IrValueId,
 ): IrInstr[] {
   const uncoercible = receiverKinds(b, call.receiver, call.detached).filter(isUncoercible);
@@ -149,7 +152,7 @@ function requireObjectCoercible(
     ...b.anyKind(call.instr, uncoercible, call.receiver, refused),
     b.branch(
       refused,
-      (r) => typeErrorAnswer(b, call.instr, `String.prototype.${name} called on null or undefined`, r),
+      (r) => typeErrorAnswer(b, call.instr, `${method} called on null or undefined`, r),
       run,
       result,
       CARRIER,

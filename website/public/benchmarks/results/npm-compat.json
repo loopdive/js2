@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-16T22:34:40.371Z",
+  "generatedAt": "2026-12-17T02:30:21.247Z",
   "measuredRange": {
-    "oldest": "2026-12-16T20:50:03.897Z",
-    "newest": "2026-12-16T22:33:43.049Z"
+    "oldest": "2026-12-16T22:04:50.135Z",
+    "newest": "2026-12-17T02:28:41.088Z"
   },
   "correctness": {
     "definition": {
@@ -149,29 +149,11 @@
     "status": "partial",
     "stalePackages": [
       "acorn",
-      "axios",
-      "clsx",
-      "cookie",
-      "eslint",
-      "hono",
-      "jest",
-      "jsdom",
-      "lodash",
-      "lodash-es",
+      "lit",
       "marked",
-      "moment",
-      "prettier",
-      "react",
-      "redux",
-      "styled-components",
-      "stylelint",
-      "tailwindcss",
-      "three",
-      "typescript",
-      "uuid",
-      "webpack"
+      "react-dom"
     ],
-    "freshCount": 2,
+    "freshCount": 20,
     "totalCount": 24
   },
   "packages": [
@@ -183,7 +165,7 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 12912,
+        "durationMs": 7756,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -634,277 +616,32 @@
       "perf": {
         "sampleOp": "validate(uuid) + version(uuid)",
         "lanes": {
-          "jsHost": {
-            "status": "measured",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "sampleOp": "validate(uuid) + version(uuid)",
-            "wasmUs": 1.376458527729269,
-            "nodeUs": 0.19715979173088166,
-            "wasmStdUs": 0.015662994147659013,
-            "nodeStdUs": 0.007134589069214961,
-            "ratio": 0.14346710718010677,
-            "ratioStd": 0.004190441596984044,
-            "ratioSamples": [
-              0.155506332105191,
-              0.14321485639573145,
-              0.14534159803748506,
-              0.14346710718010677,
-              0.1417789511521427,
-              0.13954788004248286,
-              0.14335098979210434,
-              0.14458568857042506,
-              0.14517587798087037
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 145965,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              1.4110022128592674,
-              1.3746649881821296,
-              1.3596135032370809,
-              1.3700293426506762,
-              1.3798720857740077,
-              1.4006020963929928,
-              1.376458527729269,
-              1.3636189977049404,
-              1.379879998629816
-            ],
-            "nodeSamplesUs": [
-              0.21941977871405263,
-              0.19687244887474356,
-              0.19760839927382068,
-              0.1965541465419558,
-              0.1956368170451583,
-              0.1954510533346994,
-              0.19731669235777338,
-              0.19715979173088166,
-              0.20032529030932572
-            ],
-            "compileDurationMs": 11044.323176999998,
-            "moduleCompileDurationMs": 1.7287040000010165,
-            "instantiateDurationMs": 3.504428000000189,
-            "binaryBytes": 276659,
-            "moduleImportCount": 24,
-            "functionImportCount": 24,
-            "expectedChecksum": 2,
-            "actualChecksum": 2,
-            "testCompiledToWasm": false,
-            "target": "js-host",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4
-          },
           "standalone": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "sampleOp": "validate(uuid) + version(uuid)",
-            "wasmUs": 0.7454881525089364,
-            "nodeUs": 0.18856278599501994,
-            "wasmStdUs": 0.004598987184467145,
-            "nodeStdUs": 0.0010674477781616454,
-            "ratio": 0.2535275143136524,
-            "ratioStd": 0.0016460186197867182,
-            "ratioSamples": [
-              0.25682913533744617,
-              0.25347468023828246,
-              0.25405346904181686,
-              0.2537583443384959,
-              0.2545793327905838,
-              0.2535275143136524,
-              0.2506230422167208,
-              0.25163664530463403,
-              0.25334313332512615
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 306605,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.7348830743138398,
-              0.7403973255491603,
-              0.7422169305784317,
-              0.7454881525089364,
-              0.7484375532036251,
-              0.7426662024428872,
-              0.7476069242184603,
-              0.7458425465990449,
-              0.7511987116974506
-            ],
-            "nodeSamplesUs": [
-              0.1887393845501477,
-              0.18767197534285293,
-              0.18856278599501994,
-              0.18917383930463183,
-              0.19053673292999596,
-              0.18828631627010495,
-              0.187367521729916,
-              0.18768131635164886,
-              0.19031103537123023
-            ],
-            "compileDurationMs": 11789.105283000004,
-            "moduleCompileDurationMs": 1.7140530000033323,
-            "instantiateDurationMs": 2.111590000000433,
-            "binaryBytes": 269904,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 2,
-            "actualChecksum": 2,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: module binding byteToHex has no exact typed storage: unsupported",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 10124
-              }
-            ],
-            "rawBinaryBytes": 347813,
-            "optimizeDurationMs": 10124,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ]
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 309.74830699999984,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "sampleOp": "validate(uuid) + version(uuid)",
-            "wasmUs": 0.7549485040442409,
-            "nodeUs": 0.1904374795217405,
-            "wasmStdUs": 0.012965276553606053,
-            "nodeStdUs": 0.001212588108123872,
-            "ratio": 0.25145100977487744,
-            "ratioStd": 0.00388159635073431,
-            "ratioSamples": [
-              0.2403652323036862,
-              0.2504331795124109,
-              0.2548438507949394,
-              0.24997941548814118,
-              0.25145100977487744,
-              0.25325937722599473,
-              0.25225227747531326,
-              0.25180327829047955,
-              0.2498180040523467
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 311306,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.794842470109807,
-              0.753318201383812,
-              0.7509873789776166,
-              0.7538917206864358,
-              0.7505788324028504,
-              0.7566723930794802,
-              0.7549485040442409,
-              0.7567245796740182,
-              0.7560527487423923
-            ],
-            "nodeSamplesUs": [
-              0.1910524949727795,
-              0.1886558723571187,
-              0.19138451555705432,
-              0.1884574116785442,
-              0.18873380532334522,
-              0.19163437903541225,
-              0.1904374795217405,
-              0.19054572992490296,
-              0.1888755886491148
-            ],
-            "compileDurationMs": 11195.437598000004,
-            "moduleCompileDurationMs": 1.8455970000068191,
-            "instantiateDurationMs": 2.0799079999997048,
-            "binaryBytes": 269072,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 2,
-            "actualChecksum": 2,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: module binding byteToHex has no exact typed storage: unsupported",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 9905
-              }
-            ],
-            "rawBinaryBytes": 346855,
-            "optimizeDurationMs": 9905,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "runtimeArgumentSuppliedAfterCompile": true
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 329.0196799999999,
+            "optimizationLevel": 4
           }
-        },
-        "wasmUs": 1.376458527729269,
-        "nodeUs": 0.19715979173088166,
-        "wasmStdUs": 0.015662994147659013,
-        "nodeStdUs": 0.007134589069214961,
-        "ratio": 0.14346710718010677,
-        "ratioStd": 0.004190441596984044,
-        "ratioSamples": [
-          0.155506332105191,
-          0.14321485639573145,
-          0.14534159803748506,
-          0.14346710718010677,
-          0.1417789511521427,
-          0.13954788004248286,
-          0.14335098979210434,
-          0.14458568857042506,
-          0.14517587798087037
-        ],
-        "measurementOrder": "alternating-paired",
-        "ratioEstimator": "median-of-paired-ratios",
-        "iters": 145965,
-        "warmupRounds": 2,
-        "measuredRounds": 9,
-        "wasmSamplesUs": [
-          1.4110022128592674,
-          1.3746649881821296,
-          1.3596135032370809,
-          1.3700293426506762,
-          1.3798720857740077,
-          1.4006020963929928,
-          1.376458527729269,
-          1.3636189977049404,
-          1.379879998629816
-        ],
-        "nodeSamplesUs": [
-          0.21941977871405263,
-          0.19687244887474356,
-          0.19760839927382068,
-          0.1965541465419558,
-          0.1956368170451583,
-          0.1954510533346994,
-          0.19731669235777338,
-          0.19715979173088166,
-          0.20032529030932572
-        ]
+        }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:50:57.521Z",
+      "measuredAt": "2026-12-17T02:15:39.982Z",
       "esEdition": {
         "required": 2021,
         "requiredLabel": "ES2021",
@@ -982,12 +719,7 @@
         "scannedFiles": 20,
         "externalDependencies": []
       },
-      "weeklyDownloads": 275892096,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:50:57.521Z"
-      }
+      "weeklyDownloads": 275892096
     },
     {
       "name": "typescript",
@@ -997,7 +729,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 600167,
+        "durationMs": 600164,
         "timedOut": true,
         "timeoutMs": 600000,
         "errorCount": 0,
@@ -2414,43 +2146,32 @@
       "perf": {
         "sampleOp": "transpileModule(source).outputText.length",
         "lanes": {
-          "jsHost": {
-            "status": "compile-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "js-host lane exceeded the 600000ms harness budget before it recorded a phase (compile-budget)",
-            "optimizationRequested": true,
-            "optimizationVerified": false,
-            "compileDurationMs": 600177.5507360001,
-            "phase": "startup",
-            "optimizationLevel": 4
-          },
           "standalone": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "standalone-static lane exceeded the 600000ms harness budget before it recorded a phase (compile-budget)",
+            "diagnostic": "refused: class DebugTypeMapper is in a program of more than one source, where another source may read it (#7842)",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 600181.599224,
-            "phase": "startup",
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 8063.344303999999,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "standalone-dynamic lane exceeded the 600000ms harness budget before it recorded a phase (compile-budget)",
+            "diagnostic": "refused: class DebugTypeMapper is in a program of more than one source, where another source may read it (#7842)",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 600178.385738,
-            "phase": "startup",
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 8126.252066,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T21:58:04.591Z",
+      "measuredAt": "2026-12-17T02:28:41.088Z",
       "esEdition": {
         "required": 2020,
         "requiredLabel": "ES2020",
@@ -2693,12 +2414,7 @@
           "source-map-support"
         ]
       },
-      "weeklyDownloads": 250686863,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T21:58:04.591Z"
-      }
+      "weeklyDownloads": 250686863
     },
     {
       "name": "acorn",
@@ -2708,7 +2424,7 @@
       "shape": "esm-direct",
       "compile": {
         "success": true,
-        "durationMs": 22713,
+        "durationMs": 25505,
         "errorCount": 0,
         "binaryBytes": 2630177,
         "categories": {}
@@ -2912,144 +2628,82 @@
       "perf": {
         "sampleOp": "parse(own 226KB dist bundle).body.length",
         "lanes": {
-          "jsHost": {
-            "status": "measured",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "sampleOp": "parse(own 226KB dist bundle).body.length",
-            "wasmUs": 228551.95750000712,
-            "nodeUs": 11771.063500011223,
-            "wasmStdUs": 3593.528031926382,
-            "nodeStdUs": 3655.474201536622,
-            "ratio": 0.052368253395398516,
-            "ratioStd": 0.01701889517127242,
-            "ratioSamples": [
-              0.08722285184251688,
-              0.04743556178034323,
-              0.052368253395398516,
-              0.0855398532004571,
-              0.04766169892922026,
-              0.04681075612951241,
-              0.053126833856633325,
-              0.04998871212579583,
-              0.0833200874928509
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 2,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              224868.78249999427,
-              228551.95750000712,
-              224774.79650000168,
-              223162.27800000343,
-              230876.06500000402,
-              230399.290500005,
-              231275.74349999486,
-              229669.01949999738,
-              220849.20399999828
-            ],
-            "nodeSamplesUs": [
-              19613.696500004153,
-              10841.490500009968,
-              11771.063500011223,
-              19089.26849999989,
-              11003.945499993279,
-              10785.16500000842,
-              12286.947999993572,
-              11480.858499999158,
-              18401.175000006333
-            ],
-            "compileDurationMs": 76131.762574,
-            "wasmCompileMs": 9.503082999988692,
-            "instantiateMs": 44.551655999996,
-            "wireMs": 0.38308699999470264,
-            "wrapMs": 1.0363589999906253,
-            "binaryBytes": 2127924,
-            "moduleImportCount": 25,
-            "functionImportCount": 25,
-            "expectedChecksum": 422,
-            "actualChecksum": 422,
-            "testCompiledToWasm": false,
-            "target": "js-host",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "resultObservation": "js-host-full-ast"
-          },
           "standalone": {
             "status": "measured",
             "placement": "standalone",
             "inputMode": "compile-time-static",
             "sampleOp": "parse(own 226KB dist bundle).body.length",
-            "wasmUs": 0.05129411789205144,
-            "nodeUs": 10831.411058822756,
-            "wasmStdUs": 0.05585052442520269,
-            "nodeStdUs": 111.08418715521556,
-            "ratio": 207665.99900813345,
-            "ratioStd": 363817.9511955325,
+            "wasmUs": 0.06221052669723959,
+            "nodeUs": 10596.223368421259,
+            "wasmStdUs": 0.05686653704901065,
+            "nodeStdUs": 270.3137925997752,
+            "ratio": 176143.88132265632,
+            "ratioStd": 335149.2858467995,
             "ratioSamples": [
-              207665.99900813345,
-              81190.4319720944,
-              756714.7876592998,
-              82583.79692679821,
-              803047.0353180676,
-              87102.17018529544,
-              878603.421260487,
-              80502.72845207166,
-              891079.483264258
+              176143.88132265632,
+              82308.78271892156,
+              588691.1295620255,
+              76172.88521928154,
+              671094.1798961207,
+              77148.5432271047,
+              775051.8325054413,
+              79790.82123991995,
+              947949.8408585906
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 17,
+            "iters": 19,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.05129411789205144,
-              0.13258823481224039,
-              0.014176470679504906,
-              0.13258823652423044,
-              0.013588234330253567,
-              0.12435294133063186,
-              0.012352941078407799,
-              0.13317647116149173,
-              0.012352941078407799
+              0.06221052669723959,
+              0.1365789472689166,
+              0.018421051974751447,
+              0.1365789472689166,
+              0.015789472902389735,
+              0.13447368493009554,
+              0.013684210563568692,
+              0.13231578907978378,
+              0.01105263149120698
             ],
             "nodeSamplesUs": [
-              10652.044235293835,
-              10764.896058823282,
-              10727.544999999844,
-              10949.639999999335,
-              10911.991294117315,
-              10831.411058822756,
-              10853.336294118302,
-              10721.06929411872,
-              11007.452352941447
+              10958.003631578513,
+              11241.646894736301,
+              10844.309894737211,
+              10403.612473685489,
+              10596.223368421259,
+              10374.448894737534,
+              10605.972473684233,
+              10557.585473683981,
+              10477.340263158303
             ],
-            "compileDurationMs": 81557.374767,
-            "moduleCompileDurationMs": 0.2560189999931026,
-            "instantiateDurationMs": 0.031458000012207776,
-            "firstBatchDurationMs": 0.08938799999305047,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 176178.30662699998,
+            "preparedCompileDurationMs": 108.54014900000766,
             "binaryBytes": 74,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 422,
-            "actualChecksum": 422,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": true,
-            "irCompiledFunctions": [
-              "__npmCompatStandaloneBenchmark"
-            ],
-            "target": "standalone",
             "optimizationRequested": true,
             "optimizationVerified": true,
             "optimizationLevel": 4,
+            "optimizationLevelRequested": 4,
+            "optimizationAttempts": [
+              {
+                "level": 4,
+                "outcome": "optimized",
+                "durationMs": 815
+              }
+            ],
+            "rawBinaryBytes": 117,
+            "optimizeDurationMs": 815,
+            "moduleCompileDurationMs": 4.656179999990854,
+            "instantiateDurationMs": 0.04579599999124184,
+            "firstBatchDurationMs": 0.07797600000048988,
+            "expectedChecksum": 422,
+            "actualChecksum": 422,
             "staticEvaluation": {
               "operationEvaluatedInWasm": true,
               "operationResultType": "number",
-              "stageDurationMs": 754.3330480000004,
-              "stageBinaryBytes": 2804782,
+              "stageDurationMs": 2839.2714519999863,
+              "stageBinaryBytes": 4609672,
               "stageModuleImportCount": 0
             }
           },
@@ -3058,141 +2712,78 @@
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
             "sampleOp": "parse(runtime-suffixed own 226KB dist bundle).body.length",
-            "wasmUs": 199931.47999999928,
-            "nodeUs": 11605.202999984613,
-            "wasmStdUs": 2739.8117644190033,
-            "nodeStdUs": 1354.4751925675662,
-            "ratio": 0.0577782998454743,
-            "ratioStd": 0.006066280973175799,
+            "wasmUs": 92837.55699999165,
+            "nodeUs": 11137.793999980204,
+            "wasmStdUs": 6775.829553637007,
+            "nodeStdUs": 4649.832442588963,
+            "ratio": 0.1211723557077581,
+            "ratioStd": 0.03924979201356505,
             "ratioSamples": [
-              0.07653331628870762,
-              0.05610018119609307,
-              0.057394262293262645,
-              0.05607533988136509,
-              0.05755074030955708,
-              0.06304863753772773,
-              0.0577782998454743,
-              0.06059573326426986,
-              0.058772091740261816
+              0.12123124311373702,
+              0.09982136115932483,
+              0.2380928478133494,
+              0.11807249904614024,
+              0.12338044449039437,
+              0.11800926644364,
+              0.15287550145625145,
+              0.1211723557077581,
+              0.11041331079763264
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 2,
+            "iters": 1,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              206713.26249997946,
-              199824.92499999353,
-              202201.4490000147,
-              201752.37500001094,
-              199247.60199998855,
-              196727.73250000319,
-              199931.47999999928,
-              201863.37949999142,
-              197972.3224999907
+              92500.62700000126,
+              109094.97600002214,
+              108614.42600004375,
+              92601.93599993363,
+              92085.76000004541,
+              92837.55699999165,
+              96685.17100007739,
+              90917.08200005814,
+              100873.65299998783
             ],
             "nodeSamplesUs": [
-              15820.451499981573,
-              11210.214499995345,
-              11605.202999984613,
-              11313.332999998238,
-              11466.847000003327,
-              12403.41550001176,
-              11551.700999989407,
-              12232.059500005562,
-              11635.247500002151
+              11213.96600001026,
+              10890.008999966085,
+              25860.317999962717,
+              10933.742000022903,
+              11361.58200004138,
+              10955.69199998863,
+              14780.79400002025,
+              11016.637000022456,
+              11137.793999980204
             ],
-            "compileDurationMs": 81604.12289399997,
-            "moduleCompileDurationMs": 14.211286999983713,
-            "instantiateDurationMs": 7.675022999988869,
-            "moduleInitDurationMs": 43.52255300001707,
-            "firstBatchDurationMs": 709.0871150000021,
-            "binaryBytes": 2805909,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 422,
-            "actualChecksum": 422,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [
-              "isNewLine",
-              "isRegularExpressionModifier",
-              "isInAstralSet",
-              "nextLineBreak",
-              "functionFlags",
-              "isPrivateNameConflicted",
-              "checkKeyName",
-              "hasProp",
-              "isSyntaxCharacter",
-              "isControlLetter",
-              "isValidUnicode",
-              "isCharacterClassEscape",
-              "isUnicodePropertyNameCharacter",
-              "isUnicodePropertyValueCharacter",
-              "isClassSetReservedDoublePunctuatorCharacter",
-              "isClassSetSyntaxCharacter",
-              "isClassSetReservedPunctuator",
-              "isDecimalDigit",
-              "isHexDigit",
-              "hexToInt",
-              "isOctalDigit",
-              "parse",
-              "parseExpressionAt"
-            ],
-            "target": "standalone",
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 280866.27815,
+            "preparedCompileDurationMs": 167854.008118,
+            "binaryBytes": 4609040,
             "optimizationRequested": true,
             "optimizationVerified": true,
+            "optimizationLevel": 4,
+            "optimizationLevelRequested": 4,
+            "optimizationAttempts": [
+              {
+                "level": 4,
+                "outcome": "optimized",
+                "durationMs": 109012
+              }
+            ],
+            "rawBinaryBytes": 4614144,
+            "optimizeDurationMs": 109012,
             "optimizationOmittedPasses": [
               "flatten"
             ],
-            "optimizationLevel": 4,
+            "moduleCompileDurationMs": 27.29472100001294,
+            "instantiateDurationMs": 37.31056900008116,
+            "firstBatchDurationMs": 736.3084769999841,
+            "expectedChecksum": 422,
+            "actualChecksum": 422,
             "runtimeArgumentSuppliedAfterCompile": true
           }
-        },
-        "wasmUs": 228551.95750000712,
-        "nodeUs": 11771.063500011223,
-        "wasmStdUs": 3593.528031926382,
-        "nodeStdUs": 3655.474201536622,
-        "ratio": 0.052368253395398516,
-        "ratioStd": 0.01701889517127242,
-        "ratioSamples": [
-          0.08722285184251688,
-          0.04743556178034323,
-          0.052368253395398516,
-          0.0855398532004571,
-          0.04766169892922026,
-          0.04681075612951241,
-          0.053126833856633325,
-          0.04998871212579583,
-          0.0833200874928509
-        ],
-        "measurementOrder": "alternating-paired",
-        "ratioEstimator": "median-of-paired-ratios",
-        "iters": 2,
-        "warmupRounds": 2,
-        "measuredRounds": 9,
-        "wasmSamplesUs": [
-          224868.78249999427,
-          228551.95750000712,
-          224774.79650000168,
-          223162.27800000343,
-          230876.06500000402,
-          230399.290500005,
-          231275.74349999486,
-          229669.01949999738,
-          220849.20399999828
-        ],
-        "nodeSamplesUs": [
-          19613.696500004153,
-          10841.490500009968,
-          11771.063500011223,
-          19089.26849999989,
-          11003.945499993279,
-          10785.16500000842,
-          12286.947999993572,
-          11480.858499999158,
-          18401.175000006333
-        ]
+        }
       },
       "knownBugs": [
         {
@@ -3204,7 +2795,7 @@
           "summary": "linked Acorn initialization is lowered, but the cross-module parser driver is not yet runnable"
         }
       ],
-      "measuredAt": "2026-12-16T20:54:40.203Z",
+      "measuredAt": "2026-12-17T01:12:38.793Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -3281,7 +2872,7 @@
       "refresh": {
         "status": "stale",
         "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:54:40.203Z"
+        "lastMeasuredAt": "2026-12-17T01:12:38.793Z"
       }
     },
     {
@@ -3292,9 +2883,9 @@
       "shape": "esm-direct",
       "compile": {
         "success": true,
-        "durationMs": 2026,
+        "durationMs": 1874,
         "errorCount": 9,
-        "binaryBytes": 229998,
+        "binaryBytes": 225558,
         "categories": {
           "other": {
             "count": 9,
@@ -3330,7 +2921,7 @@
         },
         "packageApiWorkload": {
           "kind": "differential-ops",
-          "passed": 12,
+          "passed": 2,
           "total": 21
         },
         "unavailableInfra": 0
@@ -3390,72 +2981,74 @@
           },
           {
             "path": "stringifyCookie_basic",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/cookie-ops.mjs"
           },
           {
             "path": "stringifyCookie_single",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/cookie-ops.mjs"
           },
           {
             "path": "stringifyCookie_invalid_name",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
+            "error": "cookie name is invalid: foo bar",
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/cookie-ops.mjs"
           },
           {
             "path": "stringifySetCookie_basic",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/cookie-ops.mjs"
           },
           {
             "path": "stringifySetCookie_httponly_secure",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/cookie-ops.mjs"
           },
           {
             "path": "stringifySetCookie_path_domain",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/cookie-ops.mjs"
           },
           {
             "path": "stringifySetCookie_maxage",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/cookie-ops.mjs"
           },
           {
             "path": "stringifySetCookie_samesite_lax",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/cookie-ops.mjs"
           },
           {
             "path": "stringifySetCookie_priority_high",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/cookie-ops.mjs"
           },
           {
             "path": "stringifySetCookie_invalid_name",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
+            "error": "argument name is invalid: foo bar",
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/cookie-ops.mjs"
           },
           {
@@ -3488,8 +3081,8 @@
           }
         ],
         "summary": {
-          "pass": 12,
-          "fail": 9,
+          "pass": 2,
+          "fail": 19,
           "compile_error": 0,
           "skip": 0,
           "total": 21
@@ -3504,250 +3097,29 @@
       "perf": {
         "sampleOp": "parseCookie(8-pair header); verify a/h",
         "lanes": {
-          "jsHost": {
-            "status": "measured",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "sampleOp": "parseCookie(8-pair header); verify a/h",
-            "wasmUs": 59.75422165442187,
-            "nodeUs": 0.6258227403393312,
-            "wasmStdUs": 12.883871048445265,
-            "nodeStdUs": 0.0035277386623066465,
-            "ratio": 0.010518905752036548,
-            "ratioStd": 0.0015770335886226563,
-            "ratioSamples": [
-              0.009881875484009572,
-              0.010518905752036548,
-              0.01023517712140467,
-              0.01045658103448108,
-              0.011741987723694735,
-              0.010629873808005627,
-              0.011430821929168269,
-              0.0063768155992458275,
-              0.012124120665524997
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 3131,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              63.32228074097773,
-              59.75422165442187,
-              61.63639987224401,
-              60.034169274991626,
-              53.29785340146904,
-              58.5019262216566,
-              54.41869945703983,
-              97.12774161609613,
-              51.79430437559924
-            ],
-            "nodeSamplesUs": [
-              0.6257428936458393,
-              0.6285490258691651,
-              0.6308594698181417,
-              0.6277521558617043,
-              0.6258227403393312,
-              0.6218680932614652,
-              0.6220504631103483,
-              0.61936569785704,
-              0.6279603960366945
-            ],
-            "binaryBytes": 178494,
-            "moduleImportCount": 22,
-            "functionImportCount": 22,
-            "expectedChecksum": 1,
-            "actualChecksum": 1,
-            "testCompiledToWasm": false,
-            "target": "js-host",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4
-          },
           "standalone": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "sampleOp": "parseCookie(8-pair header); verify a/h",
-            "wasmUs": 0.0009439596496960161,
-            "nodeUs": 0.6181477907105549,
-            "wasmStdUs": 0.000010903924751210771,
-            "nodeStdUs": 0.003178789986368676,
-            "ratio": 651.7886754996584,
-            "ratioStd": 8.715897383090285,
-            "ratioSamples": [
-              635.5926229219747,
-              649.6400687760522,
-              651.7886754996584,
-              658.5268823318578,
-              658.0976210035454,
-              644.9843654309112,
-              664.0797630581131,
-              642.2882379902151,
-              658.4748399332409
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 451050,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.0009641059749338931,
-              0.0009439596496960161,
-              0.0009550670657431107,
-              0.0009424941802398196,
-              0.0009392949784075039,
-              0.0009597317370638853,
-              0.0009353441968829673,
-              0.0009621970956673703,
-              0.0009360314821131695
-            ],
-            "nodeSamplesUs": [
-              0.6127786453829807,
-              0.6132340117503381,
-              0.6225018977940473,
-              0.6206577541292484,
-              0.6181477907105549,
-              0.6190119654140562,
-              0.6211431526438221,
-              0.6180078771754977,
-              0.6163531803569435
-            ],
-            "compileDurationMs": 511.295729999998,
-            "moduleCompileDurationMs": 11.736450999989756,
-            "instantiateDurationMs": 0.03149900000425987,
-            "firstBatchDurationMs": 0.07202399999368936,
-            "binaryBytes": 103,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 1,
-            "actualChecksum": 1,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": true,
-            "irCompiledFunctions": [
-              "__npmCompatStandaloneBenchmark"
-            ],
-            "target": "standalone",
+            "diagnostic": "refused: ir/from-ast: property assignment on closure()->dynamic is not in slice 4 (<module-init>__closure_3)",
             "optimizationRequested": true,
-            "optimizationVerified": true,
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 497.6864260000002,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "sampleOp": "parseCookie(8-pair runtime-generated header); verify a/h",
-            "wasmUs": 9.17771054109705,
-            "nodeUs": 0.8418229420205168,
-            "wasmStdUs": 0.0362180798622064,
-            "nodeStdUs": 0.003476545180897229,
-            "ratio": 0.09196651058491948,
-            "ratioStd": 0.0004044043555982345,
-            "ratioSamples": [
-              0.09237263119690063,
-              0.09152998825623053,
-              0.09208093818783458,
-              0.09119955838465635,
-              0.09196651058491948,
-              0.09239937438971564,
-              0.09132448113862249,
-              0.09199008509466158,
-              0.09175592067747762
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 16023,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              9.105897834363581,
-              9.204265680584191,
-              9.15096529988127,
-              9.20474592772939,
-              9.153581414217074,
-              9.217456344005466,
-              9.198419397116897,
-              9.13020514260777,
-              9.17771054109705
-            ],
-            "nodeSamplesUs": [
-              0.8411357423703233,
-              0.8424663296510967,
-              0.8426294701373863,
-              0.8394687636518842,
-              0.8418229420205168,
-              0.8516871996506207,
-              0.8400408787371413,
-              0.8398883480002055,
-              0.8421092804097511
-            ],
-            "compileDurationMs": 4802.869441999996,
-            "moduleCompileDurationMs": 4.088189000001876,
-            "instantiateDurationMs": 0.4861569999920903,
-            "moduleInitDurationMs": 0.27795799999148585,
-            "firstBatchDurationMs": 4.439963999990141,
-            "binaryBytes": 109808,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 1,
-            "actualChecksum": 1,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: ir/from-ast: property assignment on closure()->dynamic is not in slice 4 (<module-init>__closure_3)",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4,
-            "runtimeArgumentSuppliedAfterCompile": true
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 146.34649799999897,
+            "optimizationLevel": 4
           }
-        },
-        "wasmUs": 59.75422165442187,
-        "nodeUs": 0.6258227403393312,
-        "wasmStdUs": 12.883871048445265,
-        "nodeStdUs": 0.0035277386623066465,
-        "ratio": 0.010518905752036548,
-        "ratioStd": 0.0015770335886226563,
-        "ratioSamples": [
-          0.009881875484009572,
-          0.010518905752036548,
-          0.01023517712140467,
-          0.01045658103448108,
-          0.011741987723694735,
-          0.010629873808005627,
-          0.011430821929168269,
-          0.0063768155992458275,
-          0.012124120665524997
-        ],
-        "measurementOrder": "alternating-paired",
-        "ratioEstimator": "median-of-paired-ratios",
-        "iters": 3131,
-        "warmupRounds": 2,
-        "measuredRounds": 9,
-        "wasmSamplesUs": [
-          63.32228074097773,
-          59.75422165442187,
-          61.63639987224401,
-          60.034169274991626,
-          53.29785340146904,
-          58.5019262216566,
-          54.41869945703983,
-          97.12774161609613,
-          51.79430437559924
-        ],
-        "nodeSamplesUs": [
-          0.6257428936458393,
-          0.6285490258691651,
-          0.6308594698181417,
-          0.6277521558617043,
-          0.6258227403393312,
-          0.6218680932614652,
-          0.6220504631103483,
-          0.61936569785704,
-          0.6279603960366945
-        ]
+        }
       },
       "knownBugs": [
         {
@@ -3755,7 +3127,7 @@
           "summary": "a property assigned dynamically inside a loop/switch onto an object is silently dropped"
         }
       ],
-      "measuredAt": "2026-12-16T20:50:42.538Z",
+      "measuredAt": "2026-12-17T02:17:18.542Z",
       "esEdition": {
         "required": 2020,
         "requiredLabel": "ES2020",
@@ -3816,12 +3188,7 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 173435452,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:50:42.538Z"
-      }
+      "weeklyDownloads": 173435452
     },
     {
       "name": "lodash",
@@ -3831,7 +3198,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": true,
-        "durationMs": 25791,
+        "durationMs": 36321,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 7,
@@ -4203,84 +3570,32 @@
       "perf": {
         "sampleOp": "words(text).length + kebabCase(text).length",
         "lanes": {
-          "jsHost": {
-            "status": "runtime-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "TypeError: Cannot access property on null or undefined at 1473:21",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "module-init",
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4,
-            "compileDurationMs": 86729.334079,
-            "moduleCompileDurationMs": 9.806102000002284,
-            "binaryBytes": 3105355,
-            "moduleImportCount": 34,
-            "functionImportCount": 34
-          },
           "standalone": {
-            "status": "runtime-error",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "TypeError: called value is not a function",
+            "diagnostic": "refused: ir/from-ast: identifier \"Object\" is not in scope in <module-init>",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "module-init",
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 60430
-              }
-            ],
-            "rawBinaryBytes": 3976848,
-            "optimizeDurationMs": 60430,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "compileDurationMs": 79129.705766,
-            "moduleCompileDurationMs": 9.422389000013936,
-            "binaryBytes": 2880072,
-            "moduleImportCount": 0,
-            "functionImportCount": 0
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 1421.0841799999998,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "runtime-error",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "TypeError: called value is not a function",
+            "diagnostic": "refused: ir/from-ast: identifier \"Object\" is not in scope in <module-init>",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "module-init",
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 60460
-              }
-            ],
-            "rawBinaryBytes": 3976768,
-            "optimizeDurationMs": 60461,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "compileDurationMs": 78729.12167500003,
-            "moduleCompileDurationMs": 9.298654999991413,
-            "binaryBytes": 2880061,
-            "moduleImportCount": 0,
-            "functionImportCount": 0
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 1395.9902309999998,
+            "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:54:26.411Z",
+      "measuredAt": "2026-12-17T02:18:53.985Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -4406,12 +3721,7 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 164859858,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:54:26.411Z"
-      }
+      "weeklyDownloads": 164859858
     },
     {
       "name": "react",
@@ -4421,7 +3731,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": true,
-        "durationMs": 10020,
+        "durationMs": 15562,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -4461,7 +3771,7 @@
             "status": "fail",
             "passed": 27,
             "total": 34,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "pass"
@@ -4612,7 +3922,7 @@
             "status": "fail",
             "passed": 0,
             "total": 2,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -4661,7 +3971,7 @@
             "status": "fail",
             "passed": 15,
             "total": 22,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "pass"
@@ -4764,7 +4074,7 @@
             "status": "fail",
             "passed": 0,
             "total": 14,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "fail"
@@ -4846,7 +4156,7 @@
             "status": "fail",
             "passed": 9,
             "total": 19,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "fail"
@@ -4919,7 +4229,7 @@
             "status": "fail",
             "passed": 3,
             "total": 7,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -4971,7 +4281,7 @@
             "status": "fail",
             "passed": 0,
             "total": 9,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "fail"
@@ -5026,7 +4336,7 @@
             "status": "fail",
             "passed": 14,
             "total": 17,
-            "error": "expected undefined toBe [object Object]",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -5093,7 +4403,7 @@
             "status": "fail",
             "passed": 0,
             "total": 11,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "fail"
@@ -5136,7 +4446,7 @@
             "status": "fail",
             "passed": 0,
             "total": 2,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "fail"
@@ -5170,7 +4480,7 @@
             "status": "fail",
             "passed": 0,
             "total": 12,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -5258,7 +4568,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "fail"
@@ -5271,7 +4581,7 @@
             "status": "fail",
             "passed": 0,
             "total": 17,
-            "error": "thrown error did not match: React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "fail"
@@ -5362,7 +4672,7 @@
             "status": "fail",
             "passed": 2,
             "total": 8,
-            "error": "React upstream test infrastructure is not installed",
+            "error": "[object Object]",
             "tests": [
               {
                 "status": "fail"
@@ -5466,277 +4776,32 @@
       "perf": {
         "sampleOp": "react package import + text.length",
         "lanes": {
-          "jsHost": {
-            "status": "measured",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "sampleOp": "react package import + text.length",
-            "wasmUs": 0.26868247739525847,
-            "nodeUs": 0.003898172740262011,
-            "wasmStdUs": 0.030892872471074816,
-            "nodeStdUs": 0.00006759065922099323,
-            "ratio": 0.014801059274521675,
-            "ratioStd": 0.001324826553950245,
-            "ratioSamples": [
-              0.01486800784262903,
-              0.01498488783862649,
-              0.014801059274521675,
-              0.01451913478796316,
-              0.014434739981386053,
-              0.01391928474517559,
-              0.015336327871799891,
-              0.014961352776615873,
-              0.01068958865185706
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 376137,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.26868247739525847,
-              0.26819314505085384,
-              0.26337119985542307,
-              0.2692518789696469,
-              0.2713942978222993,
-              0.2790495298255605,
-              0.24893594089390722,
-              0.2547264906138201,
-              0.3599898201984467
-            ],
-            "nodeSamplesUs": [
-              0.0039947731810897,
-              0.00401884419767553,
-              0.003898172740262011,
-              0.003909304322672647,
-              0.003917506121495737,
-              0.0038841698636493454,
-              0.0038177632086239597,
-              0.003811052887622694,
-              0.003848143096777379
-            ],
-            "compileDurationMs": 11311.337541999994,
-            "moduleCompileDurationMs": 3.5211920000147074,
-            "instantiateDurationMs": 12.813082000007853,
-            "binaryBytes": 816073,
-            "moduleImportCount": 35,
-            "functionImportCount": 35,
-            "expectedChecksum": 8,
-            "actualChecksum": 8,
-            "testCompiledToWasm": false,
-            "target": "js-host",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4
-          },
           "standalone": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "sampleOp": "react package import + text.length",
-            "wasmUs": 0.0008146146247964112,
-            "nodeUs": 0.0003080584833173335,
-            "wasmStdUs": 0.0000029781826950735747,
-            "nodeStdUs": 0.0000023187409473981643,
-            "ratio": 0.3766691991404479,
-            "ratioStd": 0.0033272276531774022,
-            "ratioSamples": [
-              0.3766691991404479,
-              0.37543910503181127,
-              0.3756368672431714,
-              0.3804837467537511,
-              0.37192132354409696,
-              0.3789340934602358,
-              0.37363921671375566,
-              0.37999900390563074,
-              0.3828305443189602
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 1708932,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.0008202754702840104,
-              0.0008155643407700711,
-              0.0008116548815294843,
-              0.000813823487412338,
-              0.0008161085403106309,
-              0.0008147843214405233,
-              0.0008146146247964112,
-              0.0008106823442985577,
-              0.0008099672778174542
-            ],
-            "nodeSamplesUs": [
-              0.00030897250446643246,
-              0.00030619474619457464,
-              0.0003048874969803629,
-              0.00030964660968685055,
-              0.00030352816846797087,
-              0.0003087495582106781,
-              0.00030437197033250104,
-              0.0003080584833173335,
-              0.00031008021384740247
-            ],
-            "compileDurationMs": 13609.125140999997,
-            "moduleCompileDurationMs": 13.06172600001446,
-            "instantiateDurationMs": 12.649927000020398,
-            "binaryBytes": 854935,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 6,
-            "actualChecksum": 6,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "abort-body: 2 abort body(ies): __npmCompatStandaloneBenchmark: body-shape-rejected: ir/from-ast: identifier \"version\" is not in scope in __npmCompatStandaloneBenchmark; <module-init>__closure_3: body-shape-rejected: ir/from-ast: identifier \"performance\" is not in scope in <module-init>__closure_3__closure_36",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 11410
-              }
-            ],
-            "rawBinaryBytes": 1069921,
-            "optimizeDurationMs": 11410,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ]
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 6532.145243000001,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "sampleOp": "react package import + text.length",
-            "wasmUs": 0.025674473088575588,
-            "nodeUs": 0.0002947872935223151,
-            "wasmStdUs": 0.0008197554465409805,
-            "nodeStdUs": 0.000011128885118151096,
-            "ratio": 0.011391333261955114,
-            "ratioStd": 0.00024194629434574278,
-            "ratioSamples": [
-              0.011415070132921477,
-              0.011391333261955114,
-              0.011676986218993388,
-              0.01093854612141965,
-              0.01131405822302694,
-              0.011682702668172621,
-              0.011417246470863033,
-              0.01130702999791922,
-              0.010994540890684303
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 3514585,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.025390040929441884,
-              0.02534813270983885,
-              0.02524515213033515,
-              0.025674473088575588,
-              0.028061785673130075,
-              0.026216753329342146,
-              0.02613444944424023,
-              0.026225632613807517,
-              0.025540349714121592
-            ],
-            "nodeSamplesUs": [
-              0.0002898290978873259,
-              0.0002887490272660397,
-              0.0002947872935223151,
-              0.0002808414080225317,
-              0.00031749267694789694,
-              0.0003062825340715289,
-              0.0002983834506852001,
-              0.0002965340146787302,
-              0.000280804419294287
-            ],
-            "compileDurationMs": 13011.746607999987,
-            "moduleCompileDurationMs": 3.7414559999888297,
-            "instantiateDurationMs": 9.170444999996107,
-            "binaryBytes": 854879,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 8,
-            "actualChecksum": 8,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "abort-body: 2 abort body(ies): __npmCompatStandaloneBenchmark: body-shape-rejected: ir/from-ast: identifier \"version\" is not in scope in __npmCompatStandaloneBenchmark; <module-init>__closure_3: body-shape-rejected: ir/from-ast: identifier \"performance\" is not in scope in <module-init>__closure_3__closure_36",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 10972
-              }
-            ],
-            "rawBinaryBytes": 1070061,
-            "optimizeDurationMs": 10972,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "runtimeArgumentSuppliedAfterCompile": true
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 6451.154807,
+            "optimizationLevel": 4
           }
-        },
-        "wasmUs": 0.26868247739525847,
-        "nodeUs": 0.003898172740262011,
-        "wasmStdUs": 0.030892872471074816,
-        "nodeStdUs": 0.00006759065922099323,
-        "ratio": 0.014801059274521675,
-        "ratioStd": 0.001324826553950245,
-        "ratioSamples": [
-          0.01486800784262903,
-          0.01498488783862649,
-          0.014801059274521675,
-          0.01451913478796316,
-          0.014434739981386053,
-          0.01391928474517559,
-          0.015336327871799891,
-          0.014961352776615873,
-          0.01068958865185706
-        ],
-        "measurementOrder": "alternating-paired",
-        "ratioEstimator": "median-of-paired-ratios",
-        "iters": 376137,
-        "warmupRounds": 2,
-        "measuredRounds": 9,
-        "wasmSamplesUs": [
-          0.26868247739525847,
-          0.26819314505085384,
-          0.26337119985542307,
-          0.2692518789696469,
-          0.2713942978222993,
-          0.2790495298255605,
-          0.24893594089390722,
-          0.2547264906138201,
-          0.3599898201984467
-        ],
-        "nodeSamplesUs": [
-          0.0039947731810897,
-          0.00401884419767553,
-          0.003898172740262011,
-          0.003909304322672647,
-          0.003917506121495737,
-          0.0038841698636493454,
-          0.0038177632086239597,
-          0.003811052887622694,
-          0.003848143096777379
-        ]
+        }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:52:37.244Z",
+      "measuredAt": "2026-12-17T02:20:25.452Z",
       "esEdition": {
         "required": 2021,
         "requiredLabel": "ES2021",
@@ -5868,12 +4933,7 @@
         "scannedFiles": 3,
         "externalDependencies": []
       },
-      "weeklyDownloads": 162687688,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:52:37.244Z"
-      }
+      "weeklyDownloads": 162687688
     },
     {
       "name": "eslint",
@@ -5883,7 +4943,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 75098,
+        "durationMs": 62984,
         "timedOut": false,
         "timeoutMs": 180000,
         "errorCount": 18,
@@ -6101,34 +5161,26 @@
       "perf": {
         "sampleOp": "Linter.verify(source).length",
         "lanes": {
-          "jsHost": {
-            "status": "compile-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "generator-no-host-free-lowering: this generator has no host-free lowering yet (#7010). Neither the native generator state machine (#680) nor the nested-yield planner accepts its body shape, and the eager host buffer (__gen_*) is not available on standalone, WASI or native-regime builds. Compile for the JS host, or keep each yield/await in a top-level statement of the body",
-            "optimizationRequested": true,
-            "optimizationVerified": false,
-            "compileDurationMs": 68456.366897,
-            "optimizationLevel": 4
-          },
           "standalone": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "Intl.Segmenter is not available in --target standalone: there is no ICU data in pure Wasm and no host Intl (only Intl.ListFormat has a native implementation). Compile for the JavaScript target with --host-accelerator intl to use the host's Intl (#6986).",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 156487.250834,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 3478.158609,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "Intl.Segmenter is not available in --target standalone: there is no ICU data in pure Wasm and no host Intl (only Intl.ListFormat has a native implementation). Compile for the JavaScript target with --host-accelerator intl to use the host's Intl (#6986).",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 156814.281481,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 3578.9273730000004,
             "optimizationLevel": 4
           }
         }
@@ -6139,7 +5191,7 @@
           "summary": "the real multi-file Linter graph is still beyond the bounded mainline compile/runtime integration frontier"
         }
       ],
-      "measuredAt": "2026-12-16T20:57:50.215Z",
+      "measuredAt": "2026-12-17T02:17:51.863Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -6411,12 +5463,7 @@
           "node:worker_threads"
         ]
       },
-      "weeklyDownloads": 152308132,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:57:50.215Z"
-      }
+      "weeklyDownloads": 152308132
     },
     {
       "name": "react-dom",
@@ -12849,7 +11896,12 @@
           "scheduler"
         ]
       },
-      "weeklyDownloads": 139740993
+      "weeklyDownloads": 139740993,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T22:33:43.049Z"
+      }
     },
     {
       "name": "prettier",
@@ -12859,7 +11911,7 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 21923,
+        "durationMs": 23149,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 5,
@@ -12953,291 +12005,32 @@
       "perf": {
         "sampleOp": "prettier.version.length + source.length",
         "lanes": {
-          "jsHost": {
-            "status": "measured",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "sampleOp": "prettier.version.length + source.length",
-            "wasmUs": 0.4978045251964054,
-            "nodeUs": 0.008693932122440755,
-            "wasmStdUs": 0.16688949642880224,
-            "nodeStdUs": 0.006293171685249278,
-            "ratio": 0.017694194486244087,
-            "ratioStd": 0.006503374913227047,
-            "ratioSamples": [
-              0.02636460999400317,
-              0.02669285234342412,
-              0.017146806786917223,
-              0.014467114102249103,
-              0.03289865585775385,
-              0.031159028126471977,
-              0.017694194486244087,
-              0.017434627776188306,
-              0.017685127626385126
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 14585,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.8876184436057132,
-              0.9029160781623333,
-              0.49221432979088076,
-              0.6009444634911097,
-              0.4978045251964054,
-              0.5252671923218911,
-              0.47240315392422805,
-              0.4715592732265423,
-              0.47183119643658056
-            ],
-            "nodeSamplesUs": [
-              0.023401714089148724,
-              0.024101405552890753,
-              0.008439904010676187,
-              0.008693932122440755,
-              0.0163770997588691,
-              0.01636681521947077,
-              0.008358793281450392,
-              0.008221460403114644,
-              0.008344394927090918
-            ],
-            "compileDurationMs": 77146.081103,
-            "moduleCompileDurationMs": 7.234379000001354,
-            "instantiateDurationMs": 41.51202399999602,
-            "binaryBytes": 2688804,
-            "moduleImportCount": 31,
-            "functionImportCount": 31,
-            "expectedChecksum": 49,
-            "actualChecksum": 49,
-            "testCompiledToWasm": false,
-            "target": "js-host",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4
-          },
           "standalone": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "sampleOp": "prettier.version.length + source.length",
-            "wasmUs": 0.0015452618894665345,
-            "nodeUs": 0.002833811309098842,
-            "wasmStdUs": 0.00006106475646867016,
-            "nodeStdUs": 0.0001106824935778514,
-            "ratio": 1.8829397146337727,
-            "ratioStd": 0.09656476966733261,
-            "ratioSamples": [
-              1.906412886873598,
-              1.7878844325779988,
-              1.9172839493872005,
-              1.8474848340504642,
-              1.8612924087570317,
-              1.6293753849879995,
-              1.889158423589078,
-              1.8829397146337727,
-              1.9964423629211359
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 4064711,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.0014840831242423631,
-              0.0015452618894665345,
-              0.001478034231708131,
-              0.001545050066279887,
-              0.0015117675032735778,
-              0.0016934242065448461,
-              0.0015860692186882137,
-              0.0015764279428450597,
-              0.0015555191992744125
-            ],
-            "nodeSamplesUs": [
-              0.002829275193247272,
-              0.0027627496764332815,
-              0.002833811309098842,
-              0.002854456565300756,
-              0.0028138413776486815,
-              0.0027592237184870063,
-              0.002996336024880186,
-              0.002968318780841382,
-              0.003105504425768601
-            ],
-            "compileDurationMs": 77842.53515599997,
-            "moduleCompileDurationMs": 7.105505000043195,
-            "instantiateDurationMs": 28.759911000030115,
-            "binaryBytes": 2642752,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 20,
-            "actualChecksum": 20,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [
-              "Uu",
-              "zt",
-              "Jt",
-              "ko",
-              "tu",
-              "ti"
-            ],
-            "target": "standalone",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 63366
-              }
-            ],
-            "rawBinaryBytes": 3587791,
-            "optimizeDurationMs": 63366,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ]
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 718.0723170000001,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "sampleOp": "prettier.version.length + source.length",
-            "wasmUs": 0.12273558921685983,
-            "nodeUs": 0.004155183243865709,
-            "wasmStdUs": 0.0009618088673451833,
-            "nodeStdUs": 0.00004610951692221861,
-            "ratio": 0.0337015148419055,
-            "ratioStd": 0.0005191824434599352,
-            "ratioSamples": [
-              0.035191751515923506,
-              0.03366388664138048,
-              0.03391340541666572,
-              0.0337015148419055,
-              0.033477446813196116,
-              0.03340018322152407,
-              0.033924496111868235,
-              0.03386551575809784,
-              0.033381034310980606
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 651127,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.12054254546351685,
-              0.12107932093131575,
-              0.12252332647855438,
-              0.12359670847626036,
-              0.12259948059285031,
-              0.12351349583111958,
-              0.12274398696417729,
-              0.12273558921685983,
-              0.12286137727359929
-            ],
-            "nodeSamplesUs": [
-              0.004242103307048997,
-              0.00407600053444714,
-              0.004155183243865709,
-              0.004165396305123355,
-              0.004104317590872615,
-              0.004125373391090343,
-              0.004164027908521438,
-              0.00415650403070299,
-              0.004101239850264351
-            ],
-            "compileDurationMs": 76498.655034,
-            "moduleCompileDurationMs": 6.483944999985397,
-            "instantiateDurationMs": 27.080683999985922,
-            "binaryBytes": 2643067,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 49,
-            "actualChecksum": 49,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [
-              "Uu",
-              "zt",
-              "Jt",
-              "ko",
-              "tu",
-              "ti"
-            ],
-            "target": "standalone",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 61980
-              }
-            ],
-            "rawBinaryBytes": 3588211,
-            "optimizeDurationMs": 61980,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "runtimeArgumentSuppliedAfterCompile": true
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 696.4926070000001,
+            "optimizationLevel": 4
           }
-        },
-        "wasmUs": 0.4978045251964054,
-        "nodeUs": 0.008693932122440755,
-        "wasmStdUs": 0.16688949642880224,
-        "nodeStdUs": 0.006293171685249278,
-        "ratio": 0.017694194486244087,
-        "ratioStd": 0.006503374913227047,
-        "ratioSamples": [
-          0.02636460999400317,
-          0.02669285234342412,
-          0.017146806786917223,
-          0.014467114102249103,
-          0.03289865585775385,
-          0.031159028126471977,
-          0.017694194486244087,
-          0.017434627776188306,
-          0.017685127626385126
-        ],
-        "measurementOrder": "alternating-paired",
-        "ratioEstimator": "median-of-paired-ratios",
-        "iters": 14585,
-        "warmupRounds": 2,
-        "measuredRounds": 9,
-        "wasmSamplesUs": [
-          0.8876184436057132,
-          0.9029160781623333,
-          0.49221432979088076,
-          0.6009444634911097,
-          0.4978045251964054,
-          0.5252671923218911,
-          0.47240315392422805,
-          0.4715592732265423,
-          0.47183119643658056
-        ],
-        "nodeSamplesUs": [
-          0.023401714089148724,
-          0.024101405552890753,
-          0.008439904010676187,
-          0.008693932122440755,
-          0.0163770997588691,
-          0.01636681521947077,
-          0.008358793281450392,
-          0.008221460403114644,
-          0.008344394927090918
-        ]
+        }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:56:02.279Z",
+      "measuredAt": "2026-12-17T02:18:25.395Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -13472,12 +12265,7 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117242232,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:56:02.279Z"
-      }
+      "weeklyDownloads": 117242232
     },
     {
       "name": "tailwindcss",
@@ -13487,7 +12275,7 @@
       "shape": "esm-project",
       "compile": {
         "success": false,
-        "durationMs": 29909,
+        "durationMs": 37497,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 1,
@@ -13828,40 +12616,32 @@
       "perf": {
         "sampleOp": "exportCount + source.length",
         "lanes": {
-          "jsHost": {
-            "status": "compile-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "Codegen error: stack-balance invariant (entry): '__anon_88_parseCandidate' references local 7, but only 2 params + 2 locals are declared (locals: 2:__fnmemo_s_0, 3:__tdz_box_i; body: [{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"ref.func\",\"funcIdx\":2099152},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"ref.null.extern\"},{\"op\":\"local.get\",\"index\":7},{\"op\":\"global.get\",\"index\":6186},{\"op\":\"ref.as_non_null\"},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"struct.new\",\"typeIdx\":777},{\"op\":\"local.tee\",\"index\":3},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"global.get\",\"index\":5358},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"global.get\",\"index\":5085},{\"op\":\"extern.convert_any\"},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"struct.new\",\"typeIdx\":525},{\"op\":\"global.set\",\"index\":5358}]},{\"op\":\"global.get\",\"index\":5358},{\"op\":\"struct.new\",\"typeIdx\":1275},{\"op\":\"local.tee\",\"index\":2},{\"op\":\"extern.convert_any\"},{\"op\":\"global.set\",\"index\":5359}],\"else\":[]},{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.as_non_null\"},{\"op\":\"extern.convert_any\"},{\"op\":\"local.get\",\"index\":1},{\"op\":\"return_call\",\"funcIdx\":2097305},{\"op\":\"ref.null.extern\"}]) (at src/codegen/stack-balance.ts:332:13)",
-            "optimizationRequested": true,
-            "optimizationVerified": false,
-            "compileDurationMs": 21301.743204000002,
-            "optimizationLevel": 4
-          },
           "standalone": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "Codegen error: stack-balance invariant (entry): '__anon_88_parseCandidate' references local 7, but only 2 params + 2 locals are declared (locals: 2:__fnmemo_s_0, 3:__tdz_box_i; body: [{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"ref.func\",\"funcIdx\":2099152},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"ref.null.extern\"},{\"op\":\"local.get\",\"index\":7},{\"op\":\"global.get\",\"index\":6187},{\"op\":\"ref.as_non_null\"},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"struct.new\",\"typeIdx\":780},{\"op\":\"local.tee\",\"index\":3},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"global.get\",\"index\":5359},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"global.get\",\"index\":5086},{\"op\":\"extern.convert_any\"},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"struct.new\",\"typeIdx\":524},{\"op\":\"global.set\",\"index\":5359}]},{\"op\":\"global.get\",\"index\":5359},{\"op\":\"struct.new\",\"typeIdx\":1279},{\"op\":\"local.tee\",\"index\":2},{\"op\":\"extern.convert_any\"},{\"op\":\"global.set\",\"index\":5360}],\"else\":[]},{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.as_non_null\"},{\"op\":\"extern.convert_any\"},{\"op\":\"local.get\",\"index\":1},{\"op\":\"return_call\",\"funcIdx\":2097306},{\"op\":\"ref.null.extern\"}]) (at src/codegen/stack-balance.ts:332:13)",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 21201.120844,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 1203.0484510000006,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "Codegen error: stack-balance invariant (entry): '__anon_88_parseCandidate' references local 7, but only 2 params + 2 locals are declared (locals: 2:__fnmemo_s_0, 3:__tdz_box_i; body: [{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"ref.func\",\"funcIdx\":2099151},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"ref.null.extern\"},{\"op\":\"local.get\",\"index\":7},{\"op\":\"global.get\",\"index\":6187},{\"op\":\"ref.as_non_null\"},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"struct.new\",\"typeIdx\":779},{\"op\":\"local.tee\",\"index\":3},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"global.get\",\"index\":5359},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"global.get\",\"index\":5086},{\"op\":\"extern.convert_any\"},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"struct.new\",\"typeIdx\":524},{\"op\":\"global.set\",\"index\":5359}]},{\"op\":\"global.get\",\"index\":5359},{\"op\":\"struct.new\",\"typeIdx\":1278},{\"op\":\"local.tee\",\"index\":2},{\"op\":\"extern.convert_any\"},{\"op\":\"global.set\",\"index\":5360}],\"else\":[]},{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.as_non_null\"},{\"op\":\"extern.convert_any\"},{\"op\":\"local.get\",\"index\":1},{\"op\":\"return_call\",\"funcIdx\":2097306},{\"op\":\"ref.null.extern\"}]) (at src/codegen/stack-balance.ts:332:13)",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 21043.136161000002,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 1236.9989769999997,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:51:28.411Z",
+      "measuredAt": "2026-12-17T02:16:47.957Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -14096,12 +12876,7 @@
         "scannedFiles": 4,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117155768,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:51:28.411Z"
-      }
+      "weeklyDownloads": 117155768
     },
     {
       "name": "axios",
@@ -14111,7 +12886,7 @@
       "shape": "esm-project",
       "compile": {
         "success": false,
-        "durationMs": 32521,
+        "durationMs": 30536,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 26,
@@ -15677,40 +14452,32 @@
       "perf": {
         "sampleOp": "isAxiosError(config)",
         "lanes": {
-          "jsHost": {
-            "status": "compile-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "generator-no-host-free-lowering: this async generator has no host-free lowering yet (#7010). Neither the native generator state machine (#680) nor the async-generator drive accepts its body shape, and the eager host buffer (__gen_*) is not available on standalone, WASI or native-regime builds. Compile for the JS host, or keep each yield/await in a top-level statement of the body",
-            "optimizationRequested": true,
-            "optimizationVerified": false,
-            "compileDurationMs": 23231.064116,
-            "optimizationLevel": 4
-          },
           "standalone": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "generator-no-host-free-lowering: this async generator has no host-free lowering yet (#7010). Neither the native generator state machine (#680) nor the async-generator drive accepts its body shape, and the eager host buffer (__gen_*) is not available on standalone, WASI or native-regime builds. Compile for the JS host, or keep each yield/await in a top-level statement of the body",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 19899.271347,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 920.0351970000002,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "generator-no-host-free-lowering: this async generator has no host-free lowering yet (#7010). Neither the native generator state machine (#680) nor the async-generator drive accepts its body shape, and the eager host buffer (__gen_*) is not available on standalone, WASI or native-regime builds. Compile for the JS host, or keep each yield/await in a top-level statement of the body",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 20231.488253,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 911.7650580000004,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:57:22.366Z",
+      "measuredAt": "2026-12-17T02:21:25.482Z",
       "esEdition": {
         "required": 2020,
         "requiredLabel": "ES2020",
@@ -15960,12 +14727,7 @@
           "zlib"
         ]
       },
-      "weeklyDownloads": 112353408,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:57:22.366Z"
-      }
+      "weeklyDownloads": 112353408
     },
     {
       "name": "clsx",
@@ -15975,9 +14737,9 @@
       "shape": "esm-driver-epilogue",
       "compile": {
         "success": true,
-        "durationMs": 867,
+        "durationMs": 830,
         "errorCount": 0,
-        "binaryBytes": 115864,
+        "binaryBytes": 107788,
         "categories": {}
       },
       "validation": {
@@ -16002,7 +14764,7 @@
         },
         "packageApiWorkload": {
           "kind": "differential-ops",
-          "passed": 17,
+          "passed": 0,
           "total": 18
         },
         "unavailableInfra": 0
@@ -16013,29 +14775,29 @@
         "files": [
           {
             "path": "op_two_strings",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_single_string",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_no_args",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_falsy_mixed",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
@@ -16049,99 +14811,99 @@
           },
           {
             "path": "op_object_mixed",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_object_all_false",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_object_only",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_array_flat",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_array_with_falsy",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_array_nested",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_array_deeply_nested",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_mixed_all_kinds",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_empty_object",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_empty_array",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_whitespace_string",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_duplicate_classes",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           },
           {
             "path": "op_array_of_objects",
-            "status": "pass",
-            "passed": 1,
+            "status": "fail",
+            "passed": 0,
             "total": 1,
             "sourceUrl": "https://raw.githubusercontent.com/loopdive/js2/main/tests/dogfood/clsx-ops.mjs"
           }
         ],
         "summary": {
-          "pass": 17,
-          "fail": 1,
+          "pass": 0,
+          "fail": 18,
           "compile_error": 0,
           "skip": 0,
           "total": 18
@@ -16153,252 +14915,160 @@
         "total": 32
       },
       "perf": {
-        "sampleOp": "op_two_strings.length (host-owned arguments)",
+        "sampleOp": "op_two_strings.length (driver compiled to Wasm)",
         "lanes": {
-          "jsHost": {
-            "status": "measured",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "sampleOp": "op_two_strings.length (host-owned arguments)",
-            "wasmUs": 0.9743379833367732,
-            "nodeUs": 0.025707580297179025,
-            "wasmStdUs": 0.10218015811694978,
-            "nodeStdUs": 0.0053565917165088964,
-            "ratio": 0.027132379591752492,
-            "ratioStd": 0.006529500388126728,
-            "ratioSamples": [
-              0.027884036022764076,
-              0.02547810065848802,
-              0.04063670317208527,
-              0.020944986467270933,
-              0.038715031764027366,
-              0.02734044441239959,
-              0.027132379591752492,
-              0.023618428794185842,
-              0.022244927267223567
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 197921,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.9546885828183941,
-              1.0010474330667272,
-              0.9743379833367732,
-              1.2539180683202007,
-              0.9718720651169026,
-              0.9355664179142152,
-              0.9474871236503499,
-              1.0832709464887311,
-              1.140824803835887
-            ],
-            "nodeSamplesUs": [
-              0.026620570833829686,
-              0.025504787263595126,
-              0.03959388341814462,
-              0.026263296972033112,
-              0.03762605787157176,
-              0.025578801643091405,
-              0.025707580297179025,
-              0.0255851577144544,
-              0.025377564785973902
-            ],
-            "binaryBytes": 71152,
-            "moduleImportCount": 14,
-            "functionImportCount": 14,
-            "expectedChecksum": 7,
-            "actualChecksum": 7,
-            "testCompiledToWasm": false,
-            "target": "js-host",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4
-          },
           "standalone": {
             "status": "measured",
             "placement": "standalone",
             "inputMode": "compile-time-static",
             "sampleOp": "op_two_strings.length (driver compiled to Wasm)",
-            "wasmUs": 0.0005211164962423551,
-            "nodeUs": 0.013999709605152611,
-            "wasmStdUs": 0.0000016184854539807575,
-            "nodeStdUs": 0.0008872748584243417,
-            "ratio": 26.9435356751891,
-            "ratioStd": 1.707067125930468,
+            "wasmUs": 0.10164108476762002,
+            "nodeUs": 0.013912158532769059,
+            "wasmStdUs": 0.001179906660285748,
+            "nodeStdUs": 0.0008369168731736472,
+            "ratio": 0.13664821411128833,
+            "ratioStd": 0.006790896695048925,
             "ratioSamples": [
-              30.74884819371679,
-              29.56548812739591,
-              27.95580609057076,
-              26.785193373389255,
-              26.9435356751891,
-              27.363371110508186,
-              26.012394847895518,
-              25.632995735445956,
-              25.305395091118157
+              0.150705022884559,
+              0.14147954739695032,
+              0.12726840087642055,
+              0.13081907319899758,
+              0.129333960933342,
+              0.1325248469217219,
+              0.13801202969660872,
+              0.1381972394363888,
+              0.13664821411128833
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 6115811,
+            "iters": 1811411,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.000519822636768725,
-              0.000523780738155803,
-              0.0005180411886501621,
-              0.0005220037048240712,
-              0.0005195943759543116,
-              0.0005220061574828931,
-              0.0005211164962423551,
-              0.0005207574269380098,
-              0.0005222855971183692
+              0.10481931378356342,
+              0.10309581536161805,
+              0.10123460385301908,
+              0.10191925024193872,
+              0.10160665414972106,
+              0.10085959784941192,
+              0.10091890134265229,
+              0.10164108476762002,
+              0.10181002820453101
             ],
             "nodeSamplesUs": [
-              0.015983947345659107,
-              0.01548583319530406,
-              0.014482259016832718,
-              0.013981970175338353,
-              0.013999709605152611,
-              0.014283848209174785,
-              0.013555488062008002,
-              0.013348572903903816,
-              0.013216643385480896
+              0.015796797082495696,
+              0.014585949295881279,
+              0.01288396614573166,
+              0.013332981857787134,
+              0.013141191038367616,
+              0.013366402765579745,
+              0.013928022409051255,
+              0.014046517328205076,
+              0.013912158532769059
             ],
-            "compileDurationMs": 375.7374320000017,
-            "moduleCompileDurationMs": 4.448409000004176,
-            "instantiateDurationMs": 0.028297999997448642,
-            "firstBatchDurationMs": 0.06120000000373693,
-            "binaryBytes": 103,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 7,
-            "actualChecksum": 7,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": true,
-            "irCompiledFunctions": [
-              "__npmCompatStandaloneBenchmark"
-            ],
-            "target": "standalone",
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 3940.8729170000006,
+            "preparedCompileDurationMs": 1441.1644480000032,
+            "binaryBytes": 58505,
             "optimizationRequested": true,
             "optimizationVerified": true,
-            "optimizationLevel": 4
+            "optimizationLevel": 4,
+            "optimizationLevelRequested": 4,
+            "optimizationAttempts": [
+              {
+                "level": 4,
+                "outcome": "optimized",
+                "durationMs": 2482
+              }
+            ],
+            "rawBinaryBytes": 70179,
+            "optimizeDurationMs": 2482,
+            "optimizationOmittedPasses": [
+              "flatten"
+            ],
+            "moduleCompileDurationMs": 0.6193469999998342,
+            "instantiateDurationMs": 0.4966630000017176,
+            "firstBatchDurationMs": 2.172934999998688,
+            "expectedChecksum": 7,
+            "actualChecksum": 7
           },
           "standaloneDynamic": {
             "status": "measured",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
             "sampleOp": "op_two_strings.length (runtime-generated arguments; driver compiled to Wasm)",
-            "wasmUs": 0.23549880733929046,
-            "nodeUs": 0.040867347462408124,
-            "wasmStdUs": 0.0013116717512146425,
-            "nodeStdUs": 0.001265971336968544,
-            "ratio": 0.17323839410441894,
-            "ratioStd": 0.005231311818842759,
+            "wasmUs": 0.25452018632797546,
+            "nodeUs": 0.04124798759089944,
+            "wasmStdUs": 0.0045104806040985644,
+            "nodeStdUs": 0.001865116769502332,
+            "ratio": 0.16021636631850708,
+            "ratioStd": 0.007870716702050586,
             "ratioSamples": [
-              0.17664456518842106,
-              0.17234184353270324,
-              0.18893967610027476,
-              0.17364787454679234,
-              0.17393173178106916,
-              0.1704786311667369,
-              0.17323839410441894,
-              0.1715520266117089,
-              0.17300605432021213
+              0.17035756868405466,
+              0.176982371277552,
+              0.1701275603757933,
+              0.17083255974961162,
+              0.15742367479850308,
+              0.16021636631850708,
+              0.1592498724980933,
+              0.15557112699933212,
+              0.15334317688527913
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 1130246,
+            "iters": 1044395,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.2349976553776781,
-              0.23590926930951261,
-              0.23617858767029384,
-              0.23549880733929046,
-              0.23496199942313317,
-              0.23526211019547993,
-              0.23940340509941974,
-              0.2358026411949228,
-              0.23497110452060638
+              0.25807385328348215,
+              0.2487811105951251,
+              0.25657621110786966,
+              0.25203907621158467,
+              0.26201896025928406,
+              0.2479934880959789,
+              0.25452018632797546,
+              0.2523464646996645,
+              0.25939062902445365
             ],
             "nodeSamplesUs": [
-              0.04151105865448837,
-              0.04065703837925437,
-              0.044623505856245665,
-              0.04089386735277233,
-              0.040867347462408124,
-              0.040107162511523436,
-              0.041473861442553134,
-              0.04045242097738264,
-              0.04065142367237227
+              0.043964834186299456,
+              0.044029870882188155,
+              0.04365068484624638,
+              0.04305648054615245,
+              0.04124798759089944,
+              0.03973261553338968,
+              0.04053230722092104,
+              0.03925782390762399,
+              0.039775783108880615
             ],
-            "compileDurationMs": 2480.348592999995,
-            "moduleCompileDurationMs": 0.674419000002672,
-            "instantiateDurationMs": 0.24347800000396091,
-            "moduleInitDurationMs": 0.05962600000202656,
-            "firstBatchDurationMs": 0.8095909999974538,
-            "binaryBytes": 71727,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 14,
-            "actualChecksum": 14,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 3251.3573719999986,
+            "preparedCompileDurationMs": 914.0467849999986,
+            "binaryBytes": 59452,
             "optimizationRequested": true,
             "optimizationVerified": true,
+            "optimizationLevel": 4,
+            "optimizationLevelRequested": 4,
+            "optimizationAttempts": [
+              {
+                "level": 4,
+                "outcome": "optimized",
+                "durationMs": 2323
+              }
+            ],
+            "rawBinaryBytes": 70776,
+            "optimizeDurationMs": 2323,
             "optimizationOmittedPasses": [
               "flatten"
             ],
-            "optimizationLevel": 4,
+            "moduleCompileDurationMs": 0.7644639999998617,
+            "instantiateDurationMs": 0.4990010000037728,
+            "firstBatchDurationMs": 2.524757999999565,
+            "expectedChecksum": 14,
+            "actualChecksum": 14,
             "runtimeArgumentSuppliedAfterCompile": true
           }
-        },
-        "wasmUs": 0.9743379833367732,
-        "nodeUs": 0.025707580297179025,
-        "wasmStdUs": 0.10218015811694978,
-        "nodeStdUs": 0.0053565917165088964,
-        "ratio": 0.027132379591752492,
-        "ratioStd": 0.006529500388126728,
-        "ratioSamples": [
-          0.027884036022764076,
-          0.02547810065848802,
-          0.04063670317208527,
-          0.020944986467270933,
-          0.038715031764027366,
-          0.02734044441239959,
-          0.027132379591752492,
-          0.023618428794185842,
-          0.022244927267223567
-        ],
-        "measurementOrder": "alternating-paired",
-        "ratioEstimator": "median-of-paired-ratios",
-        "iters": 197921,
-        "warmupRounds": 2,
-        "measuredRounds": 9,
-        "wasmSamplesUs": [
-          0.9546885828183941,
-          1.0010474330667272,
-          0.9743379833367732,
-          1.2539180683202007,
-          0.9718720651169026,
-          0.9355664179142152,
-          0.9474871236503499,
-          1.0832709464887311,
-          1.140824803835887
-        ],
-        "nodeSamplesUs": [
-          0.026620570833829686,
-          0.025504787263595126,
-          0.03959388341814462,
-          0.026263296972033112,
-          0.03762605787157176,
-          0.025578801643091405,
-          0.025707580297179025,
-          0.0255851577144544,
-          0.025377564785973902
-        ]
+        }
       },
       "knownBugs": [
         {
@@ -16406,7 +15076,7 @@
           "summary": "for...in over an array of heterogeneously-shaped object literals derefs null"
         }
       ],
-      "measuredAt": "2026-12-16T20:50:03.897Z",
+      "measuredAt": "2026-12-17T02:15:52.766Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -16429,12 +15099,7 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 104930549,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:50:03.897Z"
-      }
+      "weeklyDownloads": 104930549
     },
     {
       "name": "jsdom",
@@ -16444,7 +15109,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 180212,
+        "durationMs": 180191,
         "timedOut": true,
         "timeoutMs": 180000,
         "errorCount": 0,
@@ -16621,43 +15286,32 @@
       "perf": {
         "sampleOp": "JSDOM(html).querySelectorAll('p').length",
         "lanes": {
-          "jsHost": {
-            "status": "compile-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "js-host lane exceeded the 180000ms harness budget before it recorded a phase (compile-budget)",
-            "optimizationRequested": true,
-            "optimizationVerified": false,
-            "compileDurationMs": 180253.398657,
-            "phase": "startup",
-            "optimizationLevel": 4
-          },
           "standalone": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "standalone-static lane exceeded the 180000ms harness budget before it recorded a phase (compile-budget)",
+            "diagnostic": "refused: top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 180197.32489499997,
-            "phase": "startup",
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 7909.732475,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "standalone-dynamic lane exceeded the 180000ms harness budget before it recorded a phase (compile-budget)",
+            "diagnostic": "refused: top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 180243.9272530001,
-            "phase": "startup",
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 8371.043603999999,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T21:06:20.986Z",
+      "measuredAt": "2026-12-17T02:20:51.511Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -16927,12 +15581,7 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 89317829,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T21:06:20.986Z"
-      }
+      "weeklyDownloads": 89317829
     },
     {
       "name": "marked",
@@ -16942,7 +15591,7 @@
       "shape": "esm-direct",
       "compile": {
         "success": true,
-        "durationMs": 8609,
+        "durationMs": 10210,
         "errorCount": 0,
         "binaryBytes": 1726041,
         "categories": {}
@@ -17051,274 +15700,29 @@
       "perf": {
         "sampleOp": "marked(markdown).length",
         "lanes": {
-          "jsHost": {
-            "status": "measured",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "sampleOp": "marked(markdown).length",
-            "wasmUs": 1052.9769176470888,
-            "nodeUs": 5.802870588291519,
-            "wasmStdUs": 275.2002258555313,
-            "nodeStdUs": 0.367239755676899,
-            "ratio": 0.005413522272779556,
-            "ratioStd": 0.0014212999966726671,
-            "ratioSamples": [
-              0.0068098779209754485,
-              0.007529533644004862,
-              0.0075119934481059384,
-              0.005413522272779556,
-              0.005520650595137512,
-              0.004524661373544044,
-              0.004479054035239834,
-              0.003636834729770022,
-              0.0038170377135894316
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 85,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              852.1254941175678,
-              693.8168941176949,
-              817.0416823529248,
-              931.5583294117138,
-              1052.9769176470888,
-              1148.9348588234861,
-              1299.397270588259,
-              1443.0874588235063,
-              1531.8931999999809
-            ],
-            "nodeSamplesUs": [
-              5.802870588291519,
-              5.224117647038143,
-              6.137611764664625,
-              5.043011764663627,
-              5.813117647074464,
-              5.1985411764369065,
-              5.820070588207968,
-              5.248270588344894,
-              5.847294117591125
-            ],
-            "compileDurationMs": 29879.212282,
-            "moduleCompileDurationMs": 6.651884999999311,
-            "instantiateDurationMs": 58.320214999999735,
-            "binaryBytes": 1186402,
-            "moduleImportCount": 25,
-            "functionImportCount": 25,
-            "expectedChecksum": 75,
-            "actualChecksum": 75,
-            "testCompiledToWasm": false,
-            "target": "js-host",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4
-          },
           "standalone": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "sampleOp": "marked(markdown).length",
-            "wasmUs": 1621.612895631064,
-            "nodeUs": 3.1786067960885562,
-            "wasmStdUs": 658.9633230874075,
-            "nodeStdUs": 0.9960543467356712,
-            "ratio": 0.0026986960347188792,
-            "ratioStd": 0.0011225412068992398,
-            "ratioSamples": [
-              0.005417454090157694,
-              0.0034826731299124904,
-              0.00278309277030981,
-              0.002011141926717008,
-              0.0026986960347188792,
-              0.002787193684724924,
-              0.00249408847722743,
-              0.0019598656070423585,
-              0.00118523850751864
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 412,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              586.7344223301081,
-              848.379543689324,
-              1124.9585752426992,
-              1476.0790024271946,
-              1621.612895631064,
-              1959.9585097087593,
-              2099.2211189320356,
-              2470.572611650496,
-              2576.2050898058114
-            ],
-            "nodeSamplesUs": [
-              3.1786067960885562,
-              2.9546286407742284,
-              3.1308640776559806,
-              2.9686043689279473,
-              4.3762402912885525,
-              5.4627839805831275,
-              5.235643203880862,
-              4.841990291274625,
-              3.0534174757033643
-            ],
-            "compileDurationMs": 29305.948753000004,
-            "moduleCompileDurationMs": 4.304735999990953,
-            "instantiateDurationMs": 40.009344999998575,
-            "binaryBytes": 1141819,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 46,
-            "actualChecksum": 46,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: class <anonymous class> is in a program of more than one source, where another source may read it (#7842)",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 23591
-              }
-            ],
-            "rawBinaryBytes": 1666566,
-            "optimizeDurationMs": 23591,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ]
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 720.5277569999998,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "sampleOp": "marked(markdown).length",
-            "wasmUs": 3198.760957894678,
-            "nodeUs": 4.6731578947449295,
-            "wasmStdUs": 1229.835962707642,
-            "nodeStdUs": 0.0967995160943888,
-            "ratio": 0.0014782623512591252,
-            "ratioStd": 0.0006822054638158369,
-            "ratioSamples": [
-              0.0030912980265245336,
-              0.0023260641899264353,
-              0.001986090659472937,
-              0.0015802603689620308,
-              0.0014782623512591252,
-              0.001282024848127832,
-              0.0011437879250646473,
-              0.0009456534066277664,
-              0.0008614350476131808
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 380,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              1511.713802631589,
-              1931.3808315788933,
-              2352.9958894736696,
-              2833.44047105263,
-              3198.760957894678,
-              3593.86662631579,
-              4111.907371052611,
-              4740.7237657894975,
-              5443.6978368421
-            ],
-            "nodeSamplesUs": [
-              4.6731578947449295,
-              4.492515789446004,
-              4.673263157861871,
-              4.47757368421758,
-              4.728607894733279,
-              4.607426315794185,
-              4.703149999994294,
-              4.483081579000052,
-              4.6893921052718435
-            ],
-            "compileDurationMs": 28342.59892100001,
-            "moduleCompileDurationMs": 4.225897000011173,
-            "instantiateDurationMs": 39.087851000003866,
-            "binaryBytes": 1141255,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 75,
-            "actualChecksum": 75,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: class <anonymous class> is in a program of more than one source, where another source may read it (#7842)",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 22895
-              }
-            ],
-            "rawBinaryBytes": 1667182,
-            "optimizeDurationMs": 22895,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "runtimeArgumentSuppliedAfterCompile": true
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 680.1284420000002,
+            "optimizationLevel": 4
           }
-        },
-        "wasmUs": 1052.9769176470888,
-        "nodeUs": 5.802870588291519,
-        "wasmStdUs": 275.2002258555313,
-        "nodeStdUs": 0.367239755676899,
-        "ratio": 0.005413522272779556,
-        "ratioStd": 0.0014212999966726671,
-        "ratioSamples": [
-          0.0068098779209754485,
-          0.007529533644004862,
-          0.0075119934481059384,
-          0.005413522272779556,
-          0.005520650595137512,
-          0.004524661373544044,
-          0.004479054035239834,
-          0.003636834729770022,
-          0.0038170377135894316
-        ],
-        "measurementOrder": "alternating-paired",
-        "ratioEstimator": "median-of-paired-ratios",
-        "iters": 85,
-        "warmupRounds": 2,
-        "measuredRounds": 9,
-        "wasmSamplesUs": [
-          852.1254941175678,
-          693.8168941176949,
-          817.0416823529248,
-          931.5583294117138,
-          1052.9769176470888,
-          1148.9348588234861,
-          1299.397270588259,
-          1443.0874588235063,
-          1531.8931999999809
-        ],
-        "nodeSamplesUs": [
-          5.802870588291519,
-          5.224117647038143,
-          6.137611764664625,
-          5.043011764663627,
-          5.813117647074464,
-          5.1985411764369065,
-          5.820070588207968,
-          5.248270588344894,
-          5.847294117591125
-        ]
+        }
       },
       "knownBugs": [
         {
@@ -17326,7 +15730,7 @@
           "summary": "TS 'evolving array type' inference unimplemented — blocks compile entirely"
         }
       ],
-      "measuredAt": "2026-12-16T20:51:56.215Z",
+      "measuredAt": "2026-12-17T01:04:42.769Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -17523,7 +15927,7 @@
       "refresh": {
         "status": "stale",
         "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:51:56.215Z"
+        "lastMeasuredAt": "2026-12-17T01:04:42.769Z"
       }
     },
     {
@@ -17534,7 +15938,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 120293,
+        "durationMs": 120284,
         "timedOut": true,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -18162,43 +16566,32 @@
       "perf": {
         "sampleOp": "typeof webpack === 'function'",
         "lanes": {
-          "jsHost": {
-            "status": "compile-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "js-host lane exceeded the 120000ms harness budget before it recorded a phase (compile-budget)",
-            "optimizationRequested": true,
-            "optimizationVerified": false,
-            "compileDurationMs": 120307.98770799997,
-            "phase": "startup",
-            "optimizationLevel": 4
-          },
           "standalone": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "standalone-static lane exceeded the 120000ms harness budget before it recorded a phase (compile-budget)",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 120312.97600999998,
-            "phase": "startup",
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 9608.762418999999,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "standalone-dynamic lane exceeded the 120000ms harness budget before it recorded a phase (compile-budget)",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 120241.468735,
-            "phase": "startup",
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 9668.998735000001,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:59:01.902Z",
+      "measuredAt": "2026-12-17T02:19:28.702Z",
       "esEdition": {
         "required": 2020,
         "requiredLabel": "ES2020",
@@ -18464,12 +16857,7 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 55617769,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:59:01.902Z"
-      }
+      "weeklyDownloads": 55617769
     },
     {
       "name": "hono",
@@ -18479,7 +16867,7 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 10666,
+        "durationMs": 16279,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -20529,277 +18917,32 @@
       "perf": {
         "sampleOp": "register route + path.length",
         "lanes": {
-          "jsHost": {
-            "status": "measured",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "sampleOp": "register route + path.length",
-            "wasmUs": 4.983536421823067,
-            "nodeUs": 0.6188380575023679,
-            "wasmStdUs": 0.4494414131021936,
-            "nodeStdUs": 0.2544126974584876,
-            "ratio": 0.1371297073358163,
-            "ratioStd": 0.04876798307322644,
-            "ratioSamples": [
-              0.23656262102540718,
-              0.12093796056142676,
-              0.1307725922354497,
-              0.2080107653809183,
-              0.13263992724505805,
-              0.2355590078789153,
-              0.1371297073358163,
-              0.10564079733408004,
-              0.19719873976270486
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 9843,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              5.243942903587263,
-              5.116987706999143,
-              4.683236614853029,
-              4.993184293405814,
-              4.481648989128341,
-              4.983536421823067,
-              4.377579904501852,
-              5.626988011784596,
-              4.099670019302173
-            ],
-            "nodeSamplesUs": [
-              1.240520877780187,
-              0.6188380575023679,
-              0.6124389921763029,
-              1.0386360865593232,
-              0.5944455958558711,
-              1.1739168952530812,
-              0.6002962511434897,
-              0.5944395001542345,
-              0.8084497612493324
-            ],
-            "compileDurationMs": 20755.357944000018,
-            "moduleCompileDurationMs": 2.346246000000974,
-            "instantiateDurationMs": 7.602802999987034,
-            "binaryBytes": 746815,
-            "moduleImportCount": 26,
-            "functionImportCount": 26,
-            "expectedChecksum": 9,
-            "actualChecksum": 9,
-            "testCompiledToWasm": false,
-            "target": "js-host",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4
-          },
           "standalone": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "sampleOp": "register route + path.length",
-            "wasmUs": 3.539937612612511,
-            "nodeUs": 0.8792747747732148,
-            "wasmStdUs": 0.34681373293023443,
-            "nodeStdUs": 0.26193649609998726,
-            "ratio": 0.22725106679057408,
-            "ratioStd": 0.07539357939017353,
-            "ratioSamples": [
-              0.23368189864606884,
-              0.09283783896375822,
-              0.11901920644766101,
-              0.23260121937736108,
-              0.16748155730084555,
-              0.27063792394332814,
-              0.3484818164315044,
-              0.22725106679057408,
-              0.15206431178144952
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 13320,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              3.7626995495485573,
-              4.297945120120781,
-              3.25558528528453,
-              3.9469635885893357,
-              3.3323834084092177,
-              3.539937612612511,
-              3.3043972972962083,
-              4.022284609608404,
-              3.4608055555569144
-            ],
-            "nodeSamplesUs": [
-              0.8792747747732148,
-              0.39901193693684356,
-              0.38747717717724683,
-              0.9180685435439244,
-              0.5581127627638753,
-              0.9580413663663514,
-              1.1515223723731365,
-              0.9140684684688175,
-              0.5262650150151793
-            ],
-            "compileDurationMs": 18557.378283,
-            "moduleCompileDurationMs": 2.3341399999917485,
-            "instantiateDurationMs": 1.6479190000100061,
-            "binaryBytes": 703299,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 9,
-            "actualChecksum": 9,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 15170
-              }
-            ],
-            "rawBinaryBytes": 994900,
-            "optimizeDurationMs": 15170,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ]
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 578.2268700000004,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "sampleOp": "register route + path.length",
-            "wasmUs": 3.524444358727132,
-            "nodeUs": 0.8551709418193587,
-            "wasmStdUs": 0.40138084677676084,
-            "nodeStdUs": 0.3545308048607134,
-            "ratio": 0.2216443488144145,
-            "ratioStd": 0.07256248775702628,
-            "ratioSamples": [
-              0.2545719646540676,
-              0.3130976505453384,
-              0.20732968598249443,
-              0.268814756022331,
-              0.13799954369295134,
-              0.21549368556432955,
-              0.1271417161984377,
-              0.36689210039099596,
-              0.2216443488144145
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 15555,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              3.359250273224046,
-              3.735348891032179,
-              3.4814650594659913,
-              3.8695921568629283,
-              3.524444358727132,
-              4.158467245258631,
-              3.3308723882994453,
-              4.522548633879359,
-              3.249727933141392
-            ],
-            "nodeSamplesUs": [
-              0.8551709418193587,
-              1.1695289617493103,
-              0.7218110575381103,
-              1.0402034715530337,
-              0.48637171327554074,
-              0.8961234329793272,
-              0.4234928318863804,
-              1.6592873674044275,
-              0.720283831565137
-            ],
-            "compileDurationMs": 18380.982592000015,
-            "moduleCompileDurationMs": 2.1906789999920875,
-            "instantiateDurationMs": 1.613985000003595,
-            "binaryBytes": 702664,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 9,
-            "actualChecksum": 9,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 15506
-              }
-            ],
-            "rawBinaryBytes": 995094,
-            "optimizeDurationMs": 15506,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "runtimeArgumentSuppliedAfterCompile": true
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 631.2356220000001,
+            "optimizationLevel": 4
           }
-        },
-        "wasmUs": 4.983536421823067,
-        "nodeUs": 0.6188380575023679,
-        "wasmStdUs": 0.4494414131021936,
-        "nodeStdUs": 0.2544126974584876,
-        "ratio": 0.1371297073358163,
-        "ratioStd": 0.04876798307322644,
-        "ratioSamples": [
-          0.23656262102540718,
-          0.12093796056142676,
-          0.1307725922354497,
-          0.2080107653809183,
-          0.13263992724505805,
-          0.2355590078789153,
-          0.1371297073358163,
-          0.10564079733408004,
-          0.19719873976270486
-        ],
-        "measurementOrder": "alternating-paired",
-        "ratioEstimator": "median-of-paired-ratios",
-        "iters": 9843,
-        "warmupRounds": 2,
-        "measuredRounds": 9,
-        "wasmSamplesUs": [
-          5.243942903587263,
-          5.116987706999143,
-          4.683236614853029,
-          4.993184293405814,
-          4.481648989128341,
-          4.983536421823067,
-          4.377579904501852,
-          5.626988011784596,
-          4.099670019302173
-        ],
-        "nodeSamplesUs": [
-          1.240520877780187,
-          0.6188380575023679,
-          0.6124389921763029,
-          1.0386360865593232,
-          0.5944455958558711,
-          1.1739168952530812,
-          0.6002962511434897,
-          0.5944395001542345,
-          0.8084497612493324
-        ]
+        }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:53:01.219Z",
+      "measuredAt": "2026-12-17T02:20:46.942Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -21022,12 +19165,7 @@
         "scannedFiles": 24,
         "externalDependencies": []
       },
-      "weeklyDownloads": 53123258,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:53:01.219Z"
-      }
+      "weeklyDownloads": 53123258
     },
     {
       "name": "jest",
@@ -21037,7 +19175,7 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 9090,
+        "durationMs": 7685,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -21479,7 +19617,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:ci-info:e6227330938b4baa threw during module init: TypeError: Cannot access property on null or undefined at 2:21\nError: Linked provider js2wasm:npm:ci-info:e6227330938b4baa threw during module init: TypeError: Cannot access property on null or undefined at 2:21\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1348:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:ci-info:e6227330938b4baa threw during module init: TypeError: Cannot access property on null or undefined at 2:21\nError: Linked provider js2wasm:npm:ci-info:e6227330938b4baa threw during module init: TypeError: Cannot access property on null or undefined at 2:21\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1347:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "name": "get configuration defaults",
@@ -23886,48 +22024,32 @@
       "perf": {
         "sampleOp": "typeof jest.run + source.length",
         "lanes": {
-          "jsHost": {
-            "status": "runtime-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "ReferenceError: require is not defined",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "module-init",
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4,
-            "compileDurationMs": 6541.679204999993,
-            "moduleCompileDurationMs": 1.3462149999686517,
-            "binaryBytes": 250786,
-            "moduleImportCount": 21,
-            "functionImportCount": 21
-          },
           "standalone": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "Codegen error: inherited class callable FlowScope_generateDeclaredUidIdentifier targets ir-unit:v1:ir-source%3Av1%3A0000000000000243%3Asource%3Anode_modules%252F.pnpm%252F%2540babel%252Btraverse%25407.29.7%252Fnode_modules%252F%2540babel%252Ftraverse%252Flib%252Fscope%252Findex.js:ir-class%3Av1%3Air-source%253Av1%253A0000000000000243%253Asource%253Anode_modules%25252F.pnpm%25252F%252540babel%25252Btraverse%2525407.29.7%25252Fnode_modules%25252F%252540babel%25252Ftraverse%25252Flib%25252Fscope%25252Findex.js%3Aroot%3Adeclaration%3A0000000000000000:class-instance-method:0000000000000000, not nearest exact override <none> (at src/codegen/program-abi-class-callable-planning.ts:584:13)",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 29511.41478999995,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 4389.235307000001,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "Codegen error: inherited class callable FlowScope_generateDeclaredUidIdentifier targets ir-unit:v1:ir-source%3Av1%3A0000000000000243%3Asource%3Anode_modules%252F.pnpm%252F%2540babel%252Btraverse%25407.29.7%252Fnode_modules%252F%2540babel%252Ftraverse%252Flib%252Fscope%252Findex.js:ir-class%3Av1%3Air-source%253Av1%253A0000000000000243%253Asource%253Anode_modules%25252F.pnpm%25252F%252540babel%25252Btraverse%2525407.29.7%25252Fnode_modules%25252F%252540babel%25252Ftraverse%25252Flib%25252Fscope%25252Findex.js%3Aroot%3Adeclaration%3A0000000000000000:class-instance-method:0000000000000000, not nearest exact override <none> (at src/codegen/program-abi-class-callable-planning.ts:584:13)",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 27407.659556999977,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 4625.176297999999,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:54:50.780Z",
+      "measuredAt": "2026-12-17T02:20:27.427Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -23973,12 +22095,7 @@
           "jest-config"
         ]
       },
-      "weeklyDownloads": 46631732,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:54:50.780Z"
-      }
+      "weeklyDownloads": 46631732
     },
     {
       "name": "lodash-es",
@@ -23988,7 +22105,7 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 44116,
+        "durationMs": 34762,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -24304,277 +22421,32 @@
       "perf": {
         "sampleOp": "words(text).length + kebabCase(text).length",
         "lanes": {
-          "jsHost": {
-            "status": "measured",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "sampleOp": "words(text).length + kebabCase(text).length",
-            "wasmUs": 65.24360460247728,
-            "nodeUs": 1.5482238493737994,
-            "wasmStdUs": 10.027545067675502,
-            "nodeStdUs": 0.13586676250480728,
-            "ratio": 0.023438756154881654,
-            "ratioStd": 0.0020830355813799065,
-            "ratioSamples": [
-              0.02249885098395927,
-              0.022588729811418816,
-              0.0176243847967504,
-              0.024488295184566716,
-              0.023438756154881654,
-              0.02340318195338232,
-              0.023971471250687285,
-              0.024361453961824642,
-              0.025095473990446107
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 478,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              87.72739958159079,
-              67.53849372381947,
-              88.87422594143649,
-              62.30976150632216,
-              66.30535564854425,
-              65.24360460247728,
-              64.58610041840508,
-              63.244244769833216,
-              62.35734100418728
-            ],
-            "nodeSamplesUs": [
-              1.973765690396462,
-              1.5256087865975634,
-              1.5663535565052134,
-              1.5258598326467696,
-              1.5541150628089335,
-              1.5269079498063078,
-              1.5482238493737994,
-              1.5407217573106609,
-              1.5648870292839605
-            ],
-            "compileDurationMs": 153813.113639,
-            "moduleCompileDurationMs": 19.186370000010356,
-            "instantiateDurationMs": 468.4666689999867,
-            "binaryBytes": 5025877,
-            "moduleImportCount": 37,
-            "functionImportCount": 37,
-            "expectedChecksum": 54,
-            "actualChecksum": 54,
-            "testCompiledToWasm": false,
-            "target": "js-host",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4
-          },
           "standalone": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "sampleOp": "words(text).length + kebabCase(text).length",
-            "wasmUs": 11.301067688684682,
-            "nodeUs": 0.9090301886866449,
-            "wasmStdUs": 0.0804973534493253,
-            "nodeStdUs": 27.89680617367164,
-            "ratio": 0.0807110687603927,
-            "ratioStd": 2.4330542233322823,
-            "ratioSamples": [
-              0.0807110687603927,
-              7.836411645111257,
-              0.08713854534224151,
-              0.08629174367947438,
-              0.07934501654191217,
-              0.08069637569143459,
-              0.2044628460724863,
-              0.07269005535432731,
-              0.07251571031117095
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 4240,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              11.214171698122541,
-              11.463838443393437,
-              11.430661084914563,
-              11.389844339625922,
-              11.347441981123204,
-              11.2648205188617,
-              11.252422641508637,
-              11.301067688684682,
-              11.286301886797927
-            ],
-            "nodeSamplesUs": [
-              0.9051077830180183,
-              89.83535707548243,
-              0.9960511792396232,
-              0.9828495283041123,
-              0.9003629717006093,
-              0.9090301886866449,
-              2.30070235849334,
-              0.8214752358534892,
-              0.8184341981074607
-            ],
-            "compileDurationMs": 172951.59046500002,
-            "moduleCompileDurationMs": 21.47064199997112,
-            "instantiateDurationMs": 212.43205399997532,
-            "binaryBytes": 5498389,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 26,
-            "actualChecksum": 26,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: module binding freeSelf has no exact typed storage: not-direct",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 124697
-              }
-            ],
-            "rawBinaryBytes": 6797702,
-            "optimizeDurationMs": 124697,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ]
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 1289.3869700000005,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "sampleOp": "words(text).length + kebabCase(text).length",
-            "wasmUs": 35.01198111508601,
-            "nodeUs": 1.6619982014673178,
-            "wasmStdUs": 1.2417854054275472,
-            "nodeStdUs": 0.018976711095860126,
-            "ratio": 0.04730237228340513,
-            "ratioStd": 0.001454441900925637,
-            "ratioSamples": [
-              0.045682817580967615,
-              0.043681041912397,
-              0.0476927695047176,
-              0.0463485142089968,
-              0.04777686793748032,
-              0.04730237228340513,
-              0.04906873431941185,
-              0.04683551530628221,
-              0.04769022081625297
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 1112,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              36.68616007194392,
-              38.456688848933,
-              35.01198111508601,
-              35.4541915468034,
-              34.536633093522276,
-              35.13562050354901,
-              34.52778507188204,
-              34.90546942443969,
-              34.43065197837267
-            ],
-            "nodeSamplesUs": [
-              1.6759271583127917,
-              1.6798282374222528,
-              1.6698183452253224,
-              1.6432491006755117,
-              1.6500521583144263,
-              1.6619982014673178,
-              1.6942347123299344,
-              1.6348156475013107,
-              1.64200539569615
-            ],
-            "compileDurationMs": 170004.34042600007,
-            "moduleCompileDurationMs": 21.436801999923773,
-            "instantiateDurationMs": 207.76103299995884,
-            "binaryBytes": 5497943,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 54,
-            "actualChecksum": 54,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: module binding freeSelf has no exact typed storage: not-direct",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 122976
-              }
-            ],
-            "rawBinaryBytes": 6797822,
-            "optimizeDurationMs": 122976,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "runtimeArgumentSuppliedAfterCompile": true
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 1276.6812379999997,
+            "optimizationLevel": 4
           }
-        },
-        "wasmUs": 65.24360460247728,
-        "nodeUs": 1.5482238493737994,
-        "wasmStdUs": 10.027545067675502,
-        "nodeStdUs": 0.13586676250480728,
-        "ratio": 0.023438756154881654,
-        "ratioStd": 0.0020830355813799065,
-        "ratioSamples": [
-          0.02249885098395927,
-          0.022588729811418816,
-          0.0176243847967504,
-          0.024488295184566716,
-          0.023438756154881654,
-          0.02340318195338232,
-          0.023971471250687285,
-          0.024361453961824642,
-          0.025095473990446107
-        ],
-        "measurementOrder": "alternating-paired",
-        "ratioEstimator": "median-of-paired-ratios",
-        "iters": 478,
-        "warmupRounds": 2,
-        "measuredRounds": 9,
-        "wasmSamplesUs": [
-          87.72739958159079,
-          67.53849372381947,
-          88.87422594143649,
-          62.30976150632216,
-          66.30535564854425,
-          65.24360460247728,
-          64.58610041840508,
-          63.244244769833216,
-          62.35734100418728
-        ],
-        "nodeSamplesUs": [
-          1.973765690396462,
-          1.5256087865975634,
-          1.5663535565052134,
-          1.5258598326467696,
-          1.5541150628089335,
-          1.5269079498063078,
-          1.5482238493737994,
-          1.5407217573106609,
-          1.5648870292839605
-        ]
+        }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:59:03.139Z",
+      "measuredAt": "2026-12-17T02:17:51.076Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -24696,12 +22568,7 @@
         "externalDependencies": [],
         "graphTruncated": true
       },
-      "weeklyDownloads": 42294984,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:59:03.139Z"
-      }
+      "weeklyDownloads": 42294984
     },
     {
       "name": "redux",
@@ -24711,7 +22578,7 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 10496,
+        "durationMs": 11173,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -25191,78 +23058,32 @@
       "perf": {
         "sampleOp": "dispatch(action) + getState().count",
         "lanes": {
-          "jsHost": {
-            "status": "runtime-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "RuntimeError: dereferencing a null pointer",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "checksum",
-            "compileDurationMs": 11886.489265000011,
-            "binaryBytes": 604198,
-            "moduleImportCount": 25,
-            "functionImportCount": 25,
-            "optimizationLevel": 4
-          },
           "standalone": {
-            "status": "runtime-error",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "RuntimeError: dereferencing a null pointer",
+            "diagnostic": "refused: ir/from-ast: rest/default/optional param not in Phase 1 IR scope (compose)",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "checksum",
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 9402
-              }
-            ],
-            "rawBinaryBytes": 744482,
-            "optimizeDurationMs": 9402,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "compileDurationMs": 11191.797649,
-            "binaryBytes": 588105,
-            "moduleImportCount": 0,
-            "functionImportCount": 0
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 644.386677,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "runtime-error",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "RuntimeError: dereferencing a null pointer",
+            "diagnostic": "refused: ir/from-ast: rest/default/optional param not in Phase 1 IR scope (compose)",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "checksum",
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 9418
-              }
-            ],
-            "rawBinaryBytes": 744639,
-            "optimizeDurationMs": 9418,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "compileDurationMs": 10879.339707000021,
-            "binaryBytes": 588046,
-            "moduleImportCount": 0,
-            "functionImportCount": 0
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 651.7990059999997,
+            "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:51:45.080Z",
+      "measuredAt": "2026-12-17T02:17:28.845Z",
       "esEdition": {
         "required": 2018,
         "requiredLabel": "ES2018",
@@ -25389,12 +23210,7 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 40344956,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:51:45.080Z"
-      }
+      "weeklyDownloads": 40344956
     },
     {
       "name": "moment",
@@ -25404,7 +23220,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": true,
-        "durationMs": 17916,
+        "durationMs": 14724,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -26480,78 +24296,32 @@
       "perf": {
         "sampleOp": "moment(date).format('YYYY-MM-DD').length",
         "lanes": {
-          "jsHost": {
-            "status": "runtime-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "TypeError: Cannot read properties of undefined (reading 'format')",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "checksum",
-            "compileDurationMs": 51891.276327000014,
-            "binaryBytes": 1461043,
-            "moduleImportCount": 29,
-            "functionImportCount": 29,
-            "optimizationLevel": 4
-          },
           "standalone": {
-            "status": "runtime-error",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "TypeError: Cannot read properties of undefined (reading 'format')",
+            "diagnostic": "refused: dynamic operation String split with a possible Symbol.split has no Prepared intrinsic",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "checksum",
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 42973
-              }
-            ],
-            "rawBinaryBytes": 1843466,
-            "optimizeDurationMs": 42973,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "compileDurationMs": 52222.837765000004,
-            "binaryBytes": 1484622,
-            "moduleImportCount": 0,
-            "functionImportCount": 0
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 1086.9238329999998,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "runtime-error",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "TypeError: Cannot read properties of undefined (reading 'format')",
+            "diagnostic": "refused: dynamic operation String split with a possible Symbol.split has no Prepared intrinsic",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "checksum",
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 42558
-              }
-            ],
-            "rawBinaryBytes": 1843351,
-            "optimizeDurationMs": 42558,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "compileDurationMs": 51708.133164,
-            "binaryBytes": 1484487,
-            "moduleImportCount": 0,
-            "functionImportCount": 0
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 1034.225915,
+            "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:54:08.849Z",
+      "measuredAt": "2026-12-17T02:19:29.501Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -26605,12 +24375,7 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 34294671,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:54:08.849Z"
-      }
+      "weeklyDownloads": 34294671
     },
     {
       "name": "three",
@@ -26620,26 +24385,21 @@
       "shape": "esm-direct",
       "compile": {
         "success": false,
-        "durationMs": 169320,
-        "timedOut": false,
+        "durationMs": 180190,
+        "timedOut": true,
         "timeoutMs": 180000,
-        "errorCount": 1,
+        "errorCount": 0,
         "binaryBytes": 0,
         "categories": {
-          "compiler-diagnostic": {
+          "compile-budget": {
             "count": 1,
-            "sample": "<--- Last few GCs --->\n\n[2713:0x1ca8e000]   158280 ms: Scavenge 1798.7 (1833.7) -> 1798.7 (1833.7) MB, pooled: 0.0 MB, 2.89 / 0.00 ms (average mu = 0.377, current mu = 0.370) allocation failure; \n[2713:0x1ca8e000]   158790 ms: Mark-Compact (reduce) 1937.0 (1972.1) -> 1657.9 (1692.9) MB, pooled: 0.0 MB, 374.27 / 0.00 ms (+ 50.1 ms in 10 steps since start of marking, biggest step 5.0 ms, walltime since start of marking 510 ms) (average mu = 0.364, c\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fcff0e3aeb6"
+            "sample": "compileProject exceeded the 180000ms budget"
           }
-        },
-        "errors": [
-          {
-            "message": "<--- Last few GCs --->\n\n[2713:0x1ca8e000]   158280 ms: Scavenge 1798.7 (1833.7) -> 1798.7 (1833.7) MB, pooled: 0.0 MB, 2.89 / 0.00 ms (average mu = 0.377, current mu = 0.370) allocation failure; \n[2713:0x1ca8e000]   158790 ms: Mark-Compact (reduce) 1937.0 (1972.1) -> 1657.9 (1692.9) MB, pooled: 0.0 MB, 374.27 / 0.00 ms (+ 50.1 ms in 10 steps since start of marking, biggest step 5.0 ms, walltime since start of marking 510 ms) (average mu = 0.364, c\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fcff0e3aeb6"
-          }
-        ]
+        }
       },
       "validation": {
         "validates": false,
-        "firstError": "compile probe failed: <--- Last few GCs --->\n\n[2713:0x1ca8e000]   158280 ms: Scavenge 1798.7 (1833.7) -> 1798.7 (1833.7) MB, pooled: 0.0 MB, 2.89 / 0.00 ms (average mu = 0.377, current mu = 0.370) allocation failure; \n[2713:0x1ca8e000]   158790 ms: Mark-Compact (reduce) 1937.0 (1972.1) -> 1657.9 (1692.9) MB, pooled: 0.0 MB, 374.27 / 0.00 ms (+ 50.1 ms in 10 steps since start of marking, biggest step 5.0 ms, walltime since start of marking 510 ms) (average mu = 0.364, c\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fcff0e3aeb6"
+        "firstError": "compileProject exceeded the 180000ms budget"
       },
       "capabilities": {
         "nodeFs": false
@@ -27923,41 +25683,32 @@
       "perf": {
         "sampleOp": "new Vector3(x, 2, 3).length()",
         "lanes": {
-          "jsHost": {
-            "status": "compile-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "js-host lane exceeded the 180000ms harness budget before it recorded a phase (compile-budget)",
-            "optimizationRequested": true,
-            "optimizationVerified": false,
-            "compileDurationMs": 180277.301277,
-            "phase": "startup",
-            "optimizationLevel": 4
-          },
           "standalone": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "emitted WebAssembly failed validation — WebAssembly.Module(): Compiling function #1634:\"ObjectLoader_loadAsync\" failed: extern.convert_any[0] expected type anyref, found call of type externref @+6839977",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 159764.953312,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 1721.134958,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "emitted WebAssembly failed validation — WebAssembly.Module(): Compiling function #1634:\"ObjectLoader_loadAsync\" failed: extern.convert_any[0] expected type anyref, found call of type externref @+6839807",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 159412.491417,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 1684.6720499999997,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T21:02:14.454Z",
+      "measuredAt": "2026-12-17T02:18:35.032Z",
       "esEdition": {
         "required": "ESNext",
         "requiredLabel": "ESNext",
@@ -28192,12 +25943,7 @@
         "scannedFiles": 2,
         "externalDependencies": []
       },
-      "weeklyDownloads": 12487515,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T21:02:14.454Z"
-      }
+      "weeklyDownloads": 12487515
     },
     {
       "name": "styled-components",
@@ -28207,7 +25953,7 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 17644,
+        "durationMs": 17302,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
@@ -28521,185 +26267,32 @@
       "perf": {
         "sampleOp": "typeof css + text.length",
         "lanes": {
-          "jsHost": {
-            "status": "runtime-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "TypeError: Cannot access property on null or undefined at 1:192",
-            "optimizationRequested": true,
-            "optimizationVerified": true,
-            "phase": "module-init",
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "optimizationLevel": 4,
-            "compileDurationMs": 42327.649646,
-            "moduleCompileDurationMs": 7.839277999999467,
-            "binaryBytes": 1952342,
-            "moduleImportCount": 37,
-            "functionImportCount": 37
-          },
           "standalone": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "sampleOp": "typeof css + text.length",
-            "wasmUs": 0.0008231517163886372,
-            "nodeUs": 0.00044307090314598855,
-            "wasmStdUs": 0.0000022820599028128494,
-            "nodeStdUs": 0.000002216502875713255,
-            "ratio": 0.538616173557553,
-            "ratioStd": 0.0029586767483639,
-            "ratioSamples": [
-              0.538183047761002,
-              0.5420042600622136,
-              0.5398887876391995,
-              0.5422095953246544,
-              0.5367542958082192,
-              0.5466889938536413,
-              0.5381509320966055,
-              0.538616173557553,
-              0.5375587030662933
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 6632329,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.0008231456853226961,
-              0.0008168714187747902,
-              0.0008213699893374874,
-              0.0008212688182381413,
-              0.0008253592365548001,
-              0.0008231517163886372,
-              0.0008233208877290419,
-              0.0008238403131087808,
-              0.0008234810124793115
-            ],
-            "nodeSamplesUs": [
-              0.00044300305367828727,
-              0.00044274778889900077,
-              0.00044344844774663826,
-              0.0004452998335896597,
-              0.0004430151158057811,
-              0.000450007983621402,
-              0.00044307090314598855,
-              0.0004437337170691079,
-              0.00044266938506809674
-            ],
-            "compileDurationMs": 44882.02872200002,
-            "moduleCompileDurationMs": 7.745698999991873,
-            "instantiateDurationMs": 24.993457000004128,
-            "binaryBytes": 1983189,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 12,
-            "actualChecksum": 12,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: export ServerStyleSheet has no local binding the Prepared path plans",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 36918
-              }
-            ],
-            "rawBinaryBytes": 2602437,
-            "optimizeDurationMs": 36918,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ]
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 654.7321099999999,
+            "optimizationLevel": 4
           },
           "standaloneDynamic": {
-            "status": "measured",
+            "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "sampleOp": "typeof css + text.length",
-            "wasmUs": 0.1293733796746255,
-            "nodeUs": 0.0024664537438580077,
-            "wasmStdUs": 0.0007926586409830951,
-            "nodeStdUs": 0.00005916163159113312,
-            "ratio": 0.019078676027744865,
-            "ratioStd": 0.0005138395229940388,
-            "ratioSamples": [
-              0.018672579002701153,
-              0.0197990693904491,
-              0.019155909965273995,
-              0.018971231220818334,
-              0.019979735934506613,
-              0.020272523028378557,
-              0.019078676027744865,
-              0.019033435030442365,
-              0.019008428892435328
-            ],
-            "measurementOrder": "alternating-paired",
-            "ratioEstimator": "median-of-paired-ratios",
-            "iters": 550121,
-            "warmupRounds": 2,
-            "measuredRounds": 9,
-            "wasmSamplesUs": [
-              0.1312901725256831,
-              0.12873851934395245,
-              0.12949147369395103,
-              0.12943731469983547,
-              0.12844636725371067,
-              0.1293733796746255,
-              0.12924268660894167,
-              0.12864039547661044,
-              0.12975579190763986
-            ],
-            "nodeSamplesUs": [
-              0.0024515261187640818,
-              0.002548902877714588,
-              0.002480527011351972,
-              0.0024555852257724066,
-              0.0025663244994757967,
-              0.002622724818713008,
-              0.002465779346767358,
-              0.0024484686095944765,
-              0.0024664537438580077
-            ],
-            "compileDurationMs": 44324.77476,
-            "moduleCompileDurationMs": 7.851407000009203,
-            "instantiateDurationMs": 24.381483000004664,
-            "binaryBytes": 1983288,
-            "moduleImportCount": 0,
-            "functionImportCount": 0,
-            "expectedChecksum": 41,
-            "actualChecksum": 41,
-            "testCompiledToWasm": true,
-            "benchmarkUsesIr": false,
-            "irCompiledFunctions": [],
-            "target": "standalone",
+            "diagnostic": "refused: export ServerStyleSheet has no local binding the Prepared path plans",
             "optimizationRequested": true,
-            "optimizationVerified": true,
-            "optimizationLevel": 4,
-            "optimizationLevelRequested": 4,
-            "optimizationAttempts": [
-              {
-                "level": 4,
-                "outcome": "optimized",
-                "durationMs": 36759
-              }
-            ],
-            "rawBinaryBytes": 2602492,
-            "optimizeDurationMs": 36759,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ],
-            "runtimeArgumentSuppliedAfterCompile": true
+            "optimizationVerified": false,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 611.6557819999998,
+            "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:52:33.546Z",
+      "measuredAt": "2026-12-17T02:16:51.081Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -28921,12 +26514,7 @@
           "stylis"
         ]
       },
-      "weeklyDownloads": 11029759,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:52:33.546Z"
-      }
+      "weeklyDownloads": 11029759
     },
     {
       "name": "stylelint",
@@ -28936,7 +26524,7 @@
       "shape": "esm-project",
       "compile": {
         "success": false,
-        "durationMs": 46133,
+        "durationMs": 42947,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 104,
@@ -31690,40 +29278,32 @@
       "perf": {
         "sampleOp": "typeof stylelint.lint + source.length",
         "lanes": {
-          "jsHost": {
-            "status": "compile-error",
-            "placement": "js-host",
-            "inputMode": "runtime-dynamic",
-            "diagnostic": "generator-no-host-free-lowering: this async generator has no host-free lowering yet (#7010). Neither the native generator state machine (#680) nor the async-generator drive accepts its body shape, and the eager host buffer (__gen_*) is not available on standalone, WASI or native-regime builds. Compile for the JS host, or keep each yield/await in a top-level statement of the body",
-            "optimizationRequested": true,
-            "optimizationVerified": false,
-            "compileDurationMs": 39798.793068,
-            "optimizationLevel": 4
-          },
           "standalone": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "generator-no-host-free-lowering: this async generator has no host-free lowering yet (#7010). Neither the native generator state machine (#680) nor the async-generator drive accepts its body shape, and the eager host buffer (__gen_*) is not available on standalone, WASI or native-regime builds. Compile for the JS host, or keep each yield/await in a top-level statement of the body",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 51361.814154,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 2276.6753190000004,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "generator-no-host-free-lowering: this async generator has no host-free lowering yet (#7010). Neither the native generator state machine (#680) nor the async-generator drive accepts its body shape, and the eager host buffer (__gen_*) is not available on standalone, WASI or native-regime builds. Compile for the JS host, or keep each yield/await in a top-level statement of the body",
+            "diagnostic": "refused: complete synchronous numeric or Boolean function declarations are required",
             "optimizationRequested": true,
             "optimizationVerified": false,
-            "compileDurationMs": 50259.316373,
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 2256.802182,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-16T20:55:57.938Z",
+      "measuredAt": "2026-12-17T02:19:52.361Z",
       "esEdition": {
         "required": 2025,
         "requiredLabel": "ES2025",
@@ -31991,12 +29571,7 @@
           "write-file-atomic"
         ]
       },
-      "weeklyDownloads": 10427988,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-16T20:55:57.938Z"
-      }
+      "weeklyDownloads": 10427988
     },
     {
       "name": "lit",
@@ -34252,7 +31827,12 @@
           "lit-html/is-server.js"
         ]
       },
-      "weeklyDownloads": 6829692
+      "weeklyDownloads": 6829692,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-16T22:04:50.135Z"
+      }
     }
   ]
 }

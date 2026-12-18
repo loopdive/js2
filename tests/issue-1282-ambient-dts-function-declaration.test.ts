@@ -81,7 +81,7 @@ export function run(s: Schema): number { return s.a; }
 `,
     );
 
-    const result = await compileProject(entry, { allowJs: true, target: "gc", platform: "node" } as never);
+    const result = await compileProject(entry, { allowJs: true, target: "standalone", platform: "node" } as never);
     const codegenErrors = result.errors.filter((e) => e.message.startsWith("Codegen error:"));
     expect(
       codegenErrors.map((e) => e.message),
@@ -102,7 +102,7 @@ export function run(s: S2): number { return validate(5) + s.b; }
 `,
     );
 
-    const result = await compileProject(entry, { allowJs: true, target: "gc", platform: "node" } as never);
+    const result = await compileProject(entry, { allowJs: true, target: "standalone", platform: "node" } as never);
     expect(result.errors.filter((e) => e.message.startsWith("Codegen error:")).map((e) => e.message)).toEqual([]);
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(result.binaryByteLength ?? result.binary?.byteLength ?? 0).toBeGreaterThan(0);

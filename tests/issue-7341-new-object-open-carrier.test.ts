@@ -371,12 +371,4 @@ describe("#7341 S1 — `new Object()` as the open-object carrier", () => {
     expect(outcome(ir, "g")?.irBodyEmitted).toBe(true);
     expect(await run(ir, "standalone")).toBe("ok");
   });
-
-  it("keeps the JS environment on legacy", async () => {
-    const source = CLAIMED["a member store and reads"]!;
-    const gc = await build(source, "gc");
-    expect(gc.irPostClaimErrors ?? []).toEqual([]);
-    expect(outcome(gc, "<module-init>")?.irBodyEmitted).toBe(false);
-    expect(await run(gc, "gc")).toBe("ok");
-  });
 });

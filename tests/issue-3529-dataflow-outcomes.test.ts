@@ -147,7 +147,7 @@ function expectLowerInvariant(
     line: 1,
     column: 1,
     backend: "wasmgc",
-    target: "gc",
+    target: "standalone",
     legacyBodyEmitted: true,
     irBodyEmitted: false,
     ...outcome,

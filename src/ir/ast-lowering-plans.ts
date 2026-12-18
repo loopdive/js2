@@ -89,6 +89,11 @@ export interface IrDirectCallSignature extends IrClosureSignature {
    * call passes `undefined`, its trampoline the take of [[Construct]]'s record.
    */
   readonly leadingNewTarget?: true;
+  /**
+   * (#8124) The unit takes its own function object as a leading parameter before `params`: a class generator method,
+   * whose generator objects inherit that object's `prototype` (`generator-closures.ts`). Only its trampoline calls it.
+   */
+  readonly leadingFunctionObject?: true;
 }
 
 /** Exact direct-call plan for one certified AST call site. */

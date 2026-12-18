@@ -290,7 +290,7 @@ const ROWS: [name: string, node: number, files: Record<string, string>][] = [
 
 async function runMain(
   files: Record<string, string>,
-  target: "gc" | "standalone",
+  target: "standalone" | "standalone",
   experimentalIR: boolean,
 ): Promise<number> {
   const result = await compileMulti(files, "entry.ts", { target, experimentalIR });
@@ -306,7 +306,7 @@ async function runMain(
 const rowsFor = (experimentalIR: boolean) =>
   experimentalIR ? ROWS : ROWS.filter(([name]) => !name.startsWith("namespace import"));
 
-for (const target of ["gc", "standalone"] as const) {
+for (const target of ["standalone"] as const) {
   for (const experimentalIR of [true, false]) {
     describe(`#7470 same-named module bindings (${target}, IR ${experimentalIR ? "on" : "off"})`, () => {
       it.each(rowsFor(experimentalIR))("%s", async (_name, node, files) => {

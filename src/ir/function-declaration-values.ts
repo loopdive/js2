@@ -37,7 +37,7 @@ import { isSyncGeneratorDeclaration } from "./generator-selection.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "./program/startup.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./planning-identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
-import { irTypeIsBoolean } from "./boolean-brand.js";
+import { irTypeIsBoolean } from "./core/types.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../frontend/function-export-signature.js";
@@ -260,7 +260,7 @@ export interface SourceCallableUnit {
 }
 
 /** The part of a unit's direct-call signature a function object's trampoline calls it with. */
-type UnitContract = Pick<IrDirectCallSignature, "params" | "returnType" | "leadingNewTarget">;
+type UnitContract = Pick<IrDirectCallSignature, "params" | "returnType" | "leadingNewTarget" | "leadingFunctionObject">;
 const NO_UNIT: UnitContract = Object.freeze({ params: [], returnType: null });
 
 /** One function declaration's value: its unit, the unit's contract, and its home. */
@@ -426,14 +426,24 @@ export function emitSourceCallableObject(cx: FunctionValueHost, unit: SourceCall
   const signature: IrClosureSignature = { params: unit.contract.params, returnType: DYNAMIC };
   const closure = cx.builder.emitClosureNew(liftTrampoline(cx, unit, signature), signature, [], []);
   emitFunctionObjectInit(cx.builder, closure, unit.declaration, cx.resolver, name);
-  const callable = cx.builder.emitCallablePack(closure, signature);
-  return cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_CALL_BOX_FN), [callable], irDynamic())!;
+  return dynamicFunctionObject(cx.builder, closure, signature);
+}
+
+/** The function object `closure` is, as a dynamic value: (#8124) also a generator's, which `gen.start` reads. */
+export function dynamicFunctionObject(
+  builder: IrFunctionBuilder,
+  closure: IrValueId,
+  signature: IrClosureSignature,
+): IrValueId {
+  const callable = builder.emitCallablePack(closure, signature);
+  return builder.emitCall(irRuntimeFuncRef(IR_DYN_CALL_BOX_FN), [callable], irDynamic())!;
 }
 
 /**
  * `(__self, ...args) => carrier(unit(...args))`: a derived function of the lowering unit. (#7844) A class's trampoline,
  * and an observer declaration's, first takes [[Construct]]'s record (`takeNewTarget`): a class throws without one
- * (`throwUnlessConstructed`), and a unit that leads with `new.target` receives it.
+ * (`throwUnlessConstructed`), and a unit that leads with `new.target` receives it. (#8124) A unit that leads with its
+ * function object (a generator method) receives `__self`.
  */
 function liftTrampoline(cx: FunctionValueHost, value: SourceCallableUnit, signature: IrClosureSignature) {
   const { declaration, contract } = value;
@@ -444,7 +454,12 @@ function liftTrampoline(cx: FunctionValueHost, value: SourceCallableUnit, signat
     if (ts.isClassLike(declaration)) throwUnlessConstructed(builder, newTarget!, declaration);
     if (!value.unit) return [builder.emitDynUndefined()];
     const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
-    const unitArgs = contract.leadingNewTarget ? [newTarget!, ...args] : args;
+    const leading = contract.leadingNewTarget
+      ? [newTarget!]
+      : contract.leadingFunctionObject
+        ? [dynamicFunctionObject(builder, self!, signature)]
+        : [];
+    const unitArgs = [...leading, ...args];
     return [intoCarrier(builder, builder.emitCall(target, unitArgs, contract.returnType), contract.returnType)];
   };
   return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature);

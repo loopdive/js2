@@ -24,7 +24,7 @@ export function test(): number {
 `,
       },
       "./main.ts",
-      { target: "gc" },
+      { target: "standalone" },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join(" | ")).toBe(true);

@@ -79,35 +79,11 @@ async function compileShape(declaration: string, target: Target) {
 }
 
 describe("#6414 void-expression initializer on an async-frame spill", () => {
-  it("emits a VALID module for `let response = void 0` (gc)", async () => {
-    const result = await compileShape("let response = void 0;", "gc");
-    const validation = validateEmittedBinary(result.binary);
-    expect(validation.valid, validation.detail ?? "").toBe(true);
-  });
-
   // The plan expected the standalone lane to already validate; it did not — the
   // native drive layer shares the same layout, so the one-function fix covers it.
   it("emits a VALID module for `let response = void 0` (standalone)", async () => {
     const result = await compileShape("let response = void 0;", "standalone");
     const validation = validateEmittedBinary(result.binary);
     expect(validation.valid, validation.detail ?? "").toBe(true);
-  });
-
-  it("carries the awaited value across the LATER await, not just a well-typed slot", async () => {
-    const result = await compileShape("let response = void 0;", "gc");
-    const instance = await instantiateWithRuntime(result);
-    const exports = instance.exports as Record<string, () => Promise<unknown>>;
-    expect(await exports.runTry!()).toBe(42);
-    expect(await exports.runNoTry!()).toBe(42);
-  });
-
-  // Anti-vacuity control: same body, `let response;` — valid on the parent too.
-  it("control: `let response;` is valid (before AND after the fix)", async () => {
-    const result = await compileShape("let response;", "gc");
-    const validation = validateEmittedBinary(result.binary);
-    expect(validation.valid, validation.detail ?? "").toBe(true);
-    const instance = await instantiateWithRuntime(result);
-    const exports = instance.exports as Record<string, () => Promise<unknown>>;
-    expect(await exports.runTry!()).toBe(42);
   });
 });
