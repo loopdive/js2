@@ -17,6 +17,7 @@ import {
   type FamilyPrimitive,
   ARRAY_ITERATOR_PROTOTYPE_ID,
   COLLECTION_ITERATOR_KINDS,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   ITERATOR_OBJECTS,
@@ -85,7 +86,7 @@ export function objectTagOf(
         gap("Object.prototype.toString of an object in a program that names 'Symbol'");
       if (kind === "object") return objectTag(b, program, instr, value, r);
       return kind === "function" && holdsFamily(program, "generator")
-        ? functionTag(b, value, r)
+        ? functionTag(b, instr, value, r)
         : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
     },
     kinds,
@@ -93,14 +94,20 @@ export function objectTagOf(
 }
 
 /**
- * (#8038) A function's tag where the program holds generator functions: a generator function's is
- * %GeneratorFunction.prototype%'s @@toStringTag, which the realm does not hold, so its [[GetPrototypeOf]] (which aborts
- * for a generator function) comes first; every other function has none.
+ * (#8038) A function's tag where the program holds generator functions: (#8130) a generator function's is its
+ * [[Prototype]]'s, %GeneratorFunction.prototype%'s @@toStringTag, unless (#7934) the program can redefine that (the
+ * run-time abort); every other function has none.
  */
-function functionTag(b: ChainBuilders, value: IrValueId, result: IrValueId): IrInstr[] {
+function functionTag(b: ChainBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+  const [prototype, generatorFunctionPrototype, generator] = [b.fresh(), b.fresh(), b.fresh()];
+  const generatorTag: Arm = b.admitted.includes("symbol")
+    ? (r) => b.abortText(instr, "Object.prototype.toString of a generator function in a program that names 'Symbol'", r)
+    : (r) => [b.text("[object GeneratorFunction]", r)];
   return [
-    realmCall("js.object.get-prototype-of", [value], b.fresh()),
-    b.text(`[object ${OBJECT_TAG.function}]`, result),
+    realmCall("js.object.get-prototype-of", [value], prototype),
+    ...b.realmIntrinsic(GENERATOR_FUNCTION_PROTOTYPE_ID, generatorFunctionPrototype),
+    b.intrinsic(instr, "js.value.strict_eq", [prototype, generatorFunctionPrototype], generator),
+    b.branch(generator, generatorTag, (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)], result),
   ];
 }
 

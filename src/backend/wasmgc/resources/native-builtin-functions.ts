@@ -84,6 +84,7 @@ import {
   type ErrorCreateOperands,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   initialObjectStringKeys,
@@ -642,7 +643,8 @@ function operands(
     dd = owner.dependencies.descriptorDependencies,
     calls = owner.dependencies.accessorCalls,
     wrappers = owner.dependencies.wrappers,
-    algorithms = owner.dependencies.algorithms;
+    algorithms = owner.dependencies.algorithms,
+    requirementObjects = pack.requests.requirements.objects ?? [];
   const unmodelledAbort = (id: string) => {
     const row = pack.unmodelled?.rows.find((candidate) => candidate.id === id);
     return row && { unmodelledAbort: row.abort.handle };
@@ -687,7 +689,7 @@ function operands(
     createWithPrototype: dd.storage.createWithPrototype.handle,
     text: (text) => literal(text),
     rootProperties: pack.requests.requirements.root ?? [],
-    objects: (pack.requests.requirements.objects ?? []).map((row, index) => ({
+    objects: requirementObjects.map((row, index) => ({
       ...row,
       global: tx.physicalIndex(pack.objects[index]!.global),
       ...unmodelledAbort(row.id),
@@ -710,7 +712,7 @@ function operands(
       ...unmodelledAbort(entry.id),
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
-    partialObjectShapes: (pack.requests.requirements.objects ?? []).flatMap((row, index) => {
+    partialObjectShapes: requirementObjects.flatMap((row, index) => {
       // (#8045) An enumerated global object's prototype is known too; its storage misses only the keys it lists.
       const initialKeys = row.globalEnumeration
         ? Object.values(row.globalEnumeration).flat()
@@ -767,7 +769,11 @@ function operands(
         ),
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
-    ...(owner.dependencies.generator && { generatorFunctions: true as const }),
+    ...(owner.dependencies.generator && {
+      generatorFunctionPrototype: tx.physicalIndex(
+        pack.objects[requirementObjects.findIndex(({ id }) => id === GENERATOR_FUNCTION_PROTOTYPE_ID)]!.global,
+      ),
+    }),
   };
 }
 /**

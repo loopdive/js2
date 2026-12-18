@@ -67,14 +67,17 @@ export function objectFlags(objectTypeIdx: number, object: readonly Instr[]): In
     { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
   ];
 }
-/** (#7354 G1, A1) `bit` (a realm brand) set in the flags of the object whose externref `object` pushes. */
-export function markObjectFlag(objectTypeIdx: number, object: readonly Instr[], bit: number): Instr[] {
+/**
+ * (#7354 G1, A1) `bit` (a realm brand) set in the flags of the object whose externref `object` pushes; (#8130) cleared
+ * where `clear`.
+ */
+export function markObjectFlag(objectTypeIdx: number, object: readonly Instr[], bit: number, clear = false): Instr[] {
   return [
     ...object,
     ...asOrdinaryObject(objectTypeIdx),
     ...objectFlags(objectTypeIdx, object),
-    { op: "i32.const", value: bit },
-    { op: "i32.or" },
+    { op: "i32.const", value: clear ? ~bit : bit },
+    { op: clear ? "i32.and" : "i32.or" },
     { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
   ];
 }

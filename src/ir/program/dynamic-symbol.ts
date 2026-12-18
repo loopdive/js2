@@ -116,11 +116,8 @@ export function unheldSymbolKeyOwners(
   const array = holdsFamily(program, "array") ? ["%Array.prototype%"] : [];
   const string = program.objects.wrappers.has("String") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
-  // (#8121) %IteratorPrototype%'s @@toStringTag accessor, and (#8038) a generator function's inherited @@toStringTag
-  // (%GeneratorFunction.prototype%'s, before %Function.prototype% on its chain).
+  // (#8121) %IteratorPrototype%'s @@toStringTag accessor.
   const iteratorTag = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
-  const generatorFunctionTag =
-    holdsFamily(program, "generator") && admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [];
   // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
   const iterableCollections =
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
@@ -128,7 +125,7 @@ export function unheldSymbolKeyOwners(
       : [];
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
-    ["toStringTag", [...iteratorTag, ...generatorFunctionTag]],
+    ["toStringTag", iteratorTag],
     ["unscopables", array],
     ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],
     [

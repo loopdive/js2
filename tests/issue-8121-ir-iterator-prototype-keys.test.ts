@@ -2,8 +2,8 @@
 //
 // #8121 — %IteratorPrototype% and %GeneratorPrototype% list every own key on the Prepared path: a for-in, a key query
 // or a property descriptor over a generator object or an array iterator walks them exactly, and a key whose value the
-// realm does not hold (an iterator helper's call, %IteratorPrototype%'s accessors, %GeneratorPrototype%'s
-// `constructor`) ends at the run-time abort instead of missing.
+// realm does not hold (an iterator helper's call, %IteratorPrototype%'s accessors) ends at the run-time abort instead
+// of missing. (#8130) %GeneratorPrototype%'s `constructor`, %GeneratorFunction.prototype%, is held.
 import { describe, it } from "vitest";
 
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -87,14 +87,10 @@ var out = [t.call(it), t.call(GP), t.call(g.prototype), t.call([].values())].joi
     SLOW,
   );
 
-  const GP_OWN = "an own-property operation on %GeneratorPrototype% with a key the realm's may lack";
   const IP_TAG = "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter";
   it.each([
-    ["%GeneratorPrototype%'s own constructor", `GP.hasOwnProperty("constructor")`, GP_OWN],
-    ["any key of %GeneratorPrototype% known only at run time", "GP.hasOwnProperty(Symbol.toStringTag)", GP_OWN],
     ["the tag of %IteratorPrototype%", "Object.prototype.toString.call(IP)", IP_TAG],
     ["the tag of an heir of %IteratorPrototype%", "Object.prototype.toString.call(Object.create(IP))", IP_TAG],
-    ["a generator object's constructor", "typeof it.constructor", undefined],
     ["an array iterator's constructor", "typeof [].values().constructor", undefined],
     ["a call of an iterator helper", "it.toArray()", undefined],
   ])(

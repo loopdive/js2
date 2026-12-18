@@ -259,12 +259,10 @@ var out = [t(function () { GP.next.call({}); }), t(function () { GP.throw.call({
     SLOW,
   );
 
-  it.each([
-    ["Object.getPrototypeOf(g)", "Object.getPrototypeOf(g) === Function.prototype"],
-    ["a generator function's constructor", "typeof g.constructor"],
-    ["Object.prototype.toString of a generator function", "Object.prototype.toString.call(g)"],
-    ["%GeneratorPrototype%'s constructor", "typeof g.prototype.constructor"],
-  ])(
+  // (#8130) %GeneratorFunction.prototype% is held: a generator function's [[Prototype]], tag and %GeneratorPrototype%'s
+  // `constructor` agree with node (`tests/issue-8130-ir-generator-function-prototype.test.ts`); its `constructor`,
+  // %GeneratorFunction%, is not held.
+  it.each([["a generator function's constructor", "typeof g.constructor"]])(
     "ends at the run-time abort for %s, which the realm does not hold",
     async (_, read) => {
       // `Function` is read, so a member read of a function is the realm's [[Get]].

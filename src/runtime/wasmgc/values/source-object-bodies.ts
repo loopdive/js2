@@ -23,6 +23,7 @@ import {
   type StorageLookupOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { entryLinkedObjects } from "./realm-family-bodies.js";
 import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
 import {
   buildBuiltinFunctionParentStep,
@@ -79,15 +80,28 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
  * (#7354 C2) `js.object.inherits(object, prototype) -> i32`: OrdinaryHasInstance's walk (§7.3.21 step 6) over an
  * ordinary object's [[Prototype]] links. Every link of such an object is an explicit ordinary object
  * (`create-default`, `create-with-prototype`) ending at the realm's Object.prototype, whose link is null, so the walk
- * meets no other layout.
+ * meets no other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), whose
+ * chain continues through function objects: there each link is the kernel's [[GetPrototypeOf]] step, which aborts on
+ * a link it cannot name.
  */
-export function buildSourceObjectInheritsDefinition(d: {
-  readonly objectTypeIdx: TypeHandle;
-  readonly sameValue: FuncHandle;
-}): SourceObjectDefinition {
-  const cursor = 2;
+export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
+  const [cursor, next] = [2, 3];
+  const abort: Instr[] = [{ op: "unreachable" }];
+  const heterogeneous = entryLinkedObjects(d).length > 0;
+  const link: Instr[] = heterogeneous
+    ? [...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort), { op: "local.get", index: next }]
+    : [
+        { op: "local.get", index: cursor },
+        { op: "any.convert_extern" },
+        { op: "ref.cast", typeIdx: d.objectTypeIdx },
+        { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+        { op: "extern.convert_any" },
+      ];
   return {
-    locals: [{ name: "cursor", type: { kind: "externref" } }],
+    locals: [
+      { name: "cursor", type: { kind: "externref" } },
+      ...(heterogeneous ? [{ name: "next", type: { kind: "externref" } } as const] : []),
+    ],
     body: [
       { op: "local.get", index: 0 },
       { op: "local.set", index: cursor },
@@ -95,11 +109,7 @@ export function buildSourceObjectInheritsDefinition(d: {
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          { op: "local.get", index: cursor },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-          { op: "extern.convert_any" },
+          ...link,
           { op: "local.tee", index: cursor },
           { op: "ref.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },

@@ -4,7 +4,7 @@ import {
   builtinUndefined,
   ensureBuiltinRealm,
   builtinFailure,
-  abortIfGeneratorFunction,
+  isGeneratorFunction,
   sourceClosureOrdinal,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
@@ -22,6 +22,7 @@ import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { checkKernelGetStatus } from "./kernel-get-body.js";
 import { buildHintedDataGet } from "./hinted-data-get.js";
+import { entryLinkedObjects } from "./realm-family-bodies.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
@@ -47,7 +48,7 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
 /**
  * The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown, unless its
  * initial shape is known or (#7372 slice 3) the lookup's `key` is one only a write creates on the global object
- * (`createdKeyMiss`), so the walk continues to the seeded parent.
+ * (`createdKeyMiss`), so the walk continues to the seeded parent. (#8130) An object linked to an entry answers it.
  */
 const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: number): Instr[] => {
   const unmodelled = abortIfUnmodelled(
@@ -73,9 +74,34 @@ const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: n
           } satisfies Instr,
         ]
       : unmodelled),
-    ...object(d, cursor),
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-    { op: "extern.convert_any" },
+    ...entryLink(d, cursor, [
+      ...object(d, cursor),
+      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+      { op: "extern.convert_any" },
+    ]),
+  ];
+};
+/** (#8130) The entry the object in `cursor` links to where it is one of {@link entryLinkedObjects}, else `link`. */
+const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, link: Instr[]): Instr[] => {
+  const linked = entryLinkedObjects(d);
+  if (linked.length === 0) return link;
+  return [
+    {
+      op: "block",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      body: [
+        ...linked.flatMap(({ object, entry }): Instr[] => [
+          { op: "global.get", index: entry },
+          { op: "extern.convert_any" },
+          get(cursor),
+          { op: "global.get", index: object },
+          call(d.sameValue),
+          { op: "br_if", depth: 0 },
+          { op: "drop" },
+        ]),
+        ...link,
+      ],
+    },
   ];
 };
 /** Returns actual parent, or an explicit gap. Null on the incomplete anchor is not public absence. */
@@ -155,16 +181,21 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               [get(cursor), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }],
               d.rootTypeIdx,
             ),
-            // (#8038) A generator function's `constructor` is %GeneratorFunction.prototype%'s, which the realm does not
-            // hold.
-            ...(d.generatorFunctions
-              ? [
-                  get(1),
-                  ...d.text("constructor"),
-                  call(d.sameValue),
-                  { op: "if", blockType: empty, then: abortIfGeneratorFunction(d, [get(cursor)]) } satisfies Instr,
-                ]
-              : []),
+            // (#8130) A generator function's parent is %GeneratorFunction.prototype%: the walk continues there.
+            ...(d.generatorFunctionPrototype === undefined
+              ? []
+              : [
+                  ...isGeneratorFunction(d, [get(cursor)]),
+                  {
+                    op: "if",
+                    blockType: empty,
+                    then: [
+                      { op: "global.get", index: d.generatorFunctionPrototype },
+                      set(cursor),
+                      { op: "br", depth: 3 },
+                    ],
+                  } satisfies Instr,
+                ]),
             ...probeBag([{ op: "global.get", index: sourcePrototype.singleton }], sourcePrototype.typeIdx),
             { op: "global.get", index: sourcePrototype.singleton },
             { op: "struct.get", typeIdx: sourcePrototype.typeIdx, fieldIdx: BUILTIN_FUNCTION_PROTOTYPE_FIELD },
