@@ -12942,6 +12942,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/generator-closures.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8123",
+      "nextBoundary": "The generator start of a sync generator expression's closure (#8123): reads from-ast's scope binding type; clean once from-ast's scope types live in their own module."
+    },
+    {
       "path": "src/ir/generator-selection.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -61,18 +61,18 @@ export function frameOutcome<P, F extends string>(
   }
 }
 
-/** The adapter's kind-only conversions cannot preserve branded/unsigned domains. */
+/** The adapter's kind-only conversions cannot preserve branded/unsigned domains: a frame holds plain scalars. */
+export const isFrameScalar = (type: IrType): type is Extract<IrType, { kind: "val" }> =>
+  type.kind === "val" &&
+  !type.typeRef &&
+  type.signed !== false &&
+  ["i32", "i64", "f32", "f64", "externref"].includes(type.val.kind) &&
+  Reflect.ownKeys(type.val).every((key) => key === "kind");
+
 export function scalar(type: IrType, where: string, mode: "host" | "native"): ValType {
   const dynamic = mode === "host" ? preparedHostAsyncDynamicCarrier(type) : undefined;
   if (dynamic) return dynamic;
-  if (
-    type.kind !== "val" ||
-    type.typeRef ||
-    type.signed === false ||
-    !["i32", "i64", "f32", "f64", "externref"].includes(type.val.kind) ||
-    Reflect.ownKeys(type.val).some((key) => key !== "kind")
-  )
-    return gap(`${where} requires an unsupported scalar/domain mapping`);
+  if (!isFrameScalar(type)) return gap(`${where} requires an unsupported scalar/domain mapping`);
   return { ...type.val };
 }
 

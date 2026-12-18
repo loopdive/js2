@@ -10,7 +10,7 @@ import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { isUnshadowedUndefined } from "../shared/ambient-intrinsics.js";
 import { ts } from "../ts-api.js";
-import { isSyncGeneratorDeclaration } from "./generator-selection.js";
+import { isSyncGeneratorFunction } from "./generator-selection.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "./ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
@@ -159,7 +159,7 @@ export type FunctionObjectSource =
  */
 function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {
   if (ts.isClassLike(fn)) return FUNCTION_CONSTRUCTOR_KIND.class;
-  if (isSyncGeneratorDeclaration(fn)) return FUNCTION_CONSTRUCTOR_KIND.generator;
+  if (isSyncGeneratorFunction(fn)) return FUNCTION_CONSTRUCTOR_KIND.generator;
   return isFunctionConstructor(fn) ? FUNCTION_CONSTRUCTOR_KIND.function : FUNCTION_CONSTRUCTOR_KIND.none;
 }
 

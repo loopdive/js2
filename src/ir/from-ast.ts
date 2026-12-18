@@ -289,6 +289,7 @@ import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./ambient-type
 import {
   analyseClosureCaptures,
   bindCapturedLocal,
+  heldType,
   mutableCaptureCell,
   isCapturedByOrdinaryDescriptor,
   lowerClosureCaptureBindings,
@@ -558,7 +559,8 @@ import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } f
 import { bindEntryThis, callArgs, enterClosure, environmentRead, leadingNewTarget } from "./this-binding.js";
 import type { TopLevelThisPlan } from "./this-binding.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./class-values.js";
-import { generatorHome, type IrGeneratorLoweringOptions } from "./generator-selection.js";
+import { generatorHome, isSyncGeneratorFunction, type IrGeneratorLoweringOptions } from "./generator-selection.js";
+import * as generatorClosures from "./generator-closures.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -16624,17 +16626,22 @@ function liftClosureBody(
         `ir/from-ast: closure body must be a block (got ${ts.SyntaxKind[body.kind]})`,
       );
     }
-    lowerStatementList(body.statements, innerCx);
+    if (ts.isFunctionExpression(expr) && isSyncGeneratorFunction(expr))
+      lowerGeneratorClosureStart(expr, selfV, innerCx);
+    else lowerStatementList(body.statements, innerCx);
   }
 
   return builder.finish(closureSubtype);
 }
 
-/** The value a slot or local binding holds: a slot's logical type, a local's, or (#7354 L0c) its cell's content. */
-function heldType(binding: ScopeBinding): IrType | undefined {
-  if (binding.kind === "slot") return binding.asType ?? binding.type;
-  if (binding.kind !== "local") return undefined;
-  return binding.type.kind === "boxed" ? binding.type.inner : binding.type;
+/** (#8123) `generator-closures.ts`: the closure's entry is done; its body is the generator unit's. */
+function lowerGeneratorClosureStart(expr: ts.FunctionExpression, self: IrValueId, cx: LowerCtx): void {
+  const functionObject = functionObjects.functionObjectDynamicValue(self, expr, functionObjectLoweringHost(cx));
+  generatorClosures.lowerGeneratorClosureStart(expr, self, functionObject, cx, {
+    bodyContext: (builder, scope, funcName) => ({ ...cx, builder, scope, funcName, funcKind: "generator" }),
+    storeSlot: (binding, body) => lowerMutableParameterStorage(binding, body, body.funcName, body.scope, body.builder),
+    lowerStatements: lowerStatementList,
+  });
 }
 
 // ---------------------------------------------------------------------------
