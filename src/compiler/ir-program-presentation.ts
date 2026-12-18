@@ -42,7 +42,6 @@ import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { callableCarried, runtimeCensus, unjoinedSupport, type NativeSetupSlots } from "./prepared-provider-census.js";
-import { physicalCallableMatches } from "./prepared-physical-signature.js";
 import {
   finalizationFailure,
   observedWideningMembership,
@@ -477,8 +476,6 @@ function checkAbiExports(
   captures: Map<IrUnitId, DeclarationCapture>,
   gap: GapRecorder,
   signatures: Record<string, ExportSignature>,
-  mixed: boolean,
-  asyncNames: Set<string>,
   witExports?: PreparedWitExport[],
 ): Set<string> {
   const mod = emission.module;
@@ -497,7 +494,7 @@ function checkAbiExports(
     if (contract.kind === "callable") {
       const unitId =
         plan.intent.kind === "callable" && plan.intent.origin === "source" ? plan.intent.unitId : undefined;
-      if (!mixed && (contract.promise || !callableCarried(program, contract, inCall, native ? unitId : undefined)))
+      if (contract.promise || !callableCarried(program, contract, inCall, native ? unitId : undefined))
         gap(
           "abi.callable",
           "non-numeric-contract",
@@ -616,7 +613,7 @@ function checkAbiExports(
         signature.kind !== "func" ||
         signature.params.length !== declaration.params.length ||
         signature.results.length !== declaration.results.length ||
-        (!mixed && [...signature.params, ...signature.results].some((type) => !numeric(type))) ||
+        [...signature.params, ...signature.results].some((type) => !numeric(type)) ||
         signature.params.some(
           (type, index) => !physicalSlotMatches(declaration.params[index]!, type, callable.params[index]),
         ) ||
@@ -634,15 +631,6 @@ function checkAbiExports(
         if (witExports) captureWitExport(contract.externalName, plan.id, unitId!, declaration, witExports, gap);
         const signature = booleanExportSignature(declaration);
         if (signature) signatures[contract.externalName] = signature;
-        if (
-          mixed &&
-          declaration.fulfillment &&
-          !declaration.synchronous &&
-          declaration.exported &&
-          declaration.name &&
-          declaration.sourceFile === capture.input.entrySource.fileName
-        )
-          asyncNames.add(declaration.name);
       }
     }
   }
@@ -872,19 +860,8 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const captures = joinDeclarations(program, capture, gap);
   const signatures: Record<string, ExportSignature> = Object.create(null);
   const mixed = [...captures.values()].some(promiseResult);
-  const asyncNames = new Set<string>();
   const witExports: PreparedWitExport[] | undefined = capture.context.options.wit ? [] : undefined;
-  const joinedExports = checkAbiExports(
-    program,
-    emission,
-    capture,
-    captures,
-    gap,
-    signatures,
-    mixed,
-    asyncNames,
-    witExports,
-  );
+  const joinedExports = checkAbiExports(program, emission, capture, captures, gap, signatures, witExports);
   if (witExports && (mixed || mod.imports.length)) {
     const promise = [...captures].find(([, declaration]) => promiseResult(declaration));
     gap(
@@ -897,14 +874,12 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       },
     );
   }
-  if (mixed) checkMixedDemand(program, emission, capture.backend, captures, gap);
-  const detached = mixed || checkResourceDemand(program, emission, capture.backend, gap);
+  // A Promise-returning source callable crosses only into a JS host, whose presentation lane is parked (#8057).
+  if (mixed) gap("runtime", "mixed-projection", "a Promise-returning presentation has no projection on this target");
+  const detached = checkResourceDemand(program, emission, capture.backend, gap);
   const startup = joinStartup(program, emission, capture.input, gap);
   if (!mod.functions.length !== !program.inventory.terminalUnits.length)
     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
-  if (mixed)
-    for (const row of emittedPhysicalSetupPlan(emission).asyncFrames?.frames ?? [])
-      for (const callback of row.callbacks) joinedExports.add(callback.externalName);
   const physicalExportNames = new Set<string>();
   for (const row of mod.exports) {
     if (row.desc.kind !== "func" && row.desc.kind !== "global") continue;
@@ -927,7 +902,6 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   }
   if (gaps.length) return unsupported(gaps);
   if (Object.keys(signatures).length) mod.exportSignatures = Object.freeze(signatures);
-  if (mixed) for (const name of asyncNames) mod.asyncFunctions.add(name);
   emittedSupportFunctionReceipts(emission);
   if (capture.backend.target === "standalone") {
     const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
@@ -997,261 +971,6 @@ function promiseContractMatches(
 function functionImportCount(mod: WasmModule): number {
   return mod.imports.filter((row) => row.desc.kind === "func").length;
 }
-function checkMixedImports(emission: EmittedPreparedIrProgram, plan: PhysicalSetupPlan, gap: GapRecorder): void {
-  const imports = emission.module.imports.filter((row) => row.desc.kind === "func");
-  const ids = new Set<IrBindingId>();
-  if (imports.length !== plan.importedFunctions.length)
-    gap("runtime.imports", "provider-census", "complete function import population differs from authenticated plan");
-  for (const row of plan.importedFunctions) {
-    const slot = emittedProgramBindingIndex(emission, row.bindingId);
-    const physical = slot?.space === "function" && imports[slot.index];
-    if (
-      ids.has(row.bindingId) ||
-      !physical ||
-      physical.module !== row.module ||
-      physical.name !== row.field ||
-      !physicalCallableMatches(emission, row.bindingId, row)
-    )
-      gap("runtime.imports", "provider-join", "binding, provider coordinate and exact physical signature must join", {
-        bindingId: row.bindingId,
-      });
-    ids.add(row.bindingId);
-  }
-}
-function mixedProviderMatches(
-  program: PreparedIrProgram,
-  imported: NonNullable<PhysicalSetupPlan["asyncFrames"]>["frames"][number]["imports"][number],
-): boolean {
-  const manifest = program.runtime.find((row) => row.backend === "wasmgc" && row.target === "host")?.prepared.manifest;
-  const records = manifest?.hostCapabilityRecords.filter((row) => row.capability === imported.capability) ?? [];
-  const record = records[0];
-  return (
-    records.length === 1 &&
-    record?.kind === "func" &&
-    record.module === imported.module &&
-    record.field === imported.field &&
-    preparedIrDataMismatch(
-      record.params,
-      imported.params.map((row) => row.kind),
-    ) === undefined &&
-    preparedIrDataMismatch(
-      record.results,
-      imported.results.map((row) => row.kind),
-    ) === undefined &&
-    Boolean(
-      manifest?.hostCapabilities.includes(imported.capability) &&
-      manifest.providers.some(
-        (row) =>
-          row.hostCapabilities.includes(imported.capability) &&
-          row.supportedBackends.includes("wasmgc") &&
-          row.supportedTargets.includes("host"),
-      ),
-    )
-  );
-}
-function checkMixedResources(emission: EmittedPreparedIrProgram, plan: PhysicalSetupPlan, gap: GapRecorder): void {
-  const mod = emission.module;
-  if (
-    mod.stringPool.length ||
-    mod.stringLiteralValues.size ||
-    mod.externClasses.length ||
-    mod.nodeBuiltinModules.size ||
-    mod.jsxImportSource !== undefined ||
-    mod.asyncFunctions.size
-  )
-    gap(
-      "resources",
-      "unjoined-mixed-resource",
-      "unrelated string, extern, node, JSX or async declaration metadata has no presentation owner",
-    );
-  const globals = mod.imports.filter((row) => row.desc.kind === "global");
-  if (globals.length !== plan.importedGlobals.length)
-    gap(
-      "resources.globals",
-      "global-import-census",
-      "global import population differs from the completed physical plan",
-    );
-  for (const row of plan.importedGlobals) {
-    const slot = emittedProgramBindingIndex(emission, row.bindingId);
-    const imported = slot?.space === "global" && globals[slot.index];
-    if (
-      !imported ||
-      imported.module !== row.module ||
-      imported.name !== row.field ||
-      imported.desc.kind !== "global" ||
-      imported.desc.mutable !== row.mutable ||
-      preparedIrDataMismatch(imported.desc.type, row.type) !== undefined
-    )
-      gap(
-        "resources.globals",
-        "global-import-join",
-        "global imports retain their separate authenticated binding and type",
-        { bindingId: row.bindingId },
-      );
-  }
-  const tags = mod.imports.filter((row) => row.desc.kind === "tag");
-  const expectedImport = Number(plan.exceptionTag.required && plan.exceptionTag.shared);
-  const expectedDefined = Number(plan.exceptionTag.required && !plan.exceptionTag.shared);
-  if (
-    tags.length !== expectedImport ||
-    mod.tags.length !== expectedDefined ||
-    mod.imports.some((row) => !["func", "global", "tag"].includes(row.desc.kind))
-  )
-    gap(
-      "resources.tags",
-      "exception-tag-census",
-      "only the completed exception tag and separately joined imports are admitted",
-    );
-  for (const row of [
-    ...tags.map((entry) => ({ name: entry.name, module: entry.module, desc: entry.desc })),
-    ...mod.tags.map((entry) => ({ name: entry.name, module: undefined, desc: entry })),
-  ]) {
-    const signature = "typeIdx" in row.desc ? mod.types[row.desc.typeIdx] : undefined;
-    if (
-      row.name !== "__exn" ||
-      (row.module !== undefined && row.module !== "env") ||
-      signature?.kind !== "func" ||
-      preparedIrDataMismatch(signature.params, [{ kind: "externref" }]) !== undefined ||
-      signature.results.length
-    )
-      gap("resources.tags", "exception-tag-join", "exception tag requires its authentic externref payload signature");
-  }
-}
-function checkMixedFrames(
-  program: PreparedIrProgram,
-  emission: EmittedPreparedIrProgram,
-  plan: PhysicalSetupPlan,
-  gap: GapRecorder,
-): void {
-  const setup = plan.asyncFrames;
-  const projection = program.runtime.find((row) => row.backend === "wasmgc" && row.target === "host");
-  const owners = projection?.prepared.functions.filter((fn) => fn.asyncPlan || fn.asyncRuntime) ?? [];
-  const existing = new Set(program.abi.entries.map((row) => row.plan.id));
-  const introduced = new Map(
-    (setup?.frames.flatMap((frame) => frame.entries) ?? [])
-      .filter((row) => !existing.has(row.id))
-      .map((row) => [row.id, row]),
-  );
-  if (
-    introduced.size !== setup?.entries.length ||
-    setup?.entries.some((row) => preparedIrDataMismatch(introduced.get(row.id), row) !== undefined)
-  )
-    gap("async.entries", "frame-entry-census", "complete supplemental frame entries must join the same physical plan");
-  const seen = new Set<IrUnitId>(),
-    callbacks = new Set<string>(),
-    callbackIds = new Set<number>();
-  if (!setup?.frames.length || owners.length !== setup.frames.length)
-    gap("async.frames", "frame-census", "selected real async owners and completed frames must match completely");
-  for (const frame of setup?.frames ?? []) {
-    const owner = owners.filter((fn) => fn.unitId === frame.owner);
-    if (seen.has(frame.owner) || owner.length !== 1 || !owner[0]?.asyncPlan || !owner[0]?.asyncRuntime)
-      gap("async.frames", "frame-owner", "frame must have a unique genuine prepared async attachment", {
-        unitId: frame.owner,
-      });
-    seen.add(frame.owner);
-    const primary = program.abi.entries.filter((row) => row.plan.id === frame.primary.bindingId);
-    if (
-      primary.length !== 1 ||
-      primary[0]!.plan.intent.kind !== "callable" ||
-      primary[0]!.plan.intent.unitId !== frame.owner ||
-      preparedIrDataMismatch(primary[0]!.plan, frame.primary.entry) !== undefined
-    )
-      gap("async.frames", "primary-owner", "primary ABI binding and frame owner must be the same source callable", {
-        unitId: frame.owner,
-      });
-    for (const callable of [frame.primary, ...Object.values(frame.auxiliaries)])
-      if (!physicalCallableMatches(emission, callable.bindingId, callable))
-        gap("async.frames", "frame-callable", "frame primary and auxiliaries require exact completed signatures", {
-          bindingId: callable.bindingId,
-        });
-    for (const imported of frame.imports) {
-      const matches = plan.importedFunctions.filter((row) => row.bindingId === imported.bindingId);
-      if (
-        matches.length !== 1 ||
-        !mixedProviderMatches(program, imported) ||
-        preparedIrDataMismatch(matches[0], {
-          bindingId: imported.bindingId,
-          referenceKey: imported.referenceKey,
-          module: imported.module,
-          field: imported.field,
-          params: imported.params,
-          results: imported.results,
-        }) !== undefined
-      )
-        gap(
-          "async.imports",
-          "frame-provider",
-          "frame import requires an authentic provider and complete matching physical plan row",
-          { bindingId: imported.bindingId },
-        );
-    }
-    for (const callback of frame.callbacks) {
-      const entry = setup?.entries.filter((row) => row.id === callback.entry.id);
-      const slot = emittedProgramBindingIndex(emission, callback.targetBindingId);
-      const exports = emission.module.exports.filter((row) => row.name === callback.externalName);
-      if (
-        callbackIds.has(callback.id) ||
-        callbacks.has(callback.externalName) ||
-        entry?.length !== 1 ||
-        preparedIrDataMismatch(entry[0], callback.entry) !== undefined ||
-        callback.entry.slotPolicy !== "alias" ||
-        callback.entry.aliasOf !== callback.targetBindingId ||
-        callback.entry.intent.kind !== "export" ||
-        callback.entry.intent.externalName !== callback.externalName ||
-        callback.entry.intent.targetId !== callback.targetBindingId ||
-        slot?.space !== "function" ||
-        exports.length !== 1 ||
-        exports[0]?.desc.kind !== "func" ||
-        exports[0].desc.index !== slot.index
-      )
-        gap(
-          "async.callbacks",
-          "callback-join",
-          "callback identity, alias, intent and absolute export must join uniquely",
-          { bindingId: callback.entry.id },
-        );
-      callbacks.add(callback.externalName);
-      callbackIds.add(callback.id);
-    }
-  }
-}
-function checkMixedDemand(
-  program: PreparedIrProgram,
-  emission: EmittedPreparedIrProgram,
-  backend: PreparedIrBackendOptions,
-  captures: Map<IrUnitId, DeclarationCapture>,
-  gap: GapRecorder,
-): void {
-  const plan = emittedPhysicalSetupPlan(emission);
-  const runtime = program.runtime.filter((row) => row.backend === backend.backend && row.target === backend.target);
-  if (
-    backend.backend !== "wasmgc" ||
-    backend.target !== "host" ||
-    plan.backend !== "wasmgc" ||
-    plan.target !== "host" ||
-    runtime.length !== 1
-  )
-    gap("runtime", "mixed-projection", "mixed presentation requires one authentic wasmgc:host projection");
-  const owners = new Set(plan.asyncFrames?.frames.map((row) => row.owner));
-  for (const [unitId, declaration] of captures)
-    if (declaration.slots === "primitive" && declaration.fulfillment && !owners.has(unitId))
-      gap("async.frames", "source-frame", "captured Promise callable must join a completed async owner", { unitId });
-  if (emission.module.exportSignatures !== undefined)
-    gap("exportSignatures", "boundary-metadata", "source boundary metadata must be derived after all joins");
-  const capabilities = new Set<string>(
-    plan.asyncFrames?.frames.flatMap((frame) => frame.imports.map((row) => row.capability)),
-  );
-  if (
-    runtime.length === 1 &&
-    (runtime[0]!.prepared.manifest.hostCapabilityRecords.some((row) => !capabilities.has(row.capability)) ||
-      runtime[0]!.prepared.manifest.hostCapabilities.length !== capabilities.size)
-  )
-    gap("runtime.providers", "provider-census", "every selected host capability requires a completed frame import");
-  checkMixedResources(emission, plan, gap);
-  checkMixedImports(emission, plan, gap);
-  checkMixedFrames(program, emission, plan, gap);
-}
-
 export interface PreparedPresentationFinalization {
   readonly outputModule: WasmModule;
 }

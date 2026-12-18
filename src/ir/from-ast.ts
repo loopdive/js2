@@ -9527,10 +9527,8 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       );
     }
     const arity = expr.arguments.length;
-    // (#7106 Stage 4) Off the host lanes a built-in method name (and any wider
-    // call) takes the call's [[Get]] plus legacy's brand dispatch, wrapped per
-    // (method, arity). The selector admits a built-in on the generic call only
-    // where `host-dynamic-method-call` holds.
+    // (#7106 Stage 4) A built-in method name (and any wider call) takes the
+    // call's [[Get]] plus legacy's brand dispatch, wrapped per (method, arity).
     const wrapped =
       irDynamicMethodCallNeedsWrapper(methodName, arity) &&
       cx.resolver?.dynamicMethodCallWrapper?.(methodName, arity) === true;

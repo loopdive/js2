@@ -97,20 +97,15 @@ describe("#7375 — a numeric compound reads a boolean or string right-hand side
     expect(compoundWriteAdmissible(ts.SyntaxKind.PlusEqualsToken, "number", "string", true)).toBe(false);
   });
 
-  it("holds the capability on host-free standalone only", () => {
+  it("holds the capability on standalone only", () => {
     const profile = (overrides: Partial<IrBackendTargetProfile>): IrBackendTargetProfile => ({
       backend: "wasmgc",
       target: "standalone",
-      allowHostImports: false,
       ...overrides,
     });
     expect(supportsIrBackendTargetCapability(profile({}), "native-dynamic-to-number")).toBe(true);
-    expect(supportsIrBackendTargetCapability(profile({ nativeRegimeInJs: true }), "native-dynamic-to-number")).toBe(
-      false,
-    );
-    expect(
-      supportsIrBackendTargetCapability(profile({ target: "gc", allowHostImports: true }), "native-dynamic-to-number"),
-    ).toBe(false);
+    expect(supportsIrBackendTargetCapability(profile({ target: "wasi" }), "native-dynamic-to-number")).toBe(false);
+    expect(supportsIrBackendTargetCapability(profile({ fast: true }), "native-dynamic-to-number")).toBe(false);
   });
 
   // The ordinary selector asks the same table: standalone claims the module-init, the JS environment does not.

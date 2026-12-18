@@ -51,7 +51,7 @@ import type { IrIntegrationOptions } from "./integration-options.js";
 export type { IrIntegrationOptions } from "./integration-options.js";
 import { acceptsStaticNumericArrayParam, staticNumericArrayGlobalMatches } from "./select-vector-slots.js";
 import { makeIrHostDateSnapshotResolver } from "./host-date.js";
-import { irPlatformExternClassPredicate } from "./host-extern.js"; // (#7091)
+import { planIrCalendarResolvers } from "../codegen/calendar-codegen-planning.js";
 import { irBool } from "./boolean-brand.js";
 import { isStringMethodHelper, stringMethodPlan as planStringMethod } from "./string-method-surface.js";
 import { ClosureStructRegistry } from "./closure-struct-registry.js";
@@ -61,11 +61,10 @@ import {
   ensureStandaloneClockCapabilityImport,
   standaloneClockCapabilityImport,
 } from "../codegen/standalone-clock-capability.js";
-import { makeCalendarIrSelectionSupport } from "./calendar-selection-support.js";
 import { makeIrStandaloneDomCapabilityPlan, type IrStandaloneDomCapabilityPlan } from "./dom-capability.js";
 import { makeIrNativeBufferSurfacePlan, type IrNativeBufferSurfacePlan } from "./native-buffer-surface.js";
 import { isIrNativeBufferRuntimeSymbol } from "../shared/contracts/native-buffer-adapters.js";
-import { irBackendCapabilityQuery, projectIrBackendTargetProfile } from "./backend/legality.js";
+import { irBackendCapabilityQuery } from "./backend/legality.js";
 import type { StringBuilderLowering } from "../backend/wasmgc/lowering/wasm-string-builder.js";
 import { nativeBufferSurfaceCapability } from "./capability.js";
 
@@ -1348,15 +1347,10 @@ function integrationStringConstPolicy(ctx: IrProgramRuntimePolicyContext): Strin
  *    `standaloneDomCapability` gate above spell, plus the `native-first` term
  *    the latter carries; on that lane the reserved dispatcher owns the
  *    crossing and no maker exists; and
- *  * `jsHostExterns`, which is `irTargetProfile.allowHostImports` inlined —
- *    the exact flag `makeCalendarIrSelectionSupport` gates certification on.
  *
- * The two arms are disjoint by construction (the DOM lane has
- * `environment: "none"`, so it can never be `ambient-js`), and everything else
- * is `unsupported` — not as a refusal of live traffic but because the selection
- * gate never certifies an arrow there, so the demand scan below finds nothing
- * to partition. That is why the disabled arm is unreachable on every real lane
- * and the migration is byte-neutral.
+ * Everything else is `unsupported` — not as a refusal of live traffic but
+ * because the selection gate never certifies an arrow there, so the demand
+ * scan below finds nothing to partition.
  */
 function integrationHostCallbackWrapPolicy(ctx: IrProgramRuntimePolicyContext): HostCallbackWrapPolicy {
   if (
@@ -1367,9 +1361,7 @@ function integrationHostCallbackWrapPolicy(ctx: IrProgramRuntimePolicyContext): 
   ) {
     return Object.freeze({ wrap: "native-dispatch" as const });
   }
-  const jsHostExterns =
-    ctx.targetProfile.environment === "javascript" && ctx.targetProfile.capabilityPolicy === "ambient-js";
-  return Object.freeze({ wrap: jsHostExterns ? ("host" as const) : ("unsupported" as const) });
+  return Object.freeze({ wrap: "unsupported" as const });
 }
 
 /**
@@ -2418,8 +2410,6 @@ export function compileIrPathFunctions(
   const inlineOptions = parseInlineOptions(readEnv("JS2WASM_IR_INLINE"));
   const fuseNativeNumberFormatCarriers =
     inlineOptions.adapters && !inlineOptions.report && !inlineOptions.count && inlineOptions.poison === "off";
-  const irTargetProfile = projectIrBackendTargetProfile(ctx.targetProfile, { fast: ctx.fast });
-  const jsHostExterns = irTargetProfile.allowHostImports;
   const standaloneDomCapability =
     ctx.requiresStandaloneDomCapability === true &&
     !ctx.wasi &&
@@ -2433,13 +2423,16 @@ export function compileIrPathFunctions(
   const regExpProvider = supportsBackendCapability("native-regexp")
     ? (pattern: string, flags: string) => irRuntimeFuncRef(ensureIrRegExpLiteralHelper(ctx, pattern, flags))
     : undefined;
-  const { supportsDateSnapshots, resolveHostVoidCallback, backendCapabilitySelectionOptions } =
-    makeCalendarIrSelectionSupport(ctx, jsHostExterns, standaloneDomCapability, supportsBackendCapability);
+  const calendarResolvers = planIrCalendarResolvers(
+    ctx.checker,
+    standaloneDomCapability,
+    ctx.requiresStandaloneClockCapability === true,
+  );
   const moduleBindingOptions = {
     numberStorage: ctx.fast ? ("i32" as const) : ("f64" as const),
     oracle: ctx.oracle,
-    allowHostExterns: jsHostExterns && !ctx.nativeStrings,
-    allowBuiltinMapExtern: jsHostExterns && !ctx.nativeStrings,
+    allowHostExterns: false,
+    allowBuiltinMapExtern: false,
     // (#4461) Native `$Map` storage must agree with the selector-side option.
     allowNativeMapStorage: ctx.nativeStrings,
     ...capabilityExternBindingOptions(standaloneDomCapability, nativeBufferSurface),
@@ -2598,11 +2591,10 @@ export function compileIrPathFunctions(
     selection ??
     planIrCompilation(sourceFile, {
       experimentalIR: true,
-      jsHostExterns,
       ...(standaloneDomCapability ? { standaloneDomCapability } : {}),
       ...(nativeBufferSurface ? { nativeBufferSurface } : {}),
-      ...(resolveHostVoidCallback ? { hostVoidCallbacks: resolveHostVoidCallback } : {}),
-      ...(supportsDateSnapshots ? { hostDateSnapshots: makeIrHostDateSnapshotResolver(ctx.checker) } : {}),
+      ...(calendarResolvers.hostVoidCallback ? { hostVoidCallbacks: calendarResolvers.hostVoidCallback } : {}),
+      ...(calendarResolvers.hostDateSnapshot ? { hostDateSnapshots: calendarResolvers.hostDateSnapshot } : {}),
       resolveModuleBinding: moduleBindingResolver,
       ...makeIrCheckerSelectionOptions(ctx.checker),
       ...bigIntOperandOption(ctx.checker, ctx.targetProfile.environment !== "javascript"), // (#7525) host-free
@@ -2645,9 +2637,9 @@ export function compileIrPathFunctions(
               loweringPlans.fnctorParameterPreselectionIsCurrent?.() === true,
           }
         : {}),
-      supportsStringArrayLiterals: !ctx.fast && (jsHostExterns || ctx.nativeStrings),
+      supportsStringArrayLiterals: !ctx.fast && ctx.nativeStrings,
       supportsGlobalEval: (call) => runtimeEvalOwnsGlobalEval(ctx, call),
-      ...backendCapabilitySelectionOptions,
+      supportsBackendCapability,
     });
   const integrationPopulation =
     loweringPlans && (!options?.atomicComponent || options?.preparedModuleInitBatch === true)
@@ -2738,7 +2730,7 @@ export function compileIrPathFunctions(
     }
     return owner;
   };
-  const unsupportedHostDateOwnerNames = supportsDateSnapshots
+  const unsupportedHostDateOwnerNames = calendarResolvers.supportsDateSnapshots
     ? new Set<string>()
     : collectSelectedHostDateSnapshotOwners(sourceFile, selected, makeIrHostDateSnapshotResolver(ctx.checker));
   const unsupportedHostDateOwners = new Map<IrUnitId, IrLegacyUnitProjectionEntry>();
@@ -7140,8 +7132,7 @@ export function planIrNativeBufferSurface(
   ctx: CodegenContext,
   sourceFile: ts.SourceFile,
 ): IrNativeBufferSurfacePlan | undefined {
-  const jsHost = projectIrBackendTargetProfile(ctx.targetProfile, { fast: ctx.fast }).allowHostImports;
-  return nativeBufferSurfaceCapability(jsHost, nativeBufferProvidersAvailable(ctx)) === "claim"
+  return nativeBufferSurfaceCapability(nativeBufferProvidersAvailable(ctx)) === "claim"
     ? makeIrNativeBufferSurfacePlan(ctx.checker, sourceFile)
     : undefined;
 }
@@ -7389,11 +7380,6 @@ function makeFromAstResolver(
       const g = ctx.declaredGlobals.get(name);
       if (!g || !g.className) return undefined;
       return { importName: `global_${name}`, className: g.className };
-    },
-    // (#7091) The platform-extern lane's per-class admission — the SAME
-    // predicate the selector was handed in `planIrOverlay`.
-    platformExternClass(className: string): boolean {
-      return irPlatformExternClassPredicate(ctx)?.(className) === true;
     },
     standaloneDomOperation(node: ts.Node) {
       return standaloneDomCapability?.operation(node);

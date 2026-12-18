@@ -2,8 +2,8 @@
 /**
  * (#7364) The one rule for which static RegExp constructions a lane builds, asked by the selector before it claims
  * and by from-ast where it builds (the only gate on a producer without a selector, the Prepared path). A lane builds
- * a construction through the host constructor, or (#7106 lever R) through its in-module engine when the pattern
- * compiles there and, on a lane without the realm RegExp object, the construction's consumer is one the IR lowers.
+ * a construction (#7106 lever R) through its in-module engine when the pattern compiles there and, on a lane without
+ * the realm RegExp object, the construction's consumer is one the IR lowers.
  * Every question has an explicit answer: a lane that does not answer a capability builds nothing with it.
  */
 import { ts } from "../ts-api.js";
@@ -11,11 +11,8 @@ import type { IrBackendTargetCapability } from "./backend/legality.js";
 import { matchRegExpCarrierCall, staticRegExpPair } from "../shared/regexp-static.js";
 import { outermostParenthesized } from "../shared/binding-writes.js";
 
-/** What a lane builds a static RegExp with: its in-module engine, or the host constructor. */
-export type RegExpBuildCapability = Extract<
-  IrBackendTargetCapability,
-  "native-regexp" | "native-regexp-object" | "host-regexp-constructor"
->;
+/** What a lane builds a static RegExp with: its in-module engine, with or without the realm RegExp object. */
+export type RegExpBuildCapability = Extract<IrBackendTargetCapability, "native-regexp" | "native-regexp-object">;
 
 /** The lane's answers; an unanswered question (absent, or not `true`) builds nothing. */
 export interface RegExpBuildAnswers {
@@ -58,14 +55,8 @@ export function nativeStaticRegExpBuilt(expr: ts.Expression, lane: RegExpBuildAn
   return methodReceiver || additionOperand || ts.isExpressionStatement(consumer);
 }
 
-/** Whether the lane builds through the host constructor. */
-export function hostRegExpBuilt(lane: RegExpBuildAnswers | undefined): boolean {
-  return lane?.supportsBackendCapability?.("host-regexp-constructor") === true;
-}
-
 /** The shared admission and representation decision for a literal. */
 export function planRegExpLiteral(expr: ts.Expression, lane: RegExpBuildAnswers | undefined) {
-  if (hostRegExpBuilt(lane)) return "extern";
   if (!nativeStaticRegExpBuilt(expr, lane)) return undefined;
   return realmRegExpLane(lane) ? "ordinary" : "extern";
 }

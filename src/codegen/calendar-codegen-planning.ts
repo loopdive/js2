@@ -349,26 +349,24 @@ export interface IrCalendarResolverPlan {
   readonly hostDateSnapshot?: IrHostDateSnapshotResolver;
 }
 
-/** Share the exact host/standalone resolver selection used by claim and plan. */
+/**
+ * The one resolver selection claim and plan share: the standalone DOM
+ * capability's `addEventListener` callbacks and the standalone clock's Date
+ * snapshots.
+ */
 export function planIrCalendarResolvers(
   checker: ts.TypeChecker,
-  jsHostExterns: boolean,
-  supportsHostDateSnapshots: boolean,
   standaloneDomCapability: IrStandaloneDomCapabilityPlan | undefined,
-  supportsStandaloneClockSnapshots: boolean,
+  supportsDateSnapshots: boolean,
 ): IrCalendarResolverPlan {
-  const supportsStandaloneDomInteraction = standaloneDomCapability?.requiresInteraction === true;
   const baseCallback =
-    jsHostExterns || supportsStandaloneDomInteraction ? makeIrHostVoidCallbackResolver(checker) : undefined;
+    standaloneDomCapability?.requiresInteraction === true ? makeIrHostVoidCallbackResolver(checker) : undefined;
   const hostVoidCallback = baseCallback
-    ? jsHostExterns
-      ? baseCallback
-      : (call: ts.CallExpression) =>
-          standaloneDomCapability?.operation(call)?.importName === "HTMLElement_addEventListener"
-            ? baseCallback(call)
-            : undefined
+    ? (call: ts.CallExpression) =>
+        standaloneDomCapability?.operation(call)?.importName === "HTMLElement_addEventListener"
+          ? baseCallback(call)
+          : undefined
     : undefined;
-  const supportsDateSnapshots = supportsHostDateSnapshots || supportsStandaloneClockSnapshots;
   return {
     supportsDateSnapshots,
     ...(hostVoidCallback ? { hostVoidCallback } : {}),

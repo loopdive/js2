@@ -156,7 +156,7 @@ import {
   closureLiteralDefaultParamStart as plannedClosureDefaultStart,
   closureParameterTypeIsBuildable,
 } from "./select-closure-literal.js";
-import type { IrAmbientClassCallResolver, IrHostVoidCallbackResolver } from "./host-extern.js";
+import type { IrHostVoidCallbackResolver } from "./host-extern.js";
 import type { IrPromiseDelayResolver } from "./promise-delay.js";
 import type { IrRuntimeEvalFunctionAnswers } from "./runtime-eval-boundary-plan.js";
 import {
@@ -168,12 +168,7 @@ import { collectModuleInitPopulation, makeModuleInitSynthetic, MODULE_INIT_UNIT_
 export { collectModuleInitPopulation, makeModuleInitSynthetic, MODULE_INIT_UNIT_NAME } from "./module-init.js";
 
 import { binaryOpCapability, domSurfaceCapability, hostExternCapability, prefixOpCapability } from "./capability.js";
-import {
-  hostRegExpBuilt,
-  nativeStaticRegExpBuilt,
-  regExpLiteralBuilt,
-  type RegExpBuildAnswers,
-} from "./regexp-literal-admission.js";
+import { nativeStaticRegExpBuilt, regExpLiteralBuilt, type RegExpBuildAnswers } from "./regexp-literal-admission.js";
 import { stringUseRefusal } from "./select-string-uses.js";
 import { nativeBufferOperationParts, type IrNativeBufferSurfacePlan } from "./native-buffer-surface.js";
 import type { IrStandaloneDomCapabilityPlan, IrStandaloneDomOperation } from "./dom-capability.js";
@@ -765,8 +760,6 @@ export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGenerator
   readonly forInHeadValueIsDynamicCarrier?: boolean;
   /** (#3214 A+B1) Checker-backed imports; omitted by host-free and bare selector callers. */
   readonly importedFunctions?: IrImportedFunctionResolver;
-  /** (#3657) Checker-certified class-member calls to same-file primitive host stubs. */
-  readonly ambientClassCalls?: IrAmbientClassCallResolver;
   /**
    * (#3214 B2) Checker-certified direct ambient `addEventListener` callback
    * sites. Omitted in host-free modes and bare selector callers so arrows do
@@ -3175,16 +3168,13 @@ function concreteDynamicAssignmentOperandIsBuildable(candidate: ts.Expression): 
  * (#7117) Has `recv.<name>(…arity args)` on a dynamic receiver an exact
  * lowering on this lane? A user method name with at most one argument takes
  * the generic `__ir_dyn_method_call_N` → `__extern_method_call` (open
- * `$Object` / instance / closure dispatch). Off the host lanes a built-in
- * prototype method name — and any wider call — needs brand dispatch: the
- * native runtime answers `undefined` for a primitive or vec receiver
- * (`list.join(", ")` measured), so it takes the per-(method, arity) wrapper
- * built from legacy's emitters. A host lane keeps its generic JS call
- * (`host-dynamic-method-call`) for at most one argument.
+ * `$Object` / instance / closure dispatch). A built-in prototype method name —
+ * and any wider call — needs brand dispatch: the native runtime answers
+ * `undefined` for a primitive or vec receiver (`list.join(", ")` measured), so
+ * it takes the per-(method, arity) wrapper built from legacy's emitters.
  */
 function dynamicMethodCallIsAdmitted(name: string, arity: number): boolean {
-  if (!irDynamicMethodCallNeedsWrapper(name, arity) || dynamicMethodCallTakesWrapper(name, arity)) return true;
-  return arity <= 1 && currentSelectionOptions?.supportsBackendCapability?.("host-dynamic-method-call") === true;
+  return !irDynamicMethodCallNeedsWrapper(name, arity) || dynamicMethodCallTakesWrapper(name, arity);
 }
 
 /** (#7119) Does `recv.<name>(…arity args)` on a dynamic receiver lower through the brand-dispatch wrapper? */
@@ -9065,15 +9055,6 @@ const SELECTOR_REGEXP_LANE: RegExpBuildAnswers = {
   isLibOnlyBinding: selectorSeesLibOnlyBinding,
 };
 
-/**
- * Is the host RegExp (`env.RegExp_new`, the `RegExp` extern class) unavailable
- * on this lane? Every RegExp construct the IR would lower through it — a
- * literal, `new RegExp(…)`, a method on a RegExp value — refuses then.
- */
-function hostRegExpUnavailable(): boolean {
-  return !hostRegExpBuilt(SELECTOR_REGEXP_LANE);
-}
-
 /** (#7106 levers R2, S2) A read of a match result: an `.exec` call's, or a `regexp-match` slot's. */
 function isRegExpMatchRead(expr: ts.Expression): expr is ts.PropertyAccessExpression | ts.ElementAccessExpression {
   if (!ts.isPropertyAccessExpression(expr) && !ts.isElementAccessExpression(expr)) return false;
@@ -11895,7 +11876,7 @@ function phase1NewExpression(
     }
     return true;
   }
-  if (ctorName === "RegExp" && isAmbientConstructor && hostRegExpUnavailable()) {
+  if (ctorName === "RegExp" && isAmbientConstructor) {
     return (
       nativeStaticRegExpBuilt(expr, SELECTOR_REGEXP_LANE) ||
       capabilityNo("regexp-constructor-unsupported", "expr-new-regexp-target", expr)
@@ -11946,7 +11927,8 @@ function phase1NewExpression(
     if (!isAmbientConstructor) {
       return capabilityNo("constructor-resolution-unsupported", "expr-new-date-identity", expr.expression);
     }
-    if (currentSelectionOptions?.supportsBackendCapability?.("host-date-snapshot") === false) {
+    // The snapshot resolver is present exactly on a lane with a clock (the standalone clock capability).
+    if (!currentSelectionOptions?.hostDateSnapshots) {
       return capabilityNo("date-constructor-unsupported", "expr-new-date-target", expr);
     }
     if (currentSubjectIsModuleInit && !hostDateSnapshot) {
@@ -12870,10 +12852,7 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
       // places it. (#7014) Every other method (`(/a/g).toString()`), a
       // non-string subject and all other shapes keep the target-capability
       // refusal; claimed, they hit from-ast's capability-violation assert.
-      if (
-        currentSelectionOptions?.isRegExpExpression?.(expr.expression.expression) === true &&
-        hostRegExpUnavailable()
-      ) {
+      if (currentSelectionOptions?.isRegExpExpression?.(expr.expression.expression) === true) {
         const call = matchRegExpCarrierCall(expr);
         if (
           call !== undefined &&
@@ -13185,8 +13164,6 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
     if (isUnpreparedAsyncCallee(expr, scope, currentAsyncDeclNames, currentSelectionOptions)) {
       return shapeNo("expr-async-callee-not-awaited", expr);
     }
-    if (currentSelectionOptions?.ambientClassCalls?.(expr))
-      return expr.arguments.every((arg) => isPhase1Expr(arg, scope, localClasses));
     // (#3214 A+B1) A checker-certified imported direct call is a stable
     // in-module funcMap target, not an external call.  Bare top-level function
     // identifiers are accepted ONLY at the exact FunctionTypeNode argument

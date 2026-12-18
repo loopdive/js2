@@ -15,7 +15,6 @@ import type { BlockFunctionHomes } from "./annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../frontend/boolean-return-boundary.js";
 import { completesWithUndefined } from "../frontend/eval/script.js";
 import {
-  checkerAny,
   checkerScalar,
   nativeDynamicLane,
   type ProgramDynamicContracts,
@@ -230,15 +229,11 @@ function lowerUnitOnce(
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
     preparedAsyncAwaitSite: (awaitExpression) => {
-      const host = input.policy.backend === "wasmgc" && input.policy.target === "host";
-      const resultType =
-        (host ? checkerAny(input.checker, awaitExpression) : undefined) ??
-        checkerScalar(input.checker, awaitExpression);
-      const operandType = (host ? checkerAny(input.checker, awaitExpression.expression) : undefined) ??
-        checkerScalar(input.checker, awaitExpression.expression) ?? {
-          kind: "val" as const,
-          val: { kind: "externref" as const },
-        };
+      const resultType = checkerScalar(input.checker, awaitExpression);
+      const operandType = checkerScalar(input.checker, awaitExpression.expression) ?? {
+        kind: "val" as const,
+        val: { kind: "externref" as const },
+      };
       return resultType ? { resultType, operandType } : null;
     },
     ...family?.resolver,
@@ -382,11 +377,7 @@ export function liftSourceToPrimitiveHelpers(
   return { functions: liftToPrimitiveHelpers(functions, host, legalize), provenance: host.liftedUnitProvenance };
 }
 
-const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({
-  backend: "wasmgc",
-  target: "standalone",
-  allowHostImports: false,
-});
+const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({ backend: "wasmgc", target: "standalone" });
 const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new Set([
   "number-to-string",
   "native-dynamic-to-number",
