@@ -19,7 +19,7 @@ import {
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { createDataElement, emptyArray } from "./dynamic-array-like.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { iterResult } from "./dynamic-generators.js";
+import { doneResult, iterResult } from "./dynamic-generators.js";
 import { successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -119,12 +119,8 @@ function stepValue(
 
 /** CreateIterResultObject(`undefined`, true) into `result`. */
 function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
-  const [value, done] = [b.fresh(), b.fresh()];
-  return [
-    b.intrinsic(instr, "js.value.undefined", [], value),
-    booleanConst(true, done),
-    ...iterResult(b, instr, value, done, result),
-  ];
+  const value = b.fresh();
+  return [b.intrinsic(instr, "js.value.undefined", [], value), ...doneResult(b, instr, value, result)];
 }
 
 /**

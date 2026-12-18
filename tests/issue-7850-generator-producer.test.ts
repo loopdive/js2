@@ -164,7 +164,7 @@ describe("#7850 generator producer", () => {
     ]);
   });
 
-  it("refuses yield* as body-shape-rejected", () => {
+  it("refuses a yield* outside the Prepared lane's iteration protocol as body-shape-rejected (#8139)", () => {
     const code = "function* star(inner: any) { yield* inner; return; }";
     expect(produce({ code, params: [EXTERNREF], returns: null })).toBe("body-shape-rejected");
   });
