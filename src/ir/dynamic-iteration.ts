@@ -54,8 +54,9 @@ export function iterateDynamic(
 /**
  * (#8139) `yield* iterable` in a generator (YieldExpression : yield * AssignmentExpression): GetIterator, then a loop
  * whose step passes what the generator received to the inner iterator's `next`, `throw` or `return`, as the generator
- * was resumed (`IR_DYN_ITERATOR_DELEGATE`), and while that result is not done, yields it as it is (`gen.delegate`). The
- * done result's `value` is the answer, which `complete` returns from the generator where it answered a `return`.
+ * was resumed (`IR_DYN_ITERATOR_DELEGATE`), and while that result is not done, yields it as it is (a delegating
+ * `gen.yield`). The done result's `value` is the answer, which `complete` returns from the generator where it answered
+ * a `return`.
  */
 export function delegateDynamic(
   builder: IrFunctionBuilder,
@@ -75,12 +76,14 @@ export function delegateDynamic(
   const cond = builder.collectBodyInstrs(() => {
     const args = [record, builder.emitSlotRead(mode), builder.emitSlotReadAs(received, irDynamic())];
     builder.emitSlotWrite(answer, builder.emitCall(irRuntimeFuncRef(IR_DYN_ITERATOR_DELEGATE), args, irDynamic()));
-    const done = builder.emitDynTruthy(dynamicNamedPropertyRead(builder, readAnswer(), "done"));
+    const done = builder.emitDynTruthy(dynamicNamedPropertyRead(readAnswer(), "done", { builder }));
     proceed = builder.emitUnary("i32.eqz", done, i32);
   });
-  const body = builder.collectBodyInstrs(() => builder.emitGenDelegate(readAnswer(), received, mode));
+  const body = builder.collectBodyInstrs(() =>
+    builder.emitGenYield(readAnswer(), { receivedSlot: received, modeSlot: mode }),
+  );
   builder.emitWhileLoop({ cond, condValue: proceed!, body });
-  const value = dynamicNamedPropertyRead(builder, readAnswer(), "value");
+  const value = dynamicNamedPropertyRead(readAnswer(), "value", { builder });
   const returned = builder.emitBinary("i32.eq", builder.emitSlotRead(mode), modeConst(RESUME_MODE.return), i32);
   builder.emitIfStmt({ cond: returned, then: builder.collectBodyInstrs(() => complete(value)), else: [] });
   return value;

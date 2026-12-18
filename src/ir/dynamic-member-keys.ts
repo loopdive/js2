@@ -56,11 +56,13 @@ export function dynamicIndexRead(builder: IrFunctionBuilder, recv: IrValueId, in
 }
 
 /** `recv.<propName>` through the dynamic reader, the name boxed as a string key. */
-export function dynamicNamedPropertyRead(builder: IrFunctionBuilder, recv: IrValueId, propName: string): IrValueId {
-  return builder.emitDynMemberGet(
-    recv,
-    builder.emitBox(builder.emitStringConst(propName), irDynamic(JS_TAG_IDS.String)),
-  );
+export function dynamicNamedPropertyRead(
+  recv: IrValueId,
+  propName: string,
+  { builder }: Pick<MemberKeyContext, "builder">,
+): IrValueId {
+  const key = builder.emitBox(builder.emitStringConst(propName), irDynamic(JS_TAG_IDS.String));
+  return builder.emitDynMemberGet(recv, key);
 }
 
 function preparedIteratorKey(expr: ts.Expression, cx: MemberKeyContext): boolean {

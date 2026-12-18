@@ -24,12 +24,12 @@ import { arrayIteratorNext } from "./dynamic-array-iterators.js";
 import { collectionIteratorNext } from "./dynamic-collection-iterators.js";
 import { stringIteratorNext } from "./dynamic-string-iterators.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { generatorMethod, iterResult } from "./dynamic-generators.js";
+import { doneResult, generatorMethod } from "./dynamic-generators.js";
 import { attempt, callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, holdsIteratorPrototype, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
 export interface IteratorRecord {
@@ -68,7 +68,7 @@ export const heldIteratorNexts = (program: LegalizationProgram): readonly Iterat
   );
 
 /** A method of the iterator protocol: (#8139) a `yield*` calls each, by the mode its generator was resumed in. */
-type ProtocolMethod = keyof typeof RESUME_MODE;
+export type ProtocolMethod = keyof typeof RESUME_MODE;
 
 /**
  * The built-in methods the protocol's `name` runs in place (the realm's caller holds such a method only where the
@@ -307,12 +307,6 @@ export function forEachIteratorValue(
   ];
 }
 
-/** (#8139) The done result of `value` a `yield*` answers where its iterator has no `return`. */
-const doneResult = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] => {
-  const done = b.fresh();
-  return [booleanConst(true, done), ...iterResult(b, instr, value, done, result)];
-};
-
 /** (#8139) The protocol violation of a `yield*` whose iterator has no `throw`, after `close` closed it. */
 const missingThrow = (b: ObjectStaticBuilders, instr: IrInstr, close: IrInstr[], result: IrValueId): IrInstr[] => [
   ...close,
@@ -360,7 +354,8 @@ export function delegateStep(
 
 /**
  * (#8139) The step of a `yield*` over a default array iterator ({@link defaultIteratorMethod}) resumed by `throw` or
- * `return`, which it has neither of: the protocol violation, or the done result of `received`.
+ * `return`, which it has neither of: the protocol violation after its close, or the done result of `received`. A
+ * method the program defined on its chain is the run-time abort.
  */
 export function delegateDefaultStep(
   b: ObjectStaticBuilders,
@@ -370,13 +365,13 @@ export function delegateDefaultStep(
   received: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const close = closeDefaultIterator(b, instr, what) ?? [];
-  if (name === "return") return [...close, ...doneResult(b, instr, received, result)];
-  const read = defaultIteratorMethod(
-    b,
-    instr,
-    "throw",
-    `${what} delegating to an iterator whose \`throw\` the program defined`,
-  );
-  return [...(read ?? []), ...missingThrow(b, instr, close, result)];
+  const read = (method: typeof name): IrInstr[] =>
+    defaultIteratorMethod(
+      b,
+      instr,
+      method,
+      `${what} delegating to an iterator whose \`${method}\` the program defined`,
+    ) ?? [];
+  if (name === "return") return [...read("return"), ...doneResult(b, instr, received, result)];
+  return [...read("throw"), ...missingThrow(b, instr, closeDefaultIterator(b, instr, what) ?? [], result)];
 }

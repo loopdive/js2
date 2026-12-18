@@ -9,21 +9,14 @@
  * code and a value): every way into it (normal end, `return`, `break`/`continue` past it, a throw, a `return(v)`)
  * arrives with its own code, and after the `finally` body the code selects the continuation.
  *
- * (#8139) A `yield*`'s yield of its inner iterator's result object (`gen.delegate`) is protected by a handler of its
- * own, whose entry and return entry deliver `throw(e)` and `return(v)` to the inner iterator instead of the generator.
+ * (#8139) A `yield*`'s yield of its inner iterator's result object (a `gen.yield` with a `delegation`) is protected by
+ * a handler of its own, whose entry and return entry deliver `throw(e)` and `return(v)` to the inner iterator instead
+ * of the generator.
  */
 
 import { enclosingHandler, type IrAsyncResumeValue } from "./core/async-plan.js";
-import {
-  irVal,
-  type IrInstr,
-  type IrInstrGenDelegate,
-  type IrInstrTry,
-  type IrLabelId,
-  type IrType,
-  type IrValueId,
-} from "./nodes.js";
-import type { GraphHandler, GraphState, SuspendCause } from "./suspending-state-graph.js";
+import { irVal, type IrInstr, type IrInstrGenYield, type IrInstrTry, type IrLabelId, type IrValueId } from "./nodes.js";
+import type { GraphHandler, GraphState } from "./suspending-state-graph.js";
 import { RESUME_MODE } from "../shared/contracts/frame-auxiliaries.js";
 import {
   I32,
@@ -87,7 +80,6 @@ export abstract class TryRegionGraph extends StateGraphCore {
   private readonly finallies: Finally[] = [];
 
   protected abstract walk(instrs: readonly IrInstr[]): void;
-  protected abstract suspendTo(state: GraphState, cause: SuspendCause, result: IrValueId, resultType: IrType): void;
 
   protected bindLabel(label: IrLabelId, targets: LabelTargets): void {
     this.labels.set(label, { ...targets, finallies: this.finallies.length });
@@ -140,17 +132,16 @@ export abstract class TryRegionGraph extends StateGraphCore {
   }
 
   /**
-   * (#8139) A `yield*`'s yield of its inner result object, whose resumption a handler of its own protects: `next(v)`,
-   * `throw(e)` (the handler's entry) and `return(v)` (its return entry) each write the value they send and their resume
-   * mode to the instruction's slots, then continue after it.
+   * (#8139) A `yield*`'s yield of its inner result object (`suspend`), whose resumption a handler of its own protects:
+   * `next(v)`, `throw(e)` (the handler's entry) and `return(v)` (its return entry) each write the value they send and
+   * their resume mode to the delegation's slots, then continue after it.
    */
-  protected delegate(instr: IrInstrGenDelegate): void {
+  protected delegate(delegation: NonNullable<IrInstrGenYield["delegation"]>, suspend: () => void): void {
     const outer = this.handler;
     const handler = this.newHandler(outer, true);
     const slots = this.slots;
     this.handler = handler.id;
-    const yielded = this.resolve(instr.operand);
-    this.suspendTo(this.current!, { cause: "yield", yielded, delegated: true }, this.fresh(EXTERNREF), EXTERNREF);
+    suspend();
     this.handler = outer;
     const exit = new Join();
     const entries = [
@@ -159,8 +150,8 @@ export abstract class TryRegionGraph extends StateGraphCore {
       [handler.returnEntry!, RESUME_MODE.return],
     ] as const;
     for (const [entry, mode] of entries) {
-      this.writeSlot(instr.receivedSlot, this.enterHandler(entry, slots));
-      this.writeSlot(instr.modeSlot, this.constant({ kind: "i32", value: mode }, I32));
+      this.writeSlot(delegation.receivedSlot, this.enterHandler(entry, slots));
+      this.writeSlot(delegation.modeSlot, this.constant({ kind: "i32", value: mode }, I32));
       this.arrive(exit);
     }
     this.enter(exit);

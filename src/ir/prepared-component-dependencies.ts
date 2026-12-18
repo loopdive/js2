@@ -673,7 +673,6 @@ function implicitSupportRequirement(
         : `${instr.kind} resolves host/runtime callables or globals without explicit symbolic refs`;
     case "gen.start":
     case "gen.yield":
-    case "gen.delegate":
     case "await":
     case "async.return":
     case "async.throw":

@@ -1664,7 +1664,6 @@ function collectUses(instr: IrBlock["instrs"][number]): readonly IrValueId[] {
     case "await":
     case "gen.start":
     case "gen.yield":
-    case "gen.delegate":
       return [instr.operand];
     case "async.return":
       return [instr.value];
@@ -2163,7 +2162,6 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   await: { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
   "gen.start": { skip: "resolver-typed: split into a generator plan start suspend before lowering (#7850)" },
   "gen.yield": { skip: "resolver-typed: split into a generator plan yield suspend before lowering (#7850)" },
-  "gen.delegate": { skip: "resolver-typed: split into a generator plan yield suspend before lowering (#8139)" },
   "async.return": { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
   "async.throw": { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
 

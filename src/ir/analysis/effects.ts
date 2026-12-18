@@ -235,11 +235,6 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
       fx.readsHeap = true;
       fx.writesHeap = true;
       fx.control = true;
-      break;
-    case "gen.delegate":
-      fx.readsHeap = true;
-      fx.writesHeap = true;
-      fx.control = true;
       for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
       break;
     // Generator ops read/write the function-level buffer/pendingThrow slots
@@ -697,8 +692,8 @@ export function stateSlotsOf(instr: IrInstr): readonly number[] {
       return instr.catchClause && instr.catchClause.payloadSlot >= 0 ? [instr.catchClause.payloadSlot] : [];
     case "switch":
       return [instr.discSlot];
-    case "gen.delegate":
-      return [instr.receivedSlot, instr.modeSlot];
+    case "gen.yield":
+      return instr.delegation ? [instr.delegation.receivedSlot, instr.delegation.modeSlot] : [];
     default:
       return [];
   }

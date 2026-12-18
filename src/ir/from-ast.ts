@@ -6302,8 +6302,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
       }
       // (#7292) A script-var vec's named property (an expando, `a.index`):
       // the boxed vec through the dynamic reader, as legacy reads it.
-      if (isScriptVarVec(expr.expression, cx))
-        return dynamicNamedPropertyRead(cx.builder, boxVecToDynamic(recv, cx), propName);
+      if (isScriptVarVec(expr.expression, cx)) return dynamicNamedPropertyRead(boxVecToDynamic(recv, cx), propName, cx);
       demoteToLegacy(
         "property-access-unsupported",
         `ir/from-ast: .${propName} on vec not in slice 13 (${cx.funcName})`,
@@ -6333,7 +6332,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
         `ir/from-ast: .name of a logical-assignment NamedEvaluation target is a legacy static fold (${cx.funcName})`,
       );
     }
-    return dynamicNamedPropertyRead(cx.builder, recv, propName);
+    return dynamicNamedPropertyRead(recv, propName, cx);
   }
   // (#7106 S1c) A raw externref receiver — the catch binding (`err.name`), a
   // #7128 open carrier, a host handle — is the host carrier unboxed: box it
@@ -6341,7 +6340,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   // `__any_from_extern` on gc) and take the same unified reader. Admitted by
   // the selector for catch bindings and open carriers only.
   if (isRawExternrefReceiver(recvType, cx)) {
-    return dynamicNamedPropertyRead(cx.builder, cx.builder.emitBox(recv, irDynamic()), propName);
+    return dynamicNamedPropertyRead(cx.builder.emitBox(recv, irDynamic()), propName, cx);
   }
 
   demoteToLegacy(
@@ -7236,11 +7235,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
     const carrier = memberCarrier(recv, expr.expression, cx);
     if (!isStringLitKey)
       return cx.builder.emitDynMemberGet(carrier, emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx));
-    return dynamicNamedPropertyRead(
-      cx.builder,
-      carrier,
-      (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text,
-    );
+    return dynamicNamedPropertyRead(carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
   }
 
   // (#3565) DESIGNED slice-12 residual demote — an element READ on a
@@ -10663,17 +10658,20 @@ function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId {
 }
 
 /**
- * (#8139) `yield* operand` delegates to the iterator of its operand on the Prepared lane's carrier, in a program that
- * iterates by the protocol (`delegateDynamic`); a `return(v)` the inner iterator completes returns from the generator,
- * as an early `return` does.
+ * (#8139) `yield* operand` delegates to the iterator of its operand on the Prepared lane's carrier (a primitive boxed,
+ * so that GetIterator answers for it as for-of's does), in a program that iterates by the protocol (`delegateDynamic`);
+ * a `return(v)` the inner iterator completes returns from the generator, as an early `return` does.
  */
 function lowerYieldStar(operand: ts.Expression, cx: LowerCtx): IrValueId {
-  const iterable = preparedIterable(lowerExpr(operand, cx, irVal({ kind: "externref" })), operand, cx);
-  if (iterable === undefined || cx.resolver?.iteratesByProtocol?.() !== true)
+  if (!functionObjects.onPreparedDynamicLane(cx.resolver) || cx.resolver?.iteratesByProtocol?.() !== true)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: yield* outside the iteration protocol in ${cx.funcName}`);
   if (cx.noEarlyReturn)
     demoteToLegacy("return-type-legacy-coupling", `ir/from-ast: yield* across iterator cleanup in ${cx.funcName}`);
-  return delegateDynamic(cx.builder, iterable, (value) => cx.builder.emitEarlyReturn(coerceReturnValue(value, cx)));
+  const value = lowerExpr(operand, cx, irVal({ kind: "externref" }));
+  const iterable = functionObjects.dynamicStoreOperand(value, operand, functionObjectLoweringHost(cx), "iterable");
+  return delegateDynamic(cx.builder, iterable, (returned) =>
+    cx.builder.emitEarlyReturn(coerceReturnValue(returned, cx)),
+  );
 }
 
 /**
@@ -10874,10 +10872,13 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const iterableT = cx.builder.typeOf(iterableV);
   // (#7839, #7953, #8113) A dynamic value iterates as the realm array it must be; its head is any declaration or
-  // assignment target.
-  const dynamicIterable = preparedIterable(iterableV, stmt.expression, cx);
-  if (dynamicIterable !== undefined) {
-    lowerForOfDynamic(stmt, cx, dynamicIterable);
+  // assignment target. (#8129) A string iterates as one, on the carrier, by the realm's String iterator.
+  if (
+    (iterableT.kind === "dynamic" || iterableT.kind === "string") &&
+    functionObjects.onPreparedDynamicLane(cx.resolver)
+  ) {
+    const host = functionObjectLoweringHost(cx);
+    lowerForOfDynamic(stmt, cx, functionObjects.dynamicStoreOperand(iterableV, stmt.expression, host, "iterable"));
     return;
   }
 
@@ -11949,17 +11950,6 @@ function lowerForOfIterFromExternrefValue(
     loopLabel,
   });
   joinScopeStringEncodingFacts(cx.scope, [loopScope]);
-}
-
-/**
- * The iterable `value` (lowered from `expr`) on the Prepared lane's carrier: a dynamic value, or (#8129) a string, which
- * the realm's String iterator iterates; undefined for any other value, or on another lane.
- */
-function preparedIterable(value: IrValueId, expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
-  const kind = cx.builder.typeOf(value).kind;
-  if ((kind !== "dynamic" && kind !== "string") || !functionObjects.onPreparedDynamicLane(cx.resolver))
-    return undefined;
-  return functionObjects.dynamicStoreOperand(value, expr, functionObjectLoweringHost(cx), "iterable");
 }
 
 /**

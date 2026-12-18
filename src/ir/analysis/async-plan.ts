@@ -91,7 +91,6 @@ const UNLOWERED_SUSPENDING_CONTROL: ReadonlySet<IrInstr["kind"]> = new Set([
   "async.throw",
   "gen.start",
   "gen.yield",
-  "gen.delegate",
 ]);
 
 function isNonNegativeSafeInteger(value: unknown): value is number {

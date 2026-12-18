@@ -3543,7 +3543,6 @@ export function lowerIrFunctionBody<S, Slot>(
       }
       case "gen.start":
       case "gen.yield":
-      case "gen.delegate":
         // invariant (producer-promise): the generator producer turns these into plan suspends (#7850).
         throw new Error(`ir/lower: ${instr.kind} in ${func.name} was not split into a generator plan`);
       // (#4070) Exhaustiveness gate — the highest-severity one in the IR.
@@ -3933,7 +3932,6 @@ function collectIrUses(instr: IrInstr): readonly IrValueId[] {
     case "await":
     case "gen.start":
     case "gen.yield":
-    case "gen.delegate":
       return [instr.operand];
     case "async.return":
       return [instr.value];

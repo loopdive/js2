@@ -30,6 +30,7 @@ import {
   delegateStep,
   iteratorStep,
   type CloseCompletion,
+  type ProtocolMethod,
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -220,16 +221,12 @@ export const dynamicIteratorClose = (b: ObjectStaticBuilders, instr: Call): IrIn
 export const dynamicIteratorCloseThrow = (b: ObjectStaticBuilders, instr: Call): IrInstr[] => close(b, instr, "throw");
 
 /** `arm` of the resume mode `mode` holds (`RESUME_MODE`). */
-function byMode(
-  b: ObjectStaticBuilders,
-  mode: IrValueId,
-  arm: (name: keyof typeof RESUME_MODE) => IrInstr[],
-): IrInstr[] {
+function byMode(b: ObjectStaticBuilders, mode: IrValueId, arm: (name: ProtocolMethod) => IrInstr[]): IrInstr[] {
   const test: CodeTest = (value) => {
     const [code, is] = [b.fresh(), b.fresh()];
     return { instrs: [i32Const(value, code), booleanOf("i32.eq", mode, code, is)], is };
   };
-  return byCode(Object.entries(RESUME_MODE) as [keyof typeof RESUME_MODE, number][], test, arm);
+  return byCode(Object.entries(RESUME_MODE) as [ProtocolMethod, number][], test, arm);
 }
 
 /** A `yield*`'s `next` over a default iterator's walk: the result of its step's value, or the done result. */
@@ -259,7 +256,7 @@ function indexedDelegateNext(b: ObjectStaticBuilders, instr: IrInstr, slots: Ite
 export function dynamicIteratorDelegate(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [iteration, mode, received] = instr.args as [IrValueId, IrValueId, IrValueId];
   const slots = slotsOf(b, iteration);
-  const step = (family: IteratedFamily, name: keyof typeof RESUME_MODE): IrInstr[] => {
+  const step = (family: IteratedFamily, name: ProtocolMethod): IrInstr[] => {
     if (family !== "iterator") {
       if (name === "next") return indexedDelegateNext(b, instr, slots, family);
       const answer = b.fresh();

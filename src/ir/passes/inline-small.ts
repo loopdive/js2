@@ -839,8 +839,7 @@ export function renameDirectOperands(inst: IrInstr, rename: ReadonlyMap<IrValueI
     }
     case "await":
     case "gen.start":
-    case "gen.yield":
-    case "gen.delegate": {
+    case "gen.yield": {
       const operand = mapId(rename, inst.operand);
       return operand === inst.operand ? inst : { ...inst, operand };
     }

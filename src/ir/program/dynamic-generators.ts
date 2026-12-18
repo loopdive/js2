@@ -15,7 +15,7 @@ import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 
 /** CreateIterResultObject(`value`, `done`) (§7.4.14) into `result`; `done` is a Boolean `i32`. */
 export function iterResult(
@@ -37,6 +37,12 @@ export function iterResult(
     ...define("value", value),
     ...define("done", boxed),
   ];
+}
+
+/** CreateIterResultObject(`value`, true) into `result`. */
+export function doneResult(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+  const done = b.fresh();
+  return [booleanConst(true, done), ...iterResult(b, instr, value, done, result)];
 }
 
 /**

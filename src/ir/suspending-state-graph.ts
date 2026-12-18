@@ -99,7 +99,6 @@ export const STATE_GRAPH_CONTROL: ReadonlySet<IrInstr["kind"]> = new Set([
   "early.return",
   "try",
   "throw",
-  "gen.delegate",
 ]);
 
 class StateGraphBuilder extends TryRegionGraph {
@@ -157,11 +156,13 @@ class StateGraphBuilder extends TryRegionGraph {
   private suspend(instr: IrInstr, cause: SuspendCause, state: GraphState): void {
     const { result, resultType } = instr;
     if (result === null || resultType === null || !this.emitter.resumes(resultType)) refuse();
-    this.suspendTo(state, cause, result, resultType);
+    const suspended = (): void => this.suspendTo(state, cause, result, resultType);
+    if (instr.kind === "gen.yield" && instr.delegation) this.delegate(instr.delegation, suspended);
+    else suspended();
   }
 
   /** End `state` in a suspend of `cause` and continue in its resumed state, which binds `result`. */
-  protected suspendTo(state: GraphState, cause: SuspendCause, result: IrValueId, resultType: IrType): void {
+  private suspendTo(state: GraphState, cause: SuspendCause, result: IrValueId, resultType: IrType): void {
     const next = this.newState({ value: result, type: resultType, source: "fulfilled" });
     this.needReturnEntry();
     const terminator: IrAsyncTerminator = {
@@ -219,9 +220,6 @@ class StateGraphBuilder extends TryRegionGraph {
         break;
       case "throw":
         this.end({ kind: "reject", reason: this.resolve(instr.value) });
-        break;
-      case "gen.delegate":
-        this.delegate(instr);
         break;
       default:
         refuse();

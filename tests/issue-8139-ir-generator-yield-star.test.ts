@@ -15,7 +15,7 @@ import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
 import { irDynamic } from "../src/ir/nodes.js";
 import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalization.js";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -138,6 +138,60 @@ for (var v of loop(4)) r.push(v);
 var out = r.join();`,
         true,
         runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
+    "over a default array iterator: return(v) answers the done result, throw(e) its TypeError after the close",
+    async () =>
+      agreesWithNode(
+        `${show}var r = [];
+function* g() { var x = yield* [1, 2]; r.push("x=" + x); }
+var it = g(); r.push(show(it.next()), show(it.return(7)), show(it.next()));
+function* t() { yield* [1]; }
+it = t(); it.next();
+try { it.throw(new Error("boom")); } catch (e) { r.push(e instanceof TypeError); }
+var out = r.join();`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
+    "a yield* of a primitive leaves a method or class generator's program compiled; a Number's GetIterator aborts",
+    async () => {
+      await agreesWithNode(
+        `var o = { *bad() { yield* false; }, ok: 3 };
+class C { *bad() { yield* 1; } }
+function* h() { yield* "ab"; }
+var r = [o.ok, typeof C];
+for (var w of h()) r.push(w);
+var out = r.join();`,
+        true,
+        runnerOptions(),
+      );
+      await abortsAtRunTime(
+        `function* g() { yield* 1; }
+try { g().next(); } catch (e) {}`,
+        runnerOptions(),
+        "iteration over a number",
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "a return the program defined on a default iterator's chain is the run-time abort of the delegation",
+    async () =>
+      abortsAtRunTime(
+        `var ArrayIteratorPrototype = Object.getPrototypeOf([][Symbol.iterator]());
+Object.getPrototypeOf(ArrayIteratorPrototype).return = function () { return {}; };
+function* g() { yield* [1, 2]; }
+var it = g(); it.next(); it.return(5);`,
+        runnerOptions(),
+        "iteration delegating to an iterator whose \`return\` the program defined",
       ),
     SLOW,
   );
