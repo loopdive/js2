@@ -305,14 +305,16 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
- * `Promise`, whose resolving functions the program calls as values.
+ * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
+ * without `new` is the caller's named abort.
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
   objects.methodValues.size > 0 ||
   objects.realmFamilies.has("function") ||
   objects.realmFamilies.has("reflect") ||
-  objects.realmFamilies.has("promise");
+  objects.realmFamilies.has("promise") ||
+  objects.realmFamilies.has("intl");
 
 /** Whether `families` hold iterator objects of any kind. */
 const holdsIteratorObjects = (families: ReadonlySet<RealmFamily>): boolean =>

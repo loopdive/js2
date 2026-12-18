@@ -111,14 +111,16 @@ export function bodyReferencesOwnThis(node: ts.Node): boolean {
  * it as a value. A use stays inside only as the left operand of `instanceof`, or as the object of a static property
  * access whose name is not in `globalAliases` (`this.globalThis` is the object again) that is read or written, never
  * invoked: not the callee of a call, `new` or tagged template (`this.valueOf()` returns the receiver; `this.m()` hands
- * it to `m`), nor the object of a `.call` / `.apply`. A direct `eval` escapes: its text may do anything with `this`.
+ * it to `m`), nor the object of a `.call` / `.apply`. A direct `eval` escapes: its text may do anything with `this`,
+ * unless it is one of `inertEvals`, whose text never runs (#8134).
  */
 export function ownThisEscapes(
   scope: ts.FunctionLikeDeclaration | ts.SourceFile,
   globalAliases: ReadonlySet<string>,
+  inertEvals: ReadonlySet<ts.Node> = new Set(),
 ): boolean {
   const escapes = (use: ts.Expression): boolean =>
-    use.kind !== ts.SyntaxKind.ThisKeyword || receiverValueEscapes(use, globalAliases);
+    use.kind === ts.SyntaxKind.ThisKeyword ? receiverValueEscapes(use, globalAliases) : !inertEvals.has(use);
   const roots = ts.isSourceFile(scope)
     ? [scope]
     : [...scope.parameters.map((parameter) => parameter.initializer), scope.body];

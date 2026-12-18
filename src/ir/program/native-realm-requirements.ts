@@ -4,7 +4,7 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
-import { globalObjectEnumeration, realmGlobalMayHold } from "./builtin-prototype-keys.js";
+import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
@@ -524,9 +524,10 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     ]),
     throws: ["%RangeError%"],
   },
-  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone.
-  ...REALM_OBJECT_ROWS.map(({ name }): HeldFamily => {
-    const members = familyIntrinsics([name]);
+  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
+  // with it (%Intl%'s services with their getters).
+  ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
+    const members = [...new Set([...familyIntrinsics([name]), ...rowsHeldWith(id)])];
     if (name === "Math")
       return {
         members,
