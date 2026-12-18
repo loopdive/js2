@@ -61466,6 +61466,40 @@
       },
       "compilerPath": "prepared-ir",
       "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-18T18:41:06.929Z",
+      "sourceRevision": "36a957f7d32ca5f45e4afdb1e5410152c1e33cbb",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.16914066624454088,
+            "dynamic": 0.16354313120678396
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-18T18:53:46.543Z",
+      "sourceRevision": "365267bb512368c8bb900903dabf0b11b9b3a480",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.12510876605067445,
+            "dynamic": 0.1770141391328084
+          }
+        }
+      }
     }
   ]
 }
