@@ -11,13 +11,12 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
 import { ARRAY_ID } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
+import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { constructOr } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { article, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 const FROM = "Array.from";
@@ -133,10 +132,9 @@ const fromArrayLike =
   };
 
 /**
- * GetMethod(`items`, @@iterator) by the kind of `items` (§23.1.2.1 steps 4-5, (#8098) §23.2.2.1 steps 5-6): an
- * object (a function too) by its `@@iterator` (`iteratorMethodOf`), `iterated` over its values or `arrayLike` of it;
- * `undefined` and `null` are GetMethod's TypeError; a String's code points and a primitive's wrapper are the run-time
- * abort for `what`.
+ * GetMethod(`items`, @@iterator) by the kind of `items` (§23.1.2.1 steps 4-5, (#8098) §23.2.2.1 steps 5-6,
+ * `byIterableKind`): an object (a function too) or (#8129) a String by its `@@iterator` (`iteratorMethodOf`),
+ * `iterated` over its values or `arrayLike` of it.
  */
 export function iterableOrArrayLike(
   b: ObjectStaticBuilders,
@@ -147,12 +145,9 @@ export function iterableOrArrayLike(
   arrayLike: (items: IrValueId) => Arm,
 ): Arm {
   if (items === undefined) return (r) => typeErrorAnswer(b, instr, "undefined is not iterable", r);
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind === "undefined" || kind === "null") return typeErrorAnswer(b, instr, `${kind} is not iterable`, r);
-    if (!isOrdinaryObject(kind) && kind !== "function") return b.abort(instr, `${what} over ${article(kind)}`, r);
-    return iteratorMethodOf(b, instr, items, kind, what, iterated, arrayLike(items))(r);
-  };
-  return (r) => b.kindChain(instr, items, r, arm, b.kinds.kindsOf(items), CARRIER);
+  return byIterableKind(b, instr, items, what, (kind) =>
+    iteratorMethodOf(b, instr, items, kind, what, iterated, arrayLike(items)),
+  );
 }
 
 /**

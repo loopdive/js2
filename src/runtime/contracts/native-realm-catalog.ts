@@ -362,6 +362,8 @@ export const REALM_BRAND = {
   /** (#8126) A Map iterator's and a Set iterator's slots, as an array iterator's (`realm-iterator-bodies.ts`). */
   mapIterator: 0x2000000,
   setIterator: 0x4000000,
+  /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
+  stringIterator: 0x8000000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
@@ -463,6 +465,8 @@ export const GENERATOR_PROTOTYPE_ID = "%GeneratorPrototype%";
 export const ITERATOR_PROTOTYPE_ID = "%IteratorPrototype%";
 /** (#8119) §27.1.2.1: %IteratorPrototype%[@@iterator], which answers its `this`. */
 export const ITERATOR_PROTOTYPE_ITERATOR_ID = "%IteratorPrototype[@@iterator]%";
+/** (#8129) §22.1.3.36: String.prototype[@@iterator], which creates a String iterator over ToString of its `this`. */
+export const STRING_ITERATOR_ID = "%String.prototype[@@iterator]%";
 /** The family's objects, each of which a program that owns a generator holds. */
 export const GENERATOR_OBJECT_IDS = [ITERATOR_PROTOTYPE_ID, GENERATOR_PROTOTYPE_ID];
 /** (#8121) §27.1.4 (ES2025 iterator helpers): %IteratorPrototype%'s methods, none of which the realm models. */
@@ -530,6 +534,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ArrayIteratorPrototype: ITERATOR_OBJECT_METHODS,
   MapIteratorPrototype: ITERATOR_OBJECT_METHODS,
   SetIteratorPrototype: ITERATOR_OBJECT_METHODS,
+  StringIteratorPrototype: ITERATOR_OBJECT_METHODS,
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
 };
@@ -677,7 +682,7 @@ const SPECIES_ROWS = new Map(SPECIES_CONSTRUCTORS.map((name) => [intrinsicId(nam
 /**
  * (#8119) §23.1.3.42, §23.2.3.37, §27.1.2.1: the owners of a default iterator, each with the function its own
  * `@@iterator` holds: Array.prototype's and %TypedArray%.prototype's is their `values`; (#8126) §24.1.3.12, §24.2.3.11:
- * Map.prototype's is its `entries`, Set.prototype's its `values`.
+ * Map.prototype's is its `entries`, Set.prototype's its `values`; (#8129) §22.1.3.36: String.prototype's is its own.
  */
 export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
   ["%Array.prototype%", realmMethodId("Array.prototype", "values")],
@@ -687,6 +692,7 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
     `%${name}.prototype%`,
     realmMethodId(`${name}.prototype`, COLLECTION_DEFAULT_ITERATION[name]),
   ]),
+  ["%String.prototype%", STRING_ITERATOR_ID],
 ]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
@@ -1059,6 +1065,17 @@ const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string |
   Number: 0,
   Boolean: false,
 };
+/** (#8129) §22.1.3.36: String.prototype[@@iterator], which creates a String iterator; its key is `withSymbolKeys`'. */
+const STRING_ITERATOR = callable(
+  STRING_ITERATOR_ID,
+  "[Symbol.iterator]",
+  0,
+  "String.prototype[@@iterator]",
+  ["RequireObjectCoercible", "ToString", "CreateStringIterator"],
+  [],
+  false,
+  "native",
+);
 /** (#7350 B3b-0) Annex B.2.2.15-16: `trimLeft` / `trimRight` are `trimStart` / `trimEnd` themselves. */
 const STRING_TRIM_ALIASES: readonly (readonly [name: string, target: string])[] = [
   ["trimLeft", "trimStart"],
@@ -1122,6 +1139,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),
     ...members(`${name}.prototype`, legacy, true),
+    ...(name === "String" ? [STRING_ITERATOR] : []),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /** The constructor `name`'s prototype object (`%name.prototype%`, [[Prototype]] %Object.prototype%). */
@@ -1493,7 +1511,8 @@ function generatorRows(): NativeRealmIntrinsic[] {
 }
 /**
  * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
- * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike.
+ * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
+ * (#8129) §22.1.5.1: %StringIteratorPrototype% alike.
  */
 function iteratorObjectRows(kind: IteratorObjectKind): NativeRealmIntrinsic[] {
   const { prototype, tag } = ITERATOR_OBJECTS[kind];
@@ -1806,6 +1825,10 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   // (#8126) Appended, so no earlier selector moves.
   ...COLLECTION_ITERATOR_KINDS.flatMap((kind) => [iteratorPrototypeId(kind), iteratorNextId(kind)]),
+  // (#8129) Appended, so no earlier selector moves.
+  iteratorPrototypeId("String"),
+  iteratorNextId("String"),
+  STRING_ITERATOR_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

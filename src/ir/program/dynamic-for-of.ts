@@ -38,6 +38,7 @@ import {
   type IndexedFamily,
 } from "./dynamic-array-like.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
+import { createStringIterator } from "./dynamic-string-iterators.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import {
@@ -66,6 +67,7 @@ import { wellKnownSymbol } from "./dynamic-symbol.js";
 type Call = Extract<IrInstr, { kind: "call" }>;
 
 const ARRAY_PROTOTYPE = "%Array.prototype%";
+const STRING_PROTOTYPE = "%String.prototype%";
 
 /** `IR_DYN_FOR_OF_ARRAY(value)`: `value` where its iterator is the realm array's default one. */
 export const dynamicForOfArray = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
@@ -73,8 +75,7 @@ export const dynamicForOfArray = (b: ObjectStaticBuilders, instr: Call): IrInstr
 
 /**
  * GetIterator (§7.4.4) of `value` at `instr`, for `what`, into `result` by `iterated` ({@link iteratorMethodOf}):
- * `undefined`, `null` and an object without `@@iterator` are its TypeError; a primitive's iteration (a String's code
- * points) is the run-time abort.
+ * `undefined`, `null` and an object without `@@iterator` are its TypeError.
  */
 export function getIterator(
   b: ObjectStaticBuilders,
@@ -85,12 +86,30 @@ export function getIterator(
   result: IrValueId,
 ): IrInstr[] {
   const notIterable: Arm = (r) => typeErrorAnswer(b, instr, "object is not iterable", r);
+  return byIterableKind(b, instr, value, what, (kind) =>
+    iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable),
+  )(result);
+}
+
+/**
+ * GetMethod(`value`, @@iterator)'s dispatch on the kind of `value` (§7.3.10), for `what`: `undefined` and `null` are
+ * its TypeError, an object (a function too) and (#8129) a String where the program holds String iterators are
+ * `iterate`'s, any other primitive (a Number's, a Boolean's wrapper) is the run-time abort.
+ */
+export function byIterableKind(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  what: string,
+  iterate: (kind: CarrierKind) => Arm,
+): Arm {
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind === "undefined" || kind === "null") return typeErrorAnswer(b, instr, `${kind} is not iterable`, r);
-    if (!isOrdinaryObject(kind) && kind !== "function") return b.abort(instr, `${what} over ${article(kind)}`, r);
-    return iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable)(r);
+    const iterates =
+      isOrdinaryObject(kind) || kind === "function" || (kind === "string" && holdsFamily(b.program, "stringIterator"));
+    return iterates ? iterate(kind)(r) : b.abort(instr, `${what} over ${article(kind)}`, r);
   };
-  return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
+  return (r) => b.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
 /**
@@ -215,24 +234,26 @@ const byProtocol =
  * the length of the family `object`'s brand names) while %ArrayIteratorPrototype%.next is the realm's
  * ({@link pristineNext}), else the iterator CreateArrayIterator makes runs by the protocol; %IteratorPrototype%'s
  * answers the object itself (§27.1.2.1); (#8126) Map.prototype's `entries` and Set.prototype's `values`, on a
- * collection of their kind, create its iterator, which runs by the protocol. Only an ordinary object (`brands`)
- * carries a realm brand.
+ * collection of their kind, create its iterator, which runs by the protocol; (#8129) String.prototype's creates a
+ * String iterator over ToString(`object`), which runs by the protocol, and is the one default a String (`kind`) runs in
+ * place: any other method is called with it. Only an ordinary object carries a realm brand.
  */
 function iterationByMethod(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
-  brands: boolean,
+  kind: CarrierKind,
   what: string,
   iterated: Iterated,
   method: IrValueId,
 ): Arm {
+  const brands = isOrdinaryObject(kind);
   const byRecord = (iterator: Arm): Arm => byProtocol(b, instr, what, iterated, () => recordOf(b, iterator));
   const fromMethod: Arm = (r) => iteratorFromMethod(b, instr, what, object, method, r);
   const created =
-    (family: IteratorObjectKind, kind: IterationKind): Arm =>
+    (family: IteratorObjectKind, iteration: IterationKind): Arm =>
     (r) =>
-      createIteratorObject(b, family, object, kind, r);
+      createIteratorObject(b, family, object, iteration, r);
   // (#8126) A collection's default iterator is created in place on a collection of its kind; either way the iterator
   // runs by one protocol loop.
   const collectionTests = holdsFamily(b.program, "collectionIterator")
@@ -275,9 +296,15 @@ function iterationByMethod(
       ITERATOR_PROTOTYPE_ID,
       byProtocol(b, instr, what, iterated, () => selfIterator(b, object)),
     ],
+    // (#8129) String.prototype's creates a String iterator over ToString of its `this`, run by the protocol.
+    [
+      holdsFamily(b.program, "stringIterator"),
+      STRING_PROTOTYPE,
+      byRecord((r) => createStringIterator(b, instr, object, r)),
+    ],
   ];
   const tests = defaults
-    .filter(([held]) => held)
+    .filter(([held, owner]) => held && (kind !== "string" || owner === STRING_PROTOTYPE))
     .map(
       ([, owner, answer]) =>
         () =>
@@ -292,7 +319,8 @@ function iterationByMethod(
  * `arrayLike`, any other answers {@link iterationByMethod}. `iterated` is told the loop over the values and the
  * family of the iterator. A walk through an identity-only object is the run-time abort for `what`, except (#8097) a
  * generator object's that reaches %GeneratorPrototype%, whose @@iterator is %IteratorPrototype%'s. `kind` is the object's: a function carries no realm
- * brand (`js.object.has-brand` reads an ordinary object's flags), so it is neither a TypedArray nor a generator object.
+ * brand (`js.object.has-brand` reads an ordinary object's flags), so it is neither a TypedArray nor a generator object;
+ * (#8129) a String's method is String.prototype's @@iterator, read with the String as the receiver.
  */
 export function iteratorMethodOf(
   b: ObjectStaticBuilders,
@@ -304,7 +332,7 @@ export function iteratorMethodOf(
   arrayLike: Arm,
 ): Arm {
   const key = b.fresh();
-  const brands = kind !== "function";
+  const brands = isOrdinaryObject(kind);
   const byValue =
     (read: (value: IrValueId) => IrInstr[]): Arm =>
     (r) => {
@@ -312,7 +340,7 @@ export function iteratorMethodOf(
       return [
         ...read(value),
         ...b.anyKind(instr, ["undefined", "null"], value, absent),
-        b.branch(absent, arrayLike, iterationByMethod(b, instr, object, brands, what, iterated, value), r, CARRIER),
+        b.branch(absent, arrayLike, iterationByMethod(b, instr, object, kind, what, iterated, value), r, CARRIER),
       ];
     };
   const method = byValue((value) => wellKnownSymbolGet(b.memberAccess, instr, object, "iterator", key, value));
@@ -321,16 +349,15 @@ export function iteratorMethodOf(
     const unknown: Arm = (s) => b.abort(instr, `${what}: an object whose @@iterator the realm does not know`, s);
     return [...path.instrs, b.branch(path.unmodelled, unknown, method, r, CARRIER)];
   };
-  const inherited = byValue((value) => {
-    const prototype = b.fresh();
-    return [
-      ...b.realmIntrinsic(ITERATOR_PROTOTYPE_ID, prototype),
-      realmCall("js.object.get", [prototype, key, object], value),
-    ];
-  });
+  const inherited = (id: string) =>
+    byValue((value) => {
+      const prototype = b.fresh();
+      return [...b.realmIntrinsic(id, prototype), realmCall("js.object.get", [prototype, key, object], value)];
+    });
+  if (kind === "string") return (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(STRING_PROTOTYPE)(r)];
   const reaches: Arm = (r) => {
     const walk = keyPathReaches(b, object, GENERATOR_PROTOTYPE_ID, key);
-    return [...walk.instrs, b.branch(walk.precedes, inherited, modelled, r, CARRIER)];
+    return [...walk.instrs, b.branch(walk.precedes, inherited(ITERATOR_PROTOTYPE_ID), modelled, r, CARRIER)];
   };
   const generator: Arm =
     holdsFamily(b.program, "generator") && brands

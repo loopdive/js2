@@ -78,7 +78,6 @@ it(
       runnerOptions(),
       "Array.from or Array.of constructing a Proxy",
     );
-    await abortsAtRunTime(`Array.from("ab");`, runnerOptions(), "Array.from over a string");
   },
   SLOW,
 );
