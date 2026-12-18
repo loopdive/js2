@@ -149,11 +149,24 @@ describe("#7850 generator producer", () => {
     expect(result.states.filter(({ terminator }) => terminator.kind === "branch")).toHaveLength(1);
   });
 
-  it.each([
-    ["yield*", "function* star(inner: any) { yield* inner; return; }", EXTERNREF],
-    ["a yield inside try", "function* guarded(n: number) { try { yield n; } catch (e) {} return; }", F64],
-  ])("refuses %s as body-shape-rejected", (_shape, code, param) => {
-    expect(produce({ code, params: [param], returns: null })).toBe("body-shape-rejected");
+  it("(#8137) plans a yield inside try: the yield's states are protected by the catch's handler", () => {
+    const result = plan({
+      code: "function* guarded(n: number) { try { yield n; } catch (e) {} return; }",
+      params: [F64],
+    });
+    const [handler] = result.handlers;
+    expect(result.handlers).toHaveLength(1);
+    const yields = result.states.filter(
+      ({ terminator }) => terminator.kind === "suspend" && terminator.cause === "yield",
+    );
+    expect(yields.map(({ terminator }) => terminator.kind === "suspend" && terminator.rejected)).toEqual([
+      { kind: "handler", handler: handler!.id },
+    ]);
+  });
+
+  it("refuses yield* as body-shape-rejected", () => {
+    const code = "function* star(inner: any) { yield* inner; return; }";
+    expect(produce({ code, params: [EXTERNREF], returns: null })).toBe("body-shape-rejected");
   });
 
   it("resumes with the lane's externref carrier once legalized; the profile also admits an unlegalized dynamic", () => {

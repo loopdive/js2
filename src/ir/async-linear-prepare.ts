@@ -14,13 +14,13 @@
  */
 
 import { ASYNC_RUNTIME_FEATURES } from "./async-runtime-providers.js";
-import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "./analysis/async-plan.js";
+import { asAsyncHandlerId, asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "./analysis/async-plan.js";
 import { asyncPlanLiveIn, suspendLiveValues } from "./analysis/async-plan-graph.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import { effectsArePure, effectsOf } from "./analysis/effects.js";
 import { generatorAbi, generatorRuntimeIntents } from "./analysis/generator-plan-abi.js";
 import { irAsyncPlanAwaitsNumber, type PlanCrossings } from "./analysis/promise-plan-abi.js";
-import { PLAN_FUNC_KIND, type IrAsyncHandler, type IrAsyncHandlerId, type IrAsyncPlan } from "./core/async-plan.js";
+import { PLAN_FUNC_KIND, type IrAsyncHandler, type IrAsyncPlan } from "./core/async-plan.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
 import { forkAllocInInstr } from "./passes/alloc-discipline.js";
 import { inCarrierTypes } from "./program/dynamic-carrier-types.js";
@@ -74,15 +74,16 @@ export interface SuspensionProfile<K extends IrAsyncPlan["kind"] = IrAsyncPlan["
   /** Whether a resumed (fulfilled or sent) value, or the completion value, may have this type. */
   readonly resumeCarrier: (type: IrType) => boolean;
   /**
-   * Whether the producer takes the shapes only the native generator frame needs: (#8038) an `if` that does not
-   * suspend is one ordinary instruction ({@link rewriteSuspendFreeIf}), and (#8125) so is a `throw`, whose block ends
-   * in the reject of its value. As the frame holds scalars only (`isNativeFrameValue`), a string constant is no plan
-   * value but is rematerialized in each helper that reads it ({@link inlinedPrefix}), and so is a value of another
-   * type whose one reader is the next instruction, in that instruction's helper. (#8128) So is every other constant,
-   * which also stays a plan value for the plan's own reads: a helper that reads a constant holds its definition (a
-   * RegExp literal's selector must, `regexp-literal-support.ts`). The body may be a graph of blocks, and the control
-   * instructions the frame cannot take whole are taken apart into states ({@link buildStateGraph}). An async
-   * function's plan takes none: the host lane prepares its plans, whose output this producer must not change.
+   * Whether the producer takes the shapes only the native generator frame needs: (#8038) an `if` that does not suspend
+   * is one ordinary instruction ({@link rewriteSuspendFreeIf}), and (#8125) so is a `throw` inside it, which leaves
+   * through its helper's call; (#8137) any other `throw` ends its state in the reject of its value. As the frame holds
+   * scalars only (`isNativeFrameValue`), a string constant is no plan value but is rematerialized in each helper that
+   * reads it ({@link inlinedPrefix}), and so is a value of another type whose one reader is the next instruction, in
+   * that instruction's helper. (#8128) So is every other constant, which also stays a plan value for the plan's own
+   * reads: a helper that reads a constant holds its definition (a RegExp literal's selector must,
+   * `regexp-literal-support.ts`). The body may be a graph of blocks, and the control instructions the frame cannot take
+   * whole are taken apart into states ({@link buildStateGraph}). An async function's plan takes none: the host lane
+   * prepares its plans, whose output this producer must not change.
    */
   readonly nativeFrameShapes: boolean;
   /** `crossings`: the built plan's values and states, which decide its number-bridge intent. */
@@ -429,6 +430,14 @@ function inlinedPrefix(instr: IrInstr, inlined: ReadonlyMap<IrValueId, IrInstr>)
   return [...inlined.values()].filter((source) => reached.has(source));
 }
 
+/**
+ * (#8137) Whether `instr` is the externref view of a rematerialized value (a string constant's `extern.convert_any`),
+ * which each helper that reads it then holds as well: an access to a global binding requires its key's string constant
+ * in the helper's own body (`native-object-access-requirements.ts`), as a RegExp literal requires its selector.
+ */
+const rematerializes = (instr: IrInstr, inlined: ReadonlyMap<IrValueId, IrInstr>): boolean =>
+  instr.kind === "coerce.to_externref" && inlined.has(instr.value);
+
 function makeHelper(
   owner: IrFunction,
   ordinal: number,
@@ -510,8 +519,10 @@ function fuseInstructions(
   };
   instrs.forEach((instr, index) => new Set(collectUses(instr, { deep: true })).forEach((value) => read(value, index)));
   tailUses.forEach((value) => read(value, instrs.length));
+  // A slot read emits nothing: the state graph binds its result to the slot's value.
   const deferrable = (instr: IrInstr): boolean =>
     fused.has(instr) ||
+    instr.kind === "slot.read" ||
     (ordinary(instr) &&
       instr.resultType !== null &&
       isNativeFrameValue(instr.resultType) &&
@@ -551,7 +562,7 @@ function helperEmitter(
   const decomposes = (instr: IrInstr): boolean =>
     profile.nativeFrameShapes &&
     STATE_GRAPH_CONTROL.has(instr.kind) &&
-    rewriteNativeControl(instr, (value) => value) === null;
+    (instr.kind === "throw" || rewriteSuspendFreeIf(instr, (value) => value) === null);
   const ordinary = (instr: IrInstr): boolean => !profile.suspension(instr, (value) => value) && !decomposes(instr);
   return {
     helpers,
@@ -579,6 +590,7 @@ function helperEmitter(
         inlined.set(rewritten.result, rewritten);
         return true;
       }
+      if (profile.nativeFrameShapes && rematerializes(rewritten, inlined)) inlined.set(rewritten.result!, rewritten);
       const prefix = inlinedPrefix(rewritten, inlined).map(place);
       const helper = makeHelper(fn, helperOrdinal++, prefix, rewritten, valueTypes);
       if (!helper) return false;
@@ -631,17 +643,25 @@ export function prepareLinearSuspendingIrFunction(
   const params = fn.params.map((param) => ({ value: param.value, type: param.type }));
   const graphStates = states.map((state) => ({
     id: asAsyncStateId(state.id),
-    ...(state.resume ? { resume: { ...state.resume, source: "fulfilled" as const } } : {}),
+    ...(state.resume ? { resume: state.resume } : {}),
     body: state.body,
     ...(state.updates.length ? { updates: state.updates } : {}),
+    ...(state.handler === undefined ? {} : { handler: asAsyncHandlerId(state.handler) }),
     terminator: state.terminator!,
   }));
-  const noHandlers = new Map<IrAsyncHandlerId, IrAsyncHandler>();
-  const liveIn = asyncPlanLiveIn({ entry: asAsyncStateId(0), params, states: graphStates }, noHandlers);
+  const handlers: IrAsyncHandler[] = graph.handlers.map((handler) => ({
+    id: asAsyncHandlerId(handler.id),
+    kind: "catch",
+    entry: asAsyncStateId(handler.entry.id),
+    ...(handler.returnEntry ? { returnEntry: asAsyncStateId(handler.returnEntry.id) } : {}),
+    parent: handler.parent === null ? null : asAsyncHandlerId(handler.parent),
+  }));
+  const handlerIds = new Map(handlers.map((handler) => [handler.id, handler] as const));
+  const liveIn = asyncPlanLiveIn({ entry: asAsyncStateId(0), params, states: graphStates }, handlerIds);
   const requiredSpills = new Set(phis);
   const planStates = graphStates.map((state) => {
     if (state.terminator.kind !== "suspend") return state;
-    const live = sortedValues(suspendLiveValues(state, liveIn, noHandlers));
+    const live = sortedValues(suspendLiveValues(state, liveIn, handlerIds));
     for (const value of live) requiredSpills.add(value);
     return { ...state, terminator: { ...state.terminator, live } };
   });
@@ -672,7 +692,7 @@ export function prepareLinearSuspendingIrFunction(
     values,
     spills,
     states: planStates,
-    handlers: [],
+    handlers,
   });
 
   return {

@@ -69,6 +69,10 @@ export type PreparedFrameTerminator<S extends PreparedFrameSuspendEdge = Prepare
 export interface PreparedFrameState<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> {
   readonly id: number;
   readonly resume?: PreparedFrameOperation;
+  /** (#8137) Where a throw from the body, or one delivered at the resume, continues; that state binds the thrown value. */
+  readonly catchTo?: number;
+  /** (#8137) Where a generator's `return(v)` delivered at this resumed state continues; that state binds `v`. */
+  readonly returnTo?: number;
   readonly restore: readonly number[];
   readonly body: PreparedFrameOperation;
   readonly terminator: PreparedFrameTerminator<S>;

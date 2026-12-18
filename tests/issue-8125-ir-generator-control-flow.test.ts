@@ -82,9 +82,9 @@ describe("#8125 the generator producer's native frame shapes", () => {
     expect(sites.every((site) => site !== undefined && allocations.resolve(site) !== null)).toBe(true);
   });
 
-  it("runs a top-level throw in its helper, and ends the block in the reject of the thrown value", () => {
+  it("(#8137) ends the state of a top-level throw in the reject of the thrown value, with no helper of its own", () => {
     expect(produced('function* g(n: number) { throw "x"; }')).toEqual({
-      helpers: ["string.const+coerce.to_externref", "throw"],
+      helpers: ["string.const+coerce.to_externref"],
       values: ["externref", "f64", "externref", "externref"],
       final: "reject",
     });
@@ -195,7 +195,7 @@ var out = all(g(1, 2, 3)) + all(d(undefined, 2)) + all(e()) + all(e(1, 2));`,
   it(
     "a body the producer or the frame does not take refuses by name: its generator is the run-time abort",
     async () => {
-      const program = `function* branch(x) { try { yield 1; } catch (e) {} }
+      const program = `function* branch(x) { yield* [x]; }
 var held = function* (x) { var s = typeof x; yield 1; yield s; };
 function* legalized(x) { yield [x, "q" + x].join(); }
 function* indexed(a) { yield arguments[0]; }
@@ -205,8 +205,7 @@ var out = typeof branch + typeof held + typeof legalized + typeof indexed;`;
         "<module-init>__closure_3: ir/from-ast: <module-init>__closure_3__generator: its frame cannot hold value 3 of type string",
         "branch: ir/from-ast: branch__generator: the generator producer cannot represent its body",
         "indexed: ir/from-ast: a generator's arguments object (indexed)",
-        // (#8128) The producer takes the legalization's branches apart; the string they compute stays unheld.
-        "legalized: legalized__generator: its frame cannot hold value 121 of type string",
+        // (#8137) `legalized` is held: the string its legalization computes fuses into its reader's helper.
       ]);
     },
     SLOW,

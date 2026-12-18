@@ -112,7 +112,7 @@ export function authenticatedRuntime(
     runtime.plan.kind !== kind ||
     fn.funcKind !== PLAN_FUNC_KIND[kind] ||
     runtime.plan.entry !== 0 ||
-    runtime.plan.handlers.length ||
+    (runtime.plan.handlers.length && kind !== "generator") ||
     !runtime.plan.states.length ||
     runtime.states.length !== runtime.plan.states.length
   )

@@ -2,37 +2,35 @@
 
 /**
  * (#8128) The state graph of a suspending body: its blocks and the structured control instructions it takes apart
- * (`if`, loops, labelled blocks, `switch`, `break`/`continue`, `return`) become plan states joined by `goto` and
- * `branch`, and each suspension ends a state whose successor binds the resumed value.
- *
- * A slot has no storage of its own in a plan: the graph tracks the value each slot holds at every point. Where edges
- * that hold different values meet, the joined state gets a phi: a fresh value that each arriving `goto` writes through
- * its state's `updates`. A loop head's phis are fixed before its body (every slot the loop writes), so its back edges
- * write them as they arrive; a forward join's are known once all its arrivals are. Only `goto` states carry updates,
- * so that a branch's edges never share one. The same mechanism joins a block's arguments and a value `if`'s result.
+ * (`if`, loops, labelled blocks, `switch`, `break`/`continue`, `return`, (#8137) `try` and `throw`) become plan states
+ * joined by `goto` and `branch`, and each suspension ends a state whose successor binds the resumed value. The states,
+ * slots and joins are `suspending-state-joins.ts`'s, the protected regions of a `try` `suspending-try-regions.ts`'s.
  *
  * The producer (`async-linear-prepare.ts`) decides which instructions are taken apart and lowers every other one into
  * the current state's body.
  */
 
-import { suspendOperand, type IrAsyncSpillUpdate, type IrAsyncTerminator } from "./core/async-plan.js";
+import {
+  suspendOperand,
+  type IrAsyncResumeValue,
+  type IrAsyncSpillUpdate,
+  type IrAsyncTerminator,
+} from "./core/async-plan.js";
 import {
   asVal,
   collectTerminatorUses,
-  forEachInstrDeep,
   irTypeEquals,
-  irVal,
   type IrFunction,
   type IrInstr,
-  type IrInstrBinary,
-  type IrInstrConst,
   type IrLabelId,
   type IrSlotDef,
   type IrTerminator,
   type IrType,
   type IrValueId,
 } from "./nodes.js";
-import { asAsyncStateId } from "./analysis/async-plan.js";
+import { asAsyncHandlerId, asAsyncStateId } from "./analysis/async-plan.js";
+import { Join, Refused, refuse, writtenSlots } from "./suspending-state-joins.js";
+import { TryRegionGraph, type LabelTargets } from "./suspending-try-regions.js";
 
 export type Resolve = (value: IrValueId) => IrValueId;
 
@@ -45,13 +43,28 @@ export type SuspendCause =
 export interface GraphState {
   readonly id: number;
   readonly body: IrInstr[];
-  readonly resume?: { readonly value: IrValueId; readonly type: IrType };
+  readonly resume?: IrAsyncResumeValue;
   readonly updates: IrAsyncSpillUpdate[];
+  /** (#8137) The handler a throw from the state's body enters. */
+  readonly handler?: number;
   terminator?: IrAsyncTerminator;
+}
+
+/**
+ * (#8137) A `try`'s handler: the states a throw and (a `finally`'s, `returns`) a generator's `return(v)` enter. The
+ * return entry exists once a suspension inside the region needs it, so that it is never unreachable.
+ */
+export interface GraphHandler {
+  readonly id: number;
+  readonly entry: GraphState;
+  readonly returns: boolean;
+  returnEntry?: GraphState;
+  readonly parent: number | null;
 }
 
 export interface StateGraph {
   readonly states: readonly GraphState[];
+  readonly handlers: readonly GraphHandler[];
   /** The phi values, which only `updates` define. */
   readonly phis: ReadonlySet<IrValueId>;
   /** The values that hold a slot: their spills have slot storage. */
@@ -84,78 +97,11 @@ export const STATE_GRAPH_CONTROL: ReadonlySet<IrInstr["kind"]> = new Set([
   "switch",
   "br.label",
   "early.return",
+  "try",
+  "throw",
 ]);
 
-type SlotValues = Map<number, IrValueId>;
-
-interface Arrival {
-  readonly state: GraphState;
-  readonly slots: SlotValues;
-  readonly carried: readonly IrValueId[];
-}
-
-/** A state whose arrivals are all known before it is entered; `carried` are the values its arrivals pass. */
-class Join {
-  readonly arrivals: Arrival[] = [];
-  entered = false;
-  constructor(readonly carried: readonly IrValueId[] = []) {}
-}
-
-/** A loop's first state, whose phis (slot → phi) its back edges write. */
-interface LoopHead {
-  readonly state: GraphState;
-  readonly phis: ReadonlyMap<number, IrValueId>;
-}
-
-type Target = Join | LoopHead;
-
-interface LabelTargets {
-  readonly break: Target;
-  readonly continue?: Target;
-}
-
-class Refused extends Error {}
-
-function refuse(): never {
-  throw new Refused();
-}
-
-/** The slots `instrs` write, at any depth. */
-function writtenSlots(...buffers: (readonly IrInstr[])[]): Set<number> {
-  const written = new Set<number>();
-  for (const instr of buffers.flat())
-    forEachInstrDeep(instr, (nested) => {
-      if (nested.kind === "slot.write") written.add(nested.slotIndex);
-    });
-  return written;
-}
-
-class StateGraphBuilder {
-  readonly states: GraphState[] = [];
-  readonly phis = new Set<IrValueId>();
-  readonly slotValues = new Set<IrValueId>();
-  private readonly aliases = new Map<IrValueId, IrValueId>();
-  private readonly labels = new Map<IrLabelId, LabelTargets>();
-  private current: GraphState | null;
-  private slots: SlotValues = new Map();
-  /** The value the current state's last `throw` throws: the reject of an `unreachable` block end. */
-  private thrown: IrValueId | undefined;
-  readonly resolve: Resolve = (value) => {
-    let current = value;
-    for (let next = this.aliases.get(current); next !== undefined; next = this.aliases.get(current)) current = next;
-    return current;
-  };
-
-  constructor(
-    private readonly fn: IrFunction,
-    private readonly emitter: StateBodyEmitter,
-    private readonly valueTypes: Map<IrValueId, IrType>,
-    private readonly slotDefs: ReadonlyMap<number, IrSlotDef>,
-    public valueCount: number,
-  ) {
-    this.current = this.newState();
-  }
-
+class StateGraphBuilder extends TryRegionGraph {
   build(): void {
     const joins = new Map(this.fn.blocks.map((block) => [block.id, new Join(block.blockArgs)] as const));
     for (const [index, block] of this.fn.blocks.entries()) {
@@ -174,31 +120,13 @@ class StateGraphBuilder {
     }
   }
 
-  private newState(resume?: GraphState["resume"]): GraphState {
-    const state: GraphState = { id: this.states.length, body: [], updates: [], ...(resume ? { resume } : {}) };
-    this.states.push(state);
-    return state;
-  }
-
-  private fresh(type: IrType): IrValueId {
-    const value = this.valueCount++ as IrValueId;
-    this.valueTypes.set(value, type);
-    return value;
-  }
-
-  /** Continue in `state`, which the slots of the current point reach. */
-  private moveTo(state: GraphState): void {
-    this.current = state;
-    this.thrown = undefined;
-  }
-
   private blockJoin(joins: ReadonlyMap<number, Join>, block: number): Join {
     const join = joins.get(block);
     if (!join || join.entered) refuse();
     return join;
   }
 
-  private walk(instrs: readonly IrInstr[], tailUses: readonly IrValueId[] = []): void {
+  protected walk(instrs: readonly IrInstr[], tailUses: readonly IrValueId[] = []): void {
     this.emitter.buffer(instrs, tailUses);
     for (const instr of instrs) {
       if (!this.current) return;
@@ -208,10 +136,7 @@ class StateGraphBuilder {
 
   private step(instr: IrInstr, state: GraphState): void {
     if (instr.kind === "slot.write") {
-      const source = this.resolve(instr.value);
-      if (!irTypeEquals(this.typeOf(source), this.slotType(instr.slotIndex))) refuse();
-      this.slots.set(instr.slotIndex, source);
-      this.slotValues.add(source);
+      this.writeSlot(instr.slotIndex, this.resolve(instr.value));
       return;
     }
     if (instr.kind === "slot.read") {
@@ -225,30 +150,20 @@ class StateGraphBuilder {
     const cause = this.emitter.suspension(instr, this.resolve);
     if (cause) this.suspend(instr, cause, state);
     else if (this.emitter.decomposes(instr)) this.control(instr);
-    else {
-      if (instr.kind === "throw") this.thrown = this.resolve(instr.value);
-      if (!this.emitter.instruction(instr, this.resolve, state.body)) refuse();
-    }
-  }
-
-  private typeOf(value: IrValueId): IrType {
-    return this.valueTypes.get(value) ?? refuse();
-  }
-
-  private slotType(index: number): IrType {
-    const slot = this.slotDefs.get(index);
-    return slot ? irVal(slot.type) : refuse();
+    else if (!this.emitter.instruction(instr, this.resolve, state.body)) refuse();
   }
 
   private suspend(instr: IrInstr, cause: SuspendCause, state: GraphState): void {
     const { result, resultType } = instr;
     if (result === null || resultType === null || !this.emitter.resumes(resultType)) refuse();
-    const next = this.newState({ value: result, type: resultType });
+    const next = this.newState({ value: result, type: resultType, source: "fulfilled" });
+    this.needReturnEntry();
     const terminator: IrAsyncTerminator = {
       kind: "suspend",
       ...cause,
       resume: { state: asAsyncStateId(next.id), value: result },
-      rejected: { kind: "reject" },
+      rejected:
+        this.handler === null ? { kind: "reject" } : { kind: "handler", handler: asAsyncHandlerId(this.handler) },
       live: [],
     };
     if (!isSuspendCarrier(this.typeOf(suspendOperand(terminator)))) refuse();
@@ -288,11 +203,16 @@ class StateGraphBuilder {
         this.switchClauses(instr);
         break;
       case "br.label":
-        this.arrive(this.labels.get(instr.label)?.[instr.mode] ?? refuse());
+        this.leave({ kind: "jump", label: instr.label, mode: instr.mode });
         break;
       case "early.return":
-        this.current!.terminator = this.resolution(instr.value ?? undefined);
-        this.current = null;
+        this.leave({ kind: "return" }, instr.value === null ? undefined : this.resolve(instr.value));
+        break;
+      case "try":
+        this.tryStatement(instr);
+        break;
+      case "throw":
+        this.end({ kind: "reject", reason: this.resolve(instr.value) });
         break;
       default:
         refuse();
@@ -331,10 +251,10 @@ class StateGraphBuilder {
 
   /** Walk `body` with `label` bound to `targets`, then arrive at the `continue` target (or the exit) from its end. */
   private labelled(label: IrLabelId | undefined, targets: LabelTargets, body: readonly IrInstr[]): void {
-    if (label !== undefined) this.labels.set(label, targets);
+    if (label !== undefined) this.bindLabel(label, targets);
     this.walk(body);
     this.arrive(targets.continue ?? targets.break);
-    if (label !== undefined) this.labels.delete(label);
+    if (label !== undefined) this.unbindLabel(label);
   }
 
   /**
@@ -351,26 +271,7 @@ class StateGraphBuilder {
     for (const [index, test] of instr.tests.entries()) {
       if (test === null) continue;
       if (numeric === "i32" && !Number.isInteger(test)) refuse();
-      const literalType = irVal({ kind: numeric });
-      const literal = this.fresh(literalType);
-      const matches = this.fresh(irVal({ kind: "i32" }));
-      const compare: IrInstr[] = [
-        {
-          kind: "const",
-          value: { kind: numeric, value: test },
-          result: literal,
-          resultType: literalType,
-        } satisfies IrInstrConst,
-        {
-          kind: "binary",
-          op: `${numeric}.eq`,
-          lhs: disc,
-          rhs: literal,
-          result: matches,
-          resultType: irVal({ kind: "i32" }),
-        } satisfies IrInstrBinary,
-      ];
-      for (const instr of compare) if (!this.emitter.instruction(instr, this.resolve, this.current!.body)) refuse();
+      const matches = this.equals(disc, numeric, test);
       const [match, next] = this.branch(matches);
       this.moveTo(match);
       this.arrive(clauses[index]!);
@@ -378,164 +279,22 @@ class StateGraphBuilder {
     }
     const fallback = instr.tests.indexOf(null);
     this.arrive(fallback < 0 ? exit : clauses[fallback]!);
-    this.labels.set(instr.breakLabel, { break: exit });
+    this.bindLabel(instr.breakLabel, { break: exit });
     for (const [index, body] of instr.bodies.entries()) {
       this.enter(clauses[index]!);
       this.walk(body);
       this.arrive(clauses[index + 1] ?? exit);
     }
-    this.labels.delete(instr.breakLabel);
+    this.unbindLabel(instr.breakLabel);
     this.enter(exit);
   }
 
-  /** End the current state in a branch on `condition` to two fresh states, which inherit its slots. */
-  private branch(condition: IrValueId): [GraphState, GraphState] {
-    const value = this.resolve(condition);
-    if (asVal(this.typeOf(value))?.kind !== "i32") refuse();
-    const [ifTrue, ifFalse] = [this.newState(), this.newState()];
-    this.current!.terminator = {
-      kind: "branch",
-      condition: value,
-      ifTrue: asAsyncStateId(ifTrue.id),
-      ifFalse: asAsyncStateId(ifFalse.id),
-    };
-    this.current = null;
-    return [ifTrue, ifFalse];
-  }
-
-  /** End the current state's path at `target`, passing `carried` to a join's carried values. */
-  private arrive(target: Target, carried: readonly IrValueId[] = []): void {
-    const state = this.current;
-    if (!state) return;
-    this.current = null;
-    if (target instanceof Join) {
-      target.arrivals.push({ state, slots: new Map(this.slots), carried: carried.map(this.resolve) });
-      return;
-    }
-    const writes = [...target.phis].map(([slot, phi]) => [phi, this.slots.get(slot) ?? refuse()] as const);
-    this.jump(state, target.state, writes);
-  }
-
   /**
-   * End `state` in a `goto` to `target` whose updates write each phi (`[phi, value]`) that changes. The updates of one
-   * state run in order, so a phi that another write of the edge reads (a swap) is first copied to a phi of a state in
-   * between.
-   */
-  private jump(state: GraphState, target: GraphState, writes: readonly (readonly [IrValueId, IrValueId])[]): void {
-    const changed = writes.filter(([phi, value]) => phi !== value);
-    const targets = new Set(changed.map(([phi]) => phi));
-    const read = new Set(changed.filter(([, value]) => targets.has(value)).map(([, value]) => value));
-    if (read.size) {
-      const between = this.newState();
-      const copies = new Map([...read].map((value) => [value, this.newPhi(this.typeOf(value))] as const));
-      this.jump(
-        state,
-        between,
-        [...copies].map(([value, copy]) => [copy, value] as const),
-      );
-      this.jump(
-        between,
-        target,
-        changed.map(([phi, value]) => [phi, copies.get(value) ?? value] as const),
-      );
-      return;
-    }
-    state.updates.push(...changed.map(([phi, value]) => ({ target: phi, value })));
-    state.terminator = { kind: "goto", target: asAsyncStateId(target.id) };
-  }
-
-  private newPhi(type: IrType): IrValueId {
-    const phi = this.fresh(type);
-    this.phis.add(phi);
-    return phi;
-  }
-
-  /** A phi of `slot`, whose spill has slot storage. */
-  private slotPhi(slot: number): IrValueId {
-    const phi = this.newPhi(this.slotType(slot));
-    this.slotValues.add(phi);
-    return phi;
-  }
-
-  /** A fresh state that the current one reaches, with a phi for each slot of `written` it holds. */
-  private loopHead(written: ReadonlySet<number>): LoopHead {
-    const state = this.newState();
-    const phis = new Map<number, IrValueId>();
-    for (const slot of written) {
-      if (this.slots.has(slot)) phis.set(slot, this.slotPhi(slot));
-    }
-    const head = { state, phis };
-    this.arrive(head);
-    this.moveTo(state);
-    phis.forEach((phi, slot) => this.slots.set(slot, phi));
-    return head;
-  }
-
-  /**
-   * Continue after `join`: nowhere without arrivals; in the one arriving state; else in a fresh state, where a slot or
-   * carried value that differs between arrivals is a phi (a carried value is its own phi) and a slot some arrival does
-   * not hold is unknown.
-   */
-  private enter(join: Join): void {
-    join.entered = true;
-    const [first, ...others] = join.arrivals;
-    if (!first) {
-      this.current = null;
-      return;
-    }
-    if (!others.length) {
-      join.carried.forEach((value, index) => this.aliases.set(value, first.carried[index]!));
-      this.slots = first.slots;
-      this.moveTo(first.state);
-      return;
-    }
-    const state = this.newState();
-    const phiOf = new Map<IrValueId, (arrival: Arrival) => IrValueId>();
-    const slots: SlotValues = new Map();
-    for (const [slot, value] of first.slots) {
-      const held = join.arrivals.map((arrival) => arrival.slots.get(slot));
-      if (held.some((other) => other === undefined)) continue;
-      if (held.every((other) => other === value)) {
-        slots.set(slot, value);
-        continue;
-      }
-      const phi = this.slotPhi(slot);
-      slots.set(slot, phi);
-      phiOf.set(phi, (arrival) => arrival.slots.get(slot)!);
-    }
-    join.carried.forEach((target, index) => {
-      const value = first.carried[index]!;
-      if (join.arrivals.every((arrival) => arrival.carried[index] === value)) this.aliases.set(target, value);
-      else {
-        this.phis.add(target);
-        phiOf.set(target, (arrival) => arrival.carried[index]!);
-      }
-    });
-    for (const arrival of join.arrivals)
-      this.jump(
-        arrival.state,
-        state,
-        [...phiOf].map(([phi, held]) => [phi, held(arrival)] as const),
-      );
-    this.slots = slots;
-    this.moveTo(state);
-  }
-
-  /**
-   * The terminator that ends the last state: the block's `return`, or (#8125) where the block ends `unreachable` after
-   * a `throw`, whose helper call never returns, the reject of the value it throws.
+   * The terminator that ends the last state: the block's `return`. (#8125) A block that ends `unreachable` after a
+   * `throw` has no state left: (#8137) the `throw` ended it in the reject of its value.
    */
   private completion(terminator: Extract<IrTerminator, { kind: "return" | "unreachable" }>): IrAsyncTerminator {
-    if (terminator.kind === "return") return this.resolution(terminator.values[0]);
-    return this.thrown === undefined ? refuse() : { kind: "reject", reason: this.thrown };
-  }
-
-  /** The return completion with `returned`, a value of the result type, or with none where the body has no result. */
-  private resolution(returned: IrValueId | undefined): IrAsyncTerminator {
-    if ((returned === undefined) !== (this.fn.resultTypes.length === 0)) refuse();
-    if (returned === undefined) return { kind: "resolve" };
-    const value = this.resolve(returned);
-    return irTypeEquals(this.typeOf(value), this.fn.resultTypes[0]!) ? { kind: "resolve", value } : refuse();
+    return terminator.kind === "return" ? this.resolution(terminator.values[0]) : refuse();
   }
 }
 
