@@ -353,8 +353,8 @@ export const REALM_BRAND = {
   /** (#8038) A generator object's [[GeneratorState]] and frame (`realm-generator-bodies.ts`). */
   generator: 0x80000,
   /**
-   * (#8038) A generator function, on its bag: its [[Prototype]], %GeneratorFunction.prototype%, is not held, so the
-   * kernel aborts a read of it (`source-function-object-bodies.ts`).
+   * (#8038) A generator function, on its bag (`source-function-object-bodies.ts`): (#8130) its [[Prototype]] is
+   * %GeneratorFunction.prototype%.
    */
   generatorFunction: 0x100000,
   /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[IterationKind]]. */
@@ -498,10 +498,10 @@ export const ITERATOR_PROTOTYPE_ACCESSOR_IDS = ITERATOR_PROTOTYPE_ACCESSORS.flat
   iteratorAccessorId("set", name),
 ]);
 /**
- * (#8121) §27.3.3: %GeneratorFunction.prototype%, `constructor` of %GeneratorPrototype%. No family holds it yet: its
- * [[Prototype]] is Function.prototype, which no realm object can link to.
+ * (#8121) §27.3.3: %GeneratorFunction.prototype%, `constructor` of %GeneratorPrototype% and (#8130) every generator
+ * function's [[Prototype]], held with the generator family; its own [[Prototype]] is Function.prototype, a realm entry.
  */
-const GENERATOR_FUNCTION_PROTOTYPE_ID = "%GeneratorFunction.prototype%";
+export const GENERATOR_FUNCTION_PROTOTYPE_ID = "%GeneratorFunction.prototype%";
 export const GENERATOR_METHODS = ["next", "return", "throw"] as const;
 export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
@@ -1475,8 +1475,8 @@ function generatorRows(): NativeRealmIntrinsic[] {
         "SetterThatIgnoresPrototypeProperties",
       ]),
     ]),
-    // Its `constructor`, %GeneratorFunction%, is left out of the catalog on purpose: a realm would need the
-    // dynamic-function compiler to hold it. The key stays in `initialStringKeys`, so a miss of it is never certain.
+    // Its `constructor`, %GeneratorFunction%, is left out on purpose (it needs the dynamic-function compiler). The key
+    // stays in `initialStringKeys`: the kernel aborts a read of it (a partial shape's hidden key), never a miss.
     {
       ...ordinaryObject(
         GENERATOR_FUNCTION_PROTOTYPE_ID,
@@ -1829,6 +1829,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   iteratorPrototypeId("String"),
   iteratorNextId("String"),
   STRING_ITERATOR_ID,
+  // (#8130) Appended, so no earlier selector moves.
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

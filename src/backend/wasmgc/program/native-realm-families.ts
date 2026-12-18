@@ -6,6 +6,7 @@
  * `%Object.prototype%`, is the kernel's `object-prototype` wherever a row links or refers to it.
  */
 import {
+  FUNCTION_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   OBJECT_PROTOTYPE_ID,
   type NativeRealmIntrinsic,
@@ -32,8 +33,15 @@ const realmStorageKey = (key: NativeRealmPropertyKey) =>
 
 const SEEDED_BY_THE_KERNEL = new Set(["length", "name"]);
 
-/** The kernel's name of the realm object `id`: the root is its `object-prototype`. */
-const kernelId = (id: string): string => (id === OBJECT_PROTOTYPE_ID ? "object-prototype" : id);
+/**
+ * The kernel's name of the realm object `id`: the root is its `object-prototype`, (#8130) Function.prototype its
+ * entry `function-prototype`.
+ */
+const KERNEL_IDS: ReadonlyMap<string, string> = new Map([
+  [OBJECT_PROTOTYPE_ID, "object-prototype"],
+  [FUNCTION_PROTOTYPE_ID, "function-prototype"],
+]);
+const kernelId = (id: string): string => KERNEL_IDS.get(id) ?? id;
 
 /**
  * (#7489) The realm's entry or object for a catalog id, `undefined` where the realm does not hold its value (`values`, the

@@ -48,7 +48,6 @@ import {
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
-  GENERATOR_METHOD_IDS,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
@@ -273,6 +272,7 @@ export {
   ARRAY_ITERATOR_PROTOTYPE_ID,
   iteratorNextId,
   DEFAULT_ITERATORS,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
@@ -457,8 +457,8 @@ const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
  * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
  * %ArrayIteratorPrototype% and (#8126) the other iterator objects' prototypes (`next` is in each family's base), (#8121) %IteratorPrototype% (its accessors' functions
  * are in both iterator families' bases, and every helper a key of the program names is pinned) and
- * %GeneratorPrototype% (its methods are in its family's base; its unheld `constructor` is Object.prototype's key
- * too, so a miss of it is never certain).
+ * %GeneratorPrototype% (its methods and (#8130) its `constructor`'s %GeneratorFunction.prototype% are in its
+ * family's base).
  */
 const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
@@ -649,17 +649,6 @@ const functionPrototypeKeys = realmStringKeys(FUNCTION_PROTOTYPE_ID);
  */
 export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
   [...functionPrototypeKeys].filter((key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, true)),
-);
-
-/** (#8121) %GeneratorPrototype%'s keys the generator family holds: its methods. */
-const GENERATOR_FAMILY_KEYS = familyKeys(GENERATOR_PROTOTYPE_ID, (id) => GENERATOR_METHOD_IDS.includes(id));
-
-/**
- * (#8121) %GeneratorPrototype%'s keys the realm lacks wherever it holds the generator family (`constructor`, whose
- * value %GeneratorFunction.prototype% no family holds): an own-property query of it with one of them is unknown.
- */
-export const GENERATOR_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
-  [...realmStringKeys(GENERATOR_PROTOTYPE_ID)].filter((key) => !GENERATOR_FAMILY_KEYS.has(key)),
 );
 
 /** Keys a function can inherit from a held Object.prototype without an intervening Function.prototype descriptor. */
