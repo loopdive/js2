@@ -2,7 +2,7 @@
 //
 // #8123 — a sync generator function expression on the Prepared path: its closure runs the entry (parameters,
 // patterns, defaults, `this`) at the call and hands the bound values to its generator body unit, whose frame the
-// generator object resumes. A binding the frame cannot hold (a captured cell), the arguments object, and a body the
+// generator object resumes. A binding the frame cannot hold (a captured cell), an arguments object read by index (#8125), and a body the
 // generator producer or the native frame would refuse at build refuse by name: the closure, not the program.
 import { describe, expect, it } from "vitest";
 
@@ -57,20 +57,18 @@ var out = [
   );
 
   it(
-    "an arguments object or a captured cell refuses by name: the closure's body is the run-time abort",
+    "an arguments object read by index or a captured cell refuses by name: the closure's body is the run-time abort",
     async () => {
       expect(
-        await abortBodies(`var g = function* () { yield arguments.length; };\nvar it = g();`, runnerOptions()),
-      ).toEqual([
-        "<module-init>__closure_0: ir/from-ast: a generator expression's arguments object (<module-init>__closure_0)",
-      ]);
+        await abortBodies(`var g = function* () { yield arguments[0]; };\nvar it = g();`, runnerOptions()),
+      ).toEqual(["<module-init>__closure_0: ir/from-ast: a generator's arguments object (<module-init>__closure_0)"]);
       expect(
         await abortBodies(
           `function outer(n) { var g = function* () { yield n; }; return g; }\nouter(1);`,
           runnerOptions(),
         ),
       ).toEqual([
-        `outer__closure_0: ir/from-ast: a generator expression's frame cannot hold its captured cell "n" (outer__closure_0)`,
+        `outer__closure_0: ir/from-ast: a generator's frame cannot hold its captured cell "n" (outer__closure_0)`,
       ]);
     },
     SLOW,

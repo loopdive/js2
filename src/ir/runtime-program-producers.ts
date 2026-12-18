@@ -2,6 +2,7 @@
 
 /** Pure complete-program async production. Physical runtime helpers are allocated by the accepted backend. */
 import { createIrAsyncPlan, irAsyncPlanNeedsNumberBridge, verifyIrAsyncPlan } from "./async-plan.js";
+import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "./async-linear-prepare.js";
 import { prepareSuspendingIrFunction } from "./async-prepare-ir.js";
 import { createDerivedIrUnitId } from "../shared/contracts/identity-values.js";
@@ -41,8 +42,14 @@ function withNumberBridge(fn: IrFunction): IrFunction {
   };
 }
 
-/** Prepare every async owner from typed IR, without selector-mediated admission or backend allocation. */
-export function prepareWholeProgramAsyncFunctions(input: ProducerInput): PreparedWholeProgramAsyncFunctions {
+/**
+ * Prepare every async owner from typed IR, without selector-mediated admission or backend allocation. `allocations`
+ * is the program's registry, in which a generator's rematerialized string constants take their sites.
+ */
+export function prepareWholeProgramAsyncFunctions(
+  input: ProducerInput,
+  allocations?: AllocSiteRegistry,
+): PreparedWholeProgramAsyncFunctions {
   const populationFailure = checkFunctionPopulation(input);
   if (populationFailure) return populationFailure;
   const functions: IrFunction[] = [];
@@ -77,7 +84,7 @@ export function prepareWholeProgramAsyncFunctions(input: ProducerInput): Prepare
       }
       const prepared =
         fn.funcKind === "generator"
-          ? prepareLinearSuspendingIrFunction(fn, GENERATOR_SUSPENSION)
+          ? prepareLinearSuspendingIrFunction(fn, GENERATOR_SUSPENSION, allocations)
           : prepareSuspendingIrFunction(fn, input.policy.numberBoundary);
       if (!prepared) {
         return locatedFailure(input, fn.unitId, {

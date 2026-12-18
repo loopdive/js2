@@ -38,6 +38,7 @@ import { irIntrinsicFuncRef, irUnitFuncRef } from "./core/callable-bindings.js";
 import { buildSharedPropertyReadBase } from "./property-read-base-helper.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { ownRefusal } from "./abort-bodies.js";
+import { unframedGeneratorBody } from "./async-linear-prepare.js";
 import type { IrUnitId } from "./identity.js";
 import {
   DynamicValueGap,
@@ -1115,6 +1116,7 @@ function legalizeSourceDynamicValues(
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
   const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners));
+  legalized.forEach((fn) => refuseUnframedGenerator(fn, owners));
   if (program.catches) retargeted.forEach((fn) => ownedGap(fn, owners, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
     const landingReturns = new Set<ts.SignatureDeclaration>();
@@ -1175,6 +1177,16 @@ function legalizeOwnDynamicValues(
   return ownedGap(fn, owners, () =>
     legalizeDynamicValues(fn, allocations, program, (reason, shared) => owners.abortSite(fn, reason, shared)),
   );
+}
+
+/** (#8125) A legalized generator body its native frame cannot hold is its owner's refusal (`unframedGeneratorBody`). */
+function refuseUnframedGenerator(fn: IrFunction, owners: RefusalOwners): void {
+  const unframed = fn.funcKind === "generator" ? unframedGeneratorBody(fn) : undefined;
+  if (unframed)
+    throw ownRefusal(
+      new IrUnsupportedError("body-shape-rejected", "build", `${fn.name}: ${unframed}`),
+      owners.declarationOf(fn.unitId),
+    );
 }
 
 /**

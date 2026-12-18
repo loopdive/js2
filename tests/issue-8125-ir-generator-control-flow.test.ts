@@ -4,7 +4,8 @@
 // hands its bound values to the body unit (as a generator expression's does, #8123); the generator producer takes a
 // string constant (rematerialized in each helper that reads it), a value the native frame cannot hold whose one
 // reader is the next instruction (run in that instruction's helper) and a top-level `throw` (whose block ends in the
-// reject of its value); the native frame holds a Boolean on its i32 carrier. What stays out refuses by name: the
+// reject of its value); the native frame holds a Boolean on its i32 carrier; the body unit reads the arguments count
+// its entry took. What stays out refuses by name, at the lowering or once the build has legalized the body: the
 // generator's body is the run-time abort, never the program's build.
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -55,6 +56,30 @@ describe("#8125 the generator producer's native frame shapes", () => {
     );
     expect(helpers).toEqual(["string.const+string.len", "string.const+string.len", "intrinsic"]);
     expect(values).not.toContain("string");
+  });
+
+  it("gives each later copy of a rematerialized string constant its own allocation site", () => {
+    const fn = analyzeSource(
+      'function* g(n: number) { const k = "key"; yield k.length; yield k.length; }',
+    ).sourceFile.statements.find(ts.isFunctionDeclaration)!;
+    const allocations = new AllocSiteRegistry();
+    const body = lowerFunctionAstToIr(fn, {
+      ownerUnitId: identities.next("g").unitId,
+      paramTypeOverrides: [irVal({ kind: "f64" })],
+      allocRegistry: allocations,
+      ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
+    }).lifted.find((unit) => unit.funcKind === "generator")!;
+    const sites = prepareLinearSuspendingIrFunction(
+      legalizeDynamicValues(body, allocations),
+      GENERATOR_SUSPENSION,
+      allocations,
+    )!
+      .stateFunctions.flatMap((unit) => unit.blocks[0]!.instrs)
+      .filter((instr) => instr.kind === "string.const")
+      .map((instr) => instr.alloc);
+    expect(sites).toHaveLength(2);
+    expect(new Set(sites).size).toBe(2);
+    expect(sites.every((site) => site !== undefined && allocations.resolve(site) !== null)).toBe(true);
   });
 
   it("runs a top-level throw in its helper, and ends the block in the reject of the thrown value", () => {
@@ -123,16 +148,64 @@ out += "|" + r.return(4).value + r.next().done;`,
     SLOW,
   );
 
+  // Review of #8125: the legalization spells `"a" + x` with frame values between the string and its reader.
+  it(
+    "a string the legalization computes before its reader joins the reader's helper, called or not",
+    async () =>
+      agreesWithNode(
+        `${probes}var e = function* (x) { yield "a" + x; };
+var f = function* (x) { yield 1; var s = "a" + x; yield s; };
+var h = function* (x) { var s = "a" + x; yield 1; yield s; };
+var j = function* (x) { var s = "a" + x; yield s + s; };
+var uncalled = function* (x) { yield "u" + x; };
+function* d(x) { yield "d" + x; }
+var out = typeof uncalled + all(e(1)) + all(f(2)) + all(h(3)) + all(j(5)) + all(d(6));`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
+    "a string constant that is also a property key keeps one allocation site per copy",
+    async () =>
+      agreesWithNode(
+        `${probes}function* g() { var k = "key"; var o = {}; o[k] = 1; yield 0; yield k + k; yield k.length; yield o.key; }
+var out = all(g());`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
+    "a generator's body reads the arguments count its entry took",
+    async () =>
+      agreesWithNode(
+        `${probes}function* g(a) { yield arguments.length; }
+function* d(a = arguments.length) { yield a; }
+var e = function* () { yield arguments.length; };
+var out = all(g(1, 2, 3)) + all(d(undefined, 2)) + all(e()) + all(e(1, 2));`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
   it(
     "a body the producer or the frame does not take refuses by name: its generator is the run-time abort",
     async () => {
       const program = `function* branch(x) { if (x) { yield 1; } }
 var held = function* (x) { var s = typeof x; yield 1; yield s; };
-var out = typeof branch + typeof held;`;
+function* legalized(x) { yield [x, "q" + x].join(); }
+function* indexed(a) { yield arguments[0]; }
+var out = typeof branch + typeof held + typeof legalized + typeof indexed;`;
       await agreesWithNode(program, true, runnerOptions());
       expect((await abortBodies(program, runnerOptions())).sort()).toEqual([
-        "<module-init>__closure_1: ir/from-ast: <module-init>__closure_1__generator: its frame cannot hold value 3 of type string",
+        "<module-init>__closure_3: ir/from-ast: <module-init>__closure_3__generator: its frame cannot hold value 3 of type string",
         "branch: ir/from-ast: branch__generator: the generator producer cannot represent its body",
+        "indexed: ir/from-ast: a generator's arguments object (indexed)",
+        "legalized: legalized__generator: the generator producer cannot represent its body",
       ]);
     },
     SLOW,

@@ -273,7 +273,8 @@ import {
 import { IR_NUMBER_TO_FIXED_FN, IR_STRING_REPEAT_FN, irCountedStringRepeatFitsNativeKernel } from "./string-runtime.js";
 import { irCountedStringAppendSiteIdIsCurrent } from "./counted-string-append-provenance.js";
 import { timerArg, timerResult } from "./timer-shim-lowering.js";
-import { irBool, irTypeIsBoolean } from "./boolean-brand.js";
+import { irBool } from "./boolean-brand.js";
+import { irTypeIsBoolean } from "./core/types.js";
 import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from "./primitive-to-string.js";
 import {
   boxVecToDynamic,
@@ -16646,9 +16647,21 @@ function liftClosureBody(
  * (#8123, #8125) `generator-closures.ts`: the entry of a generator expression's closure or a generator declaration is
  * done; its body is the generator unit's.
  */
-function lowerGeneratorStart(body: ts.Block, self: IrValueId | undefined, functionObject: IrValueId, cx: LowerCtx) {
+function lowerGeneratorStart(
+  body: ts.Block,
+  self: IrValueId | undefined,
+  functionObject: IrValueId,
+  cx: LowerCtx,
+): void {
   generatorClosures.lowerGeneratorClosureStart(body, self, functionObject, cx, {
-    bodyContext: (builder, scope, funcName) => ({ ...cx, builder, scope, funcName, funcKind: "generator" }),
+    bodyContext: (builder, scope, funcName, argumentsFrame) => ({
+      ...cx,
+      builder,
+      scope,
+      funcName,
+      funcKind: "generator",
+      argumentsFrame,
+    }),
     storeSlot: (binding, body) => lowerMutableParameterStorage(binding, body, body.funcName, body.scope, body.builder),
     lowerStatements: lowerStatementList,
   });

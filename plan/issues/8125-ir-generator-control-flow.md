@@ -18,11 +18,12 @@ sprint: current
 related: [7850, 7874, 7886, 8038, 8123, 8124]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-18 (#8125): +10 lines net. A generator declaration now hands its body to the body unit through
-  # `lowerGeneratorStart` (the #8123 seam, which takes a block instead of a function expression), and `lowerYield`
-  # boxes a Boolean through the existing `boxConcreteToDynamic`. Both sit beside their one caller, whose private
-  # helpers (`lowerStatementList`, `lowerMutableParameterStorage`) they need; the walk stays in
-  # `generator-closures.ts` and the producer changes in `async-linear-prepare.ts`.
+  # 2026-12-18 (#8125): +23 lines net. A generator declaration now hands its body to the body unit through
+  # `lowerGeneratorStart` (the #8123 seam, which takes a block instead of a function expression, and hands the body
+  # unit an arguments frame of its own), and `lowerYield` boxes a Boolean through the existing
+  # `boxConcreteToDynamic`. Both sit beside their one caller, whose private helpers (`lowerStatementList`,
+  # `lowerMutableParameterStorage`) they need; the walk stays in `generator-closures.ts` and the producer changes in
+  # `async-linear-prepare.ts`.
 func-budget-allow:
   - src/ir/from-ast.ts::lowerFunctionAstToIr
   # 2026-12-18 (#8125): +3 lines. The generator arm of the result type (`irDynamic()`, the body unit's generator
@@ -75,8 +76,8 @@ Mechanisms in order of measured yield (each step measured on the subset before t
    or a Boolean-branded i32; `scalar()` keeps the brand so callable signatures still match. The brand is erasable:
    frame conversions happen only at suspend, resume and completion, whose carriers are never Boolean. A yielded
    Boolean is boxed (`boxConcreteToDynamic`) instead of reaching the producer as a native i32.
-   `irTypeIsBoolean` moves into `core/types.ts` (re-exported by `boolean-brand.ts`) so the clean frame layer can
-   read it without a migration-debt edge.
+   `irTypeIsBoolean` moves into `core/types.ts`, where its callers import it, so the clean frame layer can read it
+   without a migration-debt edge.
    Steps 1–3 together: 72 → 132.
 4. **A top-level `throw` is one ordinary instruction** (`rewriteNativeControl`, beside `rewriteSuspendFreeIf`, which
    now uses it for nested throws instead of its own arm): its helper throws, the dead code after it is lowered
@@ -85,10 +86,21 @@ Mechanisms in order of measured yield (each step measured on the subset before t
    and the frame operations each gain one `reject` arm next to `resolve`.
 5. **A value the frame cannot hold whose one reader follows it** runs in that reader's helper
    (`fusedInstructions`): build legalization inserts such values (`js.value.as_string`) after the lowering-time
-   frame check. The pass runs backward, so a chain fuses, and only constants or other fused instructions may stand
-   between a value and its reader; the reader is never a `slot.write`, a suspension or a `throw`, whose operand the
-   plan reads itself. The prefix runs in block order. Without it, the subset had build failures where base had a
-   local abort.
+   frame check. The pass runs backward, so a chain fuses. What stands between a value and its reader is deferrable:
+   a fused instruction, or a pure one (`effectsOf`) whose value the frame holds (the legalization's `is_string`
+   test before the `if` that reads it), which keeps its own helper and cannot observe the move. The reader is never
+   a `slot.write`, a suspension or a `throw`, whose operand the plan reads itself. The prefix runs in block order.
+6. **The build checks the legalized body** (`refuseUnframedGenerator` in `source-dynamic-contracts.ts`, after
+   `legalizeOwnDynamicValues`): a generator body whose legalization still leaves a value the frame cannot hold, or a
+   shape the producer refuses, is its owner's named refusal (`ownRefusal`), so the abort-body retry makes the
+   generator expression or declaration the run-time abort. The lowering-time check and the build's share
+   `unframedGeneratorBody` (`async-linear-prepare.ts`).
+7. **A rematerialized string constant's later copies are distinct allocations**: the producer forks each later
+   copy's site (`forkAllocInInstr`) in the program's registry, which `prepareWholeProgramAsyncFunctions` passes in,
+   so a pass that retires one copy's site (a constant property key) leaves the others live.
+8. **The body unit reads `arguments.length`**: the entry's arguments count is one more argument of the body unit,
+   whose context gets an arguments frame holding it. A frame that reads by index or materializes the object still
+   refuses, as "a generator's arguments object".
 
 Out of this slice (refused by name as the generator's abort body; next slices):
 

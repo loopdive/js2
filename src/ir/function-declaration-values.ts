@@ -37,7 +37,7 @@ import { isSyncGeneratorDeclaration } from "./generator-selection.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "./program/startup.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./planning-identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
-import { irTypeIsBoolean } from "./boolean-brand.js";
+import { irTypeIsBoolean } from "./core/types.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../frontend/function-export-signature.js";

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrFunctionBuilder } from "./builder.js";
-import { irTypeIsBoolean } from "./boolean-brand.js";
+import { irTypeIsBoolean } from "./core/types.js";
 import { irVal, type IrType, type IrValueId } from "./nodes.js";
 
 const F64 = irVal({ kind: "f64" });

@@ -15,6 +15,8 @@
 import { ASYNC_RUNTIME_FEATURES } from "./async-runtime-providers.js";
 import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "./analysis/async-plan.js";
 import { asyncPlanLiveIn, suspendLiveValues } from "./analysis/async-plan-graph.js";
+import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
+import { effectsArePure, effectsOf } from "./analysis/effects.js";
 import { generatorAbi, generatorRuntimeIntents } from "./analysis/generator-plan-abi.js";
 import { irAsyncPlanAwaitsNumber, type PlanCrossings } from "./analysis/promise-plan-abi.js";
 import {
@@ -28,6 +30,8 @@ import {
   type IrAsyncSuspendTerminator,
 } from "./core/async-plan.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
+import { forkAllocInInstr } from "./passes/alloc-discipline.js";
+import { inCarrierTypes } from "./program/dynamic-carrier-types.js";
 import { isNativeFrameValue } from "./program/prepared-async-frame-layout.js";
 import { createDerivedIrUnitId } from "../shared/contracts/identity-values.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
@@ -137,6 +141,19 @@ export const GENERATOR_SUSPENSION: SuspensionProfile<"generator"> = {
     return { kind: this.kind, abi: generatorAbi(completionType), runtimeIntents: generatorRuntimeIntents(crossings) };
   },
 };
+
+/**
+ * Why the generator producer or the native frame plan would refuse the generator body `fn`, or undefined. (#8123) Its
+ * lowering asks, so that a generator expression or declaration, not the program, refuses; (#8125) so does the build
+ * once it has legalized `fn`, as the legalization may spell an operation on a dynamic value with values the frame
+ * cannot hold.
+ */
+export function unframedGeneratorBody(fn: IrFunction): string | undefined {
+  const plan = prepareLinearSuspendingIrFunction(inCarrierTypes(fn), GENERATOR_SUSPENSION)?.main.asyncPlan;
+  if (!plan) return "the generator producer cannot represent its body";
+  const value = plan.values.find(({ type }) => !isNativeFrameValue(type));
+  return value && `its frame cannot hold value ${value.value} of type ${value.type.kind}`;
+}
 
 function isUnsupportedControl(instr: IrInstr): boolean {
   switch (instr.kind) {
@@ -440,11 +457,10 @@ function inlinedPrefix(instr: IrInstr, inlined: ReadonlyMap<IrValueId, IrInstr>)
 function makeHelper(
   owner: IrFunction,
   ordinal: number,
+  prefix: readonly IrInstr[],
   instr: IrInstr,
   valueTypes: ReadonlyMap<IrValueId, IrType>,
-  inlined: ReadonlyMap<IrValueId, IrInstr>,
 ): DerivedHelper | null {
-  const prefix = inlinedPrefix(instr, inlined);
   const defined = new Set(prefix.map(({ result }) => result));
   const uses = [...new Set([...prefix, instr].flatMap(freeUses))].filter((value) => !defined.has(value));
   const params = uses.map((value, index) => {
@@ -517,36 +533,40 @@ function completion(
 
 /**
  * The indices of `block`'s instructions whose value the native frame cannot hold ({@link SuspensionProfile}) and whose
- * one reader runs it in its own helper ({@link inlinedPrefix}): that reader follows with nothing between them but
- * instructions that run no code of their own (a string constant, plan data) or are run in their reader too. The plan
- * reads a `slot.write`'s, a suspension's and a `throw`'s operand itself, so none of those is such a reader.
+ * one reader runs it in its own helper ({@link inlinedPrefix}). The plan reads a `slot.write`'s, a suspension's and a
+ * `throw`'s operand itself, so none of those is such a reader.
+ *
+ * Fusing moves an instruction past those between it and its reader, so each of them must be deferrable: it runs in
+ * the reader's helper too (it is fused, or a string constant), or it has no observable effect (`effectsOf`) and a
+ * value the frame holds, so that it keeps its own helper or plan entry and the moved instruction cannot be observed
+ * crossing it. A suspension is never pure, so no fused instruction crosses one.
  */
-function fusedInstructions(block: IrFunction["blocks"][number], profile: SuspensionProfile): Set<number> {
+function fusedInstructions(
+  block: IrFunction["blocks"][number],
+  isSuspension: (instr: IrInstr) => boolean,
+): Set<number> {
   const fused = new Set<number>();
-  if (!profile.nativeFrameShapes) return fused;
   const { instrs } = block;
   const readers = new Map<IrValueId, number[]>();
-  instrs.forEach((instr, index) =>
-    new Set(collectUses(instr, { deep: true })).forEach((value) =>
-      readers.set(value, [...(readers.get(value) ?? []), index]),
-    ),
-  );
-  if (block.terminator.kind === "return")
-    block.terminator.values.forEach((value) => readers.set(value, [...(readers.get(value) ?? []), instrs.length]));
-  const deferred = (index: number) => {
-    const instr = instrs[index]!;
-    return instr.kind === "string.const" || (instr.kind === "const" && isPlanData(instr.value)) || fused.has(index);
+  const read = (value: IrValueId, index: number): void => {
+    const indices = readers.get(value);
+    if (indices) indices.push(index);
+    else readers.set(value, [index]);
   };
+  instrs.forEach((instr, index) => new Set(collectUses(instr, { deep: true })).forEach((value) => read(value, index)));
+  if (block.terminator.kind === "return") block.terminator.values.forEach((value) => read(value, instrs.length));
+  const deferrable = (instr: IrInstr, index: number): boolean =>
+    fused.has(index) ||
+    (instr.resultType !== null && isNativeFrameValue(instr.resultType) && effectsArePure(effectsOf(instr))) ||
+    instr.kind === "string.const";
   for (let index = instrs.length - 1; index >= 0; index--) {
     const { result, resultType } = instrs[index]!;
     const reading = result === null ? undefined : readers.get(result);
     if (!resultType || isNativeFrameValue(resultType) || reading?.length !== 1) continue;
     const reader = instrs[reading[0]!];
-    if (!reader || reader.kind === "slot.write" || reader.kind === "throw" || profile.suspension(reader, (v) => v))
-      continue;
-    let between = index + 1;
-    while (between < reading[0]! && deferred(between)) between++;
-    if (between === reading[0]) fused.add(index);
+    if (!reader || reader.kind === "slot.write" || reader.kind === "throw" || isSuspension(reader)) continue;
+    if (instrs.slice(index + 1, reading[0]).every((between, offset) => deferrable(between, index + 1 + offset)))
+      fused.add(index);
   }
   return fused;
 }
@@ -559,10 +579,13 @@ function sortedValues(values: Iterable<IrValueId>): IrValueId[] {
  * Split one lowered flat block at every suspension `profile` names and
  * construct its exact canonical plan.  A null result is a typed producer
  * refusal; the caller turns it into the existing post-claim body-shape error.
+ * (#8125) Each later copy of a rematerialized string constant is a distinct
+ * allocation, whose fresh site `allocations` mints (`forkAllocInInstr`).
  */
 export function prepareLinearSuspendingIrFunction(
   fn: IrFunction,
   profile: SuspensionProfile,
+  allocations?: AllocSiteRegistry,
 ): PreparedLinearIrFunction | null {
   if (
     fn.funcKind !== PLAN_FUNC_KIND[profile.kind] ||
@@ -603,7 +626,15 @@ export function prepareLinearSuspendingIrFunction(
   let suspendCount = 0;
   const resumeResults = new Set<IrValueId>();
   const inlined = new Map<IrValueId, IrInstr>();
-  const fused = fusedInstructions(block, profile);
+  const placed = new Set<IrInstr>();
+  const place = (source: IrInstr): IrInstr => {
+    if (placed.has(source)) return forkAllocInInstr(source, allocations);
+    placed.add(source);
+    return source;
+  };
+  const fused = profile.nativeFrameShapes
+    ? fusedInstructions(block, (instr) => profile.suspension(instr, (value) => value) !== null)
+    : new Set<number>();
   let thrown: IrValueId | undefined;
 
   for (const [index, sourceInstr] of block.instrs.entries()) {
@@ -671,7 +702,7 @@ export function prepareLinearSuspendingIrFunction(
       inlined.set(rewritten.result, rewritten);
       continue;
     }
-    const helper = makeHelper(fn, helperOrdinal++, rewritten, valueTypes, inlined);
+    const helper = makeHelper(fn, helperOrdinal++, inlinedPrefix(rewritten, inlined).map(place), rewritten, valueTypes);
     if (!helper) return null;
     helpers.push(helper);
     currentState.body.push(helper.call);
