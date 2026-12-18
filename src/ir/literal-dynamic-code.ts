@@ -38,6 +38,7 @@ import {
 } from "../frontend/eval/script.js";
 import { fitsFunctionSourceText, functionSourceText } from "../shared/contracts/function-source-text.js";
 import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
+import { isStrictContext } from "../shared/is-strict-function.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
 import { readsBeforeAnyCode } from "./analysis/first-evaluation.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
@@ -76,6 +77,8 @@ export interface LiteralDynamicCodeSource {
 export interface LiteralDynamicCodeReceipt {
   /** Each eval site whose text runs as the called script it names. */
   readonly evalCalls: ReadonlyMap<ts.CallExpression, ts.SourceFile>;
+  /** (#8134) Each eval site whose literal text PerformEval rejects before running it: the site throws a SyntaxError. */
+  readonly syntaxErrorEvalSites: ReadonlySet<ts.CallExpression>;
   readonly functionSites: ReadonlyMap<ts.CallExpression | ts.NewExpression, ts.SourceFile>;
   readonly sources: ReadonlySet<ts.SourceFile>;
   readonly calledSources: ReadonlySet<ts.SourceFile>;
@@ -104,6 +107,7 @@ export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls
       | "completionSources"
       | "lexicalBlockEvalSources"
       | "publishingEvalSources"
+      | "syntaxErrorEvalSites"
     >
   >;
 
@@ -276,6 +280,7 @@ export function verifyLiteralDynamicCodeSources(
     publishingEvalSources,
     isolatedEvalOwners,
     callerEvalFunctions,
+    syntaxErrorEvalSites: allowActivation ? syntaxErrorEvalSites(entry) : new Set(),
     dependencies: new Map([...sources].map((source) => [source, [entry]])),
   };
 }
@@ -369,9 +374,37 @@ function literalSiteCallee(site: ts.CallExpression | ts.NewExpression): ts.Expre
   return (ts.isCallExpression(site) && exactGlobalEvalCall(site)?.evalIdentifier) || site.expression;
 }
 
-/** Every literal eval site: one that runs a called script and one that calls its caller's function. */
+/** Every literal eval site: one that runs a called script, one that calls its caller's function, one that throws. */
 export function literalEvalSites(code: LiteralDynamicCodeSites): readonly ts.CallExpression[] {
-  return [...code.evalCalls.keys(), ...(code.callerEvalFunctions?.keys() ?? [])];
+  return [...code.evalCalls.keys(), ...(code.callerEvalFunctions?.keys() ?? []), ...(code.syntaxErrorEvalSites ?? [])];
+}
+
+/**
+ * (#8134) The entry's eval sites whose literal text has a static SyntaxError (§19.2.1.1 steps 4-11): a parse failure
+ * or an early error of the text, under the strictness and the caller capabilities a direct eval inherits. PerformEval
+ * throws it before the text runs, so a site anywhere throws, and nothing of the text joins the program. A text with
+ * an HTML-like comment is refused: its TypeScript parse is not the Script the spec parses.
+ */
+function syntaxErrorEvalSites(entry: ts.SourceFile): ReadonlySet<ts.CallExpression> {
+  const sites = new Set<ts.CallExpression>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && rejectsLiteralEvalText(node)) sites.add(node);
+    ts.forEachChild(node, visit);
+  };
+  if (entry.text.includes("eval")) visit(entry);
+  return sites;
+}
+
+/** Whether the call is a literal eval site whose text PerformEval rejects before running anything of it. */
+export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
+  const shape = exactGlobalEvalCall(call);
+  if (!shape || !calleeIsUnshadowedGlobal(call, "eval", shape.evalIdentifier)) return false;
+  const text = constantStringValue(shape.source);
+  if (text === undefined || hasHtmlLikeComment(text)) return false;
+  const strict = shape.direct && isStrictContext(call);
+  const script = parseEvalSource(text, strict, strict);
+  const names = foldedEvalDeclarationNames(script.sourceFile);
+  return foldedEvalStaticSyntaxError(call, shape.direct, script, names, undefined) !== undefined;
 }
 
 function siteRefusal(gap: string): IrUnsupportedError {

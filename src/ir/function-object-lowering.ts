@@ -570,9 +570,15 @@ export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder):
 
 /** GetValue throws the intrinsic ReferenceError even when the source shadows its name. */
 export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder): IrValueId {
-  const ctor = lowerRealmIntrinsicRead("%ReferenceError%", builder);
-  const message = builder.emitBox(builder.emitStringConst(name + " is not defined"), irDynamic(JS_TAG_IDS.String));
-  const error = builder.emitDynConstruct(ctor, [message]);
+  return throwRealmError("%ReferenceError%", name + " is not defined", builder);
+}
+
+/** Throws a fresh error of the realm's intrinsic constructor `id`, whatever the source binds its name to. */
+export function throwRealmError(id: string, message: string, builder: IrFunctionBuilder): IrValueId {
+  const ctor = lowerRealmIntrinsicRead(id, builder);
+  const error = builder.emitDynConstruct(ctor, [
+    builder.emitBox(builder.emitStringConst(message), irDynamic(JS_TAG_IDS.String)),
+  ]);
   builder.emitThrow(builder.emitCoerceToExternref(error));
   return builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 }

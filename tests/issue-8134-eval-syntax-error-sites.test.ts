@@ -1,0 +1,103 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8134 — a literal eval site whose text PerformEval rejects (a parse failure or an early error under the
+// strictness and caller capabilities a direct eval inherits) throws a fresh SyntaxError wherever it sits, on the
+// Prepared path. Nothing of the text runs, so it joins the program as no script, and its names keep no harness
+// binding alive. Every row goes through the Prepared entry with the census's options.
+import { describe, expect, it } from "vitest";
+import { compile } from "../src/test262/test262-prepared-entry.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { rejectsLiteralEvalText } from "../src/ir/literal-dynamic-code.js";
+import { ts } from "../src/ts-api.js";
+import { exactGlobalEvalCall } from "../src/eval-call-shape.js";
+
+const options = {
+  wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
+  allowJs: true,
+  fileName: "test.js",
+  sourceMap: false,
+  emitWat: false,
+  skipSemanticDiagnostics: true,
+  target: "standalone",
+  inferModuleStrictArguments: false,
+  scriptGoal: true,
+  deferTopLevelInit: true,
+  hostBridge: "always",
+  trackIrOutcomes: true,
+} as const;
+
+const errorsOf = async (source: string) =>
+  (await compile(source, options as never)).errors.filter((error) => error.severity === "error").map((e) => e.message);
+
+/** Compiles and runs the program; it throws a Wasm exception when its own check fails. */
+async function runs(source: string): Promise<"returned" | "threw"> {
+  const result = await compile(source, options as never);
+  expect(result.errors.filter((error) => error.severity === "error")).toEqual([]);
+  try {
+    (instantiatePreparedArtifact(result).instance.exports.__module_init as () => void)();
+    return "returned";
+  } catch (error) {
+    expect(error).toBeInstanceOf(WebAssembly.Exception);
+    return "threw";
+  }
+}
+
+/** The first call of `source` in an eval call's shape. */
+function firstCall(source: string): ts.CallExpression {
+  let found: ts.CallExpression | undefined;
+  const visit = (node: ts.Node): void => {
+    if (!found && ts.isCallExpression(node) && exactGlobalEvalCall(node)) found = node;
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile("test.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS));
+  return found!;
+}
+
+/** `body` must throw a SyntaxError; the program throws otherwise. */
+const expectsSyntaxError = (body: string, prologue = "") => `${prologue}
+var caught = false;
+try { ${body} } catch (e) { caught = e instanceof SyntaxError; }
+if (!caught) throw 1;
+`;
+
+describe("#8134 — a rejected literal eval text throws a SyntaxError at its site", () => {
+  it.each([
+    ["a parse failure in a function", "(function () { eval('var = 1'); })();"],
+    ["an inherited strict early error", "(function () { 'use strict'; eval('var arguments;'); })();"],
+    [
+      "a strict text's own early error",
+      "(function () { eval(\"'use strict'; var f = function () { eval = 42; };\"); })();",
+    ],
+    ["an expression-position site", "(function () { var r = (eval('a b'), 1); return r; })();"],
+    ["an indirect site in global code", "(0, eval)('if (');"],
+    ["a folded text", "(function () { eval('var ' + '= 1'); })();"],
+  ])("%s", async (_, body) => {
+    expect(await runs(expectsSyntaxError(body))).toBe("returned");
+  });
+
+  it("inherits the strictness of the whole script", async () => {
+    expect(await runs(expectsSyntaxError("(function () { eval('arguments = 10'); })();", '"use strict";'))).toBe(
+      "returned",
+    );
+  });
+
+  it.each([
+    ["a sloppy caller's valid text", "(function () { eval('arguments = 10'); })();", false],
+    ["a strict caller's same text", "(function () { 'use strict'; eval('arguments = 10'); })();", true],
+    ["an indirect site in a strict caller", "(function () { 'use strict'; (0, eval)('arguments = 10'); })();", false],
+    ["a non-literal text", "(function (s) { eval(s); })('a b');", false],
+    ["a text with an HTML-like comment", "eval('a <!-- b');", false],
+  ])("%s: rejected %s", (_, source, rejected) => {
+    expect(rejectsLiteralEvalText(firstCall(source))).toBe(rejected);
+  });
+
+  it("a site whose eval may not be the realm's refuses the program at select", async () => {
+    const errors = await errorsOf(`eval = function () {};\n${expectsSyntaxError("eval('a b');")}`);
+    expect(errors).toEqual(["ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>"]);
+  });
+
+  it("a shadowed eval is no site", async () => {
+    const errors = await errorsOf("(function (eval) { eval('a b'); })(function () {});");
+    expect(errors).toEqual([]);
+  });
+});
