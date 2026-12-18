@@ -406,7 +406,13 @@ export function dynamicStoreOperand(
   value: IrValueId,
   source: ts.Expression,
   cx: FunctionObjectLoweringHost,
-  role: "member-store" | "construct argument" | "Object static argument" | "conversion operand" | "array element",
+  role:
+    | "member-store"
+    | "construct argument"
+    | "Object static argument"
+    | "conversion operand"
+    | "array element"
+    | "iterable",
 ): IrValueId {
   const carried = carrierOperand(value, source, cx);
   if (carried !== null) return carried;

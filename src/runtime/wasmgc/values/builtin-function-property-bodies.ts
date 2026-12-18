@@ -27,8 +27,16 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly findOwn: FuncHandle;
   readonly stringVirtualOwn?: FuncHandle;
   readonly sameValue: FuncHandle;
-  /** The prototype and initial string shape of these ordinary, partially materialized realm objects are known. */
-  readonly partialObjectShapes: readonly { readonly singleton: number; readonly hiddenKeys: readonly Instr[][] }[];
+  /**
+   * The prototype and initial string shape of these ordinary, partially materialized realm objects are known; (#8138)
+   * `whole`: a row that lists every own key (`NativeRealmIntrinsic.listsEveryOwnKey`) with none hidden, whose stored
+   * keys are its own keys.
+   */
+  readonly partialObjectShapes: readonly {
+    readonly singleton: number;
+    readonly hiddenKeys: readonly Instr[][];
+    readonly whole?: true;
+  }[];
   readonly propertyStringType: number;
   readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
   readonly defineData: FuncHandle;
@@ -131,6 +139,14 @@ export function abortIfUnmodelled(
     known.length ? [{ op: "block", blockType: empty, body: [...known, ...abort] }] : abort,
   );
 }
+/** (#8138) The branch out of the block around it where the object in `local` is a partial shape seeded whole. */
+const branchIfWholeShape = (
+  d: Pick<BuiltinFunctionPropertyOperands, "partialObjectShapes" | "sameValue">,
+  local: number,
+): Instr[] =>
+  d.partialObjectShapes.flatMap(({ singleton, whole }): Instr[] =>
+    whole ? [get(local), { op: "global.get", index: singleton }, call(d.sameValue), { op: "br_if", depth: 0 }] : [],
+  );
 export type StorageLookupOperands = Pick<
   BuiltinFunctionPropertyOperands,
   "objects" | "objectTypeIdx" | "entryTypeIdx" | "findOwn" | "findOrdinary" | "stringVirtualOwn"
@@ -648,8 +664,9 @@ export function buildBuiltinFunctionWriteOwnStrict(d: BuiltinFunctionPropertyOpe
 }
 /**
  * String's virtual indices precede its stored keys. All other keys use the same ordinary order, including
- * the full unsigned array-index domain and Symbols. An identity-only bag still has unknown keys: (#8045) only the
- * `stored` list, which a caller completes itself (the for-in walk of the global object), reads its stored ones.
+ * the full unsigned array-index domain and Symbols. An identity-only bag still has unknown keys unless (#8138) its
+ * shape is whole: (#8045) only the `stored` list, which a caller completes itself (the for-in walk of the global
+ * object), reads its stored ones.
  */
 export function buildBuiltinFunctionOwnKeys(
   d: BuiltinFunctionPropertyOperands,
@@ -711,7 +728,7 @@ export function buildBuiltinFunctionOwnKeys(
       ...(stringKeys ? [{ name: "stringLength", type: { kind: "i32" } } as const] : []),
     ],
     body: [
-      ...(keys === "own" ? abortIfUnmodelled(d, bag(d)) : []),
+      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfWholeShape(d, 0)) : []),
       ...bag(d),
       { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 1 },
       set(1),

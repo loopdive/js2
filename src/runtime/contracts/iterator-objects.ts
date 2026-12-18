@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8114, #8126) The realm's iterator objects: an array iterator (§23.1.5), a Map iterator (§24.1.5) and a Set
- * iterator (§24.2.5), each a `$RealmIterator` (`realm-iterator-bodies.ts`) branded by its family.
+ * (#8114, #8126) The realm's iterator objects: an array iterator (§23.1.5), a Map iterator (§24.1.5), a Set
+ * iterator (§24.2.5) and (#8129) a String iterator (§22.1.5), each a `$RealmIterator` (`realm-iterator-bodies.ts`)
+ * branded by its family.
  */
 import type { CollectionIterationKind } from "../../shared/contracts/keyed-collections.js";
 import type { REALM_BRAND } from "./native-realm-catalog.js";
@@ -42,6 +43,12 @@ export const ITERATOR_OBJECTS = {
     tag: "Set Iterator",
     brand: "setIterator",
     create: "js.object.create-set-iterator",
+  },
+  String: {
+    prototype: "StringIteratorPrototype",
+    tag: "String Iterator",
+    brand: "stringIterator",
+    create: "js.object.create-string-iterator",
   },
 } as const satisfies Record<string, IteratorObjectFamily>;
 export type IteratorObjectKind = keyof typeof ITERATOR_OBJECTS;

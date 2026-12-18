@@ -6,6 +6,7 @@
 
 import { collectUses, forEachInstrDeep, type IrValueId } from "../core/nodes.js";
 import {
+  handlerReturnEntry,
   suspendOperand,
   type IrAsyncHandler,
   type IrAsyncHandlerId,
@@ -24,7 +25,7 @@ interface StateLiveness {
 
 export interface StateEdge {
   readonly target: IrAsyncStateId;
-  readonly source: "control" | "fulfilled" | "rejected";
+  readonly source: "control" | "fulfilled" | "rejected" | "returned";
   /** Value materialized by this edge and therefore not spilled by its source. */
   readonly boundValue?: IrValueId;
 }
@@ -59,11 +60,10 @@ function updateMap(state: IrAsyncState): ReadonlyMap<IrValueId, IrValueId> {
   return new Map(stateUpdates(state).map((update) => [update.target, update.value] as const));
 }
 
-export function stateEdges(
-  state: IrAsyncState,
+function terminatorEdges(
+  terminator: IrAsyncTerminator,
   handlers: ReadonlyMap<IrAsyncHandlerId, IrAsyncHandler>,
-): readonly StateEdge[] {
-  const terminator = state.terminator;
+): StateEdge[] {
   switch (terminator.kind) {
     case "goto":
       return [{ target: terminator.target, source: "control" }];
@@ -79,6 +79,8 @@ export function stateEdges(
       if (terminator.rejected.kind === "handler") {
         const handler = handlers.get(terminator.rejected.handler);
         if (handler) edges.push({ target: handler.entry, source: "rejected" });
+        const returned = handlerReturnEntry(handlers, terminator.rejected.handler);
+        if (returned !== undefined) edges.push({ target: returned, source: "returned" });
       }
       return edges;
     }
@@ -87,6 +89,17 @@ export function stateEdges(
     case "complete":
       return [];
   }
+}
+
+/** A state's edges: its terminator's, and (#8137) the edge to its handler a throw from its body takes. */
+export function stateEdges(
+  state: IrAsyncState,
+  handlers: ReadonlyMap<IrAsyncHandlerId, IrAsyncHandler>,
+): readonly StateEdge[] {
+  const edges = terminatorEdges(state.terminator, handlers);
+  const handler = state.handler === undefined ? undefined : handlers.get(state.handler);
+  if (handler) edges.push({ target: handler.entry, source: "rejected" });
+  return edges;
 }
 
 function stateLiveness(state: IrAsyncState, isEntry: boolean, params: readonly IrAsyncPlanValue[]): StateLiveness {

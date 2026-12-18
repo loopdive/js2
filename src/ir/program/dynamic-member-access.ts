@@ -827,8 +827,27 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
         };
         return [narrowed, ...stringKeyRead(b, instr, recv, key, read, s)];
       };
-      const byKey = (keyKind: CarrierKind, s: IrValueId) =>
-        keyKind === "number" ? byNumber(s) : keyKind === "string" ? byString(s) : abort(s);
+      // (#8129) A Symbol key, where the realm holds String iterators: [[Get]] on String.prototype's chain, as an
+      // object's Symbol key reads it. A string owns no Symbol-keyed property.
+      const bySymbol = (s: IrValueId): IrInstr[] => {
+        const prototype = primitiveBase(b, kind);
+        if (prototype === undefined) return abort(s);
+        const [narrowed, key] = keyAs("symbol");
+        const base = b.fresh();
+        const get: Arm = (t) => [realmCall("js.object.get", [base, key, recv], t)];
+        const aborted: Abort = (reason, t) => b.abort(instr, reason, t);
+        return [
+          narrowed,
+          ...b.realmIntrinsic(prototype, base),
+          ...accessSymbolKey(b, { ...site, recv: base, key }, wellKnown, s, resultType, get, aborted),
+        ];
+      };
+      const symbols = b.objects.realmFamilies.has("stringIterator");
+      const byKey = (keyKind: CarrierKind, s: IrValueId) => {
+        if (keyKind === "number") return byNumber(s);
+        if (keyKind === "string") return byString(s);
+        return keyKind === "symbol" && symbols ? bySymbol(s) : abort(s);
+      };
       return b.kindChain(instr, site.key, r, byKey, b.kindsOf(site.key), resultType);
     },
   };

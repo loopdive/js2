@@ -15,10 +15,11 @@ import {
   BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
-  ARRAY_ITERATOR_PROTOTYPE_ID,
-  COLLECTION_ITERATOR_KINDS,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
+  ITERATOR_OBJECT_FAMILIES,
+  ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECTS,
   ITERATOR_PROTOTYPE_ID,
   REALM_BRAND,
@@ -56,14 +57,15 @@ const BRAND_TAG = {
 } as const satisfies Partial<Record<keyof typeof REALM_BRAND, string>>;
 
 /**
- * (#8038) §27.5.1.5, (#8114) §23.1.5.2.2, (#8126) §24.1.5.2.2, §24.2.5.2.2: an iterator prototype's own
- * @@toStringTag, by the family that holds it.
+ * (#8038) §27.5.1.5, (#8114) §23.1.5.2.2, (#8126) §24.1.5.2.2, §24.2.5.2.2, (#8129) §22.1.5.1.2: an iterator
+ * prototype's own @@toStringTag, by the family that holds it; (#8130) §27.3.3.3 %GeneratorFunction.prototype%'s, held
+ * with it.
  */
 const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: string])[] = [
   ["generator", GENERATOR_PROTOTYPE_ID, "Generator"],
-  ["arrayIterator", ARRAY_ITERATOR_PROTOTYPE_ID, ITERATOR_OBJECTS.Array.tag],
-  ...COLLECTION_ITERATOR_KINDS.map(
-    (kind) => ["collectionIterator", iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
+  ["generator", GENERATOR_FUNCTION_PROTOTYPE_ID, "GeneratorFunction"],
+  ...ITERATOR_OBJECT_KINDS.map(
+    (kind) => [ITERATOR_OBJECT_FAMILIES[kind], iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
   ),
 ];
 
@@ -85,7 +87,7 @@ export function objectTagOf(
         gap("Object.prototype.toString of an object in a program that names 'Symbol'");
       if (kind === "object") return objectTag(b, program, instr, value, r);
       return kind === "function" && holdsFamily(program, "generator")
-        ? functionTag(b, value, r)
+        ? functionTag(b, instr, value, r)
         : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
     },
     kinds,
@@ -93,14 +95,20 @@ export function objectTagOf(
 }
 
 /**
- * (#8038) A function's tag where the program holds generator functions: a generator function's is
- * %GeneratorFunction.prototype%'s @@toStringTag, which the realm does not hold, so its [[GetPrototypeOf]] (which aborts
- * for a generator function) comes first; every other function has none.
+ * (#8038) A function's tag where the program holds generator functions: (#8130) a generator function's is its
+ * [[Prototype]]'s, %GeneratorFunction.prototype%'s @@toStringTag, unless (#7934) the program can redefine that (the
+ * run-time abort); every other function has none.
  */
-function functionTag(b: ChainBuilders, value: IrValueId, result: IrValueId): IrInstr[] {
+function functionTag(b: ChainBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+  const [prototype, generatorFunctionPrototype, generator] = [b.fresh(), b.fresh(), b.fresh()];
+  const generatorTag: Arm = b.admitted.includes("symbol")
+    ? (r) => b.abortText(instr, "Object.prototype.toString of a generator function in a program that names 'Symbol'", r)
+    : (r) => [b.text("[object GeneratorFunction]", r)];
   return [
-    realmCall("js.object.get-prototype-of", [value], b.fresh()),
-    b.text(`[object ${OBJECT_TAG.function}]`, result),
+    realmCall("js.object.get-prototype-of", [value], prototype),
+    ...b.realmIntrinsic(GENERATOR_FUNCTION_PROTOTYPE_ID, generatorFunctionPrototype),
+    b.intrinsic(instr, "js.value.strict_eq", [prototype, generatorFunctionPrototype], generator),
+    b.branch(generator, generatorTag, (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)], result),
   ];
 }
 

@@ -14,6 +14,7 @@ import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
+  clearObjectFlag,
   markObjectFlag,
   objectFlags,
 } from "./ordinary-object-descriptor-common.js";
@@ -120,20 +121,39 @@ const accessorWord = (property: Pick<RealmFamilyProperty, "configurable">): numb
   flags.setterSpecified;
 
 /**
+ * (#8130) The held objects whose [[Prototype]] is a realm entry (%GeneratorFunction.prototype%'s, Function.prototype):
+ * each object's global and its parent entry's singleton. An `$Object`'s link holds only an ordinary object, so theirs
+ * stays null and unresolved (no known-null mark), and the kernel's parent step answers the entry.
+ */
+export function entryLinkedObjects(
+  d: Pick<RealmFamilyOperands, "objects" | "entries">,
+): readonly { readonly object: number; readonly entry: number }[] {
+  return d.objects.flatMap(({ global, prototype }) => {
+    const parent = d.entries.find(({ id }) => id === prototype);
+    return parent ? [{ object: global, entry: parent.singleton }] : [];
+  });
+}
+
+/**
  * Each object, linked to the realm's Object.prototype or to an object created before it, into its global; (#7561) an
- * object with primitive data is a wrapper.
+ * object with primitive data is a wrapper; (#8130) one linked to an entry is created with an unresolved link.
  */
 export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
+  const entryLinked = new Set(entryLinkedObjects(d).map(({ object }) => object));
   return d.objects.flatMap((object): Instr[] => {
-    const prototype = intrinsic(d, object.prototype);
+    const unresolved = entryLinked.has(object.global);
+    const prototype = unresolved
+      ? [{ op: "ref.null", typeIdx: d.objectTypeIdx } as Instr]
+      : intrinsic(d, object.prototype);
     const created =
       object.primitiveData === undefined
-        ? [...prototype, ...asObject(d), { op: "call", funcIdx: d.createWithPrototype } as Instr]
+        ? [...prototype, ...(unresolved ? [] : asObject(d)), { op: "call", funcIdx: d.createWithPrototype } as Instr]
         : d.wrapperAllocation!(object.id, object.primitiveData, prototype);
     return [
       ...created,
       { op: "global.set", index: object.global },
       ...(object.array ? markObjectFlag(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
+      ...(unresolved ? clearObjectFlag(d.objectTypeIdx, [global(object.global)], flags.nullPrototype) : []),
     ];
   });
 }

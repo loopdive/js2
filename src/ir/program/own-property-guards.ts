@@ -9,8 +9,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   FUNCTION_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_UNHELD_KEYS,
-  GENERATOR_PROTOTYPE_ID,
-  GENERATOR_PROTOTYPE_UNHELD_KEYS,
   OBJECT_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_UNHELD_KEYS,
   isArrayIndexKey,
@@ -27,7 +25,6 @@ import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/man
 /** (#7486) The reasons of the run-time aborts below. */
 const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
 const FUNCTION_PROTOTYPE_OWN = "an own-property operation on Function.prototype with a key the realm's may lack";
-const GENERATOR_PROTOTYPE_OWN = "an own-property operation on %GeneratorPrototype% with a key the realm's may lack";
 const STRING_OBJECT_OWN = "an own-property operation on a String object with a key that may be an index";
 
 /**
@@ -69,8 +66,7 @@ export const ownPropertyOfKind =
  * An own-property query of `object` with `key` (when it is a constant) that the realm could answer "absent" for a
  * property it lacks is the run-time abort; `then` otherwise: (#7574) where `object` is the root and `key` may be one
  * the root lacks (`OBJECT_PROTOTYPE_UNHELD_KEYS`), (#7557) where it is Function.prototype and `key` may be one that
- * lacks (`FUNCTION_PROTOTYPE_UNHELD_KEYS`), (#8121) where it is %GeneratorPrototype% and `key` may be its
- * `constructor` (`GENERATOR_PROTOTYPE_UNHELD_KEYS`).
+ * lacks (`FUNCTION_PROTOTYPE_UNHELD_KEYS`).
  */
 export function unlessUnheldOwnKey(
   b: ChainBuilders,
@@ -85,7 +81,6 @@ export function unlessUnheldOwnKey(
     [
       ["object", OBJECT_PROTOTYPE_ID, OBJECT_PROTOTYPE_UNHELD_KEYS, ROOT_OWN],
       ["function", FUNCTION_PROTOTYPE_ID, FUNCTION_PROTOTYPE_UNHELD_KEYS, FUNCTION_PROTOTYPE_OWN],
-      ["generator", GENERATOR_PROTOTYPE_ID, GENERATOR_PROTOTYPE_UNHELD_KEYS, GENERATOR_PROTOTYPE_OWN],
     ] as const
   ).flatMap(([family, id, unheld, reason]) =>
     holdsFamily(program, family) && (key === undefined || unheld.has(key))
