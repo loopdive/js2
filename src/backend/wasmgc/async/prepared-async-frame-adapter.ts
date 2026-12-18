@@ -272,6 +272,9 @@ function frameStates<S extends PreparedFrameSuspendEdge>(
         };
         break;
       }
+      case "reject":
+        terminator = { kind: "reject", reason: get(Number(term.reason), ext) };
+        break;
       case "goto":
         terminator = { kind: "goto", target: directTarget(Number(term.target)) };
         break;

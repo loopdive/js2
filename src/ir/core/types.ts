@@ -477,6 +477,11 @@ export function irDynamic(tag?: TagId): IrType {
  * Used by the verifier and by migration assertions. We keep the implementation
  * local to avoid pulling a full deep-equal dep into the IR layer.
  */
+/** (#4503) Is this the boolean-branded `i32` carrier (`boolean-brand.ts`)? */
+export function irTypeIsBoolean(t: IrType): boolean {
+  return t.kind === "val" && t.val.kind === "i32" && t.val.boolean === true;
+}
+
 export function irTypeEquals(a: IrType, b: IrType): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "support-ref" && b.kind === "support-ref")

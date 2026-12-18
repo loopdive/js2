@@ -39,10 +39,8 @@ export function irBool(): IrType {
   return { kind: "val", val: { kind: "i32", boolean: true } };
 }
 
-/** (#4503) Is this the boolean-branded `i32` carrier? */
-export function irTypeIsBoolean(t: IrType): boolean {
-  return t.kind === "val" && t.val.kind === "i32" && t.val.boolean === true;
-}
+// (#8125) The predicate lives in `core/types.ts`, where the native frame's layout (a clean layer) reads it too.
+export { irTypeIsBoolean } from "./core/types.js";
 
 /**
  * (#4503) §7.1.17 ToString(Boolean) — the spelling is the literal `"true"` /

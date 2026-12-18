@@ -1915,8 +1915,8 @@ export function lowerFunctionAstToIr(
   if (misplacedShape || missingShape) throw new Error(`ir/from-ast: constructor needs its exact init shape (${name})`);
 
   // A generator without `lowersGeneratorFunctions` is refused below, so its
-  // `externref` result is never used. (#7850) A lowered generator's result
-  // type is its return completion's, as an async fn's is its fulfillment's.
+  // `externref` result is never used. (#8125) A lowered generator is an
+  // ordinary function that answers its body unit's generator object.
   const eagerGenerator = isGenerator && !options.lowersGeneratorFunctions;
   // Slice 14 (#1228) — `void` return: `returnTypeOverride === null` AND
   // `fn.type?.kind === VoidKeyword` indicates a void-returning function.
@@ -1949,16 +1949,18 @@ export function lowerFunctionAstToIr(
       (options.returnTypeOverride === undefined && effectiveReturnTypeNode?.kind === ts.SyntaxKind.VoidKeyword));
   const returnType: IrType | null = eagerGenerator
     ? irVal({ kind: "externref" })
-    : // #3000-C: a constructor returns the constructed instance — `(ref $struct)`.
-      isCtor
-      ? ({ kind: "class", shape: options.constructorInitClassShape! } as IrType)
-      : isVoidReturn
-        ? null
-        : resolveIrType(
-            annotationUnder(options.returnTypeOverride ?? undefined, fn, effectiveReturnTypeNode),
-            options.returnTypeOverride ?? undefined,
-            `return type of ${name}`,
-          );
+    : isGenerator
+      ? irDynamic()
+      : // #3000-C: a constructor returns the constructed instance — `(ref $struct)`.
+        isCtor
+        ? ({ kind: "class", shape: options.constructorInitClassShape! } as IrType)
+        : isVoidReturn
+          ? null
+          : resolveIrType(
+              annotationUnder(options.returnTypeOverride ?? undefined, fn, effectiveReturnTypeNode),
+              options.returnTypeOverride ?? undefined,
+              `return type of ${name}`,
+            );
   // #1372 — binding-pattern params: synthesize a stable internal name
   // (`__pattern_param_<idx>`) so the IR `addParam` machinery has a regular
   // identifier to bind, then emit destructuring reads (object.get / vec.get
@@ -2116,15 +2118,15 @@ export function lowerFunctionAstToIr(
   }
 
   if (eagerGenerator) refuseIrGenerator(name);
-  // (#1373b C-1) An async fn needs no prologue: `await` lowers per lane in lower.ts. (#7850) A generator's
-  // `gen.start` / `gen.yield` exist only until the generator producer splits them into plan suspends.
-  const funcKind = isGenerator ? "generator" : isAsync ? "async" : "regular";
+  // (#1373b C-1) An async fn needs no prologue: `await` lowers per lane in lower.ts. (#8125) A generator's body is
+  // its body unit's (`lowerGeneratorStart`), whose `gen.start` / `gen.yield` the generator producer splits.
+  const funcKind = isAsync ? "async" : "regular";
   builder.setFuncKind(funcKind);
 
   const stmts = fn.body.statements;
   // Constructors, synchronous zero-result bodies and (#8038) a lowered generator's have valid empty
   // completion. Value-returning and async contracts stay explicit.
-  const emptyVoidBody = returnType === null && !isAsync && !eagerGenerator;
+  const emptyVoidBody = (returnType === null && !isAsync) || isGenerator;
   if (!isCtor && !emptyVoidBody && stmts.length < 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 expects at least 1 statement in ${name}`);
   }
@@ -2237,8 +2239,9 @@ export function lowerFunctionAstToIr(
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
-  if (isGenerator) builder.emitGenStart(lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx));
-  if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
+  if (isGenerator)
+    lowerGeneratorStart(fn.body, undefined, lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx), cx);
+  else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
   checkLogicalVectorConsumption(cx);
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
@@ -10622,8 +10625,8 @@ function lowerConstructorFieldInitializers(
 /**
  * (#7850) Lower a statement-level `yield` to `gen.yield`, whose result (the sent value) no statement reads. An f64
  * or i32 value stays native: the generator producer boxes f64 through the number bridge and refuses i32. Any other
- * value, and the `undefined` of a bare `yield;`, crosses as externref. `yield*` keeps its eager `gen.yieldStar`,
- * which the generator producer refuses until delegation lands (#7851).
+ * value, and the `undefined` of a bare `yield;`, crosses as externref, (#8125) a Boolean as its box. `yield*` keeps
+ * its eager `gen.yieldStar`, which the generator producer refuses until delegation lands (#7851).
  */
 function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): void {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
@@ -10641,8 +10644,12 @@ function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): void {
   const value = expr.expression
     ? lowerExpr(expr.expression, cx, externref)
     : cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
-  const native = asVal(cx.builder.typeOf(value))?.kind;
-  cx.builder.emitGenYield(native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value));
+  const type = cx.builder.typeOf(value);
+  const native = asVal(type)?.kind;
+  const boxed = irTypeIsBoolean(type) ? boxConcreteToDynamic(value, type, expr.expression!, cx) : null;
+  cx.builder.emitGenYield(
+    boxed ?? (native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value)),
+  );
 }
 
 /**
@@ -16626,18 +16633,21 @@ function liftClosureBody(
         `ir/from-ast: closure body must be a block (got ${ts.SyntaxKind[body.kind]})`,
       );
     }
-    if (ts.isFunctionExpression(expr) && isSyncGeneratorFunction(expr))
-      lowerGeneratorClosureStart(expr, selfV, innerCx);
-    else lowerStatementList(body.statements, innerCx);
+    if (ts.isFunctionExpression(expr) && isSyncGeneratorFunction(expr)) {
+      const host = functionObjectLoweringHost(innerCx);
+      lowerGeneratorStart(body, selfV, functionObjects.functionObjectDynamicValue(selfV, expr, host), innerCx);
+    } else lowerStatementList(body.statements, innerCx);
   }
 
   return builder.finish(closureSubtype);
 }
 
-/** (#8123) `generator-closures.ts`: the closure's entry is done; its body is the generator unit's. */
-function lowerGeneratorClosureStart(expr: ts.FunctionExpression, self: IrValueId, cx: LowerCtx): void {
-  const functionObject = functionObjects.functionObjectDynamicValue(self, expr, functionObjectLoweringHost(cx));
-  generatorClosures.lowerGeneratorClosureStart(expr, self, functionObject, cx, {
+/**
+ * (#8123, #8125) `generator-closures.ts`: the entry of a generator expression's closure or a generator declaration is
+ * done; its body is the generator unit's.
+ */
+function lowerGeneratorStart(body: ts.Block, self: IrValueId | undefined, functionObject: IrValueId, cx: LowerCtx) {
+  generatorClosures.lowerGeneratorClosureStart(body, self, functionObject, cx, {
     bodyContext: (builder, scope, funcName) => ({ ...cx, builder, scope, funcName, funcKind: "generator" }),
     storeSlot: (binding, body) => lowerMutableParameterStorage(binding, body, body.funcName, body.scope, body.builder),
     lowerStatements: lowerStatementList,

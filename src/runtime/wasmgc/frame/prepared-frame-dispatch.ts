@@ -269,7 +269,10 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
     state.body(operation(body));
     const term = state.terminator;
     if (term.kind === "resolve") k.resolve(term.value, operation(body));
-    else if (term.kind === "goto") body.push(...k.cell.write(term.target), { op: "br", depth: 1 });
+    else if (term.kind === "reject") {
+      term.reason(operation(body));
+      body.push({ op: "throw", tagIdx: bound.tag });
+    } else if (term.kind === "goto") body.push(...k.cell.write(term.target), { op: "br", depth: 1 });
     else if (term.kind === "branch") {
       term.condition(operation(body));
       body.push(

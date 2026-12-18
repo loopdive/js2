@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8123) A sync generator function expression on the Prepared path. Its closure is an ordinary one: its call runs
-// FunctionDeclarationInstantiation (parameters, patterns, defaults, captures, `this`) and then hands the bound
-// environment to its body unit, a derived generator function. That unit's parameters are the function object and the
+// (#8123) A sync generator function expression on the Prepared path, and (#8125) a generator declaration. Its
+// closure or declaration unit is an ordinary function: its call runs FunctionDeclarationInstantiation (parameters,
+// patterns, defaults, captures, `this`) and then hands the bound environment to its body unit, a derived generator
+// function. That unit's parameters are the function object and the
 // entry's values, so the generator producer and the frame planner take it as they take a top-level `function*`
 // declaration, and its `gen.start` hands out the function object whose `prototype` the generator object inherits.
 // A body they would not take refuses here, at its lowering: the closure becomes the run-time abort.
@@ -18,7 +19,7 @@ import { liftSourceBody, type LiftedFunctionHost } from "./lifted-helper-functio
 import { irDynamic, type IrFunction, type IrType, type IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
 import { inCarrierTypes } from "./program/dynamic-carrier-types.js";
-import { isFrameScalar } from "./program/prepared-async-frame-layout.js";
+import { isNativeFrameValue } from "./program/prepared-async-frame-layout.js";
 
 /** One entry binding as the body unit receives it; `slot` where the entry stored it in a slot. */
 interface EntryValue {
@@ -46,13 +47,14 @@ export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
 }
 
 /**
- * End the closure of the generator expression `expr`, whose entry `cx` has bound, with `return body(F, ...entry)`:
- * `F` is the function object and `entry` the value of every entry binding. A binding that holds the closure `self`
- * (a named expression's own name) is `F` in the body. The arguments object is not handed over: it refuses by name.
+ * End the closure of a generator expression or (#8125) a generator declaration, whose entry `cx` has bound, with
+ * `return body(F, ...entry)`: `F` is the function object and `entry` the value of every entry binding; `source` is
+ * the body unit's. A binding that holds the closure `self` (a named expression's own name) is `F` in the body. The
+ * arguments object is not handed over: it refuses by name.
  */
 export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
-  expr: ts.FunctionExpression,
-  self: IrValueId,
+  source: ts.Block,
+  self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: C,
   lowering: GeneratorBodyLowering<C>,
@@ -94,7 +96,7 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
         else scope.set(binding.name, { kind: "local", value: received.value, type: binding.type });
       });
       builder.emitGenStart(fn);
-      lowering.lowerStatements(expr.body.statements, bodyCx);
+      lowering.lowerStatements(source.statements, bodyCx);
     },
   );
   const unframed = unframedBody(body);
@@ -112,6 +114,6 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
 function unframedBody(body: IrFunction): string | undefined {
   const plan = prepareLinearSuspendingIrFunction(inCarrierTypes(body), GENERATOR_SUSPENSION)?.main.asyncPlan;
   if (!plan) return "the generator producer cannot represent its body";
-  const value = plan.values.find(({ type }) => !isFrameScalar(type));
+  const value = plan.values.find(({ type }) => !isNativeFrameValue(type));
   return value && `its frame cannot hold value ${value.value} of type ${value.type.kind}`;
 }
