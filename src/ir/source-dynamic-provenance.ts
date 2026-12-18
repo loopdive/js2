@@ -36,6 +36,7 @@ import type { IrModuleBindingDeclaration, IrModuleBindingResolverOptions, IrScri
 import { realmConstantRead } from "./realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { isAssignedByPatternOrForOfHead } from "./destructuring-pattern-shape.js";
+import { isInWithBody } from "../shared/var-declaration-lists.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
 
 type Carries = (expression: ts.Expression) => boolean;
@@ -99,9 +100,11 @@ export function sourceDynamicProvenance(
   };
   // Fail-closed: only a ToNumeric update (`++`, `-=`) is known to store a number; an element, a property or a key
   // read out of a value may be anything, which a store answered in its function does not count. (#8113) An assignment
-  // pattern or a for-of head stores the dynamic value it reads, also out of a literal source.
+  // pattern or a for-of head stores the dynamic value it reads, also out of a literal source; (#8135) so does a store
+  // through an object environment (`lowering/object-environment.ts`).
   const storeCarries = (write: IdentifierWrite, question: Question): boolean =>
     isAssignedByPatternOrForOfHead(write.target) ||
+    isInWithBody(write.target) ||
     (write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric");
   // Every store, the declaration's own included. Fail-closed: without a write list (`with`, direct `eval`) anything
   // may be stored. (#7372 2a-3) An Annex B block function of the name stores a function object.

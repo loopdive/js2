@@ -20,6 +20,7 @@ import { readsAmbientThisGlobal } from "../shared/body-references-own-this.js";
 import { identifierValueSymbol } from "../shared/binding-writes.js";
 import { isValueReference } from "../shared/intrinsic-prototype-writes.js";
 import { isLeafModule } from "./module-init-vars.js";
+import { withBodyReferenceSymbol } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../shared/contracts/dynamic-call-helpers.js";
 import { irModuleGlobalBindingId, irSourceGlobalRef } from "./abi-bindings.js";
@@ -161,11 +162,15 @@ export function declarationsReadAsValues(
       if (declaration) exported.add(declaration);
     } else if (ts.isIdentifier(node) && (readsValue(node) || isCallee(node))) {
       if (!modules || (isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
-        let symbol = modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node);
+        // (#8135) Under a `with`, a name is resolved when it runs, and a call gets its callee's value from the
+        // Reference: no direct call.
+        const withSymbol = withBodyReferenceSymbol(node, checker);
+        let symbol = withSymbol ?? (modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node));
         if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
         const declaration = symbol?.valueDeclaration;
-        if (declaration && isCallee(node)) calledByName.add(declaration);
-        if (declaration && startup) (isCallee(node) ? called : read).add(declaration);
+        const callee = isCallee(node) && withSymbol === undefined;
+        if (declaration && callee) calledByName.add(declaration);
+        if (declaration && startup) (callee ? called : read).add(declaration);
       }
     }
     ts.forEachChild(node, (child) => visit(child, startup));

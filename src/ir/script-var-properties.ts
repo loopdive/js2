@@ -3,15 +3,17 @@ import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { scriptGlobalDeclarationKeys } from "../shared/eval-declaration-names.js";
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
-import { isModuleInitVarList } from "../shared/var-declaration-lists.js";
+import { isModuleInitVarList, withBodyReferenceSymbol } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
-import { readsGlobalThisObject } from "./builtin-global-binding.js";
+import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
 import { PROPERTY_DESCRIPTOR_FIELDS } from "./descriptor-literal.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "./fnctor-field-writes.js";
 import { moduleInitBindings } from "./module-init-vars.js";
 import { BUILTIN_RUNG_NAMES, OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
 import { moduleDeclares } from "./select-planned-closure-operands.js";
+
+const NO_SITES: ReadonlySet<ts.Node> = new Set();
 
 /** Connect var declarations to their property on the one fresh Script realm. */
 export function scriptVarProperties(
@@ -40,7 +42,6 @@ export function scriptVarProperties(
     let dynamicScope = false;
     let dynamicCode = false;
     let scriptEval = false;
-    let scriptWith = false;
     let globalDescriptor = false;
     const keyOf = (expression: ts.Expression | undefined) => {
       const key = expression && skipOuterExpressions(expression);
@@ -59,15 +60,12 @@ export function scriptVarProperties(
         globalDescriptor = true;
         for (const key of PROPERTY_DESCRIPTOR_FIELDS) observed.add(key);
       }
-      if (ts.isIdentifier(node) && node.text === "eval") {
+      if (ts.isIdentifier(node) && node.text === "eval" && !isNonReferenceName(node)) {
         dynamicCode = true;
         // A direct eval in a function activation cannot introduce bindings in its caller's Script.
         if (inScriptActivation(node)) scriptEval = true;
       }
-      if (ts.isWithStatement(node)) {
-        dynamicScope = true;
-        if (inScriptActivation(node)) scriptWith = true;
-      }
+      if (ts.isWithStatement(node)) dynamicScope = true;
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         const receiver = skipOuterExpressions(node.expression);
         const key = literalFieldName(node);
@@ -93,7 +91,7 @@ export function scriptVarProperties(
           ts.isIdentifier(name) &&
           !excludedGlobalKey(name.text) &&
           name.getSourceFile() === script &&
-          checker.getSymbolAtLocation(name) === undefined
+          (checker.getSymbolAtLocation(name) ?? withBodyReferenceSymbol(name, checker)) === undefined
         )
           implicit.add(name.text);
       } else if (
@@ -131,7 +129,9 @@ export function scriptVarProperties(
     };
     // A sloppy assignment to an unbound name creates a property even if the script never spells `this`.
     visit(script);
-    if (dynamicScope || dynamicCode) implicit.clear();
+    // (#8135) A write in a `with` body creates the same property when no record has the name. A direct eval in the
+    // Script may declare the name; one in a function only there, where a read is refused (`resolvesImplicit`).
+    if (scriptEval) implicit.clear();
     for (const source of sources)
       if (
         source !== script &&
@@ -201,7 +201,7 @@ export function scriptVarProperties(
       // TypeScript can bind a top-level property assignment as if the assignment declared a variable.
       const symbol = checker.resolveName(key, script, ts.SymbolFlags.Value, false);
       if (symbol && (!symbol.declarations?.length || !symbol.declarations.every((d) => sites.has(d)))) continue;
-      if (dynamicScope && (!scriptWith || scriptEval || !symbol)) continue;
+      if (dynamicScope && (scriptEval || !symbol)) continue;
       receiverProperties.set(key, observedOnGlobal);
       if (!observedOnGlobal || (!dynamicScope && dynamicCode)) continue;
       if (dynamicScope && symbol) withReceiverSymbols.set(key, symbol);
@@ -213,22 +213,17 @@ export function scriptVarProperties(
   }
   const resolvesImplicit = (node: ts.Identifier) => {
     if (implicit.has(node.text)) {
-      if (isNonReferenceName(node)) return false;
+      if (isNonReferenceName(node) || evalMayDeclareAround(node, NO_SITES)) return false;
       const symbol = checker.getSymbolAtLocation(node);
       return symbol === undefined || receiverSymbols.has(symbol);
     }
     const expected = withReceiverSymbols.get(node.text);
     if (!expected || node.getSourceFile() !== script || isNonReferenceName(node)) return false;
-    // The global lookup is valid outside object environments and function activations.
-    // Block and catch scopes may still shadow the property; require the exact write symbol.
+    // The global lookup is valid outside object environments (#8135: a function or class in a `with` body would
+    // capture one). Block, catch and function scopes may still shadow the property; require the exact write symbol.
     for (let child: ts.Node = node; child.parent; child = child.parent) {
       const parent = child.parent;
-      if (
-        ts.isFunctionLike(parent) ||
-        ts.isClassLike(parent) ||
-        (ts.isWithStatement(parent) && parent.statement === child)
-      )
-        return false;
+      if (ts.isWithStatement(parent) && parent.statement === child) return false;
     }
     return (
       (checker.getSymbolAtLocation(node) ?? checker.resolveName(node.text, node, ts.SymbolFlags.Value, false)) ===
