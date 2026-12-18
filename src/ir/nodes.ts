@@ -153,6 +153,7 @@ export type {
   IrInstrIterReturn,
   IrInstrForOfIter,
   IrInstrGenEpilogue,
+  IrInstrGenYield,
   IrInstrGenYieldStar,
   IrInstrGenSetReturn,
   IrInstrExternNew,

@@ -38,6 +38,7 @@ import { irIntrinsicFuncRef, irUnitFuncRef } from "./core/callable-bindings.js";
 import { buildSharedPropertyReadBase } from "./property-read-base-helper.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { ownRefusal } from "./abort-bodies.js";
+import { unframedGeneratorBody } from "./async-linear-prepare.js";
 import type { IrUnitId } from "./identity.js";
 import {
   DynamicValueGap,
@@ -51,6 +52,7 @@ import { isClassDefinition } from "../shared/class-syntax.js";
 import { isNewTargetObserver } from "../shared/new-target-reads.js";
 import { realmObjectOf } from "./program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
+import { isTypedByAssignmentPattern } from "./destructuring-pattern-shape.js";
 import {
   unboundProgramGlobal,
   type UnboundGlobalName,
@@ -60,7 +62,11 @@ import {
   mayWriteGlobalKey,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
-import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
+import {
+  callsBuiltinsThroughValues,
+  iteratesByProtocol,
+  type LegalizationProgram,
+} from "./program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "./program/formatter-support.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
@@ -160,6 +166,18 @@ function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carri
     (checkerSaysAny || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
   );
 }
+
+/** (#8129) Whether `type` may be a string or a String object: string-like, the String interface, or a union with one. */
+const mayBeString = (type: ts.Type): boolean =>
+  (type.flags & ts.TypeFlags.StringLike) !== 0 ||
+  type.getSymbol()?.getName() === "String" ||
+  (type.isUnion() && type.types.some(mayBeString));
+
+/** (#8129) Whether `checker` types an expression as a string ({@link mayBeString}): `programObjects`' `stringTyped`. */
+export const stringTypedOf =
+  (checker: ts.TypeChecker) =>
+  (node: ts.Expression): boolean =>
+    mayBeString(checker.getTypeAtLocation(node));
 
 /**
  * The lane of `declaration`'s contracts. The native lane is for functions no host calls: an `export` modifier
@@ -267,7 +285,7 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
       objectClosure && dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native"
     ) &&
     expression.type === undefined &&
-    expression.asteriskToken === undefined &&
+    (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
     !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
     expression.parameters.every(
       (parameter) =>
@@ -281,11 +299,12 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * with P's all-dynamic signature on the native lane: every parameter and the result are the dynamic value. Its
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
- * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest element
- * or a pattern, and a generator or async literal, have no such contract. (#7354 O2) Object methods and accessors use
- * the realm's receiver-aware dispatcher. They and function expressions in descriptor literals follow the lane
- * of their enclosing declaration. In an exported function they keep the checker's signature
- * ({@link ownedByDescriptorLiteral}).
+ * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest
+ * parameter, an async literal and a generator other than a function expression or an object method have no such
+ * contract; (#8123) a sync generator expression and (#8124) generator method have it (`generator-closures.ts`).
+ * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
+ * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
+ * signature ({@link ownedByDescriptorLiteral}).
  */
 function sourceDynamicClosureSignature(
   policy: LanePolicy,
@@ -397,6 +416,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly createsFunctionObjects?: () => boolean;
     /** (#8004) The program creates a function value (`ProgramObjects.functions`): a call through a value has a dispatcher. */
     readonly createsFunctionValues?: () => boolean;
+    /** (#8109) A for-of and an array pattern iterate by the protocol (`iteratesByProtocol`). */
+    readonly iteratesByProtocol?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
     /**
@@ -613,7 +634,11 @@ export function programDynamicContracts(
     topLevelThis,
     isolatedSymbolBinding,
     propertyVars?.resolves,
-    { codeStrictness: input.codeStrictness, generatorObjects: nativeDynamicLane(policy) },
+    {
+      codeStrictness: input.codeStrictness,
+      generatorObjects: nativeDynamicLane(policy),
+      stringTyped: stringTypedOf(checker),
+    },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
@@ -724,6 +749,7 @@ export function programDynamicContracts(
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           createsFunctionValues: () => functions,
+          iteratesByProtocol: () => iteratesByProtocol(objects),
           isPristineBuiltinGlobal: globals.isPristineGlobal,
           isolatedSymbolBinding,
           heldRealmObject: (name) => {
@@ -877,7 +903,7 @@ function receiverBindings(
         !code.isolatedEvalOwners?.has(node) &&
         functionCodeStrict !== true &&
         readsAmbientThisGlobal(node) &&
-        ownThisEscapes(node, GLOBAL_ALIASES);
+        ownThisEscapes(node, GLOBAL_ALIASES, code.syntaxErrorEvalSites);
     }
     ts.forEachChild(node, visit);
   };
@@ -923,7 +949,11 @@ function refuseImplicitDynamicFlows(
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
     const converted = ts.isCallExpression(node.parent) && node.parent.expression !== node && converts(node.parent);
     const exempt = (e: ts.Expression) =>
-      passedOn(e) || converted || (ts.isCallExpression(e) && converts(e)) || realmBuiltinOperand(e, globals);
+      passedOn(e) ||
+      converted ||
+      (ts.isCallExpression(e) && converts(e)) ||
+      realmBuiltinOperand(e, globals) ||
+      isTypedByAssignmentPattern(e);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
@@ -1102,6 +1132,7 @@ function legalizeSourceDynamicValues(
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
   const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners));
+  legalized.forEach((fn) => refuseUnframedGenerator(fn, owners));
   if (program.catches) retargeted.forEach((fn) => ownedGap(fn, owners, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
     const landingReturns = new Set<ts.SignatureDeclaration>();
@@ -1162,6 +1193,16 @@ function legalizeOwnDynamicValues(
   return ownedGap(fn, owners, () =>
     legalizeDynamicValues(fn, allocations, program, (reason, shared) => owners.abortSite(fn, reason, shared)),
   );
+}
+
+/** (#8125) A legalized generator body its native frame cannot hold is its owner's refusal (`unframedGeneratorBody`). */
+function refuseUnframedGenerator(fn: IrFunction, owners: RefusalOwners): void {
+  const unframed = fn.funcKind === "generator" ? unframedGeneratorBody(fn) : undefined;
+  if (unframed)
+    throw ownRefusal(
+      new IrUnsupportedError("body-shape-rejected", "build", `${fn.name}: ${unframed}`),
+      owners.declarationOf(fn.unitId),
+    );
 }
 
 /**

@@ -38,6 +38,9 @@ export interface BuiltinCall {
   readonly detached: boolean;
 }
 
+/** (#8119) A built-in's call that a protocol step makes in place (`dynamic-iterator-protocol.ts`): no callee. */
+export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr };
+
 /** Math.pow ignores surplus arguments after evaluation and converts both operands left to right. */
 export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
   const numbers = [args[0], args[1]].map((value) => {

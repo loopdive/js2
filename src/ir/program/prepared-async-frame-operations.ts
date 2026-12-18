@@ -3,7 +3,7 @@
 import type { IrBindingId } from "../../shared/contracts/ir-identity.js";
 import type { IrInstr } from "../core/nodes.js";
 import { irTypeEquals } from "../core/types.js";
-import { planSuspendOperand } from "../core/async-plan.js";
+import { frameBindsResume, frameEntries, planSuspendOperand } from "../core/async-plan.js";
 import { irCallableBindingKey } from "../core/callable-bindings.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -142,24 +142,15 @@ export class FrameOperations<B extends FrameBridge> {
   }
   states(): void {
     const semantic = this.runtime.plan;
-    const resumes = new Set<number>();
+    const entries = frameEntries(semantic);
+    if (entries.unsupported.length) gap("unsupported suspend edge", Number(entries.unsupported[0]));
     for (const state of semantic.states)
-      if (state.terminator.kind === "suspend") {
-        const term = state.terminator;
-        const next = semantic.states[Number(term.resume.state)];
-        if (
-          term.rejected.kind !== "reject" ||
-          next?.resume?.source !== "fulfilled" ||
-          next.resume.value !== term.resume.value
-        )
-          gap("unsupported suspend edge", Number(state.id));
-        resumes.add(Number(term.resume.state));
-        for (const id of term.live) {
+      if (state.terminator.kind === "suspend")
+        for (const id of state.terminator.live) {
           const value = this.values.get(Number(id));
           if (!value || (value.param === undefined && value.spill === undefined))
             gap("missing live spill", Number(state.id), Number(id));
         }
-      }
     const direct = (id: number, state: number): void => {
       if (!semantic.states[id] || semantic.states[id]!.resume) gap("invalid direct successor", state);
     };
@@ -176,7 +167,7 @@ export class FrameOperations<B extends FrameBridge> {
         this.convert(this.type(Number(update.value), index), this.type(Number(update.target), index), index);
       }
       if (state.resume) {
-        if (state.resume.source !== "fulfilled" || !resumes.has(index)) gap("unbound resume state", index);
+        if (!frameBindsResume(state, entries)) gap("unbound resume state", index);
         this.convert(ext, this.type(Number(state.resume.value), index), index);
       }
       const term = state.terminator;
@@ -192,6 +183,9 @@ export class FrameOperations<B extends FrameBridge> {
         case "resolve":
           if (term.value === undefined) this.undefined();
           else this.convert(this.type(Number(term.value), index), ext, index);
+          break;
+        case "reject":
+          this.convert(this.type(Number(term.reason), index), ext, index);
           break;
         case "goto":
           direct(Number(term.target), index);

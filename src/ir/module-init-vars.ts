@@ -84,7 +84,9 @@ export function listBindsModuleInitGlobals(
   model: ScriptVarModel,
 ): boolean {
   if (isModuleInitVarList(list, model)) return true;
-  return model === "with-for-in-heads" && list !== undefined && isTopLevelStatementDeclaration(list.declarations[0]!);
+  return (
+    model === "with-for-in-of-heads" && list !== undefined && isTopLevelStatementDeclaration(list.declarations[0]!)
+  );
 }
 
 /** The `let`/`const` flag of a module binding declaration; a leaf's is its declaration list's. */
@@ -132,19 +134,16 @@ export function moduleBindingDeclarationOrder(
   return [...declarations, ...moduleInitVarBindings(sourceFile, model)];
 }
 
-const leafNamesBySource = new WeakMap<ts.SourceFile, ReadonlySet<string>>();
+const leafNamesBySource = new WeakMap<ts.SourceFile, Map<ScriptVarModel, ReadonlySet<string>>>();
 
-/**
- * The names of `sourceFile`'s module-init pattern leaves. They are the same under both script-var models: the
- * for-in head `"with-for-in-heads"` adds declares one identifier, never a pattern.
- */
-function moduleInitLeafNames(sourceFile: ts.SourceFile): ReadonlySet<string> {
-  let names = leafNamesBySource.get(sourceFile);
+/** The names of `sourceFile`'s module-init pattern leaves under `model`; (#8115) a for-of head's are the Prepared model's. */
+function moduleInitLeafNames(sourceFile: ts.SourceFile, model: ScriptVarModel): ReadonlySet<string> {
+  let byModel = leafNamesBySource.get(sourceFile);
+  if (!byModel) leafNamesBySource.set(sourceFile, (byModel = new Map()));
+  let names = byModel.get(model);
   if (!names) {
-    const leaves = moduleInitVarBindings(sourceFile, "statement-and-for-heads").filter((binding) =>
-      ts.isBindingElement(binding),
-    );
-    leafNamesBySource.set(sourceFile, (names = new Set(leaves.map((leaf) => leaf.name.text))));
+    const leaves = moduleInitVarBindings(sourceFile, model).filter((binding) => ts.isBindingElement(binding));
+    byModel.set(model, (names = new Set(leaves.map((leaf) => leaf.name.text))));
   }
   return names;
 }
@@ -165,12 +164,13 @@ interface ModuleBindingRepresentation {
   readonly valueKind: { readonly kind: string };
 }
 
-/** The reads under `node` of a module-init leaf that `resolve` binds to the carrier. */
+/** The reads under `node` of a module-init leaf under `model` that `resolve` binds to the carrier. */
 export function carrierLeafReads(
   node: ts.Node,
   resolve: (identifier: ts.Identifier) => ModuleBindingRepresentation | undefined,
+  model: ScriptVarModel,
 ): ts.Identifier[] {
-  const leafNames = moduleInitLeafNames(node.getSourceFile());
+  const leafNames = moduleInitLeafNames(node.getSourceFile(), model);
   const reads: ts.Identifier[] = [];
   const visit = (child: ts.Node): void => {
     if (!ts.isIdentifier(child)) child.forEachChild(visit);
@@ -193,7 +193,7 @@ export function isModuleInitGlobalDeclaration(
 ): boolean {
   if (isTopLevelStatementDeclaration(declaration)) return true;
   return (
-    (model === "with-for-in-heads" || !ts.isExternalModule(declaration.getSourceFile())) &&
+    (model === "with-for-in-of-heads" || !ts.isExternalModule(declaration.getSourceFile())) &&
     listBindsModuleInitGlobals(bindingDeclarationList(declaration), model)
   );
 }

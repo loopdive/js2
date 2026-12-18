@@ -22,6 +22,13 @@ interface CaptureCellContext {
   readonly resolver?: IrFromAstResolver;
 }
 
+/** The value a slot or local binding holds: a slot's logical type, a local's, or (#7354 L0c) its cell's content. */
+export function heldType(binding: ScopeBinding): IrType | undefined {
+  if (binding.kind === "slot") return binding.asType ?? binding.type;
+  if (binding.kind !== "local") return undefined;
+  return binding.type.kind === "boxed" ? binding.type.inner : binding.type;
+}
+
 /** The type of a cell holding a value of `type`: a scalar, or (#7354 L0c) on the Prepared lane the dynamic value. */
 function refCellInnerType(type: IrType, cx: CaptureCellContext): IrType | undefined {
   const scalar = asVal(type);

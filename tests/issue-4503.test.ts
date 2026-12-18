@@ -25,7 +25,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
-import { irBool, irTypeIsBoolean } from "../src/ir/boolean-brand.js";
+import { irBool } from "../src/ir/boolean-brand.js";
+import { irTypeIsBoolean } from "../src/ir/core/types.js";
 import { irTypeEquals, irVal } from "../src/ir/nodes.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { buildImports } from "../src/runtime.js";

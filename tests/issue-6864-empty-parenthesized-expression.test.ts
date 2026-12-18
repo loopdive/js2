@@ -14,7 +14,7 @@ import * as linearCodegen from "../src/codegen-linear/index.js";
 const BROKEN = "export function broken(value: number): number {\n  return (;\n}\n";
 const VALID_ARROW =
   "function empty():number{return 23;} export function calculate(value:number):number{const arrow=():number=>2;return (value)+(empty())+arrow();} export function finish():void{return;}";
-const TARGETS = ["gc", "linear"] as const;
+const TARGETS = ["standalone", "linear"] as const;
 const MAPS = [false, true] as const;
 const directories: string[] = [];
 afterEach(() => {
@@ -37,7 +37,7 @@ function missingExpression(result: CompileResult, expectedFile: string): void {
   expect(error!.column).toBe(10);
   expect(error!.file).toBe(expectedFile);
 }
-function privateInput(source: string, target: "gc" | "linear", sourceMap: boolean) {
+function privateInput(source: string, target: "standalone" | "linear", sourceMap: boolean) {
   const ast = analyzeMultiSource({ "./failed.ts": source }, "./failed.ts");
   return {
     userSourceFiles: ast.sourceFiles,
@@ -134,7 +134,7 @@ describe("parser-recovered empty parenthesized expression", () => {
     // Original public Linear failure is preserved in baseline1: ArrowFunction remains an open migration gap.
   });
   it("valid GC arrow source: original public compilation executes both real exports", async () => {
-    const result = await compile(VALID_ARROW, { target: "gc" });
+    const result = await compile(VALID_ARROW, { target: "standalone" });
     expect(await execute(result, "calculate", 7)).toBe(32);
     expect(await execute(result, "finish")).toBeUndefined();
   });

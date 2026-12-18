@@ -266,9 +266,9 @@ describe.skipIf(!TEST262)("#4641 mixed-return `T | undefined` (standalone)", () 
     // identity is gone before anything can observe it. This is the general
     // union-collapse reversal, i.e. #3580 S3/S4, whose partial landings have a
     // recorded standalone-floor breach (PR #2025, NET −1245 rows). Owner:
-    // #3580. This pin is what stops a future reader from believing the return
-    // fix reaches further than it does.
-    pinResidual(
+    // #3580. It was pinned as a residual; it passes on main since 2026-12-17
+    // (issue-tests UNEXPECTED PASS), so it is now an ordinary pin.
+    pinSource(
       "mixed-return-through-a-local-slot",
       "function pick(i) {\n" +
         "  if (i % 2 === 0) return;\n" +
@@ -279,7 +279,7 @@ describe.skipIf(!TEST262)("#4641 mixed-return `T | undefined` (standalone)", () 
         "  var v = pick(i);\n" +
         "  out += (v === undefined ? 'U' : String(v)) + ',';\n" +
         "}\n" +
-        "assert.sameValue(out, 'U,10,', 'a number|undefined LOCAL still collapses to f64');\n",
+        "assert.sameValue(out, 'U,10,', 'a number|undefined LOCAL keeps undefined');\n",
       "`number | undefined` local collapses to f64 (#3580 S3/S4)",
     );
 

@@ -14,7 +14,7 @@ import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { ts } from "../ts-api.js";
 
 /** Only a direct property-key use keeps the native Symbol out of the general JS value carrier. */
-function iteratorKeyReceiver(key: ts.Expression): ts.Identifier | undefined {
+export function iteratorKeyReceiver(key: ts.Expression): ts.Identifier | undefined {
   const access = stripParens(key);
   if (!ts.isPropertyAccessExpression(access) || access.questionDotToken || access.name.text !== "iterator")
     return undefined;
@@ -56,9 +56,13 @@ export function dynamicIndexRead(builder: IrFunctionBuilder, recv: IrValueId, in
 }
 
 /** `recv.<propName>` through the dynamic reader, the name boxed as a string key. */
-export function dynamicNamedPropertyRead(recv: IrValueId, propName: string, cx: MemberKeyContext): IrValueId {
-  const key = cx.builder.emitBox(cx.builder.emitStringConst(propName), irDynamic(JS_TAG_IDS.String));
-  return cx.builder.emitDynMemberGet(recv, key);
+export function dynamicNamedPropertyRead(
+  recv: IrValueId,
+  propName: string,
+  { builder }: Pick<MemberKeyContext, "builder">,
+): IrValueId {
+  const key = builder.emitBox(builder.emitStringConst(propName), irDynamic(JS_TAG_IDS.String));
+  return builder.emitDynMemberGet(recv, key);
 }
 
 function preparedIteratorKey(expr: ts.Expression, cx: MemberKeyContext): boolean {

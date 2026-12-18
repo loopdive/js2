@@ -179,7 +179,8 @@ if (r === 7) throw 1;
   );
 
   it.each([
-    ["a generator method", "class C { *g() {} }\nnew C();", "has a generator method"],
+    // (#8124) A sync generator method is defined; an async generator method is an async method.
+    ["an async generator method", "class C { async *g() {} }\nnew C();", "has an async method"],
     ["an async method", "class C { async m() {} }\nnew C();", "has an async method"],
     ["a field", "class C { x = 1; }\nnew C();", "has a field"],
     ["a private method", "class C { #m() {} }\nnew C();", "has a private name"],

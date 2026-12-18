@@ -9,13 +9,13 @@
  * reads nothing a program can observe (`X.prototype` is read only and non-configurable), so creating the object after
  * ToString is the same; ToString(message) runs once and only for a message that is not `undefined` (the program's
  * `stringOf`: a message object's `toString` is called, and its throw is catchable); the realm's `js.object.create-error`
- * defines `message` (or none). A call and a construct answer alike (step 1: NewTarget is the active function). A second
- * argument (ES2022 `options`, whose `cause` InstallErrorCause reads) refuses by name. Any other callee holding the
- * constructor (through a variable) reaches the dispatcher, whose built-in arm is the run-time abort.
+ * defines `message` (or none). A call and a construct answer alike (step 1: NewTarget is the active function). (#8108)
+ * A second argument is `options`, whose `cause` InstallErrorCause defines ({@link installErrorCause}). Any other callee
+ * holding the constructor (through a variable) reaches the dispatcher, whose built-in arm is the run-time abort.
  *
- * (#8096) AggregateError (§20.5.7.1.1) takes `errors` first and `message` second: after the message, IterableToList of
- * `errors` (the realm's iteration, `forEachIterated`: an iterable other than a realm array is its named abort) is its
- * own `errors` array, non-enumerable. Promise.any rejects with one ({@link aggregateError}).
+ * (#8096) AggregateError (§20.5.7.1.1) takes `errors`, `message` and `options`: after the message and its cause,
+ * IterableToList of `errors` (the realm's iteration, `forEachIterated`: an iterable other than a realm array is its
+ * named abort) is its own `errors` array, non-enumerable. Promise.any rejects with one ({@link aggregateError}).
  *
  * Premise re-proof. C2's `instanceof` and P1's `isPrototypeOf` answer `false` for a function's chain because it holds
  * only realm objects no program obtains. With the Error family held, `%Error%` is a value and a NativeError
@@ -28,11 +28,12 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
 import { createDataElement, emptyArray } from "./dynamic-array-like.js";
 import { forEachIterated } from "./dynamic-for-of.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { computedMemberAccess } from "./dynamic-member-access.js";
+import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
-import { gap } from "./dynamic-value-gap.js";
-import { numberConst } from "./dynamic-value-types.js";
+import { CARRIER, carried, holdsObject, type ChainBuilders } from "./dynamic-value-chains.js";
+import { objectKinds } from "./dynamic-value-kinds.js";
+import { numberConst, statementIf } from "./dynamic-value-types.js";
 
 const AGGREGATE_ERROR = realmConstructorId("AggregateError") as RealmConstructor<"error">;
 
@@ -50,14 +51,47 @@ const noMessage = (result: IrValueId): IrInstr => ({
   resultType: CARRIER,
 });
 
-/** DefinePropertyOrThrow(`error`, "errors", {writable, !enumerable, configurable, `errors`}) (§20.5.7.1.1 step 5). */
-function defineErrors(b: ErrorBuilders, error: IrValueId, errors: IrValueId): IrInstr[] {
-  const { key, instrs } = namedKey(b, "errors");
+/** CreateNonEnumerableDataPropertyOrThrow(`error`, `key`, `value`) (§20.5.8.1, §20.5.7.1.1 step 5). */
+function defineHidden(b: ErrorBuilders, error: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
   const word = b.fresh();
   return [
-    ...instrs,
     numberConst(NON_ENUMERABLE_DATA_DESCRIPTOR, word),
-    realmCall("js.object.define-data", [error, key, errors, word]),
+    realmCall("js.object.define-data", [error, key, value, word]),
+  ];
+}
+
+/** `error`'s own `errors`, the realm array `errors` (§20.5.7.1.1 step 5). */
+function defineErrors(b: ErrorBuilders, error: IrValueId, errors: IrValueId): IrInstr[] {
+  const { key, instrs } = namedKey(b, "errors");
+  return [...instrs, ...defineHidden(b, error, key, errors)];
+}
+
+/**
+ * (#8108) InstallErrorCause(`error`, `options`) (§20.5.8.1): HasProperty and Get of an object `options`' `cause`, own
+ * or inherited, each a proxy's trap where `options` may be one.
+ */
+function installErrorCause(
+  b: ObjectStaticBuilders,
+  instr: RealmConstruction,
+  error: IrValueId,
+  options: IrValueId,
+): IrInstr[] {
+  const object = holdsObject(b, instr, options);
+  if (object.known === false) return [];
+  const [target, has, cause] = [b.fresh(), b.fresh(), b.fresh()];
+  b.kinds.learn(target, objectKinds(b.kinds.kindsOf(options)));
+  const { key, instrs } = namedKey(b, "cause");
+  return [
+    ...object.instrs,
+    statementIf(object.cond, [
+      carried(options, target),
+      ...instrs,
+      ...hasProperty(b, instr, target, key, has, "cause"),
+      statementIf(has, [
+        ...computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read" } }, cause),
+        ...defineHidden(b, error, key, cause),
+      ]),
+    ]),
   ];
 }
 
@@ -99,8 +133,8 @@ function errorWithMessage(
 }
 
 /**
- * `X(message)` / `new X(message)` of the Error constructor `ctor`, (#8096) `AggregateError(errors, message)`, into the
- * instruction's result.
+ * `X(message, options)` / `new X(message, options)` of the Error constructor `ctor`, (#8096)
+ * `AggregateError(errors, message, options)`, into the instruction's result.
  */
 export function dynamicErrorConstruction(
   b: ObjectStaticBuilders,
@@ -110,12 +144,16 @@ export function dynamicErrorConstruction(
 ): IrInstr[] {
   const aggregate = ctor === AGGREGATE_ERROR;
   const [errors, message, options] = aggregate ? args : [undefined, ...args];
-  if (options !== undefined) gap(`${ctor.name} with ${aggregate ? "a third" : "a second"} argument (options.cause)`);
-  if (!aggregate) return errorWithMessage(b, instr, ctor, message, instr.result!);
-  const [error, list] = [b.fresh(), b.fresh()];
+  const error = aggregate ? b.fresh() : instr.result!;
+  const created = [
+    ...errorWithMessage(b, instr, ctor, message, error),
+    ...(options === undefined ? [] : installErrorCause(b, instr, error, options)),
+  ];
+  if (!aggregate) return created;
+  const list = b.fresh();
   const iterable = operand(b, instr, errors);
   return [
-    ...errorWithMessage(b, instr, ctor, message, error),
+    ...created,
     ...iterable.instrs,
     ...listedErrors(b, instr, iterable.value, list),
     ...defineErrors(b, error, list),

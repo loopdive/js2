@@ -69,10 +69,23 @@ export function generatorHome(options: IrGeneratorLoweringOptions, name: string)
 }
 
 /**
- * (#8038) A sync `function*` declaration, the one generator shape the Prepared path admits as a function value: its
- * function object gets its own `prototype`, and its call a generator object.
+ * (#8038) A sync `function*` declaration, (#8123) expression or (#8124) method, the generator shapes the Prepared path
+ * admits as function values: its function object gets its own `prototype`, and its call a generator object.
  */
-export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>
-  ts.isFunctionDeclaration(node) &&
+export const isSyncGeneratorFunction = (
+  node: ts.Node,
+): node is ts.FunctionDeclaration | ts.FunctionExpression | ts.MethodDeclaration =>
+  (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isMethodDeclaration(node)) &&
   node.asteriskToken !== undefined &&
   !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
+
+/**
+ * (#8124) A class generator method: a unit of its own that leads with its function object (`leadingFunctionObject`),
+ * since a class evaluation makes a new one each time.
+ */
+export const isClassGeneratorMethod = (node: ts.Node): node is ts.MethodDeclaration =>
+  ts.isMethodDeclaration(node) && ts.isClassLike(node.parent) && isSyncGeneratorFunction(node);
+
+/** (#8038) A sync `function*` declaration: a top-level one is a unit of its own, with a module home. */
+export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>
+  ts.isFunctionDeclaration(node) && isSyncGeneratorFunction(node);

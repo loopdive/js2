@@ -176,6 +176,7 @@ import {
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
+import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
 import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
@@ -195,7 +196,12 @@ import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies
-  extends CollectionStorageDependencies, GeneratorStorageDependencies, ProxyDependencies, PromiseDependencies {
+  extends
+    CollectionStorageDependencies,
+    GeneratorStorageDependencies,
+    IteratorStorageDependencies,
+    ProxyDependencies,
+    PromiseDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
@@ -694,6 +700,7 @@ const ROWS = {
   },
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
+  ...ITERATOR_STORAGE_ROWS,
   ...PROXY_ROWS,
   ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {
@@ -1081,11 +1088,7 @@ const ROWS = {
   },
   "js.object.inherits": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ layouts, kernel }, tx) =>
-      buildSourceObjectInheritsDefinition({
-        objectTypeIdx: layouts.object.typeIndex,
-        sameValue: nativeBuiltinFunctionOperands(tx, kernel).sameValue,
-      }),
+    body: ({ kernel }, tx) => buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.get-prototype-of": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },

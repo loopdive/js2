@@ -12,7 +12,7 @@ import { builtinMethodChain, identityTest, requireBrand } from "./dynamic-builti
 import { constructValue, whereSourceClosure } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { unlessSymbolProtocol } from "./dynamic-symbol.js";
+import { requireOwnSpecies, unlessSymbolProtocol } from "./dynamic-symbol.js";
 import { allocated, realmElementOf, type Creation } from "./dynamic-typed-array-elements.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
@@ -83,9 +83,9 @@ export function typedArrayCreate(b: ObjectStaticBuilders, instr: IrInstr, ctor: 
 }
 
 /**
- * `ordinary`, unless `ctor` is a function the realm made (no source closure's layout), whose @@species the realm does
- * not model: %Array%, %Map%, %Promise% and the other built-ins with one answer themselves, whose construction makes no
- * TypedArray (the TypeError), so a built-in other than the TypedArray constructors is the run-time abort.
+ * `ordinary`, unless `ctor` is a function the realm made (no source closure's layout): %Array%, %Map%, %Promise% and
+ * the other built-ins with a @@species answer themselves, whose construction makes no TypedArray (the TypeError), so a
+ * built-in other than the TypedArray constructors is the run-time abort.
  */
 function unlessBuiltin(b: ObjectStaticBuilders, instr: IrInstr, ctor: IrValueId, ordinary: Arm): Arm {
   const builtin: Arm = (r) => [
@@ -112,9 +112,9 @@ function unlessBuiltin(b: ObjectStaticBuilders, instr: IrInstr, ctor: IrValueId,
  * TypedArraySpeciesCreate(`exemplar`, …) (§23.2.4.1) into `result`, by `create` of the element type of
  * SpeciesConstructor(`exemplar`, its own constructor) (§7.3.22): its `constructor` read once; `undefined` is the
  * exemplar's own element type, a realm TypedArray constructor its own (its @@species, %TypedArray%'s getter, answers
- * itself, and the realm aborts any read or write of it), %TypedArray% the TypeError of its [[Construct]], a built-in
- * the run-time abort (`unlessBuiltin`), any other object has no @@species where the program cannot name `Symbol`, and
- * with one a @@species of its own is the run-time abort (`unlessSymbolProtocol`).
+ * itself; (#8108) where the program holds Symbols, the run-time abort unless it still does), %TypedArray% the TypeError
+ * of its [[Construct]], a built-in the run-time abort (`unlessBuiltin`), any other object has no @@species where the
+ * program cannot name `Symbol`, and with one a @@species of its own is the run-time abort (`unlessSymbolProtocol`).
  */
 export function typedArraySpeciesCreate(
   b: ObjectStaticBuilders,
@@ -131,12 +131,15 @@ export function typedArraySpeciesCreate(
     ? (r) => unlessSymbolProtocol(b, instr, ctor, "species", ownElement, r, I32, ownElement)
     : ownElement;
   const notRealm = unlessAbstract(b, instr, ctor, unlessBuiltin(b, instr, ctor, fallback), I32, none);
+  const realmConstructor: Arm = b.admitted.includes("symbol")
+    ? (r) => [...requireOwnSpecies(b, instr, ctor), ...none(r)]
+    : none;
   const fromConstructor: Arm = (r) => {
     const other = b.fresh();
     const realm = realmElementOf(b, instr, ctor);
     return [
       ...realm.instrs,
-      b.branch(realm.found, none, notRealm, other, I32),
+      b.branch(realm.found, realmConstructor, notRealm, other, I32),
       { kind: "select", condition: realm.found, whenTrue: realm.element, whenFalse: other, result: r, resultType: I32 },
     ];
   };

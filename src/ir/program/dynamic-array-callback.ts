@@ -1,35 +1,57 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { defineIndex, indexKey, STRING_ELEMENTS, type ElementsOf } from "./dynamic-array-like.js";
+import { appendAt, createDataElement, indexKey, STRING_ELEMENTS, type ElementsOf } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
-import { indexLoop, indexSearch, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { INDEX, indexLoop, indexSearch, readSlot, VALUE, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /**
  * §23.1.3.15 / §23.1.3.6 / §23.1.3.8, and (#8070) §23.2.3.15 / §23.2.3.9 over `elementsOf`. Snapshot length before
- * checking IsCallable, then inspect each live property; filter creates its result (ArraySpeciesCreate) after the check
- * and before the first visit. Filter takes only `arrayLikeElements`: a TypedArray's filter creates its result by
- * TypedArraySpeciesCreate instead. (#8098) some, find and findIndex (§23.1.3.29, §23.1.3.9-10), which
- * %TypedArray.prototype% shares, and {@link callbackMethod} for a TypedArray's own `iteration` (map, filter).
+ * checking IsCallable, then inspect each live property; filter and (#8100) map (§23.1.3.21) create their result
+ * (ArraySpeciesCreate) after the check and before the first visit. Both take only `arrayLikeElements`: a TypedArray's
+ * creates its result by TypedArraySpeciesCreate instead. (#8098) some, find and findIndex (§23.1.3.29,
+ * §23.1.3.9-10), which %TypedArray.prototype% shares, and {@link callbackMethod} for a TypedArray's own `iteration`
+ * (map, filter).
  */
 export const arrayCallback = (method: Method, elementsOf: ElementsOf) =>
   callbackMethod(method, METHODS[method], elementsOf);
 
 /**
  * The callback method `method`: its receiver step, the length read once, IsCallable of the callback, then
- * `iteration`.
+ * `iteration`, whose visits call it with the call's second argument as `this`.
  */
-export const callbackMethod =
-  (method: string, iteration: Iteration, elementsOf: ElementsOf) =>
+export const callbackMethod = (method: string, iteration: Iteration, elementsOf: ElementsOf) =>
+  withCallback(
+    method,
+    elementsOf,
+    (b, call, object, callback, length) => (r) =>
+      iteration(b, call.instr, visitor(b, call.instr, object, callback, call.args[1]), length, r),
+  );
+
+/**
+ * The steps every callback method takes before its visits: the receiver step of `elementsOf`, its length read once
+ * into `length`, then `then` where the first argument is callable, else the TypeError.
+ */
+export const withCallback =
+  (
+    method: string,
+    elementsOf: ElementsOf,
+    then: (
+      b: ObjectStaticBuilders,
+      call: BuiltinCall,
+      object: IrValueId,
+      callback: IrValueId,
+      length: IrValueId,
+    ) => Arm,
+  ) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const {
       instr,
-      args: [callback, thisArg],
+      args: [callback],
     } = call;
     const elements = elementsOf(b, call, method);
     const invalid = (r: IrValueId) => typeErrorAnswer(b, instr, "Array callback is not callable", r);
@@ -40,11 +62,10 @@ export const callbackMethod =
         const read = elements.length(object, length);
         if (callback === undefined) return [...read, ...invalid(r)];
         const callable = b.holds(instr, callback, ["function"]);
-        const visits = visitor(b, instr, object, callback, thisArg);
         return [
           ...read,
           ...callable.instrs,
-          b.branch(callable.cond, (s) => iteration(b, instr, visits, length, s), invalid, r, CARRIER),
+          b.branch(callable.cond, then(b, call, object, callback, length), invalid, r, CARRIER),
         ];
       };
     return elements.receive(iterate, result, STRING_ELEMENTS);
@@ -58,13 +79,22 @@ export interface Visitor {
   readonly start: IrInstr[];
   /** ToString(`index`) into `key`, then Has(object, `key`) into `has`. */
   present(index: IrValueId, key: IrValueId, has: IrValueId): IrInstr[];
-  /** Get(object, `key`) into `value`, then the callback's call with it, its answer into `answer`. */
-  call(index: IrValueId, key: IrValueId, value: IrValueId, answer: IrValueId): IrInstr[];
+  /**
+   * Get(object, `key`) into `value`, then the callback's call with it, its answer into `answer`; (#8100) `leading`
+   * arguments go first (reduce's accumulator).
+   */
+  call(
+    index: IrValueId,
+    key: IrValueId,
+    value: IrValueId,
+    answer: IrValueId,
+    leading?: readonly IrValueId[],
+  ): IrInstr[];
   /** {@link call}, then ToBoolean of its answer into `truth`. */
   apply(index: IrValueId, key: IrValueId, value: IrValueId, truth?: IrValueId): IrInstr[];
 }
 
-function visitor(
+export function visitor(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
@@ -73,12 +103,13 @@ function visitor(
 ): Visitor {
   const zero = b.fresh();
   const receiver = thisArg ?? b.fresh();
-  const call: Visitor["call"] = (index, key, value, answer) => {
+  const call: Visitor["call"] = (index, key, value, answer, leading = []) => {
     const boxedIndex = b.fresh();
+    const args = [...leading, value, boxedIndex, object];
     return [
       realmCall("js.object.get", [object, key, object], value),
       b.intrinsic(instr, "js.number.box", [index], boxedIndex),
-      ...callbackCall(b, instr, "Array", callback, receiver, [value, boxedIndex, object], answer),
+      ...callbackCall(b, instr, "Array", callback, receiver, args, answer),
     ];
   };
   return {
@@ -179,7 +210,7 @@ interface Finding {
 const finding =
   ({ name, found, missing }: Finding): Iteration =>
   (b, instr, v, length, result) => {
-    const kept = b.slot(`${name} value`, { kind: "externref" });
+    const kept = b.slot(`${name} value`, VALUE);
     const [stopped, hit, value] = [b.fresh(), b.fresh(), b.fresh()];
     const truthy = (index: IrValueId, truth: IrValueId): IrInstr[] => {
       const [key, element] = [b.fresh(), b.fresh()];
@@ -208,24 +239,16 @@ const boxed =
  * (CreateDataPropertyOrThrow), after `v.start`; `next`, the slot of the next index, ends at their count.
  */
 export function selectInto(b: ObjectStaticBuilders, v: Visitor, length: IrValueId, target: IrValueId) {
-  const descriptor = b.fresh();
-  const next = b.slot("filter result index", { kind: "f64" });
+  const next = b.slot("filter result index", INDEX);
   const instrs: IrInstr[] = [
-    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
     writeSlot(next, v.zero),
     ...indexLoop(b, "filter index", v.zero, length, (index) => {
-      const [key, has, value, selected, to, one, after] = Array.from({ length: 7 }, b.fresh);
+      const [key, has, value, selected] = Array.from({ length: 4 }, b.fresh);
       return [
         ...v.present(index, key, has),
         statementIf(has, [
           ...v.apply(index, key, value, selected),
-          statementIf(selected, [
-            readSlot(next, to),
-            ...defineIndex(b, target, to, value, descriptor),
-            numberConst(1, one),
-            { kind: "binary", op: "f64.add", lhs: to, rhs: one, result: after, resultType: F64 },
-            writeSlot(next, after),
-          ]),
+          statementIf(selected, appendAt(b, next, target, value)),
         ]),
       ];
     }),
@@ -244,10 +267,31 @@ const filter: Iteration = (b, instr, v, length, result) => {
   ];
 };
 
+/**
+ * Map's result is ArraySpeciesCreate(O, len)'s, before the first visit; each present element's mapped value is defined
+ * at its own index, so a hole stays one.
+ */
+const map: Iteration = (b, instr, v, length, result) => {
+  const isArray = b.fresh();
+  return [
+    ...v.start,
+    ...isArrayValue(b, instr, v.object, isArray),
+    arraySpeciesCreate(b, instr, v.object, isArray, length, result),
+    ...indexLoop(b, "map index", v.zero, length, (index) => {
+      const [key, has, value, mapped] = Array.from({ length: 4 }, b.fresh);
+      return [
+        ...v.present(index, key, has),
+        statementIf(has, [...v.call(index, key, value, mapped), ...createDataElement(b, result, index, mapped)]),
+      ];
+    }),
+  ];
+};
+
 const METHODS = {
   forEach,
   every,
   filter,
+  map,
   some,
   find: finding({
     name: "find",

@@ -158,9 +158,23 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.collection-remove": declaration("js.object.collection-remove", [EXTERNAL, FLAGS], []),
   "js.object.collection-clear": declaration("js.object.collection-clear", [EXTERNAL], []),
   // (#8038) A resume of a generator object's frame in the mode `selector` (`RESUME_MODE`) with the value it sends:
-  // the value the frame yields or returns; then whether that resume completed the generator.
+  // the value the frame yields or returns; then whether that resume completed the generator, or (#8139) yielded a
+  // `yield*`'s inner result object.
   "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
+  "js.object.generator-delegated": declaration("js.object.generator-delegated", [EXTERNAL], [BOOLEAN]),
+  // (#8114) A new array iterator over an object, of the kind `selector` (`ITERATION_KINDS`), and (#8126) a new
+  // Map or Set iterator over a collection; an iterator's [[IteratedObject]] (`null` once exhausted), next index and
+  // kind; and the write of the first two.
+  "js.object.create-array-iterator": declaration("js.object.create-array-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.create-map-iterator": declaration("js.object.create-map-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.create-set-iterator": declaration("js.object.create-set-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  // (#8129) A new String iterator over a string.
+  "js.object.create-string-iterator": declaration("js.object.create-string-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.iterator-object": declaration("js.object.iterator-object", [EXTERNAL], [EXTERNAL]),
+  "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
+  "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
+  "js.object.iterator-advance": declaration("js.object.iterator-advance", [EXTERNAL, EXTERNAL, FLAGS], []),
   // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
   // [[ProxyHandler]].
   "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),

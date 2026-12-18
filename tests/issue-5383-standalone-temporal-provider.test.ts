@@ -645,14 +645,13 @@ describe("#5383 S2c — the standalone provider's `Intl` refusal shim", () => {
   });
 });
 
-describe("#5383 S2c — the shim re-keys the standalone provider and leaves the host lane alone", () => {
+describe("#5383 S2c — the shim re-keys the standalone provider", () => {
   const polyfillSource = "export const Temporal = { PlainDate: 1 };\n";
 
-  it("standalone and wasi keys differ from `gc` and from each other", () => {
-    const gc = temporalProviderCacheKey({ polyfillSource, compileOptions: { target: "gc" } as never });
+  it("standalone and wasi keys differ from each other", () => {
     const standalone = temporalProviderCacheKey({ polyfillSource, compileOptions: { target: "standalone" } as never });
     const wasi = temporalProviderCacheKey({ polyfillSource, compileOptions: { target: "wasi" } as never });
-    expect(new Set([gc, standalone, wasi]).size).toBe(3);
+    expect(standalone).not.toBe(wasi);
     // (#8089) No target is the standalone default.
     expect(temporalProviderCacheKey({ polyfillSource })).toBe(standalone);
   });
@@ -703,7 +702,7 @@ describe("#5383 S2d — a provider-minted object survives the standalone getter 
     export function readMissing() { return NS.zzz === undefined ? 1 : 0; }
   `;
 
-  async function linkAndRun(providerSource: string, target: "standalone" | "gc") {
+  async function linkAndRun(providerSource: string) {
     const root = mkdtempSync(join(tmpdir(), "issue-5383-s2d-"));
     const packageRoot = join(root, "node_modules", "ns5383");
     mkdirSync(packageRoot, { recursive: true });
@@ -714,7 +713,7 @@ describe("#5383 S2d — a provider-minted object survives the standalone getter 
     writeFileSync(join(packageRoot, "index.js"), providerSource);
     const entry = join(root, "entry.js");
     writeFileSync(entry, `import { NS } from "ns5383";\nexport function __probe() { return typeof NS; }\n`);
-    const standalone = target === "standalone" ? { target: "standalone" as const, hostBridge: "off" as const } : {};
+    const standalone = { target: "standalone" as const, hostBridge: "off" as const };
     const built = await compileProject(entry, {
       allowJs: true,
       skipSemanticDiagnostics: true,
@@ -750,20 +749,16 @@ describe("#5383 S2d — a provider-minted object survives the standalone getter 
     expect(result.success).toBe(true);
     // The EMPTY import object is the host-free contract: nothing below may
     // depend on a JS host being present.
-    const { instance } = await instantiateLinkedProject(result, target === "standalone" ? {} : undefined);
+    const { instance } = await instantiateLinkedProject(result, {});
     const exports = instance.exports as unknown as Record<string, () => unknown>;
     return { keysHere: exports.keysHere(), readA: exports.readA(), readMissing: exports.readMissing() };
   }
 
   for (const [name, source] of Object.entries(CARRIERS)) {
     it(`host-free standalone: a ${name} carrier keeps its keys and values`, { timeout: 300_000 }, async () => {
-      expect(await linkAndRun(source, "standalone")).toEqual({ keysHere: 3, readA: 1, readMissing: 1 });
+      expect(await linkAndRun(source)).toEqual({ keysHere: 3, readA: 1, readMissing: 1 });
     });
   }
-
-  it("the gc control answers identically — the host mirror path is untouched", { timeout: 300_000 }, async () => {
-    expect(await linkAndRun(CARRIERS.literal, "gc")).toEqual({ keysHere: 3, readA: 1, readMissing: 1 });
-  });
 });
 
 // ── S2e — a `defineProperty` sidecar key must not cross scopes ───────────────

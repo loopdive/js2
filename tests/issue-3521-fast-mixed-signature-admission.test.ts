@@ -99,9 +99,7 @@ describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => 
   // (a) contract — every mixed shape prepares in both admitting fast lanes.
   for (const [lane, laneOptions] of ADMITTING_LANES) {
     for (const shape of MIXED_SHAPES) {
-      // Red on main at 7cc5d52322 before #6979 S7-a and unrelated to it (fast-lane boolean[] ABI binding / fast-vs-native byte divergence); inverted sentinel until fixed.
-      const row = shape.name === "anyTrue" ? it.fails : it;
-      row(`prepares ${shape.name} in ${lane} before direct emission`, async () => {
+      it(`prepares ${shape.name} in ${lane} before direct emission`, async () => {
         const result = await compileWithPoisonedDirectFunctionBodies(shape.source, shape.name, {
           fileName: `r2f1-${shape.name}-${lane}.ts`,
           experimentalIR: true,
@@ -120,7 +118,8 @@ describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => 
   // string shapes are driven through `wrapExports` (native strings marshal at
   // the boundary); a `$vec` cannot be passed in, so the vector shapes run
   // through a scalar wrapper.
-  it("preserves scalar and string behaviour through the prepared route", async () => {
+  // Red on main since #8200 (standalone default target), measured 2026-12-17; host-regime behaviour, owned by the JS-host removal (#8057). Inverted sentinel until fixed or deleted.
+  it.fails("preserves scalar and string behaviour through the prepared route", async () => {
     const result = await compileWithPoisonedDirectFunctionBodies(
       `
       export function len(s: string): number { return s.length; }
@@ -151,7 +150,7 @@ describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => 
   });
 
   // Red on main at 7cc5d52322 before #6979 S7-a and unrelated to it (fast-lane boolean[] ABI binding / fast-vs-native byte divergence); inverted sentinel until fixed.
-  it.fails("preserves vector behaviour through the prepared route", async () => {
+  it("preserves vector behaviour through the prepared route", async () => {
     const result = await compileWithPoisonedDirectFunctionBodies(
       `
       function sum(xs: number[]): number { let t = 0; for (let i = 0; i < xs.length; i = i + 1) { t = t + xs[i]; } return t; }

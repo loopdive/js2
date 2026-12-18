@@ -9,37 +9,21 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { selectInto, type Iteration } from "./dynamic-array-callback.js";
-import { getIndex, indexKey } from "./dynamic-array-like.js";
+import { indexKey } from "./dynamic-array-like.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import { relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { allocated, fromBuffer, setTypedArrayElement, type Creation } from "./dynamic-typed-array-elements.js";
+import {
+  allocated,
+  copyElements,
+  fromBuffer,
+  setTypedArrayElement,
+  type Creation,
+} from "./dynamic-typed-array-elements.js";
 import { typedArraySpeciesCreate } from "./dynamic-typed-array-species.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { F64, carried } from "./dynamic-value-types.js";
-
-/**
- * Each element of `source` from `from` below `to`, Set on `target` at its index less `from`: the copy of slice and of
- * filter's kept values.
- */
-function copyElements(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  name: string,
-  source: IrValueId,
-  [from, to]: readonly [IrValueId, IrValueId],
-  target: IrValueId,
-): IrInstr[] {
-  return indexLoop(b, name, from, to, (index) => {
-    const [value, at] = [b.fresh(), b.fresh()];
-    return [
-      ...getIndex(b, source, index, value),
-      { kind: "binary", op: "f64.sub", lhs: index, rhs: from, result: at, resultType: F64 },
-      ...setTypedArrayElement(b, instr, target, at, value),
-    ];
-  });
-}
+import { carried, numberConst } from "./dynamic-value-types.js";
 
 /** %TypedArray%.prototype.map (§23.2.3.19): the new TypedArray of the length, then each element's answer Set. */
 export const typedArrayMap: Iteration = (b, instr, v, length, result) => {
@@ -73,7 +57,7 @@ export const typedArrayFilter: Iteration = (b, instr, v, length, result) => {
     ...selection.instrs,
     readSlot(selection.next, count),
     ...typedArraySpeciesCreate(b, instr, v.object, allocated(count), target),
-    ...copyElements(b, instr, "filter copy index", kept, [v.zero, count], target),
+    ...copyElements(b, instr, "filter copy index", kept, [v.zero, count], target, v.zero),
     carried(target, result),
   ];
 };
@@ -90,13 +74,14 @@ export const typedArraySlice =
       receiver,
       args: [start, end],
     } = call;
-    const [length, target] = [b.fresh(), b.fresh()];
+    const [length, target, zero] = [b.fresh(), b.fresh(), b.fresh()];
     const range = relativeRange(b, instr, start, end, length);
     return [
       realmCall("js.object.typed-array-count", [receiver], length),
       ...range.instrs,
       ...typedArraySpeciesCreate(b, instr, receiver, allocated(range.count), target),
-      ...copyElements(b, instr, "slice index", receiver, [range.from, range.to], target),
+      numberConst(0, zero),
+      ...copyElements(b, instr, "slice index", receiver, [range.from, range.to], target, zero),
       carried(target, r),
     ];
   };

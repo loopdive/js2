@@ -44,13 +44,14 @@ export function prepareSourceGlobals(
   ownsScriptVarProperty: ((node: ts.Node) => boolean) | undefined,
 ): void {
   for (const source of sourceFiles) {
-    for (const bound of source.statements.flatMap((statement) => moduleInitBindings(statement, "with-for-in-heads"))) {
+    const bindings = source.statements.flatMap((statement) => moduleInitBindings(statement, "with-for-in-of-heads"));
+    for (const bound of bindings) {
       const declaration = "unmapped" in bound ? bound.unmapped : bound.declaration;
       diagnostic.active = requireIrPlanningOwnerUnitId(identity, declaration);
       if (!ts.isIdentifier(declaration.name))
         unsupported("whole-program binding pattern requires the existing destructuring producer");
       if (ownsScriptVarProperty?.(declaration)) continue;
-      if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")) continue; // (#7372) a nested `var` binds only where the model says
+      if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads")) continue; // (#7372) a nested `var` binds only where the model says
       const inspected = moduleResolver.inspectDirectBinding(declaration.name);
       if (inspected.kind !== "supported")
         unsupported(`module binding ${declaration.name.text} has no exact typed storage: ${inspected.kind}`);

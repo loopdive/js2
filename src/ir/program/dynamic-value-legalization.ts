@@ -69,7 +69,24 @@ import {
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
-import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
+import {
+  IR_DYN_FOR_OF_ARRAY,
+  IR_DYN_ITERATOR_CLOSE,
+  IR_DYN_ITERATOR_CLOSE_THROW,
+  IR_DYN_ITERATOR_DELEGATE,
+  IR_DYN_ITERATOR_OPEN,
+  IR_DYN_ITERATOR_STEP,
+  IR_DYN_ITERATOR_VALUE,
+  IR_DYN_LENGTH_OF_ARRAY_LIKE,
+} from "../../shared/contracts/dynamic-for-of-helper.js";
+import {
+  dynamicIteratorClose,
+  dynamicIteratorCloseThrow,
+  dynamicIteratorDelegate,
+  dynamicIteratorOpen,
+  dynamicIteratorStep,
+  dynamicIteratorValue,
+} from "./dynamic-iterator-record.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
@@ -110,13 +127,7 @@ import {
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import {
-  carrierClosureSubtype,
-  carrierOf,
-  containsDynamic,
-  inCarrierForm,
-  needsDynamicLegalization,
-} from "./dynamic-carrier-types.js";
+import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
 
@@ -188,6 +199,12 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYNAMIC_IN, dynamicHasProperty],
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
+  [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],
+  [IR_DYN_ITERATOR_STEP, dynamicIteratorStep],
+  [IR_DYN_ITERATOR_VALUE, dynamicIteratorValue],
+  [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],
+  [IR_DYN_ITERATOR_CLOSE_THROW, dynamicIteratorCloseThrow],
+  [IR_DYN_ITERATOR_DELEGATE, dynamicIteratorDelegate],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
@@ -272,6 +289,7 @@ export function legalizeDynamicValues(
     program,
     definitions,
     slot,
+    iterations: new Map(),
     functionOperations,
     memberAccess,
   };
@@ -476,17 +494,9 @@ export function legalizeDynamicValues(
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);
   const legalized: IrFunction = {
-    ...fn,
-    params: fn.params.map((param) => ({ ...param, type: carrierOf(param.type) })),
-    resultTypes: fn.resultTypes.map(carrierOf),
-    blocks: fn.blocks.map((block) => ({
-      ...block,
-      blockArgTypes: block.blockArgTypes.map(carrierOf),
-      instrs: mapBuffer(block.instrs),
-    })),
+    ...inCarrierTypes(fn, mapBuffer),
     valueCount: builders.valueCount(),
     ...(slots.length > 0 ? { slots } : {}),
-    ...carrierClosureSubtype(fn),
   };
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.

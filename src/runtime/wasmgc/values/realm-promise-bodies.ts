@@ -10,7 +10,7 @@ import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 import { PROMISE_STATE } from "../../../shared/contracts/promise-members.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
 const PROMISE_FIELD = Object.freeze({
@@ -73,10 +73,7 @@ const definition = (body: Instr[], locals: SourceObjectDefinition["locals"] = []
 /** `() -> promise`: a new pending promise whose [[Prototype]] `prototype` pushes (§27.2.3.1 steps 3-7). */
 export function buildPromiseCreate(d: PromiseOperands, prototype: readonly Instr[]): SourceObjectDefinition {
   return definition([
-    ...prototype,
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
-    ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY),
+    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype),
     { op: "i32.const", value: PROMISE_STATE.pending },
     { op: "ref.null.extern" },
     { op: "call", funcIdx: d.newVector },

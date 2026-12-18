@@ -1392,7 +1392,7 @@ export function prepareIrProgramSources(
         allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
         ...dynamicContracts.bindingHomes,
-        scriptVarModel: "with-for-in-heads",
+        scriptVarModel: "with-for-in-of-heads",
       },
       identity,
     );
@@ -1411,7 +1411,7 @@ export function prepareIrProgramSources(
           declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
           called: code.calledSources.has(sourceFile),
-          scriptVarModel: "with-for-in-heads",
+          scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
           createdProperties: scriptVarProperties?.createdIn(sourceFile, ambientThisMayBeGlobal),

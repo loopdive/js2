@@ -1,0 +1,132 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8123) A sync generator function expression on the Prepared path, (#8125) a generator declaration and (#8124) a
+// generator method. Its closure or unit is an ordinary function: its call runs FunctionDeclarationInstantiation
+// (parameters, patterns, defaults, captures, `this`) and then hands the bound environment to its body unit, a derived
+// generator function. That unit's parameters are the function object and the entry's values, so the generator
+// producer and the frame planner take it as they take a top-level `function*` declaration, and its `gen.start` hands
+// out the function object whose `prototype` the generator object inherits. A body they would not take refuses here,
+// at its lowering: the closure or unit becomes the run-time abort. An object literal's generator method is a closure;
+// a class's is a unit of its own that receives its function object from its trampoline (`leadingFunctionObject`) and
+// binds its `this` as an entry binding.
+
+import type { ts } from "../ts-api.js";
+import type { ArgumentsFrame } from "./arguments-object.js";
+import { unframedGeneratorBody } from "./async-linear-prepare.js";
+import type { IrFunctionBuilder } from "./builder.js";
+import { irUnitFuncRef } from "./callable-bindings.js";
+import { heldType } from "./closure-captures.js";
+import type { ScopeBinding } from "./from-ast.js";
+import { liftSourceBody, type LiftedFunctionHost } from "./lifted-helper-function.js";
+import { irDynamic, type IrType, type IrValueId } from "./nodes.js";
+import { isClassGeneratorMethod } from "./generator-selection.js";
+import { demoteToLegacy } from "./outcomes.js";
+
+/** One entry binding as the body unit receives it; `slot` where the entry stored it in a slot. */
+interface EntryValue {
+  readonly name: string;
+  readonly type: IrType;
+  readonly value: IrValueId;
+  readonly slot: boolean;
+}
+
+/** The slice of the closure body's lowering context the generator start reads. */
+export interface GeneratorClosureContext extends LiftedFunctionHost {
+  readonly builder: IrFunctionBuilder;
+  readonly scope: Map<string, ScopeBinding>;
+  readonly funcName: string;
+  readonly argumentsFrame?: ArgumentsFrame;
+}
+
+/** What only from-ast can do for the body unit. */
+export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
+  /** The body unit's context: the closure's, over the unit's builder, a scope and an arguments frame of its own. */
+  bodyContext(
+    builder: IrFunctionBuilder,
+    scope: Map<string, ScopeBinding>,
+    name: string,
+    argumentsFrame: ArgumentsFrame | undefined,
+  ): C;
+  /** Store `binding` in a slot of the body unit, as the entry stored it (`lowerMutableParameterStorage`). */
+  storeSlot(binding: EntryValue, cx: C): void;
+  lowerStatements(statements: readonly ts.Statement[], cx: C): void;
+}
+
+/**
+ * End the closure or unit of a generator expression, (#8125) declaration or (#8124) method, whose entry `cx` has bound
+ * and whose body is `statements`, with `return body(F, ...entry, count?)`: `F` is the function object, `entry` the
+ * value of every entry binding and `count` the arguments count the entry took, which is all of a generator's
+ * arguments object the body unit reads (`arguments.length`). A binding that holds `self` (a named expression's own
+ * name; a declaration or class method has none) is `F` in the body.
+ */
+export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
+  statements: readonly ts.Statement[],
+  self: IrValueId | undefined,
+  functionObject: IrValueId,
+  cx: C,
+  lowering: GeneratorBodyLowering<C>,
+): void {
+  const count = argumentsCount(cx);
+  const counted = count === undefined ? [] : [count];
+  const selfNames: string[] = [];
+  const entry: EntryValue[] = [];
+  for (const [name, binding] of cx.scope) {
+    if (binding.kind === "local" && binding.value === self) selfNames.push(name);
+    else if (binding.kind === "local" && binding.type.kind !== "boxed")
+      entry.push({ name, type: binding.type, value: binding.value, slot: false });
+    else if (binding.kind === "slot") {
+      const type = heldType(binding)!;
+      entry.push({ name, type, value: cx.builder.emitSlotReadAs(binding.slotIndex, type), slot: true });
+    } else
+      demoteToLegacy(
+        "body-shape-rejected",
+        `ir/from-ast: a generator's frame cannot hold its ${binding.kind === "local" ? "captured cell" : binding.kind} "${name}" (${cx.funcName})`,
+      );
+  }
+  const name = `${cx.funcName}__generator`;
+  const parameters = entry.map((binding) => [binding.name, binding.type] as const);
+  const body = liftSourceBody(
+    cx,
+    name,
+    [
+      ["__function", irDynamic()],
+      ...parameters,
+      ...counted.map((value) => ["__arguments", cx.builder.typeOf(value)] as const),
+    ],
+    [irDynamic()],
+    (builder, args) => {
+      const [fn, ...values] = args as [IrValueId, ...IrValueId[]];
+      builder.setFuncKind("generator");
+      const scope = new Map<string, ScopeBinding>(
+        selfNames.map((own) => [own, { kind: "local", value: fn, type: irDynamic() }]),
+      );
+      const frame = count === undefined ? undefined : { count: values[entry.length]! };
+      const bodyCx = lowering.bodyContext(builder, scope, name, frame);
+      entry.forEach((binding, index) => {
+        const received = { ...binding, value: values[index]! };
+        if (binding.slot) lowering.storeSlot(received, bodyCx);
+        else scope.set(binding.name, { kind: "local", value: received.value, type: binding.type });
+      });
+      builder.emitGenStart(fn);
+      lowering.lowerStatements(statements, bodyCx);
+    },
+  );
+  const unframed = unframedGeneratorBody(body);
+  if (unframed) demoteToLegacy("body-shape-rejected", `ir/from-ast: ${name}: ${unframed}`);
+  const call = [functionObject, ...entry.map((binding) => binding.value), ...counted];
+  const result = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic());
+  cx.builder.terminate({ kind: "return", values: [result!] });
+}
+
+/** The arguments count `cx`'s entry took, where it has an arguments object; one read by index or as an object refuses. */
+function argumentsCount(cx: GeneratorClosureContext): IrValueId | undefined {
+  const frame = cx.argumentsFrame;
+  if (frame?.indexed || frame?.object)
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: a generator's arguments object (${cx.funcName})`);
+  return frame?.count;
+}
+
+/** (#8124) A class generator method's leading parameter, its function object (`leadingFunctionObject`). */
+export function leadingFunctionObject(fn: ts.Node, builder: IrFunctionBuilder): IrValueId | undefined {
+  return isClassGeneratorMethod(fn) ? builder.addParam("__function", irDynamic()) : undefined;
+}

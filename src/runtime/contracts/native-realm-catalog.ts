@@ -16,8 +16,36 @@ import {
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
+import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
+import {
+  INTL_NAMESPACE,
+  INTL_SERVICES,
+  INTL_SERVICE_LENGTH,
+  INTL_SERVICE_REQUIRES,
+  INTL_SERVICE_STATICS,
+  INTL_ID,
+  INTL_KEYS,
+  intlBoundGetterId,
+  intlServicePath,
+  type IntlServiceName,
+} from "../../shared/contracts/intl-services.js";
 import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
+import {
+  SPECIES_CONSTRUCTORS,
+  speciesGetterId,
+  type SpeciesConstructor,
+} from "../../shared/contracts/realm-species.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
+import {
+  COLLECTION_DEFAULT_ITERATION,
+  COLLECTION_ITERATOR_KINDS,
+  ITERATION_KINDS,
+  ITERATOR_OBJECTS,
+  ITERATOR_OBJECT_KINDS,
+  ITERATOR_OBJECT_METHODS,
+  iteratorPrototypeId,
+  type IteratorObjectKind,
+} from "./iterator-objects.js";
 import {
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
@@ -46,7 +74,10 @@ export * from "./realm-buffer-family.js";
  */
 export type NativeRealmPropertyKey =
   | { readonly kind: "string"; readonly value: string }
-  | { readonly kind: "symbol"; readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" };
+  | {
+      readonly kind: "symbol";
+      readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" | "Symbol.species" | "Symbol.iterator";
+    };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
   | { readonly kind: "intrinsic"; readonly id: string }
@@ -80,6 +111,11 @@ export interface NativeRealmIntrinsic {
   readonly identityOnly?: readonly string[];
   /** Complete initial string-key set for ordinary reads of a partially materialized singleton. */
   readonly initialStringKeys?: readonly string[];
+  /**
+   * (#8138) `properties` lists every own key, string and symbol: where a realm holds each, an own-key walk is exact.
+   * Without it an object may own a key the catalog does not list (%Date.prototype%'s @@toPrimitive).
+   */
+  readonly listsEveryOwnKey?: true;
   /**
    * (#7580) The own properties whose value the Prepared path answers without reading them (an `Object` static's call,
    * `src/ir/realm-static-call.ts`; (#7826) a RegExp's flags, which the realm's RegExp VM reads from its matcher), which
@@ -174,7 +210,6 @@ function callable(
     ],
   };
 }
-type Method = readonly [name: string, length: number, requires: readonly string[]];
 const objectStatics: readonly Method[] = [
   ["assign", 2, ["ToObject", "OwnPropertyKeys", "GetOwnProperty", "Get", "Set"]],
   ["create", 2, ["OrdinaryObjectCreate", "ObjectDefineProperties"]],
@@ -335,25 +370,46 @@ export const REALM_BRAND = {
   /** (#8038) A generator object's [[GeneratorState]] and frame (`realm-generator-bodies.ts`). */
   generator: 0x80000,
   /**
-   * (#8038) A generator function, on its bag: its [[Prototype]], %GeneratorFunction.prototype%, is not held, so the
-   * kernel aborts a read of it (`source-function-object-bodies.ts`).
+   * (#8038) A generator function, on its bag (`source-function-object-bodies.ts`): (#8130) its [[Prototype]] is
+   * %GeneratorFunction.prototype%.
    */
   generatorFunction: 0x100000,
+  /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[IterationKind]]. */
+  arrayIterator: 0x1000000,
+  /** (#8126) A Map iterator's and a Set iterator's slots, as an array iterator's (`realm-iterator-bodies.ts`). */
+  mapIterator: 0x2000000,
+  setIterator: 0x4000000,
+  /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
+  stringIterator: 0x8000000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
+/** The catalog id of `next` of the iterator objects of `kind`. */
+export const iteratorNextId = (kind: IteratorObjectKind): string =>
+  realmMethodId(ITERATOR_OBJECTS[kind].prototype, ...ITERATOR_OBJECT_METHODS);
+export const ARRAY_ITERATOR_PROTOTYPE_ID = iteratorPrototypeId("Array");
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
   "push",
   "indexOf",
+  "includes",
+  "lastIndexOf",
   "join",
   "forEach",
   "every",
+  "some",
+  "find",
+  "findIndex",
   "filter",
+  "map",
+  "reduce",
+  "reduceRight",
   "concat",
   "slice",
   "reverse",
+  "sort",
+  ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
@@ -424,11 +480,14 @@ export const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%"
  */
 export const GENERATOR_PROTOTYPE_ID = "%GeneratorPrototype%";
 export const ITERATOR_PROTOTYPE_ID = "%IteratorPrototype%";
+/** (#8119) §27.1.2.1: %IteratorPrototype%[@@iterator], which answers its `this`. */
+export const ITERATOR_PROTOTYPE_ITERATOR_ID = "%IteratorPrototype[@@iterator]%";
+/** (#8129) §22.1.3.36: String.prototype[@@iterator], which creates a String iterator over ToString of its `this`. */
+export const STRING_ITERATOR_ID = "%String.prototype[@@iterator]%";
 /** The family's objects, each of which a program that owns a generator holds. */
 export const GENERATOR_OBJECT_IDS = [ITERATOR_PROTOTYPE_ID, GENERATOR_PROTOTYPE_ID];
-/** §27.1.2 (ES2025 iterator helpers): %IteratorPrototype%'s string keys, none of which the realm models. */
-const ITERATOR_PROTOTYPE_KEYS = [
-  "constructor",
+/** (#8121) §27.1.4 (ES2025 iterator helpers): %IteratorPrototype%'s methods, none of which the realm models. */
+const ITERATOR_HELPERS = [
   "drop",
   "every",
   "filter",
@@ -441,6 +500,30 @@ const ITERATOR_PROTOTYPE_KEYS = [
   "take",
   "toArray",
 ];
+/**
+ * (#8121) §27.1.4.1, §27.1.4.14: %IteratorPrototype%'s accessor properties, unmodelled too: the key, and how its
+ * functions' names spell it.
+ */
+const ITERATOR_PROTOTYPE_ACCESSORS = [
+  ["constructor", "constructor"],
+  ["Symbol.toStringTag", "[Symbol.toStringTag]"],
+] as const;
+const iteratorAccessorId = (kind: "get" | "set", name: string) => `%${kind} IteratorPrototype.${name}%`;
+/** Their getters and setters, held with %IteratorPrototype%: an access by either key calls one, which aborts. */
+export const ITERATOR_PROTOTYPE_ACCESSOR_IDS = ITERATOR_PROTOTYPE_ACCESSORS.flatMap(([name]) => [
+  iteratorAccessorId("get", name),
+  iteratorAccessorId("set", name),
+]);
+/**
+ * (#8121) §27.3.3: %GeneratorFunction.prototype%, `constructor` of %GeneratorPrototype% and (#8130) every generator
+ * function's [[Prototype]], held with the generator family; its own [[Prototype]] is Function.prototype, a realm entry.
+ */
+export const GENERATOR_FUNCTION_PROTOTYPE_ID = "%GeneratorFunction.prototype%";
+/**
+ * (#8138) §27.3.1: %GeneratorFunction%, `constructor` of %GeneratorFunction.prototype%, whose [[Prototype]] is
+ * %Function%; its call (dynamic code) is the run-time abort.
+ */
+export const GENERATOR_FUNCTION_ID = "%GeneratorFunction%";
 export const GENERATOR_METHODS = ["next", "return", "throw"] as const;
 export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
@@ -470,6 +553,10 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
+  ArrayIteratorPrototype: ITERATOR_OBJECT_METHODS,
+  MapIteratorPrototype: ITERATOR_OBJECT_METHODS,
+  SetIteratorPrototype: ITERATOR_OBJECT_METHODS,
+  StringIteratorPrototype: ITERATOR_OBJECT_METHODS,
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
 };
@@ -500,6 +587,9 @@ const functionMethods: readonly Method[] = [
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
+export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
+const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
+export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
@@ -558,6 +648,8 @@ const mathInitialKeys = Object.freeze([...Object.keys(MATH_METHOD_LENGTHS), ...M
 export const REALM_MATH_ALGORITHMS = ["pow", ...MATH_EXTREMA_NAMES] as const;
 export const initialObjectStringKeys = (id: string): readonly string[] | undefined =>
   MODELLED_ROWS.get(id)?.initialStringKeys;
+/** (#8138) Whether the catalog row `id` lists every own key of its object (`NativeRealmIntrinsic.listsEveryOwnKey`). */
+export const listsEveryOwnKey = (id: string): boolean => MODELLED_ROWS.get(id)?.listsEveryOwnKey === true;
 const mathRequires: Readonly<Record<string, readonly string[] | undefined>> = {
   pow: ["ToNumber", "Number::exponentiate"],
   random: ["ImplementationDefinedRandom"],
@@ -604,6 +696,46 @@ const TO_STRING_TAG_KEY: NativeRealmPropertyKey = { kind: "symbol", value: "Symb
 const toStringTag = (value: string): NativeRealmProperty => ({
   ...data("", { kind: "string", value }, false),
   key: TO_STRING_TAG_KEY,
+});
+/** `property` under the well-known symbol `value` instead of its string key. */
+const symbolKeyed = (
+  property: NativeRealmProperty,
+  value: Extract<NativeRealmPropertyKey, { kind: "symbol" }>["value"],
+): NativeRealmProperty => ({ ...property, key: { kind: "symbol", value } });
+const SPECIES_ROWS = new Map(SPECIES_CONSTRUCTORS.map((name) => [intrinsicId(name), speciesGetterId(name)]));
+/**
+ * (#8119) §23.1.3.42, §23.2.3.37, §27.1.2.1: the owners of a default iterator, each with the function its own
+ * `@@iterator` holds: Array.prototype's and %TypedArray%.prototype's is their `values`; (#8126) §24.1.3.12, §24.2.3.11:
+ * Map.prototype's is its `entries`, Set.prototype's its `values`; (#8129) §22.1.3.36: String.prototype's is its own.
+ */
+export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
+  ["%Array.prototype%", realmMethodId("Array.prototype", "values")],
+  [TYPED_ARRAY_PROTOTYPE_ID, realmMethodId("TypedArray.prototype", "values")],
+  [ITERATOR_PROTOTYPE_ID, ITERATOR_PROTOTYPE_ITERATOR_ID],
+  ...COLLECTION_ITERATOR_KINDS.map((name): [string, string] => [
+    `%${name}.prototype%`,
+    realmMethodId(`${name}.prototype`, COLLECTION_DEFAULT_ITERATION[name]),
+  ]),
+  ["%String.prototype%", STRING_ITERATOR_ID],
+]);
+/**
+ * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
+ * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable).
+ */
+function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
+  return rows.map((row) => {
+    const [getter, iterator] = [SPECIES_ROWS.get(row.id), DEFAULT_ITERATORS.get(row.id)];
+    const own = [
+      ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
+      ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
+    ];
+    return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
+  });
+}
+/** (#8108) `get [Symbol.species]` of the constructor `name`, which answers its `this`: held with itself. */
+const speciesGetterRow = (name: SpeciesConstructor): NativeRealmIntrinsic => ({
+  ...callable(speciesGetterId(name), "get [Symbol.species]", 0, `get ${name} [ @@species ]`, [], [], false, "native"),
+  heldWith: speciesGetterId(name),
 });
 /** A plain object's catalog ids: its own, then each method's. */
 const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
@@ -948,7 +1080,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...TYPED_ARRAY_ROW_IDS,
   ...plainObjectIds(REFLECT),
   ...GENERATOR_OBJECT_IDS,
-  ...GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name)),
+  ...GENERATOR_METHOD_IDS,
   ...promiseRows().map(({ id }) => id),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
@@ -957,6 +1089,17 @@ const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string |
   Number: 0,
   Boolean: false,
 };
+/** (#8129) §22.1.3.36: String.prototype[@@iterator], which creates a String iterator; its key is `withSymbolKeys`'. */
+const STRING_ITERATOR = callable(
+  STRING_ITERATOR_ID,
+  "[Symbol.iterator]",
+  0,
+  "String.prototype[@@iterator]",
+  ["RequireObjectCoercible", "ToString", "CreateStringIterator"],
+  [],
+  false,
+  "native",
+);
 /** (#7350 B3b-0) Annex B.2.2.15-16: `trimLeft` / `trimRight` are `trimStart` / `trimEnd` themselves. */
 const STRING_TRIM_ALIASES: readonly (readonly [name: string, target: string])[] = [
   ["trimLeft", "trimStart"],
@@ -1020,6 +1163,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),
     ...members(`${name}.prototype`, legacy, true),
+    ...(name === "String" ? [STRING_ITERATOR] : []),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /** The constructor `name`'s prototype object (`%name.prototype%`, [[Prototype]] %Object.prototype%). */
@@ -1042,11 +1186,24 @@ function familyPrototype(
     properties,
   };
 }
-/** The identity-only constructor `name` of a family whose prototype is {@link familyPrototype}'s, with its `statics`. */
+/**
+ * The identity-only constructor `name` of a family whose prototype is {@link familyPrototype}'s, with its `statics`.
+ * Its initial name is its path's last part (`Collator` for `Intl.Collator`).
+ */
 function familyConstructor(name: string, length: number, requires: readonly string[], statics: readonly Method[] = []) {
   const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
+  const initialName = name.slice(name.lastIndexOf(".") + 1);
   return {
-    ...callable(id, name, length, name, requires, [prototype, ...methodProperties(name, statics)], true, "native"),
+    ...callable(
+      id,
+      initialName,
+      length,
+      name,
+      requires,
+      [prototype, ...methodProperties(name, statics)],
+      true,
+      "native",
+    ),
     aliases: [id, name],
     identityOnly: ["length", "name", "prototype"],
   };
@@ -1170,7 +1327,7 @@ function dateRows(): NativeRealmIntrinsic[] {
 }
 /** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
 function familyRows(
-  name: "BigInt" | "Symbol" | "Promise",
+  name: "BigInt" | "Symbol" | "Promise" | `Intl.${IntlServiceName}`,
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1192,6 +1349,47 @@ function familyRows(
       callable(getterId, `get ${getter}`, 0, `get ${prototype}.${getter}`, needs, [], false, "native"),
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
+}
+/**
+ * ECMA-402 §8: %Intl%, holding each service constructor (`intl-services.ts`) in `familyRows`' shape; its bound
+ * function's accessor is the service's getter. Every Intl row comes with the namespace. Where the current ECMA-402
+ * gives the namespace or a prototype more keys than the realm models, a read of one of them aborts (`regexpRows`).
+ */
+function intlRows(): NativeRealmIntrinsic[] {
+  const modelled = INTL_SERVICES.map(({ name }) => name);
+  const namespace = plainObjectRows({
+    name: INTL_NAMESPACE,
+    methods: [],
+    constants: INTL_SERVICES.map(({ name }) => reference(name, intrinsicId(intlServicePath(name)))),
+    identityOnly: modelled,
+    initialStringKeys: INTL_KEYS,
+    tagged: true,
+  });
+  const services = INTL_SERVICES.flatMap((service) => {
+    const getter = [service.bound, intlBoundGetterId(service), ["RequireInternalSlot", "BoundFunctionCreate"]] as const;
+    const [ctor, prototype, ...rows] = familyRows(
+      intlServicePath(service.name),
+      INTL_SERVICE_LENGTH,
+      INTL_SERVICE_REQUIRES,
+      INTL_SERVICE_STATICS,
+      service.methods,
+      [getter],
+    );
+    const keys = prototype!.properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
+    return [
+      { ...ctor!, identityOnly: [...ctor!.identityOnly!, ...INTL_SERVICE_STATICS.map(([key]) => key)] },
+      service.unmodelled.length === 0
+        ? prototype!
+        : { ...prototype!, identityOnly: keys, initialStringKeys: [...keys, ...service.unmodelled] },
+      ...rows,
+    ];
+  });
+  // No service function has an algorithm yet: each is a function object whose call is the realm's named abort.
+  return [...namespace, ...services].map((row) => ({
+    ...row,
+    heldWith: INTL_ID,
+    ...(row.callable && { callable: { ...row.callable, implementation: "unavailable" as const } }),
+  }));
 }
 /** (#8040) §27.2's rows, (#8091) the native statics modelled; (#8071) the anonymous built-ins no property reaches. */
 function promiseRows(): NativeRealmIntrinsic[] {
@@ -1305,40 +1503,131 @@ function proxyRows(): NativeRealmIntrinsic[] {
     ...members("Proxy", PROXY_STATICS),
   ].map((row) => ({ ...row, heldWith: PROXY_ID }));
 }
+/** (#7557, #8138) %Function% or %GeneratorFunction%: its call and construction (dynamic code) refuse. */
+function dynamicFunctionConstructor(id: string, name: string, prototype: string): NativeRealmIntrinsic {
+  return callable(
+    id,
+    name,
+    1,
+    "CreateDynamicFunction",
+    ["HostEnsureCanCompileStrings", "ParseText", "OrdinaryFunctionCreate", "MakeConstructor"],
+    [reference("prototype", prototype, false, false)],
+    true,
+    "native",
+  );
+}
+/** An ordinary object of the iterator families' rows: extensible, not callable, with the [[Prototype]] `prototype`. */
+const ordinaryObject = (
+  id: string,
+  prototype: string,
+  properties: readonly NativeRealmProperty[],
+  initialStringKeys: readonly string[],
+): NativeRealmIntrinsic => ({
+  id,
+  aliases: [id],
+  prototype,
+  extensible: true,
+  immutablePrototype: false,
+  constructible: false,
+  normativeOptional: false,
+  legacy: false,
+  properties,
+  initialStringKeys,
+});
 /**
  * (#8038) §27.1.2 and §27.5.1, in `collectionRows`' shape: %IteratorPrototype% and %GeneratorPrototype% (the
- * [[Prototype]] of every generator function's `prototype`), and a row per method. Unmodelled, so a read of one aborts
- * instead of missing: %IteratorPrototype%'s members (the iterator helpers, @@iterator) and %GeneratorPrototype%'s
- * `constructor` (%GeneratorFunction.prototype%, which the realm does not hold). Its @@toStringTag is the IR's
- * (`dynamic-object-tag.ts`).
+ * [[Prototype]] of every generator function's `prototype`), and a row per method and accessor function,
+ * `unavailable` if unmodelled; (#8119) the row of %IteratorPrototype%[@@iterator], its own property
+ * (`withSymbolKeys`). (#8121) Every own key of both is listed, so a walk over them is exact: a read of one the realm
+ * does not hold (an iterator helper, %IteratorPrototype%'s `constructor` and @@toStringTag) aborts instead of missing.
+ * (#8130, #8138) %GeneratorFunction% and its `prototype`, %GeneratorFunction.prototype%, whose `constructor` it is.
  */
 function generatorRows(): NativeRealmIntrinsic[] {
   const methods = GENERATOR_METHODS.map((name): Method => [name, 1, ["GeneratorValidate", "GeneratorResume"]]);
-  const object = (
-    id: string,
-    prototype: string,
-    properties: readonly NativeRealmProperty[],
-    initialStringKeys: readonly string[],
-  ): NativeRealmIntrinsic => ({
-    id,
-    aliases: [id],
-    prototype,
-    extensible: true,
-    immutablePrototype: false,
-    constructible: false,
-    normativeOptional: false,
-    legacy: false,
-    properties,
-    identityOnly: properties.map(({ key }) => key.value),
-    initialStringKeys,
-  });
+  // Each takes one argument (§27.1.4.2-13) but `toArray`.
+  const helpers = ITERATOR_HELPERS.map((name): Method => [name, name === "toArray" ? 0 : 1, ["GetIteratorDirect"]]);
+  const iteratorAccessor = (name: string) =>
+    accessor(name, iteratorAccessorId("get", name), iteratorAccessorId("set", name));
   return [
-    object(ITERATOR_PROTOTYPE_ID, objectPrototype, [], ITERATOR_PROTOTYPE_KEYS),
-    object(GENERATOR_PROTOTYPE_ID, ITERATOR_PROTOTYPE_ID, methodProperties("GeneratorPrototype", methods), [
-      "constructor",
-      ...GENERATOR_METHODS,
+    ordinaryObject(
+      ITERATOR_PROTOTYPE_ID,
+      objectPrototype,
+      [
+        iteratorAccessor("constructor"),
+        ...methodProperties("IteratorPrototype", helpers),
+        symbolKeyed(iteratorAccessor("Symbol.toStringTag"), "Symbol.toStringTag"),
+      ],
+      ["constructor", ...ITERATOR_HELPERS],
+    ),
+    ...members("IteratorPrototype", helpers),
+    ...ITERATOR_PROTOTYPE_ACCESSORS.flatMap(([name, spelled]) => [
+      callable(iteratorAccessorId("get", name), `get ${spelled}`, 0, `get %IteratorPrototype%.${name}`, ["%Iterator%"]),
+      callable(iteratorAccessorId("set", name), `set ${spelled}`, 1, `set %IteratorPrototype%.${name}`, [
+        "SetterThatIgnoresPrototypeProperties",
+      ]),
     ]),
+    // (#8138) Every own key is listed (§27.3.3). Where the realm does not hold its `constructor`, %GeneratorFunction%,
+    // the key stays in `initialStringKeys`: the kernel aborts a read of it (a partial shape's hidden key), never a miss.
+    {
+      ...ordinaryObject(
+        GENERATOR_FUNCTION_PROTOTYPE_ID,
+        functionPrototype,
+        [
+          reference("prototype", GENERATOR_PROTOTYPE_ID, false),
+          reference("constructor", GENERATOR_FUNCTION_ID, false),
+          toStringTag("GeneratorFunction"),
+        ],
+        ["prototype", "constructor"],
+      ),
+      identityOnly: ["prototype", "constructor"],
+      listsEveryOwnKey: true as const,
+    },
+    // (#8138) Not identity-only, so a walk over its own keys (`verifyProperty`'s) is exact; %Function%'s row lists its
+    // own keys whole too, but stays identity-only so that no ES5 program's output changes.
+    {
+      ...dynamicFunctionConstructor(GENERATOR_FUNCTION_ID, "GeneratorFunction", GENERATOR_FUNCTION_PROTOTYPE_ID),
+      prototype: "%Function%",
+    },
+    ordinaryObject(
+      GENERATOR_PROTOTYPE_ID,
+      ITERATOR_PROTOTYPE_ID,
+      [
+        reference("constructor", GENERATOR_FUNCTION_PROTOTYPE_ID, false),
+        ...methodProperties("GeneratorPrototype", methods),
+        toStringTag("Generator"),
+      ],
+      ["constructor", ...GENERATOR_METHODS],
+    ),
     ...members("GeneratorPrototype", methods),
+    callable(
+      ITERATOR_PROTOTYPE_ITERATOR_ID,
+      "[Symbol.iterator]",
+      0,
+      "%IteratorPrototype%[@@iterator]",
+      [],
+      [],
+      false,
+      "native",
+    ),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+/**
+ * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
+ * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
+ * (#8129) §22.1.5.1: %StringIteratorPrototype% alike.
+ */
+function iteratorObjectRows(kind: IteratorObjectKind): NativeRealmIntrinsic[] {
+  const { prototype, tag } = ITERATOR_OBJECTS[kind];
+  const requires = ["RequireInternalSlot", ...(kind === "Array" ? ["TypedArrayLength"] : []), "CreateIterResultObject"];
+  const next = ITERATOR_OBJECT_METHODS.map((name): Method => [name, 0, requires]);
+  return [
+    ordinaryObject(
+      iteratorPrototypeId(kind),
+      ITERATOR_PROTOTYPE_ID,
+      [...methodProperties(prototype, next), toStringTag(tag)],
+      ITERATOR_OBJECT_METHODS,
+    ),
+    ...members(prototype, next),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /**
@@ -1383,9 +1672,10 @@ const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
 ]);
 const typedArrayConstructor = familyConstructor("TypedArray", 0, ["ThrowTypeError"], typedArrayStatics);
 /**
- * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; @@species is not modelled; (#8098) its statics `from` and
- * `of`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3, [[Prototype]]
- * %TypedArray%) and its prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT` {!w, !e, !c}.
+ * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; (#8098) its statics `from` and `of`; (#8108) its
+ * @@species, `withSymbolKeys`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3,
+ * [[Prototype]] %TypedArray%) and its prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT`
+ * {!w, !e, !c}.
  */
 const typedArrayRows = (): NativeRealmIntrinsic[] => [
   ...bufferRows(
@@ -1421,7 +1711,7 @@ const dataViewMethods: readonly Method[] = DATA_VIEW_METHODS.map((name) => [
 ]);
 
 function catalog(): readonly NativeRealmIntrinsic[] {
-  const rows: NativeRealmIntrinsic[] = [
+  const rows = withSymbolKeys([
     {
       id: objectPrototype,
       aliases: [objectPrototype, "Object.prototype"],
@@ -1483,18 +1773,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       fixed: HELD_OBJECT_STATICS,
       heldWith: "%Object%",
     },
-    // (#7557) Identity-only; its call (dynamic code) refuses.
     {
-      ...callable(
-        "%Function%",
-        "Function",
-        1,
-        "CreateDynamicFunction",
-        ["HostEnsureCanCompileStrings", "ParseText", "OrdinaryFunctionCreate", "MakeConstructor"],
-        [reference("prototype", functionPrototype, false, false)],
-        true,
-        "native",
-      ),
+      ...dynamicFunctionConstructor("%Function%", "Function", functionPrototype),
       identityOnly: ["length", "name", "prototype"],
     },
     ...members("Object", objectStatics),
@@ -1542,6 +1822,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
     ...generatorRows(),
+    ...ITERATOR_OBJECT_KINDS.flatMap(iteratorObjectRows),
     ...proxyRows(),
     ...bufferRows("ArrayBuffer", familyConstructor("ArrayBuffer", 1, ["ToIndex", "AllocateArrayBuffer"])),
     ...bufferRows(
@@ -1550,7 +1831,10 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       dataViewMethods,
     ),
     ...typedArrayRows(),
-  ];
+    ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
+    // (#8136) Last, so no earlier row moves.
+    ...intlRows(),
+  ]);
   return rows.map((row) => ({
     ...row,
     aliases: [
@@ -1559,8 +1843,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         ...(row.id === "%Object%" ? ["Object"] : row.id === "%Function%" ? ["Function"] : []),
         ...rows.flatMap((parent) =>
           parent.properties.flatMap((property) => {
+            const { kind, value } = property.key;
             const path =
-              parent.id.slice(1, -1) + (property.key.kind === "string" ? "." + property.key.value : "[@@hasInstance]");
+              parent.id.slice(1, -1) + (kind === "string" ? "." + value : `[@@${value.slice("Symbol.".length)}]`);
             return property.kind === "data"
               ? property.value.kind === "intrinsic" && property.value.id === row.id
                 ? [path]
@@ -1622,6 +1907,28 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...proxyRows().map(({ id }) => id),
   // (#8096) Not with the ES5 Error constructors: appended, so no earlier selector moves.
   "%AggregateError%",
+  // (#8108) Appended, so no earlier selector moves.
+  ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
+  // (#8114) Appended, so no earlier selector moves.
+  ARRAY_ITERATOR_PROTOTYPE_ID,
+  ARRAY_ITERATOR_NEXT_ID,
+  // (#8119) Appended, so no earlier selector moves.
+  ITERATOR_PROTOTYPE_ITERATOR_ID,
+  // (#8121) Appended, so no earlier selector moves.
+  ...ITERATOR_HELPER_IDS,
+  ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
+  // (#8126) Appended, so no earlier selector moves.
+  ...COLLECTION_ITERATOR_KINDS.flatMap((kind) => [iteratorPrototypeId(kind), iteratorNextId(kind)]),
+  // (#8129) Appended, so no earlier selector moves.
+  iteratorPrototypeId("String"),
+  iteratorNextId("String"),
+  STRING_ITERATOR_ID,
+  // (#8130) Appended, so no earlier selector moves.
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
+  // (#8138) Appended, so no earlier selector moves.
+  GENERATOR_FUNCTION_ID,
+  // (#8136) Appended, so no earlier selector moves.
+  ...intlRows().map(({ id }) => id),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
@@ -1646,13 +1953,16 @@ export function provesConstructorOwnMiss(id: string, name: string): boolean {
   );
 }
 
-/** An identity-only row with only the own properties its `identityOnly` names; any other row itself. */
+/**
+ * An identity-only row with only the own properties its `identityOnly` names and (#8108) its symbol-keyed ones, which
+ * the catalog lists whole (a species constructor's `@@species`); any other row itself.
+ */
 function modelled(row: NativeRealmIntrinsic): NativeRealmIntrinsic {
   const { identityOnly } = row;
   return identityOnly
     ? freeze({
         ...row,
-        properties: row.properties.filter(({ key }) => key.kind === "string" && identityOnly.includes(key.value)),
+        properties: row.properties.filter(({ key }) => key.kind === "symbol" || identityOnly.includes(key.value)),
       })
     : row;
 }

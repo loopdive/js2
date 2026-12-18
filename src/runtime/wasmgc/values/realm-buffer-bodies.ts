@@ -15,8 +15,7 @@ import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { DATA_VIEW_ELEMENTS, ELEMENT_SIZE, type TypedArrayElement } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
-import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 
 /** A realm buffer-family function body: its locals after the parameters, and its instructions. */
 export type Definition = { locals: LocalDef[]; body: Instr[] };
@@ -119,9 +118,7 @@ export function allocate(
 ): Instr[] {
   return [
     { op: "call", funcIdx: d.initializer },
-    ...prototype,
-    ...asOrdinaryObject(d.objectTypeIdx),
-    ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, brand),
+    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype, brand),
     ...slots,
     ...element,
     { op: "struct.new", typeIdx: d.bufferTypeIdx },
