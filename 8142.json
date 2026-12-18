@@ -1,0 +1,12 @@
+{
+  "id": "8142",
+  "assignee": "ttraenkler/builtin-values",
+  "requested_by": "ttraenkler/builtin-values",
+  "status": "in-progress",
+  "branch": "claude/es5-ir-builtin-values",
+  "reserved_at": "2026-12-18T16:47:03Z",
+  "claimed_at": "2026-12-18T16:47:03Z",
+  "updated_at": "2026-12-18T16:47:03Z",
+  "write_id": "23176-je1l638k",
+  "pr_scan": "degraded"
+}
