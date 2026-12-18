@@ -3,7 +3,7 @@ import * as path from "path";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
 import type { ProjectModuleResolutions } from "./checker/multi-file-paths.js";
-import { type CjsRewriteOptions, rewriteCjsRequire } from "./cjs-rewrite.js";
+import { rewriteCjsRequire } from "./cjs-rewrite.js";
 import { foldStandaloneProcessEnvBranches } from "./cjs-standalone-env-fold.js";
 import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
@@ -58,13 +58,6 @@ export class ModuleResolver {
    */
   private readonly esmPackageExports: boolean;
   /**
-   * (#6751) Options for the CJS rewrite this resolver applies. Host-free
-   * targets also observe `module.exports` writes made through an alias of
-   * `module`; the JS-host rewrite is unchanged.
-   */
-  readonly cjsRewriteOptions: CjsRewriteOptions;
-
-  /**
    * Create a resolver rooted at a directory.
    *
    * @param rootDir - Directory that bare and relative specifiers resolve against.
@@ -80,7 +73,6 @@ export class ModuleResolver {
     const define = options?.define;
     const target = requestedCompileTarget(options);
     this.esmPackageExports = target === "standalone";
-    this.cjsRewriteOptions = { aliasedModuleExports: true };
     this.foldSource =
       target === "standalone"
         ? (source, filePath) =>
@@ -774,7 +766,7 @@ export function resolveAllImports(entryFile: string, resolver: ModuleResolver): 
     // Rewrite CJS `const X = require('Y')` to ESM `import X from 'Y'` so the
     // dependency-walk below picks up CommonJS modules' transitive deps the same
     // way it picks up ESM ones (#1279).
-    const rewritten = rewriteCjsRequire(content, resolver.cjsRewriteOptions);
+    const rewritten = rewriteCjsRequire(content);
     // (#6855) Only a file the rewrite left untouched is pure ESM: its import /
     // export-from edges are real ESM `import`s, resolved through `exports`
     // under the `import` condition. A rewritten `require` keeps Node10.

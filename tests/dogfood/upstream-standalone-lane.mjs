@@ -37,10 +37,14 @@ import { jsHostModeRemovedError } from "../../src/target-profile.ts";
 
 export const UPSTREAM_TARGET_ENV = "JS2WASM_UPSTREAM_TARGET";
 
-/** The upstream lane's target: always `"standalone"`; `gc` / `js-host` name the removed JS host mode. */
-export function upstreamTarget(env = process.env) {
+/**
+ * Rejects a lane request other than standalone before a suite runs, so a stale
+ * `JS2WASM_UPSTREAM_TARGET=gc` fails loudly instead of measuring standalone
+ * under a host label. `gc` / `js-host` name the removed JS host mode.
+ */
+export function assertStandaloneUpstreamLane(env = process.env) {
   const value = String(env[UPSTREAM_TARGET_ENV] ?? "").trim();
-  if (value === "" || value === "standalone") return "standalone";
+  if (value === "" || value === "standalone") return;
   if (value === "gc" || value === "js-host") throw jsHostModeRemovedError(`${UPSTREAM_TARGET_ENV}=${value}`);
   throw new Error(`${UPSTREAM_TARGET_ENV} must be "standalone" or unset; got ${JSON.stringify(value)}`);
 }

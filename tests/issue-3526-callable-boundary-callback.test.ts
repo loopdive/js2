@@ -25,6 +25,7 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
+import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3526-callable-boundary-callback");
@@ -301,10 +302,26 @@ describe("#3526 F3-S1 provider policy", () => {
 // --------------------------------------------------------------------------
 
 describe("#3526 F3-S1 end-to-end behaviour is unchanged", () => {
-  // (#8057) The rows that drove the B2 arrow across the JS host boundary (the
-  // `env.EventTarget_addEventListener` / `env.Element_set_textContent` host DOM
-  // imports and a JS listener object) left main with the JS host mode; the
+  // (#8057) The host-regime rows (the host `__make_callback` maker and the
+  // one-shot dispatch pin) left main with the JS host mode; the
   // standalone DOM lane below keeps the dispatcher arm's end-to-end pin.
+
+  // (#6979 S7-a) The regime's boundary wrapper for an ARROW refuses
+  // [[Construct]] on main since the standalone default (#8200).
+  it("an arrow callback crossing to JavaScript is not constructible", async () => {
+    const result = await compileB2();
+    const imports = buildImports(result.imports, undefined, result.stringPool);
+    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    imports.setExports?.(instance.exports as Record<string, Function>);
+    const listeners: Function[] = [];
+    const target = {
+      addEventListener(_type: string, listener: Function): void {
+        listeners.push(listener);
+      },
+    };
+    (instance.exports.install as (t: object, s: object, v: number) => void)(target, { textContent: "" }, 42);
+    expect(() => Reflect.construct(listeners[0]!, [])).toThrow(TypeError);
+  });
   it("imports no maker on a lane the selection gate never admits", async () => {
     for (const options of [{ target: "standalone" as const }, { strictNoHostImports: true }]) {
       const result = await compileB2(options);

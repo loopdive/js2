@@ -46,7 +46,7 @@ import {
   STANDALONE_COMPILE_OVERRIDES,
   runStandaloneUpstreamTestsIsolated,
   standaloneHarnessExports,
-  upstreamTarget,
+  assertStandaloneUpstreamLane,
 } from "./upstream-standalone-lane.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -251,7 +251,7 @@ export async function runHarness({
   const build = process.env.DOGFOOD_REACT_BUILD === "development" ? "development" : "production";
   const modulePath = join(packageRoot, "package", "cjs", `react.${build}.js`);
   const reactSource = readFileSync(modulePath, "utf-8");
-  upstreamTarget();
+  assertStandaloneUpstreamLane();
   const carriers = {
     jsxRuntime: readFileSync(join(packageRoot, "package", "cjs", `react-jsx-runtime.${build}.js`), "utf-8"),
     jsxDevRuntime: readFileSync(join(packageRoot, "package", "cjs", `react-jsx-dev-runtime.${build}.js`), "utf-8"),

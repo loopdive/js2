@@ -23,7 +23,7 @@ import {
   StandaloneHostImportError,
   runStandaloneUpstreamTestsIsolated,
   standaloneHarnessExports,
-  upstreamTarget,
+  assertStandaloneUpstreamLane,
 } from "./upstream-standalone-lane.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -545,7 +545,7 @@ function finalize(report, log) {
 }
 
 export async function runHarness({ quiet = false } = {}) {
-  upstreamTarget();
+  assertStandaloneUpstreamLane();
   const log = createHarnessLogger({ quiet });
   const { root: packageRoot, version, pin } = setupNpmCompatCatalogPackage("uuid");
   const { pin: suitePin, testPaths, helperPaths } = setupUuidUpstreamSuite();

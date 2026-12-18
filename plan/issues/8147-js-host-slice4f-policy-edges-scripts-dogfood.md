@@ -55,9 +55,10 @@ still default to or list `gc` cannot run.
   - src: 10 files, +31/−121;
   - scripts: 13 files, +76/−85;
   - tests: 25 files, +410/−1568.
-- Deleted host-only test files:
-  - `issue-2693-host-delegated-select`;
-  - `issue-5367-await-promise-all-inline` (a host-lane `asyncFnNeedsHostDrive` regression).
+- Deleted host-only test file: `issue-2693-host-delegated-select`.
+- Retargeted `issue-5367-await-promise-all-inline` to standalone (review finding 3).
+  - Controls p1 and p2 pass.
+  - The other six rows are red on standalone, measured 2026-12-18. They are pinned `it.fails` against [#8152](./8152-standalone-await-promise-all-stranding.md). Main ran this file only on the JS host lane, so these gaps are newly exposed, not regressions.
 - Pre-existing reds, measured on the base branch 2026-12-18 and pinned `it.fails` with a dated comment:
   - 3518: the C fresh-process replay;
   - 3529: the two module-global Invariant rows;
@@ -76,7 +77,6 @@ still default to or list `gc` cannot run.
 - `issue-3496` and `issue-3506` still name gc. Both need the `test262-fyi/data` submodule and are red here for environment reasons.
 - `issue-3525` prepared finalization descriptors is the IR presentation host path, so it belongs to row C.
 - `run-test262-vitest.sh`, `test262-lane.mjs`, `build-test262-report` and the 5807 scripts still name `gc`, as the artifact prefix `test262`.
-- The `host` option of `injectTimerShimOnly` is now used only by tests.
-- The suites still pass the `DOGFOOD_NODE_HOST_DEPS`, `INSTALL_JSDOM` and `NAMED_TEST_EXPORTS` env vars, which the worker now ignores.
-- Standalone gap found while porting 5367: an async function awaiting `Promise.all` with a rejection handler strands (verdict `STRANDED`) under `compileProject`.
+- The standalone `await Promise.all` gaps that the 5367 retarget exposed are tracked in #8152.
+- `src/capability-registry.ts` still classifies an `env` import as `"js-host"` (line 251), and `CapabilityProviderId` still names it. Row G narrows those types.
 - `scripts/legacy-reach-baseline.json` still holds gc data, because main is its sole writer.

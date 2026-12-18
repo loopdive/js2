@@ -11,7 +11,7 @@ import {
   UPSTREAM_TARGET_ENV,
   UPSTREAM_TEST_STANDALONE_EXPORTS,
   runStandaloneUpstreamTestsIsolated,
-  upstreamTarget,
+  assertStandaloneUpstreamLane,
   // @ts-expect-error — .mjs dogfood lane has no declaration file
 } from "./upstream-standalone-lane.mjs";
 
@@ -83,12 +83,12 @@ async function runLane(source: string) {
 
 describe("#7013 standalone upstream unit lane", () => {
   it("is the default lane and rejects the removed JS host lane", () => {
-    expect(upstreamTarget({})).toBe("standalone");
-    expect(upstreamTarget({ [UPSTREAM_TARGET_ENV]: "standalone" })).toBe("standalone");
+    expect(() => assertStandaloneUpstreamLane({})).not.toThrow();
+    expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: "standalone" })).not.toThrow();
     for (const value of ["gc", "js-host"]) {
-      expect(() => upstreamTarget({ [UPSTREAM_TARGET_ENV]: value })).toThrow(/needs the JS host mode/);
+      expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: value })).toThrow(/needs the JS host mode/);
     }
-    expect(() => upstreamTarget({ [UPSTREAM_TARGET_ENV]: "wasi" })).toThrow(/must be/);
+    expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: "wasi" })).toThrow(/must be/);
   });
 
   it("runs the suite in a zero-import standalone binary with the harness compiled in", async () => {

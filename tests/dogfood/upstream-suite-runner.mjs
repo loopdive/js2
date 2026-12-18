@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 import * as ts from "typescript";
 import { readWorkerCompileDuration, stripWorkerProtocol } from "./upstream-suite-worker-protocol.mjs";
-import { standaloneTestModuleSource, upstreamTarget } from "./upstream-standalone-lane.mjs";
+import { standaloneTestModuleSource, assertStandaloneUpstreamLane } from "./upstream-standalone-lane.mjs";
 import {
   attributeRejections,
   createUnhandledRejectionSink,
@@ -1253,8 +1253,8 @@ export async function compileAndRunUpstreamModule({
   mkdirSync(dirname(generatedPath), { recursive: true });
   // (#7013) The standalone lane compiles the same module plus a numeric
   // test-only export boundary; the native oracle always runs the unmodified
-  // source. Reading the lane target rejects a JS-host request (#8057).
-  upstreamTarget();
+  // source. A JS-host lane request is rejected here (#8057).
+  assertStandaloneUpstreamLane();
   writeFileSync(generatedPath, standaloneTestModuleSource(source, generatedPath));
 
   let native;
