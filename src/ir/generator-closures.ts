@@ -51,18 +51,18 @@ export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
 /**
  * End the closure of a generator expression, or (#8124) a generator method's closure or class member unit, whose entry
  * `cx` has bound and whose body is `statements`, with `return body(F, ...entry)`: `F` is the function object and
- * `entry` the value of every entry binding. A binding that holds `self` (a named expression's own name) is `F` in the
- * body. The arguments object is not handed over: it refuses by name.
+ * `entry` the value of every entry binding. A binding that holds `self` (a named expression's own name; a class method
+ * has none) is `F` in the body. The arguments object is not handed over: it refuses by name.
  */
 export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   statements: readonly ts.Statement[],
-  self: IrValueId,
+  self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: C,
   lowering: GeneratorBodyLowering<C>,
 ): void {
   if (cx.argumentsFrame)
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: a generator expression's arguments object (${cx.funcName})`);
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: a generator's arguments object (${cx.funcName})`);
   const selfNames: string[] = [];
   const entry: EntryValue[] = [];
   for (const [name, binding] of cx.scope) {
@@ -75,7 +75,7 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
     } else
       demoteToLegacy(
         "body-shape-rejected",
-        `ir/from-ast: a generator expression's frame cannot hold its ${binding.kind === "local" ? "captured cell" : binding.kind} "${name}" (${cx.funcName})`,
+        `ir/from-ast: a generator's frame cannot hold its ${binding.kind === "local" ? "captured cell" : binding.kind} "${name}" (${cx.funcName})`,
       );
   }
   const name = `${cx.funcName}__generator`;

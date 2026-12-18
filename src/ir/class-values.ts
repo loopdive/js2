@@ -58,12 +58,12 @@ export function isClassMemberDeclaration(node: ts.Node | undefined): node is Cla
  * with its function object and answers its generator object.
  */
 export function classMemberContract(member: ClassMemberDeclaration, lane: boolean): IrDirectCallSignature {
-  const params = member.parameters.map(() => DYNAMIC);
-  if (isClassGeneratorMethod(member)) return { params, returnType: DYNAMIC, leadingFunctionObject: true };
+  const generator = isClassGeneratorMethod(member);
   return {
-    params,
-    returnType: !ts.isSetAccessor(member) && irFunctionBodyReturnsValue(member.body!) ? DYNAMIC : null,
+    params: member.parameters.map(() => DYNAMIC),
+    returnType: generator || (!ts.isSetAccessor(member) && irFunctionBodyReturnsValue(member.body!)) ? DYNAMIC : null,
     ...newTargetContract(member, lane),
+    ...(generator && { leadingFunctionObject: true as const }),
   };
 }
 

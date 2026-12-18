@@ -2240,7 +2240,7 @@ export function lowerFunctionAstToIr(
   });
   if (funcKind === "generator")
     builder.emitGenStart(lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx));
-  if (functionObject !== undefined) lowerGeneratorClosureStart(stmts, functionObject, functionObject, cx);
+  if (functionObject !== undefined) lowerGeneratorClosureStart(stmts, undefined, functionObject, cx);
   else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
   checkLogicalVectorConsumption(cx);
@@ -16641,7 +16641,7 @@ function liftClosureBody(
 /** (#8123, #8124) `generator-closures.ts`: the entry is bound; the body is the generator unit's. */
 function lowerGeneratorClosureStart(
   statements: readonly ts.Statement[],
-  self: IrValueId,
+  self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: LowerCtx,
 ): void {

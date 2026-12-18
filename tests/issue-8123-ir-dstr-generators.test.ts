@@ -61,16 +61,14 @@ var out = [
     async () => {
       expect(
         await abortBodies(`var g = function* () { yield arguments.length; };\nvar it = g();`, runnerOptions()),
-      ).toEqual([
-        "<module-init>__closure_0: ir/from-ast: a generator expression's arguments object (<module-init>__closure_0)",
-      ]);
+      ).toEqual(["<module-init>__closure_0: ir/from-ast: a generator's arguments object (<module-init>__closure_0)"]);
       expect(
         await abortBodies(
           `function outer(n) { var g = function* () { yield n; }; return g; }\nouter(1);`,
           runnerOptions(),
         ),
       ).toEqual([
-        `outer__closure_0: ir/from-ast: a generator expression's frame cannot hold its captured cell "n" (outer__closure_0)`,
+        `outer__closure_0: ir/from-ast: a generator's frame cannot hold its captured cell "n" (outer__closure_0)`,
       ]);
     },
     SLOW,

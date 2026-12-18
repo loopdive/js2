@@ -59,7 +59,8 @@ would refuse is refused there, at its lowering (`unframedBody`).
   #7844's `leadingNewTarget` in `IrDirectCallSignature`), the trampoline (`liftTrampoline`) passes its own `__self` as
   that object, and `lowerFunctionAstToIr` binds it (`leadingFunctionObject`, `generator-closures.ts`) and ends the
   unit's entry with the same generator start instead of `gen.start` + the statements. `this` is an entry binding like
-  any other. The select refusal of a generator method (`prepared-class-refusals.ts`) goes; an async generator method
+  any other. The trampoline boxes its `__self` for that argument at every call, one allocation per call of a class
+  generator method: acceptable next to the generator object the call allocates anyway. The select refusal of a generator method (`prepared-class-refusals.ts`) goes; an async generator method
   is refused as an async method.
 - **Function objects**: `isSyncGeneratorFunction` gives a method the generator constructor kind (own `prototype`, no
   [[Construct]]) and the program the generator realm family; the method's property attributes are the method's
