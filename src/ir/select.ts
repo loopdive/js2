@@ -167,7 +167,7 @@ import {
 import { collectModuleInitPopulation, makeModuleInitSynthetic, MODULE_INIT_UNIT_NAME } from "./module-init.js";
 export { collectModuleInitPopulation, makeModuleInitSynthetic, MODULE_INIT_UNIT_NAME } from "./module-init.js";
 
-import { binaryOpCapability, domSurfaceCapability, hostExternCapability, prefixOpCapability } from "./capability.js";
+import { binaryOpCapability, hostExternCapability, prefixOpCapability } from "./capability.js";
 import { nativeStaticRegExpBuilt, regExpLiteralBuilt, type RegExpBuildAnswers } from "./regexp-literal-admission.js";
 import { stringUseRefusal } from "./select-string-uses.js";
 import { nativeBufferOperationParts, type IrNativeBufferSurfacePlan } from "./native-buffer-surface.js";
@@ -560,24 +560,6 @@ export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGenerator
   /** (#2856) True iff the compile targets a JS host (NOT standalone / wasi /
    *  strictNoHostImports). Gates the host-extern capability. */
   readonly jsHostExterns?: boolean;
-  /**
-   * (#7091) Platform-capability extern lane. Present only in a JavaScript
-   * environment whose module keeps the JS value bridge while the semantic
-   * provider regime is native (`jsHostExterns` stays false there: no implicit
-   * host SEMANTIC import). Platform capabilities — DOM and other declared
-   * external APIs, which `classifyHostImport` calls `platform-capability` —
-   * are still the environment's, and their native-string / closure arguments
-   * cross as carriers the runtime's platform-arg marshal converts. Answers
-   * whether one extern class name belongs to that lane; ECMAScript builtins
-   * and `console` never do (they keep their native / host-free-sink arms).
-   */
-  readonly platformExternClass?: (className: string) => boolean;
-  /**
-   * (#7091) The ambient globals whose `global_<name>` handle the platform lane
-   * registers (legacy `collectDeclaredGlobals`). A platform-class global
-   * outside it (`performance` — natively lowered in the regime) stays deferred.
-   */
-  readonly platformHostGlobal?: (name: string) => boolean;
   /**
    * (#4576) Exact checker-owned standalone DOM subtree plan. This is a
    * provider capability, not permission to enable the generic host-extern
@@ -1696,33 +1678,9 @@ function armHostGlobalResolvers(sourceFile: ts.SourceFile, options: IrSelectionO
   const resolver = options?.resolveHostGlobal ?? null;
   currentHostGlobalResolver = resolver && !deferred ? resolver : null;
   currentDeferredHostGlobalResolver = resolver && deferred ? resolver : null;
-  // (#7091) The platform lane splits the one resolver by class: platform
-  // capability globals (`document`, `window`, …) arm the live resolver, every
-  // other ambient global (`console`, ECMAScript-shaped ones) stays on the
-  // deferred one, so the host-free console sink and the honest
-  // `host-surface-unavailable` reason are unchanged for them.
-  const platform = deferred ? options?.platformExternClass : undefined;
-  const platformGlobal = options?.platformHostGlobal;
-  if (resolver && platform && platformGlobal) {
-    const admits = (node: ts.Identifier, className: string): boolean =>
-      platform(className) && platformGlobal(node.text);
-    currentHostGlobalResolver = (node) => {
-      const className = resolver(node);
-      return className !== undefined && admits(node, className) ? className : undefined;
-    };
-    currentDeferredHostGlobalResolver = (node) => {
-      const className = resolver(node);
-      return className !== undefined && !admits(node, className) ? className : undefined;
-    };
-  }
   const candidate = options?.standaloneDomCapability;
   currentStandaloneDomCapability =
-    candidate &&
-    candidate.sourceFile === sourceFile &&
-    domSurfaceCapability(jsHostExternsEnabled(options), true) !== "defer" &&
-    !jsHostExternsEnabled(options)
-      ? candidate
-      : null;
+    candidate && candidate.sourceFile === sourceFile && !jsHostExternsEnabled(options) ? candidate : null;
   currentNativeBufferSurface = options?.nativeBufferSurface ?? null;
 }
 

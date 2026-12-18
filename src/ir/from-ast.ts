@@ -927,13 +927,6 @@ export interface IrFromAstResolver
    */
   getHostGlobalInfo?(name: string): { importName: string; className: string } | undefined;
   /**
-   * (#7091) The platform-extern lane (JS environment, native regime): true for
-   * an extern class that is a platform capability (DOM, declared external
-   * API). Its native-string / closure arguments cross as carriers the
-   * runtime's platform-arg marshal converts. Absent off the lane.
-   */
-  platformExternClass?(className: string): boolean;
-  /**
    * #4576 — exact source-node authorization for the standalone dom@1
    * provider. Absence never falls back to a name/type guess.
    */
@@ -4821,11 +4814,7 @@ function laneModuleBinding(id: ts.Identifier, cx: LowerCtx): ScopeBinding | unde
 function lowerResolvedModuleBindingTdzCheck(name: string, binding: ModuleBindingGlobal, cx: LowerCtx): void {
   requireMatchingModuleBindingOwner(binding, cx.ownerUnitId, cx.funcName);
   if (binding.type.kind === "extern") {
-    assertNotDeferred(
-      domSurfaceCapability(false, binding.capability === "dom"),
-      `module-scope extern binding "${name}"`,
-      cx,
-    );
+    assertNotDeferred(domSurfaceCapability(binding.capability === "dom"), `module-scope extern binding "${name}"`, cx);
   }
   if (binding.tdzGlobalRef && binding.omitTdzReadCheck !== true) {
     const tdz = cx.builder.emitGlobalGet(binding.tdzGlobalRef, irVal({ kind: "i32" }));
@@ -5151,11 +5140,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         // The `global_<name>` handle import, typed as the global's extern class so member access dispatches
         // through the extern arms; the capability gate keeps host-free modes from claiming it.
         const { global } = read;
-        assertNotDeferred(
-          domSurfaceCapability(platformExternAdmits(cx, global.className), read.certifiedDom),
-          `host global "${expr.text}"`,
-          cx,
-        );
+        assertNotDeferred(domSurfaceCapability(read.certifiedDom), `host global "${expr.text}"`, cx);
         return cx.builder.emitCall(irImportFuncRef("env", global.importName), [], {
           kind: "extern",
           className: global.className,
@@ -6236,11 +6221,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     const className = recvType.className;
     const standaloneDomRead = cx.resolver?.standaloneDomOperation?.(expr);
     const exactStandaloneDomRead = standaloneDomRead?.kind === "member-get" && standaloneDomRead.access === expr;
-    assertNotDeferred(
-      domSurfaceCapability(platformExternAdmits(cx, className), exactStandaloneDomRead),
-      `extern property read .${propName}`,
-      cx,
-    );
+    assertNotDeferred(domSurfaceCapability(exactStandaloneDomRead), `extern property read .${propName}`, cx);
     const resolved = cx.resolver?.resolveExternMember?.(className, propName, "property", expr);
     if (resolved?.property) {
       if (exactStandaloneDomRead && `${resolved.importPrefix}_get_${propName}` !== standaloneDomRead.importName) {
@@ -7386,12 +7367,6 @@ function lowerImportedCall(
         boxConcreteToDynamic(value, actual, expr.arguments[i]!, cx),
       );
       actual = cx.builder.typeOf(value);
-      // (#7091) A native-string lane plans an ambient host `string` param as
-      // the externref carrier; the string crosses as `extern.convert_any`.
-      if (plan.source === "ambient-host" && actual.kind === "string" && asVal(expected)?.kind === "externref") {
-        value = cx.builder.emitCoerceToExternref(value);
-        actual = cx.builder.typeOf(value);
-      }
       if (!irTypeAssignable(actual, expected)) {
         demoteToLegacy(
           "imported-call-planning-unsupported",
@@ -8338,21 +8313,6 @@ function emitDefaultExternArg(cx: LowerCtx, expected: ValType): IrValueId {
         `ir/from-ast: cannot pad default arg of type ${expected.kind} (${cx.funcName})`,
       );
   }
-}
-
-/**
- * (#7091) Is `className` a platform capability the extern surface admits? Feeds
- * the same `domSurfaceCapability` asserts the selector's claim was gated on, so
- * a drift stays an invariant, not a fallback; an admitted call's arguments
- * cross as Wasm carriers the marshal converts.
- */
-function platformExternAdmits(cx: LowerCtx, className: string): boolean {
-  return cx.resolver?.platformExternClass?.(className) === true;
-}
-
-/** (#7091) The native-string carrier boundary for one platform-lane argument. */
-function platformStringBoundary(cx: LowerCtx, className: string): "native-string" | undefined {
-  return platformExternAdmits(cx, className) ? "native-string" : undefined;
 }
 
 function coerceToExpectedExtern(
@@ -9674,11 +9634,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
   if (recvType.kind === "extern") {
     const standaloneDomCall = cx.resolver?.standaloneDomOperation?.(expr);
     const exactStandaloneDomCall = standaloneDomCall?.kind === "member-call" && standaloneDomCall.call === expr;
-    assertNotDeferred(
-      domSurfaceCapability(platformExternAdmits(cx, recvType.className), exactStandaloneDomCall),
-      `extern method call .${methodName}`,
-      cx,
-    );
+    assertNotDeferred(domSurfaceCapability(exactStandaloneDomCall), `extern method call .${methodName}`, cx);
     const className = recvType.className;
     const chained = cx.resolver?.resolveExternMember?.(className, methodName, "method", expr);
     const flatInfo = cx.resolver?.getExternClassInfo?.(className);
@@ -9724,12 +9680,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
         }
         const closure = lowerHostVoidCallbackExpression(hostCallbackArrow, hostCallbackPlan, cx);
         const packed = cx.builder.emitCallablePack(closure, hostCallbackPlan.signature);
-        if (
-          (exactStandaloneDomCall && standaloneDomCall.argumentBoundaries[i] === "native-callback-zero-void") ||
-          platformExternAdmits(cx, recvType.className)
-        ) {
-          // (#7091) On the platform lane the packed closure IS the carrier:
-          // the runtime's platform-arg marshal bridges it to a JS function.
+        if (exactStandaloneDomCall && standaloneDomCall.argumentBoundaries[i] === "native-callback-zero-void") {
           args.push(packed);
           continue;
         }
@@ -9752,12 +9703,11 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
         continue;
       }
       const argVal = lowerExpr(argument, cx, irVal(expected));
-      const boundary =
-        coercibleStandaloneDomArgumentBoundary(
-          exactStandaloneDomCall ? standaloneDomCall : undefined,
-          i,
-          cx.funcName,
-        ) ?? platformStringBoundary(cx, recvType.className);
+      const boundary = coercibleStandaloneDomArgumentBoundary(
+        exactStandaloneDomCall ? standaloneDomCall : undefined,
+        i,
+        cx.funcName,
+      );
       args.push(coerceToExpectedExtern(argVal, expected, cx, `arg ${i} of ${definingClass}.${methodName}`, boundary));
     }
     // (#2856) Pad missing OPTIONAL args with default sentinels: the host
@@ -10278,11 +10228,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
       standaloneDomSet?.kind === "member-set" &&
       standaloneDomSet.assignment === expr &&
       standaloneDomSet.access === lhs;
-    assertNotDeferred(
-      domSurfaceCapability(platformExternAdmits(cx, recvType.className), exactStandaloneDomSet),
-      `extern property write .${fieldName}`,
-      cx,
-    );
+    assertNotDeferred(domSurfaceCapability(exactStandaloneDomSet), `extern property write .${fieldName}`, cx);
     const resolved = cx.resolver?.resolveExternMember?.(recvType.className, fieldName, "property", lhs);
     if (!resolved?.property) {
       demoteToLegacy(
@@ -10303,7 +10249,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
       resolved.property.type,
       cx,
       `value of .${fieldName}`,
-      exactStandaloneDomSet ? standaloneDomSet.valueBoundary : platformStringBoundary(cx, recvType.className),
+      exactStandaloneDomSet ? standaloneDomSet.valueBoundary : undefined,
     );
     cx.builder.emitExternPropSet(resolved.importPrefix, fieldName, recv, coerced);
     return newValue;

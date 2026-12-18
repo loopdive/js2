@@ -16,7 +16,7 @@ goal: architecture
 sprint: current
 parent: 8057
 depends_on: [8146]
-related: [8110, 7091, 3657, 3214]
+related: [8110, 7091, 3657, 3214, 8153]
 ---
 
 # #8148 — the IR no longer carries a JS-host lane
@@ -31,9 +31,9 @@ linear backend and is kept everywhere.
 
 ## Implementation Plan
 
-Target structure: no new module. Each deletion folds a constant into the
-module that owned it; a parameter or option that became constant is removed,
-not passed as a literal.
+Target structure: one new module, `ir/calendar-resolvers.ts` (below). Each
+deletion folds a constant into the module that owned it; a parameter or option
+that became constant is removed, not passed as a literal.
 
 - `ir/backend/legality.ts`: `IrBackendTargetProfile` loses `allowHostImports`
   and `nativeRegimeInJs`; `target` is `CompileTargetProfile["target"]`. The
@@ -57,7 +57,9 @@ not passed as a literal.
 - Calendar: `ir/calendar-selection-support.ts` duplicated
   `planIrCalendarResolvers` (`codegen/calendar-codegen-planning.ts`). The
   duplicate is deleted; both planning sites ask `planIrCalendarResolvers`,
-  which loses its `jsHostExterns` / host-snapshot parameters. The selector's
+  which loses its `jsHostExterns` / host-snapshot parameters and moves to
+  `ir/calendar-resolvers.ts` so `ir/integration.ts` does not gain a codegen
+  import (the `check-ir-layering` ratchet). The selector's
   `new Date` target refusal reads the snapshot resolver's presence instead of
   the deleted capability.
 - `ir/regexp-literal-admission.ts`: `hostRegExpBuilt` and the host
@@ -90,11 +92,15 @@ Not removed, deliberately:
   planner already refuses at its first check
   (`async frames do not support <backend>:<target>`).
 - The selector's remaining host-extern lane (`jsHostExterns` option,
-  `legacy-caller-policy.ts`, `capability.ts` host rows, `importedFunctions`,
-  `platformExternClass`, the `ambient-host` imported-call source and
-  `prepareIrAmbientClassCallLowering`) and the Promise-delay
-  `host-executor` projection: no production caller sets them any more;
-  follow-up cleanup.
+  `legacy-caller-policy.ts`, `capability.ts` host rows, the selector's
+  `importedFunctions` option) and the `HostCallbackWrapPolicy` `host` arm:
+  no production caller sets them any more, but tests, the fallback gate and
+  the runtime manifest still do. Listed in
+  [#8153](./8153-ir-selector-host-extern-lane-leftovers.md). The
+  `ambient-host` imported-call source, `prepareIrAmbientClassCallLowering`
+  and the #7091 `platformExternClass` / `platformHostGlobal` lane are deleted
+  here (review finding 2). The Promise-delay `host-executor` projection:
+  follow-up.
 - `ir/runtime` `host-wasmgc` async runtime attachment and the wasmgc:host
   runtime projection: follow-up.
 

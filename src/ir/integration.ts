@@ -51,7 +51,7 @@ import type { IrIntegrationOptions } from "./integration-options.js";
 export type { IrIntegrationOptions } from "./integration-options.js";
 import { acceptsStaticNumericArrayParam, staticNumericArrayGlobalMatches } from "./select-vector-slots.js";
 import { makeIrHostDateSnapshotResolver } from "./host-date.js";
-import { planIrCalendarResolvers } from "../codegen/calendar-codegen-planning.js";
+import { planIrCalendarResolvers } from "./calendar-resolvers.js";
 import { irBool } from "./boolean-brand.js";
 import { isStringMethodHelper, stringMethodPlan as planStringMethod } from "./string-method-surface.js";
 import { ClosureStructRegistry } from "./closure-struct-registry.js";
@@ -1339,14 +1339,11 @@ function integrationStringConstPolicy(ctx: IrProgramRuntimePolicyContext): Strin
 /**
  * (#3526 F3-S1) This caller's already-resolved HOST CALLBACK MAKER policy.
  *
- * The verbatim projection of the two facts the crossing has always been
- * decided by, consulted once, here, before freeze:
- *
- *  * the EXACT standalone-DOM predicate — the same five terms
- *    `hasStandaloneDomDispatcher` (`src/codegen/index.ts`) and the
- *    `standaloneDomCapability` gate above spell, plus the `native-first` term
- *    the latter carries; on that lane the reserved dispatcher owns the
- *    crossing and no maker exists; and
+ * Consulted once, here, before freeze. The one admitted arm is the EXACT
+ * standalone-DOM predicate — the same five terms `hasStandaloneDomDispatcher`
+ * (`src/codegen/index.ts`) and the `standaloneDomCapability` gate above spell,
+ * plus the `native-first` term the latter carries; on that lane the reserved
+ * dispatcher owns the crossing and no maker exists.
  *
  * Everything else is `unsupported` — not as a refusal of live traffic but
  * because the selection gate never certifies an arrow there, so the demand
@@ -2431,8 +2428,6 @@ export function compileIrPathFunctions(
   const moduleBindingOptions = {
     numberStorage: ctx.fast ? ("i32" as const) : ("f64" as const),
     oracle: ctx.oracle,
-    allowHostExterns: false,
-    allowBuiltinMapExtern: false,
     // (#4461) Native `$Map` storage must agree with the selector-side option.
     allowNativeMapStorage: ctx.nativeStrings,
     ...capabilityExternBindingOptions(standaloneDomCapability, nativeBufferSurface),

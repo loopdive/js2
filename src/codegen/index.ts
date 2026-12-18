@@ -777,11 +777,11 @@ import {
 } from "./standalone-dom-callback-authority.js";
 import {
   collectIrCalendarLoweringPlans,
-  planIrCalendarResolvers,
   planMultiCalendar,
   planSingleSourceStandaloneCalendar,
   planStandaloneDomCapability,
 } from "./calendar-codegen-planning.js";
+import { planIrCalendarResolvers } from "../ir/calendar-resolvers.js";
 import { emitDateHostBridge } from "./date-host-bridge.js";
 import {
   emitStructFieldGetters,
@@ -3093,8 +3093,6 @@ function planIrOverlay(
           {
             numberStorage: ctx.fast ? "i32" : "f64",
             oracle: ctx.oracle,
-            allowHostExterns: false,
-            allowBuiltinMapExtern: false,
             // (#4461) Native strings ⇒ `Map` lives in the WasmGC `$Map` struct.
             allowNativeMapStorage: ctx.nativeStrings,
             ...capabilityExternBindingOptions(standaloneDomCapability, nativeBufferSurface),

@@ -182,8 +182,7 @@ export function hostExternCapability(jsHost: boolean): IrOpCapability {
 // admit arbitrary ambient globals and every extern-class member. The checker-
 // backed `IrStandaloneDomCapabilityPlan` instead proves one closed member/use
 // set, for which selection and lowering share node identity.
-export function domSurfaceCapability(jsHost: boolean, exactStandaloneProvider: boolean): IrOpCapability {
-  if (jsHost) return "claim-partial";
+export function domSurfaceCapability(exactStandaloneProvider: boolean): IrOpCapability {
   return exactStandaloneProvider ? "claim" : "defer";
 }
 

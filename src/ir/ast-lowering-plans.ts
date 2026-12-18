@@ -35,8 +35,8 @@ export interface IrImportedOptionalParamPlan {
 }
 
 export interface IrImportedCallLoweringPlan {
-  /** Module-body source-unit import or same-file ambient host import (#3657). */
-  readonly source: "module-import" | "ambient-host" | "compiler-timer-shim";
+  /** Module-body source-unit import or the compiler-owned timer shim. */
+  readonly source: "module-import" | "compiler-timer-shim";
   readonly ownerUnitId: IrUnitId;
   readonly ownerName: string;
   /** Exact source-unit target. `name` is diagnostic/adapter metadata only. */
@@ -53,10 +53,6 @@ export function requireValidImportedCallTarget(plan: IrImportedCallLoweringPlan)
   if (plan.source === "compiler-timer-shim") {
     requireCompilerTimerShimPlan(plan);
     return;
-  }
-  if (plan.source === "ambient-host") {
-    if (plan.target.binding.kind === "import" && plan.target.binding.module === "env") return;
-    throw new Error(`ir/from-ast: ambient host call target ${plan.target.name} is not backed by an env import`);
   }
   if (plan.target.binding.kind !== "unit") {
     throw new Error(`ir/from-ast: imported source call target ${plan.target.name} is not backed by an exact unit`);

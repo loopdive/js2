@@ -13,7 +13,7 @@ import type { IrSelection } from "../ir/select.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { isBindingReferencePosition } from "../checker/binder.js";
 import type { CodegenContext } from "./context/types.js";
-import { prepareIrAmbientClassCallLowering, recordIrOverlayPreparationFailure } from "./ir-imported-call-planning.js";
+import { recordIrOverlayPreparationFailure } from "./ir-imported-call-planning.js";
 import { prepareIrCompilerTimerShimCallLowering } from "./ir-timer-shim-planning.js";
 import * as irOverlayIdentity from "./ir-overlay-identity.js";
 import {
@@ -330,7 +330,7 @@ export function finalizePreparedIrSelection(
   let finalized = prepareIrCompilerTimerShimCallLowering(ctx, sourceFile, plan, plan.safeSelection);
   finalized = applyIrFinalContextFunctionUnitIds(
     plan,
-    prepareIrAmbientClassCallLowering(ctx, plan, finalized),
+    finalized,
     prepareHostVoidCallbackLoweringByIdentity(
       ctx,
       sourceFile,

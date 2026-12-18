@@ -1519,18 +1519,15 @@ export function usesJsEnvironmentPlatformGlobal(ctx: CodegenContext): boolean {
   return false;
 }
 
+/** (#6708) The ambient DOM globals a JS environment keeps as `global_<name>` handles. */
+function isJsEnvironmentPlatformGlobalName(name: string): boolean {
+  return DOM_ONLY_GLOBALS.has(name);
+}
+
 /**
  * DOM-only globals that require a browser host and are not available in WASI.
  * Used to emit a compile error when `--target wasi` is combined with DOM usage.
  */
-/**
- * (#6708/#7091) The ambient DOM globals the regime keeps in a JS environment
- * (`global_<name>` handles); the IR platform lane admits exactly these.
- */
-export function isJsEnvironmentPlatformGlobalName(name: string): boolean {
-  return DOM_ONLY_GLOBALS.has(name);
-}
-
 const DOM_ONLY_GLOBALS = new Set([
   "document",
   "window",
