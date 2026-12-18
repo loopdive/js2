@@ -1,0 +1,12 @@
+{
+  "id": "8134",
+  "assignee": "ttraenkler/eval",
+  "requested_by": "ttraenkler/eval",
+  "status": "in-progress",
+  "branch": "claude/es5-ir-eval-globals",
+  "reserved_at": "2026-12-18T08:53:42Z",
+  "claimed_at": "2026-12-18T08:53:42Z",
+  "updated_at": "2026-12-18T08:53:42Z",
+  "write_id": "14850-2efkb50d",
+  "pr_scan": "degraded"
+}
