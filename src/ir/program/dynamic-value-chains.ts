@@ -27,6 +27,7 @@ import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, unlessSymbolProtocol } from "./dynamic-symbol.js";
 import {
@@ -407,7 +408,7 @@ const SOURCE_TEXT = {
   default: "+ of a function: its source text, which the closure does not carry",
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
-const ARRAY_TO_PRIMITIVE = "ToPrimitive of an array: Array.prototype's toString, which the realm lacks";
+const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
 
@@ -418,7 +419,11 @@ const ROOTLESS_CHAIN =
  * finishes in its own way. (#7777) A site calls the variant's helper symbol where the program shares the algorithm
  * (`LegalizationProgram.sharedToPrimitive`), whose function's body is `toPrimitiveBody`; else it writes that in place.
  */
-export function conversionBuilders(builders: ChainBuilders, program: LegalizationProgram) {
+export function conversionBuilders(
+  builders: ChainBuilders,
+  program: LegalizationProgram,
+  statics: () => ObjectStaticBuilders,
+) {
   const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain } = builders;
   const boxedNaN = (instr: IrInstr, result: IrValueId): IrInstr[] => {
     const nan = fresh();
@@ -444,9 +449,9 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
       sourceText: (r: IrValueId) =>
         hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
-      unsupported: (r: IrValueId) => builders.abort(instr, ARRAY_TO_PRIMITIVE, r),
+      unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
-        conversionMethodTests({ ...builders, stringOf }, program, name, {
+        conversionMethodTests(statics(), program, name, {
           instr,
           method,
           receiver: object,
@@ -482,12 +487,6 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         ? {
             isDate: (object: IrValueId, r: IrValueId) =>
               builders.selectorCall("js.object.has-brand", [object], REALM_BRAND.date, r),
-          }
-        : {}),
-      ...(holdsFamily(program, "array")
-        ? {
-            isArray: (object: IrValueId, r: IrValueId) =>
-              builders.selectorCall("js.object.has-brand", [object], REALM_BRAND.array, r),
           }
         : {}),
     };

@@ -4,7 +4,7 @@
 // (ArrayCreate, then CreateDataProperty per present element, left to right); a computed key is converted at run time
 // (ToString of a primitive; an object key aborts) and (#7692) a string key the receiver's chain lacks aborts where a
 // member the realm left out of a built-in object would answer the access. What stays out (iteration, spread,
-// method bodies, ToPrimitive of an array) refuses or aborts.
+// method bodies) refuses or aborts; (#8142) ToPrimitive of an array is Array.prototype.toString's join.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the harness does.
@@ -207,10 +207,6 @@ describe("#7579 — array literals and computed keys agree with node", () => {
 
 describe("#7579 — what this slice leaves out aborts or refuses", () => {
   it.each([
-    // ToPrimitive of an array tests the brand first and aborts before any read.
-    ["an array as a computed key", "var o = { 1: 2 }; var out = String(o[[1]]);"],
-    ["concatenation of a literal", 'var out = [1] + "";'],
-    ["loose equality with a literal", "var out = String([] == 0);"],
     [
       "an object key whose string names a member the realm did not materialise",
       'var key = { toString: function () { return "reverse"; } }; var out = typeof [][key];',
@@ -243,6 +239,10 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ],
     // Destructuring of a literal compiles since the Prepared path binds patterns (#7953).
     ["a destructured literal", "var [p, q] = [1, 2]; var out = String(p + q);"],
+    // (#8142) ToPrimitive of an array calls Array.prototype.toString, the realm's join.
+    ["an array as a computed key", "var o = { 1: 2 }; var out = String(o[[1]]);"],
+    ["concatenation of a literal", 'var out = [1] + "";'],
+    ["loose equality with a literal", "var out = String([] == 0);"],
   ])("reads %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([
