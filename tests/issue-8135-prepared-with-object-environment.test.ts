@@ -74,4 +74,31 @@ out += outerFn();`,
       ),
     SLOW,
   );
+
+  it(
+    "a for or for-in head, its initializer and its update write through the records",
+    () =>
+      agreesWithNode(
+        `var out = "";
+var o = {p: 1};
+with (o) { for (var p in {a: 1}) ; }
+out += o.p + "," + p + ",";
+var oi = {i: 5};
+with (oi) { for (var i = 0; i < 1; i++) {} }
+out += oi.i + "," + i + ",";
+var om = {q: 1}; var q = "outer";
+with (om) { for (q in {b: 1}) ; }
+out += om.q + "," + q + ",";
+var on = {n: 2}; var n = 10;
+function f() { var t = 0; with (on) { for (var k = 0; k < n; k++) t += n; } return t; }
+function g() { var t = 0, k; with (on) { for (k = 0; k < n; k++) t += n; } return t; }
+out += f() + "," + g() + ",";
+var x = {values: 1, keys: 2};
+with (oi) { out += x.values + ({keys: 3}).keys; }`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
 });

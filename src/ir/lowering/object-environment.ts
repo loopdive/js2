@@ -84,9 +84,7 @@ export interface ObjectEnvironmentHost<Scope> {
 
 /** ToObject of the evaluated target (§14.11.2 step 3), the new record's binding object. */
 export function bindingObjectOf(builder: IrFunctionBuilder, target: IrValueId): IrValueId {
-  const object = builder.emitCall(irRuntimeFuncRef(PREPARED_WITH_OBJECT), [target], irDynamic());
-  if (object === null) throw new Error("Prepared with ToObject has no result");
-  return object;
+  return builder.emitCall(irRuntimeFuncRef(PREPARED_WITH_OBJECT), [target], irDynamic())!;
 }
 
 /**
@@ -102,7 +100,7 @@ export function objectEnvironmentBodyRefusal(statement: ts.WithStatement): strin
       if (!ts.isFunctionExpression(node) && !ts.isArrowFunction(node)) refusal = "a declaration, method or class";
       else if (node.asteriskToken || node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
         refusal = "a generator or async function";
-    } else if (ts.isIdentifier(node) && !preparedWithBindingName(node.text))
+    } else if (ts.isIdentifier(node) && !isNonReferenceName(node) && !preparedWithBindingName(node.text))
       refusal = `"${node.text}" may be unscopable`;
     if (refusal === undefined) forEachChild(node, visit);
   };
@@ -379,9 +377,8 @@ export function lowerObjectEnvironmentExpression<Scope>(
 }
 
 /**
- * A statement whose effect is a reference form the active records resolve (an expression statement), or (§14.3.2.1) a
- * `var` declaration under them: its binding is hoisted past the records, and its initializer is a PutValue to the
- * name the records resolve. `false` for any other statement.
+ * A statement whose effect is a reference form the active records resolve (an expression statement), or a `var`
+ * declaration under them ({@link lowerObjectEnvironmentVarList}). `false` for any other statement.
  */
 export function lowerObjectEnvironmentStatement<Scope>(
   stmt: ts.Statement,
@@ -390,14 +387,38 @@ export function lowerObjectEnvironmentStatement<Scope>(
 ): boolean {
   if (ts.isExpressionStatement(stmt))
     return lowerObjectEnvironmentExpression(skipOuterExpressions(stmt.expression), environment, host) !== undefined;
-  if (!ts.isVariableStatement(stmt) || !isVarDeclarationList(stmt.declarationList)) return false;
-  // A function in the body declares its own `var`s, which no record answers.
-  if (!isInWithBody(stmt)) return false;
-  for (const { name, initializer } of stmt.declarationList.declarations) {
+  return ts.isVariableStatement(stmt) && lowerObjectEnvironmentVarList(stmt.declarationList, environment, host);
+}
+
+/**
+ * (§14.3.2.1) A `var` list under the records, a statement's or a `for` head's: its bindings are hoisted past the
+ * records, and each initializer is a PutValue to the name the records resolve. `false` for a lexical list, and for one
+ * in a function the body creates, which declares its own `var`s no record answers.
+ */
+function lowerObjectEnvironmentVarList<Scope>(
+  list: ts.VariableDeclarationList,
+  environment: ObjectEnvironment<Scope>,
+  host: ObjectEnvironmentHost<Scope>,
+): boolean {
+  if (!isVarDeclarationList(list) || !isInWithBody(list)) return false;
+  for (const { name, initializer } of list.declarations) {
     if (!ts.isIdentifier(name)) host.refuse("with body declares a var pattern");
     if (initializer) assign(resolveReferenceOperand(name, environment, host.builder)!, initializer, host);
   }
   return true;
+}
+
+/**
+ * The PutValue of a name the records resolve, its reference resolved now (an assignment target, a for-in or for-of
+ * head); undefined for an operand that consults no record.
+ */
+export function objectEnvironmentPut<Scope>(
+  operand: ts.Expression,
+  environment: ObjectEnvironment<Scope>,
+  host: ObjectEnvironmentHost<Scope>,
+): ((value: IrValueId) => void) | undefined {
+  const ref = resolveReferenceOperand(operand, environment, host.builder);
+  return ref && ((value) => putObjectEnvironmentValue(ref, value, host));
 }
 
 /** PutValue of `rhs` to a resolved reference: the reference is resolved before `rhs` is evaluated (§13.15.2). */

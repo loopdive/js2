@@ -17,8 +17,8 @@ sprint: current
 related: [4206, 7968, 7038]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-18 (#8135): +87 net lines. The `LowerCtx.objectEnvironment` field, the two hooks (expression entry,
-  # statement entry) and the host adapter that hands the module from-ast's own lowerings (operand, PutValue of a
+  # 2026-12-18 (#8135): +119 net lines. The `LowerCtx.objectEnvironment` field, the hooks (expression entry,
+  # statement entry, statement-level mutation, assignment target, for-in head; review fix) and the host adapter that hands the module from-ast's own lowerings (operand, PutValue of a
   # binding, compound/update carrier, receiver call, construct, delete helper). The mechanism itself lives in
   # `src/ir/lowering/object-environment.ts`; the old narrow `with` write slice (~40 lines here, ~170 in
   # with-statement.ts) is removed.
@@ -61,12 +61,50 @@ row that timed out there).
   analyses use where `getSymbolAtLocation` answers nothing (binding writes, write index, module bindings, script var
   homes, implicit globals, function hoisting, function declaration values — a callee under `with` reads the
   function's value, since the Reference decides `this`).
+- **Every write position goes through the records:** an expression (`lowerExprUnchecked`), a statement-level mutation
+  (`lowerStatementMutation`, also a `for` update), a `var` list (a statement's or a `for` head's:
+  `lowerObjectEnvironmentVarList`), an assignment target of a pattern or for-of head (`assignmentTargetReference`)
+  and a for-in head (`forInHead` → `objectEnvironmentPut` per iteration).
+- **Implicit globals beside eval** (`script-var-properties.ts`): a sloppy write to an unbound name stays an implicit
+  global when the program has a `with` or a direct eval in a function; only a direct eval in the Script's own
+  activation clears them, and a read inside a scope whose eval may declare the name is refused
+  (`evalMayDeclareAround`). Why here: every test262 program carries the runtime prelude's `evalScript`, a direct
+  `eval` in a function, so the old `dynamicScope || dynamicCode` clear refused every implicit global in every
+  `with` test (11 family files, measured: reverting the line turns them pass → compile_error). Spec: a sloppy direct
+  eval in a function declares its `var`s in that function's variable environment only (§19.2.1.3 EvalDeclarationInstantiation).
 - **Refusals (at lowering, before any claim):** function declarations, methods, classes, generators and async
-  functions in the body; names Array.prototype[@@unscopables] lists; var patterns; a write to an SSA local.
+  functions in the body; reference names Array.prototype[@@unscopables] lists (a property name is no reference);
+  var patterns; a write to an SSA local.
 - **Acceptance.** Correctness: `tests/issue-8135-prepared-with-object-environment.test.ts` (Node agreement, writes
   through module globals, implicit globals, hoisted vars, function slots, mapped parameters, closure cells, nested
   records); family census with no pass → not-pass; ES5 and ES2015 guards with no reproducible pass → not-pass.
   Code quality: one module owns every reference form; no per-form copy in from-ast; the narrow write slice removed.
+
+## Review
+
+Adversarial review (fresh context, 2026-12-18) and resolutions:
+
+1. **Blocker: `for` / `for-in` heads skipped the records** (`with(o){for(var p in …);}`, `with({i:5}){for(var i=0;…)}`,
+   `with(o){for(p in …);}`) and wrote the outer binding. Fixed: a `for` head's `var` list goes through
+   `lowerObjectEnvironmentStatement` (shared with a body `var`; `isInWithBody` now asks the list); a for-in head the
+   records resolve (`forInHead` → `throughRecords`) takes the dynamic key and runs `objectEnvironmentPut` per
+   iteration; `assignmentTargetReference` asks the records first, so pattern leaves and for-of heads follow.
+2. **Should-fix: the `for` update skipped the hook** (`for(k=0;k<n;k++)` aborted). Fixed: `lowerStatementMutation`
+   asks the records first. Audit of direct `lowerStatementMutation` / `lowerIdentifierAssignment` callers: the
+   statement-list prefix and `lowerStmt` run the statement hook first; the void-function tail and the `for` update now
+   reach the new hook; `lowerVarDecl` is reached only after the statement hook.
+3. **Should-fix: unscopables refusal too broad.** Fixed: `!isNonReferenceName(node)` (`x.values`, `{keys: 1}` no
+   longer refuse).
+4. **Should-fix: scope creep in `script-var-properties.ts`.** Kept, justified in the plan ("Implicit globals beside
+   eval"): every test262 program carries the runtime prelude's direct `eval` in `evalScript`, so the old clear refused
+   every implicit global of every `with` test. Measured: reverting it turns 11 family files pass → compile_error.
+5. **Nit: unchecked cast in `liftClosureBody`.** Fixed: a non-local binding object refuses (`demoteToLegacy`).
+6. **Nit: `!` vs a throw.** `bindingObjectOf` now uses `emitCall(...)!` like the delete arm and the rest of `src/ir`.
+7. **Nit: nested ternary adapter in `lowerCarrierCompound`.** Fixed: it takes a `CarrierReference`; callers build one
+   with `memberReference` or `parameterReference`.
+
+Probes `f`, `f2`, `g`, `g2`, `m`, `r`, `r2` (and `r3`, `r4`) now agree with Node; they are the third case of the
+issue test.
 
 ## Result
 
@@ -82,7 +120,7 @@ The box was loaded (load ~18) and two guard runs overlapped: 49 guard rows first
 exited`; rerun alone (`--jobs 1 --timeout-s 300`) all 49 pass. A 6-file TypedArray sample run side by side on base and
 branch showed the same noise on both.
 
-Test: `tests/issue-8135-prepared-with-object-environment.test.ts` (2 cases, Node agreement).
+Test: `tests/issue-8135-prepared-with-object-environment.test.ts` (3 cases, Node agreement).
 
 Remaining in the family (out of scope here): `parseInt`/`eval` read as values on the Prepared path (≈20 files of
 `S12.10_A1.*`), unreachable code after `return` in a nested function (≈5), direct `eval` (other lane), `Function(…)`,
