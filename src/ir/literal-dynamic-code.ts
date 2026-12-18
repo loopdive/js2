@@ -387,16 +387,18 @@ export function literalEvalSites(code: LiteralDynamicCodeSites): readonly ts.Cal
   return [...code.evalCalls.keys(), ...(code.callerEvalFunctions?.keys() ?? []), ...(code.syntaxErrorEvalSites ?? [])];
 }
 
+type LiteralFunctionSiteSets = Pick<LiteralDynamicCodeSites, "functionSites" | "syntaxErrorFunctionSites">;
+
 /** (#8141) Whether the node is a literal `Function` site: its pieces are converted when the program is compiled. */
 export function isLiteralFunctionSite(
-  code: Pick<LiteralDynamicCodeSites, "functionSites" | "syntaxErrorFunctionSites">,
+  code: LiteralFunctionSiteSets,
   site: ts.CallExpression | ts.NewExpression,
 ): boolean {
-  return code.functionSites.has(site) || code.syntaxErrorFunctionSites?.has(site) === true;
+  return literalFunctionSites(code).includes(site);
 }
 
 /** Every literal `Function` site: one that makes a function of its source, one that throws. */
-function literalFunctionSites(code: LiteralDynamicCodeSites): readonly (ts.CallExpression | ts.NewExpression)[] {
+function literalFunctionSites(code: LiteralFunctionSiteSets): readonly (ts.CallExpression | ts.NewExpression)[] {
   return [...code.functionSites.keys(), ...(code.syntaxErrorFunctionSites ?? [])];
 }
 
@@ -609,15 +611,19 @@ function literalEvalText(call: ts.CallExpression, standaloneGlobalEval: boolean)
   return evalScriptText(site, needsCompletion);
 }
 
+/** The parameters text and the body text of a literal `Function` site. */
+interface LiteralFunctionPieces {
+  readonly parameters: string;
+  readonly body: string;
+}
+
 /**
  * The texts a `Function` site parses, its parameters and its body (§20.2.1.1.1 steps 8-16), when it calls (or
  * constructs) the unshadowed global `Function` with arguments whose ToString evaluates no user code
  * (`primitiveToStringValue`). Each is parsed alone, the body after a line feed, so (#8141) its HTML-like comments are
  * spelled as TypeScript parses them (`htmlCommentsAsLineComments`). Undefined otherwise.
  */
-function literalFunctionPieces(
-  site: ts.CallExpression | ts.NewExpression,
-): { readonly parameters: string; readonly body: string } | undefined {
+function literalFunctionPieces(site: ts.CallExpression | ts.NewExpression): LiteralFunctionPieces | undefined {
   if (!calleeIsUnshadowedGlobal(site, "Function")) return undefined;
   const texts: string[] = [];
   for (const piece of site.arguments ?? []) {
@@ -648,8 +654,11 @@ function literalFunctionText(site: ts.CallExpression | ts.NewExpression, name: s
  */
 export function rejectsLiteralFunctionText(site: ts.CallExpression | ts.NewExpression): boolean {
   const pieces = literalFunctionPieces(site);
-  if (!pieces) return false;
-  const text = functionSourceText("anonymous", pieces.parameters, pieces.body);
+  return pieces !== undefined && rejectsFunctionPieces(pieces);
+}
+
+function rejectsFunctionPieces({ parameters, body }: LiteralFunctionPieces): boolean {
+  const text = functionSourceText("anonymous", parameters, body);
   return sloppyScriptCertainlyThrows(parseEvalSource(text, false, false).sourceFile);
 }
 
@@ -657,7 +666,7 @@ export function rejectsLiteralFunctionText(site: ts.CallExpression | ts.NewExpre
 export function literalFunctionSiteTexts(site: ts.CallExpression | ts.NewExpression): readonly string[] | undefined {
   const pieces = literalFunctionPieces(site);
   if (!pieces) return undefined;
-  return rejectsLiteralFunctionText(site) ? [] : [pieces.parameters, pieces.body];
+  return rejectsFunctionPieces(pieces) ? [] : [pieces.parameters, pieces.body];
 }
 
 /** The site calls (or constructs) the global `name`, unshadowed: no scope of its source and no `with` binds it. */

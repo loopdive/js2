@@ -67,7 +67,37 @@ proof, walk and lowering.
 
 Family list (89 files), base f647333f → branch: 0 → 22 pass. On the 249-file related list (family, every ES5 file
 spelling `Function(`, and every ES5 file with `with` and dynamic code): 28 gained, 0 lost (also
-`12.10.1-{5,10,12}-s.js` via the strict-`with` early error). Guards: see the lane report.
+`12.10.1-{5,10,12}-s.js` via the strict-`with` early error).
+
+Re-measured 2026-12-18 after merging main (PR #8234 landed): branch = merge c680fdea1 plus the review fixes (the tree of the commit that adds this table), base
+main d9bd1558f. Census command (each list, `--jobs 1`):
+`npx tsx scripts/ir-census/prepared-census.mts --files <list> --out <out.jsonl> --harness real --jobs 1`.
+
+| List | Base | Branch | Gained | Lost |
+| --- | --- | --- | --- | --- |
+| Family, `.tmp/family.txt` (89) | d9bd1558f (own base worktree): 0 pass, 79 compile_error, 10 fail | 22 pass, 63 compile_error, 4 fail | 22 | 0 |
+| ES5 guard, `es5-guard1500.txt` (1500) | lead's `main.jsonl` (da995e6f): 1257 pass | 1274 pass | 17 | 0 |
+| ES2015 guard, `es2015-guard600.txt` (600) | lead's `es2015-base600.jsonl` (da995e6f): 327 pass | 355 pass | 28 | 0 |
+
+The guard gains include main's own progress since da995e6f; with zero LOST rows no row needed confirming on the
+d9bd1558f base worktree. gc byte identity: not measurable any more, main rejects `target: "gc"` at compile
+(#8110, in d9bd1558f); the standalone hashes of the review's five strict-`with` programs differ from base only
+where the lane changes behaviour (strict `with` in eval/Function texts now an early SyntaxError).
+
+Found by review, pre-existing since #7487 and filed as #8145: `Function("this", "")` and `Function("", "yield 1")`
+create a function instead of throwing a SyntaxError (TypeScript accepts a `this` parameter and sloppy `yield 1`).
+
+## Review
+
+Adversarial review (fresh context, diff + plan): verdict **ready**, with these findings.
+
+| Finding | Severity | Resolution |
+| --- | --- | --- |
+| Result defers the guards to the lane report | should-fix | Fixed: the table above records them. |
+| `literalFunctionPieces` recomputed up to four times per site (`literalFunctionSiteTexts` → `rejectsLiteralFunctionText` re-derives pieces and parses again) | should-fix | Fixed: `rejectsFunctionPieces(pieces)` takes the pieces; `rejectsLiteralFunctionText` and `literalFunctionSiteTexts` each derive them once. |
+| Strict-`with` early error says "in strict eval code" though Function texts report it too | nit | Fixed: "in strict mode code" (only invalid programs see it). |
+| `isLiteralFunctionSite` and `literalFunctionSites` both spell `functionSites ∪ syntaxErrorFunctionSites` | nit | Fixed: `isLiteralFunctionSite` asks `literalFunctionSites`. |
+| `Function("this","")`, `Function("","yield 1")` compile and don't throw | pre-existing | Filed as #8145 (status ready). |
 
 Remaining in the family: pieces that are objects or `var`-held strings (needs value analysis / running `toString`),
 the 12+4 rows the revived `$262.evalScript` shim makes "not pristine" (global-object model), `Function.call(…)` (7),

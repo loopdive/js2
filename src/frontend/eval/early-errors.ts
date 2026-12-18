@@ -122,9 +122,9 @@ export function staticEarlyError(sourceFile: ts.SourceFile, goal: StaticEarlyErr
         }
       }
 
-      // (#8141) §14.11.1: a `with` statement in strict code.
+      // (#8141) §14.11.1: a `with` statement in strict code; eval and `Function` texts both report it.
       if (ts.isWithStatement(node)) {
-        error = "'with' statements are not allowed in strict eval code";
+        error = "'with' statements are not allowed in strict mode code";
         return;
       }
 
