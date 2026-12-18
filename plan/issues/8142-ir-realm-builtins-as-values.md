@@ -84,6 +84,12 @@ Census (`prepared-census.mts --harness real --jobs 1`), base = clean worktree of
 | set | base pass | branch pass | pass → not-pass |
 |---|---|---|---|
 | family subset (86 files above) | 0 | 30 | 0 |
+| ES5 guard (`/home/user/js2/.tmp/es5/es5-guard1500.txt`, 1,500; base rows: lead's `main.jsonl`, main `da995e6f`) | 1,257 | 1,261 | 0 |
+| ES2015 guard (`es2015-guard600.txt`, 600; base rows: `es2015-base600.jsonl`, main `da995e6f`) | 327 | 353 | 0 |
+
+The guard bases are the lead's older runs (main `da995e6f`); with no pass → not-pass row none needed confirming on
+`5c9da18e`, and their gains are not all this change's (the ES2015 ones are generator and TypedArray files main fixed
+since).
 
 `scripts/prepared-byte-identity.mts` (805 programs): one line differs, row 804 (#7746's fixture: a program that holds
 arrays and converts a value that may be one — its ToPrimitive now tests Array.prototype.toString instead of aborting).
