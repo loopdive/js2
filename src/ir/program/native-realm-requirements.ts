@@ -37,6 +37,7 @@ import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
   REALM_MATH_ALGORITHMS,
+  GENERATOR_FUNCTION_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHOD_IDS,
   GENERATOR_OBJECT_IDS,
@@ -657,13 +658,16 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
       family.implied?.(program) === true,
   );
   const thrown = used.flatMap((family) => family.throws ?? []);
-  return new Set(
+  const held = new Set(
     used.flatMap((family) => [
       ...family.base,
       ...family.members.filter((id) => named.has(id) || thrown.includes(id)),
       ...(family.pinned?.(uses, named) ?? []),
     ]),
   );
+  // (#8138) %GeneratorFunction% where the realm holds its [[Prototype]], %Function%, and its `prototype`.
+  if (held.has("%Function%") && held.has(GENERATOR_FUNCTION_PROTOTYPE_ID)) held.add(GENERATOR_FUNCTION_ID);
+  return held;
 }
 /**
  * The functions a well-known symbol key reaches on a held owner, by the symbol: (#8108) each constructor's

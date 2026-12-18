@@ -502,6 +502,11 @@ export const ITERATOR_PROTOTYPE_ACCESSOR_IDS = ITERATOR_PROTOTYPE_ACCESSORS.flat
  * function's [[Prototype]], held with the generator family; its own [[Prototype]] is Function.prototype, a realm entry.
  */
 export const GENERATOR_FUNCTION_PROTOTYPE_ID = "%GeneratorFunction.prototype%";
+/**
+ * (#8138) §27.3.1: %GeneratorFunction%, `constructor` of %GeneratorFunction.prototype%, whose [[Prototype]] is
+ * %Function%; its call (dynamic code) is the run-time abort.
+ */
+export const GENERATOR_FUNCTION_ID = "%GeneratorFunction%";
 export const GENERATOR_METHODS = ["next", "return", "throw"] as const;
 export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
@@ -1448,8 +1453,8 @@ const ordinaryObject = (
  * [[Prototype]] of every generator function's `prototype`), and a row per method and accessor function,
  * `unavailable` if unmodelled; (#8119) the row of %IteratorPrototype%[@@iterator], its own property
  * (`withSymbolKeys`). (#8121) Every own key of both is listed, so a walk over them is exact: a read of one the realm
- * does not hold (an iterator helper, %IteratorPrototype%'s `constructor` and @@toStringTag, %GeneratorPrototype%'s
- * `constructor`, %GeneratorFunction.prototype%) aborts instead of missing.
+ * does not hold (an iterator helper, %IteratorPrototype%'s `constructor` and @@toStringTag) aborts instead of missing.
+ * (#8130, #8138) %GeneratorFunction.prototype% and %GeneratorFunction%, `constructor` of each other.
  */
 function generatorRows(): NativeRealmIntrinsic[] {
   const methods = GENERATOR_METHODS.map((name): Method => [name, 1, ["GeneratorValidate", "GeneratorResume"]]);
@@ -1475,16 +1480,34 @@ function generatorRows(): NativeRealmIntrinsic[] {
         "SetterThatIgnoresPrototypeProperties",
       ]),
     ]),
-    // Its `constructor`, %GeneratorFunction%, is left out on purpose (it needs the dynamic-function compiler). The key
-    // stays in `initialStringKeys`: the kernel aborts a read of it (a partial shape's hidden key), never a miss.
+    // (#8138) Where the realm does not hold its `constructor`, %GeneratorFunction%, the key stays in
+    // `initialStringKeys`: the kernel aborts a read of it (a partial shape's hidden key), never a miss.
     {
       ...ordinaryObject(
         GENERATOR_FUNCTION_PROTOTYPE_ID,
         functionPrototype,
-        [reference("prototype", GENERATOR_PROTOTYPE_ID, false), toStringTag("GeneratorFunction")],
-        ["constructor", "prototype"],
+        [
+          reference("prototype", GENERATOR_PROTOTYPE_ID, false),
+          reference("constructor", GENERATOR_FUNCTION_ID, false),
+          toStringTag("GeneratorFunction"),
+        ],
+        ["prototype", "constructor"],
       ),
-      identityOnly: ["prototype"],
+      identityOnly: ["prototype", "constructor"],
+    },
+    // (#8138) In the shape of %Function%'s row: its call refuses.
+    {
+      ...callable(
+        GENERATOR_FUNCTION_ID,
+        "GeneratorFunction",
+        1,
+        "CreateDynamicFunction",
+        ["HostEnsureCanCompileStrings", "ParseText", "OrdinaryFunctionCreate", "MakeConstructor"],
+        [reference("prototype", GENERATOR_FUNCTION_PROTOTYPE_ID, false, false)],
+        true,
+        "native",
+      ),
+      prototype: "%Function%",
     },
     ordinaryObject(
       GENERATOR_PROTOTYPE_ID,
@@ -1831,6 +1854,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   STRING_ITERATOR_ID,
   // (#8130) Appended, so no earlier selector moves.
   GENERATOR_FUNCTION_PROTOTYPE_ID,
+  // (#8138) Appended, so no earlier selector moves.
+  GENERATOR_FUNCTION_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

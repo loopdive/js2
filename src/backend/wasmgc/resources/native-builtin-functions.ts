@@ -720,7 +720,11 @@ function operands(
       if (!initialKeys) return [];
       const omitted = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
       return [
-        { singleton: tx.physicalIndex(pack.objects[index]!.global), hiddenKeys: omitted.map((name) => literal(name)) },
+        {
+          singleton: tx.physicalIndex(pack.objects[index]!.global),
+          hiddenKeys: omitted.map((name) => literal(name)),
+          ...(row.globalEnumeration || omitted.length ? {} : { whole: true as const }),
+        },
       ];
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,

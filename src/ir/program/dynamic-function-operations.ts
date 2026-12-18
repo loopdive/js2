@@ -517,7 +517,8 @@ const ERROR_WALK = "a function's [[Prototype]] walk for %Error%";
  * isPrototypeOf's step 3): `no` (false), but (#7574) `true` where the program holds the Object family and `prototype`
  * is the realm's root, which ends every function's chain, (#7557) where it holds the Function family and `prototype`
  * is %Function.prototype%, on every function's chain but its own, (#8130) where it holds the generator family and
- * `prototype` is %GeneratorFunction.prototype%, whether that is `fn`'s [[Prototype]] (a generator function's), and where
+ * `prototype` is %GeneratorFunction.prototype%, whether that is `fn`'s [[Prototype]] (a generator function's), (#8138)
+ * where it holds both and `prototype` is %Function%, whether that is `fn`'s (%GeneratorFunction%'s), and where
  * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
  * arm's own (unread) answer (`dynamic-error-constructors.ts`).
  */
@@ -537,19 +538,20 @@ export function functionChainAnswer(
     const own = identityTest(b, instr, FUNCTION_PROTOTYPE_ID, fn, no);
     return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
   };
-  const generatorFunction = (s: IrValueId): IrInstr[] => {
-    const [parent, generatorFunctionPrototype] = [b.fresh(), b.fresh()];
-    return [
-      realmCall("js.object.get-prototype-of", [fn], parent),
-      ...b.realmIntrinsic(GENERATOR_FUNCTION_PROTOTYPE_ID, generatorFunctionPrototype),
-      b.intrinsic(instr, "js.value.strict_eq", [parent, generatorFunctionPrototype], s),
-    ];
-  };
+  // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]].
+  const parentTest = (id: string) => () =>
+    identityTest(b, instr, id, prototype, (s) => {
+      const [parent, expected] = [b.fresh(), b.fresh()];
+      return [
+        realmCall("js.object.get-prototype-of", [fn], parent),
+        ...b.realmIntrinsic(id, expected),
+        b.intrinsic(instr, "js.value.strict_eq", [parent, expected], s),
+      ];
+    });
   const tests = [
     ...(holdsFamily(program, "object") ? [() => identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, yes)] : []),
-    ...(holdsFamily(program, "generator")
-      ? [() => identityTest(b, instr, GENERATOR_FUNCTION_PROTOTYPE_ID, prototype, generatorFunction)]
-      : []),
+    ...(holdsFamily(program, "generator") ? [parentTest(GENERATOR_FUNCTION_PROTOTYPE_ID)] : []),
+    ...(holdsFamily(program, "generator") && holdsFamily(program, "function") ? [parentTest("%Function%")] : []),
     ...(holdsFamily(program, "function")
       ? [() => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, functionPrototype)]
       : []),

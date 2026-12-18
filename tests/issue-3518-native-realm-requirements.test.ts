@@ -281,6 +281,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
+      // (#8138) %GeneratorFunction%, held as an identity whose call refuses
+      "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame
       "%GeneratorPrototype.next%",
       "%GeneratorPrototype.return%",
