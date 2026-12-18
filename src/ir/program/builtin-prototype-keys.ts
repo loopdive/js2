@@ -9,6 +9,7 @@
  * (#7354 M1, C3) Object.prototype's keys, and (#7561) the wrapper prototypes', are the realm catalog's
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
+import { INTL_ID } from "../../shared/contracts/intl-services.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
   HOST_ONLY_GLOBAL_NAMES,
@@ -192,7 +193,7 @@ interface RealmFamilyNames {
 export interface RealmObject {
   readonly name: string;
   readonly id: string;
-  readonly family: "math" | "console" | "json" | "reflect";
+  readonly family: "math" | "console" | "json" | "reflect" | "intl";
   readonly methods: readonly string[];
   readonly modelled?: readonly string[];
 }
@@ -208,6 +209,7 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
   realmObject("console", "console"),
   realmObject("JSON", "json"),
   realmObject("Reflect", "reflect"),
+  realmObject("Intl", "intl"),
 ];
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
@@ -440,9 +442,12 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
  * (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%.
  */
-type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray";
+type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray" | "intl";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
+  ...NATIVE_REALM_CATALOG.intrinsics
+    .filter(({ heldWith }) => heldWith === INTL_ID)
+    .map(({ id }): [string, GatedFamily[]] => [id, ["intl"]]),
   [intrinsicId("Reflect"), ["reflect"]],
   [intrinsicId("Proxy"), ["proxy"]],
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
@@ -467,9 +472,9 @@ const GATED_CATALOG_KEYS: readonly (readonly [readonly GatedFamily[], ReadonlySe
 ].map(([id, families]) => [families, catalogKeysWhere((other) => other === id)]);
 /**
  * A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. (#7933) A keyed
- * collection's prototype is in no chain of a program that holds no collection, and (#7979) Reflect in none of a
- * program that does not name it (`holds`), so a name only those catalogue (`get`, `set`, `has`, `ownKeys`) misses
- * there for certain.
+ * collection's prototype is in no chain of a program that holds no collection, and (#7979) Reflect (and %Intl% with its
+ * services) in none of a program that does not name it (`holds`), so a name only those catalogue (`get`, `set`, `has`,
+ * `ownKeys`, `format`, `compare`) misses there for certain.
  */
 export const isRealmCatalogKey = (key: string, holds: (family: GatedFamily) => boolean): boolean =>
   ungatedCatalogKeys.has(key) || GATED_CATALOG_KEYS.some(([families, keys]) => families.some(holds) && keys.has(key));
