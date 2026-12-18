@@ -19,6 +19,7 @@ import { propertyKeyFunctionName } from "../shared/named-evaluation.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import { newTargetContract } from "./this-binding.js";
+import { isClassGeneratorMethod } from "./generator-selection.js";
 import {
   emitSourceCallableObject,
   type FunctionValueHost,
@@ -53,11 +54,14 @@ export function isClassMemberDeclaration(node: ts.Node | undefined): node is Cla
  * A member unit's contract: each parameter the dynamic value, and the result too where the body returns a value
  * (a constructor's object result replaces the new object, `dynamicConstruct`), else none: the trampoline answers
  * `undefined`. A setter has no result whatever it returns: its lowering discards the value ([[Set]] ignores it).
- * (#7844) A constructor that reads `new.target` leads with it (`newTargetContract`).
+ * (#7844) A constructor that reads `new.target` leads with it (`newTargetContract`). (#8124) A generator method leads
+ * with its function object and answers its generator object.
  */
 export function classMemberContract(member: ClassMemberDeclaration, lane: boolean): IrDirectCallSignature {
+  const params = member.parameters.map(() => DYNAMIC);
+  if (isClassGeneratorMethod(member)) return { params, returnType: DYNAMIC, leadingFunctionObject: true };
   return {
-    params: member.parameters.map(() => DYNAMIC),
+    params,
     returnType: !ts.isSetAccessor(member) && irFunctionBodyReturnsValue(member.body!) ? DYNAMIC : null,
     ...newTargetContract(member, lane),
   };
