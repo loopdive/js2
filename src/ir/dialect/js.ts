@@ -72,6 +72,7 @@ export type {
   IrInstrGenSetReturn,
   IrInstrGenStart,
   IrInstrGenYield,
+  IrInstrGenDelegate,
   IrInstrExternNew,
   IrInstrExternCall,
   IrInstrExternProp,

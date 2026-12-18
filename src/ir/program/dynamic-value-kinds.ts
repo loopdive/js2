@@ -234,6 +234,8 @@ export interface ProgramObjects {
   readonly namesSymbol: boolean;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
+  /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
+  readonly delegatesYield?: true;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;

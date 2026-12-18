@@ -236,6 +236,12 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
       fx.writesHeap = true;
       fx.control = true;
       break;
+    case "gen.delegate":
+      fx.readsHeap = true;
+      fx.writesHeap = true;
+      fx.control = true;
+      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
+      break;
     // Generator ops read/write the function-level buffer/pendingThrow slots
     // (slot indices live on IrFunction, not on the instr) plus the heap.
     case "gen.push":
@@ -676,7 +682,8 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
 
 /**
  * The slots an instruction keeps its own state in and writes without a
- * `slot.write`: loop cursors, the caught value, a switch discriminant.
+ * `slot.write`: loop cursors, the caught value, a switch discriminant,
+ * (#8139) how a `yield*` was resumed.
  */
 export function stateSlotsOf(instr: IrInstr): readonly number[] {
   switch (instr.kind) {
@@ -690,6 +697,8 @@ export function stateSlotsOf(instr: IrInstr): readonly number[] {
       return instr.catchClause && instr.catchClause.payloadSlot >= 0 ? [instr.catchClause.payloadSlot] : [];
     case "switch":
       return [instr.discSlot];
+    case "gen.delegate":
+      return [instr.receivedSlot, instr.modeSlot];
     default:
       return [];
   }

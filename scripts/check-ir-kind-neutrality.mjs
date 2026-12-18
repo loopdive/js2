@@ -923,6 +923,11 @@ const VERDICTS = {
     why: "`yield`: suspends a generator and resumes with the value `next` sends (§27.5.3.7).",
     evidence: [{ file: path.join(DIALECT_DIR, "js.ts"), quote: "`yield operand` in a natively lowered generator" }],
   },
+  "gen.delegate": {
+    verdict: "js",
+    why: "`yield*`: yields the inner iterator's result object and records how `next`, `throw` or `return` resumed it (§15.5.5).",
+    evidence: [{ file: path.join(DIALECT_DIR, "js.ts"), quote: "GeneratorYield(innerResult) of a `yield*`" }],
+  },
   "extern.new": {
     verdict: "js",
     why: "Constructs a JS host class instance through its registered import surface.",

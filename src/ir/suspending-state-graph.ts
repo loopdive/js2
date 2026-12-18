@@ -18,6 +18,9 @@
  * are the completion record (a code and a value): every way into it (normal end, `return`, `break`/`continue` past it,
  * a throw, a `return(v)`) arrives with its own code, and after the `finally` body the code selects the continuation.
  *
+ * (#8139) A `yield*`'s yield of its inner iterator's result object (`gen.delegate`) is protected by a handler of its
+ * own, whose entry and return entry deliver `throw(e)` and `return(v)` to the inner iterator instead of the generator.
+ *
  * The producer (`async-linear-prepare.ts`) decides which instructions are taken apart and lowers every other one into
  * the current state's body.
  */
@@ -37,6 +40,7 @@ import {
   type IrFunction,
   type IrInstr,
   type IrConst,
+  type IrInstrGenDelegate,
   type IrInstrTry,
   type IrLabelId,
   type IrSlotDef,
@@ -45,13 +49,15 @@ import {
   type IrValueId,
 } from "./nodes.js";
 import { asAsyncHandlerId, asAsyncStateId } from "./analysis/async-plan.js";
+import { stateSlotsOf } from "./analysis/effects.js";
+import { RESUME_MODE } from "../shared/contracts/frame-auxiliaries.js";
 
 export type Resolve = (value: IrValueId) => IrValueId;
 
 /** The cause-specific fields of a suspend terminator. */
 export type SuspendCause =
   | { readonly awaited: IrValueId }
-  | { readonly cause: "yield"; readonly yielded: IrValueId }
+  | { readonly cause: "yield"; readonly yielded: IrValueId; readonly delegated?: true }
   | { readonly cause: "start"; readonly functionObject: IrValueId };
 
 export interface GraphState {
@@ -113,6 +119,7 @@ export const STATE_GRAPH_CONTROL: ReadonlySet<IrInstr["kind"]> = new Set([
   "early.return",
   "try",
   "throw",
+  "gen.delegate",
 ]);
 
 const I32 = irVal({ kind: "i32" });
@@ -190,12 +197,13 @@ function refuse(): never {
   throw new Refused();
 }
 
-/** The slots `instrs` write, at any depth. */
+/** The slots `instrs` write, at any depth, (#8139) also those an instruction writes without a `slot.write`. */
 function writtenSlots(...buffers: (readonly IrInstr[])[]): Set<number> {
   const written = new Set<number>();
   for (const instr of buffers.flat())
     forEachInstrDeep(instr, (nested) => {
       if (nested.kind === "slot.write") written.add(nested.slotIndex);
+      for (const slot of stateSlotsOf(nested)) written.add(slot);
     });
   return written;
 }
@@ -217,6 +225,11 @@ class StateGraphBuilder {
   private readonly finallies: Finally[] = [];
   /** (#8137) The slots the body reads. */
   private readonly readSlots = new Set<number>();
+  /**
+   * (#8139) The slots a loop or a protected region writes that its head does not hold: where the walk does not hold
+   * one, a read may see a write no phi joins.
+   */
+  private readonly unjoined = new Set<number>();
   readonly resolve: Resolve = (value) => {
     let current = value;
     for (let next = this.aliases.get(current); next !== undefined; next = this.aliases.get(current)) current = next;
@@ -326,8 +339,8 @@ class StateGraphBuilder {
       return;
     }
     if (instr.kind === "slot.read") {
-      const source = this.slots.get(instr.slotIndex);
-      if (source === undefined || instr.result === null || instr.resultType === null) refuse();
+      const source = this.slots.get(instr.slotIndex) ?? this.unwritten(instr.slotIndex, state);
+      if (instr.result === null || instr.resultType === null) refuse();
       if (!irTypeEquals(instr.resultType, this.slotType(instr.slotIndex))) refuse();
       this.aliases.set(instr.result, source);
       this.slotValues.add(source);
@@ -365,6 +378,11 @@ class StateGraphBuilder {
   private suspend(instr: IrInstr, cause: SuspendCause, state: GraphState): void {
     const { result, resultType } = instr;
     if (result === null || resultType === null || !this.emitter.resumes(resultType)) refuse();
+    this.suspendTo(state, cause, result, resultType);
+  }
+
+  /** End `state` in a suspend of `cause` and continue in its resumed state, which binds `result`. */
+  private suspendTo(state: GraphState, cause: SuspendCause, result: IrValueId, resultType: IrType): void {
     const next = this.newState({ value: result, type: resultType, source: "fulfilled" });
     this.returnEntryAt(this.handler);
     const terminator: IrAsyncTerminator = {
@@ -422,6 +440,9 @@ class StateGraphBuilder {
         break;
       case "throw":
         this.end({ kind: "reject", reason: this.resolve(instr.value) });
+        break;
+      case "gen.delegate":
+        this.delegate(instr);
         break;
       default:
         refuse();
@@ -544,6 +565,35 @@ class StateGraphBuilder {
     this.enter(exit);
   }
 
+  /**
+   * (#8139) A `yield*`'s yield of its inner result object, whose resumption a handler of its own protects: `next(v)`,
+   * `throw(e)` (the handler's entry) and `return(v)` (its return entry) each write the value they send and their resume
+   * mode to the instruction's slots, then continue after it.
+   */
+  private delegate(instr: IrInstrGenDelegate): void {
+    const outer = this.handler;
+    const handler = this.newHandler(outer, true);
+    const returnEntry = this.handlerEntry("returned", outer);
+    handler.returnEntry = returnEntry;
+    const slots = this.slots;
+    this.handler = handler.id;
+    const yielded = this.resolve(instr.operand);
+    this.suspendTo(this.current!, { cause: "yield", yielded, delegated: true }, this.fresh(EXTERNREF), EXTERNREF);
+    this.handler = outer;
+    const exit = new Join();
+    const entries = [
+      [this.current!, RESUME_MODE.next],
+      [handler.entry, RESUME_MODE.throw],
+      [returnEntry, RESUME_MODE.return],
+    ] as const;
+    for (const [entry, mode] of entries) {
+      this.writeSlot(instr.receivedSlot, this.enterHandler(entry, slots));
+      this.writeSlot(instr.modeSlot, this.constant({ kind: "i32", value: mode }, I32));
+      this.arrive(exit);
+    }
+    this.enter(exit);
+  }
+
   /** A handler of the region inside `parent`'s, whose entries bind the thrown value or (`returns`) `return(v)`'s. */
   private newHandler(parent: number | undefined, returns: boolean): GraphHandler {
     if (!this.emitter.resumes(EXTERNREF)) refuse();
@@ -573,7 +623,7 @@ class StateGraphBuilder {
     }
   }
 
-  /** Continue in a handler's entry, with the slots of the region's head; returns the value it binds. */
+  /** Continue in a handler's (or a resumed) entry, with the slots of the region's head; returns the value it binds. */
   private enterHandler(entry: GraphState, slots: SlotValues): IrValueId {
     this.slots = new Map(slots);
     this.moveTo(entry);
@@ -696,12 +746,24 @@ class StateGraphBuilder {
     return phi;
   }
 
+  /**
+   * (#8139) A slot no write has reached on the walk's path holds its type's default, as an unwritten local does,
+   * defined in `state`; one a loop or a protected region may have written ({@link unjoined}) refuses.
+   */
+  private unwritten(slot: number, state: GraphState): IrValueId {
+    if (this.unjoined.has(slot)) refuse();
+    const value = this.slotDefault(slot, state);
+    this.slots.set(slot, value);
+    return value;
+  }
+
   /** A fresh state that the current one reaches, with a phi for each slot of `written` it holds. */
   private loopHead(written: ReadonlySet<number>): LoopHead {
     const state = this.newState();
     const phis = new Map<number, IrValueId>();
     for (const slot of written) {
-      if (this.slots.has(slot) && !this.pins.has(slot)) phis.set(slot, this.slotPhi(slot));
+      if (!this.slots.has(slot)) this.unjoined.add(slot);
+      else if (!this.pins.has(slot)) phis.set(slot, this.slotPhi(slot));
     }
     const head = { state, phis };
     this.arrive(head);

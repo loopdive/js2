@@ -34,6 +34,7 @@ export const DIALECT_NAMES = Object.freeze(
     "IrInstrExternPropSet",
     "IrInstrForOfIter",
     "IrInstrForOfString",
+    "IrInstrGenDelegate",
     "IrInstrGenEpilogue",
     "IrInstrGenPush",
     "IrInstrGenSetReturn",

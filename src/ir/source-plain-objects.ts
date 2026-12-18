@@ -177,6 +177,7 @@ export function programObjects(
   let functions = readsDeclarationValue;
   let namesSymbol = false;
   let iteratorKey = false;
+  let delegatesYield = false;
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
   const gatedMethodValues = new Map<string, readonly RealmFamily[]>();
@@ -296,6 +297,7 @@ export function programObjects(
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator");
+    delegatesYield ||= generatorObjects && ts.isYieldExpression(node) && node.asteriskToken !== undefined;
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
@@ -446,6 +448,7 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(reflectLists ? { reflectLists: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
+    ...(delegatesYield ? { delegatesYield: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,

@@ -1699,18 +1699,12 @@ export class IrFunctionBuilder {
     return result;
   }
 
-  /**
-   * Slice 7b (#1169f): emit a `gen.yieldStar` instr — drain the inner
-   * iterable into the outer generator's buffer via
-   * `__gen_yield_star(buf, inner)`. The caller MUST coerce `inner` to
-   * externref upstream (e.g. via `emitCoerceToExternref`) — the host
-   * import expects an externref in arg position 1.
-   */
-  emitGenYieldStar(inner: IrValueId): void {
+  /** (#8139) Emit `gen.delegate operand`: `yield*` yields the inner result object, then writes how it was resumed. */
+  emitGenDelegate(operand: IrValueId, receivedSlot: number, modeSlot: number): void {
     if (this.funcKind !== "generator") {
-      throw new Error(`IrFunctionBuilder: emitGenYieldStar requires funcKind=generator (${this.id.name})`);
+      throw new Error(`IrFunctionBuilder: emitGenDelegate requires funcKind=generator (${this.id.name})`);
     }
-    this.pushInstr({ kind: "gen.yieldStar", inner, result: null, resultType: null });
+    this.pushInstr({ kind: "gen.delegate", operand, receivedSlot, modeSlot, result: null, resultType: null });
   }
 
   private requireBlock(): OpenBlock {

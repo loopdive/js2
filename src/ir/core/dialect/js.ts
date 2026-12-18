@@ -724,6 +724,20 @@ export interface IrInstrGenYield extends IrInstrBase {
 }
 
 /**
+ * (#8139) GeneratorYield(innerResult) of a `yield*` (§15.5.5 step 7.a.vi): `next` answers the inner iterator's result
+ * object `operand` as it is. How the generator is resumed is written to two slots: the value `next(v)`, `throw(e)` or
+ * `return(v)` sends to `receivedSlot`, and its `RESUME_MODE` to `modeSlot` (an `i32`), so that a throw or a return is
+ * delivered to the inner iterator instead of to the generator. Exists only between from-ast and the generator
+ * producer, whose state graph takes it apart.
+ */
+export interface IrInstrGenDelegate extends IrInstrBase {
+  readonly kind: "gen.delegate";
+  readonly operand: IrValueId;
+  readonly receivedSlot: number;
+  readonly modeSlot: number;
+}
+
+/**
  * Slice 10 (#1169i) — `new ExternClass(arg1, arg2, ...)` where
  * `ExternClass` is a host-provided builtin (RegExp, Uint8Array, …). The
  * Wasm-level result is opaque externref; downstream code accesses it

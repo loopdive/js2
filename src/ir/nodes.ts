@@ -155,6 +155,7 @@ export type {
   IrInstrGenEpilogue,
   IrInstrGenYieldStar,
   IrInstrGenSetReturn,
+  IrInstrGenDelegate,
   IrInstrExternNew,
   IrInstrExternCall,
   IrInstrExternProp,

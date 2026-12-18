@@ -15,7 +15,7 @@ import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 /** CreateIterResultObject(`value`, `done`) (§7.4.14) into `result`; `done` is a Boolean `i32`. */
 export function iterResult(
@@ -50,13 +50,30 @@ export function generatorMethod(
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver, args } = call;
+  const answer = (value: IrValueId, r: IrValueId): IrInstr[] => {
+    const done = b.fresh();
+    return [realmCall("js.object.generator-done", [receiver], done), ...iterResult(b, instr, value, done, r)];
+  };
+  // (#8139) Where a generator delegates, the step of a `yield*` answers its inner result object as it is.
+  const delegating = (value: IrValueId, r: IrValueId): IrInstr[] => {
+    const delegated = b.fresh();
+    return [
+      realmCall("js.object.generator-delegated", [receiver], delegated),
+      b.branch(
+        delegated,
+        (d) => [carried(value, d)],
+        (d) => answer(value, d),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
   const resume = (r: IrValueId): IrInstr[] => {
-    const [sent, value, done] = [b.fresh(), b.fresh(), b.fresh()];
+    const [sent, value] = [b.fresh(), b.fresh()];
     return [
       args[0] === undefined ? b.intrinsic(instr, "js.value.undefined", [], sent) : carried(args[0], sent),
       ...b.selectorCall("js.object.generator-resume", [receiver, sent], RESUME_MODE[name], value),
-      realmCall("js.object.generator-done", [receiver], done),
-      ...iterResult(b, instr, value, done, r),
+      ...(b.program.objects.delegatesYield ? delegating : answer)(value, r),
     ];
   };
   return requireReceiverBrand(b, call, REALM_BRAND.generator, "[Generator]", name, resume, result);

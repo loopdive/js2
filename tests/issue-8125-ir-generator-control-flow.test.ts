@@ -195,15 +195,14 @@ var out = all(g(1, 2, 3)) + all(d(undefined, 2)) + all(e()) + all(e(1, 2));`,
   it(
     "a body the producer or the frame does not take refuses by name: its generator is the run-time abort",
     async () => {
-      const program = `function* branch(x) { yield* [x]; }
-var held = function* (x) { var s = typeof x; yield 1; yield s; };
+      // (#8139) A yield* over an array compiles now; issue-8128 pins the yield* that still refuses.
+      const program = `var held = function* (x) { var s = typeof x; yield 1; yield s; };
 function* legalized(x) { yield [x, "q" + x].join(); }
 function* indexed(a) { yield arguments[0]; }
-var out = typeof branch + typeof held + typeof legalized + typeof indexed;`;
+var out = typeof held + typeof legalized + typeof indexed;`;
       await agreesWithNode(program, true, runnerOptions());
       expect((await abortBodies(program, runnerOptions())).sort()).toEqual([
-        "<module-init>__closure_3: ir/from-ast: <module-init>__closure_3__generator: its frame cannot hold value 3 of type string",
-        "branch: ir/from-ast: branch__generator: the generator producer cannot represent its body",
+        "<module-init>__closure_2: ir/from-ast: <module-init>__closure_2__generator: its frame cannot hold value 3 of type string",
         "indexed: ir/from-ast: a generator's arguments object (indexed)",
         // (#8128) The producer takes the legalization's branches apart; the string they compute stays unheld.
         "legalized: legalized__generator: its frame cannot hold value 121 of type string",

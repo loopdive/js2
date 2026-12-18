@@ -566,7 +566,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // %GeneratorPrototype%'s methods.
   {
     members: GENERATOR_IDS,
-    contracts: new Set(["js.object.generator-resume", "js.object.generator-done"]),
+    contracts: new Set(["js.object.generator-resume", "js.object.generator-done", "js.object.generator-delegated"]),
     base: GENERATOR_IDS,
     implied: ownsGenerator,
     pinned: iteratorHelpers,

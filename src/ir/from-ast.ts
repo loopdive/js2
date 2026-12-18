@@ -229,7 +229,7 @@ import {
   lowerDynamicBindingPattern,
 } from "./dynamic-binding-pattern.js";
 import { type AssignmentPattern, isAssignmentPattern } from "./destructuring-pattern-shape.js";
-import { iterateDynamic } from "./dynamic-iteration.js";
+import { delegateDynamic, iterateDynamic } from "./dynamic-iteration.js";
 import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import {
   isDynamicClosureSignature,
@@ -5284,7 +5284,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     if (deleted !== null) return deleted;
     demoteToLegacy("body-shape-rejected", `ir/from-ast: delete has no IR lowering in ${cx.funcName}`);
   }
-  if (ts.isYieldExpression(expr) && !expr.asteriskToken) return lowerYield(expr, cx)!;
+  if (ts.isYieldExpression(expr)) return lowerYield(expr, cx);
   // Prepared consumers apply their own conversions to the JS value of void.
   if (ts.isVoidExpression(expr)) {
     lowerDiscardedExpression(expr.expression, cx);
@@ -6302,7 +6302,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
       }
       // (#7292) A script-var vec's named property (an expando, `a.index`):
       // the boxed vec through the dynamic reader, as legacy reads it.
-      if (isScriptVarVec(expr.expression, cx)) return dynamicNamedPropertyRead(boxVecToDynamic(recv, cx), propName, cx);
+      if (isScriptVarVec(expr.expression, cx))
+        return dynamicNamedPropertyRead(cx.builder, boxVecToDynamic(recv, cx), propName);
       demoteToLegacy(
         "property-access-unsupported",
         `ir/from-ast: .${propName} on vec not in slice 13 (${cx.funcName})`,
@@ -6332,7 +6333,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
         `ir/from-ast: .name of a logical-assignment NamedEvaluation target is a legacy static fold (${cx.funcName})`,
       );
     }
-    return dynamicNamedPropertyRead(recv, propName, cx);
+    return dynamicNamedPropertyRead(cx.builder, recv, propName);
   }
   // (#7106 S1c) A raw externref receiver — the catch binding (`err.name`), a
   // #7128 open carrier, a host handle — is the host carrier unboxed: box it
@@ -6340,7 +6341,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   // `__any_from_extern` on gc) and take the same unified reader. Admitted by
   // the selector for catch bindings and open carriers only.
   if (isRawExternrefReceiver(recvType, cx)) {
-    return dynamicNamedPropertyRead(cx.builder.emitBox(recv, irDynamic()), propName, cx);
+    return dynamicNamedPropertyRead(cx.builder, cx.builder.emitBox(recv, irDynamic()), propName);
   }
 
   demoteToLegacy(
@@ -7235,7 +7236,11 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
     const carrier = memberCarrier(recv, expr.expression, cx);
     if (!isStringLitKey)
       return cx.builder.emitDynMemberGet(carrier, emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx));
-    return dynamicNamedPropertyRead(carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
+    return dynamicNamedPropertyRead(
+      cx.builder,
+      carrier,
+      (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text,
+    );
   }
 
   // (#3565) DESIGNED slice-12 residual demote — an element READ on a
@@ -10634,24 +10639,20 @@ function lowerConstructorFieldInitializers(
 /**
  * (#7850) Lower a statement-level `yield` to `gen.yield`, whose result (the sent value) no statement reads. An f64
  * or i32 value stays native: the generator producer boxes f64 through the number bridge and refuses i32. Any other
- * value, and the `undefined` of a bare `yield;`, crosses as externref, (#8125) a Boolean as its box. `yield*` keeps
- * its eager `gen.yieldStar`, which the generator producer refuses until delegation lands (#7851), and has no value.
- * (#8128) A `yield`'s value is the dynamic value `next(v)` sends.
+ * value, and the `undefined` of a bare `yield;`, crosses as externref, (#8125) a Boolean as its box.
+ * (#8128) A `yield`'s value is the dynamic value `next(v)` sends; (#8139) a `yield*`'s is its inner iterator's return
+ * value ({@link lowerYieldStar}).
  */
-function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId | undefined {
+function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
     return withNodeSourceSite(cx, expr, () => lowerYield(expr, cx));
   }
   if (cx.funcKind !== "generator") {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: yield outside generator function in ${cx.funcName}`);
   }
-  const externref = irVal({ kind: "externref" });
-  if (expr.asteriskToken) {
-    cx.builder.emitGenYieldStar(coerceIrValueToExternref(cx.builder, lowerExpr(expr.expression!, cx, externref)));
-    return undefined;
-  }
+  if (expr.asteriskToken) return lowerYieldStar(expr.expression!, cx);
   const value = expr.expression
-    ? lowerExpr(expr.expression, cx, externref)
+    ? lowerExpr(expr.expression, cx, irVal({ kind: "externref" }))
     : cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   const type = cx.builder.typeOf(value);
   const native = asVal(type)?.kind;
@@ -10659,6 +10660,20 @@ function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId | undefin
   return cx.builder.emitGenYield(
     boxed ?? (native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value)),
   );
+}
+
+/**
+ * (#8139) `yield* operand` delegates to the iterator of its operand on the Prepared lane's carrier, in a program that
+ * iterates by the protocol (`delegateDynamic`); a `return(v)` the inner iterator completes returns from the generator,
+ * as an early `return` does.
+ */
+function lowerYieldStar(operand: ts.Expression, cx: LowerCtx): IrValueId {
+  const iterable = preparedIterable(lowerExpr(operand, cx, irVal({ kind: "externref" })), operand, cx);
+  if (iterable === undefined || cx.resolver?.iteratesByProtocol?.() !== true)
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: yield* outside the iteration protocol in ${cx.funcName}`);
+  if (cx.noEarlyReturn)
+    demoteToLegacy("return-type-legacy-coupling", `ir/from-ast: yield* across iterator cleanup in ${cx.funcName}`);
+  return delegateDynamic(cx.builder, iterable, (value) => cx.builder.emitEarlyReturn(coerceReturnValue(value, cx)));
 }
 
 /**
@@ -10859,13 +10874,10 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const iterableT = cx.builder.typeOf(iterableV);
   // (#7839, #7953, #8113) A dynamic value iterates as the realm array it must be; its head is any declaration or
-  // assignment target. (#8129) A string iterates as one, on the carrier, by the realm's String iterator.
-  if (
-    (iterableT.kind === "dynamic" || iterableT.kind === "string") &&
-    functionObjects.onPreparedDynamicLane(cx.resolver)
-  ) {
-    const host = functionObjectLoweringHost(cx);
-    lowerForOfDynamic(stmt, cx, functionObjects.dynamicStoreOperand(iterableV, stmt.expression, host, "iterable"));
+  // assignment target.
+  const dynamicIterable = preparedIterable(iterableV, stmt.expression, cx);
+  if (dynamicIterable !== undefined) {
+    lowerForOfDynamic(stmt, cx, dynamicIterable);
     return;
   }
 
@@ -11937,6 +11949,17 @@ function lowerForOfIterFromExternrefValue(
     loopLabel,
   });
   joinScopeStringEncodingFacts(cx.scope, [loopScope]);
+}
+
+/**
+ * The iterable `value` (lowered from `expr`) on the Prepared lane's carrier: a dynamic value, or (#8129) a string, which
+ * the realm's String iterator iterates; undefined for any other value, or on another lane.
+ */
+function preparedIterable(value: IrValueId, expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+  const kind = cx.builder.typeOf(value).kind;
+  if ((kind !== "dynamic" && kind !== "string") || !functionObjects.onPreparedDynamicLane(cx.resolver))
+    return undefined;
+  return functionObjects.dynamicStoreOperand(value, expr, functionObjectLoweringHost(cx), "iterable");
 }
 
 /**
