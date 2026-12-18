@@ -22,13 +22,14 @@
  * The Prepared entry adds each qualifying text as the script `<eval:N>.js` or `<function:N>.js`; this module owns the
  * site predicate and the receipt that a site and a script belong together.
  */
-import { exactGlobalEvalCall, exactGlobalEvalStatement } from "../eval-call-shape.js";
+import { exactGlobalEvalCall } from "../eval-call-shape.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
 import { ts } from "../ts-api.js";
-import { foldedEvalDeclarationNames } from "../shared/eval-declaration-names.js";
+import { foldedEvalDeclarationNames, type FoldedEvalDeclarationNames } from "../shared/eval-declaration-names.js";
 import {
   bindsOrEvaluates,
   completesWithUndefined,
+  evalTextCertainlyThrows,
   foldedEvalStaticSyntaxError,
   hasHtmlLikeComment,
   hasScriptOnlyEarlyError,
@@ -395,16 +396,13 @@ function syntaxErrorEvalSites(entry: ts.SourceFile): ReadonlySet<ts.CallExpressi
   return sites;
 }
 
-/** Whether the call is a literal eval site whose text PerformEval rejects before running anything of it. */
+/**
+ * Whether the call is a literal eval site whose text PerformEval certainly rejects before running anything of it
+ * (`evalTextCertainlyThrows`, a proof; the sibling kinds refuse on the looser `mayThrow`, which it implies).
+ */
 export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
-  const shape = exactGlobalEvalCall(call);
-  if (!shape || !calleeIsUnshadowedGlobal(call, "eval", shape.evalIdentifier)) return false;
-  const text = constantStringValue(shape.source);
-  if (text === undefined || hasHtmlLikeComment(text)) return false;
-  const strict = shape.direct && isStrictContext(call);
-  const script = parseEvalSource(text, strict, strict);
-  const names = foldedEvalDeclarationNames(script.sourceFile);
-  return foldedEvalStaticSyntaxError(call, shape.direct, script, names, undefined) !== undefined;
+  const site = literalEvalSite(call);
+  return site !== undefined && evalTextCertainlyThrows(call, site.direct, site.script);
 }
 
 function siteRefusal(gap: string): IrUnsupportedError {
@@ -456,7 +454,7 @@ function qualifyingSites(
   allowLexicalBlockEval = allowActivation,
 ): readonly QualifyingSite[] {
   const sites: QualifyingSite[] = [];
-  const candidates: { site: ts.CallExpression; text: string }[] = [];
+  const candidates: ts.CallExpression[] = [];
   const counts = {
     eval: 0,
     "completion-eval": 0,
@@ -480,8 +478,7 @@ function qualifyingSites(
       }
       const [arg] = node.arguments;
       if (allowActivation && arg && node.arguments.length === 1 && calleeIsUnshadowedGlobal(node, "eval")) {
-        const text = constantStringValue(arg);
-        if (text !== undefined) candidates.push({ site: node, text });
+        if (constantStringValue(arg) !== undefined) candidates.push(node);
       }
     }
     if (ts.isCallExpression(node) || ts.isNewExpression(node))
@@ -491,9 +488,9 @@ function qualifyingSites(
   visit(file);
   if (sites.length || !candidates.length) return sites;
   // Only fully held eval sources may be discounted by the closed-program global write proof.
-  const closed = new Set<ts.Node>(candidates.map((row) => row.site.expression));
-  for (const [index, { site, text }] of candidates.entries()) {
-    const body = isolatedActivationEvalText(site, text, closed, index);
+  const closed = new Set<ts.Node>(candidates.map((site) => site.expression));
+  for (const [index, site] of candidates.entries()) {
+    const body = isolatedActivationEvalText(site, closed, index);
     if (body === undefined) return [];
     add(site, body.kind, body.text);
   }
@@ -502,27 +499,14 @@ function qualifyingSites(
 
 /** A discarded global eval with a fresh lexical environment and proven declaration effects. */
 function globalDeclarationEvalText(site: ts.CallExpression, publishing = false): string | undefined {
-  const [argument] = site.arguments;
-  const shape = exactGlobalEvalStatement(site);
-  const indirect = shape?.direct === false;
-  if (
-    site.arguments.length !== 1 ||
-    !argument ||
-    !calleeIsUnshadowedGlobal(site, "eval", indirect ? shape.evalIdentifier : site.expression) ||
-    !discardsValue(site) ||
-    !runsInGlobalCode(site, !indirect)
-  )
-    return;
-  const text = constantStringValue(argument);
-  if (text === undefined || hasHtmlLikeComment(text) || text.startsWith("#!")) return;
-  const inherited = evalBodyHasUseStrictDirective(site.getSourceFile().statements);
-  const script = parseEvalSource(text, inherited, inherited);
-  const names = foldedEvalDeclarationNames(script.sourceFile);
+  const parsed = literalEvalSite(site);
+  if (!parsed || !discardsValue(site) || !runsInGlobalCode(site, parsed.direct) || parsed.text.startsWith("#!")) return;
+  const { text, script, names } = parsed;
   if (
     (!publishing && (!names.blockFunctionNames.size || names.varNames.size > 0)) ||
     ts.isExternalModule(script.sourceFile) ||
     hasScriptOnlyEarlyError(script.sourceFile) ||
-    foldedEvalStaticSyntaxError(site, true, script, names, undefined) !== undefined ||
+    parsed.mayThrow ||
     reservedPrefixIdentifier(script.sourceFile, undefined) ||
     (publishing ? script.evalIsStrict || !publishingEvalNames(script.sourceFile) : !hasOnlyLexicalEvalBindings(script))
   )
@@ -537,23 +521,22 @@ function globalDeclarationEvalText(site: ts.CallExpression, publishing = false):
 /** EvalDeclarationInstantiation in an otherwise unobservable fresh sloppy function activation (#7363). */
 function isolatedActivationEvalText(
   site: ts.CallExpression,
-  text: string,
   closedSites: ReadonlySet<ts.Node>,
   index: number,
 ): Pick<LiteralDynamicCodeText, "kind" | "text"> | undefined {
   const owner = isolatedEvalOwner(site);
-  if (!owner || hasHtmlLikeComment(text)) return;
+  const parsed = owner && literalEvalSite(site);
+  if (!owner || !parsed) return;
+  const { script, names: declared } = parsed;
   const formalNames = owner.parameters.map((p) => (p.name as ts.Identifier).text);
   // A HashbangComment is valid only at offset zero. The nested Script or function
   // block keeps its comment and line endings when the original text moves.
-  if (text.startsWith("#!")) text = "//" + text.slice(2);
-  const script = parseEvalSource(text, false, false);
-  const declared = foldedEvalDeclarationNames(script.sourceFile);
+  const text = parsed.text.startsWith("#!") ? "//" + parsed.text.slice(2) : parsed.text;
   if (
     script.evalIsStrict ||
     ts.isExternalModule(script.sourceFile) ||
     hasScriptOnlyEarlyError(script.sourceFile) ||
-    foldedEvalStaticSyntaxError(site, true, script, declared, undefined) !== undefined
+    parsed.mayThrow
   )
     return;
   if (
@@ -588,21 +571,16 @@ function isolatedActivationEvalText(
 
 /** The text a qualifying eval site runs; undefined when the site does not qualify. */
 function literalEvalText(call: ts.CallExpression, standaloneGlobalEval: boolean): string | undefined {
-  const shape = exactGlobalEvalCall(call);
-  const argument = shape?.source;
+  const site = literalEvalSite(call);
   const needsCompletion = !discardsValue(call);
   if (
-    !shape ||
-    !calleeIsUnshadowedGlobal(call, "eval", shape.evalIdentifier) ||
-    !ts.isStringLiteralLike(argument!) ||
+    !site ||
+    !ts.isStringLiteralLike(site.source) ||
     (needsCompletion && !standaloneGlobalEval) ||
-    !runsInGlobalCode(call, standaloneGlobalEval || !shape.direct)
+    !runsInGlobalCode(call, standaloneGlobalEval || !site.direct)
   )
     return undefined;
-  // An indirect eval's text is never strict by its caller (§19.2.1.1 PerformEval step 2).
-  const inheritedStrict = shape.direct && evalBodyHasUseStrictDirective(call.getSourceFile().statements);
-  if (inheritedStrict && argument.text.startsWith("#!")) return undefined;
-  return evalScriptText(call, argument.text, needsCompletion, inheritedStrict);
+  return evalScriptText(site, needsCompletion);
 }
 
 /**
@@ -633,31 +611,45 @@ function calleeIsUnshadowedGlobal(
   );
 }
 
+/** A literal eval site of the realm's `eval`: its one constant text parsed as PerformEval parses it at the site. */
+interface LiteralEvalSite {
+  readonly direct: boolean;
+  readonly source: ts.Expression;
+  readonly text: string;
+  readonly script: ParsedEvalScript;
+  readonly names: FoldedEvalDeclarationNames;
+  /** The refusal check (`foldedEvalStaticSyntaxError`): every parse diagnostic and every early error it finds counts. */
+  readonly mayThrow: boolean;
+}
+
 /**
- * The rules every literal text keeps to run as a separate script of the program, whatever its kind; undefined when it
- * breaks one. No piece of it may hold an HTML-like comment: its TypeScript parse is not the Script the spec runs. Its
- * parse has no static SyntaxError (`staticSyntaxError`, the kind's own check) and no Script-only early error. It
- * stores into no identifier and binds no `var`, `let`, `const` or class (`bindsOrEvaluates`): the proofs over a
- * script binding see only the writes in its own file. It names neither `eval` nor, other than as its kind's `own`
- * name, the reserved prefix. The Prepared entry also keeps a text only when the compile's gates pass it as they pass
- * an entry (`test262-prepared-entry.ts`).
+ * The call as a literal eval site: it calls the unshadowed global `eval` with one constant text that holds no
+ * HTML-like comment (its TypeScript parse is not the Script the spec parses). A direct eval inherits its caller's
+ * strictness, an indirect one never does (§19.2.1.1 PerformEval step 2). Every eval site kind starts from it.
  */
-function separateScript(
-  pieces: readonly string[],
-  text: string,
-  staticSyntaxError: (script: ParsedEvalScript) => boolean,
-  own: (sourceFile: ts.SourceFile) => ts.Identifier | undefined,
-  inheritedStrict = false,
-): ParsedEvalScript | undefined {
-  if (pieces.some(hasHtmlLikeComment)) return undefined;
+function literalEvalSite(call: ts.CallExpression): LiteralEvalSite | undefined {
+  const shape = exactGlobalEvalCall(call);
+  if (!shape || !calleeIsUnshadowedGlobal(call, "eval", shape.evalIdentifier)) return undefined;
+  const text = constantStringValue(shape.source);
+  if (text === undefined || hasHtmlLikeComment(text)) return undefined;
+  const inheritedStrict = shape.direct && isStrictContext(call);
   const script = parseEvalSource(text, inheritedStrict, inheritedStrict);
-  const { sourceFile } = script;
-  return staticSyntaxError(script) ||
-    hasScriptOnlyEarlyError(sourceFile) ||
-    bindsOrEvaluates(sourceFile) ||
-    reservedPrefixIdentifier(sourceFile, own(sourceFile))
-    ? undefined
-    : script;
+  const names = foldedEvalDeclarationNames(script.sourceFile);
+  const mayThrow = foldedEvalStaticSyntaxError(call, shape.direct, script, names, undefined) !== undefined;
+  return { direct: shape.direct, source: shape.source, text, script, names, mayThrow };
+}
+
+/**
+ * The rules every literal text without a static SyntaxError keeps to run as a separate script of the program,
+ * whatever its kind. Its parse has no Script-only early error. It stores into no identifier and binds no `var`,
+ * `let`, `const` or class (`bindsOrEvaluates`): the proofs over a script binding see only the writes in its own file.
+ * It names neither `eval` nor, other than as its kind's `own` name, the reserved prefix. The Prepared entry also keeps
+ * a text only when the compile's gates pass it as they pass an entry (`test262-prepared-entry.ts`).
+ */
+function isSeparateScript(sourceFile: ts.SourceFile, own: ts.Identifier | undefined): boolean {
+  return (
+    !hasScriptOnlyEarlyError(sourceFile) && !bindsOrEvaluates(sourceFile) && !reservedPrefixIdentifier(sourceFile, own)
+  );
 }
 
 /**
@@ -667,14 +659,14 @@ function separateScript(
  * miss fails the compile's own gates on the joined source, as an eval text's does.
  */
 function functionTextIsValid(pieces: readonly string[], text: string, name: string, parameters: string): boolean {
-  const script = separateScript(
-    pieces,
-    text,
-    ({ sourceFile }) => sloppyScriptHasStaticSyntaxError(sourceFile),
-    (sourceFile) => literalFunctionDeclaration(sourceFile).name,
-  );
-  if (script === undefined) return false;
-  const { sourceFile } = script;
+  // A piece with an HTML-like comment: its TypeScript parse is not the Script the spec runs.
+  if (pieces.some(hasHtmlLikeComment)) return false;
+  const { sourceFile } = parseEvalSource(text, false, false);
+  if (
+    sloppyScriptHasStaticSyntaxError(sourceFile) ||
+    !isSeparateScript(sourceFile, literalFunctionDeclaration(sourceFile).name)
+  )
+    return false;
   // A parse without errors of a text that starts `function <name>(` holds that declaration first; only one with
   // more statements than it, which the span check refuses, may hold it without a body.
   const { body } = literalFunctionDeclaration(sourceFile);
@@ -742,25 +734,10 @@ function hasStaticCompletion({ sourceFile, statements }: ParsedEvalScript): bool
  * A separate script that is also a Script, not a Module, that PerformEval runs without a SyntaxError, declares
  * nothing, and lowers as one init chunk.
  */
-function evalScriptText(
-  call: ts.CallExpression,
-  text: string,
-  needsCompletion: boolean,
-  inheritedStrict: boolean,
-): string | undefined {
-  let names: ReturnType<typeof foldedEvalDeclarationNames> | undefined;
-  const script = separateScript(
-    [text],
-    text,
-    (parsed) => {
-      names = foldedEvalDeclarationNames(parsed.sourceFile);
-      return foldedEvalStaticSyntaxError(call, true, parsed, names, undefined) !== undefined;
-    },
-    () => undefined,
-    inheritedStrict,
-  );
-  if (script === undefined || names === undefined) return undefined;
-  return !ts.isExternalModule(script.sourceFile) &&
+function evalScriptText({ script, names, mayThrow }: LiteralEvalSite, needsCompletion: boolean): string | undefined {
+  return !mayThrow &&
+    isSeparateScript(script.sourceFile, undefined) &&
+    !ts.isExternalModule(script.sourceFile) &&
     (!needsCompletion || hasStaticCompletion(script)) &&
     names.varNames.size === 0 &&
     names.blockFunctionNames.size === 0 &&

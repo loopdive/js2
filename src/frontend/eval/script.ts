@@ -7,7 +7,12 @@ import { ts } from "../typescript.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
-import { evalCallerCapabilities, SLOPPY_SCRIPT_GOAL, staticEarlyError } from "./early-errors.js";
+import {
+  evalCallerCapabilities,
+  SLOPPY_SCRIPT_GOAL,
+  staticEarlyError,
+  type StaticEarlyErrorGoal,
+} from "./early-errors.js";
 
 /**
  * Synthetic file name for the foreign `SourceFile` an eval source is parsed into. Nodes in this file are absent from
@@ -119,9 +124,61 @@ export function bindsOrEvaluates(node: ts.Node): boolean {
 
 /** Whether the parser reported a syntax error in a foreign Script. */
 function hasParseDiagnostics(sourceFile: ts.SourceFile): boolean {
+  return parseDiagnostics(sourceFile).length > 0;
+}
+
+function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
   // `parseDiagnostics` is an internal field on SourceFile.
-  const parseDiag = (sourceFile as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics;
-  return parseDiag !== undefined && parseDiag.length > 0;
+  return (sourceFile as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
+}
+
+/**
+ * (#8134) The TypeScript parse diagnostics that are a SyntaxError of the JavaScript text whatever else it holds, by
+ * the text's strictness. TypeScript reports some valid JavaScript as a parse error (sloppy `010` or `'\8'`, `this?.#f`,
+ * `for ([a = 'x' in {}] of [])`), so a code joins only with a reason: 1109, Expression expected, no production
+ * continues at the token; 1121, an octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1).
+ */
+const SYNTAX_ERROR_CODES = { sloppy: new Set([1109]), strict: new Set([1109, 1121]) };
+
+/**
+ * (#8134) Whether PerformEval certainly throws a SyntaxError for the text: a proof, where `foldedEvalStaticSyntaxError`
+ * is a refusal check that counts every parse diagnostic. The text's TypeScript parse must be its Script's
+ * (`parsesAsScript`), and every diagnostic be on `SYNTAX_ERROR_CODES`. Without a diagnostic, the shared check's early
+ * error decides.
+ */
+export function evalTextCertainlyThrows(
+  call: ts.CallExpression,
+  directEval: boolean,
+  script: ParsedEvalScript,
+): boolean {
+  if (!parsesAsScript(script.sourceFile)) return false;
+  const diagnostics = parseDiagnostics(script.sourceFile);
+  const sound = SYNTAX_ERROR_CODES[script.evalIsStrict ? "strict" : "sloppy"];
+  if (diagnostics.length > 0) return diagnostics.every((diagnostic) => sound.has(diagnostic.code));
+  return staticEarlyError(script.sourceFile, evalEarlyErrorGoal(call, directEval, script)) !== undefined;
+}
+
+/**
+ * Where TypeScript's parse of a Script text is known to differ from the spec's, it is not trusted: a text naming
+ * `await` (TypeScript parses a top-level `await` as an AwaitExpression, where a Script reads an identifier), and an
+ * identifier that is escaped or not plain ASCII (TypeScript's identifier tables and its rules for escaped keywords are
+ * not the engine's).
+ */
+function parsesAsScript(sourceFile: ts.SourceFile): boolean {
+  return !/\bawait\b/.test(sourceFile.text) && !hasEscapedOrNonAsciiIdentifier(sourceFile);
+}
+
+function hasEscapedOrNonAsciiIdentifier(node: ts.Node): boolean {
+  if ((ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) && !/^#?[\w$]*$/.test(node.getText())) return true;
+  return ts.forEachChild(node, hasEscapedOrNonAsciiIdentifier) === true;
+}
+
+function evalEarlyErrorGoal(
+  call: ts.CallExpression,
+  directEval: boolean,
+  script: ParsedEvalScript,
+): StaticEarlyErrorGoal {
+  return { strict: script.evalIsStrict, caller: evalCallerCapabilities(call, directEval) };
 }
 
 /**
@@ -142,10 +199,7 @@ export function foldedEvalStaticSyntaxError(
   if (hasParseDiagnostics(script.sourceFile)) return "Invalid eval source";
   // (#5157) §15.1.1 NewTarget / SuperProperty / SuperCall admissibility is a
   // property of the CALL SITE, not of the eval source.
-  const earlyError = staticEarlyError(script.sourceFile, {
-    strict: script.evalIsStrict,
-    caller: evalCallerCapabilities(call, directEval),
-  });
+  const earlyError = staticEarlyError(script.sourceFile, evalEarlyErrorGoal(call, directEval, script));
   if (earlyError !== undefined || script.evalIsStrict || globalLexicals === undefined) return earlyError;
   for (const name of declarationNames.varNames) {
     if (globalLexicals.has(name)) return `Identifier '${name}' has already been declared`;

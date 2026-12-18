@@ -62,15 +62,15 @@ if (!caught) throw 1;
 
 describe("#8134 — a rejected literal eval text throws a SyntaxError at its site", () => {
   it.each([
-    ["a parse failure in a function", "(function () { eval('var = 1'); })();"],
+    ["a parse failure in a function", "(function () { eval('var x = ;'); })();"],
     ["an inherited strict early error", "(function () { 'use strict'; eval('var arguments;'); })();"],
     [
       "a strict text's own early error",
       "(function () { eval(\"'use strict'; var f = function () { eval = 42; };\"); })();",
     ],
-    ["an expression-position site", "(function () { var r = (eval('a b'), 1); return r; })();"],
+    ["an expression-position site", "(function () { var r = (eval('a +'), 1); return r; })();"],
     ["an indirect site in global code", "(0, eval)('if (');"],
-    ["a folded text", "(function () { eval('var ' + '= 1'); })();"],
+    ["a folded text", "(function () { eval('var x ' + '= ;'); })();"],
   ])("%s", async (_, body) => {
     expect(await runs(expectsSyntaxError(body))).toBe("returned");
   });
@@ -87,12 +87,39 @@ describe("#8134 — a rejected literal eval text throws a SyntaxError at its sit
     ["an indirect site in a strict caller", "(function () { 'use strict'; (0, eval)('arguments = 10'); })();", false],
     ["a non-literal text", "(function (s) { eval(s); })('a b');", false],
     ["a text with an HTML-like comment", "eval('a <!-- b');", false],
+    // TypeScript reports valid sloppy JavaScript as a parse error; only the codes known to be SyntaxErrors count.
+    ["a sloppy legacy octal literal", "(function () { eval('010'); })();", false],
+    ["a strict legacy octal literal", "(function () { 'use strict'; eval('010'); })();", true],
+    ["a sloppy octal escape", "(function () { eval(\"'\\\\08'\"); })();", false],
+    ["a sloppy leading-zero decimal", "(function () { eval('08.5'); })();", false],
+    ["a private name after an optional chain", "eval('class C { #f = 3; m() { return this?.#f } }');", false],
+    ["a destructuring default holding `in`", "eval(\"for ([a = 'x' in {}] of []) ;\");", false],
+    ["an escaped `let`", "eval('l\\\\u0065t\\na');", false],
+    ["a Script's `await` identifier", "eval('async function await() {}\\nawait instanceof Function;');", false],
   ])("%s: rejected %s", (_, source, rejected) => {
     expect(rejectsLiteralEvalText(firstCall(source))).toBe(rejected);
   });
 
+  // Valid texts TypeScript reports as parse errors (review of #8134). No site kind runs them yet, so their function is
+  // an abort body that traps; it must not throw a catchable SyntaxError.
+  it.each([
+    ["sloppy `010`", "(function () { r = eval('010'); })();"],
+    [
+      "a private name after an optional chain",
+      "(function () { r = eval('class C { #f = 3; m() { return this?.#f } }; new C().m()'); })();",
+    ],
+  ])("a valid text the parser reports is no throwing site: %s", async (_, body) => {
+    const result = await compile(
+      `var r; try { ${body} } catch (e) { if (e instanceof SyntaxError) throw 1; }`,
+      options as never,
+    );
+    expect(result.errors.filter((error) => error.severity === "error")).toEqual([]);
+    const init = instantiatePreparedArtifact(result).instance.exports.__module_init as () => void;
+    expect(init).not.toThrow(WebAssembly.Exception);
+  });
+
   it("a site whose eval may not be the realm's refuses the program at select", async () => {
-    const errors = await errorsOf(`eval = function () {};\n${expectsSyntaxError("eval('a b');")}`);
+    const errors = await errorsOf(`eval = function () {};\n${expectsSyntaxError("eval('a +');")}`);
     expect(errors).toEqual(["ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>"]);
   });
 
