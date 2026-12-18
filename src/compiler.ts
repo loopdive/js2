@@ -101,7 +101,7 @@ import { emitWat } from "./emit/wat.js";
 import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
 import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
 import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
-import { injectTimerShimOnly, preprocessImports } from "./import-resolver.js";
+import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
 import { jsHostModeRemovedError, preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
@@ -2012,20 +2012,8 @@ export async function compileMultiSource(
     Object.fromEntries(Object.entries(definedFiles).map(([k, v]) => [k, rewriteCjsRequire(v)])),
   );
   const multiTargetProfile = resolveCompileTargetProfile(options);
-  // Keep the graph's import declarations intact, but give each source the
-  // same callback-aware timer ABI as single-source compilation. Without this
-  // narrow prelude, multi-file `setTimeout` calls resolve to the raw ambient
-  // host function and pass an unwrapped Wasm closure across the boundary.
-  const timerShimmedFiles = profilePhase("timer-shim", () =>
-    Object.fromEntries(
-      Object.entries(rewrittenFiles).map(([k, v]) => [
-        k,
-        injectTimerShimOnly(v, { host: multiTargetProfile.target === "gc" }),
-      ]),
-    ),
-  );
   // #6839 — per-file Wasm-native `Intl.ListFormat` prelude (host-free targets only).
-  const listFormatFiles = applyIntlListFormatPreludeToFiles(multiTargetProfile, timerShimmedFiles);
+  const listFormatFiles = applyIntlListFormatPreludeToFiles(multiTargetProfile, rewrittenFiles);
   const processedFiles = profilePhase("ground-call-fold", () =>
     foldGroundCallsInMulti(listFormatFiles, entryFile, options.optimize),
   );

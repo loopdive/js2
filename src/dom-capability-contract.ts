@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { ImportDescriptor } from "./index.js";
-import type { CompileTargetProfile } from "./target-profile.js";
 
 /** Exact standalone embedder ABI for the bounded DOM subtree capability. */
 export const DOM_CAPABILITY_ID = "dom" as const;
@@ -155,7 +154,6 @@ export function isDomCapabilityDescriptorCandidate(descriptor: ImportDescriptor)
 export function requiresExactDomCapabilityAdapter(
   imports: readonly ImportDescriptor[],
   capabilities: readonly { readonly id: string; readonly selectedProviders: readonly string[] }[],
-  targetProfile: CompileTargetProfile,
 ): boolean {
   const selected = capabilities.some(
     ({ id, selectedProviders }) => id === DOM_CAPABILITY_ID && selectedProviders.includes("embedder"),
@@ -173,12 +171,7 @@ export function requiresExactDomCapabilityAdapter(
     if (interactionSelected) {
       throw new TypeError("DOM interaction imports require the exact validated dom@1 embedder capability");
     }
-    const coherentJavaScriptHost =
-      targetProfile.target === "gc" &&
-      targetProfile.backend === "wasmgc" &&
-      targetProfile.environment === "javascript" &&
-      targetProfile.capabilityPolicy === "ambient-js";
-    if (!coherentJavaScriptHost && contractNamed) {
+    if (contractNamed) {
       throw new TypeError("Explicit DOM imports require the exact validated dom@1 embedder capability");
     }
     return false;
