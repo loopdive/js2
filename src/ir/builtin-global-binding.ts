@@ -421,7 +421,11 @@ export function unboundProgramGlobal(
  * function declarations become properties of the global object, which the read asks at run time.
  */
 function enclosingScopeMayBindUnseen(identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>): boolean {
-  if (ts.findAncestor(identifier, ts.isWithStatement)) return true;
+  return !!ts.findAncestor(identifier, ts.isWithStatement) || evalMayDeclareAround(identifier, closedSites);
+}
+
+/** (#8135) Whether a direct eval of unseen text may declare a `var` in a variable scope enclosing `identifier`. */
+export function evalMayDeclareAround(identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>): boolean {
   const scopes = new Set(ancestorScopes(identifier));
   return sourceDirectEvalCallees(identifier.getSourceFile()).some(
     (callee) => !closedSites.has(callee) && scopes.has(ancestorScopes(callee)[0]!),

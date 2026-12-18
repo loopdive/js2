@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "./lowering/object-environment.js";
 import { forEachChild, ts } from "../ts-api.js";
 import {
   identifierValueSymbol,
@@ -18,6 +19,8 @@ import { arrowInheritedBindings } from "./this-binding.js";
 interface CaptureCellContext {
   readonly builder: IrFunctionBuilder;
   readonly scope: Map<string, ScopeBinding>;
+  /** (#8135) The records of the `with` bodies the closure is created in, which hold the names they answer. */
+  readonly objectEnvironment?: ObjectEnvironment<ReadonlyMap<string, ScopeBinding>>;
   readonly funcName: string;
   readonly resolver?: IrFromAstResolver;
 }
@@ -62,10 +65,18 @@ export function mutableCaptureCell(
       demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`);
     bindCapturedLocal(name, cx);
   }
-  const cell = cx.scope.get(name);
+  const cell = bindingOf(name, cx);
   if (cell?.kind !== "local" || cell.type.kind !== "boxed")
     demoteToLegacy(code, `ir/from-ast: closure mutable capture "${name}" has no cell in scope (${cx.funcName})`);
   return cell;
+}
+
+/** The binding of `name` a closure created here captures: in scope, or (#8135) past the active records. */
+function bindingOf(
+  name: string,
+  cx: Pick<CaptureAnalysisHost, "scope" | "objectEnvironment">,
+): ScopeBinding | undefined {
+  return cx.scope.get(name) ?? pastBinding(cx.objectEnvironment, name);
 }
 
 /** A function whose body may capture outer bindings. */
@@ -221,6 +232,7 @@ interface CaptureAnalysisHost {
   readonly checker?: ts.TypeChecker;
   readonly funcName: string;
   readonly scope: ReadonlyMap<string, ScopeBinding>;
+  readonly objectEnvironment?: CaptureCellContext["objectEnvironment"];
   readonly builder: IrFunctionBuilder;
 }
 
@@ -249,6 +261,8 @@ export function analyseClosureCaptures(
   if (fn.body) roots.push(fn.body);
   const { referenced, written } = collectFreeBindings(roots, fn, host.checker);
   if (ts.isArrowFunction(fn)) for (const name of arrowInheritedBindings(fn)) referenced.add(name);
+  // (#8135) A closure in a `with` body carries the records' binding objects, and reads a name they answer past them.
+  for (const name of host.scope.keys()) if (isBindingObjectName(name)) referenced.add(name);
 
   const outerWrites = collectOuterWrites(fn);
 
@@ -258,7 +272,7 @@ export function analyseClosureCaptures(
       referenced,
       ownParams,
       (name) => {
-        const source = captureSource(host.scope.get(name), host.builder);
+        const source = captureSource(bindingOf(name, host), host.builder);
         return source === undefined ? undefined : source.kind === "local" ? "local" : "other";
       },
       host.funcName,
@@ -269,7 +283,7 @@ export function analyseClosureCaptures(
   const captureOrder: Iterable<string> = orderedCaptureNames ?? referenced;
   for (const name of captureOrder) {
     if (ownParams.has(name)) continue;
-    const binding = captureSource(host.scope.get(name), host.builder);
+    const binding = captureSource(bindingOf(name, host), host.builder);
     if (!binding) continue;
     if (binding.kind === "mappedParameter") {
       captures.push({ name, type: binding.type, mutable: false, outerValue: binding.cell, mappedParameter: true });

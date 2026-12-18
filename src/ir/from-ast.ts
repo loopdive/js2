@@ -450,7 +450,8 @@ import {
   moduleInitContainsNestedVar,
   type ScriptVarModel,
 } from "../shared/var-declaration-lists.js";
-import { closedWithEnvironment, emitPreparedWithWrites, preparedWithWrites } from "./lowering/with-statement.js";
+import { closedWithEnvironment } from "./lowering/with-statement.js";
+import * as objectEnvironments from "./lowering/object-environment.js";
 import { emitLogicalSelect, literalLogicalTruth } from "./logical-select.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
@@ -2518,6 +2519,7 @@ function accumulateDenseReduction(
 
 function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx: LowerCtx): boolean {
   const s = stmts[i]!;
+  if (lowerObjectEnvironmentStatement(s, cx)) return false;
   if (ts.isVariableStatement(s)) {
     lowerVarDecl(s, cx);
     return false;
@@ -3147,6 +3149,8 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
   readonly logicalVectorTypes?: AstToIrOptions["logicalVectorTypes"];
   readonly logicalVectorConsumed?: Set<ts.Node>;
   readonly scope: Map<string, ScopeBinding>;
+  /** The innermost `with` statement's object Environment Record the code being lowered runs in (Prepared lane). */
+  readonly objectEnvironment?: ObjectEnvironment;
   readonly funcName: string;
   readonly ownerUnitId: IrUnitId;
   // Slice 14 (#1228) — `null` means the enclosing function is void.
@@ -5044,6 +5048,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   // decides the value representation, so the asserted type cannot change the
   // emitted bytes. Paired with the matching `isPhase1Expr` arm in select.ts:
   // selector claim ⇔ lowering parity.
+  const environmentReference = lowerObjectEnvironmentExpression(expr, cx);
+  if (environmentReference !== undefined) return environmentReference;
   const typeErasedOperand = unwrapTypeErasedExpression(expr);
   if (typeErasedOperand) return lowerExpr(typeErasedOperand, cx, hint);
   const nativeBuffer = tryLowerNativeBufferOperation(expr, cx);
@@ -10445,18 +10451,26 @@ function lowerCarrierCompound(
   lhs: ts.Expression,
   token: ts.SyntaxKind,
   rhs: ts.Expression | null,
-  member: NonNullable<ReturnType<typeof dynamicMember>> | { cell: IrValueId },
+  member: NonNullable<ReturnType<typeof dynamicMember>> | { cell: IrValueId } | objectEnvironments.CarrierReference,
   cx: LowerCtx,
 ): UpdatedValues {
   refuseBigIntDynamicOperand(cx, lhs, ...(rhs === null ? [] : [rhs]));
-  const old =
-    "cell" in member
-      ? argumentObject.readParameter(member.cell, cx.builder)
-      : cx.builder.emitDynMemberGet(member.target, member.key);
+  const reference: objectEnvironments.CarrierReference =
+    "read" in member
+      ? member
+      : "cell" in member
+        ? {
+            read: () => argumentObject.readParameter(member.cell, cx.builder),
+            write: (value) => argumentObject.writeParameter(member.cell, value, cx.builder),
+          }
+        : {
+            read: () => cx.builder.emitDynMemberGet(member.target, member.key),
+            write: (value) => cx.builder.emitDynMemberSet(member.target, member.key, value, member.sloppy),
+          };
+  const old = reference.read();
   const step =
     rhs === null ? dynamicIncrement(old, token, cx) : { old, ...dynamicCompoundStep(token, old, lhs, rhs, cx) };
-  if ("cell" in member) argumentObject.writeParameter(member.cell, step.stored, cx.builder);
-  else cx.builder.emitDynMemberSet(member.target, member.key, step.stored, member.sloppy);
+  reference.write(step.stored);
   return step;
 }
 
@@ -12410,6 +12424,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
     annexB.evaluateBlockFunctionCell(stmt, blockCx);
     return;
   }
+  if (lowerObjectEnvironmentStatement(stmt, cx)) return;
   if (ts.isVariableStatement(stmt)) {
     lowerVarDecl(stmt, cx);
     return;
@@ -12533,31 +12548,15 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
     withNodeSourceSite(cx, stmt, () => lowerWithStatement(stmt, cx));
     return;
   }
-  const writes = cx.resolver?.dynamicCompoundMemberWrites?.()
-    ? preparedWithWrites(stmt.statement, !!cx.moduleBindings && functionObjects.onPreparedDynamicLane(cx.resolver))
-    : undefined;
-  if (writes) {
-    emitPreparedWithWrites(
-      lowerDynamicStoreOperand(stmt.expression, cx),
-      writes,
-      cx.builder,
-      (expr) => lowerDynamicStoreOperand(expr, cx),
-      (write, member) => lowerCarrierCompound(write.name, write.op, write.rhs, member, cx),
-      (write) => {
-        const outer = { ...cx, scope: new Map(cx.scope) };
-        if ("expr" in write) lowerStatementMutation(write.expr, outer);
-        else lowerIdentifierAssignment(write.name, write.initializer, outer);
-        joinScopeStringEncodingFacts(cx.scope, [cx.scope, outer.scope]);
-      },
-      (name) =>
-        cx.moduleBindings !== undefined &&
-        !cx.scope.has(name.text) &&
-        !resolvesToSourceBinding(name) &&
-        cx.resolver?.withFallbackIsGlobalProperty?.(name, stmt) === true,
-    );
-    if (writes.exit && ts.isBreakOrContinueStatement(writes.exit)) lowerBreakContinueStatement(writes.exit, cx);
+  const refusal = functionObjects.onPreparedDynamicLane(cx.resolver)
+    ? objectEnvironments.objectEnvironmentBodyRefusal(stmt)
+    : "the lane has no object environments";
+  if (refusal === undefined) {
+    lowerObjectEnvironmentBody(stmt, cx);
     return;
   }
+  if (!ts.isObjectLiteralExpression(stmt.expression))
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: with statement in ${cx.funcName}: ${refusal}`);
   const closed = closedWithEnvironment(stmt, cx.builder, cx.funcName, cx.unselected, (literal) =>
     lowerObjectLiteral(literal, cx),
   );
@@ -12565,6 +12564,86 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
     ...cx,
     scope: new Map<string, ScopeBinding>([...cx.scope, ...closed.fields]),
   });
+}
+
+// ---------------------------------------------------------------------------
+// Object Environment Records (`lowering/object-environment.ts`)
+// ---------------------------------------------------------------------------
+
+type ObjectEnvironment = objectEnvironments.ObjectEnvironment<Map<string, ScopeBinding>>;
+
+/**
+ * The body under a new record. Its scope drops every name a reference resolves through the records
+ * ({@link lowerObjectEnvironmentExpression}), so no other lowering reads the binding past them directly, and binds the
+ * binding object for a closure the body creates to capture.
+ */
+function lowerObjectEnvironmentBody(stmt: ts.WithStatement, cx: LowerCtx): void {
+  const target = lowerDynamicStoreOperand(stmt.expression, cx);
+  const bindingObject = objectEnvironments.bindingObjectOf(cx.builder, target);
+  const objectEnvironment: ObjectEnvironment = {
+    statement: stmt,
+    bindingObject,
+    entryScope: cx.scope,
+    outer: cx.objectEnvironment,
+  };
+  const scope = withoutConsultingNames(cx.scope, stmt.statement, objectEnvironment);
+  scope.set(objectEnvironments.bindingObjectName(objectEnvironments.recordDepth(cx.objectEnvironment)), {
+    kind: "local",
+    value: bindingObject,
+    type: irDynamic(),
+  });
+  lowerStmt(stmt.statement, { ...cx, scope, objectEnvironment });
+}
+
+function withoutConsultingNames(
+  scope: ReadonlyMap<string, ScopeBinding>,
+  root: ts.Node,
+  environment: ObjectEnvironment,
+): Map<string, ScopeBinding> {
+  const consulting = objectEnvironments.consultingNames(root, environment);
+  return new Map([...scope].filter(([name]) => !consulting.has(name)));
+}
+
+function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironmentHost<Map<string, ScopeBinding>> {
+  const past = (scope: Map<string, ScopeBinding>): LowerCtx => ({ ...cx, scope, objectEnvironment: undefined });
+  const refuse = (reason: string): never =>
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: ${reason} in ${cx.funcName}`);
+  return {
+    builder: cx.builder,
+    lower: (expr, scope) => lowerDynamicStoreOperand(expr, past(scope)),
+    put: (name, value, scope) => {
+      // A write in a conditional arm cannot rebind an SSA value the code after the statement reads.
+      const binding = scope.get(name.text);
+      if (binding?.kind === "local" && binding.type.kind !== "boxed")
+        refuse(`with body writes the SSA local "${name.text}"`);
+      assignmentTargetReference(name, past(scope))(value);
+    },
+    globalFallback: (name, scope) =>
+      !scope.has(name.text) &&
+      !resolvesToSourceBinding(name) &&
+      cx.resolver?.withFallbackIsGlobalProperty?.(name, ts.findAncestor(name, ts.isWithStatement)!) === true,
+    operand: (expr) => lowerDynamicStoreOperand(expr, cx),
+    compound: (operand, operator, rhs, reference) => lowerCarrierCompound(operand, operator, rhs, reference, cx),
+    call: (expr, callee, thisValue) =>
+      functionObjects.lowerReceiverCall(expr, callee, thisValue, functionObjectLoweringHost(cx)),
+    construct: (expr) => functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx)),
+    deleteHelper: (expr) =>
+      cx.resolver?.dynamicDeleteSymbol?.(expr) ?? refuse("delete of a with binding has no [[Delete]]"),
+    refuse,
+  };
+}
+
+/** The reference form `expr` is, where the active records resolve its name ({@link objectEnvironments}). */
+function lowerObjectEnvironmentExpression(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+  return cx.objectEnvironment
+    ? objectEnvironments.lowerObjectEnvironmentExpression(expr, cx.objectEnvironment, objectEnvironmentHost(cx))
+    : undefined;
+}
+
+function lowerObjectEnvironmentStatement(stmt: ts.Statement, cx: LowerCtx): boolean {
+  return cx.objectEnvironment
+    ? objectEnvironments.lowerObjectEnvironmentStatement(stmt, cx.objectEnvironment, objectEnvironmentHost(cx))
+    : false;
 }
 
 /**
@@ -16557,11 +16636,19 @@ function liftClosureBody(
       ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
       : undefined);
   if (argumentsFrame) argumentsFrame.count ??= builder.emitDynArgumentsLength(expr.parameters.length);
+  // (#8135) A closure created in a `with` body runs in its records.
+  const objectEnvironment = objectEnvironments.closureRecords(
+    expr,
+    new Map(scope),
+    (name) => (scope.get(name) as Extract<ScopeBinding, { kind: "local" }>).value,
+  );
+  const bodyScope = objectEnvironment ? withoutConsultingNames(scope, body, objectEnvironment) : scope;
   const innerCx: LowerCtx = {
     ...sourceScope,
     builder,
     ...(argumentsFrame ? { argumentsFrame } : {}),
-    scope,
+    scope: bodyScope,
+    ...(objectEnvironment ? { objectEnvironment } : {}),
     funcName: liftedName,
     ownerUnitId: cx.ownerUnitId,
     returnType: signature.returnType,

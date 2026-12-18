@@ -13947,7 +13947,15 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "4206",
-      "nextBoundary": "Keep the Script producer's Object Environment Record resolution on the shared property-presence and write operations as more statement shapes gain support."
+      "nextBoundary": "Only the ordinary pipeline's closed-object slice is left here; the Prepared lane's records are lowering/object-environment.ts."
+    },
+    {
+      "path": "src/ir/lowering/object-environment.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8135",
+      "nextBoundary": "Add the record's @@unscopables check and the capture of records by hoisted function declarations, generators and async functions."
     },
     {
       "path": "src/ir/lowering/abrupt-exits.ts",

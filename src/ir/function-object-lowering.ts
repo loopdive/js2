@@ -602,6 +602,20 @@ export function lowerBindingCall(
     : applyDynamicCallee(callee, receiver, expr.arguments, scriptVarCalleeNotCallableMessages(scriptVar), cx);
 }
 
+/**
+ * (#8135) A call through a `callee` already got from a Reference whose `this` is `receiver` (a `with` binding object's
+ * WithBaseObject, or undefined), on the Prepared lane.
+ */
+export function lowerReceiverCall(
+  expr: ts.CallExpression,
+  callee: IrValueId,
+  receiver: IrValueId,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  refuseCallShape(expr, false, "call-resolution-unsupported", "optional/spread dynamic value call is unsupported", cx);
+  return nativeClosureCall(callee, receiver, expr.arguments, cx);
+}
+
 /** An optional call, or (#7354 F2: by its own name on the Prepared lane) a spread argument, has no call through a value. */
 function refuseCallShape(
   expr: ts.CallExpression,
