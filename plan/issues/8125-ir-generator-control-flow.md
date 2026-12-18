@@ -18,16 +18,17 @@ sprint: current
 related: [7850, 7874, 7886, 8038, 8123, 8124]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-18 (#8125): +23 lines net. A generator declaration now hands its body to the body unit through
-  # `lowerGeneratorStart` (the #8123 seam, which takes a block instead of a function expression, and hands the body
-  # unit an arguments frame of its own), and `lowerYield` boxes a Boolean through the existing
+  # 2026-12-18 (#8125): +19 lines net on main 694ff8418. Every sync generator (declaration, expression, #8124
+  # method) now hands its body to the body unit through the one seam `lowerGeneratorClosureStart` (which also hands
+  # the body unit an arguments frame of its own), and `lowerYield` boxes a Boolean through the existing
   # `boxConcreteToDynamic`. Both sit beside their one caller, whose private helpers (`lowerStatementList`,
   # `lowerMutableParameterStorage`) they need; the walk stays in `generator-closures.ts` and the producer changes in
   # `async-linear-prepare.ts`.
 func-budget-allow:
   - src/ir/from-ast.ts::lowerFunctionAstToIr
-  # 2026-12-18 (#8125): +3 lines. The generator arm of the result type (`irDynamic()`, the body unit's generator
-  # object) and the `lowerGeneratorStart` arm of the body; the body itself moved into the shared seam.
+  # 2026-12-18 (#8125): +7 lines on main 694ff8418. The generator arm of the result type (`irDynamic()`, the body
+  # unit's generator object) and the one generator arm of the body, which passes a class method's leading function
+  # object or a declaration's module home to the shared seam; the body itself moved into that seam.
 ---
 
 # #8125 — generator bodies on the Prepared path: declarations, string and Boolean frame values, top-level `throw`
@@ -68,9 +69,9 @@ Mechanisms in order of measured yield (each step measured on the subset before t
    first (`inlinedPrefix`, in `makeHelper`). Measured alone: 72 → 99.
 2. **A generator declaration runs its entry in an ordinary function** (`from-ast.ts`, `generator-closures.ts`). The
    declaration unit becomes a regular function whose result is the generator object; it binds its parameters and
-   hands them to the derived body unit through the #8123 seam (`lowerGeneratorClosureStart`, renamed caller
-   `lowerGeneratorStart`, now taking a block so declarations and expressions share it). Reuses the #8123 body unit,
-   its `unframedBody` check (so a frame it cannot hold refuses the generator by name as its abort body) and the
+   hands them to the derived body unit through the #8123 seam (`lowerGeneratorClosureStart`, which since #8124 takes
+   the body's statements and an optional `self`, so declarations, expressions and methods share it). Reuses the #8123 body unit,
+   its frame check (`unframedGeneratorBody`) (so a frame it cannot hold refuses the generator by name as its abort body) and the
    function-object home. Removes the declaration's own `gen.start` arm in `lowerFunctionAstToIr`.
 3. **The native frame holds a Boolean** (`prepared-async-frame-layout.ts`). `isNativeFrameValue` = a frame scalar
    or a Boolean-branded i32; `scalar()` keeps the brand so callable signatures still match. The brand is erasable:
@@ -131,12 +132,31 @@ Subset (300 files, `prepared-census.mts --harness real --jobs 1`, base main `3df
 Status moves on the 283: compile error → pass 48, fail → pass 38, compile error → fail (now a local abort) 21; no
 row became a compile error.
 
-ES5 guard (`/home/user/lanes/s5.txt`, 1,200 files, `--jobs 1`, 2026-12-18, compared with `cmp.py` against the
-wave-10 base `w10/s5-base.jsonl`): 989 pass → 989 pass, 0 won, 0 lost.
+After the review fixes and the merge of main `694ff8418` (#8124), the same subset gives the same 158 passes (0 won,
+0 lost against the pre-review branch); the four review probes and the property-key probe that were build failures
+or crashes now pass.
+
+ES5 guard (`/home/user/lanes/s5.txt`, 1,200 files, `--jobs 1`, 2026-12-18, on the merged branch, compared with
+`cmp.py` against the wave-10 base `w10/s5-base.jsonl` of main `3df23ef29`): 989 pass → 989 pass, 0 won, 0 lost.
 
 Remaining refusals on the subset (non-skip, non-pass, 2026-12-18): run-time traps of other features (19), closure-typed
 frame values (17), `yield` as an expression (11), producer refusals of `yield` in control flow (10), then single
 rows (boxed frame values, `eval`, `arguments`, mutable captures, class values in functions).
 
-Tests: `tests/issue-8125-ir-generator-control-flow.test.ts`; updated expectations in the #7850, #7874, #7886,
-#8038 and #8123 tests (the producer now runs on the derived body unit, so its refusal names `g__generator`).
+Tests: `tests/issue-8125-ir-generator-control-flow.test.ts`; updated expectations in the #4503, #7850, #7874, #7886,
+#8038, #8123 and #8124 tests (the producer now runs on the derived body unit, so its refusal names `g__generator`).
+
+## Adversarial review (2026-12-18)
+
+Verdict: changes requested (1 blocker, 3 major, 4 minor); all fixed, one rename declined.
+
+| Finding | Resolution |
+| --- | --- |
+| 1 BLOCKER: `yield "a" + x` (and three variants) turned a local abort into a program-wide build failure: the legalization puts an `is_string` test between the string and its reader, which blocked fusing, and the claim check ran before legalization | `fusedInstructions` counts a pure instruction whose value the frame holds as deferrable, so the whole chain runs in its reader's helper; the build checks each legalized generator body (`refuseUnframedGenerator` in `source-dynamic-contracts.ts`, sharing `unframedGeneratorBody`), so a value that survives is the owner's named refusal (abort body). Pinned: the four probes, an uncalled expression, a declaration, and `[x, "q" + x].join()` (refused after legalization, as an abort body) |
+| 2 MAJOR: a rematerialized `string.const` kept its allocation site in every copy; a property-key use retired it, and `compile()` crashed | the producer forks each later copy's site (`forkAllocInInstr`) in the program registry, passed by `prepareWholeProgramAsyncFunctions`. Pinned: one site per copy (unit) and the property-key program (Node agreement) |
+| 3 MAJOR: `arguments.length` in a generator declaration or its default refused (base passed) | the entry's arguments count is one more argument of the body unit, whose context gets an arguments frame holding it; reads by index or of the object still refuse, as "a generator's arguments object". Pinned: declaration, default, expression; the indexed refusal |
+| 4 merge with #8124 (same seam) | merged main after #8124 landed: one `lowerGeneratorClosureStart(statements, self?, functionObject, …)` and one from-ast wrapper serve declarations, expressions and object/class methods; a class method passes its leading function object, a declaration its module home; `tests/issue-8124-ir-generator-methods.test.ts` passes (its refusal now names the first unheld value, `closure`) |
+| 5 `irTypeIsBoolean` between `irTypeEquals`' doc and the function | moved above the doc |
+| 6 header wrap; rename the export | header rewrapped; the rename is declined: #8124 kept `lowerGeneratorClosureStart`, and the merged seam is that function |
+| 7 `: void`; narrating re-export in `boolean-brand.ts` | added; the re-export is gone, callers import from `core/types.ts` |
+| 8 `fusedInstructions` took the whole profile, spread arrays (quadratic), undocumented deferral rule | takes the suspension predicate only, pushes reader indices, documents the rule |

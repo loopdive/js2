@@ -258,7 +258,7 @@ import { emitNumberRemainder } from "./remainder-fast-path.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
 import { isPreparedFallthroughTail, someReturnedValue, statementsThroughReturn } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
-import { enclosingFunctionBody } from "./function-declaration-values.js";
+import { dynamicFunctionObject, enclosingFunctionBody } from "./function-declaration-values.js";
 import * as hoisting from "./function-hoisting.js";
 import * as annexB from "./annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
@@ -2048,6 +2048,7 @@ export function lowerFunctionAstToIr(
 
   // One scope map for params and let/const locals (the selector forbids shadowing), led by (#7844) `new.target`'s.
   const scope = new Map<string, ScopeBinding>(leadingNewTarget(fn, options.resolver, builder));
+  const functionObject = generatorClosures.leadingFunctionObject(fn, builder);
   // #1370 Phase B: synthetic `__self` for instance methods. Must be the
   // first parameter so its SSA index matches the legacy `local 0` slot the
   // pre-allocated typeIdx expects (see `class-bodies.ts:301`). `this` is
@@ -2120,7 +2121,7 @@ export function lowerFunctionAstToIr(
 
   if (eagerGenerator) refuseIrGenerator(name);
   // (#1373b C-1) An async fn needs no prologue: `await` lowers per lane in lower.ts. (#8125) A generator's body is
-  // its body unit's (`lowerGeneratorStart`), whose `gen.start` / `gen.yield` the generator producer splits.
+  // its body unit's (`lowerGeneratorClosureStart`), whose `gen.start` / `gen.yield` the generator producer splits.
   const funcKind = isAsync ? "async" : "regular";
   builder.setFuncKind(funcKind);
 
@@ -2240,8 +2241,14 @@ export function lowerFunctionAstToIr(
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
+  // (#8124) A class method receives its function object; a declaration reads its module home.
   if (isGenerator)
-    lowerGeneratorStart(fn.body, undefined, lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx), cx);
+    lowerGeneratorClosureStart(
+      stmts,
+      undefined,
+      functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx),
+      cx,
+    );
   else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
   checkLogicalVectorConsumption(cx);
@@ -16634,27 +16641,24 @@ function liftClosureBody(
         `ir/from-ast: closure body must be a block (got ${ts.SyntaxKind[body.kind]})`,
       );
     }
-    if (ts.isFunctionExpression(expr) && isSyncGeneratorFunction(expr)) {
-      const host = functionObjectLoweringHost(innerCx);
-      lowerGeneratorStart(body, selfV, functionObjects.functionObjectDynamicValue(selfV, expr, host), innerCx);
+    if (isSyncGeneratorFunction(expr)) {
+      const functionObject = dynamicFunctionObject(builder, selfV, signature);
+      lowerGeneratorClosureStart(body.statements, selfV, functionObject, innerCx);
     } else lowerStatementList(body.statements, innerCx);
   }
 
   return builder.finish(closureSubtype);
 }
 
-/**
- * (#8123, #8125) `generator-closures.ts`: the entry of a generator expression's closure or a generator declaration is
- * done; its body is the generator unit's.
- */
-function lowerGeneratorStart(
-  body: ts.Block,
+/** (#8123, #8124, #8125) `generator-closures.ts`: the entry is bound; the body is the generator unit's. */
+function lowerGeneratorClosureStart(
+  statements: readonly ts.Statement[],
   self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: LowerCtx,
 ): void {
-  generatorClosures.lowerGeneratorClosureStart(body, self, functionObject, cx, {
-    bodyContext: (builder, scope, funcName, argumentsFrame) => ({
+  generatorClosures.lowerGeneratorClosureStart(statements, self, functionObject, cx, {
+    bodyContext: (builder, scope, funcName, argumentsFrame): LowerCtx => ({
       ...cx,
       builder,
       scope,
