@@ -840,7 +840,7 @@ import {
   collectEnumDeclarations,
   isJsEnvironmentPlatformGlobalName,
 } from "./extern-declarations.js"; // (#3272) extracted verbatim
-import { rejectIntlWithoutHost } from "./helpers/host-intl-classes.js"; // (#6986)
+import { rejectIntlWithoutHost } from "./helpers/intl-unavailable.js"; // (#6986)
 import { buildLibDeclIndex } from "./lib-decl-index.js"; // (#4218) syntactic lib walk
 import { typeIsForeignReturnFnctorInstance } from "./fnctor-foreign-return.js"; // (#2071)
 import { typeIsRuntimeKeyedObjectLiteral } from "./object-model/runtime-key-open-object.js"; // (#4526)

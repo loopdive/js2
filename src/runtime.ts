@@ -19,8 +19,6 @@ import type { CompileResult, ImportDescriptor, ImportIntent, ImportPolicy } from
 import { validateExportBoundaryPolicies } from "./boundary-policy.js";
 import type { BoundaryValuePolicy, ExportBoundaryPolicy } from "./boundary-policy.js";
 import { classifyHostImport } from "./host-import-policy.js";
-import { resolveRegExpHostImport } from "./runtime/regexp-host-accelerator.js";
-import * as intlAccel from "./runtime/intl-host-accelerator.js"; // (#6986)
 import {
   createJavaScriptAdapterManifest,
   validateJavaScriptAdapterManifest,
@@ -1408,7 +1406,6 @@ export function buildCompiledAdapterImports(
     ...options,
     ...authority,
     ambientCompatibility: options.ambientCompatibility ?? targetProfile.semanticProviders === "backend-defined",
-    hostAccelerators: options.hostAccelerators ?? targetProfile.accelerators,
   });
 }
 
@@ -3902,9 +3899,6 @@ function resolveImport(
       );
     case "builtin": {
       const name = intent.name;
-      // #1644/#2678: spec BigInt-to-i64 and host Date.parse for wasm:js-string externrefs.
-      if (name === "__date_parse_host") return (s: any): number => Date.parse(s);
-      if (name.startsWith("__regexp_host_")) return resolveRegExpHostImport(name, instanceState)!;
       // Reverse a host-side facade before narrowing externref to a concrete GC representation.
       // A vec mirror may have been mutated by a host Array/TypedArray method;
       // replay its current elements before returning the original vec so the
@@ -4070,7 +4064,6 @@ export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions 
    * derives false for native-first modules from their frozen target profile.
    */
   ambientCompatibility?: boolean;
-  hostAccelerators?: readonly import("./target-profile.js").HostAcceleratorFamily[]; // (#6978) admitted by the binder
   /**
    * Runtime implementation for dynamic eval and new Function (#6779).
    *
@@ -4189,7 +4182,7 @@ export function buildImports(
   for (const imp of manifest) {
     if (imp.module !== "env") continue;
     if (options?.ambientCompatibility === false) {
-      const policy = classifyHostImport(imp, undefined, options?.hostAccelerators);
+      const policy = classifyHostImport(imp);
       if (policy.classification === "unknown") {
         throw new Error(
           `Native-first adapter cannot bind ${imp.module}::${imp.name}: ${policy.reason} ` +
@@ -4205,7 +4198,6 @@ export function buildImports(
     fn =
       domBinding ??
       clockBinding ??
-      intlAccel.intlLocaleMethodImport(imp, options?.hostAccelerators) ??
       resolveImport(
         imp.intent,
         deps,
@@ -4216,12 +4208,7 @@ export function buildImports(
         hostImportCallState.getCaughtException,
       );
 
-    if (intlAccel.isIntlAcceleratedImport(imp, options?.hostAccelerators)) {
-      const [toHost, fromHost, vector] = [_nativeBoundaryToHost, _nativeDynamicFromHost, _nativeBoundaryVector];
-      fn = intlAccel.marshalIntlHostImport(fn, callbackState, toHost, fromHost, _marshalWasmDateForHost, vector); // (#6986)
-    } else {
-      fn = marshalPlatformArgs(imp, fn, callbackState, _nativePrimitiveToHost, _MISS, _maybeWrapCallableUnknownArity);
-    }
+    fn = marshalPlatformArgs(imp, fn, callbackState, _nativePrimitiveToHost, _MISS, _maybeWrapCallableUnknownArity);
     // DOM containment wrapping
     if (options?.domRoot && !domCapabilityRuntime) {
       if (imp.intent.type === "extern_class") {
