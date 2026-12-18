@@ -543,7 +543,7 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
   return (
     resolver?.resolveModuleBinding?.(node)?.type.kind === "dynamic" ||
     realmIntrinsicRead(node, resolver) !== undefined ||
-    resolver?.readsEvalGlobalProperty?.(node) === true ||
+    resolver?.readsScriptVarProperty?.(node) === true ||
     resolver?.unboundGlobalName?.(node) === "global-object"
   );
 }

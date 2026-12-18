@@ -48,6 +48,28 @@ export function scriptBlockFunctions(sourceFiles: readonly ts.SourceFile[]): rea
   return sourceFiles.length === 1 && !ts.isExternalModule(source) ? annexBBlockFunctions(source) : [];
 }
 
+/**
+ * (#8143) The Script's Annex B block functions whose new var binding (`varNames`) is a property of the global object,
+ * as an observed Script `var`'s is (`script-var-properties.ts`): its names, the declarations it `owns`, and the
+ * references it `resolves`, those `blockFunctionReference` gives the var binding.
+ */
+export function blockVarProperties(
+  checker: ts.TypeChecker,
+  script: ts.SourceFile,
+  observed: (name: string) => boolean,
+) {
+  const functions = scriptBlockFunctions([script]);
+  const names = new Set(varNames(functions).filter(observed));
+  return {
+    names,
+    owns: (node: ts.Node) =>
+      ts.isFunctionDeclaration(node) &&
+      functions.some((entry) => entry.declaration === node && names.has(node.name!.text)),
+    resolves: (node: ts.Identifier) =>
+      names.has(node.text) && blockFunctionReference(functions, node, checker.getSymbolAtLocation(node)) === "var",
+  };
+}
+
 /** The block's reused home is safe only while references cannot outlive one entry. */
 function needsPerEntryBlockHome(entry: AnnexBBlockFunction): boolean {
   const { name } = entry.declaration;
@@ -117,19 +139,27 @@ function varNames(functions: readonly AnnexBBlockFunction[]): readonly string[] 
   return [...new Set(fresh.map((entry) => entry.declaration.name.text))];
 }
 
+/** A new var binding's first declaration, which names it (`scriptVarProperties`'s `owns`). */
+function firstDeclaration(functions: readonly AnnexBBlockFunction[], name: string): ts.FunctionDeclaration {
+  return functions.find((entry) => entry.declaration.name.text === name)!.declaration;
+}
+
+/** (#8143) Whether a declaration's var binding is a property of the global object, not a home. */
+export type OwnsVarProperty = (declaration: ts.FunctionDeclaration) => boolean;
+
 /**
  * The startup bindings of the homes, numbered from `firstOrdinal`: each declaration's block binding in source order,
- * then each var binding.
+ * then each var binding, (#8143) which is a Script property with no global where `ownsVar`.
  */
 export function blockFunctionBindings(
   sourceFile: ts.SourceFile,
   sourceId: IrSourceId,
   functions: readonly AnnexBBlockFunction[],
   firstOrdinal: number,
+  ownsVar: OwnsVarProperty = () => false,
 ): IrModuleInitBindingIntent[] {
-  const firstOfEach = varNames(functions).map(
-    (name) => functions.find((entry) => entry.declaration.name.text === name)!.declaration,
-  );
+  const firstOfEach = varNames(functions).map((name) => firstDeclaration(functions, name));
+  const vars = declarationValueBindings(sourceFile, sourceId, firstOfEach, firstOrdinal + functions.length);
   return [
     ...declarationValueBindings(
       sourceFile,
@@ -138,14 +168,19 @@ export function blockFunctionBindings(
       firstOrdinal,
       "block-function",
     ),
-    ...declarationValueBindings(sourceFile, sourceId, firstOfEach, firstOrdinal + functions.length),
+    ...vars.map((binding, index) =>
+      ownsVar(firstOfEach[index]!)
+        ? Object.freeze({ ...binding, objectProperty: true as const, globalBindingId: null })
+        : binding,
+    ),
   ];
 }
 
 /** A declaration's two homes, as from-ast stores them. */
 export interface BlockFunctionHomeRefs {
   readonly block: ModuleBindingGlobal;
-  readonly var: ModuleBindingGlobal | undefined;
+  /** The var binding the evaluation writes: its home, or (#8143) `"property"`, the global object's property. */
+  readonly var: ModuleBindingGlobal | "property" | undefined;
 }
 
 /** The homes of a script's block functions: their globals, and which one a reference means. */
@@ -165,6 +200,7 @@ export function blockFunctionHomes(
   moduleInit: IrUnitId,
   firstOrdinal: number,
   existing: (name: string) => FunctionValueGlobal | undefined,
+  ownsVar: OwnsVarProperty,
 ): BlockFunctionHomes {
   const home = (ordinal: number, adapterName: string) =>
     moduleInitDynamicHome(moduleInit, sourceId, irModuleGlobalBindingId(sourceId, ordinal), adapterName, {
@@ -177,8 +213,12 @@ export function blockFunctionHomes(
       home(firstOrdinal + index, blockHomeName(entry.declaration.name.text, index)),
     ]),
   );
+  const fresh = varNames(functions);
+  const properties = new Set(fresh.filter((name) => ownsVar(firstDeclaration(functions, name))));
   const vars = new Map(
-    varNames(functions).map((name, index) => [name, home(firstOrdinal + functions.length + index, name)]),
+    fresh.flatMap((name, index) =>
+      properties.has(name) ? [] : [[name, home(firstOrdinal + functions.length + index, name)] as const],
+    ),
   );
   const varHome = (name: string) => vars.get(name) ?? existing(name);
   const entryOf = (declaration: ts.FunctionDeclaration) => functions.find((entry) => entry.declaration === declaration);
@@ -187,24 +227,39 @@ export function blockFunctionHomes(
     homesOf: (declaration) => {
       const entry = entryOf(declaration);
       if (!entry) return undefined;
-      const written = entry.writesVar ? varHome(entry.declaration.name.text) : undefined;
-      return { block: blocks.get(entry)!.binding, var: written?.binding };
+      const name = entry.declaration.name.text;
+      const written = !entry.writesVar ? undefined : properties.has(name) ? "property" : varHome(name)?.binding;
+      return { block: blocks.get(entry)!.binding, var: written };
     },
     resolve: (node, symbol) => {
-      // The compiler's checker binds a block function to its block: a reference outside every declaring scope has
-      // no symbol, and is a reference to the global of its name.
-      const own = functions.filter((entry) =>
-        symbol
-          ? symbol.declarations?.includes(entry.declaration)
-          : entry.declaration.name.text === node.text && !boundInEnclosingFunction(node),
-      );
-      if (own.length === 0) return undefined;
-      const covering = own.filter((entry) => node.pos >= entry.scope.pos && node.end <= entry.scope.end);
-      const innermost = covering.sort((a, b) => b.scope.pos - a.scope.pos)[0];
-      if (innermost) return blocks.get(innermost);
+      const reference = blockFunctionReference(functions, node, symbol);
+      if (reference === undefined) return undefined;
+      if (reference !== "var") return blocks.get(reference);
+      if (properties.has(node.text)) return undefined;
       return varHome(node.text) ?? (symbol ? refuse(node.text, "is read where no binding of it exists") : undefined);
     },
   };
+}
+
+/**
+ * The binding a reference to a block function's name means: the block binding of the innermost declaring scope that
+ * contains it, else `"var"`, the var binding; undefined where it names no block function. The compiler's checker binds
+ * a block function to its block: a reference outside every declaring scope has no symbol, and is a reference to the
+ * global of its name.
+ */
+export function blockFunctionReference(
+  functions: readonly AnnexBBlockFunction[],
+  node: ts.Identifier,
+  symbol: ts.Symbol | undefined,
+): AnnexBBlockFunction | "var" | undefined {
+  const own = functions.filter((entry) =>
+    symbol
+      ? symbol.declarations?.includes(entry.declaration)
+      : entry.declaration.name.text === node.text && !boundInEnclosingFunction(node),
+  );
+  if (own.length === 0) return undefined;
+  const covering = own.filter((entry) => node.pos >= entry.scope.pos && node.end <= entry.scope.end);
+  return covering.sort((a, b) => b.scope.pos - a.scope.pos)[0] ?? "var";
 }
 
 /**
@@ -243,6 +298,7 @@ export function scriptBlockFunctionHomes(
     readonly blockFunctions: readonly AnnexBBlockFunction[];
     readonly declarationValues: readonly ValueDeclaration[];
     readonly resolver: { readonly dynamicClosureSignature?: (expression: ts.FunctionLikeDeclaration) => unknown };
+    readonly scriptVarProperties?: { readonly owns: OwnsVarProperty };
   },
   globals: ReadonlyMap<ts.Declaration, FunctionValueGlobal>,
 ): BlockFunctionHomes | undefined {
@@ -274,5 +330,6 @@ export function scriptBlockFunctionHomes(
     identity.moduleInitUnitIdBySourceFile.get(source)!,
     blockFunctionFirstOrdinal(source, contracts.declarationValues, "with-for-in-of-heads"),
     existing,
+    (declaration) => contracts.scriptVarProperties?.owns(declaration) === true,
   );
 }

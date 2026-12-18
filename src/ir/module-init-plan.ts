@@ -81,7 +81,8 @@ export interface BuildIrModuleInitPlanInput {
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
   readonly evalVarProperty?: boolean;
-  readonly scriptVarProperty?: (declaration: ts.VariableDeclaration) => boolean;
+  /** A `var`'s or (#8143) an Annex B block function's var binding is the global object's property. */
+  readonly scriptVarProperty?: (declaration: ts.VariableDeclaration | ts.FunctionDeclaration) => boolean;
   /** (#7372 slice 3) The global object's properties a sloppy write of an undeclared name creates. */
   readonly createdProperties?: readonly string[];
   /** (#8045) The global object's properties the Script's declarations create, in creation order. */
@@ -506,8 +507,11 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ),
   );
   bindings.push(...valueBindings);
+  const { blockFunctions = [], scriptVarProperty } = input;
   const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
-  bindings.push(...blockFunctionBindings(sourceFile, sourceId, input.blockFunctions ?? [], blockFunctionOrdinal));
+  bindings.push(
+    ...blockFunctionBindings(sourceFile, sourceId, blockFunctions, blockFunctionOrdinal, scriptVarProperty),
+  );
 
   const functions = sourceFile.statements.filter(ts.isFunctionDeclaration);
   for (const declaration of collectReassignedTopLevelFunctions(sourceFile, checker)) {

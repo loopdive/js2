@@ -109,6 +109,20 @@ export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] 
   ...["createdProperties", "declaredProperties"].filter((field) => Object.hasOwn(plan, field)),
 ];
 
+/** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
+export function bindsRealm(plan: IrModuleInitPlan): boolean {
+  return (
+    plan.invocation.kind !== "none" ||
+    plan.executable ||
+    plan.bindings.length !== 0 ||
+    plan.liveSeeds.length !== 0 ||
+    plan.evaluations.length !== 0 ||
+    plan.exports.length !== 0 ||
+    plan.createdProperties !== undefined ||
+    plan.declaredProperties !== undefined
+  );
+}
+
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
 export function runsAtStartup(plan: IrModuleInitPlan): boolean {
   return plan.executable && plan.invocation.kind !== "called";

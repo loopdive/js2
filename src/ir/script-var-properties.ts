@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
+import { blockVarProperties } from "./annexb-block-function-values.js";
 import { scriptGlobalDeclarationKeys } from "../shared/eval-declaration-names.js";
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import { isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 import { readsGlobalThisObject } from "./builtin-global-binding.js";
+import { globalObjectEscapesAt, mayBeGlobalFunctionThis } from "./global-object-escape.js";
 import { PROPERTY_DESCRIPTOR_FIELDS } from "./descriptor-literal.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "./fnctor-field-writes.js";
@@ -32,6 +34,7 @@ export function scriptVarProperties(
   const withReceiverSymbols = new Map<string, ts.Symbol>();
   const receiverSymbols = new Set<ts.Symbol>();
   const receiverProperties = new Map<string, boolean>();
+  let blockVars: ReturnType<typeof blockVarProperties> | undefined;
   if (!script.isDeclarationFile) {
     // (#8042) A global eval's var of the same name is the script var's property: it reads and writes its storage.
     const observed = new Set<string>(evalGlobalNames);
@@ -42,6 +45,7 @@ export function scriptVarProperties(
     let scriptEval = false;
     let scriptWith = false;
     let globalDescriptor = false;
+    let globalEscapes = false;
     const keyOf = (expression: ts.Expression | undefined) => {
       const key = expression && skipOuterExpressions(expression);
       if (key && ts.isStringLiteralLike(key)) observed.add(key.text);
@@ -50,12 +54,15 @@ export function scriptVarProperties(
       node.getSourceFile() === script &&
       !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
     const visit = (node: ts.Node): void => {
+      const globalObject =
+        ts.isExpression(node) && (isGlobalObject(node) || readsGlobalThisObject(node, globals.isPristineGlobal));
       if (
-        scriptReceiverWrites &&
-        !globalDescriptor &&
-        ((ts.isExpression(node) && isGlobalObject(node)) || readsGlobalThisObject(node, globals.isPristineGlobal)) &&
-        mayReadDescriptorOperand(node, globals)
-      ) {
+        !globalEscapes &&
+        (globalObject || mayBeGlobalFunctionThis(node)) &&
+        globalObjectEscapesAt(node as ts.Expression)
+      )
+        globalEscapes = true;
+      if (scriptReceiverWrites && !globalDescriptor && globalObject && mayReadDescriptorOperand(node, globals)) {
         globalDescriptor = true;
         for (const key of PROPERTY_DESCRIPTOR_FIELDS) observed.add(key);
       }
@@ -146,7 +153,7 @@ export function scriptVarProperties(
       for (const entry of moduleInitBindings(statement, "with-for-in-of-heads")) {
         if (!("name" in entry)) continue;
         const { name, declaration } = entry;
-        if (dynamicScope || !observed.has(name.text)) continue;
+        if (dynamicScope || !(globalEscapes || observed.has(name.text))) continue;
         if (
           isProvidedGlobalName(name.text) ||
           REALM_GLOBAL_NAMES.has(name.text) ||
@@ -172,6 +179,12 @@ export function scriptVarProperties(
       }
     }
     for (const name of unavailable) names.delete(name);
+    blockVars = blockVarProperties(
+      checker,
+      script,
+      (name) => !dynamicScope && (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
+    );
+    for (const name of blockVars.names) names.add(name);
     for (const declaration of declarations)
       if (!names.has((declaration.name as ts.Identifier).text)) declarations.delete(declaration);
     // ToPropertyDescriptor consults the live object, including fields absent until a write creates them.
@@ -238,10 +251,12 @@ export function scriptVarProperties(
   return {
     source: script,
     names,
-    owns: (declaration: ts.Node) => ts.isVariableDeclaration(declaration) && declarations.has(declaration),
+    owns: (declaration: ts.Node) =>
+      (ts.isVariableDeclaration(declaration) && declarations.has(declaration)) || blockVars?.owns(declaration) === true,
     resolves: (node: ts.Identifier) => {
       if (resolvesImplicit(node)) return true;
       if (!names.has(node.text) || isNonReferenceName(node)) return false;
+      if (blockVars?.resolves(node)) return true;
       const symbol = checker.getSymbolAtLocation(node);
       const resolved = symbol?.declarations;
       if (!resolved?.length) return false;
