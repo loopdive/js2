@@ -21,6 +21,7 @@ import { wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
   KEYED_COLLECTIONS,
+  nativeCollectionMembers,
   type KeyedCollection,
   type KeyedCollectionName,
 } from "../../shared/contracts/keyed-collections.js";
@@ -46,10 +47,7 @@ import {
   REGEXP_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
-  ARRAY_ITERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
-  ITERATOR_OBJECT_KINDS,
-  iteratorPrototypeId,
   GENERATOR_METHOD_IDS,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
@@ -76,6 +74,11 @@ import {
   type NativeRealmProperty,
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  ITERATOR_OBJECT_KINDS,
+  ITERATOR_OBJECT_METHODS,
+  iteratorPrototypeId,
+} from "../../runtime/contracts/iterator-objects.js";
 import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
 const propertiesOf = (intrinsicIds: readonly string[]): readonly NativeRealmProperty[] =>
@@ -261,15 +264,9 @@ export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 /** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
 export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
 export {
-  ARRAY_ITERATION_KINDS,
-  ARRAY_ITERATOR_METHODS,
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
-  COLLECTION_DEFAULT_ITERATION,
-  COLLECTION_ITERATOR_KINDS,
-  ITERATOR_OBJECTS,
   iteratorNextId,
-  iteratorPrototypeId,
   DEFAULT_ITERATORS,
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
@@ -383,12 +380,21 @@ export { TYPED_ARRAY_PROTOTYPE_ID };
 export { TYPED_ARRAY_ID } from "../../runtime/contracts/native-realm-catalog.js";
 export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8070) %TypedArray.prototype%'s methods. */
-export type {
-  ArrayIterationKind,
-  CollectionIteratorKind,
-  IteratorObjectKind,
-  TypedArrayMethod,
-} from "../../runtime/contracts/native-realm-catalog.js";
+export type { TypedArrayMethod } from "../../runtime/contracts/native-realm-catalog.js";
+/** (#8114, #8126) The realm's iterator objects. */
+export {
+  COLLECTION_DEFAULT_ITERATION,
+  COLLECTION_ITERATOR_KINDS,
+  ITERATION_KINDS,
+  ITERATOR_OBJECTS,
+  ITERATOR_OBJECT_KINDS,
+  ITERATOR_OBJECT_METHODS,
+  collectionIteratorKind,
+  iteratorPrototypeId,
+  type CollectionIteratorKind,
+  type IterationKind,
+  type IteratorObjectKind,
+} from "../../runtime/contracts/iterator-objects.js";
 
 /**
  * (#7732, #7934) The primitive kinds whose prototype comes with their realm family rather than as a wrapper's: the kind
@@ -582,15 +588,15 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
 const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
 /** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
 const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
-  KEYED_COLLECTIONS.filter(({ native }) => native.some((method) => method === name));
+  KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
  * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
-  ["arrayIterator", ARRAY_ITERATOR_METHODS],
-  ["collectionIterator", ARRAY_ITERATOR_METHODS],
+  ["arrayIterator", ITERATOR_OBJECT_METHODS],
+  ["collectionIterator", ITERATOR_OBJECT_METHODS],
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
 ];
 /**
@@ -610,7 +616,7 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
-  ...KEYED_COLLECTIONS.flatMap(({ native }) => native),
+  ...KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
   ...FAMILY_PROTOTYPE_METHODS.flatMap(([, methods]) => methods),
 ]);
 

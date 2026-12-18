@@ -8,7 +8,7 @@
  * exhausted iterator reads no length again (V8 re-reads an array-like's).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { ArrayIterationKind } from "./builtin-prototype-keys.js";
+import type { IterationKind } from "./builtin-prototype-keys.js";
 import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
 import { byIndexedFamily, elementAt, iteratedLength, type ElementsOf } from "./dynamic-array-like.js";
 import { createIteratorObject, iteratorObjectNext, type IterationSource } from "./dynamic-iterator-objects.js";
@@ -23,7 +23,7 @@ type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId)
  * no String object's indices through [[Get]].
  */
 export const arrayIteratorMethod =
-  (kind: ArrayIterationKind, elementsOf: ElementsOf): Algorithm =>
+  (kind: IterationKind, elementsOf: ElementsOf): Algorithm =>
   (b, call, result) =>
     elementsOf(b, call, kind).receive(
       (object) => (r) => createArrayIterator(b, object, kind, r),
@@ -35,7 +35,7 @@ export const arrayIteratorMethod =
 export const createArrayIterator = (
   b: ObjectStaticBuilders,
   object: IrValueId,
-  kind: ArrayIterationKind,
+  kind: IterationKind,
   result: IrValueId,
 ): IrInstr[] => createIteratorObject(b, "Array", object, kind, result);
 

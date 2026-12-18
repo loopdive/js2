@@ -9,7 +9,8 @@ import {
   ITERATOR_OBJECT_KINDS,
   iteratorPrototypeId,
   type IteratorObjectKind,
-} from "../../../runtime/contracts/native-realm-catalog.js";
+} from "../../../runtime/contracts/iterator-objects.js";
+import { REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
   ITERATOR_FIELD,
   buildIteratorAdvance,
@@ -80,7 +81,7 @@ const createRow = (kind: IteratorObjectKind) => ({
       mapTypeIdx: dependencies.layouts.propMap.typeIndex,
       initializer,
       prototype: prototype.global,
-      brand: ITERATOR_OBJECTS[kind].brand,
+      brand: REALM_BRAND[ITERATOR_OBJECTS[kind].brand],
     });
   },
 });

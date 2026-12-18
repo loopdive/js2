@@ -161,7 +161,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // the value the frame yields or returns; then whether that resume completed the generator.
   "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
-  // (#8114) A new array iterator over an object, of the kind `selector` (`ARRAY_ITERATION_KINDS`), and (#8126) a new
+  // (#8114) A new array iterator over an object, of the kind `selector` (`ITERATION_KINDS`), and (#8126) a new
   // Map or Set iterator over a collection; an iterator's [[IteratedObject]] (`null` once exhausted), next index and
   // kind; and the write of the first two.
   "js.object.create-array-iterator": declaration("js.object.create-array-iterator", [EXTERNAL, I32], [EXTERNAL]),

@@ -8,7 +8,7 @@ type Member = readonly [name: string, length: number];
  * (#8126) the iteration kinds create an iterator object, `dynamic-collection-iterators.ts`).
  */
 export type CollectionMethod = "add" | "clear" | "delete" | "forEach" | "get" | "has" | "set" | CollectionIterationKind;
-/** (#8126) The methods that create an iterator object, each named by its kind. */
+/** (#8126) The methods that create an iterator object, each named by its kind (`ITERATION_KINDS`). */
 export type CollectionIterationKind = "entries" | "keys" | "values";
 
 /**
@@ -22,8 +22,14 @@ export interface KeyedCollection {
   readonly members: readonly Member[];
   readonly native: readonly CollectionMethod[];
   /** A member that is another member's function object (§24.2.3.8: `Set.prototype.keys` is `values`). */
-  readonly aliases?: readonly (readonly [name: string, target: string])[];
+  readonly aliases?: readonly (readonly [name: string, target: CollectionMethod])[];
 }
+
+/** (#8126) The members of `collection` that have an algorithm, by name: each native method, and an alias of one. */
+export const nativeCollectionMembers = ({ native, aliases = [] }: KeyedCollection) => [
+  ...native.map((name) => [name, name] as const),
+  ...aliases.filter(([, target]) => native.includes(target)),
+];
 
 const LOOKUPS: readonly Member[] = [
   ["delete", 1],

@@ -31,6 +31,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import {
+  COLLECTION_ITERATOR_KINDS,
   FAMILY_PRIMITIVES,
   FUNCTION_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
@@ -105,8 +106,8 @@ export function wellKnownSymbolOf(
  * The built-in objects a realm of `program` holds whose own property under a well-known symbol (§20.4.2) the realm
  * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. Function.prototype is on
  * every function's chain, so it counts wherever a value may be a function. (#8119) A default iterator
- * (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s, (#8126) Map.prototype's
- * and Set.prototype's) is held wherever the program reads @@iterator, so no walk for that key finds its owner unanswered.
+ * (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever the
+ * program reads @@iterator, so no walk for that key finds its owner unanswered.
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,
@@ -120,8 +121,13 @@ export function unheldSymbolKeyOwners(
   const iteratorTag = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
   const generatorFunctionTag =
     holdsFamily(program, "generator") && admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [];
+  // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
+  const iterableCollections =
+    holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
+      ? COLLECTION_ITERATOR_KINDS.map((name) => `%${name}.prototype%`)
+      : [];
   return new Map<WellKnownSymbolName, readonly string[]>([
-    ["iterator", string],
+    ["iterator", [...string, ...iterableCollections]],
     ["toStringTag", [...iteratorTag, ...generatorFunctionTag]],
     ["unscopables", array],
     ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],

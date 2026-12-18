@@ -17,10 +17,11 @@ sprint: current
 related: [8114, 8119, 8121, 7933, 8097, 8083]
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts
-  # 2026-12-18 (#8126): +50 lines. `ITERATOR_OBJECTS` (the iterator objects' prototype, tag, brand and create
-  # contract, one row per family), the two brands, the collection iterator kinds and their default kinds, the
-  # Map/Set rows of `DEFAULT_ITERATORS`, `arrayIteratorRows` generalised to `iteratorObjectRows`, and the appended
-  # selectors. The rows belong beside their family's rows; splitting the catalog's family rows is #7976.
+  # 2026-12-18 (#8126): +9 lines. `iteratorNextId`, the Map/Set rows of `DEFAULT_ITERATORS`, `arrayIteratorRows`
+  # generalised to `iteratorObjectRows`, the iterator brands and the appended selectors; the iterator objects' table,
+  # kinds and ids moved out to `iterator-objects.ts` (review finding 8).
+import-cycles-allow:
+  - ir->runtime: 22 # 2026-12-18 (#8126): builtin-prototype-keys.ts re-exports the new src/runtime/contracts/iterator-objects.ts, the iterator objects' contract moved out of the catalog, which the IR already imports.
 ---
 
 # #8126 — Map and Set iterator objects on the Prepared path
@@ -60,11 +61,16 @@ String iterators are the next slice (below).
     `native-realm-iterators.ts`; the slot contracts become `js.object.iterator-{object,index,kind,advance}`; one
     create row per family (`createRow(kind)`: `js.object.create-{array,map,set}-iterator`, each with its prototype and
     brand). The backend reserves the carrier where any iterator prototype is held.
-- **Catalog:** `ITERATOR_OBJECTS` (Array, Map, Set: prototype, tag, brand, create contract); `arrayIteratorRows`
+- **Contract module** `src/runtime/contracts/iterator-objects.ts` (new): `ITERATOR_OBJECTS` (Array, Map, Set:
+  prototype, tag, brand key, create contract), `ITERATION_KINDS` / `IterationKind` / `ITERATOR_OBJECT_METHODS` (were
+  `ARRAY_ITERATION_KINDS` / `ArrayIterationKind` / `ARRAY_ITERATOR_METHODS`), the collection kinds and their default
+  kinds, `iteratorPrototypeId`.
+- **Catalog:** `arrayIteratorRows`
   becomes `iteratorObjectRows(kind)`; brands `mapIterator`, `setIterator`; `DEFAULT_ITERATORS` gains Map.prototype →
   `entries`, Set.prototype → `values` (`COLLECTION_DEFAULT_ITERATION`); `entries`/`keys`/`values` become native
   members of Map and Set (`KEYED_COLLECTIONS`); new selectors appended at the end of `NATIVE_INTRINSIC_SELECTORS`.
-- **Requirements:** each iterator family is held by its create contract or a member read (`iteratorObjectIds(kind)`).
+- **Requirements:** each iterator family is held by its create contract or a member read of its prototype or `next`
+  (`iteratorObjectIds(kind)`); %IteratorPrototype% and its accessors come with it (`base`) but hold no family.
 - **Algorithms:** `dynamic-iterator-objects.ts` (new) holds the one `next` (`iteratorObjectNext`) over an
   `IterationSource` (seek the next position from the index, the key and the value there), the kind results and
   `createIteratorObject`, lifted out of `dynamic-array-iterators.ts`, which keeps only the array source.
@@ -75,14 +81,23 @@ String iterators are the next slice (below).
 - **GetIterator:** `iterationByMethod` (`dynamic-for-of.ts`) runs Map.prototype's `entries` and Set.prototype's
   `values` in place on a collection of their brand (CreateMapIterator / CreateSetIterator, then the protocol, whose
   `next` runs in place); `created` is one helper for the array and collection cases.
-- **Gating** (`source-plain-objects.ts`): `collectionIterator` is held wherever the program holds the collection
-  family (any iteration of a collection, including Array.from and constructors, needs it); its @@iterator reads add
-  `entries`/`values` to the method values, as #8119 did for arrays. The iterator prototypes are `WHOLE_INTRINSICS`,
-  so `"next" in o` keeps its certain miss; `unheldSymbolKeyOwners` drops Map/Set.prototype's @@iterator.
+- **Gating** (`source-plain-objects.ts`): `collectionIterator` is held where the program names `Map` or `Set` (not a
+  weak collection alone) and may iterate one: a for-of, a spread, an array pattern, a `yield*`, a collection or
+  TypedArray constructed from an argument, `from`, `entries`/`keys`/`values`, or @@iterator (whose reads add
+  `entries`/`values` to the method values, as #8119 did for arrays). Otherwise Map.prototype's and Set.prototype's
+  @@iterator stay unheld owners (`unheldSymbolKeyOwners`), base's named abort. The iterator prototypes are
+  `WHOLE_INTRINSICS`, so `"next" in o` keeps its certain miss. IteratorClose of a default array walk looks for a
+  `return` on %IteratorPrototype% wherever any iterator family holds it (`DEFAULT_ITERATOR_ROOTS`).
+- **Rungs:** `nativeCollectionMembers` (`keyed-collections.ts`) gives an alias of a native method (`Set.prototype.keys`)
+  a rung of its own name over the target's algorithm.
+- **Array walks** (`elementAt`, `dynamic-array-like.ts`): a default iterator's element read takes the realm array's
+  own-element path (`js.object.try-array-index-read`) before ToString + [[Get]], as the direct for-of does.
 - **Tag:** `ITERATOR_TAGS` (`dynamic-object-tag.ts`) gains the Map and Set iterator tags from `ITERATOR_OBJECTS`.
 - **Acceptance.** Correctness: `tests/issue-8126-ir-collection-iterators.test.ts` (Node agreement);
   family census with no pass → not-pass; the ES5 guard with no pass → not-pass. Code quality: one carrier, one
   `next`, one create row factory and one prototype-row factory for all three families; no copy of the array code.
+  Each family's `next` is still inlined at every protocol step; one shared function per family is #8127
+  (`plan/issues/8127-ir-shared-iterator-next.md`).
 
 ## Next slice
 

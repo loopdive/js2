@@ -8,10 +8,11 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
-  ARRAY_ITERATION_KINDS,
-  ARRAY_ITERATOR_METHODS,
+  ITERATION_KINDS,
+  ITERATOR_OBJECT_METHODS,
   ITERATOR_OBJECTS,
-  type ArrayIterationKind,
+  REALM_BRAND,
+  type IterationKind,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
@@ -24,16 +25,16 @@ import { realmCall } from "./dynamic-realm-calls.js";
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
 import { CARRIER, booleanConst, booleanOf, numberConst } from "./dynamic-value-types.js";
 
-const [NEXT] = ARRAY_ITERATOR_METHODS;
+const [NEXT] = ITERATOR_OBJECT_METHODS;
 
 /** A new iterator object of `family` over `object`, of the kind `kind`, into `result`. */
 export const createIteratorObject = (
   b: ObjectStaticBuilders,
   family: IteratorObjectKind,
   object: IrValueId,
-  kind: ArrayIterationKind,
+  kind: IterationKind,
   result: IrValueId,
-): IrInstr[] => b.selectorCall(ITERATOR_OBJECTS[family].create, [object], ARRAY_ITERATION_KINDS.indexOf(kind), result);
+): IrInstr[] => b.selectorCall(ITERATOR_OBJECTS[family].create, [object], ITERATION_KINDS.indexOf(kind), result);
 
 /** Where the next value of an iterator over `object` is: the next `position` at or after `index`, if one is `found`. */
 export interface Seek {
@@ -54,7 +55,7 @@ export interface IterationSource {
 }
 
 /** The result of a step of the kind `kind`: the key, the value, or both in a new Array. */
-function kindResult(b: ObjectStaticBuilders, kind: ArrayIterationKind, key: Arm, value: Arm): Arm {
+function kindResult(b: ObjectStaticBuilders, kind: IterationKind, key: Arm, value: Arm): Arm {
   if (kind === "keys") return key;
   if (kind === "values") return value;
   return (r) => {
@@ -72,13 +73,13 @@ function kindResult(b: ObjectStaticBuilders, kind: ArrayIterationKind, key: Arm,
 }
 
 /** `arm` of the kind the iterator's selector `kind` names, each kind's arm guarded by it; the last one unguarded. */
-function byKind(b: ObjectStaticBuilders, kind: IrValueId, arm: (kind: ArrayIterationKind) => Arm): Arm {
-  const [last, ...rest] = [...ARRAY_ITERATION_KINDS].reverse();
+function byKind(b: ObjectStaticBuilders, kind: IrValueId, arm: (kind: IterationKind) => Arm): Arm {
+  const [last, ...rest] = [...ITERATION_KINDS].reverse();
   return rest.reduce<Arm>(
     (otherwise, each) => (r) => {
       const [code, is] = [b.fresh(), b.fresh()];
       return [
-        i32Const(ARRAY_ITERATION_KINDS.indexOf(each), code),
+        i32Const(ITERATION_KINDS.indexOf(each), code),
         booleanOf("i32.eq", kind, code, is),
         b.branch(is, arm(each), otherwise, r, CARRIER),
       ];
@@ -151,5 +152,5 @@ export function iteratorObjectNext(
     ];
   };
   const { brand, tag } = ITERATOR_OBJECTS[source.family];
-  return requireReceiverBrand(b, call, brand, tag, NEXT, whole, result);
+  return requireReceiverBrand(b, call, REALM_BRAND[brand], tag, NEXT, whole, result);
 }

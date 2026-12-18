@@ -27,7 +27,7 @@ import {
   ITERATOR_PROTOTYPE_ID,
   REALM_BRAND,
   TYPED_ARRAY_PROTOTYPE_ID,
-  type ArrayIterationKind,
+  type IterationKind,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
 import {
@@ -230,7 +230,7 @@ function iterationByMethod(
   const byRecord = (iterator: Arm): Arm => byProtocol(b, instr, what, iterated, () => recordOf(b, iterator));
   const fromMethod: Arm = (r) => iteratorFromMethod(b, instr, what, object, method, r);
   const created =
-    (family: IteratorObjectKind, kind: ArrayIterationKind): Arm =>
+    (family: IteratorObjectKind, kind: IterationKind): Arm =>
     (r) =>
       createIteratorObject(b, family, object, kind, r);
   // (#8126) A collection's default iterator is created in place on a collection of its kind; either way the iterator

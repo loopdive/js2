@@ -24,6 +24,16 @@ import {
 } from "../../shared/contracts/realm-species.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 import {
+  COLLECTION_DEFAULT_ITERATION,
+  COLLECTION_ITERATOR_KINDS,
+  ITERATION_KINDS,
+  ITERATOR_OBJECTS,
+  ITERATOR_OBJECT_KINDS,
+  ITERATOR_OBJECT_METHODS,
+  iteratorPrototypeId,
+  type IteratorObjectKind,
+} from "./iterator-objects.js";
+import {
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
@@ -347,7 +357,7 @@ export const REALM_BRAND = {
    * kernel aborts a read of it (`source-function-object-bodies.ts`).
    */
   generatorFunction: 0x100000,
-  /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[ArrayIterationKind]]. */
+  /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[IterationKind]]. */
   arrayIterator: 0x1000000,
   /** (#8126) A Map iterator's and a Set iterator's slots, as an array iterator's (`realm-iterator-bodies.ts`). */
   mapIterator: 0x2000000,
@@ -356,61 +366,10 @@ export const REALM_BRAND = {
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
-/**
- * (#8114) §23.1.5: %ArrayIteratorPrototype%, and the kinds of an array iterator ([[ArrayIterationKind]]), each named
- * by the Array.prototype and %TypedArray%.prototype method that creates one; a kind's index is its selector. (#8126) A
- * Map or Set iterator has the same kinds (§24.1.5.1, §24.2.5.1: `key`, `value`, `key+value`).
- */
-export const ARRAY_ITERATION_KINDS = ["keys", "values", "entries"] as const;
-/** %ArrayIteratorPrototype%'s methods, and (#8126) %MapIteratorPrototype%'s and %SetIteratorPrototype%'s. */
-export const ARRAY_ITERATOR_METHODS = ["next"] as const;
-export type ArrayIterationKind = (typeof ARRAY_ITERATION_KINDS)[number];
-/**
- * (#8126) The realm's iterator objects, each a `$RealmIterator` (`realm-iterator-bodies.ts`) branded by its family: the
- * prototype's name, its @@toStringTag, the brand, and the contract that creates one with that prototype.
- */
-export const ITERATOR_OBJECTS = {
-  Array: {
-    prototype: "ArrayIteratorPrototype",
-    tag: "Array Iterator",
-    brand: REALM_BRAND.arrayIterator,
-    create: "js.object.create-array-iterator",
-  },
-  Map: {
-    prototype: "MapIteratorPrototype",
-    tag: "Map Iterator",
-    brand: REALM_BRAND.mapIterator,
-    create: "js.object.create-map-iterator",
-  },
-  Set: {
-    prototype: "SetIteratorPrototype",
-    tag: "Set Iterator",
-    brand: REALM_BRAND.setIterator,
-    create: "js.object.create-set-iterator",
-  },
-} as const;
-export type IteratorObjectKind = keyof typeof ITERATOR_OBJECTS;
-export const ITERATOR_OBJECT_KINDS = Object.keys(ITERATOR_OBJECTS) as readonly IteratorObjectKind[];
-/** The iterator objects of the keyed collections that are not weak, by the collection's name. */
-export const COLLECTION_ITERATOR_KINDS = ["Map", "Set"] as const satisfies readonly IteratorObjectKind[];
-export type CollectionIteratorKind = (typeof COLLECTION_ITERATOR_KINDS)[number];
-/** The kind of each collection's default iterator, the method its @@iterator holds ({@link DEFAULT_ITERATORS}). */
-export const COLLECTION_DEFAULT_ITERATION = { Map: "entries", Set: "values" } as const satisfies Record<
-  CollectionIteratorKind,
-  ArrayIterationKind
->;
-/** The catalog id of the prototype of the iterator objects of `kind`, and of its `next`. */
-export const iteratorPrototypeId = (kind: IteratorObjectKind): string => `%${ITERATOR_OBJECTS[kind].prototype}%`;
+/** The catalog id of `next` of the iterator objects of `kind`. */
 export const iteratorNextId = (kind: IteratorObjectKind): string =>
-  realmMethodId(ITERATOR_OBJECTS[kind].prototype, ...ARRAY_ITERATOR_METHODS);
+  realmMethodId(ITERATOR_OBJECTS[kind].prototype, ...ITERATOR_OBJECT_METHODS);
 export const ARRAY_ITERATOR_PROTOTYPE_ID = iteratorPrototypeId("Array");
-/** The realm contracts over an iterator object's private slots, shared by every kind. */
-export const ITERATOR_SLOT_CONTRACTS = Object.freeze([
-  "js.object.iterator-object",
-  "js.object.iterator-index",
-  "js.object.iterator-kind",
-  "js.object.iterator-advance",
-] as const);
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
   "push",
@@ -431,7 +390,7 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "slice",
   "reverse",
   "sort",
-  ...ARRAY_ITERATION_KINDS,
+  ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
@@ -568,9 +527,9 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
-  ArrayIteratorPrototype: ARRAY_ITERATOR_METHODS,
-  MapIteratorPrototype: ARRAY_ITERATOR_METHODS,
-  SetIteratorPrototype: ARRAY_ITERATOR_METHODS,
+  ArrayIteratorPrototype: ITERATOR_OBJECT_METHODS,
+  MapIteratorPrototype: ITERATOR_OBJECT_METHODS,
+  SetIteratorPrototype: ITERATOR_OBJECT_METHODS,
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
 };
@@ -1539,13 +1498,13 @@ function generatorRows(): NativeRealmIntrinsic[] {
 function iteratorObjectRows(kind: IteratorObjectKind): NativeRealmIntrinsic[] {
   const { prototype, tag } = ITERATOR_OBJECTS[kind];
   const requires = ["RequireInternalSlot", ...(kind === "Array" ? ["TypedArrayLength"] : []), "CreateIterResultObject"];
-  const next = ARRAY_ITERATOR_METHODS.map((name): Method => [name, 0, requires]);
+  const next = ITERATOR_OBJECT_METHODS.map((name): Method => [name, 0, requires]);
   return [
     ordinaryObject(
       iteratorPrototypeId(kind),
       ITERATOR_PROTOTYPE_ID,
       [...methodProperties(prototype, next), toStringTag(tag)],
-      ARRAY_ITERATOR_METHODS,
+      ITERATOR_OBJECT_METHODS,
     ),
     ...members(prototype, next),
   ].map((row) => ({ ...row, heldWith: row.id }));

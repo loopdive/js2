@@ -18,9 +18,9 @@ import {
 } from "../../shared/contracts/keyed-collections.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
+  collectionIteratorKind,
   realmMethodId,
-  type ArrayIterationKind,
-  type CollectionIteratorKind,
+  type IterationKind,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -195,9 +195,9 @@ const forEach: Algorithm = (b, collection, { instr, receiver, args }, result) =>
  * method names. Only a collection that is not weak has them (`KEYED_COLLECTIONS`' `native`).
  */
 const iterate =
-  (kind: ArrayIterationKind): Algorithm =>
+  (kind: IterationKind): Algorithm =>
   (b, collection, { receiver }, result) =>
-    createIteratorObject(b, collection.name as CollectionIteratorKind, receiver, kind, result);
+    createIteratorObject(b, collectionIteratorKind(collection.name), receiver, kind, result);
 
 const ALGORITHMS: Readonly<Record<CollectionMethod, Algorithm>> = {
   add: put,

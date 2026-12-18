@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
-import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
+import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
@@ -317,10 +317,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "collection")
       ? KEYED_COLLECTIONS.flatMap((collection) =>
-          collection.native.map((name) =>
+          nativeCollectionMembers(collection).map(([name, method]) =>
             identityRung(
-              realmMethodId(`${collection.name}.prototype`, name),
-              (b, call, r) => collectionMethod(b, collection, name, call, r),
+              realmMethodId(`${collection.name}.prototype`, method),
+              (b, call, r) => collectionMethod(b, collection, method, call, r),
               { name },
             ),
           ),

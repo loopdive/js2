@@ -4,8 +4,11 @@
 // %MapIteratorPrototype%.next and %SetIteratorPrototype%.next step it over the live entries in insertion order, and a
 // for-of, Array.from, TypedArray or collection constructor over a Map or Set runs it by the protocol (#8083 refused
 // `new Int8Array(new Set(…))` by name before).
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
+import { programObjects } from "../src/ir/source-plain-objects.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
@@ -31,6 +34,30 @@ out += Object.keys(r).join("") + r.done;`,
       ),
     SLOW,
   );
+
+  it(
+    "Set.prototype.keys, the alias of values, is called by its own name",
+    () => agreesWithNode(`var out = "" + new Set([1]).keys().next().value;`),
+    SLOW,
+  );
+
+  it("holds the iterators only where a Map or a Set is named and a program may iterate one", () => {
+    const holds = (source: string) => {
+      const ast = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
+      return programObjects(ast.sourceFiles, false, {
+        isPristineGlobal: pristineBuiltinGlobal(ast.checker, ast.sourceFiles),
+        foldsBuiltinMember: foldsBuiltinMember(ast.checker, ast.sourceFiles),
+      }).realmFamilies.has("collectionIterator");
+    };
+    const array = "var a = [1, 2]; var t = 0;";
+    expect(holds(`var m = new Map(); m.set(1, 2); ${array} for (var i = 0; i < a.length; i++) t += a[i];`)).toBe(false);
+    expect(holds(`var w = new WeakMap(); ${array} for (var x of a) t += x; var [p] = a;`)).toBe(false);
+    expect(holds(`var m = new Map(); ${array} for (var x of a) t += x;`)).toBe(true);
+    expect(holds(`var s = new Set(); var [p] = s;`)).toBe(true);
+    expect(holds(`var s = new Set(); var k = s.keys();`)).toBe(true);
+    expect(holds(`var m = new Map(); var b = Array.from(m);`)).toBe(true);
+    expect(holds(`var s = new Set([1]);`)).toBe(true);
+  });
 
   it(
     "for-of, Array.from and the constructors iterate a Map or Set, seeing entries added and passing over removed ones",

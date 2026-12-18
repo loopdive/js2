@@ -17,7 +17,6 @@ import {
   iteratorNextId,
   OBJECT_PROTOTYPE_ID,
   realmMethodId,
-  type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { arrayIteratorNext } from "./dynamic-array-iterators.js";
@@ -26,7 +25,7 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { attempt, callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsIteratorPrototype, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
@@ -190,21 +189,21 @@ export function closeIterator(
 }
 
 /** The first prototype on a default array iterator's chain that each family holds, in the order of the chain. */
-const DEFAULT_ITERATOR_ROOTS: readonly (readonly [family: RealmFamily, id: string])[] = [
-  ["arrayIterator", ARRAY_ITERATOR_PROTOTYPE_ID],
-  ["generator", ITERATOR_PROTOTYPE_ID],
-  ["object", OBJECT_PROTOTYPE_ID],
+const DEFAULT_ITERATOR_ROOTS: readonly (readonly [holds: (program: LegalizationProgram) => boolean, id: string])[] = [
+  [(program) => holdsFamily(program, "arrayIterator"), ARRAY_ITERATOR_PROTOTYPE_ID],
+  [holdsIteratorPrototype, ITERATOR_PROTOTYPE_ID],
+  [(program) => holdsFamily(program, "object"), OBJECT_PROTOTYPE_ID],
 ];
 
 /**
  * IteratorClose of a default array iterator, which this lowering never builds (it walks the indices in its place): a
  * `return` the iterator inherits is one on %ArrayIteratorPrototype%'s chain where the program holds (#8119) array
- * iterators, %IteratorPrototype%'s where it holds generators, Object.prototype's alone where it holds neither, and none
- * where it cannot obtain the root either (it holds no Object family). Its call needs the iterator object: a `return`
- * there is the run-time abort, else the close does nothing.
+ * iterators, %IteratorPrototype%'s where it holds another iterator family (generators, (#8126) Map and Set iterators),
+ * Object.prototype's alone where it holds none, and none where it cannot obtain the root either (it holds no Object
+ * family). Its call needs the iterator object: a `return` there is the run-time abort, else the close does nothing.
  */
 export function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
-  const id = DEFAULT_ITERATOR_ROOTS.find(([family]) => holdsFamily(b.program, family))?.[1];
+  const id = DEFAULT_ITERATOR_ROOTS.find(([holds]) => holds(b.program))?.[1];
   if (id === undefined) return undefined;
   const [prototype, inherited] = [b.fresh(), b.fresh()];
   const key = namedKey(b, "return");
