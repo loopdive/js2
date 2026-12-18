@@ -2,7 +2,8 @@
 import {
   assertPreparedIrAsyncRuntimeCurrent,
   awaitedOperand,
-  planReturnEntries,
+  frameBindsResume,
+  frameEntries,
   planSuspendOperand,
   PLAN_FUNC_KIND,
 } from "../../../ir/runtime/async-attachment.js";
@@ -13,7 +14,7 @@ import type {
 import type { IrAsyncPlan, IrAsyncSuspendTerminator } from "../../../ir/core/async-plan.js";
 import { irCallableBindingKey } from "../../../ir/core/callable-bindings.js";
 import { irTypeEquals } from "../../../ir/core/types.js";
-import type { IrInstr, IrValueId } from "../../../ir/core/nodes.js";
+import type { IrInstr } from "../../../ir/core/nodes.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import { emitPreparedFrame } from "../../../runtime/wasmgc/async/prepared-async-frame-engine.js";
 import { emitPreparedGeneratorFrame } from "../../../runtime/wasmgc/frame/prepared-generator-frame-engine.js";
@@ -214,27 +215,9 @@ function frameStates<S extends PreparedFrameSuspendEdge>(
 ): PreparedFramePlan<S>["states"] {
   const { semantic, values, typeOf, conversion, get } = m;
   const handlers = new Map(semantic.handlers.map((handler) => [handler.id, handler] as const));
-  const restores = new Map<number, Set<number>>();
-  const returnTo = planReturnEntries(semantic);
-  const restoreAt = (state: number, live: readonly IrValueId[]): void => {
-    const restore = restores.get(state) ?? new Set<number>();
-    for (const id of live) {
-      typeOf(Number(id));
-      restore.add(Number(id));
-    }
-    restores.set(state, restore);
-  };
-  for (const state of semantic.states) {
-    const term = state.terminator;
-    if (term.kind !== "suspend") continue;
-    const next = semantic.states[Number(term.resume.state)];
-    if (next?.resume?.value !== term.resume.value || next.resume.source !== "fulfilled")
-      fail("unsupported suspend edge");
-    restoreAt(Number(term.resume.state), term.live);
-    // A `return(v)` enters its return entry directly, which restores what the suspend kept.
-    const returned = returnTo.get(term.resume.state);
-    if (returned !== undefined) restoreAt(Number(returned), term.live);
-  }
+  const entries = frameEntries(semantic);
+  if (entries.unsupported.length) fail("unsupported suspend edge");
+  for (const live of entries.restores.values()) for (const id of live) typeOf(Number(id));
   const directTarget = (id: number): number => {
     if (!semantic.states[id] || semantic.states[id]!.resume) fail("invalid direct successor");
     return id;
@@ -253,8 +236,7 @@ function frameStates<S extends PreparedFrameSuspendEdge>(
     }
     let resume: PreparedFrameOperation | undefined;
     if (state.resume) {
-      // A catch entry continues the activation that threw, whose values are still in its locals.
-      if ((state.resume.source === "rejected") === restores.has(index)) fail("unbound resume state");
+      if (!frameBindsResume(state, entries)) fail("unbound resume state");
       const id = Number(state.resume.value);
       const convert = conversion(ext, typeOf(id));
       resume = (e) => {
@@ -300,10 +282,10 @@ function frameStates<S extends PreparedFrameSuspendEdge>(
     const handler = state.handler === undefined ? undefined : handlers.get(state.handler);
     return {
       id: index,
-      restore: [...(restores.get(index) ?? [])],
+      restore: [...(entries.restores.get(state.id) ?? [])].map(Number),
       ...(resume ? { resume } : {}),
       ...(handler ? { catchTo: Number(handler.entry) } : {}),
-      ...(returnTo.has(state.id) ? { returnTo: Number(returnTo.get(state.id)) } : {}),
+      ...(entries.returnTo.has(state.id) ? { returnTo: Number(entries.returnTo.get(state.id)) } : {}),
       body(e) {
         for (const op of body) op(e);
       },

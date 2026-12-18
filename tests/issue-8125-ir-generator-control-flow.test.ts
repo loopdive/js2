@@ -204,8 +204,7 @@ var out = typeof held + typeof legalized + typeof indexed;`;
       expect((await abortBodies(program, runnerOptions())).sort()).toEqual([
         "<module-init>__closure_2: ir/from-ast: <module-init>__closure_2__generator: its frame cannot hold value 3 of type string",
         "indexed: ir/from-ast: a generator's arguments object (indexed)",
-        // (#8128) The producer takes the legalization's branches apart; the string they compute stays unheld.
-        "legalized: legalized__generator: its frame cannot hold value 121 of type string",
+        // (#8137) `legalized` is held: the string its legalization computes fuses into its reader's helper.
       ]);
     },
     SLOW,

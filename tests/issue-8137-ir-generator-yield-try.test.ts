@@ -14,7 +14,7 @@ import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
 import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalization.js";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -54,6 +54,13 @@ describe("#8137 the state graph's handlers", () => {
     expect(entry(caught!.entry).handler).toBe(final!.id);
     const suspend = states.find((state) => state.terminator.kind === "suspend" && state.handler !== undefined)!;
     expect(suspend.terminator).toMatchObject({ rejected: { kind: "handler", handler: caught!.id } });
+  });
+
+  it("protects a return entry by the handler around its finally, not by the handler of the yield that needs it", () => {
+    const { states, handlers } = plan(`function* g() { try { try { yield 1; } catch (e) {} } finally {} }`);
+    const final = handlers.find((handler) => handler.returnEntry !== undefined)!;
+    expect(final.parent).toBeNull();
+    expect(states.find((state) => state.id === final.returnEntry)!.handler).toBeUndefined();
   });
 
   it("refuses a generator suspend whose throw would leave its resumed state's handler", () => {
@@ -156,6 +163,39 @@ var out = r.join();`,
         true,
         runnerOptions(),
       ),
+    SLOW,
+  );
+
+  it(
+    "a bare return inside try/finally in a script, a catch body that concatenates its binding",
+    async () =>
+      agreesWithNode(
+        `var r = [];
+function show(o) { return String(o.value) + (o.done ? "!" : ""); }
+function* a(t) { try { yield 1; if (t) return; yield 2; } finally { r.push("af"); } yield 3; }
+var it = a(true); r.push(show(it.next()), show(it.next()));
+function* b() { for (var i = 0; i < 3; i++) { try { if (i == 1) return; yield i; } finally { r.push("bf" + i); } } }
+it = b(); r.push(show(it.next()), show(it.next()));
+function* c() { try { yield 0; } catch (e) { var n = 1; r.push("a" + n + e); } }
+it = c(); it.next(); it.throw("x");
+var out = r.join();`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+});
+
+describe("#8137 a switch clause that reads an earlier clause's lexical binding", () => {
+  it(
+    "is refused, in a generator and in a function, since a dispatch into that clause skips the declaration",
+    async () => {
+      for (const fn of [
+        "function* g(t) { switch (t) { case 0: let s = 5; yield s; case 1: yield s + 1; } }\ng(0).next();",
+        "function g(t) { switch (t) { case 0: let s = 5; case 1: return s + 1; } }\ng(0);",
+      ])
+        await abortsAtRunTime(fn, runnerOptions());
+    },
     SLOW,
   );
 });
