@@ -60,8 +60,7 @@ function compileOptions(options) {
   return {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
-    platform: "node",
+    target: "standalone",
     ...options,
   };
 }

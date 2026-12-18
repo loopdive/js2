@@ -210,8 +210,7 @@ async function runFile({ file, sourcePath, implementationPath, implementationExp
     compiled = await compileProject(driverPath, {
       allowJs: true,
       skipSemanticDiagnostics: true,
-      target: "gc",
-      platform: "node",
+      target: "standalone",
     });
   } catch (error) {
     compiled = { success: false, errors: [{ message: recordError(error) }] };

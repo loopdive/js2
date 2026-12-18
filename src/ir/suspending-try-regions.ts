@@ -8,11 +8,16 @@
  * its state in a `goto` that updates the phi. A `finally` is a join whose carried values are the completion record (a
  * code and a value): every way into it (normal end, `return`, `break`/`continue` past it, a throw, a `return(v)`)
  * arrives with its own code, and after the `finally` body the code selects the continuation.
+ *
+ * (#8139) A `yield*`'s yield of its inner iterator's result object (a `gen.yield` with a `delegation`) is protected by
+ * a handler of its own, whose entry and return entry deliver `throw(e)` and `return(v)` to the inner iterator instead
+ * of the generator.
  */
 
 import { enclosingHandler, type IrAsyncResumeValue } from "./core/async-plan.js";
-import { irVal, type IrInstr, type IrInstrTry, type IrLabelId, type IrValueId } from "./nodes.js";
+import { irVal, type IrInstr, type IrInstrGenYield, type IrInstrTry, type IrLabelId, type IrValueId } from "./nodes.js";
 import type { GraphHandler, GraphState } from "./suspending-state-graph.js";
+import { RESUME_MODE } from "../shared/contracts/frame-auxiliaries.js";
 import {
   I32,
   Join,
@@ -126,6 +131,32 @@ export abstract class TryRegionGraph extends StateGraphCore {
     this.enter(exit);
   }
 
+  /**
+   * (#8139) A `yield*`'s yield of its inner result object (`suspend`), whose resumption a handler of its own protects:
+   * `next(v)`, `throw(e)` (the handler's entry) and `return(v)` (its return entry) each write the value they send and
+   * their resume mode to the delegation's slots, then continue after it.
+   */
+  protected delegate(delegation: NonNullable<IrInstrGenYield["delegation"]>, suspend: () => void): void {
+    const outer = this.handler;
+    const handler = this.newHandler(outer, true);
+    const slots = this.slots;
+    this.handler = handler.id;
+    suspend();
+    this.handler = outer;
+    const exit = new Join();
+    const entries = [
+      [this.current!, RESUME_MODE.next],
+      [handler.entry, RESUME_MODE.throw],
+      [handler.returnEntry!, RESUME_MODE.return],
+    ] as const;
+    for (const [entry, mode] of entries) {
+      this.writeSlot(delegation.receivedSlot, this.enterHandler(entry, slots));
+      this.writeSlot(delegation.modeSlot, this.constant({ kind: "i32", value: mode }, I32));
+      this.arrive(exit);
+    }
+    this.enter(exit);
+  }
+
   /** A handler of the region inside `parent`'s, whose entries bind the thrown value or (`returns`) `return(v)`'s. */
   private newHandler(parent: number | null, returns: boolean): GraphHandler {
     const handler: GraphHandler = {
@@ -153,7 +184,7 @@ export abstract class TryRegionGraph extends StateGraphCore {
     if (final) final.returnEntry ??= this.handlerEntry("returned", final.parent);
   }
 
-  /** Continue in a handler's entry, with the slots of the region's head; returns the value it binds. */
+  /** Continue in a handler's (or a resumed) entry, with the slots of the region's head; returns the value it binds. */
   private enterHandler(entry: GraphState, slots: SlotValues): IrValueId {
     this.slots = new Map(slots);
     this.moveTo(entry);

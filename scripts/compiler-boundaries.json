@@ -365,6 +365,11 @@
         "src/backend/wasmgc/program/receiver-helper-sites.ts",
         "src/backend/wasmgc/program/receiver-layout-bodies.ts",
         "src/backend/wasmgc/program/receiver-layout.ts",
+        "src/backend/wasmgc/program/bound-groups.ts",
+        "src/backend/wasmgc/program/cursor-method-tags.ts",
+        "src/backend/wasmgc/program/method-region.ts",
+        "src/backend/wasmgc/program/outlined-method-region.ts",
+        "src/backend/wasmgc/program/own-layout-read.ts",
         "src/backend/wasmgc/program/receiver-paths.ts",
         "src/backend/wasmgc/program/receiver-writes.ts",
         "src/backend/wasmgc/program/native-string-values.ts",
@@ -2684,6 +2689,31 @@
     },
     {
       "path": "src/backend/wasmgc/program/receiver-layout.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/bound-groups.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/cursor-method-tags.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/method-region.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/outlined-method-region.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/own-layout-read.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -19714,6 +19744,16 @@
     },
     {
       "path": "src/shared/contracts/reflect-methods.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/intl-services.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/realm-method.ts",
       "state": "clean",
       "layer": "foundation"
     },

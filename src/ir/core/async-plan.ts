@@ -135,6 +135,8 @@ export interface IrAwaitSuspend extends IrSuspendBase {
 export interface IrYieldSuspend extends IrSuspendBase {
   readonly cause: "yield";
   readonly yielded: IrValueId;
+  /** (#8139) A `yield*`'s: `yielded` is the inner iterator's result object, which `next` answers as it is. */
+  readonly delegated?: true;
 }
 
 /**
