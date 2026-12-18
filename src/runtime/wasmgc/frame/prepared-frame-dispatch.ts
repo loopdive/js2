@@ -150,6 +150,11 @@ export function preflightFrameLayout(plan: FramePlan, r: PreparedFrameCommonReso
   };
   for (const state of plan.states) {
     const term = state.terminator;
+    for (const routed of [state.catchTo, state.returnTo]) {
+      if (routed === undefined) continue;
+      target(routed);
+      if (!plan.states[routed]!.resume) throw new Error("prepared frame routes to a state without a resume operation");
+    }
     if (term.kind === "suspend") target(term.next);
     if (term.kind === "goto") target(term.target);
     if (term.kind === "branch") {
@@ -260,10 +265,14 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
       const value = planValue(plan, id)!;
       return value.param === undefined ? [get(0), get(local(id)), store(fieldOf(value))] : [];
     });
+  const throwTag: Instr = { op: "throw", tagIdx: bound.tag };
+  const caught = plan.states.filter((state) => state.catchTo !== undefined);
+  // (#8137) With handlers, a delivered throw is thrown inside the dispatch, so that the catch below routes it.
+  const delivered = caught.length ? [get(0), field(4), throwTag] : [get(0), field(4), set(reason), ...k.reject];
   const arms = plan.states.map((state) => {
     const body: Instr[] = state.restore.flatMap(hydrate);
     if (state.resume) {
-      body.push(...whenEquals([get(0), field(2)], THROW_MODE, [get(0), field(4), set(reason), ...k.reject]));
+      body.push(...whenEquals([get(0), field(2)], THROW_MODE, delivered));
       state.resume(operation(body));
     }
     state.body(operation(body));
@@ -271,7 +280,7 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
     if (term.kind === "resolve") k.resolve(term.value, operation(body));
     else if (term.kind === "reject") {
       term.reason(operation(body));
-      body.push({ op: "throw", tagIdx: bound.tag });
+      body.push(throwTag);
     } else if (term.kind === "goto") body.push(...k.cell.write(term.target), { op: "br", depth: 1 });
     else if (term.kind === "branch") {
       term.condition(operation(body));
@@ -283,15 +292,29 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
     return whenEquals(k.cell.read, state.id, body);
   });
   const dispatch: Instr[] = [{ op: "loop", blockType: empty, body: [...arms.flat(), { op: "unreachable" }] }];
+  // (#8137) A throw in a protected state re-enters the dispatch at its catch entry, which reads the value as its resume.
+  const routes = caught.flatMap((state) =>
+    whenEquals(k.cell.read, state.id, [
+      get(0),
+      get(reason),
+      store(1),
+      get(0),
+      constant(RESUME_MODE.next),
+      store(2),
+      ...k.cell.write(state.catchTo!),
+      { op: "br", depth: 2 },
+    ]),
+  );
+  const guarded = buildStandardTryTable(empty, dispatch, [
+    { kind: "catch", tagIdx: bound.tag, payloadType: ext, body: [set(reason), ...routes, ...k.reject] },
+    ...k.catches,
+  ]);
   return {
     locals,
     body: [
       ...plan.values.filter((v) => v.param !== undefined).flatMap((v) => hydrate(v.id)),
       ...k.prologue,
-      buildStandardTryTable(empty, dispatch, [
-        { kind: "catch", tagIdx: bound.tag, payloadType: ext, body: [set(reason), ...k.reject] },
-        ...k.catches,
-      ]),
+      caught.length ? { op: "loop", blockType: empty, body: [guarded] } : guarded,
     ],
   };
 }

@@ -3,7 +3,7 @@
 import type { IrBindingId } from "../../shared/contracts/ir-identity.js";
 import type { IrInstr } from "../core/nodes.js";
 import { irTypeEquals } from "../core/types.js";
-import { planSuspendOperand } from "../core/async-plan.js";
+import { planReturnEntries, planSuspendOperand } from "../core/async-plan.js";
 import { irCallableBindingKey } from "../core/callable-bindings.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -142,16 +142,13 @@ export class FrameOperations<B extends FrameBridge> {
   }
   states(): void {
     const semantic = this.runtime.plan;
-    const resumes = new Set<number>();
+    // (#8137) A resumed state, or a return entry; a catch entry binds a throw of the activation it continues.
+    const resumes = new Set<number>([...planReturnEntries(semantic).values()].map(Number));
     for (const state of semantic.states)
       if (state.terminator.kind === "suspend") {
         const term = state.terminator;
         const next = semantic.states[Number(term.resume.state)];
-        if (
-          term.rejected.kind !== "reject" ||
-          next?.resume?.source !== "fulfilled" ||
-          next.resume.value !== term.resume.value
-        )
+        if (next?.resume?.source !== "fulfilled" || next.resume.value !== term.resume.value)
           gap("unsupported suspend edge", Number(state.id));
         resumes.add(Number(term.resume.state));
         for (const id of term.live) {
@@ -176,7 +173,7 @@ export class FrameOperations<B extends FrameBridge> {
         this.convert(this.type(Number(update.value), index), this.type(Number(update.target), index), index);
       }
       if (state.resume) {
-        if (state.resume.source !== "fulfilled" || !resumes.has(index)) gap("unbound resume state", index);
+        if ((state.resume.source === "rejected") === resumes.has(index)) gap("unbound resume state", index);
         this.convert(ext, this.type(Number(state.resume.value), index), index);
       }
       const term = state.terminator;

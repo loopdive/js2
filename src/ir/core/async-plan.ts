@@ -68,7 +68,8 @@ export interface IrAsyncResumeValue {
   /** Successor-defined result of the preceding fulfillment/rejection edge. */
   readonly value: IrValueId;
   readonly type: IrType;
-  readonly source: "fulfilled" | "rejected";
+  /** (#8137) `returned`: a generator's `return(v)`, delivered at a handler's return entry. */
+  readonly source: "fulfilled" | "rejected" | "returned";
 }
 
 /**
@@ -89,13 +90,22 @@ export interface IrAsyncState {
   readonly resume?: IrAsyncResumeValue;
   readonly body: readonly IrInstr[];
   readonly updates?: readonly IrAsyncSpillUpdate[];
+  /** (#8137) The handler a throw from this state's body enters; absent: the throw completes the plan. */
+  readonly handler?: IrAsyncHandlerId;
   readonly terminator: IrAsyncTerminator;
 }
 
+/**
+ * A protected region's handler: a throw inside the region enters `entry`, which binds the thrown value. (#8137) In a
+ * generator plan, a `return(v)` delivered at a resume inside the region enters the `returnEntry` of the innermost
+ * handler that has one (a `finally`, which runs before the generator completes), binding `v`; with none, the generator
+ * completes with `v`.
+ */
 export interface IrAsyncHandler {
   readonly id: IrAsyncHandlerId;
   readonly kind: "catch";
   readonly entry: IrAsyncStateId;
+  readonly returnEntry?: IrAsyncStateId;
   readonly parent: IrAsyncHandlerId | null;
 }
 
@@ -118,7 +128,10 @@ export interface IrAwaitSuspend extends IrSuspendBase {
   readonly awaited: IrValueId;
 }
 
-/** A `yield`; generator plans only. `next(v)` follows `resume`, `throw(e)` follows `rejected`. */
+/**
+ * A `yield`; generator plans only. `next(v)` follows `resume`, `throw(e)` follows `rejected`, (#8137) whose handler is
+ * the resumed state's, and `return(v)` enters that handler's return entry ({@link IrAsyncHandler}).
+ */
 export interface IrYieldSuspend extends IrSuspendBase {
   readonly cause: "yield";
   readonly yielded: IrValueId;
@@ -171,6 +184,35 @@ export function planSuspendOperand(
 ): IrValueId {
   if (kind === "async-function") return awaitedOperand(terminator, refuse);
   return terminator.cause === undefined ? refuse("await") : suspendOperand(terminator);
+}
+
+/** (#8137) The return entry a generator's `return(v)` enters inside `handler`'s region: its own or an ancestor's. */
+export function handlerReturnEntry(
+  handlers: ReadonlyMap<IrAsyncHandlerId, IrAsyncHandler>,
+  handler: IrAsyncHandlerId | null | undefined,
+): IrAsyncStateId | undefined {
+  const visited = new Set<IrAsyncHandlerId>();
+  for (let cursor = handler ?? null; cursor !== null && !visited.has(cursor); ) {
+    visited.add(cursor);
+    const current = handlers.get(cursor);
+    if (!current) return undefined;
+    if (current.returnEntry !== undefined) return current.returnEntry;
+    cursor = current.parent;
+  }
+  return undefined;
+}
+
+/** (#8137) Each resumed state at which a `return(v)` enters a return entry, and that entry ({@link IrAsyncHandler}). */
+export function planReturnEntries(plan: IrAsyncPlan): ReadonlyMap<IrAsyncStateId, IrAsyncStateId> {
+  const handlers = new Map(plan.handlers.map((handler) => [handler.id, handler] as const));
+  const states = new Map(plan.states.map((state) => [state.id, state] as const));
+  const entries = new Map<IrAsyncStateId, IrAsyncStateId>();
+  for (const { terminator } of plan.states) {
+    if (terminator.kind !== "suspend") continue;
+    const entry = handlerReturnEntry(handlers, states.get(terminator.resume.state)?.handler);
+    if (entry !== undefined) entries.set(terminator.resume.state, entry);
+  }
+  return entries;
 }
 
 export interface IrAsyncGotoTerminator {

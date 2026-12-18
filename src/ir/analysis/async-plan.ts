@@ -476,6 +476,19 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
         );
       }
     }
+    // (#8137) A generator's frame delivers `throw(e)` at the resumed state, inside that state's handler.
+    if (terminator.kind === "suspend" && plan.kind === "generator") {
+      const rejectedTo = terminator.rejected.kind === "handler" ? terminator.rejected.handler : undefined;
+      if (rejectedTo !== states.get(terminator.resume.state)?.handler)
+        addError(errors, "invalid-suspend", `state ${state.id} rejects outside its resumed state's handler`, state.id);
+    }
+    if (state.handler !== undefined && !handlers.has(state.handler))
+      addError(
+        errors,
+        "unknown-handler",
+        `state ${state.id} is protected by unknown handler ${state.handler}`,
+        state.id,
+      );
     abiChecks.resolve(state, values);
     for (const edge of stateEdges(state, handlers)) {
       if (!states.has(edge.target)) {
@@ -502,6 +515,10 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
     } else if (state.resume?.source !== "rejected") {
       addError(errors, "invalid-handler", `catch handler ${handler.id} must enter a rejected-value state`);
     }
+    if (handler.returnEntry !== undefined && plan.kind !== "generator")
+      addError(errors, "invalid-handler", `handler ${handler.id} of an async plan has a return entry`);
+    else if (handler.returnEntry !== undefined && states.get(handler.returnEntry)?.resume?.source !== "returned")
+      addError(errors, "invalid-handler", `handler ${handler.id} must return into a returned-value state`);
     if (handler.parent !== null && !handlers.has(handler.parent)) {
       addError(errors, "unknown-handler", `handler ${handler.id} has unknown parent ${handler.parent}`);
     }

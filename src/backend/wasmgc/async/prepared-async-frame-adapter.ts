@@ -2,6 +2,7 @@
 import {
   assertPreparedIrAsyncRuntimeCurrent,
   awaitedOperand,
+  planReturnEntries,
   planSuspendOperand,
   PLAN_FUNC_KIND,
 } from "../../../ir/runtime/async-attachment.js";
@@ -12,7 +13,7 @@ import type {
 import type { IrAsyncPlan, IrAsyncSuspendTerminator } from "../../../ir/core/async-plan.js";
 import { irCallableBindingKey } from "../../../ir/core/callable-bindings.js";
 import { irTypeEquals } from "../../../ir/core/types.js";
-import type { IrInstr } from "../../../ir/core/nodes.js";
+import type { IrInstr, IrValueId } from "../../../ir/core/nodes.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import { emitPreparedFrame } from "../../../runtime/wasmgc/async/prepared-async-frame-engine.js";
 import { emitPreparedGeneratorFrame } from "../../../runtime/wasmgc/frame/prepared-generator-frame-engine.js";
@@ -68,7 +69,7 @@ function frameOwner(
     semantic.kind !== kind ||
     fn.funcKind !== PLAN_FUNC_KIND[kind] ||
     semantic.entry !== 0 ||
-    semantic.handlers.length ||
+    (semantic.handlers.length && kind !== "generator") ||
     currentRuntime.states.length !== semantic.states.length
   )
     fail("unsupported state graph");
@@ -212,23 +213,27 @@ function frameStates<S extends PreparedFrameSuspendEdge>(
   suspend: (term: IrAsyncSuspendTerminator, edge: PreparedFrameSuspendEdge) => S,
 ): PreparedFramePlan<S>["states"] {
   const { semantic, values, typeOf, conversion, get } = m;
+  const handlers = new Map(semantic.handlers.map((handler) => [handler.id, handler] as const));
   const restores = new Map<number, Set<number>>();
+  const returnTo = planReturnEntries(semantic);
+  const restoreAt = (state: number, live: readonly IrValueId[]): void => {
+    const restore = restores.get(state) ?? new Set<number>();
+    for (const id of live) {
+      typeOf(Number(id));
+      restore.add(Number(id));
+    }
+    restores.set(state, restore);
+  };
   for (const state of semantic.states) {
     const term = state.terminator;
     if (term.kind !== "suspend") continue;
     const next = semantic.states[Number(term.resume.state)];
-    if (
-      term.rejected.kind !== "reject" ||
-      next?.resume?.value !== term.resume.value ||
-      next.resume.source !== "fulfilled"
-    )
+    if (next?.resume?.value !== term.resume.value || next.resume.source !== "fulfilled")
       fail("unsupported suspend edge");
-    const restore = restores.get(Number(term.resume.state)) ?? new Set<number>();
-    for (const id of term.live) {
-      typeOf(Number(id));
-      restore.add(Number(id));
-    }
-    restores.set(Number(term.resume.state), restore);
+    restoreAt(Number(term.resume.state), term.live);
+    // A `return(v)` enters its return entry directly, which restores what the suspend kept.
+    const returned = returnTo.get(term.resume.state);
+    if (returned !== undefined) restoreAt(Number(returned), term.live);
   }
   const directTarget = (id: number): number => {
     if (!semantic.states[id] || semantic.states[id]!.resume) fail("invalid direct successor");
@@ -248,7 +253,8 @@ function frameStates<S extends PreparedFrameSuspendEdge>(
     }
     let resume: PreparedFrameOperation | undefined;
     if (state.resume) {
-      if (state.resume.source !== "fulfilled" || !restores.has(index)) fail("unbound resume state");
+      // A catch entry continues the activation that threw, whose values are still in its locals.
+      if ((state.resume.source === "rejected") === restores.has(index)) fail("unbound resume state");
       const id = Number(state.resume.value);
       const convert = conversion(ext, typeOf(id));
       resume = (e) => {
@@ -291,10 +297,13 @@ function frameStates<S extends PreparedFrameSuspendEdge>(
       default:
         return fail(`unsupported terminator ${term.kind}`);
     }
+    const handler = state.handler === undefined ? undefined : handlers.get(state.handler);
     return {
       id: index,
       restore: [...(restores.get(index) ?? [])],
       ...(resume ? { resume } : {}),
+      ...(handler ? { catchTo: Number(handler.entry) } : {}),
+      ...(returnTo.has(state.id) ? { returnTo: Number(returnTo.get(state.id)) } : {}),
       body(e) {
         for (const op of body) op(e);
       },

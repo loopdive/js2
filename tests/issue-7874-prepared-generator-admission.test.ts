@@ -63,7 +63,6 @@ numbers();`,
     async () => {
       // (#8125) The producer runs on the body unit as it is lowered, so its refusal is the declaration's, by name.
       const producer = "ir/from-ast: g__generator: the generator producer cannot represent its body";
-      expect(await refusal(`export function* g(a) { try { yield 1; } finally {} } g(1);`)).toContain(producer);
       expect(await refusal(`export function* g(a) { yield* [1, 2]; } g(1);`)).toContain(producer);
       const sent = `export function* g() { yield arguments[0]; }`;
       const name = "ir/from-ast: a generator's arguments object (g)";

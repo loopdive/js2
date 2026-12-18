@@ -3,8 +3,8 @@
 // #8128 — generator bodies that branch and loop on the Prepared path: the generator producer takes the body's blocks
 // and its `if`, loops, labelled blocks, `switch`, `break`/`continue` and `return` apart into plan states joined by
 // `goto` and `branch`; a slot whose value differs where edges meet becomes a phi that each arriving `goto` writes
-// through its updates. A `yield` is an expression whose value `next(v)` sends. A `yield` inside a `try` still refuses
-// by name: its generator is the run-time abort, never the program's build.
+// through its updates. A `yield` is an expression whose value `next(v)` sends. (#8137) A `yield*` still refuses by
+// name: its generator is the run-time abort, never the program's build.
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -131,11 +131,11 @@ var out = r.join() + "/" + all(w(3)) + "/" + all(v(0)) + "/" + all(v(1));`,
   );
 
   it(
-    "a yield inside a try refuses by name as its generator's abort body, called or nested in an uncalled function",
+    "a yield* refuses by name as its generator's abort body, called or nested in an uncalled function",
     async () => {
       const program = `var log = "";
-function outer() { return function* () { try { yield 1; } finally { log += "f"; } }; }
-function* g() { try { yield 1; } finally { log += "f"; } }
+function outer() { return function* () { yield* [1]; log += "f"; }; }
+function* g() { yield* [1]; log += "f"; }
 var out = "ok" + log;`;
       await agreesWithNode(program, true, runnerOptions());
       expect((await abortBodies(program, runnerOptions())).sort()).toEqual([

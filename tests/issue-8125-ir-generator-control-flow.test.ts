@@ -82,9 +82,9 @@ describe("#8125 the generator producer's native frame shapes", () => {
     expect(sites.every((site) => site !== undefined && allocations.resolve(site) !== null)).toBe(true);
   });
 
-  it("runs a top-level throw in its helper, and ends the block in the reject of the thrown value", () => {
+  it("(#8137) ends the state of a top-level throw in the reject of the thrown value, with no helper of its own", () => {
     expect(produced('function* g(n: number) { throw "x"; }')).toEqual({
-      helpers: ["string.const+coerce.to_externref", "throw"],
+      helpers: ["string.const+coerce.to_externref"],
       values: ["externref", "f64", "externref", "externref"],
       final: "reject",
     });
@@ -195,7 +195,7 @@ var out = all(g(1, 2, 3)) + all(d(undefined, 2)) + all(e()) + all(e(1, 2));`,
   it(
     "a body the producer or the frame does not take refuses by name: its generator is the run-time abort",
     async () => {
-      const program = `function* branch(x) { try { yield 1; } catch (e) {} }
+      const program = `function* branch(x) { yield* [x]; }
 var held = function* (x) { var s = typeof x; yield 1; yield s; };
 function* legalized(x) { yield [x, "q" + x].join(); }
 function* indexed(a) { yield arguments[0]; }
