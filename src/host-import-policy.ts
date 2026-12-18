@@ -173,9 +173,8 @@ function retired(reason: string): HostImportPolicy {
 
 /**
  * (#6979, #5385) Named regime gaps: host imports that are still the ONLY
- * implementation of a construct on the native regime. `scripts/check-host-import-policy.ts`
- * holds the explicit name ceiling so a new one cannot slip in unreviewed; each
- * would be a #5385 regime slice to close. None is left: `shared-array-buffer`
+ * implementation of a construct on the native regime; each would be a #5385
+ * regime slice to close (the ceiling script left with the JS host mode, #8110). None is left: `shared-array-buffer`
  * closed with #7011's native provider, `temporal-strings` with #7012's
  * in-module helpers, and `eager-generator-buffer` (the `__gen_*` /
  * `__create_generator` eager host buffer, #680) with #7010, which made a
