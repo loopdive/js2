@@ -450,7 +450,8 @@ import {
   moduleInitContainsNestedVar,
   type ScriptVarModel,
 } from "../shared/var-declaration-lists.js";
-import { closedWithEnvironment, emitPreparedWithWrites, preparedWithWrites } from "./lowering/with-statement.js";
+import { closedWithEnvironment } from "./lowering/with-statement.js";
+import * as objectEnvironments from "./lowering/object-environment.js";
 import { emitLogicalSelect, literalLogicalTruth } from "./logical-select.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
@@ -2518,6 +2519,7 @@ function accumulateDenseReduction(
 
 function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx: LowerCtx): boolean {
   const s = stmts[i]!;
+  if (lowerObjectEnvironmentStatement(s, cx)) return false;
   if (ts.isVariableStatement(s)) {
     lowerVarDecl(s, cx);
     return false;
@@ -3147,6 +3149,8 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
   readonly logicalVectorTypes?: AstToIrOptions["logicalVectorTypes"];
   readonly logicalVectorConsumed?: Set<ts.Node>;
   readonly scope: Map<string, ScopeBinding>;
+  /** The innermost `with` statement's object Environment Record the code being lowered runs in (Prepared lane). */
+  readonly objectEnvironment?: ObjectEnvironment;
   readonly funcName: string;
   readonly ownerUnitId: IrUnitId;
   // Slice 14 (#1228) — `null` means the enclosing function is void.
@@ -5044,6 +5048,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   // decides the value representation, so the asserted type cannot change the
   // emitted bytes. Paired with the matching `isPhase1Expr` arm in select.ts:
   // selector claim ⇔ lowering parity.
+  const environmentReference = lowerObjectEnvironmentExpression(expr, cx);
+  if (environmentReference !== undefined) return environmentReference;
   const typeErasedOperand = unwrapTypeErasedExpression(expr);
   if (typeErasedOperand) return lowerExpr(typeErasedOperand, cx, hint);
   const nativeBuffer = tryLowerNativeBufferOperation(expr, cx);
@@ -10439,25 +10445,40 @@ function lowerDynamicMemberCompound(
   if (cx.resolver?.dynamicCompoundMemberWrites?.() !== true) return undefined;
   const member = dynamicMember(lhs, recv, cx);
   if (member === undefined) return undefined;
-  return lowerCarrierCompound(lhs, token, rhs, member, cx);
+  return lowerCarrierCompound(lhs, token, rhs, memberReference(member, cx), cx);
+}
+
+/** A dynamic member as a {@link objectEnvironments.CarrierReference}: its `[[Get]]` and its `[[Set]]`. */
+function memberReference(
+  member: NonNullable<ReturnType<typeof dynamicMember>>,
+  cx: LowerCtx,
+): objectEnvironments.CarrierReference {
+  return {
+    read: () => cx.builder.emitDynMemberGet(member.target, member.key),
+    write: (value) => cx.builder.emitDynMemberSet(member.target, member.key, value, member.sloppy),
+  };
+}
+
+/** A mapped parameter's cell as a {@link objectEnvironments.CarrierReference}. */
+function parameterReference(cell: IrValueId, cx: LowerCtx): objectEnvironments.CarrierReference {
+  return {
+    read: () => argumentObject.readParameter(cell, cx.builder),
+    write: (value) => argumentObject.writeParameter(cell, value, cx.builder),
+  };
 }
 
 function lowerCarrierCompound(
   lhs: ts.Expression,
   token: ts.SyntaxKind,
   rhs: ts.Expression | null,
-  member: NonNullable<ReturnType<typeof dynamicMember>> | { cell: IrValueId },
+  reference: objectEnvironments.CarrierReference,
   cx: LowerCtx,
 ): UpdatedValues {
   refuseBigIntDynamicOperand(cx, lhs, ...(rhs === null ? [] : [rhs]));
-  const old =
-    "cell" in member
-      ? argumentObject.readParameter(member.cell, cx.builder)
-      : cx.builder.emitDynMemberGet(member.target, member.key);
+  const old = reference.read();
   const step =
     rhs === null ? dynamicIncrement(old, token, cx) : { old, ...dynamicCompoundStep(token, old, lhs, rhs, cx) };
-  if ("cell" in member) argumentObject.writeParameter(member.cell, step.stored, cx.builder);
-  else cx.builder.emitDynMemberSet(member.target, member.key, step.stored, member.sloppy);
+  reference.write(step.stored);
   return step;
 }
 
@@ -10503,6 +10524,7 @@ function lowerStatementMutation(expression: ts.Expression, cx: LowerCtx): boolea
   const expr = peelParensExpr(expression);
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerStatementMutation(expr, cx));
+  if (lowerObjectEnvironmentExpression(expr, cx) !== undefined) return true;
   if (ts.isBinaryExpression(expr)) {
     const op = expr.operatorToken.kind;
     if (op === ts.SyntaxKind.EqualsToken) {
@@ -11010,7 +11032,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const counterSlot = cx.builder.declareSlot("__forin_i", { kind: "i32" });
   // The loop keeps the key in a slot of its own only where the head names no binding (`forInHead`).
   const keySlot =
-    head.target || head.lexical
+    head.target || head.lexical || head.throughRecords
       ? undefined
       : cx.builder.declareSlot(`__forin_${head.name.text}`, { kind: "externref" });
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
@@ -11032,9 +11054,10 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const headIsDynamicCarrier = !headIsHostString && cx.resolver?.dynamicCarrierIsExternref?.() === true;
   // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
   // store refuses the externref by name.
-  const keyType = (head.target || head.lexical) && headIsDynamicCarrier ? irDynamic() : externref;
-  if (head.lexical && !headIsDynamicCarrier)
-    demoteToLegacy("body-shape-rejected", "for-in lexical binding requires dynamic key representation");
+  const keyType =
+    (head.target || head.lexical || head.throughRecords) && headIsDynamicCarrier ? irDynamic() : externref;
+  if ((head.lexical || head.throughRecords) && !headIsDynamicCarrier)
+    demoteToLegacy("body-shape-rejected", "for-in lexical or with-record binding requires dynamic key representation");
   lowerCountedLoop(stmt, cx, {
     cond: () => cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32),
     step: (bodyCx) => {
@@ -11055,6 +11078,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
       const liveBody = cx.builder.collectBodyInstrs(() => {
         if (lexical) bindLexicalForInKey(lexical, head.name.text, key, cx.builder, bodyCx.scope);
+        else if (head.throughRecords) objectEnvironmentPut(head.name, bodyCx)!(key);
         else if (head.target)
           storeIdentifierWrite(head.name, head.target, { source: head.name, lower: () => key }, bodyCx);
         lowerStmt(stmt.statement, bodyCx);
@@ -11087,7 +11111,8 @@ function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
 
 /**
  * (#7377) A Prepared head writes its script binding or an existing writable local. A function's `var` declaration
- * must have joined function-entry hoisting. The ordinary selector can still issue a loop-private slot.
+ * must have joined function-entry hoisting. The ordinary selector can still issue a loop-private slot. (#8135) A
+ * `var` or name head the active `with` records resolve writes through them (`throughRecords`).
  */
 function forInHead(
   stmt: ts.ForInStatement,
@@ -11096,8 +11121,17 @@ function forInHead(
   readonly name: ts.Identifier;
   readonly target: IdentifierWriteTarget | undefined;
   readonly lexical?: LexicalForInHead;
+  readonly throughRecords?: true;
 } {
   const init = stmt.initializer;
+  const headName = ts.isVariableDeclarationList(init) ? init.declarations[0]?.name : init;
+  if (
+    cx.objectEnvironment &&
+    headName &&
+    ts.isIdentifier(headName) &&
+    objectEnvironments.referenceRecords(headName, cx.objectEnvironment).length > 0
+  )
+    return { name: headName, target: undefined, throughRecords: true };
   if (ts.isVariableDeclarationList(init)) {
     const { declaration, name, lexical } = forInDeclaration(stmt, init, !!cx.unselected, cx.funcName);
     if (lexical) return { name, target: undefined, lexical };
@@ -11706,7 +11740,7 @@ function lowerForInitializer(initializer: ts.ForInitializer, cx: LowerCtx): void
     // The flags carry let/const-ness (already validated by the selector).
     const synthStmt = ts.factory.createVariableStatement(undefined, initializer);
     if (cx.sourceMap) cx.sourceMapState!.synthetic.set(synthStmt, { cause: initializer, role: "binding-scaffold" });
-    lowerVarDecl(synthStmt, cx);
+    if (!lowerObjectEnvironmentStatement(synthStmt, cx)) lowerVarDecl(synthStmt, cx);
   } else {
     void lowerExpr(initializer, cx, irVal({ kind: "f64" }));
   }
@@ -12428,6 +12462,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
     annexB.evaluateBlockFunctionCell(stmt, blockCx);
     return;
   }
+  if (lowerObjectEnvironmentStatement(stmt, cx)) return;
   if (ts.isVariableStatement(stmt)) {
     lowerVarDecl(stmt, cx);
     return;
@@ -12551,31 +12586,15 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
     withNodeSourceSite(cx, stmt, () => lowerWithStatement(stmt, cx));
     return;
   }
-  const writes = cx.resolver?.dynamicCompoundMemberWrites?.()
-    ? preparedWithWrites(stmt.statement, !!cx.moduleBindings && functionObjects.onPreparedDynamicLane(cx.resolver))
-    : undefined;
-  if (writes) {
-    emitPreparedWithWrites(
-      lowerDynamicStoreOperand(stmt.expression, cx),
-      writes,
-      cx.builder,
-      (expr) => lowerDynamicStoreOperand(expr, cx),
-      (write, member) => lowerCarrierCompound(write.name, write.op, write.rhs, member, cx),
-      (write) => {
-        const outer = { ...cx, scope: new Map(cx.scope) };
-        if ("expr" in write) lowerStatementMutation(write.expr, outer);
-        else lowerIdentifierAssignment(write.name, write.initializer, outer);
-        joinScopeStringEncodingFacts(cx.scope, [cx.scope, outer.scope]);
-      },
-      (name) =>
-        cx.moduleBindings !== undefined &&
-        !cx.scope.has(name.text) &&
-        !resolvesToSourceBinding(name) &&
-        cx.resolver?.withFallbackIsGlobalProperty?.(name, stmt) === true,
-    );
-    if (writes.exit && ts.isBreakOrContinueStatement(writes.exit)) lowerBreakContinueStatement(writes.exit, cx);
+  const refusal = functionObjects.onPreparedDynamicLane(cx.resolver)
+    ? objectEnvironments.objectEnvironmentBodyRefusal(stmt)
+    : "the lane has no object environments";
+  if (refusal === undefined) {
+    lowerObjectEnvironmentBody(stmt, cx);
     return;
   }
+  if (!ts.isObjectLiteralExpression(stmt.expression))
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: with statement in ${cx.funcName}: ${refusal}`);
   const closed = closedWithEnvironment(stmt, cx.builder, cx.funcName, cx.unselected, (literal) =>
     lowerObjectLiteral(literal, cx),
   );
@@ -12583,6 +12602,93 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
     ...cx,
     scope: new Map<string, ScopeBinding>([...cx.scope, ...closed.fields]),
   });
+}
+
+// ---------------------------------------------------------------------------
+// Object Environment Records (`lowering/object-environment.ts`)
+// ---------------------------------------------------------------------------
+
+type ObjectEnvironment = objectEnvironments.ObjectEnvironment<Map<string, ScopeBinding>>;
+
+/**
+ * The body under a new record. Its scope drops every name a reference resolves through the records
+ * ({@link lowerObjectEnvironmentExpression}), so no other lowering reads the binding past them directly, and binds the
+ * binding object for a closure the body creates to capture.
+ */
+function lowerObjectEnvironmentBody(stmt: ts.WithStatement, cx: LowerCtx): void {
+  const target = lowerDynamicStoreOperand(stmt.expression, cx);
+  const bindingObject = objectEnvironments.bindingObjectOf(cx.builder, target);
+  const objectEnvironment: ObjectEnvironment = {
+    statement: stmt,
+    bindingObject,
+    entryScope: cx.scope,
+    outer: cx.objectEnvironment,
+  };
+  const scope = withoutConsultingNames(cx.scope, stmt.statement, objectEnvironment);
+  scope.set(objectEnvironments.bindingObjectName(objectEnvironments.recordDepth(cx.objectEnvironment)), {
+    kind: "local",
+    value: bindingObject,
+    type: irDynamic(),
+  });
+  lowerStmt(stmt.statement, { ...cx, scope, objectEnvironment });
+}
+
+function withoutConsultingNames(
+  scope: ReadonlyMap<string, ScopeBinding>,
+  root: ts.Node,
+  environment: ObjectEnvironment,
+): Map<string, ScopeBinding> {
+  const consulting = objectEnvironments.consultingNames(root, environment);
+  return new Map([...scope].filter(([name]) => !consulting.has(name)));
+}
+
+function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironmentHost<Map<string, ScopeBinding>> {
+  const past = (scope: Map<string, ScopeBinding>): LowerCtx => ({ ...cx, scope, objectEnvironment: undefined });
+  const refuse = (reason: string): never =>
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: ${reason} in ${cx.funcName}`);
+  return {
+    builder: cx.builder,
+    lower: (expr, scope) => lowerDynamicStoreOperand(expr, past(scope)),
+    put: (name, value, scope) => {
+      // A write in a conditional arm cannot rebind an SSA value the code after the statement reads.
+      const binding = scope.get(name.text);
+      if (binding?.kind === "local" && binding.type.kind !== "boxed")
+        refuse(`with body writes the SSA local "${name.text}"`);
+      assignmentTargetReference(name, past(scope))(value);
+    },
+    globalFallback: (name, scope) =>
+      !scope.has(name.text) &&
+      !resolvesToSourceBinding(name) &&
+      cx.resolver?.withFallbackIsGlobalProperty?.(name, ts.findAncestor(name, ts.isWithStatement)!) === true,
+    operand: (expr) => lowerDynamicStoreOperand(expr, cx),
+    compound: (operand, operator, rhs, reference) => lowerCarrierCompound(operand, operator, rhs, reference, cx),
+    call: (expr, callee, thisValue) =>
+      functionObjects.lowerReceiverCall(expr, callee, thisValue, functionObjectLoweringHost(cx)),
+    construct: (expr) => functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx)),
+    deleteHelper: (expr) =>
+      cx.resolver?.dynamicDeleteSymbol?.(expr) ?? refuse("delete of a with binding has no [[Delete]]"),
+    refuse,
+  };
+}
+
+/** The reference form `expr` is, where the active records resolve its name ({@link objectEnvironments}). */
+function lowerObjectEnvironmentExpression(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+  return cx.objectEnvironment
+    ? objectEnvironments.lowerObjectEnvironmentExpression(expr, cx.objectEnvironment, objectEnvironmentHost(cx))
+    : undefined;
+}
+
+/** The PutValue of a name the active records resolve, its reference resolved now ({@link objectEnvironments}). */
+function objectEnvironmentPut(target: ts.Expression, cx: LowerCtx): ((value: IrValueId) => void) | undefined {
+  return cx.objectEnvironment
+    ? objectEnvironments.objectEnvironmentPut(target, cx.objectEnvironment, objectEnvironmentHost(cx))
+    : undefined;
+}
+
+function lowerObjectEnvironmentStatement(stmt: ts.Statement, cx: LowerCtx): boolean {
+  return cx.objectEnvironment
+    ? objectEnvironments.lowerObjectEnvironmentStatement(stmt, cx.objectEnvironment, objectEnvironmentHost(cx))
+    : false;
 }
 
 /**
@@ -12859,6 +12965,8 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
  */
 function assignmentTargetReference(target: ts.Expression, cx: LowerCtx): (value: IrValueId) => void {
   const lhs = peelParensExpr(target);
+  const environmentPut = objectEnvironmentPut(lhs, cx);
+  if (environmentPut) return environmentPut;
   if (ts.isIdentifier(lhs)) {
     refuseImmutableWrite(lhs, "assignment to", cx);
     // The Prepared lane's resolver reads a write's value only as the mark of a write (`resolveBinding` in
@@ -13097,11 +13205,12 @@ function lowerCompoundAssignment(
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
     if (compoundOp === ts.SyntaxKind.AsteriskAsteriskEqualsToken)
       demoteToLegacy("compound-assign-unsupported", "exponentiation assignment to a dynamic Script property");
-    return lowerCarrierCompound(id, compoundOp, rhs, scriptPropertyReference(id, cx), cx).updated;
+    return lowerCarrierCompound(id, compoundOp, rhs, memberReference(scriptPropertyReference(id, cx), cx), cx).updated;
   }
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) return lowerUnboundUpdate(id, cx, "compound assign to undeclared identifier");
-  if (binding.kind === "mappedParameter") return lowerCarrierCompound(id, compoundOp, rhs, binding, cx).updated;
+  if (binding.kind === "mappedParameter")
+    return lowerCarrierCompound(id, compoundOp, rhs, parameterReference(binding.cell, cx), cx).updated;
   const capturedCell = binding.kind === "local" && binding.type.kind === "boxed" ? binding : undefined;
   if (binding.kind !== "slot" && binding.kind !== "moduleGlobal" && !capturedCell) {
     refuseNonSlotWrite(id, "compound assign to non-slot binding", cx);
@@ -13259,7 +13368,7 @@ function lowerIncrementDecrement(
   const op = expr.operator;
   refuseImmutableWrite(id, "increment/decrement of", cx);
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id))
-    return lowerCarrierCompound(id, op, null, scriptPropertyReference(id, cx), cx);
+    return lowerCarrierCompound(id, op, null, memberReference(scriptPropertyReference(id, cx), cx), cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
     const writable = cx.resolver?.resolveModuleBinding?.(id, expr);
@@ -13271,7 +13380,8 @@ function lowerIncrementDecrement(
     lowerResolvedModuleBindingTdzCheck(id.text, writable, cx);
     binding = { kind: "moduleGlobal", globalRef: writable.globalRef, type: writable.type };
   }
-  if (binding.kind === "mappedParameter") return lowerCarrierCompound(id, op, null, binding, cx);
+  if (binding.kind === "mappedParameter")
+    return lowerCarrierCompound(id, op, null, parameterReference(binding.cell, cx), cx);
   const capturedCell = binding.kind === "local" && binding.type.kind === "boxed" ? binding : undefined;
   if (binding.kind !== "slot" && binding.kind !== "moduleGlobal" && !capturedCell) {
     refuseNonSlotWrite(id, "increment/decrement of non-slot", cx);
@@ -16566,11 +16676,20 @@ function liftClosureBody(
       ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
       : undefined);
   if (argumentsFrame) argumentsFrame.count ??= builder.emitDynArgumentsLength(expr.parameters.length);
+  // (#8135) A closure created in a `with` body runs in its records.
+  const objectEnvironment = objectEnvironments.closureRecords(expr, new Map(scope), (name) => {
+    const binding = scope.get(name);
+    return binding?.kind === "local"
+      ? binding.value
+      : demoteToLegacy("body-shape-rejected", `ir/from-ast: ${liftedName} does not capture its with object ${name}`);
+  });
+  const bodyScope = objectEnvironment ? withoutConsultingNames(scope, body, objectEnvironment) : scope;
   const innerCx: LowerCtx = {
     ...sourceScope,
     builder,
     ...(argumentsFrame ? { argumentsFrame } : {}),
-    scope,
+    scope: bodyScope,
+    ...(objectEnvironment ? { objectEnvironment } : {}),
     funcName: liftedName,
     ownerUnitId: cx.ownerUnitId,
     returnType: signature.returnType,

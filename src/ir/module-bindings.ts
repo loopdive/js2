@@ -41,7 +41,7 @@ import {
   moduleBindingLexicalFlags as lexicalFlags,
 } from "./module-init-vars.js";
 import {
-  withVarDeclarationSymbol,
+  withBodyReferenceSymbol,
   isTopLevelStatementDeclaration,
   type ScriptVarModel,
 } from "../shared/var-declaration-lists.js";
@@ -503,7 +503,7 @@ export function makeIrAmbientBindingPredicate(
   const binds = (d: ts.Declaration) => !isLib(d) && !(expando && isJsPropertyDeclarationTarget(d));
   return (node) => {
     try {
-      const symbol = checker.getSymbolAtLocation(node);
+      const symbol = checker.getSymbolAtLocation(node) ?? withBodyReferenceSymbol(node, checker);
       if (symbol === undefined) return false;
       const declarations = [symbol.valueDeclaration, ...(symbol.declarations ?? [])].filter(
         (declaration): declaration is ts.Declaration => declaration !== undefined,
@@ -1016,7 +1016,7 @@ export function bindingDeclarationCandidates(
   source: BindingQuerySource,
   model?: ScriptVarModel,
 ): readonly (ts.Declaration | undefined)[] {
-  const lexical = "resolveName" in source && withVarDeclarationSymbol(node, source, model);
+  const lexical = "resolveName" in source && model === "with-for-in-of-heads" && withBodyReferenceSymbol(node, source);
   if (lexical) return lexical.declarations ?? [];
   const oracle = "declarationsOf" in source ? source : checkerOracleOf(source);
   const candidates = [oracle.valueDeclarationOf(node), ...oracle.declarationsOf(node)];

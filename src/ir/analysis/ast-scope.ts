@@ -259,6 +259,16 @@ export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
 }
 
+/**
+ * Whether a scope strictly inside `boundary` binds `identifier`: a `let`, `const`, class or catch parameter of a block
+ * between the two. A `with` body's reference consults the statement's object Environment Record only past those.
+ */
+export function bindsBelow(identifier: ts.Identifier, boundary: ts.Node): boolean {
+  for (let scope = identifier.parent; scope !== boundary; scope = scope.parent)
+    if (scopeNames(scope, false).has(identifier.text)) return true;
+  return false;
+}
+
 /** Names that could bind a reference between this call site and the shared script environment. */
 export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
   return namesBelowScript(site, true);
