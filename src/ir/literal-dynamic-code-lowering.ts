@@ -18,7 +18,7 @@ import type { IrFunctionBuilder } from "./builder.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
 import { emitDefineDataProperty } from "./define-data-property.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
-import { lowerUnresolvableRead } from "./function-object-lowering.js";
+import { lowerUnresolvableRead, throwRealmError } from "./function-object-lowering.js";
 
 export interface LiteralDynamicCodeResolver {
   /** The authenticated eval entry for the live bindings read from this caller. */
@@ -38,6 +38,8 @@ export interface LiteralDynamicCodeResolver {
         functions?: readonly { name: string; value: SourceCallableUnit }[];
       }
     | undefined;
+  /** (#8134) Whether this eval site's literal text has a static SyntaxError (`literal-dynamic-code.ts`). */
+  literalEvalThrows?(call: ts.CallExpression): boolean;
   /** (#7487) The declaration unit of this literal `Function` site's source (`literal-dynamic-code.ts`); else none. */
   literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): SourceCallableUnit | undefined;
 }
@@ -46,7 +48,11 @@ export interface LiteralDynamicCodeResolver {
 export interface LiteralDynamicCodeHost extends FunctionValueHost {
   readonly resolver?: Pick<
     IrFromAstResolver,
-    "literalCallerEval" | "literalEvalCalledInit" | "literalFunctionUnit" | "closureCodeStrictness"
+    | "literalCallerEval"
+    | "literalEvalCalledInit"
+    | "literalEvalThrows"
+    | "literalFunctionUnit"
+    | "closureCodeStrictness"
   >;
 }
 
@@ -68,6 +74,9 @@ export function lowerLiteralDynamicCodeSite(
     cx.builder.emitCall(callerEval.callee, callerEval.inputs.map(read!), callerEval.returnType);
     return null;
   }
+  // (#8134) PerformEval rejects the text before running it; the literal argument evaluates nothing.
+  if (ts.isCallExpression(site) && cx.resolver?.literalEvalThrows?.(site) === true)
+    return throwRealmError("%SyntaxError%", "Invalid eval source", cx.builder);
   const evaluationSite = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;
   // (#7363 A4) The eval's text, a called script of the program; `null` when the text runs nothing.
   if (evaluationSite) {
