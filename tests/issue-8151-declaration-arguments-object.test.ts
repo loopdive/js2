@@ -5,7 +5,7 @@
 // at entry, as a function expression does: mapped onto its formals in sloppy code with a simple parameter list,
 // unmapped otherwise, with `callee` its function object (strict: the %ThrowTypeError% accessor). A top-level
 // declaration's function object is its home's; a nested declaration's is its closure. Each compile takes seconds, so
-// the sub-checks are batched.
+// the sub-checks are batched. (`typeof arguments` and a direct call of such a declaration were #7562's refusals.)
 import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -28,6 +28,8 @@ function proto() { return Object.getPrototypeOf(arguments) === Object.prototype 
 var a = ret(1, 2, 3);
 var out = a.length + ":" + a[2] + "|" + me() + "|" + len() + "|" + beyond(1, 2) + "|" + keys(7, 8, 9);
 out += "|" + own(1, 2) + "|" + proto() + "|" + (ret() !== ret()) + "|" + Object.prototype.toString.call(ret());
+function kind(a) { return typeof arguments; }
+out += "|" + kind(1) + "|" + ret(1, 2)[1];
 var g = ret;
 out += "|" + g(4, 5, 6, 7).length + "|" + new (function F() { this.n = arguments.length; })(1, 2).n;
 `,
@@ -69,7 +71,9 @@ function outer(x) {
   return inner;
 }
 function rec(n) { var args = arguments; if (n > 0) rec(n - 1, "extra"); return args[0] + ":" + args.length; }
-var out = outer()(1, 2) + "|" + rec(2) + "|" + rec(1, 2, 3);
+function o(a) { var i = 0; function inner() { var j = 0; return arguments[j]; } return "" + arguments[i] + inner(7, 8); }
+function p(a) { function inner() { return arguments[0]; } return "" + arguments[1] + inner(7); }
+var out = outer()(1, 2) + "|" + rec(2) + "|" + rec(1, 2, 3) + "|" + o(1, 2) + "|" + p(1, 2);
 `,
       true,
       runnerOptions(),

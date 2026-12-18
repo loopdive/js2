@@ -65,4 +65,8 @@ base worktree): 5 more pass (`Object/getPrototypeOf/15.2.3.2-2-28`, `Object/keys
 
 Test: `tests/issue-8151-declaration-arguments-object.test.ts` (Prepared vs node agreement: identity, callee, extras,
 length writes, deletes, enumeration, prototype, mapped vs unmapped, strict callee accessor, nested and recursive
-declarations, construct and dispatched calls).
+declarations, construct and dispatched calls). Updated: #7562's and #7717's rows that pinned the old refusals (`typeof
+arguments`, a direct call of such a declaration, nested declarations `o`/`p`) and the generator tests' home option.
+
+Guards (branch vs the lead's base files, every loss re-run alone): ES5 `es5-guard1500.txt` 0 lost; ES2015
+`es2015-guard600.txt` 0 lost.

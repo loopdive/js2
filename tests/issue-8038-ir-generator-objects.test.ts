@@ -39,7 +39,8 @@ function lowered(code: string): IrFunction {
     ownerUnitId: identities.next(fn.name!.text).unitId,
     paramTypeOverrides: [F64],
     returnTypeOverride: null,
-    ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
+    ...generatorLoweringOption(true),
+    ownFunctionObject: TEST_GENERATOR_HOME,
   }).lifted.find((lifted) => lifted.funcKind === "generator")!;
   return legalizeDynamicValues(unit, new AllocSiteRegistry());
 }

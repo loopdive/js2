@@ -132,15 +132,11 @@ describe("#7717 — run-time arguments keys", () => {
           `${demotedCallees} var out = [k(4, 5), b(4, 5), n(1, 2), o(1, 2), p(1, 2)];`,
           runnerOptions(),
         ),
-      ).toEqual([
-        ...["k", "b", "n"].map(key),
-        "o: ir/from-ast: arguments object beyond arguments.length (o__closure_0)",
-        'p: ir/from-ast: identifier "arguments" is not in scope in p__closure_0',
-      ]);
+      ).toEqual(["k", "b", "n"].map(key)); // (#8151) o's and p's nested declarations build their own object
     },
     SLOW,
   );
-  it.each(["k(4, 5)", "p(1, 2)"])(
+  it.each(["k(4, 5)"])(
     "an over-arity call %s to such a callee ends at the run-time abort",
     (call) => abortsAtRunTime(`${demotedCallees} var out = ${call};`, runnerOptions()),
     SLOW,
