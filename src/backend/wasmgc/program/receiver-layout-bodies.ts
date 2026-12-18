@@ -38,6 +38,7 @@ export interface NativeReceiverSlots {
       readonly isUndefined: number;
       readonly primitive: ReadonlySet<number>;
     };
+    readonly copy?: number;
     readonly replace?: number;
     readonly fieldRead?: number;
     readonly set: number;
@@ -47,6 +48,8 @@ export interface NativeReceiverSlots {
   readonly cursor?: {
     readonly functions: readonly number[];
     readonly methodBag?: number;
+    readonly initAscii?: number;
+    readonly initFunction?: number;
     readonly sameValue: number;
   };
   readonly fieldTest?: { readonly truth: number; readonly boolean: number };
