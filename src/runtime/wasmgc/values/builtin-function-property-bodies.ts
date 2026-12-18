@@ -12,9 +12,10 @@ import {
 } from "./builtin-function-bodies.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  clearObjectFlag,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
-import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -70,6 +71,9 @@ const holdsMarked = (
   d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects">,
   mark: "identityOnly" | "fixed",
 ): boolean => [...d.entries, ...d.objects].some((row) => row[mark]);
+/** (#8150) Whether the realm holds an object the RegExp VM relies on (`NativeRealmIntrinsic.guarded`). */
+const holdsGuardedObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
+  d.objects.some((object) => object.guarded);
 /** (#7350 B3a) Whether the realm holds an entry or (#7609) an object the catalog models only as an identity. */
 const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean => holdsMarked(d, "identityOnly");
 /** The run-time abort where the object `storage` pushes (a `$Object`) carries the mark `flag`. */
@@ -86,18 +90,23 @@ export const abortWhereMarked = (
   { op: "if", blockType: empty, then: onMarked },
 ];
 /**
- * (#7580) The abort of a write about to take effect on fixed storage (`BUILTIN_FIXED_FLAG`), which `storage` pushes:
- * a function's bag or (#7826) a plain object. The Prepared path answers its fixed properties without reading them, so
- * no define, [[Set]] or delete may change one, whatever route reached the object. Emitted only where the realm holds a
- * fixed entry or object.
+ * (#7580) The step before a write about to take effect on the storage `storage` pushes (a `$Object`): a function's
+ * bag or (#7826) a plain object. On fixed storage (`BUILTIN_FIXED_FLAG`) it aborts: the Prepared path answers its
+ * fixed properties without reading them, so no define, [[Set]] or delete may change one, whatever route reached the
+ * object. (#8150) It clears the guard mark (`BUILTIN_GUARDED_FLAG`), so the RegExp VM's gate sees the change. Each
+ * emitted only where the realm holds such a row.
  */
-export const abortWhereFixed = (
+export const beforeEffectiveWrite = (
   d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects" | "objectTypeIdx" | "unmodelled">,
   storage: readonly Instr[],
-): Instr[] =>
-  holdsMarked(d, "fixed")
+): Instr[] => [
+  ...(holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
-    : [];
+    : []),
+  ...(holdsGuardedObject(d)
+    ? clearObjectFlag(d.objectTypeIdx, [...storage, { op: "extern.convert_any" }], BUILTIN_GUARDED_FLAG)
+    : []),
+];
 /**
  * The named abort of the held identity-only object that `object` leaves, if it is one. (#7923) Its identity, not its
  * mark: an identity-only constructor's bag carries the mark too, but its extensibility and link are modelled, and the
@@ -381,7 +390,7 @@ export function buildBuiltinFunctionDefine(
   return {
     locals: [],
     body: [
-      ...abortWhereFixed(d, bag(d)),
+      ...beforeEffectiveWrite(d, bag(d)),
       ...(holdsIdentityOnly(d) ? [get(0), get(1), call(d.findOwn), { op: "drop" } as Instr] : []),
       get(0),
       call(d.bag),
@@ -556,7 +565,7 @@ export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands
       { op: "i32.eqz" },
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
-      ...abortWhereFixed(d, bag(d)),
+      ...beforeEffectiveWrite(d, bag(d)),
       ...tombstoneOwnEntry(d, 2, 3),
       n(1),
     ],
@@ -642,7 +651,7 @@ export function buildBuiltinFunctionWriteOwn(d: BuiltinFunctionPropertyOperands)
       { op: "i32.and" },
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
-      ...abortWhereFixed(d, bag(d)),
+      ...beforeEffectiveWrite(d, bag(d)),
       ...storeOwnDataValue(d.entryTypeIdx, 3, 2),
     ],
   };

@@ -26,12 +26,6 @@ const SLOW = 180_000;
 
 it.each([
   ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
-  // (#7807) Its initial string keys prove a read miss, never a write: the row stays fixed (#7826).
-  [
-    "a new key defined on RegExp.prototype",
-    'Object.defineProperty(RegExp.prototype, "probe", { configurable: true, value: 1 });',
-    "%RegExp.prototype%",
-  ],
   [
     "a partial String prototype's own names",
     "var n = Object.getOwnPropertyNames(String.prototype);",

@@ -16,6 +16,11 @@ export const BUILTIN_IDENTITY_ONLY_FLAG = 0x100;
  * the built-in's statics without reading them, so a write that would take effect aborts.
  */
 export const BUILTIN_FIXED_FLAG = 0x200;
+/**
+ * (#8150) The `$Object.flags` bit of a plain object whose properties the realm's RegExp VM relies on
+ * (`NativeRealmIntrinsic.guarded`, %RegExp.prototype%): set by the seed, cleared by the first write that takes effect.
+ */
+export const BUILTIN_GUARDED_FLAG = 0x400;
 
 /** Identity is the allocation, not an integer brand or a canonicalized type. */
 export function createBuiltinFunctionRealmType(name: string): StructTypeDef {

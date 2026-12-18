@@ -179,7 +179,10 @@ export interface NativeBuiltinFunctionReservations {
   readonly entries: readonly Entry[];
   readonly functions: Readonly<Record<FunctionRole, FunctionReservation>>;
   readonly stringVirtualOwn?: FunctionReservation;
-  /** (#8045) Where a for-in can walk the global object: `ownKeys` without the identity-only refusal. */
+  /**
+   * (#8045) Where a for-in can walk the global object or (#8150) a partially materialized prototype: `ownKeys` without
+   * the identity-only refusal.
+   */
   readonly storedOwnKeys?: FunctionReservation;
   readonly indexKey?: FunctionReservation;
   readonly globals: {
@@ -377,9 +380,14 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
     ...partialOwnKeys,
   ]),
 ];
-/** (#8045) Whether a for-in can walk the realm's global object (`NativeBuiltinObject.globalEnumeration`). */
-const enumeratesGlobal = (requests: NativeBuiltinFunctionRequests): boolean =>
-  requests.requirements.objects?.some((row) => row.globalEnumeration) === true;
+/**
+ * Whether a for-in walks the keys an object stores: (#8045) the realm's global object
+ * (`NativeBuiltinObject.globalEnumeration`), or (#8150) a partially materialized prototype (`partialObjectShapes`).
+ */
+const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): boolean =>
+  requirements.objects?.some(
+    (row) => row.globalEnumeration || (requirements.forInKeys && row.identityOnly && row.ordinaryProperties),
+  ) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
   return [
@@ -387,7 +395,7 @@ function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: bool
     ...["realm", "object-prototype", "state", "realm-ready"].map((role) => key + ":global:" + role),
     ...functionRoles.map((role) => key + ":function:" + role),
     ...(holdsString ? [key + ":function:stringVirtualOwn"] : []),
-    ...(enumeratesGlobal(requests) ? [key + ":function:storedOwnKeys"] : []),
+    ...(enumeratesStoredKeys(requests) ? [key + ":function:storedOwnKeys"] : []),
     ...requests.requirements.intrinsics.flatMap((row) =>
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
@@ -509,7 +517,7 @@ export function reserveNativeBuiltinFunctionResources(
         results: [{ kind: "ref_null", typeIdx: entryRef.typeIdx }],
       })
     : undefined;
-  const storedOwnKeys = enumeratesGlobal(d.requests)
+  const storedOwnKeys = enumeratesStoredKeys(d.requests)
     ? tx.reserveFunction(key + ":function:storedOwnKeys", key + ":storedOwnKeys", signature("ownKeys"))
     : undefined;
   const globals = Object.freeze({ realm, objectPrototype, state, realmReady });

@@ -118,12 +118,17 @@ export interface NativeRealmIntrinsic {
   readonly listsEveryOwnKey?: true;
   /**
    * (#7580) The own properties whose value the Prepared path answers without reading them (an `Object` static's call,
-   * `src/ir/realm-static-call.ts`; (#7826) a RegExp's flags, which the realm's RegExp VM reads from its matcher), which
-   * holds only while each is the realm's. Where a realm holds one, the kernel aborts a define on the row, function or
-   * plain object, and a [[Set]] or a delete that would take effect (`BUILTIN_FIXED_FLAG`); where it holds none, a
-   * write of one misses the identity row, which aborts already.
+   * `src/ir/realm-static-call.ts`), which holds only while each is the realm's. Where a realm holds one, the kernel
+   * aborts a define on the row, function or plain object, and a [[Set]] or a delete that would take effect
+   * (`BUILTIN_FIXED_FLAG`); where it holds none, a write of one misses the identity row, which aborts already.
    */
   readonly fixed?: readonly string[];
+  /**
+   * (#7826, #8150) The own properties the RegExp VM answers for from a RegExp's matcher (flags, `exec`, `constructor`).
+   * Unlike `fixed`, a write takes effect: it clears the object's guard mark (`BUILTIN_GUARDED_FLAG`), after which the
+   * VM's gate (`js.object.regexp-global`) answers `shadowed`.
+   */
+  readonly guarded?: readonly string[];
   /** (#7350 B3b-0) A wrapper prototype's [[StringData]], [[NumberData]] or [[BooleanData]] (§22.1.3, §21.1.3, §20.3.3). */
   readonly primitiveData?: string | number | boolean;
   /** (#7352) An Array exotic object: %Array.prototype% is itself an array (§23.1.3). */
@@ -1439,9 +1444,12 @@ const symbolRows = (): NativeRealmIntrinsic[] =>
 
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
+  // (#8150) §22.2.5: the row lists every own property of %RegExp%, so the realm models it whole (a key it does not own,
+  // such as Annex B's legacy `$1`, which the realm does not define, follows its link).
+  const { identityOnly: _whole, ...ctor } = familyConstructor("RegExp", 2, ["RegExpAlloc", "RegExpInitialize"]);
   const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS];
   return [
-    familyConstructor("RegExp", 2, ["RegExpAlloc", "RegExpInitialize"]),
+    ctor,
     {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
@@ -1453,7 +1461,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       // (`hasOwnProperty`) follows the real [[Prototype]] link to %Object.prototype%.
       initialStringKeys: [...keys, "compile"],
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
-      fixed: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
+      guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
     ...REGEXP_ACCESSORS.map((name) =>

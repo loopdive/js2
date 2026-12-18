@@ -20,7 +20,7 @@ import {
 } from "./ordinary-object-descriptor-common.js";
 import { kernelGetInto } from "./kernel-get-body.js";
 import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided-global-name.js";
-import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 
 /**
  * A family property: a string, (#7350 B3a) a number, or a realm entry or object by catalog id; (#7489) or an accessor
@@ -75,6 +75,8 @@ export interface RealmFamilyOperands {
     readonly identityOnly?: true;
     /** (#7826) The object's own properties never change (`NativeRealmIntrinsic.fixed`). */
     readonly fixed?: true;
+    /** (#8150) The object carries the guard mark until a write changes it (`NativeRealmIntrinsic.guarded`). */
+    readonly guarded?: true;
     /** (#7739) With `identityOnly`: the function that aborts, its name naming this object. */
     readonly unmodelledAbort?: FuncHandle;
     readonly scriptProperties?: readonly string[];
@@ -208,7 +210,8 @@ function define(d: RealmSeedOperands, target: readonly Instr[], property: RealmF
 /**
  * The members' own properties (on their bags), then the objects', then (#7574) the root's; last, once nothing more is
  * defined on it, (#7350 B3a) the identity mark on the bag of each identity-only member and (#7609) on each
- * identity-only object, and (#7580) the fixed mark on each fixed member's bag and (#7826) on each fixed object.
+ * identity-only object, (#7580) the fixed mark on each fixed member's bag and (#7826) on each fixed object, and
+ * (#8150) the guard mark on each guarded object.
  */
 export function realmFamilySeed(d: RealmSeedOperands): Instr[] {
   const bag = (entry: RealmFamilyOperands["entries"][number]): Instr[] => [
@@ -216,9 +219,13 @@ export function realmFamilySeed(d: RealmSeedOperands): Instr[] {
     { op: "ref.as_non_null" },
     { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
   ];
-  const marks = (storage: Instr[], row: { readonly identityOnly?: true; readonly fixed?: true }): Instr[] => [
+  const marks = (
+    storage: Instr[],
+    row: { readonly identityOnly?: true; readonly fixed?: true; readonly guarded?: true },
+  ): Instr[] => [
     ...(row.identityOnly ? markObjectFlag(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG) : []),
     ...(row.fixed ? markObjectFlag(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG) : []),
+    ...(row.guarded ? markObjectFlag(d.objectTypeIdx, storage, BUILTIN_GUARDED_FLAG) : []),
   ];
   return [
     ...d.entries.flatMap((entry) => entry.properties.flatMap((property) => define(d, bag(entry), property))),
