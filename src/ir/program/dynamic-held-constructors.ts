@@ -9,6 +9,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { NATIVE_WRAPPER_CONSTRUCTORS, realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import type { Construct } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
@@ -16,8 +17,6 @@ import { passedArgument } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
-
-type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
 
 /** The realm constructors a value of `program` may be whose call and `new` the realm answers. */
 const heldConstructors = (program: LegalizationProgram): readonly RealmConstructor[] =>

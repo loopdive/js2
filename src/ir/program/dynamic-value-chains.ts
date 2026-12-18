@@ -7,7 +7,6 @@
  */
 import type { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -16,6 +15,7 @@ import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
 import {
   NUMBER_FALLBACK_HELPER,
+  sharedConversionCall,
   toPrimitiveHelper,
   toPrimitiveVariant,
   toPrimitiveVariantOfHelper,
@@ -498,17 +498,6 @@ export function conversionBuilders(
         ])
       : ordinary(result);
   };
-  const conversionCall = (
-    instr: IrInstr,
-    symbol: string,
-    value: IrValueId,
-    result: IrValueId,
-    resultType: IrType,
-  ): IrInstr[] => {
-    const target = irRuntimeFuncRef(symbol);
-    const site = instr.site === undefined ? {} : { site: instr.site };
-    return [{ kind: "call", target, args: [value], result, resultType, ...site }];
-  };
   /**
    * The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. Where
    * the realm holds no `Symbol` the body leaves `@@toPrimitive` unread, so a program that names `Symbol` otherwise (a
@@ -517,7 +506,7 @@ export function conversionBuilders(
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
-    return conversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER);
+    return [sharedConversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER)];
   };
   const toStringArm = (
     instr: IrInstr,
@@ -642,7 +631,7 @@ export function conversionBuilders(
           return convert(r);
         // Keep the program-wide abort id and diagnostic owner at the first conversion site.
         if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
-        return conversionCall(instr, NUMBER_FALLBACK_HELPER, value, r, F64);
+        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, value, r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
     }

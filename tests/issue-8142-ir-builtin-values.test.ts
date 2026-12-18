@@ -34,6 +34,23 @@ out += "|" + [9] + "|" + [8].toString();`),
   );
 
   it(
+    "converts an array by its own valueOf (default and number hint) or toString; a non-callable toString is the TypeError",
+    () =>
+      agrees(`var a = [1, 2];
+a.valueOf = function () { return 42; };
+var out = String(a + "") + "|" + String(a * 1) + "|" + (a == 42) + "|" + String(a);
+var t = [1, 2];
+t.toString = function () { return "own"; };
+var c = [4];
+c.valueOf = function () { return {}; };
+out += "|" + t + "|" + String(t) + "|" + c + "|" + c * 2;
+var b = [3];
+b.toString = 5;
+try { out += "|" + (b + ""); } catch (e) { out += "|" + (e instanceof TypeError); }`),
+    SLOW,
+  );
+
+  it(
     "is generic through a value: any object and a function; ToObject's TypeError",
     () =>
       agrees(`var f = Array.prototype.toString;
@@ -53,7 +70,10 @@ describe("#8142 the wrapper constructors through a value", () => {
 var S = String, N = Number, B = Boolean;
 out += ";" + S() + "/" + S(undefined) + "/" + N() + "/" + N(undefined) + "/" + B();
 var s = new S("ab"), n = new N(3), b = new B(0);
-out += ";" + typeof s + s.length + (s instanceof String) + typeof n + (n + 1) + typeof b + b.valueOf();`),
+out += ";" + typeof s + s.length + (s instanceof String) + typeof n + (n + 1) + typeof b + b.valueOf();
+function f(g) { return g(); }
+function h(g) { return g(undefined); }
+out += ";" + f(String) + "/" + h(String) + "/" + f(Number) + "/" + h(Number);`),
     SLOW,
   );
 });

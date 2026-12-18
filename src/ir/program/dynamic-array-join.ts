@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
+import { isUncoercible, type BuiltinCall, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest, tagAnswer } from "./dynamic-builtin-methods.js";
 import {
@@ -14,7 +14,8 @@ import {
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, getNamed, realmCall } from "./dynamic-realm-calls.js";
-import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { ARRAY_TO_STRING_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
 import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
 
 import { appendText, emptyText } from "./slot-instrs.js";
@@ -78,9 +79,10 @@ function joinElements(
 }
 
 /**
- * §23.1.3.36 Array.prototype.toString of `receiver` (of `kinds`), into `result`: Get(ToObject(this), "join") called on
- * that object where it is callable, the realm's own join in place (no separator), else Object.prototype.toString's tag
- * of the object. OrdinaryToPrimitive of an array reaches it as a conversion method (`dynamic-builtin-methods.ts`).
+ * §23.1.3.36 Array.prototype.toString of `receiver` (of `kinds`), into `result`: ToObject(this), then
+ * {@link joinOrTag} of that object, which a program with shared conversions calls as one function
+ * (`ARRAY_TO_STRING_HELPER`) rather than writing the join loop at every conversion site. OrdinaryToPrimitive of an
+ * array reaches it as a conversion method (`dynamic-builtin-methods.ts`).
  */
 export function arrayToString(
   b: ObjectStaticBuilders,
@@ -89,7 +91,35 @@ export function arrayToString(
   kinds: readonly CarrierKind[],
   result: IrValueId,
 ): IrInstr[] {
-  const [object, join, callable] = [b.fresh(), b.fresh(), b.fresh()];
+  const object = b.fresh();
+  // ToObject answers the object itself or a primitive's wrapper; `undefined` and `null` threw.
+  const objects = [
+    ...new Set(kinds.filter((kind) => !isUncoercible(kind)).map((kind) => (IS_OBJECT[kind] ? kind : "object"))),
+  ];
+  return [
+    ...arrayLikeObject(b, instr, receiver, kinds, "Array.prototype.toString receiver", undefined, object),
+    ...(b.program.sharedToPrimitive
+      ? [sharedConversionCall(instr, ARRAY_TO_STRING_HELPER, object, result, CARRIER)]
+      : joinOrTag(b, instr, object, objects, result)),
+  ];
+}
+
+/** `ARRAY_TO_STRING_HELPER(object)`, the shared function's body: {@link joinOrTag} of an object of any held kind. */
+export const sharedArrayToString = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  joinOrTag(b, instr, instr.args[0]!, objectKinds(b.kinds.kindsOf(instr.args[0]!)), instr.result!);
+
+/**
+ * Get(`object`, "join") called on `object` (of the object kinds `objects`) where it is callable, the realm's own join
+ * in place (no separator), else Object.prototype.toString's tag of the object.
+ */
+function joinOrTag(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  objects: readonly CarrierKind[],
+  result: IrValueId,
+): IrInstr[] {
+  const [join, callable] = [b.fresh(), b.fresh()];
   const read = getNamed(b, object, METHOD, join);
   const realmJoin = () =>
     identityTest(b, instr, realmMethodId("Array.prototype", METHOD), join, (r) =>
@@ -101,12 +131,7 @@ export function arrayToString(
     (r) => callbackCall(b, instr, "Array.prototype.toString", join, object, [], r),
     CARRIER,
   );
-  // ToObject answers the object itself or a primitive's wrapper; `undefined` and `null` threw.
-  const objects = [
-    ...new Set(kinds.filter((kind) => !isUncoercible(kind)).map((kind) => (IS_OBJECT[kind] ? kind : "object"))),
-  ];
   return [
-    ...arrayLikeObject(b, instr, receiver, kinds, "Array.prototype.toString receiver", undefined, object),
     ...read.instrs,
     read.get,
     b.intrinsic(instr, "js.value.is_function", [join], callable),
