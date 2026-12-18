@@ -534,9 +534,10 @@ export interface CompileOptions {
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
   sourceMapUrl?: string;
   /** Compilation target: "standalone" (default since #8089; pure WasmGC, no JS
-   *  host and no WASI runtime — #1470), "wasi" (WASI-compatible GC), "linear"
-   *  (linear memory), or "gc" (JS host; leaving main with #8057). Standalone
-   *  implies `nativeStrings: true` and refuses any JS-host string imports. */
+   *  host and no WASI runtime — #1470), "wasi" (WASI-compatible GC) or "linear"
+   *  (linear memory). Standalone implies `nativeStrings: true` and refuses any
+   *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
+   *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
    * Import the canonical realm-global object for a linked standalone runtime.
@@ -654,11 +655,10 @@ export interface CompileOptions {
    * JavaScript instantiates the module; JS boundary wrappers remain enabled
    * according to `hostBridge`, and explicit platform APIs remain available.
    * The removed `"host-assisted"` / `"auto"` spellings, and `nativeStrings:
-   * false` on the JS target, are compile errors; host semantics for a single
-   * family are the named `hostAccelerators`.
+   * false` on the JS target, are compile errors.
    */
   semanticProviders?: import("./target-profile.js").SemanticProviderSelection;
-  /** (#6978) Families that use the JS host's provider instead of the native one (JS target only). */
+  /** (#6978) Families that used the JS host's provider; a compile error since the JS host mode left main (#8110). */
   hostAccelerators?: readonly import("./target-profile.js").HostAcceleratorFamily[];
   /**
    * (#86) NOT a real option — declared `never` so `compile(src, { standalone:
@@ -952,10 +952,9 @@ export interface CompileOptions {
    *  Values must be valid JS expression literals (strings need inner quotes).
    *  Also supports shorthand: `"production"` mode sets process.env.NODE_ENV and typeof guards. */
   define?: Record<string, string>;
-  /** Allow synchronous file-system access via `node:fs` (`readFileSync`, `writeFileSync`)
-   *  as JS host imports in non-WASI targets (#1491). Gated behind an explicit flag
-   *  to prevent accidental capability leakage when compiling third-party code.
-   *  Default: false (calls to fs.readFileSync / fs.writeFileSync raise a compile error). */
+  /** (#1491) Allowed `node:fs` (`readFileSync`, `writeFileSync`) as JS host imports. `true`
+   *  is a compile error since the JS host mode left main (#8110); WASI builds reach the
+   *  file system through `--target wasi`. */
   allowFs?: boolean;
   /**
    * (#4238 slice 1) INTERNAL provider-build option. When true, a `declare

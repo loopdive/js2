@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8038) A generator object (§27.5): an ordinary object with three private slots, its function's native frame, that
- * frame's step `(frame, mode, sent) -> (value, done)` and whether the last resume completed it. Every generator
- * function has its own frame struct, so the object holds the frame as `anyref` with the one step that casts it back
- * (`prepared-native-generator-frame.ts`); the frame itself keeps [[GeneratorState]] and throws for a running generator.
- * [[GeneratorDone]] records the step's `done`: the frame's own completed state sits behind its per-function type,
- * which only the step can cast to.
+ * frame's step `(frame, mode, sent) -> (value, completion)` and how the last resume completed (`STEP_COMPLETION`).
+ * Every generator function has its own frame struct, so the object holds the frame as `anyref` with the one step that
+ * casts it back (`prepared-native-generator-frame.ts`); the frame itself keeps [[GeneratorState]] and throws for a
+ * running generator. [[GeneratorDone]] records the step's completion: the frame's own completed state sits behind its
+ * per-function type, which only the step can cast to.
  */
+import { STEP_COMPLETION } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { kernelGetInto } from "./kernel-get-body.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
@@ -88,7 +89,7 @@ export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDe
   };
 }
 
-/** `(generator, sent, mode) -> value`: one step of the generator's frame, recording whether it completed. */
+/** `(generator, sent, mode) -> value`: one step of the generator's frame, recording how it completed. */
 export function buildGeneratorResume(d: GeneratorOperands): SourceObjectDefinition {
   const [VALUE, DONE] = [3, 4];
   const locals: LocalDef[] = [
@@ -115,10 +116,23 @@ export function buildGeneratorResume(d: GeneratorOperands): SourceObjectDefiniti
   };
 }
 
-/** `(generator) -> done`: whether the generator's last resume completed it. */
+const completion = (d: GeneratorOperands): Instr[] => [
+  ...generator(d),
+  { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.done },
+];
+
+/**
+ * `(generator) -> done`: whether the generator's last resume completed it, (#8139) asked only where it yielded no
+ * inner result object ({@link buildGeneratorDelegated}), so that its completion is the Boolean itself.
+ */
 export function buildGeneratorDone(d: GeneratorOperands): SourceObjectDefinition {
+  return { locals: [], body: completion(d) };
+}
+
+/** (#8139) `(generator) -> delegated`: whether its last resume yielded a `yield*`'s inner result object. */
+export function buildGeneratorDelegated(d: GeneratorOperands): SourceObjectDefinition {
   return {
     locals: [],
-    body: [...generator(d), { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.done }],
+    body: [...completion(d), { op: "i32.const", value: STEP_COMPLETION.delegated }, { op: "i32.eq" }],
   };
 }

@@ -24,6 +24,7 @@ import {
   type IrValueId,
 } from "./nodes.js";
 import { asAsyncStateId } from "./analysis/async-plan.js";
+import { stateSlotsOf } from "./analysis/effects.js";
 import type { GraphState, Resolve, StateBodyEmitter } from "./suspending-state-graph.js";
 
 export const I32 = irVal({ kind: "i32" });
@@ -57,12 +58,13 @@ export function refuse(): never {
   throw new Refused();
 }
 
-/** The slots `instrs` write, at any depth. */
+/** The slots `instrs` write, at any depth, (#8139) also those an instruction writes without a `slot.write`. */
 export function writtenSlots(...buffers: (readonly IrInstr[])[]): Set<number> {
   const written = new Set<number>();
   for (const instr of buffers.flat())
     forEachInstrDeep(instr, (nested) => {
       if (nested.kind === "slot.write") written.add(nested.slotIndex);
+      for (const slot of stateSlotsOf(nested)) written.add(slot);
     });
   return written;
 }
@@ -80,6 +82,11 @@ export abstract class StateGraphCore {
   protected pins: ReadonlyMap<number, IrValueId> = new Map();
   /** (#8137) The slots the body reads. */
   private readonly readSlots = new Set<number>();
+  /**
+   * (#8139) The slots a loop or a protected region writes that its head does not hold: where the walk does not hold
+   * one, a read may see a write no phi joins.
+   */
+  private readonly unjoined = new Set<number>();
   readonly resolve: Resolve = (value) => {
     let current = value;
     for (let next = this.aliases.get(current); next !== undefined; next = this.aliases.get(current)) current = next;
@@ -249,12 +256,24 @@ export abstract class StateGraphCore {
     return phi;
   }
 
+  /**
+   * (#8139) A slot no write has reached on the walk's path holds its type's default, as an unwritten local does,
+   * defined in `state`; one a loop or a protected region may have written ({@link unjoined}) refuses.
+   */
+  protected unwritten(slot: number, state: GraphState): IrValueId {
+    if (this.unjoined.has(slot)) refuse();
+    const value = this.slotDefault(slot, state);
+    this.slots.set(slot, value);
+    return value;
+  }
+
   /** A fresh state that the current one reaches, with a phi for each slot of `written` it holds. */
   protected loopHead(written: ReadonlySet<number>): LoopHead {
     const state = this.newState();
     const phis = new Map<number, IrValueId>();
     for (const slot of written) {
-      if (this.slots.has(slot) && !this.pins.has(slot)) phis.set(slot, this.slotPhi(slot));
+      if (!this.slots.has(slot)) this.unjoined.add(slot);
+      else if (!this.pins.has(slot)) phis.set(slot, this.slotPhi(slot));
     }
     const head = { state, phis };
     this.arrive(head);

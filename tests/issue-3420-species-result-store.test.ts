@@ -9,7 +9,7 @@ const CASES = [
   "built-ins/Array/prototype/map/target-array-with-non-writable-property.js",
 ] as const;
 
-async function runArgumentsProbe(target: "gc" | "standalone"): Promise<number> {
+async function runArgumentsProbe(target: "standalone"): Promise<number> {
   const result: any = await compile(
     `
 function inspect(a: any, b: any, c?: any, d?: any): number {
@@ -33,7 +33,7 @@ export function test(): number {
 }
 
 describe("#3420 arguments extras offset", () => {
-  for (const target of ["gc", "standalone"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`copies optional extras after the supplied formal prefix (${target})`, async () => {
       expect(await runArgumentsProbe(target)).toBe(31);
     });

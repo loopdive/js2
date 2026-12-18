@@ -69,7 +69,7 @@ export function classify(code: number): number {
 
 const FAMILY = ["isSpecialCode", "isIdentifierStart", "isRegExpIdentifierStart", "classify"];
 
-async function compileFixture(source: string, target: "gc" | "standalone", fileName: string) {
+async function compileFixture(source: string, target: "standalone", fileName: string) {
   const result = await compile(source, {
     allowJs: true,
     skipSemanticDiagnostics: true,
@@ -82,7 +82,7 @@ async function compileFixture(source: string, target: "gc" | "standalone", fileN
 }
 
 describe("#2949 concrete argument at a dynamic callee parameter", () => {
-  it.each(["gc", "standalone"] as const)("claims the whole identifier family on the %s target", async (target) => {
+  it.each(["standalone"] as const)("claims the whole identifier family on the %s target", async (target) => {
     const result = await compileFixture(IDENTIFIER_FAMILY, target, "issue-2949-concrete-arg-dynamic-param.ts");
 
     expect(result.irCompiledFuncs, JSON.stringify(result.irOutcomes, null, 2)).toEqual(expect.arrayContaining(FAMILY));
@@ -90,7 +90,7 @@ describe("#2949 concrete argument at a dynamic callee parameter", () => {
   });
 
   it("keeps the identifier predicates value-correct across the boxed argument boundary", async () => {
-    const result = await compileFixture(IDENTIFIER_FAMILY, "gc", "issue-2949-concrete-arg-runtime.ts");
+    const result = await compileFixture(IDENTIFIER_FAMILY, "standalone", "issue-2949-concrete-arg-runtime.ts");
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     const classify = instance.exports.classify as (code: number) => number;
 
@@ -111,7 +111,7 @@ describe("#2949 concrete argument at a dynamic callee parameter", () => {
     // then withdraw.
     const result = await compileFixture(
       IDENTIFIER_FAMILY.replace("  return isSpecialCode(code)\n}", "  return isSpecialCode(null)\n}"),
-      "gc",
+      "standalone",
       "issue-2949-unboxable-arg.ts",
     );
 

@@ -101,7 +101,7 @@ const BARE_MODULE_INIT: Record<string, string> = {
 describe("#7305 statement call through a top-level dynamic parameter", () => {
   for (const [name, source] of Object.entries(BARE_MODULE_INIT)) {
     it(`bare compile, ${name}: no post-claim error`, async () => {
-      for (const target of ["standalone", "wasi", "gc"] as const) {
+      for (const target of ["standalone", "wasi"] as const) {
         const result = await compile(source, { target, fileName: "x.js", trackIrOutcomes: true });
         expect(result.success, target).toBe(true);
         expect(result.irPostClaimErrors ?? [], target).toEqual([]);

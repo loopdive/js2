@@ -41,13 +41,6 @@ describe("issue #1590 — CLI post-compile run hint", () => {
     expect(out).not.toMatch(/JS-host build/);
   });
 
-  it("gc target hints the JS-host run path", () => {
-    const out = compileAndCapture("--target gc");
-    expect(out).toMatch(/JS-host build/);
-    expect(out).toMatch(/input\.imports\.js/);
-    expect(out).toMatch(/recompile without --target/);
-  });
-
   it("--quiet suppresses the hint", () => {
     const out = compileAndCapture("--standalone --quiet");
     expect(out).not.toMatch(/To run:/);

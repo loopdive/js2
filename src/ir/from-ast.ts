@@ -229,7 +229,7 @@ import {
   lowerDynamicBindingPattern,
 } from "./dynamic-binding-pattern.js";
 import { type AssignmentPattern, isAssignmentPattern } from "./destructuring-pattern-shape.js";
-import { iterateDynamic } from "./dynamic-iteration.js";
+import { delegateDynamic, iterateDynamic } from "./dynamic-iteration.js";
 import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import {
   isDynamicClosureSignature,
@@ -5284,7 +5284,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     if (deleted !== null) return deleted;
     demoteToLegacy("body-shape-rejected", `ir/from-ast: delete has no IR lowering in ${cx.funcName}`);
   }
-  if (ts.isYieldExpression(expr) && !expr.asteriskToken) return lowerYield(expr, cx)!;
+  if (ts.isYieldExpression(expr)) return lowerYield(expr, cx);
   // Prepared consumers apply their own conversions to the JS value of void.
   if (ts.isVoidExpression(expr)) {
     lowerDiscardedExpression(expr.expression, cx);
@@ -10634,30 +10634,43 @@ function lowerConstructorFieldInitializers(
 /**
  * (#7850) Lower a statement-level `yield` to `gen.yield`, whose result (the sent value) no statement reads. An f64
  * or i32 value stays native: the generator producer boxes f64 through the number bridge and refuses i32. Any other
- * value, and the `undefined` of a bare `yield;`, crosses as externref, (#8125) a Boolean as its box. `yield*` keeps
- * its eager `gen.yieldStar`, which the generator producer refuses until delegation lands (#7851), and has no value.
- * (#8128) A `yield`'s value is the dynamic value `next(v)` sends.
+ * value, and the `undefined` of a bare `yield;`, crosses as externref, (#8125) a Boolean as its box.
+ * (#8128) A `yield`'s value is the dynamic value `next(v)` sends; (#8139) a `yield*`'s is its inner iterator's return
+ * value ({@link lowerYieldStar}).
  */
-function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId | undefined {
+function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
     return withNodeSourceSite(cx, expr, () => lowerYield(expr, cx));
   }
   if (cx.funcKind !== "generator") {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: yield outside generator function in ${cx.funcName}`);
   }
-  const externref = irVal({ kind: "externref" });
-  if (expr.asteriskToken) {
-    cx.builder.emitGenYieldStar(coerceIrValueToExternref(cx.builder, lowerExpr(expr.expression!, cx, externref)));
-    return undefined;
-  }
+  if (expr.asteriskToken) return lowerYieldStar(expr.expression!, cx);
   const value = expr.expression
-    ? lowerExpr(expr.expression, cx, externref)
+    ? lowerExpr(expr.expression, cx, irVal({ kind: "externref" }))
     : cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   const type = cx.builder.typeOf(value);
   const native = asVal(type)?.kind;
   const boxed = irTypeIsBoolean(type) ? boxConcreteToDynamic(value, type, expr.expression!, cx) : null;
   return cx.builder.emitGenYield(
     boxed ?? (native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value)),
+  );
+}
+
+/**
+ * (#8139) `yield* operand` delegates to the iterator of its operand on the Prepared lane's carrier (a primitive boxed,
+ * so that GetIterator answers for it as for-of's does), in a program that iterates by the protocol (`delegateDynamic`);
+ * a `return(v)` the inner iterator completes returns from the generator, as an early `return` does.
+ */
+function lowerYieldStar(operand: ts.Expression, cx: LowerCtx): IrValueId {
+  if (!functionObjects.onPreparedDynamicLane(cx.resolver) || cx.resolver?.iteratesByProtocol?.() !== true)
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: yield* outside the iteration protocol in ${cx.funcName}`);
+  if (cx.noEarlyReturn)
+    demoteToLegacy("return-type-legacy-coupling", `ir/from-ast: yield* across iterator cleanup in ${cx.funcName}`);
+  const value = lowerExpr(operand, cx, irVal({ kind: "externref" }));
+  const iterable = functionObjects.dynamicStoreOperand(value, operand, functionObjectLoweringHost(cx), "iterable");
+  return delegateDynamic(cx.builder, iterable, (returned) =>
+    cx.builder.emitEarlyReturn(coerceReturnValue(returned, cx)),
   );
 }
 

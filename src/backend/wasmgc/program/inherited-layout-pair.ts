@@ -76,54 +76,95 @@ export function inheritedPair(ops: Instr[], i: number, sites: HelperSites, objec
 
 type Pair = NonNullable<ReturnType<typeof inheritedPair>>;
 
+// A successful pair proves the current parent, its flags and the private
+// receiver vector. SameValue compares primitive contents or reference identity
+// without executing user code. No other call, store or join carries this proof.
+export function preservesPair(op: Instr, pair: Pair, pureCall: (op: Extract<Instr, { op: "call" }>) => boolean) {
+  switch (op.op) {
+    case "local.set":
+    case "local.tee":
+      return op.index !== pair.owner && op.index !== pair.parent;
+    case "call":
+      return pureCall(op);
+    case "local.get":
+    case "ref.is_null":
+    case "br_if":
+    case "struct.get":
+    case "i32.const":
+    case "i32.and":
+    case "i32.ne":
+    case "i32.eqz":
+    case "ref.test":
+    case "ref.cast":
+    case "any.convert_extern":
+      return true;
+    default:
+      return false;
+  }
+}
+
 // The own slot is null only for known absence. Insertion and prototype
 // changes retire it in place. The parent slot always contains a cell or the
 // tombstoned sentinel. Deletion invalidates that cell even on re-insertion.
-function warmPair(pair: Pair, slots: NativeReceiverSlots, lookup: HelperLookup, view: number): Instr[] {
+function warmPair(
+  pair: Pair,
+  slots: NativeReceiverSlots,
+  lookup: HelperLookup,
+  view: number,
+  reuse: boolean,
+  check?: Instr[],
+): Instr[] {
   const { owner, parent, key, cell, own, inherited } = pair;
   const { receiver, resolved, slotOf } = lookup;
   const load = (index: number): Instr[] => [get(view), n(index), { op: "array.get", typeIdx: slots.propMap }];
+  const first: Instr[] = reuse
+    ? [get(view), { op: "ref.is_null" }, miss]
+    : [get(owner), { op: "ref.test", typeIdx: receiver }, eqz, miss];
+  const loadView: Instr[] = reuse
+    ? []
+    : [get(owner), { op: "ref.cast", typeIdx: receiver }, field(receiver, resolved), set(view)];
+  const checkParent: Instr[] = reuse
+    ? []
+    : [
+        get(parent),
+        { op: "ref.is_null" },
+        miss,
+        get(parent),
+        field(slots.object, OBJECT_FIELD.flags),
+        miss,
+        get(owner),
+        field(slots.object, OBJECT_FIELD.proto),
+        get(parent),
+        same,
+        eqz,
+        miss,
+      ];
   return [
-    get(owner),
-    { op: "ref.test", typeIdx: receiver },
-    eqz,
-    miss,
-    get(key),
-    { op: "ref.test", typeIdx: slots.hashedString },
-    eqz,
-    miss,
-    get(key),
-    { op: "ref.cast", typeIdx: slots.hashedString },
-    { op: "global.get", index: own.key },
-    { op: "ref.cast", typeIdx: slots.hashedString },
-    same,
-    eqz,
-    miss,
-    get(owner),
-    { op: "ref.cast", typeIdx: receiver },
-    field(receiver, resolved),
-    set(view),
+    ...first,
+    ...(own.proven
+      ? []
+      : ([
+          get(key),
+          { op: "ref.test", typeIdx: slots.hashedString },
+          eqz,
+          miss,
+          get(key),
+          { op: "ref.cast", typeIdx: slots.hashedString },
+          { op: "global.get", index: own.key },
+          { op: "ref.cast", typeIdx: slots.hashedString },
+          same,
+          eqz,
+          miss,
+        ] as Instr[])),
+    ...loadView,
     ...load(slotOf(own)),
     { op: "ref.is_null" },
     eqz,
     miss,
-    get(parent),
-    { op: "ref.is_null" },
-    miss,
-    get(parent),
-    field(slots.object, OBJECT_FIELD.flags),
-    miss,
-    get(owner),
-    field(slots.object, OBJECT_FIELD.proto),
-    get(parent),
-    same,
-    eqz,
-    miss,
+    ...checkParent,
     ...load(slotOf(inherited)),
     tee(cell),
-    field(slots.propEntry, PROP_ENTRY_FIELD.flags),
-    n(flags.tombstone),
-    { op: "i32.and" },
+    ...(check ?? [field(slots.propEntry, PROP_ENTRY_FIELD.flags), n(flags.tombstone), { op: "i32.and" } as Instr]),
     miss,
     { op: "br", depth: 1 },
   ];
@@ -135,6 +176,8 @@ export function readInheritedPair(
   lookup: HelperLookup,
   view: number,
   rewrite: (ops: Instr[]) => Instr[],
+  reuse: boolean,
+  use?: { check: Instr[]; slow: Instr[] },
 ): Instr {
   const { owner, key, cell, own, arm } = pair;
   // Only the two checked exits in the flat parent arm cross the new outer block.
@@ -143,7 +186,10 @@ export function readInheritedPair(
     op: "block",
     blockType: empty,
     body: [
-      { op: "block", blockType: empty, body: warmPair(pair, slots, lookup, view) },
+      { op: "block", blockType: empty, body: warmPair(pair, slots, lookup, view, reuse, use?.check) },
+      // A slow own hit need not prove anything about the prototype.
+      { op: "ref.null", typeIdx: slots.propMap },
+      set(view),
       get(owner),
       { op: "ref.as_non_null" },
       get(key),
@@ -151,6 +197,7 @@ export function readInheritedPair(
       tee(cell),
       { op: "ref.is_null" },
       { ...arm, then },
+      ...(use?.slow.slice(1) ?? []),
     ],
   };
 }

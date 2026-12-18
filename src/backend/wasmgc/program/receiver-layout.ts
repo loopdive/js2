@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { descriptorUse, readOwnLayout } from "./own-layout-read.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -9,7 +10,7 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { specializeModuleFields } from "./module-field-reads.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
-import { inheritedPair, readInheritedPair } from "./inherited-layout-pair.js";
+import { inheritedPair, preservesPair, readInheritedPair } from "./inherited-layout-pair.js";
 import { type HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
 import { type HelperSites, receiverHelperSites, savedReceiver } from "./receiver-helper-sites.js";
 import {
@@ -21,7 +22,11 @@ import { trailingFieldTests } from "./chained-field-tests.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { planReceiverWrites } from "./receiver-writes.js";
 
-// Bound the per-object vector, and don't add runtime support for just a handful of reads.
+import { planGroups } from "./bound-groups.js";
+import { cursorMethodTags } from "./cursor-method-tags.js";
+import { methodGroup } from "./method-region.js";
+
+// Bound the per-object vector, and skip runtime support for just a handful of reads.
 const MAX_KEYS = 384;
 const MIN_READS = 8;
 type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
@@ -161,6 +166,9 @@ function rewriteFunction(
   helper: HelperSites | undefined,
   chain: ReturnType<typeof trailingFieldTests>,
   method?: Method,
+  tags?: ReturnType<typeof cursorMethodTags>,
+  index?: number,
+  witness?: number,
 ): WasmFunction {
   const locals = [...fn.locals];
   const local = (type: ValType) => params + locals.push({ name: "rv" + locals.length, type }) - 1;
@@ -174,21 +182,89 @@ function rewriteFunction(
     memo.set(ops, out);
     const sites = method?.reads.get(ops);
     const probes = helper?.get(ops);
+    let view: number | undefined, cell: number | undefined, owner: number | undefined;
+    let previous: ReturnType<typeof inheritedPair>;
+    const sameValue = (op: Extract<Instr, { op: "call" }>) =>
+      slots.cursor !== undefined && physicalFunctionIndex(bodies.module, op.funcIdx) === slots.cursor.sameValue;
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
+      if (
+        owner !== undefined &&
+        (((op.op === "local.tee" || op.op === "local.set") && op.index === owner) ||
+          op.op === "block" ||
+          op.op === "loop" ||
+          op.op === "if" ||
+          op.op === "try" ||
+          op.op === "try_table")
+      )
+        owner = undefined;
       const key = sites?.get(i);
       const slot = key === undefined ? undefined : indices.get(key);
       const probe = probes?.get(i);
       const pair = probe && helper && inheritedPair(ops, i, helper, slots.object);
+      if (previous && !pair && !preservesPair(op, previous, sameValue)) previous = undefined;
       if (pair) {
+        owner = undefined;
+        if (tags && index !== undefined && witness !== undefined && helper) {
+          pairView ??= local({ kind: "ref_null", typeIdx: slots.propMap });
+          const temp = params + locals.length;
+          const region = methodGroup(
+            ops,
+            i,
+            helper,
+            slots,
+            lookup,
+            tags,
+            index,
+            witness,
+            pairView,
+            temp,
+            bodies.module,
+            locals,
+            rewrite,
+          );
+          if (region) {
+            local({ kind: "anyref" });
+            local({ kind: "i32" });
+            witness = undefined;
+            previous = undefined;
+            out.push(region.op);
+            i += region.count - 1;
+            continue;
+          }
+        }
+        const reuse = previous?.owner === pair.owner && previous.parent === pair.parent;
+        previous = pair;
         pairView ??= local({ kind: "ref_null", typeIdx: slots.propMap });
-        out.push(readInheritedPair(pair, slots, lookup, pairView, rewrite));
-        i += 6;
+        // The pair leaves its selected cell in a local. Attach the adjacent
+        // descriptor use to the same guard, retaining both original slow exits.
+        const use = descriptorUse(
+          [{ op: "local.set", index: pair.cell }, ...ops.slice(i + 7, i + 17)],
+          0,
+          slots.propEntry,
+        );
+        out.push(readInheritedPair(pair, slots, lookup, pairView, rewrite, reuse, use));
+        i += use ? 16 : 6;
       } else if (probe) {
+        previous = undefined;
         // Preserve the actual base, its null check, and the evaluated key. Replace only the callee.
-        out.push(op, ops[i + 1]!, ops[i + 2]!, ...lookup.resolve(probe));
+        const fallback: Instr[] = [op, ops[i + 1]!, ops[i + 2]!, ...lookup.resolve(probe)];
+        if (probe.proven && probe.owner === undefined && op.op === "local.get") {
+          const reuse = owner === op.index;
+          owner = op.index;
+          view ??= local({ kind: "ref_null", typeIdx: slots.propMap });
+          cell ??= local({ kind: "ref_null", typeIdx: slots.propEntry });
+          const use = descriptorUse(ops, i + 4, slots.propEntry);
+          out.push(readOwnLayout(op, slots, lookup, lookup.slotOf(probe), view, cell, reuse, fallback, use));
+          if (use) {
+            if (use.save.index === owner) owner = undefined;
+            i += 14;
+            continue;
+          }
+        } else out.push(...fallback);
         i += 3;
       } else if (slot !== undefined && op.op === "local.get") {
+        previous = undefined;
         let layout = layouts.get(op.index);
         if (layout === undefined) {
           layout = local({ kind: "ref_null", typeIdx: slots.propMap });
@@ -263,6 +339,11 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
   const tail = helperLayout(indices.size);
   const helpers = receiverHelperSites(mod, slots, indices, tail.reserve);
   const writes = targets.fused === undefined ? undefined : planReceiverWrites(mod, slots, indices, tail.reserve);
+  const groups = planGroups(mod, slots, tail, indices);
+  const tags = cursorMethodTags(mod, slots);
+  const markers = new Map<number, number>();
+  if (tags)
+    for (const id of slots.cursor!.functions) if (helpers.has(id)) markers.set(id, tail.reserve(-1 - id, false));
   const bodies = createReceiverLayoutBodies(mod, slots, targets, tail.size(), object, types.length);
   const lookup = tail.emit(bodies.module, slots, types.length, object.fields.length);
   const ids = canonicalTypes(bodies.module.types, new Map(), { id: 0 });
@@ -290,6 +371,9 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
       helpers.get(i),
       chain,
       method,
+      tags,
+      i,
+      markers.get(i),
     );
   }
   return {
@@ -305,7 +389,8 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
       if (targets.fused === undefined) return complete;
       // Compact allocation selection must see the original constructor Set calls.
       const bound = specializeModuleFields(complete, slots, targets.fused, children, bodies);
-      return writes ? writes(bound, types.length, lookup.direct, children) : bound;
+      const written = writes ? writes(bound, types.length, lookup.direct, children) : bound;
+      return groups ? groups(written, lookup) : written;
     },
   };
 }
