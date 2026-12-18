@@ -34,6 +34,7 @@ import {
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   OBJECT_PROTOTYPE_ID,
+  holdsGeneratorFunction,
   isCatalogConstructor,
 } from "./builtin-prototype-keys.js";
 import {
@@ -538,7 +539,10 @@ export function functionChainAnswer(
     const own = identityTest(b, instr, FUNCTION_PROTOTYPE_ID, fn, no);
     return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
   };
-  // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]].
+  // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
+  // exact while no function's chain reaches %GeneratorFunction.prototype% or %Function% further up: a class whose heritage is a generator function,
+  // %GeneratorFunction% or `Function` is refused at select (its `extends` clause), and Object.setPrototypeOf of a
+  // function aborts (tests/issue-8138-ir-generator-function-constructor.test.ts).
   const parentTest = (id: string) => () =>
     identityTest(b, instr, id, prototype, (s) => {
       const [parent, expected] = [b.fresh(), b.fresh()];
@@ -551,7 +555,7 @@ export function functionChainAnswer(
   const tests = [
     ...(holdsFamily(program, "object") ? [() => identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, yes)] : []),
     ...(holdsFamily(program, "generator") ? [parentTest(GENERATOR_FUNCTION_PROTOTYPE_ID)] : []),
-    ...(holdsFamily(program, "generator") && holdsFamily(program, "function") ? [parentTest("%Function%")] : []),
+    ...(holdsGeneratorFunction((family) => holdsFamily(program, family)) ? [parentTest("%Function%")] : []),
     ...(holdsFamily(program, "function")
       ? [() => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, functionPrototype)]
       : []),

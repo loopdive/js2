@@ -29,7 +29,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly sameValue: FuncHandle;
   /**
    * The prototype and initial string shape of these ordinary, partially materialized realm objects are known; (#8138)
-   * `whole`: a catalog row's shape with no hidden key, whose stored keys are its own keys.
+   * `whole`: a row that lists every own key (`NativeRealmIntrinsic.listsEveryOwnKey`) with none hidden, whose stored
+   * keys are its own keys.
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
@@ -139,7 +140,7 @@ export function abortIfUnmodelled(
   );
 }
 /** (#8138) The branch out of the block around it where the object in `local` is a partial shape seeded whole. */
-const wholeObjectShape = (
+const branchIfWholeShape = (
   d: Pick<BuiltinFunctionPropertyOperands, "partialObjectShapes" | "sameValue">,
   local: number,
 ): Instr[] =>
@@ -727,7 +728,7 @@ export function buildBuiltinFunctionOwnKeys(
       ...(stringKeys ? [{ name: "stringLength", type: { kind: "i32" } } as const] : []),
     ],
     body: [
-      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), wholeObjectShape(d, 0)) : []),
+      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfWholeShape(d, 0)) : []),
       ...bag(d),
       { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 1 },
       set(1),

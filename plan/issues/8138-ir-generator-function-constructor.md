@@ -18,9 +18,11 @@ sprint: current
 related: [8130, 8121, 8038, 8133]
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts
-  # 2026-12-18 (#8138): +25 lines (vs main 74f2d64ee): the %GeneratorFunction% id, its callable row (in %Function%'s
-  # shape) beside %GeneratorFunction.prototype%'s, that row's `constructor` and the appended selector. The rows belong
-  # beside their family's rows; splitting the catalog's family rows into their own modules is #7976.
+  # 2026-12-18 (#8138): +28 lines (vs main 74f2d64ee): the %GeneratorFunction% id, its row beside
+  # %GeneratorFunction.prototype%'s (one `dynamicFunctionConstructor` helper now builds it and %Function%'s), that row's
+  # `constructor`, the appended selector, and the `listsEveryOwnKey` mark with its accessor (adversarial review
+  # finding 1). The rows belong beside their family's rows; splitting the catalog's family rows into their own modules
+  # is #7976.
 ---
 
 # #8138 — %GeneratorFunction% on the Prepared path
@@ -49,13 +51,16 @@ Design: **GF is a callable realm entry in %Function%'s shape (identity, `length`
 NativeError constructor to %Error%), so GF needs no new link mechanism; holding it only beside %Function% keeps that
 link resolvable and leaves every program that does not read `Function` as it was (no new held value, no ES5 change).
 
-- **Catalog** (`native-realm-catalog.ts`): `GENERATOR_FUNCTION_ID`, a `callable` row with `prototype: "%Function%"`
-  next to GFP's row; GFP's row lists `constructor` (V8's key order: `prototype`, `constructor`) in its modelled keys.
+- **Catalog** (`native-realm-catalog.ts`): `GENERATOR_FUNCTION_ID`, a row with `prototype: "%Function%"` next to GFP's
+  row, built by `dynamicFunctionConstructor`, the one helper that also builds %Function%'s row; GFP's row lists `constructor` (V8's key order: `prototype`, `constructor`) in its modelled keys.
   Where the realm does not hold GF, `heldCatalogRows` drops the property and the key stays a partial shape's hidden
   key (the abort, as before). The id is appended to `NATIVE_INTRINSIC_SELECTORS` (no earlier selector moves).
-- **Held-ness** (`native-realm-requirements.ts`, `heldFamilies`): GF where the held set has `%Function%` and GFP.
+- **Held-ness**: one predicate, `holdsGeneratorFunction` (`builtin-prototype-keys.ts`): GF where the realm holds the
+  Function family and the generator family. `heldFamilies` (`native-realm-requirements.ts`) asks it of the families
+  the IR uses; the legalization (`functionChainAnswer`) of the program's families.
 - **Kernel** (`builtin-function-property-bodies.ts`, `builtin-function-prototype-bodies.ts`): a partial shape row
-  carries `whole` where it is a catalog row with no hidden key (GFP beside GF; never the enumerated global object).
+  carries `whole` where its catalog row is marked `listsEveryOwnKey` (every own key, string and symbol, is listed;
+  only GFP's) and no key is hidden (GFP beside GF).
   `ownKeys` skips the identity-only abort for a whole shape (its stored keys are its own keys), so for-in and own-key
   queries walk GFP; the generator branch of the lookup probes a whole GFP with `findOrdinary` directly. GFP keeps its
   identity mark: its link is still the unresolved null, which every fast path that reads `proto` must not walk.
@@ -80,11 +85,16 @@ Census (`prepared-census.mts --harness real --jobs 1`), base = clean worktree of
 
 | set | base pass | branch pass | pass → not-pass |
 |---|---|---|---|
-| subset (323 files above, `.tmp/sub.txt`) | 123 | 145 | 0 |
-| ES5 sample (`/home/user/lanes/s5.txt`, 1,200; base: `w12/s5-base.jsonl` rows of main `74f2d64ee`, the rest `w11/s5-base.jsonl`) | 987 | 991 | 0 |
+| subset (323 files above, `.tmp/sub.txt`; branch re-run after the review fixes, `--jobs 2`) | 123 | 145 | 0 |
+| ES5 sample (`/home/user/lanes/s5.txt`, 1,200; base: `/home/user/lanes/w12/s5-base.jsonl`, main `74f2d64ee`, complete) | 989 | 989 | 0 |
 
-`scripts/prepared-byte-identity.mts`: the same 805 lines on base and on the final code. The four ES5 wins are main's
-(`w11` rows predate #8228–#8230); this change leaves every ES5 program byte-identical.
+ES5 guard: the full 1,200-file run of the pre-review code differed from base in two files only
+(`annexB/built-ins/Date/prototype/toGMTString/prop-desc.js`, `built-ins/Object/defineProperties/15.2.3.7-6-a-18.js`:
+base abort `unmodelled:%Date.prototype%`, then pass), both through review finding 1 (%Date.prototype% walked whole).
+After the fix a re-run of every ES5-sample file naming `Date` plus those two (73 files) matches base row for row (52
+pass, the same aborts), so the guard on the final code is 989 → 989 with no pass → not-pass.
+
+`scripts/prepared-byte-identity.mts`: the same 805 lines on base and on the final code (re-run after the review fixes).
 
 New passes: `GeneratorFunction/{length,name,prototype/constructor,prototype/prop-desc}.js`,
 `{statements,expressions}/generators/{length-dflt,length-property-descriptor,name,prototype-property-descriptor}.js`,
@@ -106,3 +116,17 @@ Speed (`.tmp/perf.mts`, best of 9 instantiations, two alternating runs, base `74
 | ES5-shaped loop (identical binary) | 21–31 ms | 22–28 ms |
 
 The box was loaded (1-min load 7–9) during these runs.
+
+## Adversarial review
+
+Verdict: FIX-FIRST (code quality; one latent correctness finding). Resolution:
+
+| # | finding | resolution |
+|---|---|---|
+| 1 | `whole` was derived for every identity-only row with `initialStringKeys` and no hidden key, so %Date.prototype% (unmodelled @@toPrimitive) could be walked whole | Live, not only latent: with a computed-key query (which holds every Date.prototype member) `Object.getOwnPropertyNames(Date.prototype)` answered wrongly instead of aborting, and two ES5 test262 files changed verdict. Completeness is now an explicit catalog mark, `listsEveryOwnKey`, set on %GeneratorFunction.prototype%'s row only; `whole` is derived from it alone (the global-object test is gone). Pins: two cases in `tests/issue-8138-…test.ts` that fail on the pre-review code. |
+| 2 | GF's row duplicated %Function%'s `callable(…)` | One `dynamicFunctionConstructor(id, name, prototype)` builds both. GF is not identity-only because its row lists its own keys whole, so `verifyProperty`'s walk over it is exact; %Function% stays identity-only to keep ES5 output unchanged (comment at GF's row). |
+| 3 | "GF held where Function and generators are held" was encoded twice | One predicate, `holdsGeneratorFunction` (`builtin-prototype-keys.ts`), used by `heldFamilies` (families the IR uses, via the named `FUNCTION_FAMILY` / `GENERATOR_FAMILY` entries) and `functionChainAnswer` (the program's families). |
+| 4 | Wrong comment on `generatorRows` | Now: GF and its `prototype`, GFP, whose `constructor` it is. |
+| 5 | `wholeShape` / `wholeObjectShape` names | `isWholeShape` (compile-time boolean), `branchIfWholeShape` (run-time instructions). |
+| 6 | `parentTest` checks only the immediate [[Prototype]] | A note in `functionChainAnswer` explains why that is exact (class heritage from a generator function, GF or `Function` is refused at select; Object.setPrototypeOf of a function aborts), and pins for all four cases. |
+

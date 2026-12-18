@@ -3,9 +3,15 @@
 // #8138 — %GeneratorFunction% is a held realm entry on the Prepared path where the program reads `Function`: the
 // `constructor` of %GeneratorFunction.prototype% (whose shape is then whole), with its own `length`, `name` and
 // `prototype`, linked to %Function%. Its call and construction (dynamic code) end at the run-time abort.
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  refusal,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
 const generators = `var F = Function;
@@ -72,11 +78,43 @@ var out = kept + ";" + deleted;`,
     SLOW,
   );
 
+  // Only a row that lists every own key (`listsEveryOwnKey`, %GeneratorFunction.prototype%'s) is walked whole: an
+  // identity-only row whose held properties cover its string keys (%Date.prototype% beside a computed-key query, which
+  // holds every member) still owns a key the catalog does not list (@@toPrimitive), so its own-key walk aborts.
+  it.each([
+    ["Object.getOwnPropertyNames", "Object.getOwnPropertyNames(Date.prototype).length"],
+    ["a for-in", "(function () { var n = 0; for (var x in Date.prototype) n++; return n; })()"],
+  ])(
+    "ends at the run-time abort for %s over %Date.prototype% held whole",
+    async (_, walk) => {
+      const source = `var k = "toGMTString"; var h = Object.prototype.hasOwnProperty.call(Date.prototype, k);
+var out = String(${walk});`;
+      expect(await abortsAtRunTime(source, runnerOptions())).toMatch(/:builtins:unmodelled:%Date\.prototype%$/);
+    },
+    SLOW,
+  );
+
+  // The chain walks read a function's immediate [[Prototype]] only (`functionChainAnswer`'s `parentTest`): a chain that
+  // reaches %GeneratorFunction.prototype% or %Function% further up is refused or aborts.
+  it.each([
+    ["a class extending %GeneratorFunction%", "GF"],
+    ["a class extending Function", "Function"],
+    ["a class extending a generator function", "g"],
+  ])(
+    "refuses %s at select",
+    async (_, heritage) => {
+      const source = `${generators}class X extends ${heritage} {}\nvar out = Function.isPrototypeOf(X);`;
+      expect(await refusal(source, runnerOptions())).toContain("evaluates its extends clause at its definition");
+    },
+    SLOW,
+  );
+
   it.each([
     ["a call of %GeneratorFunction%", "GF('yield 1')"],
     ["a construction of %GeneratorFunction%", "new GF('yield 1')"],
+    ["a function whose [[Prototype]] is set to %GeneratorFunction%", "Object.setPrototypeOf(function () {}, GF)"],
   ])(
-    "ends at the run-time abort for %s (dynamic code)",
+    "ends at the run-time abort for %s",
     async (_, call) => {
       await abortsAtRunTime(`${generators}var out = typeof ${call};`, runnerOptions());
     },

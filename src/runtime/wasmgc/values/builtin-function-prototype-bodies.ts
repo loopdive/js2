@@ -131,7 +131,7 @@ export const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, l
   ];
 };
 /** (#8138) Whether the object in the global `singleton` is a partial shape the realm seeded whole. */
-const wholeShape = (d: BuiltinFunctionPrototypeOperands, singleton: number): boolean =>
+const isWholeShape = (d: BuiltinFunctionPrototypeOperands, singleton: number): boolean =>
   d.partialObjectShapes.some((shape) => shape.whole && shape.singleton === singleton);
 /** Returns actual parent, or an explicit gap. Null on the incomplete anchor is not public absence. */
 export function ordinaryParent(
@@ -223,7 +223,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
                     then: [
                       { op: "global.get", index: d.generatorFunctionPrototype },
                       set(cursor),
-                      ...(wholeShape(d, d.generatorFunctionPrototype)
+                      ...(isWholeShape(d, d.generatorFunctionPrototype)
                         ? [...object(d, cursor), get(1), call(d.findOrdinary)]
                         : findInStorage(d, cursor, 1)),
                       { op: "local.tee", index: entry },
