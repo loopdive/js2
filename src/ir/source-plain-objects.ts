@@ -91,13 +91,17 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   );
 };
 
+/** The family of the realm constructor `callee` names, if it names one. */
+const constructorFamily = (callee: ts.Expression): RealmFamily | undefined =>
+  ts.isIdentifier(callee) ? realmConstructorId(callee.text)?.family : undefined;
+
 /**
  * (#8126) `node` may run GetIterator on a value it does not spell: a for-of, a spread, an array pattern, a `yield*`, or
  * a collection or TypedArray constructed from an argument.
  */
 const iteratesValue = (node: ts.Node): boolean => {
   if (ts.isNewExpression(node)) {
-    const family = ts.isIdentifier(node.expression) ? realmConstructorId(node.expression.text)?.family : undefined;
+    const family = constructorFamily(node.expression);
     return (family === "collection" || family === "typedArray") && (node.arguments?.length ?? 0) > 0;
   }
   return (
@@ -113,21 +117,25 @@ const iteratesValue = (node: ts.Node): boolean => {
 
 /**
  * (#8129) The value the source at `node` runs GetIterator on, where it spells one: a for-of's, a spread's or a
- * `yield*`'s operand, an array pattern's initializer or assigned value, the first argument of a `from`, or the
- * receiver of a `[Symbol.iterator]` read.
+ * `yield*`'s operand, an array pattern's initializer or assigned value, the first argument of a keyed collection's
+ * constructor or of an Array's or a TypedArray's `from`, or the receiver of a `[Symbol.iterator]` read.
  */
 function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isForOfStatement(node) || ts.isSpreadElement(node)) return node.expression;
+  if (ts.isNewExpression(node))
+    return constructorFamily(node.expression) === "collection" ? node.arguments?.[0] : undefined;
   if (ts.isYieldExpression(node)) return node.asteriskToken && node.expression;
   if (ts.isVariableDeclaration(node)) return ts.isArrayBindingPattern(node.name) ? node.initializer : undefined;
   if (ts.isBinaryExpression(node))
     return node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isArrayLiteralExpression(node.left)
       ? node.right
       : undefined;
-  if (ts.isCallExpression(node))
-    return ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "from"
-      ? node.arguments[0]
-      : undefined;
+  if (ts.isCallExpression(node)) {
+    const callee = node.expression;
+    const family =
+      ts.isPropertyAccessExpression(callee) && callee.name.text === "from" && constructorFamily(callee.expression);
+    return family === "array" || family === "typedArray" ? node.arguments[0] : undefined;
+  }
   return ts.isElementAccessExpression(node) && iteratorKeyReceiver(node.argumentExpression) !== undefined
     ? node.expression
     : undefined;

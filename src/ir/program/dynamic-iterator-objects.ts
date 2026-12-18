@@ -146,14 +146,17 @@ export function iteratorObjectNext(
     (r) => {
       const [index, none, following, value, done] = Array.from({ length: 5 }, b.fresh);
       const next = source.seek(b, instr, object, index);
-      const end = next.end ?? following;
-      const yielded: Arm = (s) => [
-        ...(next.end === undefined ? successor(b, next.position, following) : []),
-        advance(object, end),
-        ...stepValue(b, source, instr, receiver, object, next.position, end)(value),
-        booleanConst(false, done),
-        ...iterResult(b, instr, value, done, s),
-      ];
+      const yielded: Arm = (s) => {
+        const [end, past] =
+          next.end === undefined ? [following, successor(b, next.position, following)] : [next.end, []];
+        return [
+          ...past,
+          advance(object, end),
+          ...stepValue(b, source, instr, receiver, object, next.position, end)(value),
+          booleanConst(false, done),
+          ...iterResult(b, instr, value, done, s),
+        ];
+      };
       const ended: Arm = (s) => [
         { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
         advance(none, index),

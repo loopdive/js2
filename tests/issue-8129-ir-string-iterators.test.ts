@@ -2,8 +2,9 @@
 //
 // #8129 — String iterators on the Prepared path: String.prototype[@@iterator] creates one over ToString of its `this`,
 // %StringIteratorPrototype%.next steps it by code points (a surrogate pair is one value, a lone surrogate its own),
-// and a for-of (any head, over a static or a dynamic string or a String object), Array.from and an array pattern
-// iterate a string through it. The family is held only where the checker types an iterated value as a string.
+// and a for-of (any head, over a static or a dynamic string or a String object), Array.from, an array pattern and a
+// keyed collection's constructor iterate a string through it. The family is held only where the checker types an
+// iterated value as a string.
 import { describe, expect, it } from "vitest";
 
 import { analyzeMultiSource } from "../src/checker/index.js";
@@ -52,14 +53,15 @@ out += "," + fs[0]() + fs[1]();`,
   );
 
   it(
-    "Array.from and an array pattern iterate a string",
+    "Array.from, an array pattern and a collection constructor iterate a string",
     () =>
       agreesWithNode(
         `var out = "";
 var s = "r\\uD83D\\uDE00t";
 out += Array.from(s).length + Array.from("xyz", function (c, i) { return c + i; }).join("");
 var [p, q, ...rest] = "ijkl";
-out += p + q + rest.join("");`,
+out += p + q + rest.join("");
+out += "," + new Set("aab").size + new Map([["k", 1]]).size;`,
       ),
     SLOW,
   );
@@ -120,5 +122,7 @@ f("ab");`,
     expect(holds(`var s = "ab"; var [p] = s;`)).toBe(true);
     expect(holds(`var b = Array.from(new String("ab"));`)).toBe(true);
     expect(holds(`var m = String.prototype[Symbol.iterator];`)).toBe(true);
+    expect(holds(`var c = new Set("ab");`)).toBe(true);
+    expect(holds(`var x = { from: function (v) { return v; } }; var y = x.from("ab");`)).toBe(false);
   });
 });

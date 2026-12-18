@@ -132,6 +132,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.valueOf%",
       // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",
+      // (#8129) String.prototype[@@iterator], which creates a String iterator
+      "%String.prototype[@@iterator]%",
       "%Number%",
       // (#7007) the decimal formats precede thisNumberValue's two in §21.1.3 order
       "%Number.prototype.toFixed%",
@@ -289,9 +291,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%ArrayIteratorPrototype.next%",
       "%MapIteratorPrototype.next%",
       "%SetIteratorPrototype.next%",
-      // (#8129) %StringIteratorPrototype%.next and String.prototype[@@iterator], which creates a String iterator
+      // (#8129) %StringIteratorPrototype%.next
       "%StringIteratorPrototype.next%",
-      "%String.prototype[@@iterator]%",
       // (#8039) the Proxy constructor (`revocable` is a function object without an algorithm yet)
       "%Proxy%",
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors

@@ -6,7 +6,7 @@
 // and a `var` that shares a parameter's name writes the parameter. Each compile takes seconds, so sub-checks are
 // batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -77,6 +77,16 @@ r.push(f7());
 function f8() { var s = 0; for (var i = 0; i < 3; i++) s += i; for (var i of [5]) s += i; return s + "," + i; }
 r.push(f8());
 var out = r.join("|");`),
+  SLOW,
+);
+
+it(
+  "a var head over a typed iterable, whose loop binds a slot of its own, is refused by name",
+  async () => {
+    expect(await refusal(`var n = 1; for (var s of n) {} var out = s;`, runnerOptions())).toContain(
+      "for-of over f64 with a var head",
+    );
+  },
   SLOW,
 );
 

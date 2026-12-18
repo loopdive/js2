@@ -1065,6 +1065,17 @@ const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string |
   Number: 0,
   Boolean: false,
 };
+/** (#8129) §22.1.3.36: String.prototype[@@iterator], which creates a String iterator; its key is `withSymbolKeys`'. */
+const STRING_ITERATOR = callable(
+  STRING_ITERATOR_ID,
+  "[Symbol.iterator]",
+  0,
+  "String.prototype[@@iterator]",
+  ["RequireObjectCoercible", "ToString", "CreateStringIterator"],
+  [],
+  false,
+  "native",
+);
 /** (#7350 B3b-0) Annex B.2.2.15-16: `trimLeft` / `trimRight` are `trimStart` / `trimEnd` themselves. */
 const STRING_TRIM_ALIASES: readonly (readonly [name: string, target: string])[] = [
   ["trimLeft", "trimStart"],
@@ -1128,6 +1139,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),
     ...members(`${name}.prototype`, legacy, true),
+    ...(name === "String" ? [STRING_ITERATOR] : []),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /** The constructor `name`'s prototype object (`%name.prototype%`, [[Prototype]] %Object.prototype%). */
@@ -1500,7 +1512,7 @@ function generatorRows(): NativeRealmIntrinsic[] {
 /**
  * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
  * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
- * (#8129) §22.1.5.1: %StringIteratorPrototype% alike, with String.prototype[@@iterator], which creates one.
+ * (#8129) §22.1.5.1: %StringIteratorPrototype% alike.
  */
 function iteratorObjectRows(kind: IteratorObjectKind): NativeRealmIntrinsic[] {
   const { prototype, tag } = ITERATOR_OBJECTS[kind];
@@ -1514,20 +1526,6 @@ function iteratorObjectRows(kind: IteratorObjectKind): NativeRealmIntrinsic[] {
       ITERATOR_OBJECT_METHODS,
     ),
     ...members(prototype, next),
-    ...(kind === "String"
-      ? [
-          callable(
-            STRING_ITERATOR_ID,
-            "[Symbol.iterator]",
-            0,
-            "String.prototype[@@iterator]",
-            ["RequireObjectCoercible", "ToString", "CreateStringIterator"],
-            [],
-            false,
-            "native",
-          ),
-        ]
-      : []),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /**

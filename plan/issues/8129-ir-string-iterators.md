@@ -17,8 +17,8 @@ sprint: current
 related: [8126, 8127, 8119, 8114, 8109, 8115]
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts
-  # 2026-12-18 (#8129): +25 lines. The String.prototype[@@iterator] row (in `iteratorObjectRows`, beside the String
-  # iterator prototype it creates), its DEFAULT_ITERATORS row, the stringIterator brand, the
+  # 2026-12-18 (#8129): +25 lines. The String.prototype[@@iterator] row (with String.prototype's rows in
+  # `wrapperRows`, as Array.prototype.values lives with Array.prototype), its DEFAULT_ITERATORS row, the stringIterator brand, the
   # %StringIteratorPrototype% native member and the three appended selectors: each a row of a catalog table.
   - src/ir/from-ast.ts
   # 2026-12-18 (#8129): +4 lines. lowerForOfStatement sends a static string to the dynamic for-of on the carrier; the
@@ -58,8 +58,8 @@ Follow #8126's "next slice": a fourth iterator-object family on the same carrier
   `StringIteratorPrototype`, tag "String Iterator", brand `stringIterator`, create `js.object.create-string-iterator`).
   Every table keyed by `ITERATOR_OBJECT_KINDS` (catalog rows, held families, backend create rows, `WHOLE_INTRINSICS`,
   the carrier's reservation) picks it up.
-- **Catalog**: `STRING_ITERATOR_ID` (`%String.prototype[@@iterator]%`, named `[Symbol.iterator]`, length 0), built in
-  `iteratorObjectRows("String")`; `DEFAULT_ITERATORS` gains `%String.prototype%` → it (so `withSymbolKeys` gives
+- **Catalog**: `STRING_ITERATOR_ID` (`%String.prototype[@@iterator]%`, named `[Symbol.iterator]`, length 0), a row of
+  String's `wrapperRows` beside String.prototype's methods; `DEFAULT_ITERATORS` gains `%String.prototype%` → it (so `withSymbolKeys` gives
   String.prototype its own `@@iterator`, filtered out where the function is not held); selectors appended.
 - **IR families** (`builtin-prototype-keys.ts`): `ITERATOR_OBJECT_FAMILIES` maps each kind to the family holding it
   (`arrayIterator`, `collectionIterator`, `stringIterator`). It replaces the per-family lists in `heldIteratorNexts`
@@ -83,7 +83,8 @@ Follow #8126's "next slice": a fourth iterator-object family on the same carrier
   (`dynamicStoreOperand`, role `iterable`): every head kind, breaks, closures.
 - **Gating** (`source-plain-objects.ts`): `stringIterator` is held where the checker types an iterated operand as a
   string or a String object (`iteratedOperand`: a for-of's, a spread's, a `yield*`'s, an array pattern's initializer
-  or assigned value, the argument of a `from`, the receiver of `[Symbol.iterator]`; `stringTypedOf` in
+  or assigned value, the first argument of a keyed collection's constructor or of `Array.from` / a TypedArray's
+  `from` (no other `from`: `Buffer.from(s)` or `x.from(s)` does not hold it), the receiver of `[Symbol.iterator]`; `stringTypedOf` in
   `source-dynamic-contracts.ts`). A program that iterates arrays and names `String` does not hold it; an `any` value
   that is a string at run time stays the named abort "for-of over a string".
 - **Acceptance.** Correctness: `tests/issue-8129-ir-string-iterators.test.ts` (Node agreement); subset census with no
@@ -103,19 +104,27 @@ Census (`prepared-census.mts --harness real --jobs 1`), base main `da995e6f7` (`
 
 `scripts/prepared-byte-identity.mts`: identical bytes for all 805 proving programs on base and branch.
 
-Size and time (`.tmp/time.mts`, minimum of 8 instantiate + init runs, the same box under load):
+Size and time (adversarial review probes p17/p18, `.tmp/rev/time.mts`: minimum of 6 instantiate + init runs; re-run
+after the review fixes, 2026-12-18, base `da995e6f7` vs this branch, the same box under load of 3 lanes):
 
-| probe | base bytes | branch bytes |
-|---|---|---|
-| for-of over a 200,000-element array ×20, `String(t)` named | 55,471 | 55,471 (family not held) |
-| the same plus `for (var c of "abc")` | refused (`var` head) | 79,154 |
+| probe | base bytes | branch bytes | base ms | branch ms |
+|---|---|---|---|---|
+| p17: for-of over a 200,000-element array ×20, `String(t)` named | 56,172 | 56,172 (family not held) | 2,181 | 2,134 |
+| p18: the same plus `for (var c of "abc")` | refused (`var` head) | 80,884 (+44 % over p17) | — | 2,007 |
 
-The second program runs its array loop in protocol mode (the cost #8126 measured for a Map program): 1,762 ms against
-1,785 ms for the first in the same run (the box's load makes single runs differ by ±30 %).
+Holding the family switches the program's array loops to the iteration protocol (the cost #8126 measured for a Map
+program): the binary grows by 44 %, the run time stays within the box's noise (single runs differ by ±30 %).
 
-What remains: `StringIteratorPrototype/Symbol.toStringTag.js` (`verifyProperty`'s `callVector`, as #8126's tag files),
-spread elements (`ir/from-ast: array literal with a spread element`, a mechanism of its own), and an `any`-typed value
-that is a string at run time (the named abort).
+What remains:
+
+- `StringIteratorPrototype/Symbol.toStringTag.js` (`verifyProperty`'s `callVector`, as #8126's tag files).
+- Spread elements (`ir/from-ast: array literal with a spread element`, a mechanism of its own).
+- An `any`-typed value that is a string at run time (the named abort "for-of over a string").
+- A JSDoc-typed parameter (`/** @param {string} s */`) does not hold the family either: its for-of stays the same
+  named abort. No test262 file depends on it.
+- Follow-up: a for-of over a statically typed string binds its loop variable as a dynamic value, so a typed numeric
+  accumulator in the body (`var t = 0; for (var c of s) t += c.length;`) makes the body an abort body. Binding the
+  loop variable as a string is its own slice.
 
 Tests: `tests/issue-8129-ir-string-iterators.test.ts` (code-point stepping with pairs and lone surrogates; for-of with
 `var`/`let`/`const`/assignment/pattern heads over a static string and a String object; Array.from and array patterns;
