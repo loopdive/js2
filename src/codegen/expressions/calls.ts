@@ -42,7 +42,6 @@ import {
 } from "./standalone-dynamic-code.js"; // (#6675/#6676) timers, Function(src); (#6956) refused eval
 import { compileArrayMethodCall, compileArrayPrototypeCall, resolveArrayInfo } from "../array-methods.js";
 import { emitGlobalThisGopdFold } from "../dyn-read.js"; // (#2984)
-import { tryCompileIntlLocaleMethodCall } from "../helpers/host-intl-locale.js"; // (#6986)
 import { tryEmitNullishReceiverCall } from "../nullish-receiver-coercible.js"; // (#4484 B) §7.3.2 on a syntactic null/undefined receiver
 import { tryEmitDynamicGeneratorFunction } from "../generator-function-dynamic.js"; // (#6651 A9)
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "../func-space.js"; // (#1916 S3b) stable-regime minting
@@ -6669,10 +6668,6 @@ function compileCallExpression(
     const r = tryEmitNullishReceiverCall(ctx, fctx, expr);
     if (r !== undefined) return r;
   }
-  {
-    const r = tryCompileIntlLocaleMethodCall(ctx, fctx, expr); // (#6986) `intl` accelerator: host locale methods
-    if (r !== undefined) return r;
-  }
 
   {
     const r = tryRuntimeIsProxyIntrinsic(ctx, fctx, expr);
@@ -6932,11 +6927,9 @@ function compileCallExpression(
         evalKind === "direct"
           ? directEvalRunsAtScriptGlobal(expr, ctx)
             ? emitStandaloneGlobalEvalRuntime(ctx, fctx, "__runtime_indirect_eval", expr.arguments)
-            : ctx.directEvalMode === "reified-host"
+            : runtimeEvalProviderLinkable(ctx) && ensureRuntimeEvalCallableCarrier(ctx, fctx)
               ? emitStandaloneDirectEvalRuntime(ctx, fctx, expr)
-              : runtimeEvalProviderLinkable(ctx) && ensureRuntimeEvalCallableCarrier(ctx, fctx)
-                ? emitStandaloneDirectEvalRuntime(ctx, fctx, expr)
-                : undefined
+              : undefined
           : emitStandaloneGlobalEvalRuntime(ctx, fctx, "__runtime_indirect_eval", expr.arguments);
       if (runtimeEval !== undefined) return runtimeEval;
       // (#2960) WASI (until its linker grows the provider), or a standalone

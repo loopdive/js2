@@ -275,15 +275,13 @@ export async function compileAndRunTestSyncNumber(source: string): Promise<numbe
 
 /**
  * Cluster M (2 files — issue-1068/1070): cluster F with all compile-error
- * messages joined by `"; "` in the throw. `options` adds compile options, e.g.
- * `hostAccelerators: ["intl"]` for the Intl cases (#6986).
+ * messages joined by `"; "` in the throw. `options` adds compile options.
  */
 export async function compileAndRunTestSyncJoined(source: string, options: CompileOptions = {}): Promise<any> {
   const result = await compile(source, { fileName: "test.ts", ...options });
   if (!result.success) {
     throw new Error(`Compile error: ${result.errors?.map((e) => e.message).join("; ")}`);
   }
-  // The embedder binder: it admits the result's selected host accelerators.
   const imports = buildCompiledImports(result);
   const mod = new WebAssembly.Module(result.binary);
   const instance = new WebAssembly.Instance(mod, imports);

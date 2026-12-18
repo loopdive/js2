@@ -589,18 +589,9 @@ export interface CompileOptions {
    */
   standaloneMicrotaskNotifyImport?: { module: string; name: string };
   /**
-   * Dynamic direct-eval lowering for the WasmGC JavaScript-host target.
-   *
-   * `"legacy"` (default) preserves the historical `(source, isDirect)` host
-   * import, which cannot observe Wasm locals. `"reified-host"` promotes the
-   * caller-visible bindings into the same canonical mutable cells used by the
-   * standalone runtime-eval provider and passes those cells to the host through
-   * `env::__extern_direct_eval`. The AOT module remains in its original host;
-   * an isolated evaluator receives only opaque binding/value handles.
-   *
-   * This option is invalid for linear/WASI/standalone targets. The no-JS-host
-   * lanes own their runtime-eval routing, while the linear backend does not use
-   * the WasmGC cell carrier.
+   * Dynamic direct-eval lowering. `"legacy"` is the default and the only lowering
+   * on main; `"reified-host"` (caller locals promoted to cells handed to a JS-host
+   * evaluator) is a compile error since the JS host mode left main (#8057).
    */
   directEval?: "legacy" | "reified-host";
   /** Standalone only (#6676). `false`: no `js2wasm:runtime-eval` provider will be linked, so a

@@ -185,8 +185,6 @@ export interface CodegenOptions extends BodyRouteAudit.Options {
   };
   standaloneMicrotaskNotifyImport?: { module: string; name: string };
   standaloneScriptVarBindings?: boolean;
-  /** JS-host direct-eval lowering; see `CompileOptions.directEval`. */
-  directEval?: "legacy" | "reified-host";
   runtimeEvalProvider?: boolean; // see CompileOptions.runtimeEvalProvider (#6676)
   /**
    * (#4035) Host-bridge export policy — see `CompileOptions.hostBridge`.
@@ -196,7 +194,6 @@ export interface CodegenOptions extends BodyRouteAudit.Options {
   hostBridge?: "auto" | "always" | "off";
   /** Select migrated Wasm-native semantic providers independently of JS interop. */
   semanticProviders?: import("../../target-profile.js").SemanticProviderSelection;
-  hostAccelerators?: readonly string[]; // (#6978) see CompileOptions.hostAccelerators
   /**
    * (#2141 S1) Honest generic `any` boxing — the Stage-B regime flag. When ON,
    * `boxToAny`'s externref arm routes through `__any_box_extern` (runtime
@@ -315,8 +312,6 @@ export interface CodegenOptions extends BodyRouteAudit.Options {
    *  lay out its iovec + result slot without a GC roundtrip. Honestly namespaced
    *  away from `wasi_snapshot_preview1` (no host provides them). */
   wasiMemAccessors?: Set<string>;
-  /** Allow `node:fs` JS-host imports for non-WASI targets (#1491). Default: false. */
-  allowFs?: boolean;
   /** (#4238) Resolve `declare function` extern signatures through the native
    *  type annotations (`type i32 = number`) before the default f64 mapping. */
   externNativeTypes?: boolean;
@@ -4271,11 +4266,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    *  itself takes the legacy inline splice instead of calling a function whose
    *  cached global is not set yet (which would recurse at runtime). */
   nativeGlobalThisSeedBuilding?: boolean;
-  /** Resolved JS-host direct-eval lowering. */
-  directEvalMode: "legacy" | "reified-host";
   runtimeEvalProviderAbsent?: boolean; // (#6676) standalone, no runtime-eval provider linked
-  /** Private externref-array carrier used only by reified JS-host direct eval. */
-  hostRuntimeEvalVecTypeIdx?: number;
   /** (#2141 S1) Honest generic `any` boxing regime flag — see the
    *  `CodegenOptions.honestAnyBoxing` doc. Default false (legacy tag-5
    *  box-the-externref ABI, byte-identical). */
@@ -4783,8 +4774,6 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   reservedObjVecArrTypeIdx?: number;
   /** #1886 Slice B — global index of the page-4 linear-U8 arena bump pointer. */
   linearU8ArenaGlobalIdx?: number;
-  /** Whether `node:fs` JS-host imports are permitted (non-WASI target only, #1491). */
-  allowFs: boolean;
   /**
    * #1524 — When true, `addImport` rejects any JS-host `env` import that is
    * not on the dual-mode allowlist (`src/codegen/host-import-allowlist.ts`).

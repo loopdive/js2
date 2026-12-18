@@ -9,7 +9,6 @@
  * `resolveImport`.
  */
 import type { ImportIntent } from "../index.js";
-import * as intlAccel from "./intl-host-accelerator.js";
 import { marshalExports } from "./init-marshal-registry.js";
 import { _updateLegacyRegExpState, type LegacyRegExpState } from "./legacy-regexp.js";
 import { resolveNamespacedClass } from "./node-require.js";
@@ -232,13 +231,12 @@ function resolveExternClassConstructor(
   const Test262Error = test262Host.HostTest262Error;
   // (#6979) ECMAScript builtins are native-regime-owned and never reach a
   // host extern-class import (the publication gate rejects them); only the
-  // accelerator families (RegExp/Date/Intl), the test262 harness error and
+  // accelerator families (RegExp/Date), the test262 harness error and
   // the Web/URL/embedder platform classes remain.
   const builtinCtors: Record<string, Function> = {
     RegExp: builtin("RegExp", RegExp),
     Date: builtin("Date", Date),
     Test262Error,
-    ...intlAccel.intlHostConstructors(), // Intl constructors (#1070, #5355; #6986: every class the `intl` accelerator registers)
     // (#1792) node:url — WHATWG URL / URLSearchParams globals (Node 18+ /
     // every browser). Registered as extern-class host constructors so
     // `new URL(...)` / `new URLSearchParams(...)` bind to the real host
