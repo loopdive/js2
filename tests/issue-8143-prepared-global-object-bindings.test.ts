@@ -44,3 +44,27 @@ if (before !== "undefined" || seen !== undefined || f() !== 7 || g.f !== f) thro
 if (typeof Object.getOwnPropertyDescriptor(g, "f").value !== "function" || keys.sort().join() !== "before,f") throw 2;`),
   SLOW,
 );
+
+it(
+  "an object literal method's sloppy this, a used Object.defineProperty result and a user defineProperty escape it",
+  async () => {
+    await runs(`var x = 1; var o = { m() { return this; } }; var f = o.m; var g = f(); g.x = 5; if (x !== 5) throw 1;`);
+    await runs(
+      `var x = 1; var g = Object.defineProperty(this, "k", {value: 1, configurable: true}); if (g.x !== 1) throw 1;`,
+    );
+    await runs(`var x = 1; var o = { defineProperty: function (obj, k) { return obj; } };
+var g = o.defineProperty(this, "k"); if (g.x !== 1) throw 1;`);
+  },
+  SLOW,
+);
+
+it(
+  "a strict function's this and a source method called through this do not escape it",
+  async () => {
+    await runs(`"use strict"; function G() { return this; } var x = 1; if (G() !== undefined || x !== 1) throw 1;`);
+    await runs(`function P(v) { this.v = v; } P.prototype.get = function () { return this.v; };
+P.prototype.twice = function () { return this.get() * 2; }; var total = 0;
+for (var i = 1; i < 4; i++) total += new P(i).twice(); if (total !== 12 || this.total !== 12) throw 1;`);
+  },
+  SLOW,
+);

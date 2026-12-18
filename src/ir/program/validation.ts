@@ -459,6 +459,8 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
       (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
     )
       invalid(`startup source ${source.id} has invalid declared Script properties`);
+    if (plan.readsUndeclaredKeys !== undefined && (plan.readsUndeclaredKeys !== true || declared === undefined))
+      invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();

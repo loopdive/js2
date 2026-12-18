@@ -1415,7 +1415,7 @@ export function prepareIrProgramSources(
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
           createdProperties: scriptVarProperties?.createdIn(sourceFile, ambientThisMayBeGlobal),
-          declaredProperties: scriptVarProperties?.declaredIn(sourceFile),
+          ...scriptVarProperties?.declaredIn(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
       );

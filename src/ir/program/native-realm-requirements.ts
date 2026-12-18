@@ -853,9 +853,15 @@ function calculate(
   if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
   // (#8143) A literal Function body's source is no Script: its declaration-only unit binds nothing of the realm.
   const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
-  const declared = startupScripts.length === 1 ? startupScripts[0]!.declaredProperties : undefined;
-  // (#8143) Wherever the Script's keys are known, a key neither they nor the realm's globals name is an own miss.
-  const globalEnumeration = declared && held.has(GLOBAL_OBJECT_ID) ? globalObjectEnumeration(declared) : undefined;
+  const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
+  // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
+  // realm's globals name is an own miss.
+  const globalEnumeration =
+    script?.declaredProperties &&
+    held.has(GLOBAL_OBJECT_ID) &&
+    (script.readsUndeclaredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+      ? globalObjectEnumeration(script.declaredProperties)
+      : undefined;
   if (
     !selectedSource &&
     !access.uses.length &&
