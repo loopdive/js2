@@ -422,12 +422,7 @@ import {
   type WrapperAmbience,
   type WrapperConstruction,
 } from "./wrapper-construction.js";
-import {
-  collectPatternBindingNames,
-  mappedArgumentNames,
-  readsOwnArgumentsEntry,
-  resolvesToSourceBinding,
-} from "./analysis/ast-scope.js";
+import { collectPatternBindingNames, readsOwnArgumentsEntry, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import * as argumentObject from "./arguments-object.js";
 import * as argumentElement from "./arguments-element-read.js";
 import {
@@ -1496,6 +1491,11 @@ export interface AstToIrOptions extends functionObjects.FunctionValueLoweringPla
   readonly numericThrow?: "number-boundary";
   /** (#7364) No selector claimed the unit (the Prepared producer): see `refuseUnselected`. */
   readonly unselected?: true;
+  /**
+   * (#8038, #8151) A top-level declaration's own function object, held by an unwritten home: what its generator start
+   * hands out and its arguments object's `callee` is.
+   */
+  readonly ownFunctionObject?: ModuleBindingGlobal;
   /** Authoritative identity for the main artifact and exact feature-plan owner. */
   readonly ownerUnitId: IrUnitId;
   /**
@@ -2097,8 +2097,6 @@ export function lowerFunctionAstToIr(
     scope.set("this", { kind: "local", value: constructorInitSelf, type: selfType });
   }
   if (options.resolver?.abortedBody?.(fn)) return { main: abortBody(builder), lifted: [], liftedUnitProvenance: [] };
-  argumentObject.refuseArgumentsObjectUse(fn, options.unselected, name);
-
   builder.openBlock();
 
   // Parameters enter the function as SSA values, but a parameter that is
@@ -2150,7 +2148,7 @@ export function lowerFunctionAstToIr(
     builder,
     argumentsFrame: options.moduleInitUnit
       ? undefined
-      : argumentObject.functionArgumentsFrame(fn, parameterValues, options, builder),
+      : argumentObject.declarationArgumentsFrame(fn, parameterValues, options, builder, scope, name),
     booleanReturnBuilder: options.booleanReturnBoundary === fn ? builder : undefined,
     ...(options.functionCodeStrict === undefined ? {} : { functionCodeStrict: options.functionCodeStrict }),
     scope,
@@ -2236,7 +2234,7 @@ export function lowerFunctionAstToIr(
   }
 
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
-  if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
+  if (cx.argumentsFrame) cx.argumentsFrame.count ??= builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   if (options.ambientThisStrict !== undefined) bindEntryThis(scope, builder, options.ambientThisStrict);
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
@@ -2247,7 +2245,7 @@ export function lowerFunctionAstToIr(
     lowerGeneratorClosureStart(
       stmts,
       undefined,
-      functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx),
+      functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx),
       cx,
     );
   else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
@@ -16636,12 +16634,9 @@ function liftClosureBody(
   // slot a top-level function's reassigned parameter gets, seeded from its entry value, or (#7909) the body entry's
   // cell when a function inside shares it (`functionMutations`). Any other closure keeps its parameters immutable.
   const { mutatedLets, mutableParameter } = hoisting.functionMutations(expr, { ...cx, functionCodeStrict });
-  const mappedNames =
-    cx.unselected && writtenParameterSlots && functionCodeStrict === false && mappedArgumentNames(expr);
   /** A reassigned parameter's slot, seeded from its value once (#7926) its entry binding has run. */
   const storeMutableParameter = (parameter: ts.ParameterDeclaration): void => {
     if (!(functionMemberClosure || writtenParameterSlots)) return;
-    if (mappedNames && ts.isIdentifier(parameter.name) && mappedNames.has(parameter.name.text)) return;
     if (!ts.isIdentifier(parameter.name) || !mutableParameter(parameter, parameter.name.text)) return;
     const binding = scope.get(parameter.name.text);
     if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "function-member closure parameter binding");
@@ -16659,11 +16654,10 @@ function liftClosureBody(
   // (#7106 S1e, #7717) As a declaration's entry: the frame takes the extras before the count consumes them.
   const objectFrame =
     cx.unselected && writtenParameterSlots
-      ? argumentObject.closureArgumentsObject(
+      ? argumentObject.entryArgumentsObject(
           expr,
           functionCodeStrict,
-          selfV,
-          signature,
+          () => builder.emitCallablePack(selfV, signature),
           parameterValues,
           builder,
           scope,

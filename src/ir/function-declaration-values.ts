@@ -35,6 +35,7 @@ import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from 
 import { IrUnsupportedError } from "./outcomes.js";
 import { emitFunctionObjectInit } from "./function-object-lowering.js";
 import { isSyncGeneratorDeclaration } from "./generator-selection.js";
+import { materializesStableArguments } from "./analysis/ast-scope.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "./program/startup.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./planning-identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
@@ -133,7 +134,8 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * (`declarationValues`), not by its export's join. (#7737) A Script's declaration that reads its own receiver and is
  * called by name, in the Script or in a certified dynamic source, needs its value too: the dispatcher binds `this`
  * for that call (OrdinaryCallBindThis), which a direct call does not. (#8038) So does a sync generator: each of its
- * calls reads its function object's `prototype` (`generatorFunctionObject` in from-ast).
+ * calls reads its function object's `prototype` (`ownFunctionObject` in from-ast), and (#8151) so may one whose entry
+ * builds its arguments object, whose `callee` it is.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -146,6 +148,12 @@ export function declarationsReadAsValues(
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
   if (multiple && !modules) return [];
+  // (#8151) An entry that builds its arguments object reads its function object, the object's `callee`. Its home is
+  // optional: a declaration that could have none (`declarationValues` would refuse it) keeps its body's refusal.
+  const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration, name: ts.Identifier): boolean =>
+    materializesStableArguments(declaration, true) &&
+    supportsModuleHome(declaration) &&
+    checker.getSymbolAtLocation(name)?.declarations?.filter(ts.isFunctionDeclaration).length === 1;
   const owners = multiple
     ? startupSources.filter((source) => isLeafModule(source, resolvedDependencies))
     : startupSources;
@@ -189,6 +197,7 @@ export function declarationsReadAsValues(
           ((statement.name !== undefined &&
             (read.has(statement) ||
               isSyncGeneratorDeclaration(statement) ||
+              buildsArgumentsWithHome(statement, statement.name) ||
               (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)) ||
               annexBWritesScriptBinding(source, statement.name.text))) ||
             (exported.has(statement) && exportedAsValue(statement)))),

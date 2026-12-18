@@ -435,16 +435,30 @@ interface ArgumentsUsePlan {
   computedReads: boolean;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
-const argumentObjectShapes = new WeakMap<ts.FunctionExpression, false | ReadonlySet<string>>();
+const argumentObjectShapes = new WeakMap<ts.FunctionExpression | ts.FunctionDeclaration, false | ReadonlySet<string>>();
+
+/**
+ * (#8151) Whether `fn`'s entry must build its arguments object as a value: a use no entry frame serves, or for a
+ * declaration nested in a function (lifted as a closure, which builds no frame) any use.
+ */
+function buildsArgumentsObject(fn: ts.FunctionExpression | ts.FunctionDeclaration): boolean {
+  const use = ownArgumentsObjectUse(fn);
+  return use === "other" || (use !== "none" && isNestedDeclaration(fn));
+}
+
+function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
+  return ts.isFunctionDeclaration(fn) && ts.findAncestor(fn.parent, isFunctionScopeBoundary) !== undefined;
+}
 
 /** The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage. */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
-    !ts.isFunctionExpression(fn) ||
+    !(ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn)) ||
+    !fn.body ||
     !fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken && !p.initializer) ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
-    ownArgumentsObjectUse(fn) !== "other"
+    !buildsArgumentsObject(fn)
   )
     return false;
   const cached = argumentObjectShapes.get(fn);
@@ -504,11 +518,11 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   return names;
 }
 
-/** The entry can build this simple-parameter function expression's own arguments object. */
+/** The entry can build this simple-parameter function's own arguments object. */
 export function materializesStableArguments(
   fn: ts.Node,
   supportsParameterBindings = false,
-): fn is ts.FunctionExpression {
+): fn is ts.FunctionExpression | ts.FunctionDeclaration {
   const names = mappedArgumentNames(fn);
   return names !== false && (supportsParameterBindings || names.size === 0);
 }
@@ -577,8 +591,8 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   // aborts its body); a computed read keeps the "other" it had before, the caller-side refusal and abort reason.
   // Either symmetric rule would change existing Prepared output for a shape this issue does not serve.
   const mutates = writes.size + deletes.size > 0;
-  const nested = ts.isFunctionDeclaration(fn) && ts.findAncestor(fn.parent, isFunctionScopeBoundary) !== undefined;
-  if ((computedReads && (mutates || nested)) || (ts.isFunctionExpression(fn) && mutates)) use = "other";
+  if ((computedReads && (mutates || isNestedDeclaration(fn))) || (ts.isFunctionExpression(fn) && mutates))
+    use = "other";
   if (initializesArguments && use !== "none") use = "other";
   const plan = { use, writes, deletes, extras, computedReads };
   argumentsObjectUses.set(fn, plan);
