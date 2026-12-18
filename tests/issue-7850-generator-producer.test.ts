@@ -134,12 +134,39 @@ describe("#7850 generator producer", () => {
     expect(suspends(result)[0]).toEqual({ cause: "start", live: [x] });
   });
 
-  it.each([
-    ["yield*", "function* star(inner: any) { yield* inner; return; }", EXTERNREF],
-    ["a yield operand", "function* operand(n: number) { const sent = yield n; return; }", F64],
-    ["a yield inside if", "function* branch(n: number) { if (n > 0) { yield n; } return; }", F64],
-  ])("refuses %s as body-shape-rejected", (_shape, code, param) => {
-    expect(produce({ code, params: [param], returns: null })).toBe("body-shape-rejected");
+  // (#8128) A yield operand and a yield inside control flow plan: the state graph splits them into states.
+  it("plans a yield operand: the state after the yield binds the value next(v) sends", () => {
+    const result = plan({ code: "function* operand(n: number) { const sent = yield n; return; }", params: [F64] });
+    expect(suspends(result).map(({ cause }) => cause)).toEqual(["start", "yield"]);
+    const yieldSuspend = result.states[1]!.terminator;
+    if (yieldSuspend.kind !== "suspend") throw new Error("expected the yield");
+    expect(result.states[yieldSuspend.resume.state]!.resume?.value).toBe(yieldSuspend.resume.value);
+  });
+
+  it("plans a yield inside if: the condition branches to the yield or past it", () => {
+    const result = plan({ code: "function* branch(n: number) { if (n > 0) { yield n; } return; }", params: [F64] });
+    expect(suspends(result).map(({ cause }) => cause)).toEqual(["start", "yield"]);
+    expect(result.states.filter(({ terminator }) => terminator.kind === "branch")).toHaveLength(1);
+  });
+
+  it("(#8137) plans a yield inside try: the yield's states are protected by the catch's handler", () => {
+    const result = plan({
+      code: "function* guarded(n: number) { try { yield n; } catch (e) {} return; }",
+      params: [F64],
+    });
+    const [handler] = result.handlers;
+    expect(result.handlers).toHaveLength(1);
+    const yields = result.states.filter(
+      ({ terminator }) => terminator.kind === "suspend" && terminator.cause === "yield",
+    );
+    expect(yields.map(({ terminator }) => terminator.kind === "suspend" && terminator.rejected)).toEqual([
+      { kind: "handler", handler: handler!.id },
+    ]);
+  });
+
+  it("refuses yield* as body-shape-rejected", () => {
+    const code = "function* star(inner: any) { yield* inner; return; }";
+    expect(produce({ code, params: [EXTERNREF], returns: null })).toBe("body-shape-rejected");
   });
 
   it("resumes with the lane's externref carrier once legalized; the profile also admits an unlegalized dynamic", () => {

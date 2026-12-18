@@ -57,6 +57,7 @@ function bindGenerator(r: PreparedGeneratorFrameResources): BoundFrame {
  * holds EXECUTING then, so a nested resume throws the re-entrancy TypeError.
  */
 function generatorFrameKind(
+  plan: PreparedFramePlan<PreparedFrameYield>,
   r: PreparedGeneratorFrameResources,
   bound: BoundFrame,
   undefinedValue: PreparedFrameFunction,
@@ -66,6 +67,22 @@ function generatorFrameKind(
   const enter = (state: number): Instr[] => [get(0), constant(state), store(0)];
   const when = (local: number, value: number, then: Instr[]): Instr[] => whenEquals([get(local)], value, then);
   const done = (value: Instr): Instr[] => [value, constant(1), { op: "return" }];
+  const returns = plan.states.filter((state) => state.returnTo !== undefined);
+  const returning = (at: number, completes: Instr[]): Instr[] =>
+    returns.length
+      ? [
+          {
+            op: "block",
+            blockType: { kind: "empty" },
+            body: [
+              ...returns.flatMap((state) =>
+                when(at, state.id, [constant(state.returnTo!), set(at), { op: "br", depth: 1 }]),
+              ),
+              ...completes,
+            ],
+          },
+        ]
+      : completes;
   return {
     scratch: [{ name: "at", type: { kind: "i32" } }],
     bind({ scratch: [at], reason }) {
@@ -76,8 +93,8 @@ function generatorFrameKind(
           field(0),
           set(at),
           ...when(at, EXECUTING, [...r.typeError.message, call(r.typeError.construct), throwTag]),
-          // `return(v)` completes from any state; B2 plans have no `finally` to run first.
-          ...when(1, RETURN, [...enter(COMPLETED), ...done(get(2))]),
+          // `return(v)` completes, (#8137) unless it is delivered inside a `finally`, whose return entry runs it first.
+          ...when(1, RETURN, returning(at, [...enter(COMPLETED), ...done(get(2))])),
           ...when(at, COMPLETED, [...when(1, THROW_MODE, [get(2), throwTag]), ...done(call(undefinedValue))]),
           get(0),
           get(2),
@@ -118,7 +135,7 @@ export function emitPreparedGeneratorFrame(
   const undefinedValue = preflightGeneratorFrame(plan, r);
   const bound = bindGenerator(r);
   const { call, functionIndex } = bound;
-  const resume = emitFrameDispatch(plan, r, bound, 3, generatorFrameKind(r, bound, undefinedValue));
+  const resume = emitFrameDispatch(plan, r, bound, 3, generatorFrameKind(plan, r, bound, undefinedValue));
   const frame = plan.values.filter((v) => v.param !== undefined).length;
   const output: PreparedGeneratorFrameOutput = {
     entry: {

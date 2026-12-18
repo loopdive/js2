@@ -48,7 +48,6 @@ import {
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
-  GENERATOR_METHOD_IDS,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
@@ -78,6 +77,7 @@ import {
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
   iteratorPrototypeId,
+  type IteratorObjectKind,
 } from "../../runtime/contracts/iterator-objects.js";
 import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
@@ -216,14 +216,25 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * (#8038) `generator`: the family of %GeneratorPrototype%, which no global names; a generator owner holds it. (#8114)
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
- * program names one or iterates.
+ * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
+ * iterated.
  */
-export type RealmFamily =
-  | keyof RealmFamilyNames
-  | RealmObject["family"]
-  | "generator"
-  | "arrayIterator"
-  | "collectionIterator";
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | IteratorObjectFamily;
+/**
+ * (#8138) Whether a realm holds %GeneratorFunction%, by the families it `holds`: both the Function family (its
+ * [[Prototype]], %Function%) and the generator family (its `prototype`, %GeneratorFunction.prototype%). The
+ * legalization asks it of the program's families, the realm requirements of the families its IR uses.
+ */
+export const holdsGeneratorFunction = (holds: (family: "function" | "generator") => boolean): boolean =>
+  holds("function") && holds("generator");
+/** (#8114, #8126, #8129) The family holding the iterator objects of each kind. */
+export const ITERATOR_OBJECT_FAMILIES = {
+  Array: "arrayIterator",
+  Map: "collectionIterator",
+  Set: "collectionIterator",
+  String: "stringIterator",
+} as const satisfies Record<IteratorObjectKind, string>;
+type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -268,10 +279,12 @@ export {
   ARRAY_ITERATOR_PROTOTYPE_ID,
   iteratorNextId,
   DEFAULT_ITERATORS,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  STRING_ITERATOR_ID,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -451,8 +464,8 @@ const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
  * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
  * %ArrayIteratorPrototype% and (#8126) the other iterator objects' prototypes (`next` is in each family's base), (#8121) %IteratorPrototype% (its accessors' functions
  * are in both iterator families' bases, and every helper a key of the program names is pinned) and
- * %GeneratorPrototype% (its methods are in its family's base; its unheld `constructor` is Object.prototype's key
- * too, so a miss of it is never certain).
+ * %GeneratorPrototype% (its methods and (#8130) its `constructor`'s %GeneratorFunction.prototype% are in its
+ * family's base).
  */
 const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
@@ -595,8 +608,7 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
-  ["arrayIterator", ITERATOR_OBJECT_METHODS],
-  ["collectionIterator", ITERATOR_OBJECT_METHODS],
+  ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
 ];
 /**
@@ -644,17 +656,6 @@ const functionPrototypeKeys = realmStringKeys(FUNCTION_PROTOTYPE_ID);
  */
 export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
   [...functionPrototypeKeys].filter((key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, true)),
-);
-
-/** (#8121) %GeneratorPrototype%'s keys the generator family holds: its methods. */
-const GENERATOR_FAMILY_KEYS = familyKeys(GENERATOR_PROTOTYPE_ID, (id) => GENERATOR_METHOD_IDS.includes(id));
-
-/**
- * (#8121) %GeneratorPrototype%'s keys the realm lacks wherever it holds the generator family (`constructor`, whose
- * value %GeneratorFunction.prototype% no family holds): an own-property query of it with one of them is unknown.
- */
-export const GENERATOR_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
-  [...realmStringKeys(GENERATOR_PROTOTYPE_ID)].filter((key) => !GENERATOR_FAMILY_KEYS.has(key)),
 );
 
 /** Keys a function can inherit from a held Object.prototype without an intervening Function.prototype descriptor. */
