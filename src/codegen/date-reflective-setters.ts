@@ -53,8 +53,8 @@ import {
   ensureDateDaysFromCivilHelper,
   ensureDateIsoStringHelper,
   ensureDateStruct,
-  emitPackedYear,
 } from "./expressions/builtins.js";
+import { emitPackedYear } from "../runtime/wasmgc/values/date-calendar-bodies.js";
 import { emitThrowRangeError } from "./js-errors.js";
 import { stringConstantExternrefInstrs } from "./native-strings.js";
 import { emitReceiverBrandCheck } from "./receiver-brand.js";

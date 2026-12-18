@@ -19019,6 +19019,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/date-components.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/regexp-unicode-ranges.ts",
       "state": "clean",
       "layer": "foundation"
@@ -19071,6 +19076,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/date-time-clip.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/date-component-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

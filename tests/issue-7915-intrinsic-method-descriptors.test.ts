@@ -85,7 +85,7 @@ it("reads replacements independently of the original shared Date function", asyn
 it("aborts an invoked Date algorithm whose function value is held", async () => {
   expect(
     await abortsAtRunTime(
-      "function invoke(f, d) { return f.call(d); } var d = new Date(0); var out = invoke(d.getDay, d);",
+      "function invoke(f, d) { return f.call(d); } var d = new Date(0); var out = invoke(d.toDateString, d);",
       runnerOptions(),
       undefined,
       freshRealmOut,
