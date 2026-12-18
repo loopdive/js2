@@ -292,7 +292,8 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
     return whenEquals(k.cell.read, state.id, body);
   });
   const dispatch: Instr[] = [{ op: "loop", blockType: empty, body: [...arms.flat(), { op: "unreachable" }] }];
-  // (#8137) A throw in a protected state re-enters the dispatch at its catch entry, which reads the value as its resume.
+  // (#8137) A throw in a protected state re-enters the dispatch at its catch entry, which reads the value as its
+  // resume.
   const routes = caught.flatMap((state) =>
     whenEquals(k.cell.read, state.id, [
       get(0),

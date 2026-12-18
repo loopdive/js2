@@ -519,8 +519,10 @@ function fuseInstructions(
   };
   instrs.forEach((instr, index) => new Set(collectUses(instr, { deep: true })).forEach((value) => read(value, index)));
   tailUses.forEach((value) => read(value, instrs.length));
+  // A slot read emits nothing: the state graph binds its result to the slot's value.
   const deferrable = (instr: IrInstr): boolean =>
     fused.has(instr) ||
+    instr.kind === "slot.read" ||
     (ordinary(instr) &&
       instr.resultType !== null &&
       isNativeFrameValue(instr.resultType) &&

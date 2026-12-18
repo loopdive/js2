@@ -186,33 +186,78 @@ export function planSuspendOperand(
   return terminator.cause === undefined ? refuse("await") : suspendOperand(terminator);
 }
 
-/** (#8137) The return entry a generator's `return(v)` enters inside `handler`'s region: its own or an ancestor's. */
-export function handlerReturnEntry(
-  handlers: ReadonlyMap<IrAsyncHandlerId, IrAsyncHandler>,
-  handler: IrAsyncHandlerId | null | undefined,
-): IrAsyncStateId | undefined {
-  const visited = new Set<IrAsyncHandlerId>();
-  for (let cursor = handler ?? null; cursor !== null && !visited.has(cursor); ) {
+/**
+ * (#8137) The innermost handler of `handler`'s region or of a region around it (its parent chain) that `matches`. A
+ * parent cycle, which the verifier reports after it has asked for its states' edges, ends the walk.
+ */
+export function enclosingHandler<Id, H extends { readonly parent: Id | null }>(
+  lookup: (id: Id) => H | undefined,
+  handler: Id | null,
+  matches: (handler: H) => boolean,
+): H | undefined {
+  const visited = new Set<Id>();
+  for (let cursor = handler; cursor !== null && !visited.has(cursor); ) {
     visited.add(cursor);
-    const current = handlers.get(cursor);
+    const current = lookup(cursor);
     if (!current) return undefined;
-    if (current.returnEntry !== undefined) return current.returnEntry;
+    if (matches(current)) return current;
     cursor = current.parent;
   }
   return undefined;
 }
 
-/** (#8137) Each resumed state at which a `return(v)` enters a return entry, and that entry ({@link IrAsyncHandler}). */
-export function planReturnEntries(plan: IrAsyncPlan): ReadonlyMap<IrAsyncStateId, IrAsyncStateId> {
+/** (#8137) The return entry a generator's `return(v)` enters inside `handler`'s region: its own or an ancestor's. */
+export function handlerReturnEntry(
+  handlers: ReadonlyMap<IrAsyncHandlerId, IrAsyncHandler>,
+  handler: IrAsyncHandlerId | null | undefined,
+): IrAsyncStateId | undefined {
+  return enclosingHandler(
+    (id) => handlers.get(id),
+    handler ?? null,
+    (candidate) => candidate.returnEntry !== undefined,
+  )?.returnEntry;
+}
+
+/** (#8137) The states a native frame enters from a suspend, which restore what the suspend kept. */
+export interface FrameEntries {
+  /** Each state a resume or a `return(v)` enters, with the live values of the suspends that enter it. */
+  readonly restores: ReadonlyMap<IrAsyncStateId, ReadonlySet<IrValueId>>;
+  /** Each resumed state at which a `return(v)` enters a return entry, and that entry. */
+  readonly returnTo: ReadonlyMap<IrAsyncStateId, IrAsyncStateId>;
+  /** The suspends whose resumed state does not bind the resumed value from the fulfilled edge, as a frame resumes. */
+  readonly unsupported: readonly IrAsyncStateId[];
+}
+
+export function frameEntries(plan: IrAsyncPlan): FrameEntries {
   const handlers = new Map(plan.handlers.map((handler) => [handler.id, handler] as const));
   const states = new Map(plan.states.map((state) => [state.id, state] as const));
-  const entries = new Map<IrAsyncStateId, IrAsyncStateId>();
-  for (const { terminator } of plan.states) {
+  const restores = new Map<IrAsyncStateId, Set<IrValueId>>();
+  const returnTo = new Map<IrAsyncStateId, IrAsyncStateId>();
+  const unsupported: IrAsyncStateId[] = [];
+  const restoreAt = (state: IrAsyncStateId, live: readonly IrValueId[]): void => {
+    const restore = restores.get(state) ?? new Set<IrValueId>();
+    for (const value of live) restore.add(value);
+    restores.set(state, restore);
+  };
+  for (const { id, terminator } of plan.states) {
     if (terminator.kind !== "suspend") continue;
-    const entry = handlerReturnEntry(handlers, states.get(terminator.resume.state)?.handler);
-    if (entry !== undefined) entries.set(terminator.resume.state, entry);
+    const next = states.get(terminator.resume.state);
+    if (next?.resume?.source !== "fulfilled" || next.resume.value !== terminator.resume.value) unsupported.push(id);
+    restoreAt(terminator.resume.state, terminator.live);
+    const returned = handlerReturnEntry(handlers, next?.handler);
+    if (returned === undefined) continue;
+    returnTo.set(terminator.resume.state, returned);
+    restoreAt(returned, terminator.live);
   }
-  return entries;
+  return { restores, returnTo, unsupported };
+}
+
+/**
+ * (#8137) Whether a frame binds `state`'s resumed value: a suspend enters each resume state but a catch entry, which
+ * continues the activation that threw, whose values are still in its locals.
+ */
+export function frameBindsResume(state: IrAsyncState, entries: FrameEntries): boolean {
+  return !state.resume || (state.resume.source === "rejected") !== entries.restores.has(state.id);
 }
 
 export interface IrAsyncGotoTerminator {
