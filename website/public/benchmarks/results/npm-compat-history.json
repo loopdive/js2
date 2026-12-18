@@ -61466,6 +61466,23 @@
       },
       "compilerPath": "prepared-ir",
       "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-18T18:41:06.929Z",
+      "sourceRevision": "36a957f7d32ca5f45e4afdb1e5410152c1e33cbb",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.16914066624454088,
+            "dynamic": 0.16354313120678396
+          }
+        }
+      }
     }
   ]
 }
