@@ -61483,6 +61483,23 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-18T18:53:46.543Z",
+      "sourceRevision": "365267bb512368c8bb900903dabf0b11b9b3a480",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.12510876605067445,
+            "dynamic": 0.1770141391328084
+          }
+        }
+      }
     }
   ]
 }
