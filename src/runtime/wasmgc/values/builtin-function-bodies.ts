@@ -87,8 +87,11 @@ export interface BuiltinFunctionBodyOperands extends Pick<
    * dispatcher `(receiver, callee, …args)`.
    */
   readonly accessorCalls?: readonly [FuncHandle, FuncHandle];
-  /** (#8038) The realm holds generator functions, whose [[Prototype]] it aborts ({@link abortIfGeneratorFunction}). */
-  readonly generatorFunctions?: true;
+  /**
+   * (#8038, #8130) Where the realm holds generator functions: the global of their [[Prototype]],
+   * %GeneratorFunction.prototype% ({@link sourceClosurePrototype}).
+   */
+  readonly generatorFunctionPrototype?: number;
 }
 export type BuiltinFunctionDefinition = { locals: LocalDef[]; body: Instr[] };
 /** (#7354 P1) A writable, non-enumerable, configurable data property's descriptor word, every field present. */
@@ -144,11 +147,8 @@ export function builtinFailure(d: BuiltinFunctionBodyOperands, ordinal = 0): Ins
 export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): Instr[] {
   return [get(local), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }];
 }
-/**
- * (#8038) The run-time abort where the source closure `closure` leaves is a generator function (its bag carries
- * `REALM_BRAND.generatorFunction`): its [[Prototype]] is %GeneratorFunction.prototype%, which the realm does not hold.
- */
-export function abortIfGeneratorFunction(
+/** (#8038) Whether the source closure `closure` leaves is a generator function: its bag carries the brand. */
+export function isGeneratorFunction(
   d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx">,
   closure: readonly Instr[],
 ): Instr[] {
@@ -162,7 +162,30 @@ export function abortIfGeneratorFunction(
     flagsOf(d),
     { op: "i32.const", value: REALM_BRAND.generatorFunction },
     { op: "i32.and" },
-    { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+  ];
+}
+/**
+ * (#7354 C) The [[Prototype]] of the source closure `closure` leaves, fixed at its creation: the realm's
+ * Function.prototype, or (#8130) %GeneratorFunction.prototype% for a generator function.
+ */
+export function sourceClosurePrototype(
+  d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx" | "entries" | "generatorFunctionPrototype">,
+  closure: readonly Instr[],
+): Instr[] {
+  const functionPrototype: Instr[] = [
+    global(d.entries[0]!.singleton),
+    { op: "ref.as_non_null" },
+    { op: "extern.convert_any" },
+  ];
+  if (d.generatorFunctionPrototype === undefined) return functionPrototype;
+  return [
+    ...isGeneratorFunction(d, closure),
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      then: [global(d.generatorFunctionPrototype)],
+      else: functionPrototype,
+    },
   ];
 }
 /** (#7354 C) `match`'s answer for a source closure: one ordinal after the builtin entries. */
@@ -653,15 +676,7 @@ function builtinMetadataSlot(
       { op: "return" },
     ];
   }
-  const sourceValue: Instr[] =
-    slot === "prototype"
-      ? [
-          ...(d.generatorFunctions ? abortIfGeneratorFunction(d, [get(0)]) : []),
-          global(d.entries[0]!.singleton),
-          { op: "ref.as_non_null" },
-          { op: "extern.convert_any" },
-        ]
-      : [{ op: "unreachable" }];
+  const sourceValue: Instr[] = slot === "prototype" ? sourceClosurePrototype(d, [get(0)]) : [{ op: "unreachable" }];
   return {
     locals: [],
     body: [

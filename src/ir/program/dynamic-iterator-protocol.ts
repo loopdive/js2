@@ -9,11 +9,26 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { ITERATOR_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID, realmMethodId } from "./builtin-prototype-keys.js";
-import { generatorMethod } from "./dynamic-generators.js";
+import {
+  ARRAY_ITERATOR_PROTOTYPE_ID,
+  ITERATOR_OBJECT_FAMILIES,
+  ITERATOR_OBJECT_KINDS,
+  ITERATOR_PROTOTYPE_ID,
+  iteratorNextId,
+  type IteratorObjectKind,
+  OBJECT_PROTOTYPE_ID,
+  realmMethodId,
+} from "./builtin-prototype-keys.js";
+import type { InPlaceCall } from "./builtin-method-algorithms.js";
+import { arrayIteratorNext } from "./dynamic-array-iterators.js";
+import { collectionIteratorNext } from "./dynamic-collection-iterators.js";
+import { stringIteratorNext } from "./dynamic-string-iterators.js";
+import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import { doneResult, generatorMethod } from "./dynamic-generators.js";
 import { attempt, callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import type { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsIteratorPrototype, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
@@ -31,28 +46,69 @@ export interface RecordRead {
   readonly record: IteratorRecord;
 }
 
+/** A built-in method a protocol step runs in place: its catalog id and its algorithm. */
+type InPlaceMethod = readonly [id: string, algorithm: (call: InPlaceCall, result: IrValueId) => IrInstr[]];
+
+type NextAlgorithm = (b: ObjectStaticBuilders, call: InPlaceCall, result: IrValueId) => IrInstr[];
+/** The `next` of an iterator object family: its catalog id and its algorithm. */
+type IteratorNext = readonly [id: string, next: NextAlgorithm];
+
+/** (#8114, #8126, #8129) The `next` of the iterator objects of each kind. */
+const ITERATOR_NEXTS: Readonly<Record<IteratorObjectKind, NextAlgorithm>> = {
+  Array: arrayIteratorNext,
+  Map: (b, call, r) => collectionIteratorNext(b, "Map", call, r),
+  Set: (b, call, r) => collectionIteratorNext(b, "Set", call, r),
+  String: stringIteratorNext,
+};
+
+/** The `next` of each iterator object family the program holds. */
+export const heldIteratorNexts = (program: LegalizationProgram): readonly IteratorNext[] =>
+  ITERATOR_OBJECT_KINDS.filter((kind) => holdsFamily(program, ITERATOR_OBJECT_FAMILIES[kind])).map(
+    (kind): IteratorNext => [iteratorNextId(kind), ITERATOR_NEXTS[kind]],
+  );
+
+/** A method of the iterator protocol: (#8139) a `yield*` calls each, by the mode its generator was resumed in. */
+export type ProtocolMethod = keyof typeof RESUME_MODE;
+
 /**
- * Call(`method`, `iterator`) of the protocol's `name`: %GeneratorPrototype%'s own method runs in place where `method`
- * is it (the realm's caller holds that method only where the source names it as a value), any other through the caller.
+ * The built-in methods the protocol's `name` runs in place (the realm's caller holds such a method only where the
+ * source names it as a value): (#8038) %GeneratorPrototype%'s, (#8119) each iterator object's `next`.
+ */
+function inPlaceMethods(b: ObjectStaticBuilders, name: ProtocolMethod): readonly InPlaceMethod[] {
+  const generator: InPlaceMethod = [
+    realmMethodId("GeneratorPrototype", name),
+    (call, r) => generatorMethod(b, name, call, r),
+  ];
+  return [
+    ...(holdsFamily(b.program, "generator") ? [generator] : []),
+    ...(name === "next"
+      ? heldIteratorNexts(b.program).map(([id, next]): InPlaceMethod => [id, (call, r) => next(b, call, r)])
+      : []),
+  ];
+}
+
+/**
+ * Call(`method`, `iterator`, `args`) of the protocol's `name`: a built-in of {@link inPlaceMethods} runs in place where
+ * `method` is it, any other method through the caller.
  */
 function protocolCall(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
-  name: "next" | "return",
+  name: ProtocolMethod,
   method: IrValueId,
   iterator: IrValueId,
+  args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  const call: Arm = (r) => callbackCall(b, instr, what, method, iterator, [], r);
-  if (!holdsFamily(b.program, "generator")) return call(result);
-  const [builtin, pristine] = [b.fresh(), b.fresh()];
-  const resume: Arm = (r) => generatorMethod(b, name, { instr, receiver: iterator, args: [], detached: true }, r);
-  return [
-    ...b.realmIntrinsic(realmMethodId("GeneratorPrototype", name), builtin),
-    b.intrinsic(instr, "js.value.strict_eq", [method, builtin], pristine),
-    b.branch(pristine, resume, call, result, CARRIER),
-  ];
+  const call: Arm = (r) => callbackCall(b, instr, what, method, iterator, args, r);
+  const builtin: InPlaceCall = { instr, receiver: iterator, args, detached: true };
+  const tests = inPlaceMethods(b, name).map(
+    ([id, algorithm]) =>
+      () =>
+        identityTest(b, instr, id, method, (r) => algorithm(builtin, r)),
+  );
+  return builtinMethodChain(b, tests, call, CARRIER)(result);
 }
 
 /** `value` into `result` where it is an Object, else the TypeError `message`. */
@@ -70,24 +126,27 @@ function requireObject(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId
   ];
 }
 
-/** GetIteratorFromMethod (§7.4.3): Call(`method`, `object`), which must answer an Object, then Get(it, "next"). */
+/** GetIteratorFromMethod (§7.4.3) steps 1-2: Call(`method`, `object`), which must answer an Object, into `result`. */
 export function iteratorFromMethod(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
   object: IrValueId,
   method: IrValueId,
-): RecordRead {
-  const [answer, iterator] = [b.fresh(), b.fresh()];
-  const self = selfIterator(b, iterator);
-  return {
-    record: self.record,
-    instrs: [
-      ...callbackCall(b, instr, what, method, object, [], answer),
-      ...requireObject(b, instr, answer, "Result of the Symbol.iterator method is not an object", iterator),
-      ...self.instrs,
-    ],
-  };
+  result: IrValueId,
+): IrInstr[] {
+  const answer = b.fresh();
+  return [
+    ...callbackCall(b, instr, what, method, object, [], answer),
+    ...requireObject(b, instr, answer, "Result of the Symbol.iterator method is not an object", result),
+  ];
+}
+
+/** The record of the iterator `iterator` answers: its `next` read once (§7.4.3 steps 3-4). */
+export function recordOf(b: ObjectStaticBuilders, iterator: Arm): RecordRead {
+  const object = b.fresh();
+  const self = selfIterator(b, object);
+  return { record: self.record, instrs: [...iterator(object), ...self.instrs] };
 }
 
 /** The record of `iterator` as its own iterator (§27.1.2.1 %IteratorPrototype%[@@iterator] returns `this`). */
@@ -122,7 +181,7 @@ export function closeIterator(
 ): IrInstr[] {
   const [method, absent, answer] = [b.fresh(), b.fresh(), b.fresh()];
   const read = getNamed(b, iterator, "return", method);
-  const call = protocolCall(b, instr, what, "return", method, iterator, answer);
+  const call = protocolCall(b, instr, what, "return", method, iterator, [], answer);
   const close = [
     ...read.instrs,
     read.get,
@@ -138,32 +197,41 @@ export function closeIterator(
   return completion === "throw" ? [attempt(b, `${what} return error`, close, () => [])] : close;
 }
 
+/** The first prototype on a default array iterator's chain that each family holds, in the order of the chain. */
+const DEFAULT_ITERATOR_ROOTS: readonly (readonly [holds: (program: LegalizationProgram) => boolean, id: string])[] = [
+  [(program) => holdsFamily(program, "arrayIterator"), ARRAY_ITERATOR_PROTOTYPE_ID],
+  [holdsIteratorPrototype, ITERATOR_PROTOTYPE_ID],
+  [(program) => holdsFamily(program, "object"), OBJECT_PROTOTYPE_ID],
+];
+
 /**
- * IteratorClose of a default array iterator, which this lowering never builds (it walks the indices in its place): no
- * program reaches %ArrayIteratorPrototype% (the realm omits every route to it), so a `return` the iterator inherits is
- * one on %IteratorPrototype%'s chain, Object.prototype's alone where the program holds no generator, and none where it
- * cannot obtain the root either (it holds no Object family). Its call needs the iterator object: a `return` there is
- * the run-time abort, else the close does nothing.
+ * GetMethod(`name`) of a default array iterator, which this lowering never builds (it walks the indices in its place):
+ * a method the iterator inherits is one on %ArrayIteratorPrototype%'s chain where the program holds (#8119) array
+ * iterators, %IteratorPrototype%'s where it holds another iterator family (generators, (#8126) Map and Set iterators),
+ * Object.prototype's alone where it holds none, and none where it cannot obtain the root either (it holds no Object
+ * family). Its call needs the iterator object: such a method is the run-time abort `doing`, else there is none.
  */
-export function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
-  const id = holdsFamily(b.program, "generator")
-    ? ITERATOR_PROTOTYPE_ID
-    : holdsFamily(b.program, "object")
-      ? OBJECT_PROTOTYPE_ID
-      : undefined;
+function defaultIteratorMethod(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  name: ProtocolMethod,
+  doing: string,
+): IrInstr[] | undefined {
+  const id = DEFAULT_ITERATOR_ROOTS.find(([holds]) => holds(b.program))?.[1];
   if (id === undefined) return undefined;
   const [prototype, inherited] = [b.fresh(), b.fresh()];
-  const key = namedKey(b, "return");
+  const key = namedKey(b, name);
   return [
     ...b.realmIntrinsic(id, prototype),
     ...key.instrs,
     realmCall("js.object.has", [prototype, key.key], inherited),
-    statementIf(
-      inherited,
-      b.abort(instr, `${what} closing an iterator whose \`return\` the program defined`, b.fresh()),
-    ),
+    statementIf(inherited, b.abort(instr, doing, b.fresh())),
   ];
 }
+
+/** IteratorClose of a default array iterator: its `return` the program defined is the run-time abort. */
+export const closeDefaultIterator = (b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined =>
+  defaultIteratorMethod(b, instr, "return", `${what} closing an iterator whose \`return\` the program defined`);
 
 /** `steps` of a default array iterator's step, which close it where they throw ({@link closeDefaultIterator}). */
 export function closingDefaultIterator(
@@ -191,7 +259,7 @@ export function iteratorStep(
   const [called, done, truthy] = [b.fresh(), b.fresh(), b.fresh()];
   const readDone = getNamed(b, answer, "done", done);
   return [
-    ...protocolCall(b, instr, what, "next", next, iterator, called),
+    ...protocolCall(b, instr, what, "next", next, iterator, [], called),
     ...requireObject(b, instr, called, "Iterator result is not an object", answer),
     ...readDone.instrs,
     readDone.get,
@@ -237,4 +305,73 @@ export function forEachIteratorValue(
       resultType: null,
     },
   ];
+}
+
+/** (#8139) The protocol violation of a `yield*` whose iterator has no `throw`, after `close` closed it. */
+const missingThrow = (b: ObjectStaticBuilders, instr: IrInstr, close: IrInstr[], result: IrValueId): IrInstr[] => [
+  ...close,
+  ...typeErrorAnswer(b, instr, "The iterator does not provide a 'throw' method", result),
+];
+
+/**
+ * (#8139) One step of a `yield*` (YieldExpression : yield * AssignmentExpression, step 7) over `record`, resumed by
+ * `name`: Call of the iterator's method with «`received`», whose answer must be an Object, into `result`. A `throw` or
+ * `return` is read first (GetMethod): without a `throw`, the iterator is closed and the protocol violation thrown;
+ * without a `return`, the answer is the done result of `received`, which the generator then returns.
+ */
+export function delegateStep(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  name: ProtocolMethod,
+  record: IteratorRecord,
+  received: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const call =
+    (method: IrValueId): Arm =>
+    (r) => {
+      const answer = b.fresh();
+      return [
+        ...protocolCall(b, instr, what, name, method, record.iterator, [received], answer),
+        ...requireObject(b, instr, answer, "Iterator result is not an object", r),
+      ];
+    };
+  if (name === "next") return call(record.next)(result);
+  const [method, absent] = [b.fresh(), b.fresh()];
+  const read = getNamed(b, record.iterator, name, method);
+  const missing: Arm =
+    name === "throw"
+      ? (r) => missingThrow(b, instr, closeIterator(b, instr, what, record.iterator, "normal"), r)
+      : (r) => doneResult(b, instr, received, r);
+  return [
+    ...read.instrs,
+    read.get,
+    ...b.anyKind(instr, ["undefined", "null"], method, absent),
+    b.branch(absent, missing, call(method), result, CARRIER),
+  ];
+}
+
+/**
+ * (#8139) The step of a `yield*` over a default array iterator ({@link defaultIteratorMethod}) resumed by `throw` or
+ * `return`, which it has neither of: the protocol violation after its close, or the done result of `received`. A
+ * method the program defined on its chain is the run-time abort.
+ */
+export function delegateDefaultStep(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  name: "throw" | "return",
+  received: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const read = (method: typeof name): IrInstr[] =>
+    defaultIteratorMethod(
+      b,
+      instr,
+      method,
+      `${what} delegating to an iterator whose \`${method}\` the program defined`,
+    ) ?? [];
+  if (name === "return") return [...read("return"), ...doneResult(b, instr, received, result)];
+  return [...read("throw"), ...missingThrow(b, instr, closeDefaultIterator(b, instr, what) ?? [], result)];
 }

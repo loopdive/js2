@@ -10,7 +10,7 @@ import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { isUnshadowedUndefined } from "../shared/ambient-intrinsics.js";
 import { ts } from "../ts-api.js";
-import { isSyncGeneratorDeclaration } from "./generator-selection.js";
+import { isSyncGeneratorFunction } from "./generator-selection.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "./ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
@@ -155,11 +155,12 @@ export type FunctionObjectSource =
  * (#7354 O2) Whether a source function has [[Construct]], and which: a function declaration or expression
  * (MakeConstructor in §10.2.9's callers) or (#7840) a class (ClassDefinitionEvaluation, §15.7.14); an arrow, a method,
  * an accessor, a generator or an async function has none. `init-function` records the answer, which `new` asks
- * (`dynamicConstruct`). (#8038) A sync generator declaration's kind says it is one: it gets its own `prototype`.
+ * (`dynamicConstruct`). (#8038) A sync generator declaration's, (#8123) expression's or (#8124) method's kind says it
+ * is one: it gets its own `prototype`.
  */
 function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {
   if (ts.isClassLike(fn)) return FUNCTION_CONSTRUCTOR_KIND.class;
-  if (isSyncGeneratorDeclaration(fn)) return FUNCTION_CONSTRUCTOR_KIND.generator;
+  if (isSyncGeneratorFunction(fn)) return FUNCTION_CONSTRUCTOR_KIND.generator;
   return isFunctionConstructor(fn) ? FUNCTION_CONSTRUCTOR_KIND.function : FUNCTION_CONSTRUCTOR_KIND.none;
 }
 
@@ -405,7 +406,13 @@ export function dynamicStoreOperand(
   value: IrValueId,
   source: ts.Expression,
   cx: FunctionObjectLoweringHost,
-  role: "member-store" | "construct argument" | "Object static argument" | "conversion operand" | "array element",
+  role:
+    | "member-store"
+    | "construct argument"
+    | "Object static argument"
+    | "conversion operand"
+    | "array element"
+    | "iterable",
 ): IrValueId {
   const carried = carrierOperand(value, source, cx);
   if (carried !== null) return carried;
@@ -569,9 +576,15 @@ export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder):
 
 /** GetValue throws the intrinsic ReferenceError even when the source shadows its name. */
 export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder): IrValueId {
-  const ctor = lowerRealmIntrinsicRead("%ReferenceError%", builder);
-  const message = builder.emitBox(builder.emitStringConst(name + " is not defined"), irDynamic(JS_TAG_IDS.String));
-  const error = builder.emitDynConstruct(ctor, [message]);
+  return throwRealmError("%ReferenceError%", name + " is not defined", builder);
+}
+
+/** Throws a fresh error of the realm's intrinsic constructor `id`, whatever the source binds its name to. */
+export function throwRealmError(id: string, message: string, builder: IrFunctionBuilder): IrValueId {
+  const ctor = lowerRealmIntrinsicRead(id, builder);
+  const error = builder.emitDynConstruct(ctor, [
+    builder.emitBox(builder.emitStringConst(message), irDynamic(JS_TAG_IDS.String)),
+  ]);
   builder.emitThrow(builder.emitCoerceToExternref(error));
   return builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 }

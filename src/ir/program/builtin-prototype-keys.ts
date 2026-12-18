@@ -9,6 +9,7 @@
  * (#7354 M1, C3) Object.prototype's keys, and (#7561) the wrapper prototypes', are the realm catalog's
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
+import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
   HOST_ONLY_GLOBAL_NAMES,
@@ -21,6 +22,7 @@ import { wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
   KEYED_COLLECTIONS,
+  nativeCollectionMembers,
   type KeyedCollection,
   type KeyedCollectionName,
 } from "../../shared/contracts/keyed-collections.js";
@@ -46,7 +48,7 @@ import {
   REGEXP_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
-  GENERATOR_OBJECT_IDS,
+  ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
@@ -72,6 +74,12 @@ import {
   type NativeRealmProperty,
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  ITERATOR_OBJECT_KINDS,
+  ITERATOR_OBJECT_METHODS,
+  iteratorPrototypeId,
+  type IteratorObjectKind,
+} from "../../runtime/contracts/iterator-objects.js";
 import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
 const propertiesOf = (intrinsicIds: readonly string[]): readonly NativeRealmProperty[] =>
@@ -179,13 +187,15 @@ interface RealmFamilyNames {
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
- * with (`programObjects`), its methods (the row's properties) and, for an identity-only row (Math), the members the
- * realm models, one of which the source must name for the program to hold it. Its own @@toStringTag is its name.
+ * with (`programObjects`), its methods (the row's properties) and, for an identity-only row (`console`), the members
+ * the realm models, one of which the source must name for the program to hold it. (#8136) A row whose every initial
+ * key is known (%Intl%) is held wherever it is named: a read of a key it does not model aborts at run time. Its own
+ * @@toStringTag is its name.
  */
 export interface RealmObject {
   readonly name: string;
   readonly id: string;
-  readonly family: "math" | "console" | "json" | "reflect";
+  readonly family: "math" | "console" | "json" | "reflect" | "intl";
   readonly methods: readonly string[];
   readonly modelled?: readonly string[];
 }
@@ -193,7 +203,8 @@ const realmObject = (name: string, family: RealmObject["family"]): RealmObject =
   const id = intrinsicId(name);
   const row = NATIVE_REALM_CATALOG.intrinsics.find((candidate) => candidate.id === id)!;
   const methods = [...stringKeys(row.properties.filter((p) => p.kind === "data" && p.value.kind === "intrinsic"))];
-  return { name, id, family, methods, modelled: row.identityOnly?.filter((key) => methods.includes(key)) };
+  const modelled = row.initialStringKeys ? undefined : row.identityOnly?.filter((key) => methods.includes(key));
+  return { name, id, family, methods, modelled };
 };
 /** The realm's plain objects; a read of one's name is the realm's object where its family is held. */
 export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
@@ -201,12 +212,37 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
   realmObject("console", "console"),
   realmObject("JSON", "json"),
   realmObject("Reflect", "reflect"),
+  realmObject("Intl", "intl"),
 ];
+/** The catalog ids of the rows that come with the intrinsic `id` (`heldWith`). */
+export const rowsHeldWith = (id: string): readonly string[] =>
+  NATIVE_REALM_CATALOG.intrinsics.filter(({ heldWith }) => heldWith === id).map((row) => row.id);
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
-/** (#8038) `generator`: the family of %GeneratorPrototype%, which no global names; a generator owner holds it. */
-export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator";
+/**
+ * (#8038) `generator`: the family of %GeneratorPrototype%, which no global names; a generator owner holds it. (#8114)
+ * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
+ * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
+ * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
+ * iterated.
+ */
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | IteratorObjectFamily;
+/**
+ * (#8138) Whether a realm holds %GeneratorFunction%, by the families it `holds`: both the Function family (its
+ * [[Prototype]], %Function%) and the generator family (its `prototype`, %GeneratorFunction.prototype%). The
+ * legalization asks it of the program's families, the realm requirements of the families its IR uses.
+ */
+export const holdsGeneratorFunction = (holds: (family: "function" | "generator") => boolean): boolean =>
+  holds("function") && holds("generator");
+/** (#8114, #8126, #8129) The family holding the iterator objects of each kind. */
+export const ITERATOR_OBJECT_FAMILIES = {
+  Array: "arrayIterator",
+  Map: "collectionIterator",
+  Set: "collectionIterator",
+  String: "stringIterator",
+} as const satisfies Record<IteratorObjectKind, string>;
+type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -247,9 +283,16 @@ export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 /** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
 export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
 export {
+  ARRAY_ITERATOR_NEXT_ID,
+  ARRAY_ITERATOR_PROTOTYPE_ID,
+  iteratorNextId,
+  DEFAULT_ITERATORS,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
+  ITERATOR_PROTOTYPE_ITERATOR_ID,
+  STRING_ITERATOR_ID,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -359,6 +402,20 @@ export { TYPED_ARRAY_ID } from "../../runtime/contracts/native-realm-catalog.js"
 export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8070) %TypedArray.prototype%'s methods. */
 export type { TypedArrayMethod } from "../../runtime/contracts/native-realm-catalog.js";
+/** (#8114, #8126) The realm's iterator objects. */
+export {
+  COLLECTION_DEFAULT_ITERATION,
+  COLLECTION_ITERATOR_KINDS,
+  ITERATION_KINDS,
+  ITERATOR_OBJECTS,
+  ITERATOR_OBJECT_KINDS,
+  ITERATOR_OBJECT_METHODS,
+  collectionIteratorKind,
+  iteratorPrototypeId,
+  type CollectionIteratorKind,
+  type IterationKind,
+  type IteratorObjectKind,
+} from "../../runtime/contracts/iterator-objects.js";
 
 /**
  * (#7732, #7934) The primitive kinds whose prototype comes with their realm family rather than as a wrapper's: the kind
@@ -401,34 +458,43 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 }
 
 /**
- * The family a program must hold for an intrinsic to be in any chain: a collection's prototype, (#7979) Reflect,
- * (#8039) the Proxy constructor, (#8038) the generator family's objects, (#8070) %TypedArray.prototype%.
+ * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
+ * (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%.
  */
-type GatedFamily = "collection" | "reflect" | "proxy" | "generator" | "typedArray";
-const GATED_INTRINSICS: ReadonlyMap<string, GatedFamily> = new Map([
-  ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily] => [`%${name}.prototype%`, "collection"]),
-  [intrinsicId("Reflect"), "reflect"],
-  [intrinsicId("Proxy"), "proxy"],
-  ...GENERATOR_OBJECT_IDS.map((id): [string, GatedFamily] => [id, "generator"]),
-  [TYPED_ARRAY_PROTOTYPE_ID, "typedArray"],
+type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray" | "intl";
+const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
+  ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
+  ...rowsHeldWith(INTL_ID).map((id): [string, GatedFamily[]] => [id, ["intl"]]),
+  [intrinsicId("Reflect"), ["reflect"]],
+  [intrinsicId("Proxy"), ["proxy"]],
+  [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
+]);
+/**
+ * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
+ * %ArrayIteratorPrototype% and (#8126) the other iterator objects' prototypes (`next` is in each family's base), (#8121) %IteratorPrototype% (its accessors' functions
+ * are in both iterator families' bases, and every helper a key of the program names is pinned) and
+ * %GeneratorPrototype% (its methods and (#8130) its `constructor`'s %GeneratorFunction.prototype% are in its
+ * family's base).
+ */
+const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
+  ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
+  ITERATOR_PROTOTYPE_ID,
+  GENERATOR_PROTOTYPE_ID,
 ]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
-const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id));
-const GATED_CATALOG_KEYS: ReadonlyMap<GatedFamily, ReadonlySet<string>> = new Map(
-  [...new Set(GATED_INTRINSICS.values())].map((family) => [
-    family,
-    catalogKeysWhere((id) => GATED_INTRINSICS.get(id) === family),
-  ]),
-);
+const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id) && !WHOLE_INTRINSICS.has(id));
+const GATED_CATALOG_KEYS: readonly (readonly [readonly GatedFamily[], ReadonlySet<string>])[] = [
+  ...GATED_INTRINSICS,
+].map(([id, families]) => [families, catalogKeysWhere((other) => other === id)]);
 /**
  * A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. (#7933) A keyed
- * collection's prototype is in no chain of a program that holds no collection, and (#7979) Reflect in none of a
- * program that does not name it (`holds`), so a name only those catalogue (`get`, `set`, `has`, `ownKeys`) misses
- * there for certain.
+ * collection's prototype is in no chain of a program that holds no collection, and (#7979) Reflect (and %Intl% with its
+ * services) in none of a program that does not name it (`holds`), so a name only those catalogue (`get`, `set`, `has`,
+ * `ownKeys`, `format`, `compare`) misses there for certain.
  */
 export const isRealmCatalogKey = (key: string, holds: (family: GatedFamily) => boolean): boolean =>
-  ungatedCatalogKeys.has(key) || [...GATED_CATALOG_KEYS].some(([family, keys]) => holds(family) && keys.has(key));
+  ungatedCatalogKeys.has(key) || GATED_CATALOG_KEYS.some(([families, keys]) => families.some(holds) && keys.has(key));
 
 /** The string keys `Object.prototype` owns (§20.1.3, Annex B.2.2 included). */
 export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
@@ -453,10 +519,13 @@ export const realmGlobalMayHold = (name: string): boolean =>
     OBJECT_PROTOTYPE_KEYS.has(name) ||
     Object.hasOwn(Object.prototype, name));
 
-/** (#8045) The provided and realm globals a standalone realm's global object has. */
-const STANDALONE_GLOBAL_NAMES = [...new Set([...REALM_GLOBAL_NAMES, ...PROVIDED_GLOBAL_NAMES])].filter(
-  (name) => !isUnheldGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name),
-);
+/**
+ * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global
+ * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put.
+ */
+const STANDALONE_GLOBAL_NAMES = [
+  ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => name !== INTL_NAMESPACE), ...PROVIDED_GLOBAL_NAMES]),
+].filter((name) => !isUnheldGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name));
 
 /**
  * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
@@ -544,13 +613,14 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
 const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
 /** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
 const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
-  KEYED_COLLECTIONS.filter(({ native }) => native.some((method) => method === name));
+  KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
  * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
+  ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
 ];
 /**
@@ -570,7 +640,7 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
-  ...KEYED_COLLECTIONS.flatMap(({ native }) => native),
+  ...KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
   ...FAMILY_PROTOTYPE_METHODS.flatMap(([, methods]) => methods),
 ]);
 

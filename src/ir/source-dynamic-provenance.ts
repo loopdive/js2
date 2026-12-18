@@ -35,6 +35,7 @@ import { isModuleInitGlobalDeclaration } from "./module-init-vars.js";
 import type { IrModuleBindingDeclaration, IrModuleBindingResolverOptions, IrScriptVarHome } from "./module-bindings.js";
 import { realmConstantRead } from "./realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
+import { isAssignedByPatternOrForOfHead } from "./destructuring-pattern-shape.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
 
 type Carries = (expression: ts.Expression) => boolean;
@@ -97,9 +98,11 @@ export function sourceDynamicProvenance(
     return value;
   };
   // Fail-closed: only a ToNumeric update (`++`, `-=`) is known to store a number; an element, a property or a key
-  // read out of a value may be anything, which a store answered in its function does not count.
+  // read out of a value may be anything, which a store answered in its function does not count. (#8113) An assignment
+  // pattern or a for-of head stores the dynamic value it reads, also out of a literal source.
   const storeCarries = (write: IdentifierWrite, question: Question): boolean =>
-    write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric";
+    isAssignedByPatternOrForOfHead(write.target) ||
+    (write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric");
   // Every store, the declaration's own included. Fail-closed: without a write list (`with`, direct `eval`) anything
   // may be stored. (#7372 2a-3) An Annex B block function of the name stores a function object.
   // A later assignment of another JavaScript type retypes the binding: the resolver's own verdict, asked of its oracle.
@@ -160,7 +163,7 @@ export function sourceDynamicProvenance(
     // object-valued `let`/`const` of the program's startup source can have the dynamic home (any other lexical or
     // ambient global is typed by its declaration, and the resolver refuses a dynamic store into it). (#7372) So is a
     // `var` nested in top-level code. Any other variable is a local.
-    if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads"))
+    if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
       return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
     return question === "may-carry" && bindingHome(declaration) === "dynamic";
   };
@@ -243,7 +246,7 @@ export function sourceDynamicProvenance(
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
     localNeedsDynamicCarrier: (declaration) =>
-      !isModuleInitGlobalDeclaration(declaration, "with-for-in-heads") && locals.storage(declaration).carrier,
+      !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && locals.storage(declaration).carrier,
   };
 }
 

@@ -132,6 +132,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.valueOf%",
       // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",
+      // (#8129) String.prototype[@@iterator], which creates a String iterator
+      "%String.prototype[@@iterator]%",
       "%Number%",
       // (#7007) the decimal formats precede thisNumberValue's two in §21.1.3 order
       "%Number.prototype.toFixed%",
@@ -147,14 +149,19 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.isArray%",
       "%Array.of%",
       "%Array.prototype.concat%",
+      // (#8114) entries, keys and values create an array iterator
+      "%Array.prototype.entries%",
       "%Array.prototype.every%",
       "%Array.prototype.filter%",
       // (#8100) Array.prototype.find, findIndex, lastIndexOf, map, reduce, reduceRight and some
       "%Array.prototype.find%",
       "%Array.prototype.findIndex%",
       "%Array.prototype.forEach%",
+      // (#8122) Array.prototype.includes
+      "%Array.prototype.includes%",
       "%Array.prototype.indexOf%",
       "%Array.prototype.join%",
+      "%Array.prototype.keys%",
       "%Array.prototype.lastIndexOf%",
       "%Array.prototype.map%",
       "%Array.prototype.pop%",
@@ -165,6 +172,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8070) Array.prototype.slice
       "%Array.prototype.slice%",
       "%Array.prototype.some%",
+      // (#8122) Array.prototype.sort
+      "%Array.prototype.sort%",
+      "%Array.prototype.values%",
       "%Date%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",
@@ -245,15 +255,21 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Map.prototype.delete%",
       "%Map.prototype.has%",
       "%Map.prototype.clear%",
+      // (#8126) entries, keys and values create a Map or Set iterator
+      "%Map.prototype.entries%",
       "%Map.prototype.forEach%",
+      "%Map.prototype.values%",
       "%Map.prototype.get%",
       "%Map.prototype.set%",
+      "%Map.prototype.keys%",
       "%get Map.prototype.size%",
       "%Set%",
       "%Set.prototype.delete%",
       "%Set.prototype.has%",
       "%Set.prototype.clear%",
+      "%Set.prototype.entries%",
       "%Set.prototype.forEach%",
+      "%Set.prototype.values%",
       "%Set.prototype.add%",
       "%get Set.prototype.size%",
       "%WeakMap%",
@@ -265,10 +281,20 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
+      // (#8138) %GeneratorFunction%, held as an identity whose call refuses
+      "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame
       "%GeneratorPrototype.next%",
       "%GeneratorPrototype.return%",
       "%GeneratorPrototype.throw%",
+      // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`
+      "%IteratorPrototype[@@iterator]%",
+      // (#8114) %ArrayIteratorPrototype%.next, (#8126) %MapIteratorPrototype%'s and %SetIteratorPrototype%'s
+      "%ArrayIteratorPrototype.next%",
+      "%MapIteratorPrototype.next%",
+      "%SetIteratorPrototype.next%",
+      // (#8129) %StringIteratorPrototype%.next
+      "%StringIteratorPrototype.next%",
       // (#8039) the Proxy constructor (`revocable` is a function object without an algorithm yet)
       "%Proxy%",
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors

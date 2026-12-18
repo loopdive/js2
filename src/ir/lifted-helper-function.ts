@@ -44,24 +44,40 @@ export function liftFunction(
   fill: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => readonly IrValueId[],
   closure?: IrClosureSignature,
 ): IrFuncRef {
+  const lower = (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) =>
+    builder.terminate({ kind: "return", values: fill(builder, args, self) });
+  return irUnitFuncRef(liftSourceBody(cx, name, parameters, resultTypes, lower, closure));
+}
+
+/**
+ * (#8123) Lift `name` as {@link liftFunction} does, but `lower` writes its block whole, its returns included: the
+ * lowering of a source body. The lifted function is returned, for checks of its body.
+ */
+export function liftSourceBody(
+  cx: LiftedFunctionHost,
+  name: string,
+  parameters: readonly (readonly [name: string, type: IrType])[],
+  resultTypes: readonly IrType[],
+  lower: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => void,
+  closure?: IrClosureSignature,
+): IrFunction {
   const identity = allocateLiftedFunctionArtifact(cx, () => name);
   recordLiftedUnitProvenance(identity, cx);
   const builder = new IrFunctionBuilder(identity, resultTypes, false, cx.allocRegistry);
   const self = closure && builder.addParam("__self", { kind: "closure", signature: closure });
   const args = parameters.map(([parameter, type]) => builder.addParam(parameter, type));
   builder.openBlock();
-  builder.terminate({ kind: "return", values: fill(builder, args, self) });
+  lower(builder, args, self);
   const count = parameters.length;
-  cx.lifted.push(
-    builder.finish(
-      closure && {
-        signature: closure,
-        captureFieldTypes: [],
-        parameters: { kind: "fixed", count, publicLength: count },
-      },
-    ),
+  const lifted = builder.finish(
+    closure && {
+      signature: closure,
+      captureFieldTypes: [],
+      parameters: { kind: "fixed", count, publicLength: count },
+    },
   );
-  return irUnitFuncRef(identity);
+  cx.lifted.push(lifted);
+  return lifted;
 }
 
 /** Lift `name`: `(...parameters) -> helper(...parameters)`, dynamic operands and a dynamic result by default. */

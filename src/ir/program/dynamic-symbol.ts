@@ -13,7 +13,6 @@ import {
   wellKnownSymbolName,
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
-import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
@@ -25,11 +24,16 @@ import {
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
-import { holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import {
+  holdsFamily,
+  holdsIteratorPrototype,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
+import {
+  COLLECTION_ITERATOR_KINDS,
   FAMILY_PRIMITIVES,
   FUNCTION_PROTOTYPE_ID,
-  GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
@@ -101,28 +105,29 @@ export function wellKnownSymbolOf(
 /**
  * The built-in objects a realm of `program` holds whose own property under a well-known symbol (§20.4.2) the realm
  * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. Function.prototype is on
- * every function's chain, so it counts wherever a value may be a function.
+ * every function's chain, so it counts wherever a value may be a function. (#8119) A default iterator
+ * (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever the
+ * program reads @@iterator, so no walk for that key finds its owner unanswered.
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,
   admitted: readonly CarrierKind[],
 ): ReadonlyMap<WellKnownSymbolName, readonly string[]> {
   const array = holdsFamily(program, "array") ? ["%Array.prototype%"] : [];
-  const string = program.objects.wrappers.has("String") ? ["%String.prototype%"] : [];
+  // (#8129) String.prototype's @@iterator, held with the String iterators.
+  const string =
+    program.objects.wrappers.has("String") && !holdsFamily(program, "stringIterator") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
-  // (#8038) The generator family's own @@iterator and @@toStringTag properties, and a generator function's inherited
-  // @@toStringTag (%GeneratorFunction.prototype%'s, before %Function.prototype% on its chain).
-  const generator = holdsFamily(program, "generator");
-  // (#8083) Map.prototype's and Set.prototype's @@iterator.
-  const iterableCollections = holdsFamily(program, "collection")
-    ? KEYED_COLLECTIONS.filter(({ weak }) => !weak).map(({ name }) => `%${name}.prototype%`)
-    : [];
+  // (#8121) %IteratorPrototype%'s @@toStringTag accessor.
+  const iteratorTag = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
+  // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
+  const iterableCollections =
+    holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
+      ? COLLECTION_ITERATOR_KINDS.map((name) => `%${name}.prototype%`)
+      : [];
   return new Map<WellKnownSymbolName, readonly string[]>([
-    ["iterator", [...array, ...string, ...(generator ? [ITERATOR_PROTOTYPE_ID] : []), ...iterableCollections]],
-    [
-      "toStringTag",
-      generator ? [GENERATOR_PROTOTYPE_ID, ...(admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [])] : [],
-    ],
+    ["iterator", [...string, ...iterableCollections]],
+    ["toStringTag", iteratorTag],
     ["unscopables", array],
     ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],
     [

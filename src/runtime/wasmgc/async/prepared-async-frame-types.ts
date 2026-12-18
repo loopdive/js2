@@ -52,10 +52,14 @@ export interface PreparedFrameAwait extends PreparedFrameSuspendEdge {
 /** A generator suspend: a yield's value, or (#8038) the start suspend's function object. */
 export interface PreparedFrameYield extends PreparedFrameSuspendEdge {
   readonly yielded: PreparedFrameOperation;
+  /** (#8139) A `yield*`'s yield of its inner iterator's result object (`STEP_COMPLETION`). */
+  readonly delegated?: true;
 }
 export type PreparedFrameTerminator<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> =
   | S
   | { readonly kind: "resolve"; readonly value: PreparedFrameOperation }
+  /** (#8125) A throw: the frame's catch completes it as any throw from its body does. */
+  | { readonly kind: "reject"; readonly reason: PreparedFrameOperation }
   | { readonly kind: "goto"; readonly target: number }
   | {
       readonly kind: "branch";
@@ -67,6 +71,10 @@ export type PreparedFrameTerminator<S extends PreparedFrameSuspendEdge = Prepare
 export interface PreparedFrameState<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> {
   readonly id: number;
   readonly resume?: PreparedFrameOperation;
+  /** (#8137) Where a throw from the body, or one delivered at the resume, continues; that state binds the thrown value. */
+  readonly catchTo?: number;
+  /** (#8137) Where a generator's `return(v)` delivered at this resumed state continues; that state binds `v`. */
+  readonly returnTo?: number;
   readonly restore: readonly number[];
   readonly body: PreparedFrameOperation;
   readonly terminator: PreparedFrameTerminator<S>;

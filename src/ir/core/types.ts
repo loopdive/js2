@@ -470,6 +470,11 @@ export function irDynamic(tag?: TagId): IrType {
   return tag === undefined ? { kind: "dynamic" } : { kind: "dynamic", tag };
 }
 
+/** (#4503) Is this the boolean-branded `i32` carrier (`boolean-brand.ts`)? */
+export function irTypeIsBoolean(t: IrType): boolean {
+  return t.kind === "val" && t.val.kind === "i32" && t.val.boolean === true;
+}
+
 /**
  * Structural equality for IrType. Two types are equal iff they have the same
  * shape and their underlying ValType members compare structurally equal.

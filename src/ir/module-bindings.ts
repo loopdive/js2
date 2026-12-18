@@ -1753,7 +1753,7 @@ function writeValueMatches(
     if (ts.isIdentifier(left) && resolve(left)?.valueKind.kind === "dynamic") return false;
   }
   // (#7106 S5) Only the carrier takes a carrier leaf's read: its checker type is no evidence.
-  if (carrierLeafReads(valueExpr, resolve).length > 0) return false;
+  if (carrierLeafReads(valueExpr, resolve, options.scriptVarModel).length > 0) return false;
   // (#7288) …nor a direct read of any binding whose slot is the carrier (a
   // hoisted `var` read before its declaration): it lowers as a dynamic value.
   if (ts.isIdentifier(valueExpr) && resolve(valueExpr)?.valueKind.kind === "dynamic") return false;

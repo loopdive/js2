@@ -19,7 +19,6 @@ import {
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import { agreesWithNode, yieldToRpc } from "./helpers/prepared-node-agreement.js";
-import { eachWithKnownFailures } from "./helpers/known-failures.js";
 
 const options = (target: "standalone" = "standalone"): Test262CompileOptions =>
   ({
@@ -125,49 +124,45 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   );
 
   // What the slice leaves to its neighbours, each pinned by its name so the slice that admits it updates this list.
-  // (#8117) The listed rows already failed on main before the gc target was removed.
-  eachWithKnownFailures(
+  it.each([
+    // (#7354 F2) A call from another function, before the declaration, or with another arity is the dispatcher's
+    // (tests/issue-7354-f2-calls-through-values).
+    // (#7354 H2) A second store into the binding is a store into its home: tests/issue-7354-h2-*.test.ts.
+    // Function objects: `arguments` and properties (slice C). (#7354 C2) `this` binds: tests/issue-7354-c2-this.test.ts.
+    // (#7680) `arguments.length` in a function expression reads the call's count: tests/issue-7562-prepared-arguments.test.ts.
+    // A var that shares its name with a function declaration: its home does not hold the hoisted function, and a
+    // direct call of the name would bind the declaration and ignore the var's store (review round 2, N1).
+    ...[
+      "var f = function (a) { return 1; }; function f(a) { return 2; } f(0);",
+      "function f(a) { return 2; } var f = function (a) { return 1; }; f(0);",
+      "var f = 1; function f(a) { return 2; } f(0);",
+      "function f(a) { return 2; } var f = 1; function h() { return f(0); } h();",
+    ].map((program) => [
+      `a var sharing its name with a function declaration: ${program}`,
+      program,
+      "script var f shares its binding with a function declaration",
+    ]),
+    // Literals without the all-dynamic contract keep the annotated-closure rule.
     [
-      // (#7354 F2) A call from another function, before the declaration, or with another arity is the dispatcher's
-      // (tests/issue-7354-f2-calls-through-values).
-      // (#7354 H2) A second store into the binding is a store into its home: tests/issue-7354-h2-*.test.ts.
-      // Function objects: `arguments` and properties (slice C). (#7354 C2) `this` binds: tests/issue-7354-c2-this.test.ts.
-      // (#7680) `arguments.length` in a function expression reads the call's count: tests/issue-7562-prepared-arguments.test.ts.
-      // A var that shares its name with a function declaration: its home does not hold the hoisted function, and a
-      // direct call of the name would bind the declaration and ignore the var's store (review round 2, N1).
-      ...[
-        "var f = function (a) { return 1; }; function f(a) { return 2; } f(0);",
-        "function f(a) { return 2; } var f = function (a) { return 1; }; f(0);",
-        "var f = 1; function f(a) { return 2; } f(0);",
-        "function f(a) { return 2; } var f = 1; function h() { return f(0); } h();",
-      ].map((program) => [
-        `a var sharing its name with a function declaration: ${program}`,
-        program,
-        "script var f shares its binding with a function declaration",
-      ]),
-      // Literals without the all-dynamic contract keep the annotated-closure rule.
-      [
-        "a parameter with a default",
-        "var f = function (a = 1) { return a; }; f();",
-        "module-level closure binding 'f' not in module-init Slice 2 scope",
-      ],
-      // (#7743) An arrow function in a var is a function value now: an agreement test below.
-      // (#7354 F1) A closure returned as a dynamic result is a function value
-      // (tests/issue-7354-f1-function-expressions.test.ts), called through a value in slice F2. (#7354 L0c) A captured
-      // `var` written after the closure is created is the function's one cell now
-      // (tests/issue-7354-l0c-captured-writes.test.ts).
-      // (#7909) A nested closure reading a written parameter shares the body entry's cell: an agreement test below.
-      // (#7354 L0c) A nested closure writing a parameter shares the carrier's cell now
-      // (tests/issue-7354-l0c-captured-writes.test.ts).
-      // (#7717) `arguments` aliasing a written parameter: an agreement test below.
-      // (#7691) A closure assigned to a parameter is stored as its function value (tests/issue-7691.test.ts).
-      // (#7354 L0c) A closure reading a local declared after it now reads the hoisted `var` (an agreement test below).
-      // (#7354 F1) `+=` on a parameter, `+`, `String(f)` and `typeof` of a function value:
-      // tests/issue-7354-f1-*.test.ts.
-      // (#7354 H2) A declaration read as a value and written has a mutable home: tests/issue-7354-h2-*.test.ts.
+      "a rest parameter",
+      "var f = function (...a) { return a; }; f();",
+      "module-level closure binding 'f' not in module-init Slice 2 scope",
     ],
-    (row) => row[0] === "a parameter with a default",
-  )("refuses %s by name", async (_, program, message) => {
+    // (#7743) An arrow function in a var is a function value now: an agreement test below.
+    // (#7354 F1) A closure returned as a dynamic result is a function value
+    // (tests/issue-7354-f1-function-expressions.test.ts), called through a value in slice F2. (#7354 L0c) A captured
+    // `var` written after the closure is created is the function's one cell now
+    // (tests/issue-7354-l0c-captured-writes.test.ts).
+    // (#7909) A nested closure reading a written parameter shares the body entry's cell: an agreement test below.
+    // (#7354 L0c) A nested closure writing a parameter shares the carrier's cell now
+    // (tests/issue-7354-l0c-captured-writes.test.ts).
+    // (#7717) `arguments` aliasing a written parameter: an agreement test below.
+    // (#7691) A closure assigned to a parameter is stored as its function value (tests/issue-7691.test.ts).
+    // (#7354 L0c) A closure reading a local declared after it now reads the hoisted `var` (an agreement test below).
+    // (#7354 F1) `+=` on a parameter, `+`, `String(f)` and `typeof` of a function value:
+    // tests/issue-7354-f1-*.test.ts.
+    // (#7354 H2) A declaration read as a value and written has a mutable home: tests/issue-7354-h2-*.test.ts.
+  ])("refuses %s by name", async (_, program, message) => {
     expect(await refusal(program)).toContain(message);
   });
 
@@ -273,25 +268,33 @@ describe("#7354 Fa — the closure contracts", () => {
     });
   });
 
-  // (#8117) The listed rows already failed on main before the gc target was removed.
-  eachWithKnownFailures(
+  it.each([
+    ["a rest parameter", "var f = function (...a) {};"],
+    ["an async generator", "var f = async function* () {};"],
+    ["an async function", "var f = async function () {};"],
+    // (#7354 O2) Inside an exported function (a typed program) the checker types a descriptor literal's closures,
+    // nested ones included (`ownedByDescriptorLiteral`).
     [
-      ["a parameter default", "var f = function (a = 1) {};"],
-      ["a rest parameter", "var f = function (...a) {};"],
-      ["a pattern parameter", "var f = function ({ a }) {};"],
-      ["a generator", "var f = function* () {};"],
-      ["an async function", "var f = async function () {};"],
-      // (#7354 O2) Inside an exported function (a typed program) the checker types a descriptor literal's closures,
-      // nested ones included (`ownedByDescriptorLiteral`).
-      [
-        "a literal inside a descriptor literal of an exported function",
-        "export function g() { var o = { get x() { var f = function (a) {}; return f; } }; }",
-      ],
+      "a literal inside a descriptor literal of an exported function",
+      "export function g() { var o = { get x() { var f = function (a) {}; return f; } }; }",
     ],
-    (row) => row[0] === "a parameter default" || row[0] === "a pattern parameter",
-  )("gives %s no all-dynamic signature", (_, source) => {
+  ])("gives %s no all-dynamic signature", (_, source) => {
     const { resolver, f } = contractsOf([source]);
     expect(resolver.dynamicClosureSignature!(f.initializer as ts.FunctionExpression)).toBeUndefined();
+  });
+
+  it.each([
+    // (#7926) A default is evaluated in the body's entry, from the first one on; a pattern binds there.
+    ["a parameter default", "var f = function (a = 1) {};", { defaultParamStart: 0 }],
+    ["a pattern parameter", "var f = function ({ a }) {};", {}],
+    ["(#8123) a sync generator expression", "var f = function* (a) {};", {}],
+  ])("gives %s the all-dynamic signature", (_, source, defaults) => {
+    const { resolver, f } = contractsOf([source]);
+    expect(resolver.dynamicClosureSignature!(f.initializer as ts.FunctionExpression)).toEqual({
+      params: [{ kind: "dynamic" }],
+      returnType: { kind: "dynamic" },
+      ...defaults,
+    });
   });
 
   it("knows a top-level var written only by its declaration holds its closure", () => {
@@ -299,30 +302,26 @@ describe("#7354 Fa — the closure contracts", () => {
     expect(resolver.staticFunctionValue!(f)).toBe(true);
   });
 
-  // (#8117) The listed rows already failed on main before the gc target was removed.
-  eachWithKnownFailures(
+  it.each([
+    ["written in a function", ["var f = function (a) { return a; }; function w() { f = undefined; }"]],
+    ["written at top level", ["var f = function (a) { return a; }; f = undefined;"]],
+    ["declared in a block", ["{ var f = function (a) { return a; }; }"]],
+    // (#7354 H2) A shorthand target resolves to the property; the query reads its value symbol.
+    ["written by a shorthand destructuring", ["var f = function (a) { return a; }; function w(o) { ({ f } = o); }"]],
     [
-      ["written in a function", ["var f = function (a) { return a; }; function w() { f = undefined; }"]],
-      ["written at top level", ["var f = function (a) { return a; }; f = undefined;"]],
-      ["declared in a block", ["{ var f = function (a) { return a; }; }"]],
-      // (#7354 H2) A shorthand target resolves to the property; the query reads its value symbol.
-      ["written by a shorthand destructuring", ["var f = function (a) { return a; }; function w(o) { ({ f } = o); }"]],
-      [
-        "written by a shorthand with a default",
-        ["var f = function (a) { return a; }; function w(o) { ({ f = 3 } = o); }"],
-      ],
-      ["in a program of two scripts", ["var f = function (a) { return a; };", "var k = 1;"]],
-      ["initialized with a literal without the contract", ["var f = function (a = 1) { return a; };"]],
-      // (#7372 2a-3) An Annex B block function of the name writes the var when it is evaluated (§B.3.2.2).
-      ["redeclared by a block-level function", ["var f = function (a) { return 1; }; { function f(a) { return 2; } }"]],
-      // A top-level `this.f = ...` writes the Script global's `f`, so the var no longer holds its closure.
-      [
-        "rewritten through top-level `this`",
-        ["var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
-      ],
+      "written by a shorthand with a default",
+      ["var f = function (a) { return a; }; function w(o) { ({ f = 3 } = o); }"],
     ],
-    (row) => row[0] === "initialized with a literal without the contract",
-  )("refuses a static closure to a var %s", (_, sources) => {
+    ["in a program of two scripts", ["var f = function (a) { return a; };", "var k = 1;"]],
+    ["initialized with a literal without the contract", ["var f = function (...a) { return a; };"]],
+    // (#7372 2a-3) An Annex B block function of the name writes the var when it is evaluated (§B.3.2.2).
+    ["redeclared by a block-level function", ["var f = function (a) { return 1; }; { function f(a) { return 2; } }"]],
+    // A top-level `this.f = ...` writes the Script global's `f`, so the var no longer holds its closure.
+    [
+      "rewritten through top-level `this`",
+      ["var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
+    ],
+  ])("refuses a static closure to a var %s", (_, sources) => {
     const { resolver, f } = contractsOf(sources);
     expect(resolver.staticFunctionValue!(f)).toBe(false);
   });

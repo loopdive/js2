@@ -8,7 +8,7 @@
  */
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
 export const COLLECTION_FIELD = Object.freeze({
@@ -134,10 +134,7 @@ const newVector = (d: CollectionOperands): Instr[] => [
  */
 export function createRealmCollection(d: CollectionOperands, prototype: readonly Instr[], brand: number): Instr[] {
   return [
-    ...prototype,
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
-    ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, brand),
+    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype, brand),
     ...newVector(d),
     ...newVector(d),
     i32(0),

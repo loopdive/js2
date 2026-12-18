@@ -3,7 +3,7 @@ import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { dateTimeClip, dateTimeValue, storeDateTimeClip } from "./date-time-clip.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
 export const DATE_VALUE_FIELD = OBJECT_FIELD.nextSeq + 1;
@@ -18,10 +18,7 @@ export function createRealmDate(
 ): Instr[] {
   return [
     { op: "call", funcIdx: initialize },
-    { op: "global.get", index: prototype },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: objectType },
-    ...ordinaryObjectStorageFields(mapType, NATIVE_OBJECT_INITIAL_CAPACITY, REALM_BRAND.date),
+    ...nativeObjectHeader(objectType, mapType, [{ op: "global.get", index: prototype }], REALM_BRAND.date),
     { op: "local.get", index: 0 },
     ...dateTimeClip(0),
     { op: "struct.new", typeIdx: dateType },
