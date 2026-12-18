@@ -88,6 +88,7 @@ import {
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   initialObjectStringKeys,
+  listsEveryOwnKey,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -720,7 +721,11 @@ function operands(
       if (!initialKeys) return [];
       const omitted = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
       return [
-        { singleton: tx.physicalIndex(pack.objects[index]!.global), hiddenKeys: omitted.map((name) => literal(name)) },
+        {
+          singleton: tx.physicalIndex(pack.objects[index]!.global),
+          hiddenKeys: omitted.map((name) => literal(name)),
+          ...(listsEveryOwnKey(row.id) && !omitted.length ? { whole: true as const } : {}),
+        },
       ];
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,

@@ -99,6 +99,11 @@ export interface NativeRealmIntrinsic {
   /** Complete initial string-key set for ordinary reads of a partially materialized singleton. */
   readonly initialStringKeys?: readonly string[];
   /**
+   * (#8138) `properties` lists every own key, string and symbol: where a realm holds each, an own-key walk is exact.
+   * Without it an object may own a key the catalog does not list (%Date.prototype%'s @@toPrimitive).
+   */
+  readonly listsEveryOwnKey?: true;
+  /**
    * (#7580) The own properties whose value the Prepared path answers without reading them (an `Object` static's call,
    * `src/ir/realm-static-call.ts`; (#7826) a RegExp's flags, which the realm's RegExp VM reads from its matcher), which
    * holds only while each is the realm's. Where a realm holds one, the kernel aborts a define on the row, function or
@@ -502,6 +507,11 @@ export const ITERATOR_PROTOTYPE_ACCESSOR_IDS = ITERATOR_PROTOTYPE_ACCESSORS.flat
  * function's [[Prototype]], held with the generator family; its own [[Prototype]] is Function.prototype, a realm entry.
  */
 export const GENERATOR_FUNCTION_PROTOTYPE_ID = "%GeneratorFunction.prototype%";
+/**
+ * (#8138) §27.3.1: %GeneratorFunction%, `constructor` of %GeneratorFunction.prototype%, whose [[Prototype]] is
+ * %Function%; its call (dynamic code) is the run-time abort.
+ */
+export const GENERATOR_FUNCTION_ID = "%GeneratorFunction%";
 export const GENERATOR_METHODS = ["next", "return", "throw"] as const;
 export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
@@ -626,6 +636,8 @@ const mathInitialKeys = Object.freeze([...Object.keys(MATH_METHOD_LENGTHS), ...M
 export const REALM_MATH_ALGORITHMS = ["pow", ...MATH_EXTREMA_NAMES] as const;
 export const initialObjectStringKeys = (id: string): readonly string[] | undefined =>
   MODELLED_ROWS.get(id)?.initialStringKeys;
+/** (#8138) Whether the catalog row `id` lists every own key of its object (`NativeRealmIntrinsic.listsEveryOwnKey`). */
+export const listsEveryOwnKey = (id: string): boolean => MODELLED_ROWS.get(id)?.listsEveryOwnKey === true;
 const mathRequires: Readonly<Record<string, readonly string[] | undefined>> = {
   pow: ["ToNumber", "Number::exponentiate"],
   random: ["ImplementationDefinedRandom"],
@@ -1425,6 +1437,19 @@ function proxyRows(): NativeRealmIntrinsic[] {
     ...members("Proxy", PROXY_STATICS),
   ].map((row) => ({ ...row, heldWith: PROXY_ID }));
 }
+/** (#7557, #8138) %Function% or %GeneratorFunction%: its call and construction (dynamic code) refuse. */
+function dynamicFunctionConstructor(id: string, name: string, prototype: string): NativeRealmIntrinsic {
+  return callable(
+    id,
+    name,
+    1,
+    "CreateDynamicFunction",
+    ["HostEnsureCanCompileStrings", "ParseText", "OrdinaryFunctionCreate", "MakeConstructor"],
+    [reference("prototype", prototype, false, false)],
+    true,
+    "native",
+  );
+}
 /** An ordinary object of the iterator families' rows: extensible, not callable, with the [[Prototype]] `prototype`. */
 const ordinaryObject = (
   id: string,
@@ -1448,8 +1473,8 @@ const ordinaryObject = (
  * [[Prototype]] of every generator function's `prototype`), and a row per method and accessor function,
  * `unavailable` if unmodelled; (#8119) the row of %IteratorPrototype%[@@iterator], its own property
  * (`withSymbolKeys`). (#8121) Every own key of both is listed, so a walk over them is exact: a read of one the realm
- * does not hold (an iterator helper, %IteratorPrototype%'s `constructor` and @@toStringTag, %GeneratorPrototype%'s
- * `constructor`, %GeneratorFunction.prototype%) aborts instead of missing.
+ * does not hold (an iterator helper, %IteratorPrototype%'s `constructor` and @@toStringTag) aborts instead of missing.
+ * (#8130, #8138) %GeneratorFunction% and its `prototype`, %GeneratorFunction.prototype%, whose `constructor` it is.
  */
 function generatorRows(): NativeRealmIntrinsic[] {
   const methods = GENERATOR_METHODS.map((name): Method => [name, 1, ["GeneratorValidate", "GeneratorResume"]]);
@@ -1475,16 +1500,27 @@ function generatorRows(): NativeRealmIntrinsic[] {
         "SetterThatIgnoresPrototypeProperties",
       ]),
     ]),
-    // Its `constructor`, %GeneratorFunction%, is left out on purpose (it needs the dynamic-function compiler). The key
-    // stays in `initialStringKeys`: the kernel aborts a read of it (a partial shape's hidden key), never a miss.
+    // (#8138) Every own key is listed (§27.3.3). Where the realm does not hold its `constructor`, %GeneratorFunction%,
+    // the key stays in `initialStringKeys`: the kernel aborts a read of it (a partial shape's hidden key), never a miss.
     {
       ...ordinaryObject(
         GENERATOR_FUNCTION_PROTOTYPE_ID,
         functionPrototype,
-        [reference("prototype", GENERATOR_PROTOTYPE_ID, false), toStringTag("GeneratorFunction")],
-        ["constructor", "prototype"],
+        [
+          reference("prototype", GENERATOR_PROTOTYPE_ID, false),
+          reference("constructor", GENERATOR_FUNCTION_ID, false),
+          toStringTag("GeneratorFunction"),
+        ],
+        ["prototype", "constructor"],
       ),
-      identityOnly: ["prototype"],
+      identityOnly: ["prototype", "constructor"],
+      listsEveryOwnKey: true as const,
+    },
+    // (#8138) Not identity-only, so a walk over its own keys (`verifyProperty`'s) is exact; %Function%'s row lists its
+    // own keys whole too, but stays identity-only so that no ES5 program's output changes.
+    {
+      ...dynamicFunctionConstructor(GENERATOR_FUNCTION_ID, "GeneratorFunction", GENERATOR_FUNCTION_PROTOTYPE_ID),
+      prototype: "%Function%",
     },
     ordinaryObject(
       GENERATOR_PROTOTYPE_ID,
@@ -1671,18 +1707,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       fixed: HELD_OBJECT_STATICS,
       heldWith: "%Object%",
     },
-    // (#7557) Identity-only; its call (dynamic code) refuses.
     {
-      ...callable(
-        "%Function%",
-        "Function",
-        1,
-        "CreateDynamicFunction",
-        ["HostEnsureCanCompileStrings", "ParseText", "OrdinaryFunctionCreate", "MakeConstructor"],
-        [reference("prototype", functionPrototype, false, false)],
-        true,
-        "native",
-      ),
+      ...dynamicFunctionConstructor("%Function%", "Function", functionPrototype),
       identityOnly: ["length", "name", "prototype"],
     },
     ...members("Object", objectStatics),
@@ -1831,6 +1857,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   STRING_ITERATOR_ID,
   // (#8130) Appended, so no earlier selector moves.
   GENERATOR_FUNCTION_PROTOTYPE_ID,
+  // (#8138) Appended, so no earlier selector moves.
+  GENERATOR_FUNCTION_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

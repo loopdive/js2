@@ -37,6 +37,7 @@ import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
   REALM_MATH_ALGORITHMS,
+  GENERATOR_FUNCTION_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHOD_IDS,
   GENERATOR_OBJECT_IDS,
@@ -66,6 +67,7 @@ import {
   iteratorPrototypeId,
   objectPrototypeMethodId,
   V8_ERROR_KEYS,
+  holdsGeneratorFunction,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -412,6 +414,26 @@ const BUFFER_BASE = [
   ...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   ...BUFFER_GETTER_IDS,
 ];
+/**
+ * (#8038) The generator family: the objects on every generator function's and generator object's chain, and
+ * %GeneratorPrototype%'s methods.
+ */
+const GENERATOR_FAMILY: HeldFamily = {
+  members: GENERATOR_IDS,
+  contracts: new Set(["js.object.generator-resume", "js.object.generator-done"]),
+  base: GENERATOR_IDS,
+  implied: ownsGenerator,
+  pinned: iteratorHelpers,
+};
+/**
+ * (#7557) The Function family: `Function`, read itself or through `Function.prototype` (the realm's bootstrap
+ * function, seeded with its `constructor`). Function.prototype's methods are held by name (`heldPrototypeMethods`).
+ */
+const FUNCTION_FAMILY: HeldFamily = {
+  members: ["%Function%", FUNCTION_PROTOTYPE_ID],
+  contracts: new Set(),
+  base: ["%Function%"],
+};
 const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
   // and a bound caught value is one (the one way a realm error becomes a program value).
@@ -562,15 +584,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(["js.object.symbol-create", "js.object.symbol-description", "js.object.is-symbol"]),
     base: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
   },
-  // (#8038) The generator family: the objects on every generator function's and generator object's chain, and
-  // %GeneratorPrototype%'s methods.
-  {
-    members: GENERATOR_IDS,
-    contracts: new Set(["js.object.generator-resume", "js.object.generator-done"]),
-    base: GENERATOR_IDS,
-    implied: ownsGenerator,
-    pinned: iteratorHelpers,
-  },
+  GENERATOR_FAMILY,
   // (#8114) The array iterators: %ArrayIteratorPrototype% with `next`, on %IteratorPrototype%, which every array
   // iterator inherits; (#8126) the Map and the Set iterators alike, each family held by the contract creating one.
   ...ITERATOR_OBJECT_KINDS.map((kind) => ({
@@ -629,13 +643,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: ["%Object%", OBJECT_PROTOTYPE_ID],
     pinned: pinnedMembers([OBJECT_PROTOTYPE]),
   },
-  // (#7557) The Function family: `Function`, read itself or through `Function.prototype` (the realm's bootstrap
-  // function, seeded with its `constructor`). Function.prototype's methods are held by name (`heldPrototypeMethods`).
-  {
-    members: ["%Function%", FUNCTION_PROTOTYPE_ID],
-    contracts: new Set(),
-    base: ["%Function%"],
-  },
+  FUNCTION_FAMILY,
 ];
 /**
  * (#7354 G1, #7350 B3a) The family members the realm holds, derived only from what the program's IR emitted: for each
@@ -657,13 +665,15 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
       family.implied?.(program) === true,
   );
   const thrown = used.flatMap((family) => family.throws ?? []);
-  return new Set(
-    used.flatMap((family) => [
+  const linked = { function: FUNCTION_FAMILY, generator: GENERATOR_FAMILY };
+  return new Set([
+    ...used.flatMap((family) => [
       ...family.base,
       ...family.members.filter((id) => named.has(id) || thrown.includes(id)),
       ...(family.pinned?.(uses, named) ?? []),
     ]),
-  );
+    ...(holdsGeneratorFunction((family) => used.includes(linked[family])) ? [GENERATOR_FUNCTION_ID] : []),
+  ]);
 }
 /**
  * The functions a well-known symbol key reaches on a held owner, by the symbol: (#8108) each constructor's

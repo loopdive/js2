@@ -3,8 +3,9 @@
 // #8130 — %GeneratorFunction.prototype% is a held realm object on the Prepared path: every generator function's
 // [[Prototype]], with its own `prototype` and @@toStringTag, linked to Function.prototype (a realm entry), so a walk
 // from a generator function or from %GeneratorFunction.prototype% reaches Function.prototype and Object.prototype.
-// Its `constructor`, %GeneratorFunction%, is not held: a read of it, and a walk that must list it, end at the run-time
-// abort.
+// (#8138) Its `constructor`, %GeneratorFunction%, is held only where the program reads `Function`
+// (`tests/issue-8138-ir-generator-function-constructor.test.ts`): elsewhere a read of it, and a walk that must list it,
+// end at the run-time abort.
 import { describe, it } from "vitest";
 
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -118,13 +119,13 @@ var out = [heir.hasOwnProperty("name"), heir.name === Function.prototype.name].j
   );
 
   it.each([
-    ["a generator function's constructor", "typeof g.constructor"],
+    ["a read of %GeneratorFunction.prototype%'s constructor", "typeof GFP.constructor"],
     ["%GeneratorFunction.prototype%'s own constructor", "GFP.hasOwnProperty('constructor')"],
     ["a for-in over a generator function", "(function () { var k = []; for (var x in g) k.push(x); return k; })()"],
   ])(
-    "ends at the run-time abort for %s, which the realm does not hold",
+    "ends at the run-time abort for %s where the program does not read `Function`",
     async (_, read) => {
-      await abortsAtRunTime(`var F = Function;\n${generators}var out = String(${read});`, runnerOptions());
+      await abortsAtRunTime(`${generators}var out = String(${read});`, runnerOptions());
     },
     SLOW,
   );
