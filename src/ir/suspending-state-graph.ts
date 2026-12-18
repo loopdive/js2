@@ -18,11 +18,14 @@
 import { suspendOperand, type IrAsyncSpillUpdate, type IrAsyncTerminator } from "./core/async-plan.js";
 import {
   asVal,
+  collectTerminatorUses,
   forEachInstrDeep,
   irTypeEquals,
   irVal,
   type IrFunction,
   type IrInstr,
+  type IrInstrBinary,
+  type IrInstrConst,
   type IrLabelId,
   type IrSlotDef,
   type IrTerminator,
@@ -127,19 +130,6 @@ function writtenSlots(...buffers: (readonly IrInstr[])[]): Set<number> {
   return written;
 }
 
-function terminatorUses(terminator: IrTerminator): IrValueId[] {
-  switch (terminator.kind) {
-    case "return":
-      return [...terminator.values];
-    case "br":
-      return [...terminator.branch.args];
-    case "br_if":
-      return [terminator.condition, ...terminator.ifTrue.args, ...terminator.ifFalse.args];
-    case "unreachable":
-      return [];
-  }
-}
-
 class StateGraphBuilder {
   readonly states: GraphState[] = [];
   readonly phis = new Set<IrValueId>();
@@ -152,12 +142,7 @@ class StateGraphBuilder {
   private thrown: IrValueId | undefined;
   readonly resolve: Resolve = (value) => {
     let current = value;
-    const visited = new Set<IrValueId>();
-    while (this.aliases.has(current)) {
-      if (visited.has(current)) return value;
-      visited.add(current);
-      current = this.aliases.get(current)!;
-    }
+    for (let next = this.aliases.get(current); next !== undefined; next = this.aliases.get(current)) current = next;
     return current;
   };
 
@@ -175,7 +160,7 @@ class StateGraphBuilder {
     const joins = new Map(this.fn.blocks.map((block) => [block.id, new Join(block.blockArgs)] as const));
     for (const [index, block] of this.fn.blocks.entries()) {
       if (index > 0) this.enter(joins.get(block.id)!);
-      this.walk(block.instrs, terminatorUses(block.terminator));
+      this.walk(block.instrs, collectTerminatorUses(block));
       const term = block.terminator;
       if (term.kind === "br") this.arrive(this.blockJoin(joins, term.branch.target), term.branch.args);
       else if (term.kind === "br_if") {
@@ -366,10 +351,16 @@ class StateGraphBuilder {
     for (const [index, test] of instr.tests.entries()) {
       if (test === null) continue;
       if (numeric === "i32" && !Number.isInteger(test)) refuse();
-      const literal = this.fresh(irVal({ kind: numeric }));
+      const literalType = irVal({ kind: numeric });
+      const literal = this.fresh(literalType);
       const matches = this.fresh(irVal({ kind: "i32" }));
-      for (const compare of [
-        { kind: "const", value: { kind: numeric, value: test }, result: literal, resultType: irVal({ kind: numeric }) },
+      const compare: IrInstr[] = [
+        {
+          kind: "const",
+          value: { kind: numeric, value: test },
+          result: literal,
+          resultType: literalType,
+        } satisfies IrInstrConst,
         {
           kind: "binary",
           op: `${numeric}.eq`,
@@ -377,9 +368,9 @@ class StateGraphBuilder {
           rhs: literal,
           result: matches,
           resultType: irVal({ kind: "i32" }),
-        },
-      ] as IrInstr[])
-        if (!this.emitter.instruction(compare, this.resolve, this.current!.body)) refuse();
+        } satisfies IrInstrBinary,
+      ];
+      for (const instr of compare) if (!this.emitter.instruction(instr, this.resolve, this.current!.body)) refuse();
       const [match, next] = this.branch(matches);
       this.moveTo(match);
       this.arrive(clauses[index]!);

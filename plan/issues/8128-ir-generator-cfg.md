@@ -85,15 +85,15 @@ them). The producer only lacked a way to build them from IR.
 
 Out of this slice (refused by name as the generator's abort body; next slices): `yield` inside `try`/`catch`/
 `finally` (needs handler states in the native frame, which `preflightFramePlan` refuses today, and `return()`/`throw()`
-resumption through `finally`), `yield` inside `for-of`/`for-in` (iterator close on abrupt exit), `yield*`.
+resumption through `finally`), `yield` inside `for-of` (iterator close on abrupt exit), `yield*`. A `yield` inside
+`for-in` plans: its key loop lowers to an ordinary `while.loop`, which the graph takes apart like any other loop.
 
 Acceptance criteria:
 
 - Correctness: the subset gains with 0 pass→not-pass; the 1,200-file ES5 guard has 0 pass→not-pass; Node-agreement
   tests in `tests/issue-8128-ir-generator-cfg.test.ts` for every control shape, phis (post-increment, nested loops,
   swap, value `if`), `next(v)` values, `return` in loops/`switch`, and the local refusal of `yield` in `try`.
-- Async byte identity: gc/standalone/wasi binaries of async programs and Prepared async compiles identical on base
-  and branch.
+- Async byte identity: gc/standalone/wasi binaries of async programs identical on base and branch.
 - Code quality: control flow in one new module with one join mechanism (slots, block arguments and value-`if`
   results share it); the producer loses its linear loop instead of gaining a second one; no new refusal widens.
 
@@ -118,11 +118,19 @@ ES5 guard (`/home/user/lanes/s5.txt`, 1,200 files, `--jobs 1`, 2026-12-18; base 
 da995e6f7): `cmp.py` reports base pass 987 → branch pass 989, won 2, **lost 0**. Two rows that timed out or
 exited under machine load passed when re-run alone.
 
-Async byte identity (`.tmp/async-ident.mts`: 7 async programs × `gc`/`standalone`/`wasi` through `compile`, and 3
-Prepared async scripts): identical sha256 on base and branch. A straight-line generator program (`.tmp/lin.js`)
+Async byte identity (`.tmp/async-ident.mts`: 7 async programs × `gc`/`standalone`/`wasi` through `compile`):
+identical sha256 on base and branch. The Prepared path has no async evidence: no async script compiles there on base
+or branch (`async frames do not support wasmgc:standalone`, or a `Promise<…>` result with no Prepared result contract),
+so the 3 Prepared async scripts the first version of this section cited proved nothing. A straight-line generator program (`.tmp/lin.js`)
 grows by 8 bytes (81,100 → 81,108: helpers define the constants they read); its run agrees with node on both.
 A 200,000-iteration `for` generator with an `if` around its `yield` plus 50,000 three-yield generators run in
 ~340 ms (unoptimized, standalone; the loop is a run-time abort on base).
 
-Tests: `tests/issue-8128-ir-generator-cfg.test.ts`; updated expectations in the #7874, #8038, #8123 and #8125 tests
-(their refusal examples used `if`/loops/`yield` expressions, which now compile; helpers now define their constants).
+Tests: `tests/issue-8128-ir-generator-cfg.test.ts`; updated expectations in the #7850, #7874, #8038, #8123 and #8125
+tests (their refusal examples used `if`/loops/`yield` expressions, which now plan; helpers now define their
+constants), and a verifier pin in `tests/ir/issue-1373b-async-plan.test.ts` (an update may not target a resume value).
+
+Follow-ups: #8131 (a yield-free loop or branch in a generator body is split into plan states, so each iteration goes
+through the frame's dispatch and phi updates; keep it whole) and #8132 (already on main: a function whose result is a
+`Generator<…>` throws `has no Prepared result contract` at build, `source-dynamic-contracts.ts`, failing the whole
+program).

@@ -227,6 +227,7 @@ function verifySpillUpdates(
   errors: IrAsyncPlanVerifyError[],
 ): void {
   const paramValues = new Set(plan.params.map((param) => param.value));
+  const resumeValues = new Set(plan.states.flatMap((state) => (state.resume ? [state.resume.value] : [])));
   for (const state of plan.states) {
     const updates = stateUpdates(state);
     const allUpdatedTargets = new Set(updates.map((update) => update.target));
@@ -256,6 +257,14 @@ function verifySpillUpdates(
           errors,
           "invalid-spill-update",
           `state ${state.id} updates parameter spill ${update.target}; immutable parameter carriers cannot be phi targets`,
+          state.id,
+        );
+      }
+      if (resumeValues.has(update.target)) {
+        addError(
+          errors,
+          "invalid-spill-update",
+          `state ${state.id} updates resume value ${update.target}, which its resumption defines`,
           state.id,
         );
       }
