@@ -6,7 +6,8 @@
 
 import type { AdditiveProof } from "./analysis/operand-admissibility.js";
 import type { IrFunctionBuilder } from "./builder.js";
-import { irTypeIsBoolean, lowerBooleanToString } from "./boolean-brand.js";
+import { lowerBooleanToString } from "./boolean-brand.js";
+import { irTypeIsBoolean } from "./core/types.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import { emitUndefinedStringOr } from "./f64-undefined-marker.js";
 import type { IrPrimitiveExpressionFamily } from "./module-bindings.js";

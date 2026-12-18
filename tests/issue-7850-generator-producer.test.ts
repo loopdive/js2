@@ -16,7 +16,7 @@ import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalizat
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
 import { suspendOperand, type IrAsyncPlan } from "../src/ir/core/async-plan.js";
-import { irVal, type IrType } from "../src/ir/core/types.js";
+import { irDynamic, irVal, type IrType } from "../src/ir/core/types.js";
 import { IrUnsupportedError } from "../src/shared/contracts/ir-preparation-errors.js";
 import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -43,11 +43,18 @@ function lower(source: Source, lowersGenerators: boolean) {
   });
 }
 
+/**
+ * (#8125) The declaration's body unit, the generator its ordinary entry calls, legalized as the native standalone lane
+ * legalizes it before the producer runs.
+ */
+const bodyUnit = (source: Source) =>
+  legalizeDynamicValues(lower(source, true).lifted.find((fn) => fn.funcKind === "generator")!, new AllocSiteRegistry());
+
 /** The plan, or the refusal the caller reports: a from-ast demotion's code, or `body-shape-rejected` for a producer null. */
 function produce(source: Source): IrAsyncPlan | string {
   let main;
   try {
-    main = lower(source, true).main;
+    main = bodyUnit(source);
   } catch (error) {
     if (error instanceof IrUnsupportedError) return error.code;
     throw error;
@@ -69,18 +76,21 @@ function suspends(result: IrAsyncPlan) {
 }
 
 describe("#7850 generator producer", () => {
+  // (#8125) The body unit's parameters are the function object, which the start suspend hands out, and the entry's
+  // values; its completion is the dynamic carrier, whatever the declaration's annotation says.
   it("plans a generator with no yield: the entry state ends in the start suspend, then it returns", () => {
     const result = plan({ code: "function* zero(n: number) { return; }", params: [F64], returns: null });
     expect(result.kind).toBe("generator");
-    expect(result.abi).toEqual({ kind: "generator-object", version: 1, returnType: null });
+    expect(result.abi).toEqual({ kind: "generator-object", version: 1, returnType: EXTERNREF });
+    expect(result.params.map(({ type }) => type)).toEqual([EXTERNREF, F64]);
     expect(suspends(result)).toEqual([{ cause: "start", live: [] }]);
-    expect(result.states.at(-1)!.terminator).toEqual({ kind: "resolve" });
+    expect(result.states.at(-1)!.terminator.kind).toBe("resolve");
     expect(result.runtimeIntents).toEqual(["value.undefined"]);
   });
 
   it("plans one yield after the start and boxes its f64 through the number bridge", () => {
     const result = plan({ code: "function* one(n: number) { yield n; return; }", params: [F64], returns: null });
-    const n = result.params[0]!.value;
+    const n = result.params[1]!.value;
     expect(suspends(result)).toEqual([
       { cause: "start", live: [n] },
       { cause: "yield", live: [] },
@@ -90,17 +100,16 @@ describe("#7850 generator producer", () => {
     expect(result.runtimeIntents).toEqual(["promise.number.bridge", "value.undefined"]);
   });
 
-  it("spills an f64 live across two yields and returns it", () => {
+  it("spills an f64 live across two yields", () => {
     const result = plan({
       code: "function* two(n: number) { const a = n + 1; yield a; yield n; return a; }",
       params: [F64],
       returns: F64,
     });
-    const n = result.params[0]!.value;
-    const final = result.states.at(-1)!.terminator;
-    if (final.kind !== "resolve" || final.value === undefined) throw new Error("expected a valued return");
-    const a = final.value;
-    expect(result.abi).toEqual({ kind: "generator-object", version: 1, returnType: F64 });
+    const n = result.params[1]!.value;
+    const first = result.states[1]!.terminator;
+    if (first.kind !== "suspend") throw new Error("expected the first yield");
+    const a = suspendOperand(first);
     expect(suspends(result)).toEqual([
       { cause: "start", live: [n] },
       { cause: "yield", live: [n, a] },
@@ -112,17 +121,17 @@ describe("#7850 generator producer", () => {
     ]);
   });
 
-  it("runs a destructured parameter's prologue in the entry state, before the start suspend", () => {
+  it("runs a destructured parameter's prologue in the declaration's entry, which hands the body its value", () => {
     const point: IrType = { kind: "object", shape: { fields: [{ name: "x", type: F64 }] } };
-    const result = plan({
-      code: "function* pick({ x }: { x: number }) { yield x; return; }",
-      params: [point],
-      returns: null,
-    });
-    // The prologue, then the read of the generator's function object that the start suspend hands out (#8038).
-    expect(result.states[0]!.body).toHaveLength(2);
-    expect(suspends(result)[0]).toEqual({ cause: "start", live: [result.states[0]!.body[0]!.result] });
-    expect(result.states[1]!.body).toEqual([]);
+    const source: Source = { code: "function* pick({ x }: { x: number }) { yield x; return; }", params: [point] };
+    const entry = lower(source, true).main;
+    expect(entry.funcKind ?? "regular").toBe("regular");
+    expect(entry.blocks[0]!.instrs.map(({ kind }) => kind)).toEqual(["object.get", "global.get", "call"]);
+    const result = plan(source);
+    const x = result.params[1]!.value;
+    expect(result.params.map(({ type }) => type)).toEqual([EXTERNREF, F64]);
+    expect(result.states[0]!.body).toEqual([]);
+    expect(suspends(result)[0]).toEqual({ cause: "start", live: [x] });
   });
 
   it.each([
@@ -133,30 +142,15 @@ describe("#7850 generator producer", () => {
     expect(produce({ code, params: [param], returns: null })).toBe("body-shape-rejected");
   });
 
-  // The completion type must come from the caller's override: a `Generator<…>` annotation is not one.
-  it("refuses a generator whose result type would come from its Generator<…> annotation", () => {
-    const code = "function* annotated(n: number): Generator<number> { yield n; return; }";
-    expect(produce({ code, params: [F64] })).toBe("type-resolution-unsupported");
-  });
-
-  // #7886: the native standalone lane legalizes `dynamic` to its `externref` carrier before the producer runs; the
-  // generator profile resumes with that carrier, every other target keeps `dynamic`. #7874 turns the first case into
-  // a `prepareWholeIrProgram` test once the Prepared path sets the lowering option.
-  it("plans a legalized generator with externref resume values, an unlegalized one with dynamic", () => {
+  it("resumes with the lane's externref carrier once legalized; the profile also admits an unlegalized dynamic", () => {
     const source: Source = { code: "function* g(a: number) { yield a; return a; }", params: [F64], returns: F64 };
-    const main = lower(source, true).main;
-    const resumeKinds = (fn: typeof main) =>
-      prepareLinearSuspendingIrFunction(fn, GENERATOR_SUSPENSION)!.main.asyncPlan!.values.map(({ type }) =>
-        type.kind === "val" ? type.val.kind : type.kind,
-      );
-    expect(resumeKinds(legalizeDynamicValues(main, new AllocSiteRegistry()))).toEqual([
-      "f64",
-      "externref",
-      "externref",
-      "externref",
-    ]);
-    expect(resumeKinds(main)).toEqual(["f64", "dynamic", "dynamic", "dynamic"]);
+    const resumeKinds = prepareLinearSuspendingIrFunction(
+      bodyUnit(source),
+      GENERATOR_SUSPENSION,
+    )!.main.asyncPlan!.values.map(({ type }) => (type.kind === "val" ? type.val.kind : type.kind));
+    expect(resumeKinds).toEqual(["externref", "f64", "externref", "externref", "externref"]);
     expect(GENERATOR_SUSPENSION.resumeCarrier(EXTERNREF)).toBe(true);
+    expect(GENERATOR_SUSPENSION.resumeCarrier(irDynamic())).toBe(true);
     expect(ASYNC_SUSPENSION.resumeCarrier(EXTERNREF)).toBe(false);
   });
 

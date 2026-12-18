@@ -2,7 +2,7 @@
 //
 // #8123 — a sync generator function expression on the Prepared path: its closure runs the entry (parameters,
 // patterns, defaults, `this`) at the call and hands the bound values to its generator body unit, whose frame the
-// generator object resumes. A binding the frame cannot hold (a captured cell), the arguments object, and a body the
+// generator object resumes. A binding the frame cannot hold (a captured cell), an arguments object read by index (#8125), and a body the
 // generator producer or the native frame would refuse at build refuse by name: the closure, not the program.
 import { describe, expect, it } from "vitest";
 
@@ -57,10 +57,10 @@ var out = [
   );
 
   it(
-    "an arguments object or a captured cell refuses by name: the closure's body is the run-time abort",
+    "an arguments object read by index or a captured cell refuses by name: the closure's body is the run-time abort",
     async () => {
       expect(
-        await abortBodies(`var g = function* () { yield arguments.length; };\nvar it = g();`, runnerOptions()),
+        await abortBodies(`var g = function* () { yield arguments[0]; };\nvar it = g();`, runnerOptions()),
       ).toEqual(["<module-init>__closure_0: ir/from-ast: a generator's arguments object (<module-init>__closure_0)"]);
       expect(
         await abortBodies(
@@ -86,7 +86,6 @@ var out = [
       "var g = function* () { for (var i = 0; i < 2; i++) yield i; };",
       "the generator producer cannot represent its body",
     ],
-    ["a throw", 'var g = function* () { throw new Error("x"); };', "the generator producer cannot represent its body"],
     [
       "a hoisted function declaration",
       "var g = function* () { yield f(); function f() { return 3; } };",
@@ -95,17 +94,13 @@ var out = [
     [
       "an inner closure",
       "var g = function* (a) { var f = function () { return a; }; yield f(); };",
-      "its frame cannot hold value 3 of type boxed",
+      "its frame cannot hold value 4 of type closure",
     ],
+    // (#8125) A string constant and a top-level `throw` are taken; a computed string held across a yield is not.
     [
-      "a string frame local",
-      'var g = function* () { var s = "a"; yield 1; yield s; };',
-      "its frame cannot hold value 2 of type string",
-    ],
-    [
-      "a method reading this",
-      "var o = { m: function* (a, b) { yield this.x + a + b; } };",
-      "its frame cannot hold value 5 of type string",
+      "a computed string frame local",
+      "var g = function* (x) { var s = typeof x; yield 1; yield s; };",
+      "its frame cannot hold value 3 of type string",
     ],
   ])(
     "an uncalled generator expression with %s aborts at its call",

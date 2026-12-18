@@ -56,6 +56,8 @@ export interface PreparedFrameYield extends PreparedFrameSuspendEdge {
 export type PreparedFrameTerminator<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> =
   | S
   | { readonly kind: "resolve"; readonly value: PreparedFrameOperation }
+  /** (#8125) A throw: the frame's catch completes it as any throw from its body does. */
+  | { readonly kind: "reject"; readonly reason: PreparedFrameOperation }
   | { readonly kind: "goto"; readonly target: number }
   | {
       readonly kind: "branch";

@@ -17,6 +17,8 @@ import {
   prepareLinearSuspendingIrFunction,
 } from "../src/ir/async-linear-prepare.js";
 import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
+import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
+import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalization.js";
 import { asBlockId, asValueId, irDynamic, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -36,14 +38,16 @@ const EXTERN = irVal({ kind: "externref" });
 const BOOL = irVal({ kind: "i32", boolean: true });
 const SLOW = 180_000;
 
+/** (#8125) The declaration's body unit, the generator its ordinary entry calls, legalized as the lane legalizes it. */
 function lowered(code: string): IrFunction {
   const fn = analyzeSource(code).sourceFile.statements.find(ts.isFunctionDeclaration)!;
-  return lowerFunctionAstToIr(fn, {
+  const unit = lowerFunctionAstToIr(fn, {
     ownerUnitId: identities.next(fn.name!.text).unitId,
     paramTypeOverrides: [F64],
     returnTypeOverride: null,
     ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
-  }).main;
+  }).lifted.find((lifted) => lifted.funcKind === "generator")!;
+  return legalizeDynamicValues(unit, new AllocSiteRegistry());
 }
 
 /** The kinds of each state function's one instruction. */
@@ -85,22 +89,27 @@ function branching(funcKind: "async" | "generator", suspend: (operand: number, r
 
 describe("#8038 a suspension-free `if` in a generator body", () => {
   it("is one helper, whether it is a value or a statement `if`", () => {
-    // The first helper reads the generator's function object, which the start suspend hands out.
+    // (#8125) The function object the start suspend hands out is a parameter of the body unit; the last helper is
+    // the body's `undefined` completion.
     expect(helperKinds("function* g(n: number) { const m = n > 1 ? n + 1 : 0; yield m; return; }")).toEqual([
-      "global.get",
       "binary",
       "if",
+      "intrinsic",
     ]);
     expect(helperKinds("function* g(n: number) { if (n > 1) { Math.sqrt(n); } yield n; return; }")).toEqual([
-      "global.get",
       "binary",
       "if.stmt",
+      "intrinsic",
     ]);
   });
 
+  // (#8125) The body unit's lowering runs the producer and refuses by name.
   it("is still refused where a branch writes a slot of the function or suspends", () => {
-    expect(helperKinds("function* g(n: number) { let x = 0; if (n > 1) { x = n; } yield x; return; }")).toBeNull();
-    expect(helperKinds("function* g(n: number) { if (n > 1) { yield n; } return; }")).toBeNull();
+    const refused = "ir/from-ast: g__generator: the generator producer cannot represent its body";
+    expect(() => lowered("function* g(n: number) { let x = 0; if (n > 1) { x = n; } yield x; return; }")).toThrow(
+      refused,
+    );
+    expect(() => lowered("function* g(n: number) { if (n > 1) { yield n; } return; }")).toThrow(refused);
   });
 
   it("is refused by the async profile, so the host lane's async plans do not change", () => {
@@ -140,7 +149,9 @@ var it = g(9);`;
     "refuses a Prepared generator whose branch writes a local by name",
     async () => {
       const source = `export function* g(a) { var x = 0; if (a) { x = 1; } return x; } g(1);`;
-      expect(await refusal(source)).toContain("generator-plan producer cannot represent the complete body of g");
+      expect(await refusal(source)).toContain(
+        "ir/from-ast: g__generator: the generator producer cannot represent its body",
+      );
     },
     SLOW,
   );

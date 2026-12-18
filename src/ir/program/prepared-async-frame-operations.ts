@@ -193,6 +193,9 @@ export class FrameOperations<B extends FrameBridge> {
           if (term.value === undefined) this.undefined();
           else this.convert(this.type(Number(term.value), index), ext, index);
           break;
+        case "reject":
+          this.convert(this.type(Number(term.reason), index), ext, index);
+          break;
         case "goto":
           direct(Number(term.target), index);
           break;

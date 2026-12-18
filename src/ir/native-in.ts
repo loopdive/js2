@@ -2,7 +2,8 @@
 import { ts } from "../ts-api.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "./builder.js";
-import { irTypeIsBoolean, irBool } from "./boolean-brand.js";
+import { irBool } from "./boolean-brand.js";
+import { irTypeIsBoolean } from "./core/types.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";

@@ -39,11 +39,6 @@ export function irBool(): IrType {
   return { kind: "val", val: { kind: "i32", boolean: true } };
 }
 
-/** (#4503) Is this the boolean-branded `i32` carrier? */
-export function irTypeIsBoolean(t: IrType): boolean {
-  return t.kind === "val" && t.val.kind === "i32" && t.val.boolean === true;
-}
-
 /**
  * (#4503) §7.1.17 ToString(Boolean) — the spelling is the literal `"true"` /
  * `"false"`, so a branded boolean needs no runtime formatter and no per-lane

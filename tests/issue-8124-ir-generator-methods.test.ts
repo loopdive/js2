@@ -85,10 +85,10 @@ var [x, y] = p.g(); out += x + y;`,
 var out = "ok";`;
       await agreesWithNode(program, true, runnerOptions());
       expect(await abortBodies(program, runnerOptions())).toEqual([
-        "outer: ir/from-ast: outer__closure_0__generator: its frame cannot hold value 3 of type boxed",
+        "outer: ir/from-ast: outer__closure_0__generator: its frame cannot hold value 4 of type closure",
       ]);
       expect(await refusal(`class C { *m(a) { var f = function () { return a; }; yield f(); } }`)).toContain(
-        "C_m__generator: its frame cannot hold value 3 of type boxed",
+        "C_m__generator: its frame cannot hold value 4 of type closure",
       );
     },
     SLOW,

@@ -10,8 +10,7 @@ import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "../../s
 import { legalizeDynamicValues } from "../../src/ir/program/dynamic-value-legalization.js";
 import { AllocSiteRegistry } from "../../src/ir/analysis/alloc-registry.js";
 import type { IrAsyncPlan } from "../../src/ir/core/async-plan.js";
-import type { IrInstr } from "../../src/ir/core/nodes.js";
-import { createIrAsyncPlan } from "../../src/ir/async-plan.js";
+import type { IrFunction, IrInstr } from "../../src/ir/core/nodes.js";
 import { irVal } from "../../src/ir/core/types.js";
 import { asValueId } from "../../src/ir/nodes.js";
 import { preparedIrCallableSignature } from "../../src/ir/program/abi-signatures.js";
@@ -110,42 +109,39 @@ export function generatorFrameInput(
 }
 
 /**
- * A source generator's plan, from `lowerFunctionAstToIr` with the generator lowering option, legalized by the lane's
- * `legalizeDynamicValues` unless `legalize` is false (every target but native standalone keeps `dynamic`).
+ * A source generator's plan, from the body unit `lowerFunctionAstToIr` lifts with the generator lowering option
+ * (#8125), legalized by the lane's `legalizeDynamicValues`. The body unit owns `run`'s plan under `run`'s identity.
  */
 export function sourceGeneratorPlan(
   abi: ReturnType<typeof generatorFrameAbi>,
   source: string,
-  legalize = true,
 ): { readonly main: PreparedIrFunction; readonly plan: IrAsyncPlan } | null {
   const decl = analyzeSource(source).sourceFile.statements.find(ts.isFunctionDeclaration)!;
-  const lowered = lowerFunctionAstToIr(decl, {
+  const body = lowerFunctionAstToIr(decl, {
     ownerUnitId: abi.run.unitId,
     paramTypeOverrides: [F64],
-    returnTypeOverride: F64,
     ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
-  }).main;
-  const main = legalize ? legalizeDynamicValues(lowered, new AllocSiteRegistry()) : lowered;
-  const prepared = prepareLinearSuspendingIrFunction(main, GENERATOR_SUSPENSION);
-  if (!prepared) return null;
-  const plan = withoutFunctionObjectHome(prepared.main.asyncPlan!);
-  return { main: { ...prepared.main, asyncPlan: plan }, plan };
+  }).lifted.find((unit) => unit.funcKind === "generator")!;
+  const owned = withoutFunctionObjectParameter({ ...body, unitId: abi.run.unitId, name: abi.run.name });
+  const prepared = prepareLinearSuspendingIrFunction(
+    legalizeDynamicValues(owned, new AllocSiteRegistry()),
+    GENERATOR_SUSPENSION,
+  );
+  return prepared && { main: prepared.main, plan: prepared.main.asyncPlan! };
 }
 
 /**
- * (#8038) The start suspend hands out the generator's function object, which the plan reads from its module home
- * through an outlined helper. A lone plan has neither the module nor the helper's ABI row, so `undefined` stands in:
- * the kernel's creation ignores it.
+ * (#8038) The start suspend hands out the generator's function object, the body unit's first parameter. A lone
+ * plan's `run(seed)` has no function object, so `undefined` stands in: the kernel's creation ignores it.
  */
-function withoutFunctionObjectHome(plan: IrAsyncPlan): IrAsyncPlan {
-  const [entry, ...rest] = plan.states;
-  if (entry?.terminator.kind !== "suspend" || entry.terminator.cause !== "start") throw Error("no start suspend");
-  const home = entry.terminator.functionObject;
-  const body = entry.body.map(
-    (instr): IrInstr =>
-      instr.result === home
-        ? { kind: "const", result: home, resultType: instr.resultType, value: { kind: "undefined" } }
-        : instr,
-  );
-  return createIrAsyncPlan({ ...plan, states: [{ ...entry, body }, ...rest] });
+function withoutFunctionObjectParameter(body: IrFunction): IrFunction {
+  const [functionObject, ...params] = body.params;
+  const [entry, ...blocks] = body.blocks;
+  const stand: IrInstr = {
+    kind: "const",
+    value: { kind: "undefined" },
+    result: functionObject!.value,
+    resultType: functionObject!.type,
+  };
+  return { ...body, params, blocks: [{ ...entry!, instrs: [stand, ...entry!.instrs] }, ...blocks] };
 }
