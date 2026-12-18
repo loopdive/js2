@@ -13,7 +13,6 @@ import {
   wellKnownSymbolName,
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
-import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
@@ -32,6 +31,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import {
+  COLLECTION_ITERATOR_KINDS,
   FAMILY_PRIMITIVES,
   FUNCTION_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
@@ -121,10 +121,11 @@ export function unheldSymbolKeyOwners(
   const iteratorTag = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
   const generatorFunctionTag =
     holdsFamily(program, "generator") && admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [];
-  // (#8083) Map.prototype's and Set.prototype's @@iterator.
-  const iterableCollections = holdsFamily(program, "collection")
-    ? KEYED_COLLECTIONS.filter(({ weak }) => !weak).map(({ name }) => `%${name}.prototype%`)
-    : [];
+  // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
+  const iterableCollections =
+    holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
+      ? COLLECTION_ITERATOR_KINDS.map((name) => `%${name}.prototype%`)
+      : [];
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
     ["toStringTag", [...iteratorTag, ...generatorFunctionTag]],

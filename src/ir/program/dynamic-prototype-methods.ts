@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
-import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
+import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { generatorMethod } from "./dynamic-generators.js";
-import { arrayIteratorMethod, arrayIteratorNext } from "./dynamic-array-iterators.js";
+import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
+import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
@@ -29,7 +30,6 @@ import { dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
-  ARRAY_ITERATOR_METHODS,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   BIGINT_ID,
   SYMBOL_ID,
@@ -317,10 +317,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "collection")
       ? KEYED_COLLECTIONS.flatMap((collection) =>
-          collection.native.map((name) =>
+          nativeCollectionMembers(collection).map(([name, method]) =>
             identityRung(
-              realmMethodId(`${collection.name}.prototype`, name),
-              (b, call, r) => collectionMethod(b, collection, name, call, r),
+              realmMethodId(`${collection.name}.prototype`, method),
+              (b, call, r) => collectionMethod(b, collection, method, call, r),
               { name },
             ),
           ),
@@ -333,11 +333,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           }),
         )
       : []),
-    ...(holdsFamily(program, "arrayIterator")
-      ? ARRAY_ITERATOR_METHODS.map((name) =>
-          identityRung(realmMethodId("ArrayIteratorPrototype", name), arrayIteratorNext, { name }),
-        )
-      : []),
+    ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
