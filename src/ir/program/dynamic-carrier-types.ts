@@ -7,7 +7,7 @@
  * re-typed with it.
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { forEachInstrDeep, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { forEachInstrDeep, mapNestedBuffers, type IrFunction, type IrInstr } from "../core/nodes.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import { CARRIER } from "./dynamic-value-chains.js";
 
@@ -56,6 +56,11 @@ export function inCarrierForm(instr: IrInstr): IrInstr {
   return resultType === typed.resultType ? typed : ({ ...typed, resultType } as IrInstr);
 }
 
+/** (#8128) Every instruction of `buffer`, at any depth, in carrier form. */
+function deepCarrierForm(buffer: readonly IrInstr[]): readonly IrInstr[] {
+  return buffer.map((instr) => mapNestedBuffers(inCarrierForm(instr), deepCarrierForm));
+}
+
 /** A lifted closure body's own subtype (its `__self`), in carrier form. */
 function carrierClosureSubtype(fn: IrFunction): Pick<IrFunction, "closureSubtype"> {
   if (!fn.closureSubtype) return {};
@@ -75,7 +80,7 @@ function carrierClosureSubtype(fn: IrFunction): Pick<IrFunction, "closureSubtype
  */
 export function inCarrierTypes(
   fn: IrFunction,
-  instrs: (buffer: readonly IrInstr[]) => readonly IrInstr[] = (buffer) => buffer.map(inCarrierForm),
+  instrs: (buffer: readonly IrInstr[]) => readonly IrInstr[] = deepCarrierForm,
 ): IrFunction {
   return {
     ...fn,

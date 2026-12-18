@@ -76,14 +76,10 @@ var out = [
   // Review of #8123: a body the build would refuse makes its closure the run-time abort, so a program that never
   // calls it runs, as on main (where the enclosing function aborted).
   it.each([
+    // (#8128) A yield inside an `if` or a loop is taken; one inside a `try` is not.
     [
-      "a yield inside an if",
-      "var g = function* () { if (x) yield 1; };",
-      "the generator producer cannot represent its body",
-    ],
-    [
-      "a yield inside a loop",
-      "var g = function* () { for (var i = 0; i < 2; i++) yield i; };",
+      "a yield inside a try",
+      "var g = function* () { try { yield 1; } finally { x = 1; } };",
       "the generator producer cannot represent its body",
     ],
     [
