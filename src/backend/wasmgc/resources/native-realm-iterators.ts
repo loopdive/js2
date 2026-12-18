@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8114) The realm's iterator objects (§23.1.5, (#8126) §24.1.5, §24.2.5): the carrier, a subtype of the ordinary
+ * (#8114) The realm's iterator objects (§23.1.5, (#8126) §24.1.5, §24.2.5, (#8129) §22.1.5): the carrier, a subtype of the ordinary
  * object with the private slots of `realm-iterator-bodies.ts`, and the rows of `js.object.create-*-iterator` and
  * `js.object.iterator-*` ({@link ITERATOR_STORAGE_ROWS}).
  */
@@ -91,6 +91,7 @@ export const ITERATOR_STORAGE_ROWS = {
   [ITERATOR_OBJECTS.Array.create]: createRow("Array"),
   [ITERATOR_OBJECTS.Map.create]: createRow("Map"),
   [ITERATOR_OBJECTS.Set.create]: createRow("Set"),
+  [ITERATOR_OBJECTS.String.create]: createRow("String"),
   "js.object.iterator-object": fieldRow("object", EXT),
   "js.object.iterator-index": fieldRow("index", F64),
   "js.object.iterator-kind": fieldRow("kind", I32),

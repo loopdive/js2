@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8126) The realm's iterator objects in the dynamic-value legalization: an array iterator (#8114,
- * `dynamic-array-iterators.ts`) and a Map or Set iterator (`dynamic-collection-iterators.ts`) are realm objects of one
- * carrier, branded by their family, whose private slots (`realm-iterator-bodies.ts`) hold the iterated object (`null`
- * once the iterator is exhausted, which no iterated object is), the next index and the iteration kind. Each family's
- * `next` is {@link iteratorObjectNext} over the {@link IterationSource} that says where its next value is.
+ * `dynamic-array-iterators.ts`), a Map or Set iterator (`dynamic-collection-iterators.ts`) and (#8129) a String
+ * iterator (`dynamic-string-iterators.ts`) are realm objects of one carrier, branded by their family, whose private
+ * slots (`realm-iterator-bodies.ts`) hold the iterated object (`null` once the iterator is exhausted, which no iterated
+ * object is), the next index and the iteration kind. Each family's `next` is {@link iteratorObjectNext} over the
+ * {@link IterationSource} that says where its next value is.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
@@ -36,22 +37,29 @@ export const createIteratorObject = (
   result: IrValueId,
 ): IrInstr[] => b.selectorCall(ITERATOR_OBJECTS[family].create, [object], ITERATION_KINDS.indexOf(kind), result);
 
-/** Where the next value of an iterator over `object` is: the next `position` at or after `index`, if one is `found`. */
+/**
+ * Where the next value of an iterator over `object` is: the next `position` at or after `index`, if one is `found`,
+ * and (#8129) the index past its value where that spans more than the one position (a String's code point).
+ */
 export interface Seek {
   readonly instrs: IrInstr[];
   readonly position: IrValueId;
   readonly found: IrValueId;
+  readonly end?: IrValueId;
 }
+
+type Read = (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, position: IrValueId, end: IrValueId) => Arm;
 
 /**
  * What a family's `next` reads of the object it iterates: {@link Seek} from the iterator's next index, and the key and
- * the value at a position found.
+ * the value at a position found, whose value ends at `end`. (#8129) A family without a key (a String iterator, which
+ * has no [[IterationKind]]) answers the value.
  */
 export interface IterationSource {
   readonly family: IteratorObjectKind;
   readonly seek: (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, index: IrValueId) => Seek;
-  readonly key: (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, position: IrValueId) => Arm;
-  readonly value: (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, position: IrValueId) => Arm;
+  readonly key?: Read;
+  readonly value: Read;
 }
 
 /** The result of a step of the kind `kind`: the key, the value, or both in a new Array. */
@@ -88,6 +96,27 @@ function byKind(b: ObjectStaticBuilders, kind: IrValueId, arm: (kind: IterationK
   );
 }
 
+/** A step's value at `position`: the value of a source without a key, else its kind's result. */
+function stepValue(
+  b: ObjectStaticBuilders,
+  { key, value }: IterationSource,
+  instr: IrInstr,
+  receiver: IrValueId,
+  object: IrValueId,
+  position: IrValueId,
+  end: IrValueId,
+): Arm {
+  const read = (each: Read) => each(b, instr, object, position, end);
+  if (key === undefined) return read(value);
+  return (r) => {
+    const kind = b.fresh();
+    return [
+      realmCall("js.object.iterator-kind", [receiver], kind),
+      ...byKind(b, kind, (each) => kindResult(b, each, read(key), read(value)))(r),
+    ];
+  };
+}
+
 /** CreateIterResultObject(`undefined`, true) into `result`. */
 function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
   const [value, done] = [b.fresh(), b.fresh()];
@@ -101,7 +130,7 @@ function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): 
 /**
  * `next` of the iterator objects of `source`'s family called on the receiver of `call`, into `result`:
  * RequireInternalSlot, then, while the iterator is not exhausted, the source's seek from the next index; at a position
- * found the index moves past it and the step answers its kind's result, else the iterator is exhausted.
+ * found the index moves past its value and the step answers its kind's result, else the iterator is exhausted.
  */
 export function iteratorObjectNext(
   b: ObjectStaticBuilders,
@@ -115,20 +144,13 @@ export function iteratorObjectNext(
   const step =
     (object: IrValueId): Arm =>
     (r) => {
-      const [index, none, following, kind, value, done] = Array.from({ length: 6 }, b.fresh);
+      const [index, none, following, value, done] = Array.from({ length: 5 }, b.fresh);
       const next = source.seek(b, instr, object, index);
+      const end = next.end ?? following;
       const yielded: Arm = (s) => [
-        ...successor(b, next.position, following),
-        advance(object, following),
-        realmCall("js.object.iterator-kind", [receiver], kind),
-        ...byKind(b, kind, (each) =>
-          kindResult(
-            b,
-            each,
-            source.key(b, instr, object, next.position),
-            source.value(b, instr, object, next.position),
-          ),
-        )(value),
+        ...(next.end === undefined ? successor(b, next.position, following) : []),
+        advance(object, end),
+        ...stepValue(b, source, instr, receiver, object, next.position, end)(value),
         booleanConst(false, done),
         ...iterResult(b, instr, value, done, s),
       ];

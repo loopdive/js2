@@ -6,7 +6,7 @@
 // and a `var` that shares a parameter's name writes the parameter. Each compile takes seconds, so sub-checks are
 // batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -80,12 +80,9 @@ var out = r.join("|");`),
   SLOW,
 );
 
+// (#8129) A string iterates on the dynamic lane, by the realm's String iterator, so a var head writes its hoisted binding.
 it(
-  "a var head over a typed iterable, whose loop binds a slot of its own, is refused by name",
-  async () => {
-    expect(await refusal(`for (var s of "ab") {} var out = s;`, runnerOptions())).toContain(
-      "for-of over string with a var head",
-    );
-  },
+  "a var head over a string writes the hoisted binding",
+  async () => agrees(`for (var s of "ab") {} var out = s;`),
   SLOW,
 );

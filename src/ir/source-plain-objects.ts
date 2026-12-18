@@ -15,7 +15,7 @@
  * Calls through a saved function value still dispatch by its intrinsic identity.
  */
 import { materializesStableArguments } from "./analysis/ast-scope.js";
-import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
+import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
 import { isSyncGeneratorFunction } from "./generator-selection.js";
 import {
@@ -112,13 +112,49 @@ const iteratesValue = (node: ts.Node): boolean => {
 };
 
 /**
+ * (#8129) The value the source at `node` runs GetIterator on, where it spells one: a for-of's, a spread's or a
+ * `yield*`'s operand, an array pattern's initializer or assigned value, the first argument of a `from`, or the
+ * receiver of a `[Symbol.iterator]` read.
+ */
+function iteratedOperand(node: ts.Node): ts.Expression | undefined {
+  if (ts.isForOfStatement(node) || ts.isSpreadElement(node)) return node.expression;
+  if (ts.isYieldExpression(node)) return node.asteriskToken && node.expression;
+  if (ts.isVariableDeclaration(node)) return ts.isArrayBindingPattern(node.name) ? node.initializer : undefined;
+  if (ts.isBinaryExpression(node))
+    return node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isArrayLiteralExpression(node.left)
+      ? node.right
+      : undefined;
+  if (ts.isCallExpression(node))
+    return ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "from"
+      ? node.arguments[0]
+      : undefined;
+  return ts.isElementAccessExpression(node) && iteratorKeyReceiver(node.argumentExpression) !== undefined
+    ? node.expression
+    : undefined;
+}
+
+/** (#8129) Whether the source at `node` iterates a value `stringTyped` types as a string. */
+function iteratesStringAt(node: ts.Node, stringTyped: (node: ts.Expression) => boolean): boolean {
+  const operand = iteratedOperand(node);
+  return operand !== undefined && stringTyped(operand);
+}
+
+/** What `programObjects` reads of the program's lane, each documented there. */
+interface ProgramLane {
+  readonly codeStrictness?: (node: ts.Node) => boolean;
+  readonly generatorObjects?: boolean;
+  readonly stringTyped?: (node: ts.Expression) => boolean;
+}
+
+/**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
  * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
  * object the source spells nowhere, so either one admits the object kind too. `readsScriptProperty`: (#7372 slice 3)
  * a bare name is a property of the global object (`script-var-properties.ts`), so the program reaches that object.
  * `lane.codeStrictness`: the program's code strictness. `lane.generatorObjects`: (#8038) a generator object is a realm
- * object (the native lane's frames), so a sync generator holds the generator family.
+ * object (the native lane's frames), so a sync generator holds the generator family. `lane.stringTyped`: (#8129) whether
+ * the checker types a value as a string (a String object too), which a String iterator iterates.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -127,10 +163,7 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  {
-    codeStrictness,
-    generatorObjects = false,
-  }: { readonly codeStrictness?: (node: ts.Node) => boolean; readonly generatorObjects?: boolean } = {},
+  { codeStrictness, generatorObjects = false, stringTyped = () => false }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -157,6 +190,7 @@ export function programObjects(
   let namesArrayIterationKind = false;
   let namesIterableCollection = false;
   let iterates = false;
+  let iteratesString = false;
   let readsString = false;
   let namesFromCharCode = false;
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
@@ -216,6 +250,7 @@ export function programObjects(
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
     iterates ||= iteratesValue(node);
+    iteratesString ||= iteratesStringAt(node, stringTyped);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
       const keys: ts.Node[] = [];
       const knownValueOf = everyYieldedValue(node.left, (operand) => {
@@ -386,9 +421,11 @@ export function programObjects(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
     if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
   }
-  // (#7661) A String method the realm runs needs String.prototype held, but makes no String object.
+  // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
+  // read its @@iterator), needs String.prototype held, but makes no String object.
+  if (iteratesString) realmFamilies.add("stringIterator");
   const mayHoldStringObjects = wrappers.has("String");
-  if (callsStringMethods) {
+  if (callsStringMethods || iteratesString) {
     wrappers.add("String");
     realmFamilies.add("wrapper");
   }

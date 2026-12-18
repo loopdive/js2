@@ -167,6 +167,18 @@ function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carri
   );
 }
 
+/** (#8129) Whether `type` may be a string or a String object: string-like, the String interface, or a union with one. */
+const mayBeString = (type: ts.Type): boolean =>
+  (type.flags & ts.TypeFlags.StringLike) !== 0 ||
+  type.getSymbol()?.getName() === "String" ||
+  (type.isUnion() && type.types.some(mayBeString));
+
+/** (#8129) Whether `checker` types an expression as a string ({@link mayBeString}): `programObjects`' `stringTyped`. */
+export const stringTypedOf =
+  (checker: ts.TypeChecker) =>
+  (node: ts.Expression): boolean =>
+    mayBeString(checker.getTypeAtLocation(node));
+
 /**
  * The lane of `declaration`'s contracts. The native lane is for functions no host calls: an `export` modifier
  * (also `export default`) leaves it here, unless (#7833) the export is the declaration's function value or (#8050)
@@ -622,7 +634,11 @@ export function programDynamicContracts(
     topLevelThis,
     isolatedSymbolBinding,
     propertyVars?.resolves,
-    { codeStrictness: input.codeStrictness, generatorObjects: nativeDynamicLane(policy) },
+    {
+      codeStrictness: input.codeStrictness,
+      generatorObjects: nativeDynamicLane(policy),
+      stringTyped: stringTypedOf(checker),
+    },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);

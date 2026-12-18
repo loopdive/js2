@@ -15,10 +15,10 @@ import {
   BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
-  ARRAY_ITERATOR_PROTOTYPE_ID,
-  COLLECTION_ITERATOR_KINDS,
   GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
+  ITERATOR_OBJECT_FAMILIES,
+  ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECTS,
   ITERATOR_PROTOTYPE_ID,
   REALM_BRAND,
@@ -56,14 +56,13 @@ const BRAND_TAG = {
 } as const satisfies Partial<Record<keyof typeof REALM_BRAND, string>>;
 
 /**
- * (#8038) §27.5.1.5, (#8114) §23.1.5.2.2, (#8126) §24.1.5.2.2, §24.2.5.2.2: an iterator prototype's own
- * @@toStringTag, by the family that holds it.
+ * (#8038) §27.5.1.5, (#8114) §23.1.5.2.2, (#8126) §24.1.5.2.2, §24.2.5.2.2, (#8129) §22.1.5.1.2: an iterator
+ * prototype's own @@toStringTag, by the family that holds it.
  */
 const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: string])[] = [
   ["generator", GENERATOR_PROTOTYPE_ID, "Generator"],
-  ["arrayIterator", ARRAY_ITERATOR_PROTOTYPE_ID, ITERATOR_OBJECTS.Array.tag],
-  ...COLLECTION_ITERATOR_KINDS.map(
-    (kind) => ["collectionIterator", iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
+  ...ITERATOR_OBJECT_KINDS.map(
+    (kind) => [ITERATOR_OBJECT_FAMILIES[kind], iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
   ),
 ];
 

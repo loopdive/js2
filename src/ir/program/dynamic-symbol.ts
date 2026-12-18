@@ -114,7 +114,9 @@ export function unheldSymbolKeyOwners(
   admitted: readonly CarrierKind[],
 ): ReadonlyMap<WellKnownSymbolName, readonly string[]> {
   const array = holdsFamily(program, "array") ? ["%Array.prototype%"] : [];
-  const string = program.objects.wrappers.has("String") ? ["%String.prototype%"] : [];
+  // (#8129) String.prototype's @@iterator, held with the String iterators.
+  const string =
+    program.objects.wrappers.has("String") && !holdsFamily(program, "stringIterator") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
   // (#8121) %IteratorPrototype%'s @@toStringTag accessor, and (#8038) a generator function's inherited @@toStringTag
   // (%GeneratorFunction.prototype%'s, before %Function.prototype% on its chain).

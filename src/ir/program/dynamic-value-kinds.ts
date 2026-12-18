@@ -18,6 +18,7 @@ import { functionValueOperand } from "./function-value-projection.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
 import {
   FUNCTION_PROTOTYPE_METHODS,
+  ITERATOR_OBJECT_FAMILIES,
   REALM_OBJECT_ROWS,
   isFamilyPrimitive,
   type FamilyPrimitive,
@@ -311,11 +312,15 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise");
 
+/** Whether `families` hold iterator objects of any kind. */
+const holdsIteratorObjects = (families: ReadonlySet<RealmFamily>): boolean =>
+  Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
+
 /**
  * (#8109) Whether a value of the program may be iterated other than by the default array iterator: it spells
  * `Symbol.iterator` or names `Symbol` (the ways to an own or a program-defined `@@iterator`), or holds generator
- * objects, TypedArrays, (#8119) array iterators or (#8126) Map and Set iterators. Only then do a for-of and an array
- * pattern run the iteration's protocol steps (`dynamic-iterator-record.ts`).
+ * objects, TypedArrays or iterator objects ((#8119) array, (#8126) Map and Set, (#8129) String iterators). Only then
+ * do a for-of and an array pattern run the iteration's protocol steps (`dynamic-iterator-record.ts`).
  */
 export const iteratesByProtocol = (
   objects: Pick<ProgramObjects, "namesSymbol" | "iteratorKey" | "realmFamilies">,
@@ -324,8 +329,7 @@ export const iteratesByProtocol = (
   objects.iteratorKey === true ||
   objects.realmFamilies.has("generator") ||
   objects.realmFamilies.has("typedArray") ||
-  objects.realmFamilies.has("arrayIterator") ||
-  objects.realmFamilies.has("collectionIterator");
+  holdsIteratorObjects(objects.realmFamilies);
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
@@ -385,9 +389,7 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
-  holdsFamily(program, "generator") ||
-  holdsFamily(program, "arrayIterator") ||
-  holdsFamily(program, "collectionIterator");
+  holdsFamily(program, "generator") || holdsIteratorObjects(program.objects.realmFamilies);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.
