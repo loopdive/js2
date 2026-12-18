@@ -130,8 +130,33 @@ generator family also held, `#8097`'s generator program grew to 619 KB and V8 ra
 (`recordOf`), so a collection program adds no loop: that program is 400 KB (base 295 KB, the extra in-place `next`
 arms of the two collection iterators in each protocol step).
 
-Tests: `tests/issue-8126-ir-collection-iterators.test.ts` (five Node-agreement cases: creation and stepping, iteration
+### After the review fixes (2026-12-18, branch `d175d4d21` + main `bd5328006`, whose `src/` equals `3df23ef29`)
+
+Family census 60 → 137 (0 pass → not-pass, identical to the first version); ES5 sample 989 → 989 (0 pass → not-pass,
+`/home/user/lanes/w10/s5-8126.jsonl` against `s5-base.jsonl`); proving programs byte-identical (805/805).
+
+Probes (`.tmp/rv/time2.mts`, 8 runs, minimum ms, the same box, base `/home/user/wt-base` at `3df23ef29`):
+
+| probe | base size / ms | first version | after fixes |
+|---|---|---|---|
+| `p3` (Map + for-of over an array) | 70,023 / 84 | 88,878 / 116 | 88,338 / 104 |
+| `w2` (Map + array patterns + for-of) | 69,478 / 35 | 91,100 / 58 | 90,707 / 57 |
+| `d1` (Map + array patterns) | 67,736 | 98,010 | 97,941 |
+| `p3` with `Symbol` named (protocol mode on base too) | 83,678 / 139 | — | 98,977 / 128 |
+| WeakMap + for-of over an array | 59,246 | — | 60,717 (iterators not held) |
+| Map without iteration | 40,391 | — | 40,391 |
+| generator-only for-of | 60,857 | — | 59,960 |
+
+`p3`, `w2` and `d1` still hold the Map and Set iterators: each iterates and names `Map`, so its for-of or array pattern
+could reach a Map. Their remaining time is protocol mode itself, which base pays for any program naming `Symbol`
+(`p3` with `Symbol`: 139 ms base against 84 ms direct): the element read no longer makes a string key (`elementAt`),
+which brings protocol mode below base's; the per-step record slots and the IteratorClose try/finally remain (dropping
+the try in an experiment saved about 10 % on a function-local loop and nothing on `p3`; dropping the collection `next`
+arms saved nothing). The size is the in-place `next` arms; #8127 makes them one shared function per family.
+
+Tests: `tests/issue-8126-ir-collection-iterators.test.ts` (Node-agreement cases: creation and stepping, iteration
 under mutation with for-of / Array.from / constructors / a TypedArray, RequireInternalSlot and the prototypes' shape and
 tags, a replaced %MapIteratorPrototype%.next, a certain miss of `"next" in o`); `tests/issue-3518-native-realm-requirements.test.ts`
-(the new native rows); `tests/issue-8083-prepared-array-from.test.ts` drops its pinned abort of
+(the new native rows); review pins: `new Set([1]).keys().next()` alone (trapped in `__call_fn_method_0` before), and
+the gate (`programObjects`: no iterators for a WeakMap program or a Map program that never iterates); `tests/issue-8083-prepared-array-from.test.ts` drops its pinned abort of
 `new Int8Array(new Set(…))`, now answered. `tests/issue-8114-*`, `8119-*`, `8097-*`, `7933-*` pass unchanged.
