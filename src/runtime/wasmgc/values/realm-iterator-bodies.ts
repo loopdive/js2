@@ -1,0 +1,78 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8114) An array iterator (§23.1.5.3) and (#8126) a Map or Set iterator (§24.1.5.3, §24.2.5.3), the bodies of
+ * `js.object.create-*-iterator` and `js.object.iterator-*`: an ordinary object with three private slots,
+ * [[IteratedObject]] (`null` once the iterator is exhausted), the next index and the iteration kind (its selector).
+ * A collection iterator's index is that of the next entry of the collection's storage it reads.
+ */
+import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import { OBJECT_FIELD } from "./object-layouts.js";
+import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
+import type { SourceObjectDefinition } from "./source-object-bodies.js";
+
+export const ITERATOR_FIELD = Object.freeze({
+  object: OBJECT_FIELD.nextSeq + 1,
+  index: OBJECT_FIELD.nextSeq + 2,
+  kind: OBJECT_FIELD.nextSeq + 3,
+} as const);
+
+export interface IteratorOperands {
+  readonly iteratorTypeIdx: number;
+}
+export interface IteratorCreateOperands extends IteratorOperands {
+  readonly objectTypeIdx: number;
+  readonly mapTypeIdx: number;
+  /** The realm's initializer and the global holding the iterator's prototype once it has run. */
+  readonly initializer: FuncHandle;
+  readonly prototype: number;
+  readonly brand: number;
+}
+
+const get = (index: number): Instr => ({ op: "local.get", index });
+
+/** The iterator in param 0, cast. */
+const iterator = (d: IteratorOperands): Instr[] => [
+  get(0),
+  { op: "any.convert_extern" },
+  { op: "ref.cast", typeIdx: d.iteratorTypeIdx },
+];
+
+/** `(object, kind) -> iterator`: CreateArrayIterator (§23.1.5.1) or CreateMapIterator / CreateSetIterator, index 0. */
+export function buildIteratorCreate(d: IteratorCreateOperands): SourceObjectDefinition {
+  return {
+    locals: [],
+    body: [
+      { op: "call", funcIdx: d.initializer },
+      ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, [{ op: "global.get", index: d.prototype }], d.brand),
+      get(0),
+      { op: "f64.const", value: 0 },
+      get(1),
+      { op: "struct.new", typeIdx: d.iteratorTypeIdx },
+      { op: "extern.convert_any" },
+    ],
+  };
+}
+
+/** `(iterator) -> slot`: the private slot `field` of the iterator. */
+export const buildIteratorField = (
+  d: IteratorOperands,
+  field: keyof typeof ITERATOR_FIELD,
+): SourceObjectDefinition => ({
+  locals: [],
+  body: [...iterator(d), { op: "struct.get", typeIdx: d.iteratorTypeIdx, fieldIdx: ITERATOR_FIELD[field] }],
+});
+
+/** `(iterator, object, index)`: the iterator's [[IteratedObject]] and next index written. */
+export function buildIteratorAdvance(d: IteratorOperands): SourceObjectDefinition {
+  return {
+    locals: [],
+    body: [
+      ...iterator(d),
+      get(1),
+      { op: "struct.set", typeIdx: d.iteratorTypeIdx, fieldIdx: ITERATOR_FIELD.object },
+      ...iterator(d),
+      get(2),
+      { op: "struct.set", typeIdx: d.iteratorTypeIdx, fieldIdx: ITERATOR_FIELD.index },
+    ],
+  };
+}

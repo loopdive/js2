@@ -40,8 +40,10 @@ import {
   type RealmGlobals,
 } from "./realm-static-call.js";
 import {
-  ARRAY_ITERATION_KINDS,
+  ITERATION_KINDS,
   BUILTIN_RUNG_NAMES,
+  COLLECTION_DEFAULT_ITERATION,
+  COLLECTION_ITERATOR_KINDS,
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
@@ -90,6 +92,26 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
 };
 
 /**
+ * (#8126) `node` may run GetIterator on a value it does not spell: a for-of, a spread, an array pattern, a `yield*`, or
+ * a collection or TypedArray constructed from an argument.
+ */
+const iteratesValue = (node: ts.Node): boolean => {
+  if (ts.isNewExpression(node)) {
+    const family = ts.isIdentifier(node.expression) ? realmConstructorId(node.expression.text)?.family : undefined;
+    return (family === "collection" || family === "typedArray") && (node.arguments?.length ?? 0) > 0;
+  }
+  return (
+    ts.isForOfStatement(node) ||
+    ts.isSpreadElement(node) ||
+    ts.isArrayBindingPattern(node) ||
+    (ts.isYieldExpression(node) && node.asteriskToken !== undefined) ||
+    (ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isArrayLiteralExpression(node.left))
+  );
+};
+
+/**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
  * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
@@ -133,6 +155,8 @@ export function programObjects(
   let readsObjectValue = false;
   const memberNames = new Set<string>();
   let namesArrayIterationKind = false;
+  let namesIterableCollection = false;
+  let iterates = false;
   let readsString = false;
   let namesFromCharCode = false;
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
@@ -190,6 +214,8 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
+    namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
+    iterates ||= iteratesValue(node);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
       const keys: ts.Node[] = [];
       const knownValueOf = everyYieldedValue(node.left, (operand) => {
@@ -289,7 +315,7 @@ export function programObjects(
       memberNames.add(member);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
-        ARRAY_ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
+        ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
     }
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
@@ -317,6 +343,12 @@ export function programObjects(
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
     realmFamilies.add("arrayIterator");
     if (iteratorKey) methodValues.add("values");
+  }
+  // (#8126) A Map or a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values`
+  // read as a value), and by an iteration that may reach a Map or a Set (Array.from included).
+  if (namesIterableCollection && (iterates || namesArrayIterationKind || iteratorKey || memberNames.has("from"))) {
+    realmFamilies.add("collectionIterator");
+    if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);

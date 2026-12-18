@@ -7,7 +7,7 @@
  * abort, after the validation.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { ARRAY_ITERATION_KINDS, REALM_BRAND, type TypedArrayMethod } from "./builtin-prototype-keys.js";
+import { ITERATION_KINDS, REALM_BRAND, type TypedArrayMethod } from "./builtin-prototype-keys.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
@@ -101,7 +101,7 @@ const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["some", arrayCallback("some", typedArrayElements)],
   ["sort", typedArraySort(typedArrayElements)],
   ["subarray", validated("subarray", typedArraySubarray)],
-  ...ARRAY_ITERATION_KINDS.map((kind): [TypedArrayMethod, Algorithm] => [
+  ...ITERATION_KINDS.map((kind): [TypedArrayMethod, Algorithm] => [
     kind,
     arrayIteratorMethod(kind, typedArrayElements),
   ]),

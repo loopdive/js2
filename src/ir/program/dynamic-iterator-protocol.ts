@@ -12,18 +12,20 @@ import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import {
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
+  COLLECTION_ITERATOR_KINDS,
   ITERATOR_PROTOTYPE_ID,
+  iteratorNextId,
   OBJECT_PROTOTYPE_ID,
   realmMethodId,
-  type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { arrayIteratorNext } from "./dynamic-array-iterators.js";
+import { collectionIteratorNext } from "./dynamic-collection-iterators.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { attempt, callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsIteratorPrototype, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
@@ -44,19 +46,36 @@ export interface RecordRead {
 /** A built-in method a protocol step runs in place: its catalog id and its algorithm. */
 type InPlaceMethod = readonly [id: string, algorithm: (call: InPlaceCall, result: IrValueId) => IrInstr[]];
 
+/** The `next` of an iterator object family: its catalog id and its algorithm. */
+type IteratorNext = readonly [
+  id: string,
+  next: (b: ObjectStaticBuilders, call: InPlaceCall, result: IrValueId) => IrInstr[],
+];
+
+/** (#8114, #8126) The `next` of each iterator object family the program holds. */
+export const heldIteratorNexts = (program: LegalizationProgram): readonly IteratorNext[] => [
+  ...(holdsFamily(program, "arrayIterator") ? [[ARRAY_ITERATOR_NEXT_ID, arrayIteratorNext] as const] : []),
+  ...(holdsFamily(program, "collectionIterator")
+    ? COLLECTION_ITERATOR_KINDS.map(
+        (kind): IteratorNext => [iteratorNextId(kind), (b, call, r) => collectionIteratorNext(b, kind, call, r)],
+      )
+    : []),
+];
+
 /**
  * The built-in methods the protocol's `name` runs in place (the realm's caller holds such a method only where the
- * source names it as a value): (#8038) %GeneratorPrototype%'s, (#8119) %ArrayIteratorPrototype%'s `next`.
+ * source names it as a value): (#8038) %GeneratorPrototype%'s, (#8119) each iterator object's `next`.
  */
 function inPlaceMethods(b: ObjectStaticBuilders, name: "next" | "return"): readonly InPlaceMethod[] {
   const generator: InPlaceMethod = [
     realmMethodId("GeneratorPrototype", name),
     (call, r) => generatorMethod(b, name, call, r),
   ];
-  const arrayIterator: InPlaceMethod = [ARRAY_ITERATOR_NEXT_ID, (call, r) => arrayIteratorNext(b, call, r)];
   return [
     ...(holdsFamily(b.program, "generator") ? [generator] : []),
-    ...(holdsFamily(b.program, "arrayIterator") && name === "next" ? [arrayIterator] : []),
+    ...(name === "next"
+      ? heldIteratorNexts(b.program).map(([id, next]): InPlaceMethod => [id, (call, r) => next(b, call, r)])
+      : []),
   ];
 }
 
@@ -98,24 +117,27 @@ function requireObject(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId
   ];
 }
 
-/** GetIteratorFromMethod (§7.4.3): Call(`method`, `object`), which must answer an Object, then Get(it, "next"). */
+/** GetIteratorFromMethod (§7.4.3) steps 1-2: Call(`method`, `object`), which must answer an Object, into `result`. */
 export function iteratorFromMethod(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
   object: IrValueId,
   method: IrValueId,
-): RecordRead {
-  const [answer, iterator] = [b.fresh(), b.fresh()];
-  const self = selfIterator(b, iterator);
-  return {
-    record: self.record,
-    instrs: [
-      ...callbackCall(b, instr, what, method, object, [], answer),
-      ...requireObject(b, instr, answer, "Result of the Symbol.iterator method is not an object", iterator),
-      ...self.instrs,
-    ],
-  };
+  result: IrValueId,
+): IrInstr[] {
+  const answer = b.fresh();
+  return [
+    ...callbackCall(b, instr, what, method, object, [], answer),
+    ...requireObject(b, instr, answer, "Result of the Symbol.iterator method is not an object", result),
+  ];
+}
+
+/** The record of the iterator `iterator` answers: its `next` read once (§7.4.3 steps 3-4). */
+export function recordOf(b: ObjectStaticBuilders, iterator: Arm): RecordRead {
+  const object = b.fresh();
+  const self = selfIterator(b, object);
+  return { record: self.record, instrs: [...iterator(object), ...self.instrs] };
 }
 
 /** The record of `iterator` as its own iterator (§27.1.2.1 %IteratorPrototype%[@@iterator] returns `this`). */
@@ -167,21 +189,21 @@ export function closeIterator(
 }
 
 /** The first prototype on a default array iterator's chain that each family holds, in the order of the chain. */
-const DEFAULT_ITERATOR_ROOTS: readonly (readonly [family: RealmFamily, id: string])[] = [
-  ["arrayIterator", ARRAY_ITERATOR_PROTOTYPE_ID],
-  ["generator", ITERATOR_PROTOTYPE_ID],
-  ["object", OBJECT_PROTOTYPE_ID],
+const DEFAULT_ITERATOR_ROOTS: readonly (readonly [holds: (program: LegalizationProgram) => boolean, id: string])[] = [
+  [(program) => holdsFamily(program, "arrayIterator"), ARRAY_ITERATOR_PROTOTYPE_ID],
+  [holdsIteratorPrototype, ITERATOR_PROTOTYPE_ID],
+  [(program) => holdsFamily(program, "object"), OBJECT_PROTOTYPE_ID],
 ];
 
 /**
  * IteratorClose of a default array iterator, which this lowering never builds (it walks the indices in its place): a
  * `return` the iterator inherits is one on %ArrayIteratorPrototype%'s chain where the program holds (#8119) array
- * iterators, %IteratorPrototype%'s where it holds generators, Object.prototype's alone where it holds neither, and none
- * where it cannot obtain the root either (it holds no Object family). Its call needs the iterator object: a `return`
- * there is the run-time abort, else the close does nothing.
+ * iterators, %IteratorPrototype%'s where it holds another iterator family (generators, (#8126) Map and Set iterators),
+ * Object.prototype's alone where it holds none, and none where it cannot obtain the root either (it holds no Object
+ * family). Its call needs the iterator object: a `return` there is the run-time abort, else the close does nothing.
  */
 export function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
-  const id = DEFAULT_ITERATOR_ROOTS.find(([family]) => holdsFamily(b.program, family))?.[1];
+  const id = DEFAULT_ITERATOR_ROOTS.find(([holds]) => holds(b.program))?.[1];
   if (id === undefined) return undefined;
   const [prototype, inherited] = [b.fresh(), b.fresh()];
   const key = namedKey(b, "return");

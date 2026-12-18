@@ -19779,14 +19779,29 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/runtime/wasmgc/values/realm-array-iterator-bodies.ts",
+      "path": "src/runtime/wasmgc/values/realm-iterator-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
     {
-      "path": "src/backend/wasmgc/resources/native-realm-array-iterators.ts",
+      "path": "src/backend/wasmgc/resources/native-realm-iterators.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-collection-iterators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/runtime/contracts/iterator-objects.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
     }
   ]
 }
