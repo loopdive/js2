@@ -77,6 +77,7 @@ import {
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
   iteratorPrototypeId,
+  type IteratorObjectKind,
 } from "../../runtime/contracts/iterator-objects.js";
 import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
@@ -215,14 +216,18 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * (#8038) `generator`: the family of %GeneratorPrototype%, which no global names; a generator owner holds it. (#8114)
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
- * program names one or iterates.
+ * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
+ * iterated.
  */
-export type RealmFamily =
-  | keyof RealmFamilyNames
-  | RealmObject["family"]
-  | "generator"
-  | "arrayIterator"
-  | "collectionIterator";
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | IteratorObjectFamily;
+/** (#8114, #8126, #8129) The family holding the iterator objects of each kind. */
+export const ITERATOR_OBJECT_FAMILIES = {
+  Array: "arrayIterator",
+  Map: "collectionIterator",
+  Set: "collectionIterator",
+  String: "stringIterator",
+} as const satisfies Record<IteratorObjectKind, string>;
+type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -272,6 +277,7 @@ export {
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  STRING_ITERATOR_ID,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -595,8 +601,7 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
-  ["arrayIterator", ITERATOR_OBJECT_METHODS],
-  ["collectionIterator", ITERATOR_OBJECT_METHODS],
+  ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
 ];
 /**

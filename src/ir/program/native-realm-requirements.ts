@@ -44,6 +44,7 @@ import {
   iteratorNextId,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  STRING_ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
@@ -578,13 +579,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [ITERATOR_PROTOTYPE_ID, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
-  // (#8119) %IteratorPrototype%[@@iterator] where the IR reads it (`iteratorMethodOf`'s test), as well as where the
-  // program reads @@iterator (`heldSymbolKeyedValues`).
-  {
-    members: [ITERATOR_PROTOTYPE_ITERATOR_ID],
-    contracts: new Set(),
-    base: [ITERATOR_PROTOTYPE_ITERATOR_ID],
-  },
+  // (#8119) %IteratorPrototype%[@@iterator] and (#8129) String.prototype[@@iterator], each where the IR reads it
+  // (`iteratorMethodOf`'s test), as well as where the program reads @@iterator (`heldSymbolKeyedValues`).
+  ...[ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID].map((id) => ({
+    members: [id],
+    contracts: new Set<string>(),
+    base: [id],
+  })),
   // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
   {
     members: familyIntrinsics(["Proxy"]),

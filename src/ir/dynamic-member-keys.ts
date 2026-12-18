@@ -14,7 +14,7 @@ import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { ts } from "../ts-api.js";
 
 /** Only a direct property-key use keeps the native Symbol out of the general JS value carrier. */
-function iteratorKeyReceiver(key: ts.Expression): ts.Identifier | undefined {
+export function iteratorKeyReceiver(key: ts.Expression): ts.Identifier | undefined {
   const access = stripParens(key);
   if (!ts.isPropertyAccessExpression(access) || access.questionDotToken || access.name.text !== "iterator")
     return undefined;

@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8114) An array iterator (§23.1.5.3) and (#8126) a Map or Set iterator (§24.1.5.3, §24.2.5.3), the bodies of
- * `js.object.create-*-iterator` and `js.object.iterator-*`: an ordinary object with three private slots,
- * [[IteratedObject]] (`null` once the iterator is exhausted), the next index and the iteration kind (its selector).
- * A collection iterator's index is that of the next entry of the collection's storage it reads.
+ * (#8114) An array iterator (§23.1.5.3), (#8126) a Map or Set iterator (§24.1.5.3, §24.2.5.3) and (#8129) a String
+ * iterator (§22.1.5.3), the bodies of `js.object.create-*-iterator` and `js.object.iterator-*`: an ordinary object
+ * with three private slots, [[IteratedObject]] (`null` once the iterator is exhausted), the next index and the
+ * iteration kind (its selector). A collection iterator's index is that of the next entry of the collection's storage
+ * it reads; a String iterator's, the code unit its next code point starts at.
  */
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
