@@ -18,6 +18,7 @@
  */
 import { ts } from "../ts-api.js";
 import type { IdentifierWrite } from "../shared/binding-writes.js";
+import { isInWithBody } from "../shared/var-declaration-lists.js";
 import { preparedOtherWrites } from "./module-binding-script-var.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
 import { isHoistedVar } from "./function-hoisting.js";
@@ -71,7 +72,9 @@ export function sourceDynamicLocals(
     };
   };
   const answer = ({ declaration, hoisted, slotlessRewritten, stores }: LocalFacts): LocalStorage => {
-    const carrier = dynamicCarrier && (hoisted || slotlessRewritten || stores.some(storeCarries));
+    // (#8135) A declaration in a `with` body initializes through the object environment, on the carrier.
+    const carrier =
+      dynamicCarrier && (hoisted || slotlessRewritten || isInWithBody(declaration) || stores.some(storeCarries));
     const { initializer } = declaration;
     // Without an initializer a local starts as `undefined`; a for-in or for-of head is bound by its loop.
     const unbound = initializer === undefined && !isLoopHead(declaration);

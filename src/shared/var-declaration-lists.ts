@@ -67,58 +67,26 @@ export function preparedWithBindingName(name: string): boolean {
   return !ARRAY_UNSCOPABLES.has(name);
 }
 
-/** TypeScript suppresses symbol-at-location in a with body. A var declaration still
- * belongs to its lexical variable environment, irrespective of where its write lands. */
-export function withVarDeclarationSymbol(
-  name: ts.Identifier,
-  checker: ts.TypeChecker,
-  model: ScriptVarModel | undefined,
-): ts.Symbol | undefined {
-  const d = name.parent;
-  if (
-    model !== "with-for-in-of-heads" ||
-    !ts.isVariableDeclaration(d) ||
-    d.name !== name ||
-    !isModuleInitVarList(d.parent, model)
+/**
+ * The binding a name in a `with` statement (a function in its body included) has past the object environment, which
+ * TypeScript's symbol-at-location suppresses there: the reference resolves through the record first, then to this
+ * binding.
+ */
+export function withBodyReferenceSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
+  return ts.findAncestor(name.parent, ts.isWithStatement)
+    ? checker.resolveName(name.text, name, ts.SymbolFlags.Value, false)
+    : undefined;
+}
+
+/** Whether `node` runs in a `with` body of its own function (or script), under the statement's object environment. */
+export function isInWithBody(node: ts.Node): boolean {
+  for (
+    let child = node, parent = node.parent;
+    parent && !ts.isFunctionLike(parent);
+    child = parent, parent = child.parent
   )
-    return undefined;
-  for (let ancestor: ts.Node = d.parent.parent; ancestor && !ts.isFunctionLike(ancestor); ancestor = ancestor.parent) {
-    if (ts.isWithStatement(ancestor)) return checker.resolveName(name.text, name, ts.SymbolFlags.Value, false);
-  }
-  return undefined;
-}
-
-export interface WithVarInitializer {
-  readonly name: ts.Identifier;
-  readonly initializer: ts.Expression;
-}
-
-/** A plain declaration creates its binding before the with statement. Each initializer
- * here can be evaluated without consulting the object environment for an RHS name. */
-export function preparedWithVarInitializers(body: ts.Statement): readonly WithVarInitializer[] | undefined {
-  const writes: WithVarInitializer[] = [];
-  const collect = (statement: ts.Statement): boolean => {
-    if (ts.isBlock(statement)) return statement.statements.length !== 0 && statement.statements.every(collect);
-    if (!ts.isVariableStatement(statement) || !isVarDeclarationList(statement.declarationList)) return false;
-    for (const { name, initializer } of statement.declarationList.declarations) {
-      if (!ts.isIdentifier(name)) return false;
-      if (!initializer) continue;
-      if (!preparedWithBindingName(name.text) || !isLiteralVarInitializer(initializer)) return false;
-      writes.push({ name, initializer });
-    }
-    return true;
-  };
-  return collect(body) ? writes : undefined;
-}
-
-export function isLiteralVarInitializer(value: ts.Expression): boolean {
-  return (
-    ts.isStringLiteralLike(value) ||
-    ts.isNumericLiteral(value) ||
-    value.kind === ts.SyntaxKind.TrueKeyword ||
-    value.kind === ts.SyntaxKind.FalseKeyword ||
-    value.kind === ts.SyntaxKind.NullKeyword
-  );
+    if (ts.isWithStatement(parent) && parent.statement === child) return true;
+  return false;
 }
 
 /**
@@ -136,8 +104,7 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
     return false;
   for (let container: ts.Node = owner.parent; !ts.isSourceFile(container); container = container.parent) {
     if (ts.isWithStatement(container)) {
-      if (model !== "with-for-in-of-heads" || preparedWithVarInitializers(container.statement) === undefined)
-        return false;
+      if (model !== "with-for-in-of-heads") return false;
     } else if (!SCRIPT_STATEMENT_CONTAINERS.has(container.kind)) return false;
     if (ts.isCatchClause(container) && catchParameterIsRedeclared(container, node.declarations)) return false;
   }
