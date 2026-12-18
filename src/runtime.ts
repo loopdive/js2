@@ -913,17 +913,6 @@ function _maybeWrapCallableUnknownArity(
   return _wrapWasmClosureUnknownArity(val, callbackState) ?? val;
 }
 
-export function wrapLinkedProviderValue(value: any, providerExports: Record<string, Function>): any {
-  // (#5222) Mark this module's exports as a linked-provider set BEFORE any
-  // mirror is minted, so every mirror created underneath — including the nested
-  // ones the proxy's get-trap mints lazily — is recognisable as foreign when the
-  // CONSUMER module later reads through it.
-  registerLinkedProviderModule(providerExports);
-  if (value == null || (typeof value !== "object" && typeof value !== "function")) return value;
-  const callable = _maybeWrapCallableUnknownArity(value, { getExports: () => providerExports });
-  return callable !== value ? callable : _wrapForHost(value, providerExports);
-}
-
 function _maybeWrapAccessorGetterCallable(
   val: any,
   callbackState?: { getExports: () => Record<string, Function> | undefined },

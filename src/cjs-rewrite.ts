@@ -48,8 +48,8 @@ export interface CjsRewriteOptions {
   prefilter?: boolean;
   /**
    * #6751 — observe `module.exports` writes made through an alias of `module`
-   * (lodash's `freeModule = … && module; freeModule.exports = _`). Host-free
-   * targets only: the JS-host output stays byte-identical.
+   * (lodash's `freeModule = … && module; freeModule.exports = _`). The module
+   * resolver turns it on for every package source.
    */
   aliasedModuleExports?: boolean;
 }

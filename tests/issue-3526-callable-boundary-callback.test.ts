@@ -25,7 +25,6 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
-import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3526-callable-boundary-callback");
@@ -133,17 +132,6 @@ async function compileB2(options: Parameters<typeof compile>[1] = {}): Promise<C
     emitWat: true,
     ...options,
   });
-}
-
-/** Function-kind import index of `name`, or -1 — the parity anchor V-B pins. */
-function functionImportIndex(binary: Uint8Array, name: string): number {
-  let functionIndex = 0;
-  for (const entry of WebAssembly.Module.imports(new WebAssembly.Module(binary))) {
-    if (entry.kind !== "function") continue;
-    if (entry.name === name) return functionIndex;
-    functionIndex++;
-  }
-  return -1;
 }
 
 /** A minimal fake final context for the overlay's ABI proof. */
@@ -313,64 +301,10 @@ describe("#3526 F3-S1 provider policy", () => {
 // --------------------------------------------------------------------------
 
 describe("#3526 F3-S1 end-to-end behaviour is unchanged", () => {
-  // (#6979 S7-a) Re-pinned from the retired host-assisted gc-host cell, where
-  // the arrow crossed through the host `__make_callback` maker. On the native
-  // regime the closure stays a module-native value and JavaScript reaches it
-  // through the exported dispatchers, so no maker (and no host
-  // `number_toString` / string-constant imports) is emitted.
-  // Red on main since #8200 (standalone default target), measured 2026-12-17; host-regime behaviour, owned by the JS-host removal (#8057). Inverted sentinel until fixed or deleted.
-  it.fails("crosses the arrow without the host maker on the native regime", async () => {
-    const result = await compileB2();
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irCompiledFuncs ?? []).toContain("install");
-    const imports = WebAssembly.Module.imports(new WebAssembly.Module(result.binary)).map(
-      (entry) => `${entry.module}.${entry.name}`,
-    );
-    expect(imports.slice(0, 2)).toEqual(["env.EventTarget_addEventListener", "env.Element_set_textContent"]);
-    expect(imports).not.toContain(`env.${HOST_CALLBACK_WRAP_CAPABILITY_RECORD.field}`);
-    expect(imports).not.toContain("env.number_toString");
-    expect(functionImportIndex(result.binary, HOST_CALLBACK_WRAP_CAPABILITY_RECORD.field)).toBe(-1);
-  });
-
-  // Red on main since #8200 (standalone default target), measured 2026-12-17; host-regime behaviour, owned by the JS-host removal (#8057). Inverted sentinel until fixed or deleted.
-  it.fails("dispatches the wrapped one-shot callback on the native regime", async () => {
-    const result = await compileB2();
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    imports.setExports?.(instance.exports as Record<string, Function>);
-    const listeners: Function[] = [];
-    const target = {
-      addEventListener(_type: string, listener: Function): void {
-        listeners.push(listener);
-      },
-    };
-    const sink = { textContent: "" };
-    (instance.exports.install as (t: object, s: object, v: number) => void)(target, sink, 42);
-    expect(listeners).toHaveLength(1);
-    expect(listeners[0]!({ type: "tick" })).toBeUndefined();
-    expect(sink.textContent).toBe("42");
-  });
-
-  // (#6979 S7-a) Split out of the row above. The host maker produced a
-  // non-constructable function; the regime's boundary wrapper for an ARROW is
-  // still constructible (identical on main's default profile before S7-a).
-  // It was a regime gap against #5385 pinned as an inverted sentinel; the
-  // wrapper refuses [[Construct]] on main since the standalone default (#8200).
-  it("an arrow callback crossing to JavaScript is not constructible (regime gap)", async () => {
-    const result = await compileB2();
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    imports.setExports?.(instance.exports as Record<string, Function>);
-    const listeners: Function[] = [];
-    const target = {
-      addEventListener(_type: string, listener: Function): void {
-        listeners.push(listener);
-      },
-    };
-    (instance.exports.install as (t: object, s: object, v: number) => void)(target, { textContent: "" }, 42);
-    expect(() => Reflect.construct(listeners[0]!, [])).toThrow(TypeError);
-  });
-
+  // (#8057) The rows that drove the B2 arrow across the JS host boundary (the
+  // `env.EventTarget_addEventListener` / `env.Element_set_textContent` host DOM
+  // imports and a JS listener object) left main with the JS host mode; the
+  // standalone DOM lane below keeps the dispatcher arm's end-to-end pin.
   it("imports no maker on a lane the selection gate never admits", async () => {
     for (const options of [{ target: "standalone" as const }, { strictNoHostImports: true }]) {
       const result = await compileB2(options);

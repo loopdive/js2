@@ -80,7 +80,7 @@ export class ModuleResolver {
     const define = options?.define;
     const target = requestedCompileTarget(options);
     this.esmPackageExports = target === "standalone";
-    this.cjsRewriteOptions = { aliasedModuleExports: target !== "gc" };
+    this.cjsRewriteOptions = { aliasedModuleExports: true };
     this.foldSource =
       target === "standalone"
         ? (source, filePath) =>

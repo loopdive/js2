@@ -10,16 +10,16 @@ import type { CodegenContext, FunctionContext } from "../src/codegen/context/typ
 import type { Instr } from "../src/ir/types.js";
 import { walkInstructions } from "../src/codegen/walk-instructions.js";
 
-async function run(source: string, target: "gc" | "standalone"): Promise<unknown> {
+async function run(source: string, target: "standalone"): Promise<unknown> {
   const result = await compile(source, {
     allowJs: true,
     fileName: "issue-5267.js",
     skipSemanticDiagnostics: true,
     deferTopLevelInit: true,
-    ...(target === "standalone" ? { target } : {}),
+    target,
   });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  if (target === "standalone") expect(result.imports).toEqual([]);
+  expect(result.imports).toEqual([]);
   expect(WebAssembly.validate(result.binary)).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await WebAssembly.instantiate(result.binary, imports);
@@ -32,7 +32,7 @@ async function run(source: string, target: "gc" | "standalone"): Promise<unknown
 
 const completions = ["normal", "throw", "return", "break", "continue"] as const;
 
-for (const target of ["gc", "standalone"] as const) {
+for (const target of ["standalone"] as const) {
   describe(`#5267 finally executes once (${target})`, () => {
     for (const completion of completions) {
       for (const throwingFinally of [false, true]) {
@@ -228,9 +228,9 @@ for (const target of ["gc", "standalone"] as const) {
   });
 }
 
-function emptyRegion(standardized: boolean) {
+function emptyRegion() {
   // Exercise the real statement emitter; empty blocks need no checker.
-  const ctx = { exnTagIdx: 0, standalone: standardized, wasi: false } as CodegenContext;
+  const ctx = { exnTagIdx: 0, standalone: true, wasi: false } as CodegenContext;
   const fctx = {
     params: [{ name: "argument", type: { kind: "i32" } }],
     locals: [],
@@ -267,17 +267,10 @@ function balanced(fctx: FunctionContext) {
   expect(fctx.finallyStack ?? []).toEqual([]);
 }
 
-function ownHandler(body: Instr[], standardized: boolean) {
-  const regions = body.filter((i) => i.op === (standardized ? "block" : "try"));
+function ownHandler(body: Instr[]) {
+  const regions = body.filter((i) => i.op === "block");
   expect(regions).toHaveLength(1);
   const region = regions[0]!;
-  if (!standardized) {
-    if (region.op !== "try") throw new Error("expected own legacy try");
-    expect(region.catches ?? []).toEqual([]);
-    expect(region.catchAll?.length).toBeGreaterThan(0);
-    if (!region.catchAll) throw new Error("missing own catch_all");
-    return { region, protectedBody: region.body, handler: region.catchAll };
-  }
   if (region.op !== "block") throw new Error("expected own standard join block");
   expect(region.blockType).toEqual({ kind: "empty" });
   const payloadBlock = region.body[0];
@@ -292,41 +285,34 @@ function ownHandler(body: Instr[], standardized: boolean) {
   return { region, protectedBody: protectedTry.body, handler: region.body.slice(1, -1) };
 }
 
-function checkRegion(fctx: FunctionContext, body: Instr[], standardized: boolean) {
-  const { region, protectedBody, handler } = ownHandler(body, standardized);
-  const markerRead = handler[standardized ? 1 : 0];
+function checkRegion(fctx: FunctionContext, body: Instr[]) {
+  const { region, protectedBody, handler } = ownHandler(body);
+  const markerRead = handler[1];
   if (markerRead?.op !== "local.get") throw new Error("missing leading marker read");
   const marker = markerRead.index;
   expect(slot(fctx, marker).type.kind).toBe("i32");
-  const guard = handler[standardized ? 2 : 1];
+  const guard = handler[2];
   if (guard?.op !== "if") throw new Error("missing own handler guard");
   expect(guard.blockType).toEqual({ kind: "empty" });
   expect(guard.else ?? []).toEqual([]);
-  let payload: number | undefined;
-  if (standardized) {
-    expect(handler).toHaveLength(5);
-    const capture = handler[0];
-    if (capture?.op !== "local.set") throw new Error("missing pending payload capture");
-    payload = capture.index;
-    expect(slot(fctx, payload).type.kind).toBe("externref");
-    expect(payload).not.toBe(marker);
-    expect(guard.then).toEqual([
-      { op: "local.get", index: payload },
-      { op: "throw", tagIdx: 0 },
-    ]);
-    expect(handler.slice(3)).toEqual([
-      { op: "local.get", index: payload },
-      { op: "throw", tagIdx: 0 },
-    ]);
-    expect(flatten(handler).some((i) => i.op === "rethrow")).toBe(false);
-    const gets = flatten(handler).filter((i) => i.op === "local.get" && i.index === payload);
-    expect(gets).toHaveLength(2);
-    expect(new Set(gets).size).toBe(2);
-  } else {
-    expect(handler).toHaveLength(3);
-    expect(guard.then).toEqual([{ op: "rethrow", depth: 1 }]);
-    expect(handler[2]).toEqual({ op: "rethrow", depth: 0 });
-  }
+  expect(handler).toHaveLength(5);
+  const capture = handler[0];
+  if (capture?.op !== "local.set") throw new Error("missing pending payload capture");
+  const payload = capture.index;
+  expect(slot(fctx, payload).type.kind).toBe("externref");
+  expect(payload).not.toBe(marker);
+  expect(guard.then).toEqual([
+    { op: "local.get", index: payload },
+    { op: "throw", tagIdx: 0 },
+  ]);
+  expect(handler.slice(3)).toEqual([
+    { op: "local.get", index: payload },
+    { op: "throw", tagIdx: 0 },
+  ]);
+  expect(flatten(handler).some((i) => i.op === "rethrow")).toBe(false);
+  const gets = flatten(handler).filter((i) => i.op === "local.get" && i.index === payload);
+  expect(gets).toHaveLength(2);
+  expect(new Set(gets).size).toBe(2);
   const reset = [
     { op: "i32.const", value: 0 },
     { op: "local.set", index: marker },
@@ -368,179 +354,139 @@ function privateMarker(fctx: FunctionContext, marker: number, sourceName: string
 }
 
 describe("#5267 private marker and handler structure", () => {
-  for (const standardized of [false, true]) {
-    it(`resets on entry and guards own handlers without replacing the pending exception (${standardized})`, () => {
-      const { fctx, emit } = emptyRegion(standardized);
-      emit();
-      checkRegion(fctx, fctx.body, standardized);
-    });
+  it(`resets on entry and guards own handlers without replacing the pending exception`, () => {
+    const { fctx, emit } = emptyRegion();
+    emit();
+    checkRegion(fctx, fctx.body);
+  });
 
-    it(`private guard slots preserve source bindings through remapping and rollback (${standardized})`, () => {
-      // Sequential positive: duplicates precede both markers so dedup must shift them.
-      const sequential = emptyRegion(standardized);
-      sequential.fctx.locals.push(
-        { name: "__duplicate", type: { kind: "i32" } },
-        { name: "__duplicate", type: { kind: "i32" } },
-      );
-      const retainedDuplicate = sequential.fctx.locals[0]!;
-      const slices: { start: number; end: number; marker: number; local: ReturnType<typeof slot> }[] = [];
-      for (let n = 0; n < 2; n++) {
-        const start = sequential.fctx.body.length;
-        sequential.emit();
-        const end = sequential.fctx.body.length;
-        const checked = checkRegion(sequential.fctx, sequential.fctx.body.slice(start, end), standardized);
-        privateMarker(sequential.fctx, checked.marker, "__duplicate");
-        slices.push({ start, end, marker: checked.marker, local: checked.markerLocal });
-      }
-      expect(slices[0]!.local).not.toBe(slices[1]!.local);
-      const duplicateRead: Instr = { op: "local.get", index: 2 };
-      sequential.fctx.body.push(duplicateRead, { op: "drop" });
-      const beforeCount = sequential.fctx.locals.length;
-      deduplicateLocals(sequential.fctx);
-      expect(sequential.fctx.locals.length, "sequential: actual duplicate removal").toBe(beforeCount - 1);
-      expect(slot(sequential.fctx, duplicateRead.index)).toBe(retainedDuplicate);
-      for (const slice of slices) {
-        const after = checkRegion(sequential.fctx, sequential.fctx.body.slice(slice.start, slice.end), standardized);
-        expect(after.marker, "sequential: shifted marker").toBe(slice.marker - 1);
-        expect(after.markerLocal).toBe(slice.local);
-        // localMap is a codegen map, not a post-dedup index contract.
-        expect(after.markerLocal.name).toContain("@");
-        expect(after.markerLocal.name.startsWith("__")).toBe(false);
-      }
-      for (const i of flatten(sequential.fctx.body)) {
-        if (i.op === "local.get" || i.op === "local.set" || i.op === "local.tee") slot(sequential.fctx, i.index);
-      }
+  it(`private guard slots preserve source bindings through remapping and rollback`, () => {
+    // Sequential positive: duplicates precede both markers so dedup must shift them.
+    const sequential = emptyRegion();
+    sequential.fctx.locals.push(
+      { name: "__duplicate", type: { kind: "i32" } },
+      { name: "__duplicate", type: { kind: "i32" } },
+    );
+    const retainedDuplicate = sequential.fctx.locals[0]!;
+    const slices: { start: number; end: number; marker: number; local: ReturnType<typeof slot> }[] = [];
+    for (let n = 0; n < 2; n++) {
+      const start = sequential.fctx.body.length;
+      sequential.emit();
+      const end = sequential.fctx.body.length;
+      const checked = checkRegion(sequential.fctx, sequential.fctx.body.slice(start, end));
+      privateMarker(sequential.fctx, checked.marker, "__duplicate");
+      slices.push({ start, end, marker: checked.marker, local: checked.markerLocal });
+    }
+    expect(slices[0]!.local).not.toBe(slices[1]!.local);
+    const duplicateRead: Instr = { op: "local.get", index: 2 };
+    sequential.fctx.body.push(duplicateRead, { op: "drop" });
+    const beforeCount = sequential.fctx.locals.length;
+    deduplicateLocals(sequential.fctx);
+    expect(sequential.fctx.locals.length, "sequential: actual duplicate removal").toBe(beforeCount - 1);
+    expect(slot(sequential.fctx, duplicateRead.index)).toBe(retainedDuplicate);
+    for (const slice of slices) {
+      const after = checkRegion(sequential.fctx, sequential.fctx.body.slice(slice.start, slice.end));
+      expect(after.marker, "sequential: shifted marker").toBe(slice.marker - 1);
+      expect(after.markerLocal).toBe(slice.local);
+      // localMap is a codegen map, not a post-dedup index contract.
+      expect(after.markerLocal.name).toContain("@");
+      expect(after.markerLocal.name.startsWith("__")).toBe(false);
+    }
+    for (const i of flatten(sequential.fctx.body)) {
+      if (i.op === "local.get" || i.op === "local.set" || i.op === "local.tee") slot(sequential.fctx, i.index);
+    }
 
-      for (const booleanBrand of [false, true]) {
-        const collision = emptyRegion(standardized);
-        const sourceName = "__finally_ran_1";
-        const source = {
-          name: sourceName,
-          type: booleanBrand ? { kind: "i32" as const, boolean: true as const } : { kind: "i32" as const },
-        };
-        collision.fctx.locals.push(source);
-        collision.fctx.localMap.set(sourceName, 1);
-        const priorMap = [...collision.fctx.localMap];
-        collision.emit();
-        const regionEnd = collision.fctx.body.length;
-        const first = checkRegion(collision.fctx, collision.fctx.body, standardized);
-        expect(first.marker, `source-local: booleanBrand=${booleanBrand}`).not.toBe(1);
-        expect(slot(collision.fctx, 1)).toBe(source);
-        expect(slot(collision.fctx, 1).type).toEqual(booleanBrand ? { kind: "i32", boolean: true } : { kind: "i32" });
-        for (const [name, index] of priorMap) expect(collision.fctx.localMap.get(name)).toBe(index);
-        const markerLocal = privateMarker(collision.fctx, first.marker, sourceName);
-        const sourceRead: Instr = { op: "local.get", index: 1 };
-        const tempIndex = collision.fctx.params.length + collision.fctx.locals.length;
-        collision.fctx.locals.push(
-          { name: "__unrelated", type: { kind: "i32" } },
-          { name: "__unrelated", type: { kind: "i32" } },
-        );
-        const tempRead: Instr = { op: "local.get", index: tempIndex + 1 };
-        collision.fctx.body.push(sourceRead, { op: "drop" }, tempRead, { op: "drop" });
-        const count = collision.fctx.locals.length;
-        deduplicateLocals(collision.fctx);
-        expect(collision.fctx.locals.length).toBe(count - 1);
-        expect(slot(collision.fctx, sourceRead.index)).toBe(source);
-        const remapped = checkRegion(collision.fctx, collision.fctx.body.slice(0, regionEnd), standardized);
-        expect(remapped.markerLocal).toBe(markerLocal);
-        expect(slot(collision.fctx, sourceRead.index)).not.toBe(remapped.markerLocal);
-        expect(tempRead.index).toBe(tempIndex);
-        for (const i of flatten(collision.fctx.body)) {
-          if (i.op === "local.get" || i.op === "local.set" || i.op === "local.tee") slot(collision.fctx, i.index);
-        }
-      }
-
-      const parameter = emptyRegion(standardized);
-      parameter.fctx.params[0]!.name = "__finally_ran_0";
-      parameter.fctx.localMap.set("__finally_ran_0", 0);
-      parameter.emit();
-      const parameterEnd = parameter.fctx.body.length;
-      const parameterMarker = checkRegion(parameter.fctx, parameter.fctx.body, standardized);
-      expect(parameter.fctx.localMap.get("__finally_ran_0"), "parameter: source map").toBe(0);
-      expect(parameterMarker.marker).not.toBe(0);
-      privateMarker(parameter.fctx, parameterMarker.marker, "__finally_ran_0");
-      const parameterRead: Instr = { op: "local.get", index: 0 };
-      parameter.fctx.body.push(parameterRead, { op: "drop" });
-      deduplicateLocals(parameter.fctx);
-      expect(parameterRead.index).toBe(0);
-      expect(checkRegion(parameter.fctx, parameter.fctx.body.slice(0, parameterEnd), standardized).markerLocal).toBe(
-        parameterMarker.markerLocal,
-      );
-
-      // Rollback is separate from dedup: discard speculative instructions first.
-      const rolled = emptyRegion(standardized);
-      const source = { name: "__finally_ran_1", type: { kind: "i32" as const } };
-      rolled.fctx.locals.push(source);
-      rolled.fctx.localMap.set(source.name, 1);
-      rolled.fctx.tempFreeList!.set("i32", [1]);
-      const rollback = snapshotLocals(rolled.fctx);
-      const originalLocals = [...rolled.fctx.locals];
-      const bodyLength = rolled.fctx.body.length;
-      rolled.emit();
-      const first = checkRegion(rolled.fctx, rolled.fctx.body.slice(bodyLength), standardized);
-      privateMarker(rolled.fctx, first.marker, source.name);
-      const firstTypes = rolled.fctx.locals.map((local) => local.type);
-      const firstCount = rolled.fctx.locals.length;
-      rolled.fctx.tempFreeList!.get("i32")!.push(rolled.fctx.params.length + firstCount);
-      rolled.fctx.body.length = bodyLength;
-      restoreLocals(rolled.fctx, rollback);
-      expect(snapshotLocals(rolled.fctx), "rollback: full metadata").toEqual(rollback);
-      expect(rolled.fctx.locals).toEqual(originalLocals);
-      expect(rolled.fctx.locals[0]).toBe(source);
-      expect(rolled.fctx.body).toEqual([]);
-      expect(rolled.fctx.tempFreeList!.get("i32")).toEqual([1]);
-      balanced(rolled.fctx);
-      rolled.emit();
-      const second = checkRegion(rolled.fctx, rolled.fctx.body.slice(bodyLength), standardized);
-      privateMarker(rolled.fctx, second.marker, source.name);
-      expect(rolled.fctx.localMap.get(source.name)).toBe(1);
-      expect(rolled.fctx.locals.length).toBe(firstCount);
-      expect(rolled.fctx.locals.map((local) => local.type)).toEqual(firstTypes);
-      expect(second.markerLocal).not.toBe(first.markerLocal);
-    });
-  }
-});
-
-describe("#5267 legacy catch_all preserves foreign host exceptions", () => {
-  for (const fromFinally of [false, true]) {
-    it(`propagates a host exception from ${fromFinally ? "finally" : "try"} with one finalizer execution`, async () => {
-      const result = await compile(
-        `
-        var count = 0;
-        try { ${fromFinally ? "" : "console.log(1);"} }
-        finally { count++; ${fromFinally ? "if (true) { if (true) { console.log(1); } }" : ""} }
-        export function probe() { return count; }
-      `,
-        { allowJs: true, fileName: "issue-5267-host.js", skipSemanticDiagnostics: true, deferTopLevelInit: true },
-      );
-      expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-      expect(result.imports.some((i) => i.module === "env" && i.name === "console_log_number")).toBe(true);
-      const imports = buildImports(result.imports, undefined, result.stringPool);
-      const sentinel = new Error("foreign host sentinel");
-      let calls = 0;
-      imports.env.console_log_number = () => {
-        calls++;
-        throw sentinel;
+    for (const booleanBrand of [false, true]) {
+      const collision = emptyRegion();
+      const sourceName = "__finally_ran_1";
+      const source = {
+        name: sourceName,
+        type: booleanBrand ? { kind: "i32" as const, boolean: true as const } : { kind: "i32" as const },
       };
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      imports.setExports?.(instance.exports as Record<string, Function>);
-      const exports = instance.exports as Record<string, () => unknown>;
-      let caught: unknown;
-      try {
-        exports.__module_init();
-      } catch (e) {
-        caught = e;
+      collision.fctx.locals.push(source);
+      collision.fctx.localMap.set(sourceName, 1);
+      const priorMap = [...collision.fctx.localMap];
+      collision.emit();
+      const regionEnd = collision.fctx.body.length;
+      const first = checkRegion(collision.fctx, collision.fctx.body);
+      expect(first.marker, `source-local: booleanBrand=${booleanBrand}`).not.toBe(1);
+      expect(slot(collision.fctx, 1)).toBe(source);
+      expect(slot(collision.fctx, 1).type).toEqual(booleanBrand ? { kind: "i32", boolean: true } : { kind: "i32" });
+      for (const [name, index] of priorMap) expect(collision.fctx.localMap.get(name)).toBe(index);
+      const markerLocal = privateMarker(collision.fctx, first.marker, sourceName);
+      const sourceRead: Instr = { op: "local.get", index: 1 };
+      const tempIndex = collision.fctx.params.length + collision.fctx.locals.length;
+      collision.fctx.locals.push(
+        { name: "__unrelated", type: { kind: "i32" } },
+        { name: "__unrelated", type: { kind: "i32" } },
+      );
+      const tempRead: Instr = { op: "local.get", index: tempIndex + 1 };
+      collision.fctx.body.push(sourceRead, { op: "drop" }, tempRead, { op: "drop" });
+      const count = collision.fctx.locals.length;
+      deduplicateLocals(collision.fctx);
+      expect(collision.fctx.locals.length).toBe(count - 1);
+      expect(slot(collision.fctx, sourceRead.index)).toBe(source);
+      const remapped = checkRegion(collision.fctx, collision.fctx.body.slice(0, regionEnd));
+      expect(remapped.markerLocal).toBe(markerLocal);
+      expect(slot(collision.fctx, sourceRead.index)).not.toBe(remapped.markerLocal);
+      expect(tempRead.index).toBe(tempIndex);
+      for (const i of flatten(collision.fctx.body)) {
+        if (i.op === "local.get" || i.op === "local.set" || i.op === "local.tee") slot(collision.fctx, i.index);
       }
-      expect(caught).toBe(sentinel);
-      expect(calls).toBe(1);
-      expect(exports.probe()).toBe(1);
-    });
-  }
+    }
+
+    const parameter = emptyRegion();
+    parameter.fctx.params[0]!.name = "__finally_ran_0";
+    parameter.fctx.localMap.set("__finally_ran_0", 0);
+    parameter.emit();
+    const parameterEnd = parameter.fctx.body.length;
+    const parameterMarker = checkRegion(parameter.fctx, parameter.fctx.body);
+    expect(parameter.fctx.localMap.get("__finally_ran_0"), "parameter: source map").toBe(0);
+    expect(parameterMarker.marker).not.toBe(0);
+    privateMarker(parameter.fctx, parameterMarker.marker, "__finally_ran_0");
+    const parameterRead: Instr = { op: "local.get", index: 0 };
+    parameter.fctx.body.push(parameterRead, { op: "drop" });
+    deduplicateLocals(parameter.fctx);
+    expect(parameterRead.index).toBe(0);
+    expect(checkRegion(parameter.fctx, parameter.fctx.body.slice(0, parameterEnd)).markerLocal).toBe(
+      parameterMarker.markerLocal,
+    );
+
+    // Rollback is separate from dedup: discard speculative instructions first.
+    const rolled = emptyRegion();
+    const source = { name: "__finally_ran_1", type: { kind: "i32" as const } };
+    rolled.fctx.locals.push(source);
+    rolled.fctx.localMap.set(source.name, 1);
+    rolled.fctx.tempFreeList!.set("i32", [1]);
+    const rollback = snapshotLocals(rolled.fctx);
+    const originalLocals = [...rolled.fctx.locals];
+    const bodyLength = rolled.fctx.body.length;
+    rolled.emit();
+    const first = checkRegion(rolled.fctx, rolled.fctx.body.slice(bodyLength));
+    privateMarker(rolled.fctx, first.marker, source.name);
+    const firstTypes = rolled.fctx.locals.map((local) => local.type);
+    const firstCount = rolled.fctx.locals.length;
+    rolled.fctx.tempFreeList!.get("i32")!.push(rolled.fctx.params.length + firstCount);
+    rolled.fctx.body.length = bodyLength;
+    restoreLocals(rolled.fctx, rollback);
+    expect(snapshotLocals(rolled.fctx), "rollback: full metadata").toEqual(rollback);
+    expect(rolled.fctx.locals).toEqual(originalLocals);
+    expect(rolled.fctx.locals[0]).toBe(source);
+    expect(rolled.fctx.body).toEqual([]);
+    expect(rolled.fctx.tempFreeList!.get("i32")).toEqual([1]);
+    balanced(rolled.fctx);
+    rolled.emit();
+    const second = checkRegion(rolled.fctx, rolled.fctx.body.slice(bodyLength));
+    privateMarker(rolled.fctx, second.marker, source.name);
+    expect(rolled.fctx.localMap.get(source.name)).toBe(1);
+    expect(rolled.fctx.locals.length).toBe(firstCount);
+    expect(rolled.fctx.locals.map((local) => local.type)).toEqual(firstTypes);
+    expect(second.markerLocal).not.toBe(first.markerLocal);
+  });
 });
 
 describe("#5267 literal direct-eval source binding privacy", () => {
-  for (const target of ["gc", "standalone"] as const) {
+  for (const target of ["standalone"] as const) {
     for (const suffix of [8, 0]) {
       it(`preserves ${suffix === 8 ? "colliding" : "noncolliding"} parameter in typed and plain JS (${target})`, async () => {
         // AST literal-eval lowering naturally allocated __finally_ran_8.
@@ -554,10 +500,10 @@ describe("#5267 literal direct-eval source binding privacy", () => {
             skipSemanticDiagnostics: true,
             deferTopLevelInit: true,
             emitWat: true,
-            ...(target === "standalone" ? { target } : {}),
+            target,
           });
           expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-          if (target === "standalone") expect(result.imports).toEqual([]);
+          expect(result.imports).toEqual([]);
           expect(WebAssembly.validate(result.binary)).toBe(true);
           const imports = buildImports(result.imports, undefined, result.stringPool);
           const { instance } = await WebAssembly.instantiate(result.binary, imports);
