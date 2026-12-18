@@ -75,6 +75,38 @@ var out = [g instanceof Function, g instanceof Object, GFP instanceof Function, 
   );
 
   it(
+    "Object.prototype.toString tags it and its heirs GeneratorFunction",
+    () =>
+      agreesWithNode(
+        `${generators}var heir = Object.create(GFP), deep = Object.create(heir);
+var out = [GFP, heir, deep, g].map(function (v) { return Object.prototype.toString.call(v); }).join();`,
+      ),
+    SLOW,
+  );
+
+  it(
+    "in a program that names Symbol, tags it GeneratorFunction and ends an heir's tag at the run-time abort",
+    async () => {
+      const symbol = `${generators}var heir = Object.create(GFP), tag = typeof Symbol.toStringTag;\n`;
+      await agreesWithNode(`${symbol}var out = Object.prototype.toString.call(GFP);`, true, runnerOptions());
+      await abortsAtRunTime(`${symbol}var out = Object.prototype.toString.call(heir);`, runnerOptions());
+    },
+    SLOW,
+  );
+
+  it(
+    "an ordinary chain walk still reads the global object's link directly",
+    () =>
+      agreesWithNode(
+        `${generators}function F() {}
+var glob = (function () { return this; })();
+var out = [glob instanceof Object, glob instanceof F, F.prototype.isPrototypeOf(glob),
+  Object.prototype.isPrototypeOf(glob)].join();`,
+      ),
+    SLOW,
+  );
+
+  it(
     "an heir's write of Function.prototype's read-only `name` does not create an own property",
     () =>
       agreesWithNode(

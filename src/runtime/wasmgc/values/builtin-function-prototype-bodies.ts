@@ -20,6 +20,7 @@ import {
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { checkKernelGetStatus } from "./kernel-get-body.js";
 import { buildHintedDataGet } from "./hinted-data-get.js";
 import { entryLinkedObjects } from "./realm-family-bodies.js";
@@ -81,8 +82,23 @@ const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: n
     ]),
   ];
 };
-/** (#8130) The entry the object in `cursor` links to where it is one of {@link entryLinkedObjects}, else `link`. */
-const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, link: Instr[]): Instr[] => {
+/**
+ * (#8130) Whether the link of the object in `cursor` is still the unresolved null it was created with
+ * ({@link entryLinkedObjects}): null without the known-null mark.
+ */
+const unresolvedLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
+  ...object(d, cursor),
+  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+  { op: "ref.is_null" },
+  ...object(d, cursor),
+  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+  n(flags.nullPrototype),
+  { op: "i32.and" },
+  { op: "i32.eqz" },
+  { op: "i32.and" },
+];
+/** (#8130) The entry an object of {@link entryLinkedObjects} in `cursor` links to while its link is unresolved, else `link`. */
+export const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, link: Instr[]): Instr[] => {
   const linked = entryLinkedObjects(d);
   if (linked.length === 0) return link;
   return [
@@ -90,14 +106,24 @@ const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, link: In
       op: "block",
       blockType: { kind: "val", type: { kind: "externref" } },
       body: [
-        ...linked.flatMap(({ object, entry }): Instr[] => [
-          { op: "global.get", index: entry },
-          { op: "extern.convert_any" },
-          get(cursor),
-          { op: "global.get", index: object },
-          call(d.sameValue),
-          { op: "br_if", depth: 0 },
-          { op: "drop" },
+        ...linked.flatMap(({ object: linkedObject, entry }): Instr[] => [
+          ...object(d, cursor),
+          { op: "global.get", index: linkedObject },
+          { op: "any.convert_extern" },
+          { op: "ref.cast", typeIdx: d.objectTypeIdx },
+          { op: "ref.eq" },
+          {
+            op: "if",
+            blockType: empty,
+            then: [
+              ...unresolvedLink(d, cursor),
+              {
+                op: "if",
+                blockType: empty,
+                then: [{ op: "global.get", index: entry }, { op: "extern.convert_any" }, { op: "br", depth: 2 }],
+              },
+            ],
+          },
         ]),
         ...link,
       ],
@@ -181,7 +207,8 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               [get(cursor), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }],
               d.rootTypeIdx,
             ),
-            // (#8130) A generator function's parent is %GeneratorFunction.prototype%: the walk continues there.
+            // (#8130) A generator function's parent is %GeneratorFunction.prototype%, probed in place; while its own
+            // link is unresolved, its parent is Function.prototype, probed next.
             ...(d.generatorFunctionPrototype === undefined
               ? []
               : [
@@ -192,7 +219,14 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
                     then: [
                       { op: "global.get", index: d.generatorFunctionPrototype },
                       set(cursor),
-                      { op: "br", depth: 3 },
+                      ...findInStorage(d, cursor, 1),
+                      { op: "local.tee", index: entry },
+                      { op: "ref.is_null" },
+                      { op: "i32.eqz" },
+                      { op: "if", blockType: empty, then: structuredClone(present) },
+                      ...unresolvedLink(d, cursor),
+                      { op: "i32.eqz" },
+                      { op: "br_if", depth: 3 },
                     ],
                   } satisfies Instr,
                 ]),

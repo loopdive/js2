@@ -14,6 +14,7 @@ import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
+  clearObjectFlag,
   markObjectFlag,
   objectFlags,
 } from "./ordinary-object-descriptor-common.js";
@@ -152,7 +153,7 @@ export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
       ...created,
       { op: "global.set", index: object.global },
       ...(object.array ? markObjectFlag(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
-      ...(unresolved ? markObjectFlag(d.objectTypeIdx, [global(object.global)], flags.nullPrototype, true) : []),
+      ...(unresolved ? clearObjectFlag(d.objectTypeIdx, [global(object.global)], flags.nullPrototype) : []),
     ];
   });
 }

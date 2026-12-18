@@ -27,6 +27,7 @@ import { entryLinkedObjects } from "./realm-family-bodies.js";
 import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
 import {
   buildBuiltinFunctionParentStep,
+  entryLink,
   type BuiltinFunctionPrototypeOperands,
 } from "./builtin-function-prototype-bodies.js";
 
@@ -80,28 +81,37 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
  * (#7354 C2) `js.object.inherits(object, prototype) -> i32`: OrdinaryHasInstance's walk (§7.3.21 step 6) over an
  * ordinary object's [[Prototype]] links. Every link of such an object is an explicit ordinary object
  * (`create-default`, `create-with-prototype`) ending at the realm's Object.prototype, whose link is null, so the walk
- * meets no other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), whose
- * chain continues through function objects: there each link is the kernel's [[GetPrototypeOf]] step, which aborts on
- * a link it cannot name.
+ * meets no other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), the
+ * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]].
  */
 export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
-  const [cursor, next] = [2, 3];
-  const abort: Instr[] = [{ op: "unreachable" }];
-  const heterogeneous = entryLinkedObjects(d).length > 0;
-  const link: Instr[] = heterogeneous
-    ? [...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort), { op: "local.get", index: next }]
-    : [
-        { op: "local.get", index: cursor },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: d.objectTypeIdx },
-        { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-        { op: "extern.convert_any" },
-      ];
+  const cursor = 2;
+  const ordinaryLink: Instr[] = [
+    { op: "local.get", index: cursor },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+    { op: "extern.convert_any" },
+  ];
+  const link: Instr[] =
+    entryLinkedObjects(d).length === 0
+      ? ordinaryLink
+      : [
+          { op: "local.get", index: cursor },
+          { op: "any.convert_extern" },
+          { op: "ref.test", typeIdx: d.objectTypeIdx },
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "externref" } },
+            then: entryLink(d, cursor, ordinaryLink),
+            else: [
+              { op: "local.get", index: cursor },
+              { op: "call", funcIdx: d.getPrototypeOf },
+            ],
+          },
+        ];
   return {
-    locals: [
-      { name: "cursor", type: { kind: "externref" } },
-      ...(heterogeneous ? [{ name: "next", type: { kind: "externref" } } as const] : []),
-    ],
+    locals: [{ name: "cursor", type: { kind: "externref" } }],
     body: [
       { op: "local.get", index: 0 },
       { op: "local.set", index: cursor },

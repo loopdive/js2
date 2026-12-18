@@ -58,10 +58,11 @@ const BRAND_TAG = {
 
 /**
  * (#8038) §27.5.1.5, (#8114) §23.1.5.2.2, (#8126) §24.1.5.2.2, §24.2.5.2.2: an iterator prototype's own
- * @@toStringTag, by the family that holds it.
+ * @@toStringTag, by the family that holds it; (#8130) §27.3.3.3 %GeneratorFunction.prototype%'s, held with it.
  */
 const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: string])[] = [
   ["generator", GENERATOR_PROTOTYPE_ID, "Generator"],
+  ["generator", GENERATOR_FUNCTION_PROTOTYPE_ID, "GeneratorFunction"],
   ["arrayIterator", ARRAY_ITERATOR_PROTOTYPE_ID, ITERATOR_OBJECTS.Array.tag],
   ...COLLECTION_ITERATOR_KINDS.map(
     (kind) => ["collectionIterator", iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,

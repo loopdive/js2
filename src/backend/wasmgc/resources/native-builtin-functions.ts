@@ -771,10 +771,15 @@ function operands(
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
     ...(owner.dependencies.generator && {
       generatorFunctionPrototype: tx.physicalIndex(
-        pack.objects[requirementObjects.findIndex(({ id }) => id === GENERATOR_FUNCTION_PROTOTYPE_ID)]!.global,
+        pack.objects[generatorFunctionPrototypeIndex(requirementObjects)]!.global,
       ),
     }),
   };
+}
+/** (#8130) The requirement row of %GeneratorFunction.prototype%, held wherever the realm holds generator functions. */
+function generatorFunctionPrototypeIndex(objects: readonly { readonly id: string }[]): number {
+  const index = objects.findIndex(({ id }) => id === GENERATOR_FUNCTION_PROTOTYPE_ID);
+  return index < 0 ? fail("generator functions are held without %GeneratorFunction.prototype%") : index;
 }
 /**
  * (#7354 C) The kernel's own operand record, for a body that a realm owner builds over the kernel (the source-callable

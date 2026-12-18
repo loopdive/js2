@@ -60,33 +60,45 @@ object's link) answers Function.prototype's entry for it. GFP is identity-only w
 - **Held-ness** (`native-realm-requirements.ts`): GFP joins the generator family's ids (`GENERATOR_IDS`), so a program
   that owns a generator holds it; %GeneratorPrototype%'s `constructor` becomes a held reference.
 - **Allocation** (`realm-family-bodies.ts`): `entryLinkedObjects` names each held object whose catalog [[Prototype]] is a
-  realm entry; `realmFamilyAllocation` creates it with a null link and clears the known-null mark (`markObjectFlag`
-  gains its `clear` form). `familyObjects`' `kernelId` names Function.prototype by its entry's id (`function-prototype`),
+  realm entry; `realmFamilyAllocation` creates it with a null link and clears the known-null mark (`clearObjectFlag`,
+  beside `markObjectFlag`). `familyObjects`' `kernelId` names Function.prototype by its entry's id (`function-prototype`),
   as the entries do.
 - **Kernel** (`builtin-function-prototype-bodies.ts`, `builtin-function-bodies.ts`):
-  - `parentLink` answers the entry for an entry-linked object (`entryLink`), so the lookup, `ordinaryParent`,
+  - `parentLink` answers the entry for an entry-linked object while its link is still the unresolved null
+    (`entryLink`, a `ref.eq` per linked object; a link a later slice's SetPrototypeOf resolves is read as is), so the
+    lookup, `ordinaryParent`,
     `buildBuiltinFunctionParentStep` (and through it `js.object.get-prototype-of`, `js.object.unheld`, the for-in walk)
     follow GFP → Function.prototype.
   - `sourceClosurePrototype` (one helper, replacing `abortIfGeneratorFunction`): a source closure's [[Prototype]] is GFP
     where its bag carries the generator-function brand (`isGeneratorFunction`), else Function.prototype; the metadata
-    slot answers it, and the lookup continues at GFP for a generator function. The operand `generatorFunctions?: true`
+    slot answers it, and the lookup probes GFP's storage in place for a generator function (its hidden `constructor`
+    still aborts in `findOwn`), then Function.prototype's bag, without re-entering the walk. The operand `generatorFunctions?: true`
     becomes `generatorFunctionPrototype?: number`, GFP's global.
-  - `js.object.inherits` (`source-object-bodies.ts`): where the realm holds an entry-linked object, each link is the
-    kernel's heterogeneous step (an ordinary object's chain can now reach a function object); otherwise the body is as
+  - `js.object.inherits` (`source-object-bodies.ts`): where the realm holds an entry-linked object, an `$Object`
+    cursor's link is still read directly (only `entryLink` substituted, so an identity-only object such as the global
+    object never aborts there), and a function cursor's is the kernel's [[GetPrototypeOf]]; otherwise the body is as
     before.
 - **IR** (`dynamic-function-operations.ts`, `dynamic-object-tag.ts`): `functionChainAnswer` answers a walk for GFP by
   the function's [[GetPrototypeOf]] (`isPrototypeOf`, `instanceof`); a function's tag is `[object GeneratorFunction]`
-  where its [[Prototype]] is GFP (the run-time abort where the program names `Symbol`, which could redefine the tag).
+  where its [[Prototype]] is GFP (the run-time abort where the program names `Symbol`, which could redefine the tag);
+  GFP itself and its heirs are tagged by GFP's own @@toStringTag (`ITERATOR_TAGS`, inherited, so an heir in a program
+  that names `Symbol` takes `unlessTagged`'s abort).
 - **Removed duplicates / dead guards:** `GENERATOR_PROTOTYPE_UNHELD_KEYS` and its own-property guard row (every key of
   %GeneratorPrototype% is now held), the generator-function @@toStringTag owner in `unheldSymbolKeyOwners`
   (GFP's tag is seeded), and `abortIfGeneratorFunction`.
 - **Not in this slice:** %GeneratorFunction% itself. With it, GFP becomes a complete row, so a for-in over a generator
-  function (`verifyProperty`'s `isEnumerable`, `length-dflt.js` …) and the `GeneratorFunction/*` tests can run. It
-  needs a constructor row linked to %Function%, which the generator family would then hold (next slice).
+  function (`verifyProperty`'s `isEnumerable`, `length-dflt.js` …) and the `GeneratorFunction/*` tests can run.
+  Next slice (the review's recommendation): hold %GeneratorFunction% as an abort-callable constructor entry (calling
+  it needs the dynamic-function compiler) whose [[Prototype]] is %Function%, and hold %Function% only where the
+  function family is already held.
+- **Follow-up:** a bound function's [[Prototype]] is always Function.prototype, so a bound generator function answers
+  it (and its tag) wrongly; already wrong on main before this slice:
+  [#8133](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8133-ir-bound-function-prototype-of-target).
 - **Acceptance.** Correctness: `tests/issue-8130-ir-generator-function-prototype.test.ts` (Node agreement for the
   [[Prototype]] of declarations, expressions, object and class methods; GFP's descriptors and tag; reads through GFP to
   Function.prototype and Object.prototype, `call`/`bind`; `instanceof`, `isPrototypeOf`, `Object.prototype.toString`;
-  an heir's write of Function.prototype's read-only `name`; aborts for `g.constructor`, GFP's own `constructor` and a
+  the tags of GFP and its heirs, with and without `Symbol`; `instanceof`/`isPrototypeOf` on the global object in a
+  generator program; an heir's write of Function.prototype's read-only `name`; aborts for `g.constructor`, GFP's own `constructor` and a
   for-in over a generator function); family subset with no pass → not-pass; the full ES5 guard with no
   pass → not-pass. Code quality: no new module; the entry link is one table (`entryLinkedObjects`) read by the
   allocation, the kernel's parent step and `inherits`; one helper for a source closure's [[Prototype]].
@@ -94,20 +106,28 @@ object's link) answers Function.prototype's entry for it. GFP is identity-only w
 ## Result
 
 Census (`prepared-census.mts --harness real`), base = clean worktree of main `da995e6f7` (`/home/user/wt-base`) vs
-this branch, 2026-12-18. Files the busy box timed out or lost a child on were re-run alone (`--jobs 1`).
+this branch, 2026-12-18.
 
 | set | base pass | branch pass | pass → not-pass |
 |---|---|---|---|
-| family (298 files above, `.tmp/fam.txt`, `--jobs 2`) | 87 | 109 | 0 (2 census timeouts, both pass alone) |
-| ES5 sample (`/home/user/lanes/s5.txt`, 1,200, `--jobs 1`; base `/home/user/lanes/w11/s5-base.jsonl`) | 987 | 989 | 0 (3 timeouts / child exits, all pass alone) |
+| family (298 files above, `.tmp/fam.txt`, `--jobs 1`, final code) | 87 | 109 | 0 |
+| ES5 sample (`/home/user/lanes/s5.txt`, 1,200, `--jobs 1`, final code; base `/home/user/lanes/w11/s5-base.jsonl`) | 987 | 989 | 0 |
 
-ES5 output is byte-identical: 30 evenly spaced ES5 sample files (with `assert.js`, `sta.js`, `propertyHelper.js`)
-compile to the same binary on base and branch; only generator programs change (+~1 KB: GFP and its link).
+ES5 output is byte-identical: `scripts/prepared-byte-identity.mts` gives the same 805 lines on base and on the final
+code; only generator programs change (+~1.2 KB: GFP, its link and the kernel's generator branches).
 
-Speed (`.tmp/size.mts`, busy box, 2–3 runs each): a loop of 200,000 `g.call`/`g.length` reads of a generator
-function takes ~125–145 ms vs ~60–100 ms on base: an inherited read of a generator function now walks GFP (an
-identity-only object, so the kernel's checked path) before Function.prototype, where base skipped it. A generator
-object loop and an ES5-shaped loop are unchanged within noise.
+Speed (`.tmp/perf.mts`, best of 9 instantiations, final code vs base `da995e6f7` vs the first review round, 2026-12-18):
+
+| program | base | first round | final |
+|---|---|---|---|
+| 500,000 × (`g.call`, `g.hasOwnProperty`) on a generator function | 47 ms | 139 ms | 69 ms |
+| the same reads on a plain function, generator in the program | 36 ms | 29 ms | 31 ms |
+| 20,000 generator objects, two `next()` each | 8–9 ms | 12 ms | 10 ms |
+| ES5-shaped loop (no generator; identical binary) | 23 ms | 22 ms | 23 ms |
+
+An inherited read of a generator function probes GFP's storage in place before Function.prototype's; GFP is
+identity-only (its `constructor` is not held), so a miss there takes the checked `findOwn` path. That cost goes with
+%GeneratorFunction% (next slice), which makes GFP a complete row.
 
 New passes in the family: `GeneratorPrototype/{next,return,throw}/{length,name,property-descriptor,this-val-not-*}`,
 `GeneratorPrototype/constructor.js`, `GeneratorFunction/prototype/not-callable.js`, and
@@ -122,3 +142,19 @@ family's remaining former `getPrototypeOf` rows is now GFP's unheld `constructor
 Both need %GeneratorFunction% (next slice, above). Tests: `tests/issue-8130-ir-generator-function-prototype.test.ts`;
 `tests/issue-8038-*` and `tests/issue-8121-*` drop their pinned aborts that now agree with Node (`Object.getPrototypeOf(g)`,
 the tag of a generator function, %GeneratorPrototype%'s `constructor`).
+
+## Adversarial review
+
+Fresh-context review, verdict **FIX-FIRST**; every finding fixed on the branch:
+
+| finding | resolution |
+|---|---|
+| BLOCKER: `Object.prototype.toString` of GFP and of `Object.create(GFP)` answered `[object Object]` | GFP's own @@toStringTag joins `ITERATOR_TAGS` (`inherited`, so an heir in a `Symbol` program takes `unlessTagged`'s abort); pinned |
+| MAJOR: in a generator program `glob instanceof Object/F`, `F.prototype.isPrototypeOf(glob)` aborted (the heterogeneous `inherits` walked every link through `parentLink`'s unmodelled abort) | `inherits` reads an `$Object` cursor's link directly with only `entryLink` substituted; the kernel's [[GetPrototypeOf]] only for a function cursor; pinned |
+| minor: `entryLink` answered Function.prototype by GFP's identity, ignoring the link | answers the entry only while the link is the unresolved null (`unresolvedLink`: null, known-null mark clear) |
+| perf: inherited reads on generator functions ~2× slower | `ref.eq` instead of `sameValue` in `entryLink`; the lookup probes GFP's storage in place and goes straight to Function.prototype's bag (table above) |
+| follow-up: a bound generator function's [[Prototype]] (wrong on main too) | [#8133](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8133-ir-bound-function-prototype-of-target) |
+| `markObjectFlag(…, clear = true)` boolean parameter | `clearObjectFlag`, both over one private `updateObjectFlags` |
+| `kernelId` nested ternary | a `KERNEL_IDS` map |
+| bare `findIndex(…)!` in `native-builtin-functions.ts` | `generatorFunctionPrototypeIndex`, which fails with a message |
+

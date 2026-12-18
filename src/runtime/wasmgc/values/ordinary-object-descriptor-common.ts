@@ -67,17 +67,26 @@ export function objectFlags(objectTypeIdx: number, object: readonly Instr[]): In
     { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
   ];
 }
-/**
- * (#7354 G1, A1) `bit` (a realm brand) set in the flags of the object whose externref `object` pushes; (#8130) cleared
- * where `clear`.
- */
-export function markObjectFlag(objectTypeIdx: number, object: readonly Instr[], bit: number, clear = false): Instr[] {
+/** (#7354 G1, A1) `bit` (a realm brand) set in the flags of the object whose externref `object` pushes. */
+export function markObjectFlag(objectTypeIdx: number, object: readonly Instr[], bit: number): Instr[] {
+  return updateObjectFlags(objectTypeIdx, object, bit, "i32.or");
+}
+/** (#8130) `bit` cleared in the flags of the object whose externref `object` pushes. */
+export function clearObjectFlag(objectTypeIdx: number, object: readonly Instr[], bit: number): Instr[] {
+  return updateObjectFlags(objectTypeIdx, object, ~bit, "i32.and");
+}
+function updateObjectFlags(
+  objectTypeIdx: number,
+  object: readonly Instr[],
+  operand: number,
+  op: "i32.or" | "i32.and",
+): Instr[] {
   return [
     ...object,
     ...asOrdinaryObject(objectTypeIdx),
     ...objectFlags(objectTypeIdx, object),
-    { op: "i32.const", value: clear ? ~bit : bit },
-    { op: clear ? "i32.and" : "i32.or" },
+    { op: "i32.const", value: operand },
+    { op },
     { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
   ];
 }
