@@ -10,7 +10,6 @@ import {
   TYPED_ARRAY_PROTOTYPE_ID,
   DATE_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
-  ARRAY_ITERATOR_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_PROTOTYPE_ID,
   type RaisedErrorName,
@@ -30,7 +29,7 @@ import {
   usesCollectionStorage,
 } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
-import { reserveNativeRealmArrayIterators } from "../resources/native-realm-array-iterators.js";
+import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
 import { reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
@@ -552,7 +551,7 @@ function reserveKernelResources(
   const collectionSizes = heldCollectionSizes(pack.requirements.description.intrinsics);
   const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
   const holdsGenerators = heldRows.some(({ id }) => id === GENERATOR_PROTOTYPE_ID);
-  const holdsArrayIterators = heldRows.some(({ id }) => id === ARRAY_ITERATOR_PROTOTYPE_ID);
+  const holdsIterators = heldRows.some(({ id }) => ITERATOR_PROTOTYPE_IDS.includes(id));
   const holdsPromises = usesPromises(features);
   // The descriptor pack delegates array definitions, including length changes, to this resource.
   const holdsArrays = heldRows.some((row) => row.array);
@@ -572,7 +571,7 @@ function reserveKernelResources(
       holdsAsciiMethodBag ||
       holdsCollections ||
       holdsGenerators ||
-      holdsArrayIterators ||
+      holdsIterators ||
       holdsPromises
         ? { extensible: true as const }
         : {}),
@@ -647,9 +646,7 @@ function reserveKernelResources(
   const generators = holdsGenerators
     ? reserveNativeRealmGenerators(tx, key + ":generators", layouts.object)
     : undefined;
-  const arrayIterators = holdsArrayIterators
-    ? reserveNativeRealmArrayIterators(tx, key + ":array-iterators", layouts.object)
-    : undefined;
+  const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
   const proxies = usesProxies(features) ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
   const realmSymbols = reserveNativeRealmSymbols(
@@ -729,7 +726,7 @@ function reserveKernelResources(
     ...(collections ? { collection: collections.carrier } : {}),
     ...(buffers ? { buffer: buffers.carrier } : {}),
     ...(generators ? { generator: generators.carrier } : {}),
-    ...(arrayIterators ? { arrayIterator: arrayIterators } : {}),
+    ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     algorithms: {
       ...regexpAccessors?.algorithms,
@@ -770,7 +767,7 @@ function reserveKernelResources(
     ...(asciiMethodBag ? { asciiMethodBag } : {}),
     ...(collections ? { collections: collections.carrier } : {}),
     ...(generators ? { generators } : {}),
-    ...(arrayIterators ? { arrayIterators } : {}),
+    ...(iterators ? { iterators } : {}),
     ...(proxies ? { proxies } : {}),
     ...(promises ? { promises } : {}),
   });
@@ -794,7 +791,7 @@ function reserveKernelResources(
     regexpAccessors,
     collections,
     generators,
-    arrayIterators,
+    iterators,
     proxies,
     promises,
     realmSymbols,
@@ -907,7 +904,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.date ? [k.date] : []),
     ...(k.collections ? [k.collections.carrier] : []),
     ...(k.generators ? [k.generators.carrier] : []),
-    ...(k.arrayIterators ? [k.arrayIterators] : []),
+    ...(k.iterators ? [k.iterators] : []),
     ...(k.proxies ? [k.proxies] : []),
     ...(k.promises ? [k.promises.carrier] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),

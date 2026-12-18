@@ -39,10 +39,12 @@ import {
   REALM_MATH_ALGORITHMS,
   GENERATOR_METHOD_IDS,
   GENERATOR_OBJECT_IDS,
-  ARRAY_ITERATOR_CONTRACTS,
+  ITERATOR_OBJECTS,
+  ITERATOR_OBJECT_KINDS,
   DEFAULT_ITERATORS,
-  ARRAY_ITERATOR_NEXT_ID,
-  ARRAY_ITERATOR_PROTOTYPE_ID,
+  iteratorNextId,
+  iteratorPrototypeId,
+  type IteratorObjectKind,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSOR_IDS,
@@ -247,11 +249,12 @@ function bindsCaughtValue(program: PreparedIrProgram): boolean {
 const ownsGenerator = (program: PreparedIrProgram): boolean =>
   program.ir.functions.some((fn) => fn.asyncPlan?.kind === "generator");
 const GENERATOR_IDS = [...GENERATOR_OBJECT_IDS, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS, ...GENERATOR_METHOD_IDS];
-const ARRAY_ITERATOR_IDS = [
+/** (#8114, #8126) An iterator object family's ids: its prototype with `next`, on %IteratorPrototype%. */
+const iteratorObjectIds = (kind: IteratorObjectKind) => [
   ITERATOR_PROTOTYPE_ID,
   ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
-  ARRAY_ITERATOR_PROTOTYPE_ID,
-  ARRAY_ITERATOR_NEXT_ID,
+  iteratorPrototypeId(kind),
+  iteratorNextId(kind),
 ];
 /**
  * (#7354 G1, #7350 B3a) A family the realm can hold: its members (`NATIVE_VALUE_INTRINSICS` ids), the contracts that
@@ -567,13 +570,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: iteratorHelpers,
   },
   // (#8114) The array iterators: %ArrayIteratorPrototype% with `next`, on %IteratorPrototype%, which every array
-  // iterator inherits.
-  {
-    members: ARRAY_ITERATOR_IDS,
-    contracts: new Set(ARRAY_ITERATOR_CONTRACTS),
-    base: ARRAY_ITERATOR_IDS,
+  // iterator inherits; (#8126) the Map and the Set iterators alike, each family held by the contract creating one.
+  ...ITERATOR_OBJECT_KINDS.map((kind) => ({
+    members: iteratorObjectIds(kind),
+    contracts: new Set([ITERATOR_OBJECTS[kind].create]),
+    base: iteratorObjectIds(kind),
     pinned: iteratorHelpers,
-  },
+  })),
   // (#8119) %IteratorPrototype%[@@iterator] where the IR reads it (`iteratorMethodOf`'s test), as well as where the
   // program reads @@iterator (`heldSymbolKeyedValues`).
   {

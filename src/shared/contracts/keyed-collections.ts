@@ -3,8 +3,13 @@
 /** A prototype member: its name and `length`. */
 type Member = readonly [name: string, length: number];
 
-/** The prototype methods that have an algorithm on the Prepared path (`dynamic-collections.ts` holds one for each). */
-export type CollectionMethod = "add" | "clear" | "delete" | "forEach" | "get" | "has" | "set";
+/**
+ * The prototype methods that have an algorithm on the Prepared path (`dynamic-collections.ts` holds one for each;
+ * (#8126) the iteration kinds create an iterator object, `dynamic-collection-iterators.ts`).
+ */
+export type CollectionMethod = "add" | "clear" | "delete" | "forEach" | "get" | "has" | "set" | CollectionIterationKind;
+/** (#8126) The methods that create an iterator object, each named by its kind. */
+export type CollectionIterationKind = "entries" | "keys" | "values";
 
 /**
  * (#7933) One keyed collection constructor (§24.1-24.4): its prototype's members, of which `native` have an algorithm
@@ -53,14 +58,14 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     keyed: true,
     weak: false,
     members: [...LOOKUPS, ...ITERATION, ...KEYED, ["keys", 0]],
-    native: ["clear", "delete", "forEach", "get", "has", "set"],
+    native: ["clear", "delete", "entries", "forEach", "get", "has", "keys", "set", "values"],
   },
   {
     name: "Set",
     keyed: false,
     weak: false,
     members: [...LOOKUPS, ...ITERATION, ["add", 1], ...SET_ALGEBRA],
-    native: ["add", "clear", "delete", "forEach", "has"],
+    native: ["add", "clear", "delete", "entries", "forEach", "has", "values"],
     aliases: [["keys", "values"]],
   },
   {

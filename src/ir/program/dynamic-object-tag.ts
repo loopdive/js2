@@ -16,10 +16,14 @@ import {
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
   ARRAY_ITERATOR_PROTOTYPE_ID,
+  COLLECTION_ITERATOR_KINDS,
   GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
+  ITERATOR_OBJECTS,
   ITERATOR_PROTOTYPE_ID,
   REALM_BRAND,
+  iteratorPrototypeId,
+  type RealmFamily,
   REALM_OBJECT_ROWS,
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
@@ -51,11 +55,17 @@ const BRAND_TAG = {
   arguments: "Arguments",
 } as const satisfies Partial<Record<keyof typeof REALM_BRAND, string>>;
 
-/** (#8038) §27.5.1.5, (#8114) §23.1.5.2.2: an iterator prototype's own @@toStringTag, by the family that holds it. */
-const ITERATOR_TAGS = [
+/**
+ * (#8038) §27.5.1.5, (#8114) §23.1.5.2.2, (#8126) §24.1.5.2.2, §24.2.5.2.2: an iterator prototype's own
+ * @@toStringTag, by the family that holds it.
+ */
+const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: string])[] = [
   ["generator", GENERATOR_PROTOTYPE_ID, "Generator"],
-  ["arrayIterator", ARRAY_ITERATOR_PROTOTYPE_ID, "Array Iterator"],
-] as const;
+  ["arrayIterator", ARRAY_ITERATOR_PROTOTYPE_ID, ITERATOR_OBJECTS.Array.tag],
+  ...COLLECTION_ITERATOR_KINDS.map(
+    (kind) => ["collectionIterator", iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
+  ),
+];
 
 /** The tag of `value` (Object.prototype.toString's algorithm, called with `value` as `this`) into `result`. */
 export function objectTagOf(

@@ -79,11 +79,6 @@ it(
       "Array.from or Array.of constructing a Proxy",
     );
     await abortsAtRunTime(`Array.from("ab");`, runnerOptions(), "Array.from over a string");
-    await abortsAtRunTime(
-      `new Int8Array(new Set([1, 2]));`,
-      runnerOptions(),
-      "the realm does not hold %Set.prototype%[Symbol.iterator]",
-    );
   },
   SLOW,
 );

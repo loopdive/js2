@@ -314,8 +314,8 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
 /**
  * (#8109) Whether a value of the program may be iterated other than by the default array iterator: it spells
  * `Symbol.iterator` or names `Symbol` (the ways to an own or a program-defined `@@iterator`), or holds generator
- * objects, TypedArrays or (#8119) array iterators. Only then do a for-of and an array pattern run the iteration's
- * protocol steps (`dynamic-iterator-record.ts`).
+ * objects, TypedArrays, (#8119) array iterators or (#8126) Map and Set iterators. Only then do a for-of and an array
+ * pattern run the iteration's protocol steps (`dynamic-iterator-record.ts`).
  */
 export const iteratesByProtocol = (
   objects: Pick<ProgramObjects, "namesSymbol" | "iteratorKey" | "realmFamilies">,
@@ -324,7 +324,8 @@ export const iteratesByProtocol = (
   objects.iteratorKey === true ||
   objects.realmFamilies.has("generator") ||
   objects.realmFamilies.has("typedArray") ||
-  objects.realmFamilies.has("arrayIterator");
+  objects.realmFamilies.has("arrayIterator") ||
+  objects.realmFamilies.has("collectionIterator");
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
@@ -382,9 +383,11 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  */
 export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
-/** (#8119) Whether the program holds %IteratorPrototype%, which is on both iterator families' chains. */
+/** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
-  holdsFamily(program, "generator") || holdsFamily(program, "arrayIterator");
+  holdsFamily(program, "generator") ||
+  holdsFamily(program, "arrayIterator") ||
+  holdsFamily(program, "collectionIterator");
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.

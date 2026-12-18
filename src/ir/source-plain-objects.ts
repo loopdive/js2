@@ -42,6 +42,7 @@ import {
 import {
   ARRAY_ITERATION_KINDS,
   BUILTIN_RUNG_NAMES,
+  COLLECTION_DEFAULT_ITERATION,
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
@@ -317,6 +318,12 @@ export function programObjects(
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
     realmFamilies.add("arrayIterator");
     if (iteratorKey) methodValues.add("values");
+  }
+  // (#8126) Any iteration of a collection (a for-of, Array.from, a constructor's iterable) creates a Map or Set iterator;
+  // a collection's @@iterator is its `entries` or `values` read as a value.
+  if (realmFamilies.has("collection")) {
+    realmFamilies.add("collectionIterator");
+    if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);

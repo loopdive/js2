@@ -48,6 +48,8 @@ import {
   GENERATOR_METHODS,
   ARRAY_ITERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
+  ITERATOR_OBJECT_KINDS,
+  iteratorPrototypeId,
   GENERATOR_METHOD_IDS,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
@@ -210,8 +212,15 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
 /**
  * (#8038) `generator`: the family of %GeneratorPrototype%, which no global names; a generator owner holds it. (#8114)
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
+ * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
+ * program names one or iterates.
  */
-export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | "arrayIterator";
+export type RealmFamily =
+  | keyof RealmFamilyNames
+  | RealmObject["family"]
+  | "generator"
+  | "arrayIterator"
+  | "collectionIterator";
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -256,6 +265,11 @@ export {
   ARRAY_ITERATOR_METHODS,
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
+  COLLECTION_DEFAULT_ITERATION,
+  COLLECTION_ITERATOR_KINDS,
+  ITERATOR_OBJECTS,
+  iteratorNextId,
+  iteratorPrototypeId,
   DEFAULT_ITERATORS,
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
@@ -369,7 +383,12 @@ export { TYPED_ARRAY_PROTOTYPE_ID };
 export { TYPED_ARRAY_ID } from "../../runtime/contracts/native-realm-catalog.js";
 export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8070) %TypedArray.prototype%'s methods. */
-export type { ArrayIterationKind, TypedArrayMethod } from "../../runtime/contracts/native-realm-catalog.js";
+export type {
+  ArrayIterationKind,
+  CollectionIteratorKind,
+  IteratorObjectKind,
+  TypedArrayMethod,
+} from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * (#7732, #7934) The primitive kinds whose prototype comes with their realm family rather than as a wrapper's: the kind
@@ -424,13 +443,13 @@ const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
 ]);
 /**
  * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
- * %ArrayIteratorPrototype% (`next` is in its family's base), (#8121) %IteratorPrototype% (its accessors' functions
+ * %ArrayIteratorPrototype% and (#8126) the other iterator objects' prototypes (`next` is in each family's base), (#8121) %IteratorPrototype% (its accessors' functions
  * are in both iterator families' bases, and every helper a key of the program names is pinned) and
  * %GeneratorPrototype% (its methods are in its family's base; its unheld `constructor` is Object.prototype's key
  * too, so a miss of it is never certain).
  */
 const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
-  ARRAY_ITERATOR_PROTOTYPE_ID,
+  ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
 ]);
@@ -571,6 +590,7 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
   ["arrayIterator", ARRAY_ITERATOR_METHODS],
+  ["collectionIterator", ARRAY_ITERATOR_METHODS],
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
 ];
 /**

@@ -16,14 +16,19 @@
  * (`dynamic-iterator-protocol.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { COLLECTION_BRAND } from "../../shared/contracts/keyed-collections.js";
 import {
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
+  COLLECTION_DEFAULT_ITERATION,
+  COLLECTION_ITERATOR_KINDS,
   DEFAULT_ITERATORS,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   REALM_BRAND,
   TYPED_ARRAY_PROTOTYPE_ID,
+  type ArrayIterationKind,
+  type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
 import {
   byIndexedFamily,
@@ -32,13 +37,14 @@ import {
   lengthOfArrayLike,
   type IndexedFamily,
 } from "./dynamic-array-like.js";
-import { createArrayIterator } from "./dynamic-array-iterators.js";
+import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import {
   closingDefaultIterator,
   forEachIteratorValue,
   iteratorFromMethod,
+  recordOf,
   selfIterator,
   type RecordRead,
   type ValueStep,
@@ -208,7 +214,9 @@ const byProtocol =
  * method is called (GetIteratorFromMethod). Array.prototype's `values` and, on a TypedArray, %TypedArray%.prototype's walk the indices (to
  * the length of the family `object`'s brand names) while %ArrayIteratorPrototype%.next is the realm's
  * ({@link pristineNext}), else the iterator CreateArrayIterator makes runs by the protocol; %IteratorPrototype%'s
- * answers the object itself (§27.1.2.1). Only an ordinary object (`brands`) carries a realm brand.
+ * answers the object itself (§27.1.2.1); (#8126) Map.prototype's `entries` and Set.prototype's `values`, on a
+ * collection of their kind, create its iterator, which runs by the protocol. Only an ordinary object (`brands`)
+ * carries a realm brand.
  */
 function iterationByMethod(
   b: ObjectStaticBuilders,
@@ -219,18 +227,41 @@ function iterationByMethod(
   iterated: Iterated,
   method: IrValueId,
 ): Arm {
-  const called = byProtocol(b, instr, what, iterated, () => iteratorFromMethod(b, instr, what, object, method));
-  const created = (): RecordRead => {
-    const iterator = b.fresh();
-    const self = selfIterator(b, iterator);
-    return { record: self.record, instrs: [...createArrayIterator(b, object, "values", iterator), ...self.instrs] };
-  };
+  const byRecord = (iterator: Arm): Arm => byProtocol(b, instr, what, iterated, () => recordOf(b, iterator));
+  const fromMethod: Arm = (r) => iteratorFromMethod(b, instr, what, object, method, r);
+  const created =
+    (family: IteratorObjectKind, kind: ArrayIterationKind): Arm =>
+    (r) =>
+      createIteratorObject(b, family, object, kind, r);
+  // (#8126) A collection's default iterator is created in place on a collection of its kind; either way the iterator
+  // runs by one protocol loop.
+  const collectionTests = holdsFamily(b.program, "collectionIterator")
+    ? COLLECTION_ITERATOR_KINDS.map(
+        (name) => () =>
+          identityTest(
+            b,
+            instr,
+            DEFAULT_ITERATORS.get(`%${name}.prototype%`)!,
+            method,
+            brands
+              ? branded(
+                  b,
+                  object,
+                  COLLECTION_BRAND[name],
+                  created(name, COLLECTION_DEFAULT_ITERATION[name]),
+                  fromMethod,
+                )
+              : fromMethod,
+          ),
+      )
+    : [];
+  const called = byRecord(builtinMethodChain(b, collectionTests, fromMethod, CARRIER));
   const indexed = (family: IndexedFamily): Arm =>
     pristineNext(
       b,
       instr,
       iterated(indexedValues(b, instr, what, object, family), family),
-      byProtocol(b, instr, what, iterated, created),
+      byRecord(created("Array", "values")),
     );
   const defaults: readonly (readonly [held: boolean, owner: string, answer: Arm])[] = [
     [holdsFamily(b.program, "array"), ARRAY_PROTOTYPE, brands ? byIndexedFamily(b, object, indexed) : indexed("array")],

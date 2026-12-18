@@ -13,7 +13,6 @@ import {
   wellKnownSymbolName,
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
-import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
@@ -106,8 +105,8 @@ export function wellKnownSymbolOf(
  * The built-in objects a realm of `program` holds whose own property under a well-known symbol (§20.4.2) the realm
  * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. Function.prototype is on
  * every function's chain, so it counts wherever a value may be a function. (#8119) A default iterator
- * (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever the
- * program reads @@iterator, so no walk for that key finds its owner unanswered.
+ * (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s, (#8126) Map.prototype's
+ * and Set.prototype's) is held wherever the program reads @@iterator, so no walk for that key finds its owner unanswered.
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,
@@ -121,12 +120,8 @@ export function unheldSymbolKeyOwners(
   const iteratorTag = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
   const generatorFunctionTag =
     holdsFamily(program, "generator") && admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [];
-  // (#8083) Map.prototype's and Set.prototype's @@iterator.
-  const iterableCollections = holdsFamily(program, "collection")
-    ? KEYED_COLLECTIONS.filter(({ weak }) => !weak).map(({ name }) => `%${name}.prototype%`)
-    : [];
   return new Map<WellKnownSymbolName, readonly string[]>([
-    ["iterator", [...string, ...iterableCollections]],
+    ["iterator", string],
     ["toStringTag", [...iteratorTag, ...generatorFunctionTag]],
     ["unscopables", array],
     ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],
