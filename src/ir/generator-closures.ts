@@ -5,7 +5,9 @@
 // environment to its body unit, a derived generator function. That unit's parameters are the function object and the
 // entry's values, so the generator producer and the frame planner take it as they take a top-level `function*`
 // declaration, and its `gen.start` hands out the function object whose `prototype` the generator object inherits.
-// A body they would not take refuses here, at its lowering: the closure becomes the run-time abort.
+// A body they would not take refuses here, at its lowering: the closure becomes the run-time abort. (#8124) A
+// generator method takes the same start: an object literal's is a closure, a class's a unit of its own that receives
+// its function object from its trampoline (`leadingFunctionObject`) and binds its `this` as an entry binding.
 
 import type { ts } from "../ts-api.js";
 import type { ArgumentsFrame } from "./arguments-object.js";
@@ -16,6 +18,7 @@ import { heldType } from "./closure-captures.js";
 import type { ScopeBinding } from "./from-ast.js";
 import { liftSourceBody, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import { irDynamic, type IrFunction, type IrType, type IrValueId } from "./nodes.js";
+import { isClassGeneratorMethod } from "./generator-selection.js";
 import { demoteToLegacy } from "./outcomes.js";
 import { inCarrierTypes } from "./program/dynamic-carrier-types.js";
 import { isFrameScalar } from "./program/prepared-async-frame-layout.js";
@@ -46,19 +49,20 @@ export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
 }
 
 /**
- * End the closure of the generator expression `expr`, whose entry `cx` has bound, with `return body(F, ...entry)`:
- * `F` is the function object and `entry` the value of every entry binding. A binding that holds the closure `self`
- * (a named expression's own name) is `F` in the body. The arguments object is not handed over: it refuses by name.
+ * End the closure of a generator expression, or (#8124) a generator method's closure or class member unit, whose entry
+ * `cx` has bound and whose body is `statements`, with `return body(F, ...entry)`: `F` is the function object and
+ * `entry` the value of every entry binding. A binding that holds `self` (a named expression's own name; a class method
+ * has none) is `F` in the body. The arguments object is not handed over: it refuses by name.
  */
 export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
-  expr: ts.FunctionExpression,
-  self: IrValueId,
+  statements: readonly ts.Statement[],
+  self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: C,
   lowering: GeneratorBodyLowering<C>,
 ): void {
   if (cx.argumentsFrame)
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: a generator expression's arguments object (${cx.funcName})`);
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: a generator's arguments object (${cx.funcName})`);
   const selfNames: string[] = [];
   const entry: EntryValue[] = [];
   for (const [name, binding] of cx.scope) {
@@ -71,7 +75,7 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
     } else
       demoteToLegacy(
         "body-shape-rejected",
-        `ir/from-ast: a generator expression's frame cannot hold its ${binding.kind === "local" ? "captured cell" : binding.kind} "${name}" (${cx.funcName})`,
+        `ir/from-ast: a generator's frame cannot hold its ${binding.kind === "local" ? "captured cell" : binding.kind} "${name}" (${cx.funcName})`,
       );
   }
   const name = `${cx.funcName}__generator`;
@@ -94,7 +98,7 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
         else scope.set(binding.name, { kind: "local", value: received.value, type: binding.type });
       });
       builder.emitGenStart(fn);
-      lowering.lowerStatements(expr.body.statements, bodyCx);
+      lowering.lowerStatements(statements, bodyCx);
     },
   );
   const unframed = unframedBody(body);
@@ -102,6 +106,11 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   const call = [functionObject, ...entry.map((binding) => binding.value)];
   const result = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic());
   cx.builder.terminate({ kind: "return", values: [result!] });
+}
+
+/** (#8124) A class generator method's leading parameter, its function object (`leadingFunctionObject`). */
+export function leadingFunctionObject(fn: ts.Node, builder: IrFunctionBuilder): IrValueId | undefined {
+  return isClassGeneratorMethod(fn) ? builder.addParam("__function", irDynamic()) : undefined;
 }
 
 /**

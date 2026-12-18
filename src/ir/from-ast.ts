@@ -258,7 +258,7 @@ import { emitNumberRemainder } from "./remainder-fast-path.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
 import { isPreparedFallthroughTail, someReturnedValue, statementsThroughReturn } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
-import { enclosingFunctionBody } from "./function-declaration-values.js";
+import { dynamicFunctionObject, enclosingFunctionBody } from "./function-declaration-values.js";
 import * as hoisting from "./function-hoisting.js";
 import * as annexB from "./annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
@@ -2045,6 +2045,7 @@ export function lowerFunctionAstToIr(
 
   // One scope map for params and let/const locals (the selector forbids shadowing), led by (#7844) `new.target`'s.
   const scope = new Map<string, ScopeBinding>(leadingNewTarget(fn, options.resolver, builder));
+  const functionObject = generatorClosures.leadingFunctionObject(fn, builder);
   // #1370 Phase B: synthetic `__self` for instance methods. Must be the
   // first parameter so its SSA index matches the legacy `local 0` slot the
   // pre-allocated typeIdx expects (see `class-bodies.ts:301`). `this` is
@@ -2118,14 +2119,14 @@ export function lowerFunctionAstToIr(
   if (eagerGenerator) refuseIrGenerator(name);
   // (#1373b C-1) An async fn needs no prologue: `await` lowers per lane in lower.ts. (#7850) A generator's
   // `gen.start` / `gen.yield` exist only until the generator producer splits them into plan suspends.
-  const funcKind = isGenerator ? "generator" : isAsync ? "async" : "regular";
+  const funcKind = isGenerator && functionObject === undefined ? "generator" : isAsync ? "async" : "regular";
   builder.setFuncKind(funcKind);
 
   const stmts = fn.body.statements;
   // Constructors, synchronous zero-result bodies and (#8038) a lowered generator's have valid empty
   // completion. Value-returning and async contracts stay explicit.
   const emptyVoidBody = returnType === null && !isAsync && !eagerGenerator;
-  if (!isCtor && !emptyVoidBody && stmts.length < 1) {
+  if (!isCtor && !emptyVoidBody && functionObject === undefined && stmts.length < 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 expects at least 1 statement in ${name}`);
   }
 
@@ -2237,8 +2238,10 @@ export function lowerFunctionAstToIr(
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
-  if (isGenerator) builder.emitGenStart(lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx));
-  if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
+  if (funcKind === "generator")
+    builder.emitGenStart(lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx));
+  if (functionObject !== undefined) lowerGeneratorClosureStart(stmts, undefined, functionObject, cx);
+  else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
   checkLogicalVectorConsumption(cx);
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
@@ -16626,18 +16629,23 @@ function liftClosureBody(
         `ir/from-ast: closure body must be a block (got ${ts.SyntaxKind[body.kind]})`,
       );
     }
-    if (ts.isFunctionExpression(expr) && isSyncGeneratorFunction(expr))
-      lowerGeneratorClosureStart(expr, selfV, innerCx);
-    else lowerStatementList(body.statements, innerCx);
+    if (isSyncGeneratorFunction(expr)) {
+      const functionObject = dynamicFunctionObject(builder, selfV, signature);
+      lowerGeneratorClosureStart(body.statements, selfV, functionObject, innerCx);
+    } else lowerStatementList(body.statements, innerCx);
   }
 
   return builder.finish(closureSubtype);
 }
 
-/** (#8123) `generator-closures.ts`: the closure's entry is done; its body is the generator unit's. */
-function lowerGeneratorClosureStart(expr: ts.FunctionExpression, self: IrValueId, cx: LowerCtx): void {
-  const functionObject = functionObjects.functionObjectDynamicValue(self, expr, functionObjectLoweringHost(cx));
-  generatorClosures.lowerGeneratorClosureStart(expr, self, functionObject, cx, {
+/** (#8123, #8124) `generator-closures.ts`: the entry is bound; the body is the generator unit's. */
+function lowerGeneratorClosureStart(
+  statements: readonly ts.Statement[],
+  self: IrValueId | undefined,
+  functionObject: IrValueId,
+  cx: LowerCtx,
+): void {
+  generatorClosures.lowerGeneratorClosureStart(statements, self, functionObject, cx, {
     bodyContext: (builder, scope, funcName) => ({ ...cx, builder, scope, funcName, funcKind: "generator" }),
     storeSlot: (binding, body) => lowerMutableParameterStorage(binding, body, body.funcName, body.scope, body.builder),
     lowerStatements: lowerStatementList,
