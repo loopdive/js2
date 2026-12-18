@@ -108,17 +108,17 @@ issue test.
 
 ## Result
 
-Census (`prepared-census.mts --harness real`), base `origin/main` `da995e6f` vs this branch, 2026-12-18:
+Census (`prepared-census.mts --harness real --jobs 1`), base `origin/main` `da995e6f` vs this branch after the review
+fixes (2026-12-18):
 
 | set | base pass | branch pass | pass → not-pass |
 |---|---|---|---|
 | family (220 files above) | 70 | 135 | 0 |
 | ES5 guard (`/home/user/js2/.tmp/es5/es5-guard1500.txt`, base `main.jsonl`) | 1,257 | 1,270 | 0 |
-| ES2015 guard (`es2015-guard600.txt`, base `es2015-base600.jsonl`) | 327 | 328 | 0 |
+| ES2015 guard (`es2015-guard600.txt`, base `es2015-base600.jsonl`) | 327 | 341 | 0 |
 
-The box was loaded (load ~18) and two guard runs overlapped: 49 guard rows first came out `timeout` / `child
-exited`; rerun alone (`--jobs 1 --timeout-s 300`) all 49 pass. A 6-file TypedArray sample run side by side on base and
-branch showed the same noise on both.
+The box was loaded (load ~18, three census runs side by side). 8 ES2015 TypedArray rows first came out `census
+timeout`; rerun alone (`--timeout-s 300`) all 8 pass.
 
 Test: `tests/issue-8135-prepared-with-object-environment.test.ts` (3 cases, Node agreement).
 
