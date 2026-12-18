@@ -31,8 +31,8 @@ Consequences:
   opportunistically: removing it needs its own reviewed change. Until then,
   keep gc output byte-identical when you change shared code.
 - **One native semantic core (#6708).** Every environment compiles with the
-  same Wasm-native core. A JS environment adds only the value adapter, explicit
-  platform capabilities and named opt-in accelerators (`--host-accelerator`).
+  same Wasm-native core. (The JS environment's value adapter and host
+  accelerators left main with #8057; branch `js-host-mode` keeps them.)
   No new feature may depend on a host semantic import.
 - The old direct-AST path is frozen: new language features and semantic fixes
   go in the IR or the shared runtime
@@ -372,17 +372,16 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 
 ## CLI Flags
 
-- `--target <t>` — the output target: `standalone` (default since #8089), `wasi`, `linear`; the JS-host targets `web`, `node`, `deno` and `gc` are still accepted until they leave main (#8057, kept on branch `js-host-mode`)
+- `--target <t>` — the output target: `standalone` (default since #8089), `wasi`, `linear`; the JS-host targets `web`, `node`, `deno` and `gc` (and `--allow-fs`, `--host-accelerator`) are compile errors naming branch `js-host-mode` (#8110)
 - `--target wasi` — emit WASI Preview 1 imports (fd_write, proc_exit) instead of JS host
 - `--standalone` — shorthand for `--target standalone` (the default): pure WasmGC, no JS host, no WASI
 - `--optimize` / `-O` — run Binaryen wasm-opt on compiled binary
 - `--wit` — generate WIT interface file for Component Model
 - `--utf8-storage` — dual i8/i16 string storage; implies `nativeStrings` on the WasmGC backend
-- `--host-accelerator <name>` — in a JS environment, use the host engine's implementation for one semantic family (`regexp`, `date`, `intl`; repeatable) instead of the native one; a compile error with `--target standalone`/`wasi`
 
 `nativeStrings` (WasmGC i16 arrays instead of `wasm:js-string`) is a compile
 option, not a CLI flag: `--standalone` and `--target standalone`/`wasi` turn it
-on, `--utf8-storage` implies it, and on the JS target it is always on.
+on, and `--utf8-storage` implies it.
 `src/cli.ts` (`--help`) is the authority for the flag list;
 `scripts/check-claude-md-paths.mjs` fails when a flag named here is not parsed
 there.

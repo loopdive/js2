@@ -98,6 +98,7 @@ export interface SourceUnitLowering {
   readonly literalCode: Pick<
     LiteralDynamicCodeReceipt,
     | "evalCalls"
+    | "syntaxErrorEvalSites"
     | "functionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
@@ -221,6 +222,7 @@ function lowerUnitOnce(
         })),
       };
     },
+    literalEvalThrows: (call) => lowering.literalCode.syntaxErrorEvalSites.has(call),
     literalFunctionUnit: (site) => {
       const source = lowering.literalCode.functionSites.get(site);
       return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));

@@ -164,6 +164,13 @@ interface ProgramLane {
   readonly stringTyped?: (node: ts.Expression) => boolean;
 }
 
+/** (#8139) A `yield*` of a sync generator. */
+function isSyncDelegation(node: ts.Node): boolean {
+  if (!ts.isYieldExpression(node) || node.asteriskToken === undefined) return false;
+  const fn = ts.findAncestor(node.parent, ts.isFunctionLike);
+  return fn !== undefined && isSyncGeneratorFunction(fn);
+}
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -187,6 +194,7 @@ export function programObjects(
   let functions = readsDeclarationValue;
   let namesSymbol = false;
   let iteratorKey = false;
+  let delegatesYield = false;
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
   const gatedMethodValues = new Map<string, readonly RealmFamily[]>();
@@ -306,6 +314,7 @@ export function programObjects(
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator");
+    delegatesYield ||= generatorObjects && isSyncDelegation(node);
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
@@ -454,6 +463,7 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(reflectLists ? { reflectLists: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
+    ...(delegatesYield ? { delegatesYield: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,

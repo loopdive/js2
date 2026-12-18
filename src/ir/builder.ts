@@ -27,6 +27,7 @@ import {
   IrFunction,
   IrGlobalRef,
   IrInstr,
+  IrInstrGenYield,
   IrLabelId,
   IrObjectShape,
   IrParam,
@@ -1683,9 +1684,18 @@ export class IrFunctionBuilder {
     return this.emitGenSuspend((result, resultType) => ({ kind: "gen.start", operand: fn, result, resultType }));
   }
 
-  /** (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends. */
-  emitGenYield(operand: IrValueId): IrValueId {
-    return this.emitGenSuspend((result, resultType) => ({ kind: "gen.yield", operand, result, resultType }));
+  /**
+   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends. (#8139) With `delegation`, the
+   * yield of a `yield*`, which writes how it was resumed to the delegation's slots instead.
+   */
+  emitGenYield(operand: IrValueId, delegation?: IrInstrGenYield["delegation"]): IrValueId {
+    return this.emitGenSuspend((result, resultType) => ({
+      kind: "gen.yield",
+      operand,
+      ...(delegation ? { delegation } : {}),
+      result,
+      resultType,
+    }));
   }
 
   private emitGenSuspend(instr: (result: IrValueId, resultType: IrType) => IrInstr): IrValueId {
@@ -1697,20 +1707,6 @@ export class IrFunctionBuilder {
     this.valueTypes.set(result, resultType);
     this.pushInstr(instr(result, resultType));
     return result;
-  }
-
-  /**
-   * Slice 7b (#1169f): emit a `gen.yieldStar` instr — drain the inner
-   * iterable into the outer generator's buffer via
-   * `__gen_yield_star(buf, inner)`. The caller MUST coerce `inner` to
-   * externref upstream (e.g. via `emitCoerceToExternref`) — the host
-   * import expects an externref in arg position 1.
-   */
-  emitGenYieldStar(inner: IrValueId): void {
-    if (this.funcKind !== "generator") {
-      throw new Error(`IrFunctionBuilder: emitGenYieldStar requires funcKind=generator (${this.id.name})`);
-    }
-    this.pushInstr({ kind: "gen.yieldStar", inner, result: null, resultType: null });
   }
 
   private requireBlock(): OpenBlock {

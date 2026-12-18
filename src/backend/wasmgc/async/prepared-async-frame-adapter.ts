@@ -353,7 +353,8 @@ export function emitPreparedIrGeneratorFrame(
   const m = frameValues(currentRuntime.plan, resources);
   const states = frameStates(m, currentRuntime, resources, (term, edge) => {
     const yielded = planSuspendOperand("generator", term, (cause) => fail(`${cause} suspend`));
-    return { ...edge, yielded: m.get(Number(yielded), ext) };
+    const delegated = term.cause === "yield" && term.delegated;
+    return { ...edge, yielded: m.get(Number(yielded), ext), ...(delegated ? { delegated } : {}) };
   });
   return emitPreparedGeneratorFrame(
     { owner: fn.unitId, handlers: [], values: m.layouts, states },

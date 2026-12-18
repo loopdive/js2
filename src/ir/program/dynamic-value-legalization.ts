@@ -73,6 +73,7 @@ import {
   IR_DYN_FOR_OF_ARRAY,
   IR_DYN_ITERATOR_CLOSE,
   IR_DYN_ITERATOR_CLOSE_THROW,
+  IR_DYN_ITERATOR_DELEGATE,
   IR_DYN_ITERATOR_OPEN,
   IR_DYN_ITERATOR_STEP,
   IR_DYN_ITERATOR_VALUE,
@@ -81,6 +82,7 @@ import {
 import {
   dynamicIteratorClose,
   dynamicIteratorCloseThrow,
+  dynamicIteratorDelegate,
   dynamicIteratorOpen,
   dynamicIteratorStep,
   dynamicIteratorValue,
@@ -203,6 +205,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ITERATOR_VALUE, dynamicIteratorValue],
   [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],
   [IR_DYN_ITERATOR_CLOSE_THROW, dynamicIteratorCloseThrow],
+  [IR_DYN_ITERATOR_DELEGATE, dynamicIteratorDelegate],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],

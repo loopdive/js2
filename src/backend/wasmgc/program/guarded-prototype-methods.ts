@@ -17,6 +17,8 @@ interface Carrier {
   readonly type: number;
   readonly field: number;
 }
+const privateTags = new WeakMap<Instr, Carrier & { tag: number }>();
+export const privateMethodTag = (allocation: Instr) => privateTags.get(allocation);
 type MethodTarget = Resources["targets"][number];
 
 interface MethodPlan {
@@ -205,10 +207,9 @@ export function guardSourceEntries<M extends PhysicalModuleStorage>(
         plan,
         variants,
       });
-      replacements.set(allocation, [
-        { op: "i32.const", value: index },
-        { ...allocation, typeIdx: carrier.type },
-      ]);
+      const taggedAllocation = { ...allocation, typeIdx: carrier.type };
+      privateTags.set(taggedAllocation, { ...carrier, tag: index });
+      replacements.set(allocation, [{ op: "i32.const", value: index }, taggedAllocation]);
     }
   }
   if (!replacements.size) return mod;

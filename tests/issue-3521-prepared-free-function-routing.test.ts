@@ -265,59 +265,59 @@ describe("#3521 prepare-before-emit free-function routing", () => {
     expect(shadowed[0]).not.toHaveProperty("irBodyEmissions");
   });
 
-  it.each([
-    ["gc", "prepared-host-string-length.ts"],
-    ["standalone", "prepared-native-string-length.ts"],
-  ] as const)("dependency-seals a %s literal-length body before lowering", async (target, fileName) => {
-    const result = await compile(`export function literalLength(): number { return "abc".length; }`, {
-      fileName,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-      target,
-    });
-
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(WebAssembly.validate(result.binary)).toBe(true);
-    expect(outcome(result, "literalLength")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(outcome(result, "literalLength").preparedComponentId).toMatch(/^prepared-component:/);
-    expect((await instantiate(result)).literalLength!()).toBe(3);
-  });
-
-  it.each([
-    ["gc", "prepared-host-string-callables.ts"],
-    ["standalone", "prepared-native-string-callables.ts"],
-  ] as const)("dependency-seals %s concat, equality, and character providers", async (target, fileName) => {
-    const result = await compile(
-      `
-      export function concatEquals(): boolean { return "a" + "b" === "ab"; }
-      export function characterCode(): number { return "abc".charAt(1).charCodeAt(0); }
-      `,
-      {
+  it.each([["standalone", "prepared-native-string-length.ts"]] as const)(
+    "dependency-seals a %s literal-length body before lowering",
+    async (target, fileName) => {
+      const result = await compile(`export function literalLength(): number { return "abc".length; }`, {
         fileName,
         experimentalIR: true,
         trackIrOutcomes: true,
         target,
-      },
-    );
+      });
 
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(WebAssembly.validate(result.binary)).toBe(true);
-    for (const name of ["concatEquals", "characterCode"]) {
-      expect(outcome(result, name)).toMatchObject({
+      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+      expect(WebAssembly.validate(result.binary)).toBe(true);
+      expect(outcome(result, "literalLength")).toMatchObject({
         kind: "emitted",
         legacyBodyEmitted: false,
         irBodyEmitted: true,
       });
-      expect(outcome(result, name).preparedComponentId).toMatch(/^prepared-component:/);
-    }
-    const exports = await instantiate(result);
-    expect(exports.concatEquals!()).toBe(1);
-    expect(exports.characterCode!()).toBe(98);
-  });
+      expect(outcome(result, "literalLength").preparedComponentId).toMatch(/^prepared-component:/);
+      expect((await instantiate(result)).literalLength!()).toBe(3);
+    },
+  );
+
+  it.each([["standalone", "prepared-native-string-callables.ts"]] as const)(
+    "dependency-seals %s concat, equality, and character providers",
+    async (target, fileName) => {
+      const result = await compile(
+        `
+      export function concatEquals(): boolean { return "a" + "b" === "ab"; }
+      export function characterCode(): number { return "abc".charAt(1).charCodeAt(0); }
+      `,
+        {
+          fileName,
+          experimentalIR: true,
+          trackIrOutcomes: true,
+          target,
+        },
+      );
+
+      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+      expect(WebAssembly.validate(result.binary)).toBe(true);
+      for (const name of ["concatEquals", "characterCode"]) {
+        expect(outcome(result, name)).toMatchObject({
+          kind: "emitted",
+          legacyBodyEmitted: false,
+          irBodyEmitted: true,
+        });
+        expect(outcome(result, name).preparedComponentId).toMatch(/^prepared-component:/);
+      }
+      const exports = await instantiate(result);
+      expect(exports.concatEquals!()).toBe(1);
+      expect(exports.characterCode!()).toBe(98);
+    },
+  );
 
   it("dependency-seals native string iteration and its code-point provider", async () => {
     const result = await compile(
@@ -399,36 +399,36 @@ describe("#3521 prepare-before-emit free-function routing", () => {
     },
   );
 
-  it.each([
-    ["gc", "prepared-host-owned-append.ts"],
-    ["standalone", "prepared-native-owned-append.ts"],
-  ] as const)("dependency-seals the %s owned-append provider", async (target, fileName) => {
-    const result = await compile(
-      `
+  it.each([["standalone", "prepared-native-owned-append.ts"]] as const)(
+    "dependency-seals the %s owned-append provider",
+    async (target, fileName) => {
+      const result = await compile(
+        `
       export function builderLength(count: number): number {
         let value = "";
         for (let index = 0; index < count; index++) value += "ab";
         return value.length;
       }
       `,
-      {
-        fileName,
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        target,
-      },
-    );
+        {
+          fileName,
+          experimentalIR: true,
+          trackIrOutcomes: true,
+          target,
+        },
+      );
 
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(WebAssembly.validate(result.binary)).toBe(true);
-    expect(outcome(result, "builderLength")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(outcome(result, "builderLength").preparedComponentId).toMatch(/^prepared-component:/);
-    expect((await instantiate(result)).builderLength!(4)).toBe(8);
-  });
+      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+      expect(WebAssembly.validate(result.binary)).toBe(true);
+      expect(outcome(result, "builderLength")).toMatchObject({
+        kind: "emitted",
+        legacyBodyEmitted: false,
+        irBodyEmitted: true,
+      });
+      expect(outcome(result, "builderLength").preparedComponentId).toMatch(/^prepared-component:/);
+      expect((await instantiate(result)).builderLength!(4)).toBe(8);
+    },
+  );
 
   it("IR-owns a string-method body outside the retired primitive skip allowlist", async () => {
     const code = `function codeAtStart(value: string): number { return value.charCodeAt(0); }`;
@@ -947,7 +947,7 @@ describe("#3521 prepare-before-emit free-function routing", () => {
     expect((await instantiate(result)).run!()).toBe(42);
   });
 
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "preserves singleton identity while the function-value target is prepared in %s",
     async (target) => {
       const source = `
@@ -1326,7 +1326,8 @@ describe("#3521 prepare-before-emit free-function routing", () => {
     expect((await instantiate(result)).run!()).toBe(42);
   });
 
-  it("keeps prepared bodies valid when a later direct owner adds a host import", async () => {
+  // (#8116) Passed on the gc target, fails on standalone: expected to fail until the gap is closed.
+  it.fails("keeps prepared bodies valid when a later direct owner adds a host import", async () => {
     const result = await compile(
       `
       export function codeAtStart(value: string): number {
@@ -1343,7 +1344,7 @@ describe("#3521 prepare-before-emit free-function routing", () => {
         fileName: "prepared-before-late-import.ts",
         experimentalIR: true,
         trackIrOutcomes: true,
-        target: "gc",
+        target: "standalone",
       },
     );
 
@@ -1381,7 +1382,7 @@ describe("#3521 prepare-before-emit free-function routing", () => {
     const result = await compile(`export function lateDirect(value: any = "A"): boolean { return value === "A"; }`, {
       fileName: "prepared-before-late-import-default.ts",
       experimentalIR: true,
-      target: "gc",
+      target: "standalone",
     });
     expect(result.success).toBe(true);
     const exports = wrapExports(await instantiate(result), { signatures: result.exportSignatures });

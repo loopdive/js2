@@ -52,6 +52,8 @@ export interface PreparedFrameAwait extends PreparedFrameSuspendEdge {
 /** A generator suspend: a yield's value, or (#8038) the start suspend's function object. */
 export interface PreparedFrameYield extends PreparedFrameSuspendEdge {
   readonly yielded: PreparedFrameOperation;
+  /** (#8139) A `yield*`'s yield of its inner iterator's result object (`STEP_COMPLETION`). */
+  readonly delegated?: true;
 }
 export type PreparedFrameTerminator<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> =
   | S

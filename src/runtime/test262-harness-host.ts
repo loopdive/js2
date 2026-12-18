@@ -17,8 +17,7 @@
  *
  * Lives outside `src/runtime.ts` on purpose — see #4395's host-import migration
  * ratchet, which holds that file and the eight owned adapters at a fixed size.
- * If this module should be counted by that ratchet, add it to `ownedAdapterPaths`
- * in `scripts/check-host-import-policy.ts`.
+ * (That ratchet's script left with the JS host mode, #8110.)
  */
 
 /**
