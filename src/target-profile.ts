@@ -177,9 +177,9 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
         : "gc";
   if (input.target === "gc") throw jsHostModeRemovedError('Compile option target: "gc"');
   const target = input.target ?? projected ?? DEFAULT_COMPILE_TARGET;
+  if (target === "gc") throw jsHostModeRemovedError("Codegen option standalone: false");
   const backend: CompileBackend = target === "linear" ? "linear" : "wasmgc";
-  const environment: CompileEnvironment =
-    target === "gc" ? "javascript" : target === "wasi" ? "wasi" : target === "standalone" ? "none" : "unknown";
+  const environment: CompileEnvironment = target === "wasi" ? "wasi" : target === "standalone" ? "none" : "unknown";
 
   // Preserve #1524's exact compatibility rule: WASI enables the env-import
   // gate unless explicitly disabled. Standalone owns a separate hard no-host
@@ -206,16 +206,7 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
   rejectHostAccelerators(input.hostAccelerators);
 
   const hostBridge = input.hostBridge ?? "auto";
-  const hostValueInterop: HostValueInteropPolicy =
-    hostBridge === "off"
-      ? "off"
-      : hostBridge === "always"
-        ? environment === "javascript"
-          ? "required"
-          : "enabled"
-        : environment === "javascript"
-          ? "required"
-          : "off";
+  const hostValueInterop: HostValueInteropPolicy = hostBridge === "always" ? "enabled" : "off";
 
   // (#5385 S5, #6708 S6, #6979 S7) The regime is the only semantic
   // implementation on WasmGC: standalone, the JavaScript environment with or
