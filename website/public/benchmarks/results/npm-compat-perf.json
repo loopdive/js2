@@ -40,11 +40,11 @@
   {
     "name": "clsx · standalone · compile-time static",
     "path": "dist/clsx.mjs#standalone",
-    "wasmUs": 0.10201343071992947,
-    "jsUs": 0.012643603739103705,
-    "wasmStdUs": 0.0002657894998958903,
-    "jsStdUs": 0.00033885800804705823,
-    "ratioStd": 0.0033687026848621604,
+    "wasmUs": 0.09323817914564476,
+    "jsUs": 0.015908744702876544,
+    "wasmStdUs": 0.0009813267359596888,
+    "jsStdUs": 0.0004283204819342021,
+    "ratioStd": 0.005326965666967493,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [
@@ -60,11 +60,11 @@
   {
     "name": "clsx · standalone · runtime dynamic",
     "path": "dist/clsx.mjs#standaloneDynamic",
-    "wasmUs": 0.25485154920351805,
-    "jsUs": 0.04452447102659399,
-    "wasmStdUs": 0.0017832617076011955,
-    "jsStdUs": 0.000356042290960166,
-    "ratioStd": 0.002197526555229492,
+    "wasmUs": 0.2518321713176243,
+    "jsUs": 0.042066090005507775,
+    "wasmStdUs": 0.0032460875492707915,
+    "jsStdUs": 0.0008192540443905307,
+    "ratioStd": 0.0030311199763030498,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [
