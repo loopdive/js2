@@ -19699,6 +19699,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/realm-method.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/ir/program/dynamic-reflect.ts",
       "state": "clean",
       "layer": "ir-program"

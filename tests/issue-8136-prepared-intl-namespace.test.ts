@@ -6,8 +6,10 @@
 // are gated with `Intl`: a program that does not name it still answers a miss of `format` for certain. Constructing a
 // service is not modelled yet: it is the realm's named run-time abort. Each compile takes seconds, so the sub-checks
 // are batched.
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { INTL_ID } from "../src/shared/contracts/intl-services.js";
+import { NATIVE_INTRINSIC_SELECTORS, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -72,3 +74,49 @@ it(
   },
   SLOW,
 );
+
+it(
+  "each service prototype's own @@toStringTag answers Object.prototype.toString",
+  async () =>
+    agreesWithNode(
+      `var tag = Object.prototype.toString;
+var out = [tag.call(Intl), tag.call(Intl.Collator.prototype), tag.call(Intl.NumberFormat.prototype),
+  tag.call(Intl.DateTimeFormat.prototype), Intl.foo, "compare" in Intl.Collator.prototype].join();`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "a key of the current ECMA-402 the realm does not model aborts instead of answering undefined",
+  async () => {
+    for (const source of [
+      "var r = typeof Intl.PluralRules;",
+      "var r = typeof Intl.getCanonicalLocales;",
+      'var r = "formatToParts" in Intl.NumberFormat.prototype;',
+      "var r = Object.getOwnPropertyNames(Intl).length;",
+    ])
+      await abortsAtRunTime(source, runnerOptions());
+  },
+  SLOW,
+);
+
+it(
+  "calling a service without new stops at the realm's named abort",
+  async () => {
+    await abortsAtRunTime(
+      "var c = Intl.Collator();",
+      runnerOptions(),
+      "call through a value of a built-in the realm cannot call",
+    );
+  },
+  SLOW,
+);
+
+it("the Intl rows and selectors come last, so a program that does not name Intl compiles as before", () => {
+  const ids = NATIVE_REALM_CATALOG.intrinsics.map(({ heldWith }) => heldWith === INTL_ID);
+  expect(ids.slice(ids.indexOf(true)).every(Boolean)).toBe(true);
+  const selectors = NATIVE_INTRINSIC_SELECTORS.map((id) => id.includes("Intl"));
+  expect(selectors.slice(selectors.indexOf(true)).every(Boolean)).toBe(true);
+});

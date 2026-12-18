@@ -6,7 +6,7 @@
  * ({@link NATIVE_PROMISE_METHODS}), (#8096) `finally` too. (#8091) So do the statics of
  * {@link NATIVE_PROMISE_STATICS}; a call of any other is the realm's named run-time abort.
  */
-type Member = readonly [name: string, length: number, requires: readonly string[]];
+import type { RealmMethod as Member } from "./realm-method.js";
 
 const CAPABILITY = ["NewPromiseCapability", "Call"];
 const COMBINATOR = [...CAPABILITY, "GetPromiseResolve", "GetIterator", "IteratorStep", "Invoke"];

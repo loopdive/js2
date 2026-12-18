@@ -9,7 +9,7 @@
  * (#7354 M1, C3) Object.prototype's keys, and (#7561) the wrapper prototypes', are the realm catalog's
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
-import { INTL_ID } from "../../shared/contracts/intl-services.js";
+import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
   HOST_ONLY_GLOBAL_NAMES,
@@ -187,8 +187,10 @@ interface RealmFamilyNames {
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
- * with (`programObjects`), its methods (the row's properties) and, for an identity-only row (Math), the members the
- * realm models, one of which the source must name for the program to hold it. Its own @@toStringTag is its name.
+ * with (`programObjects`), its methods (the row's properties) and, for an identity-only row (`console`), the members
+ * the realm models, one of which the source must name for the program to hold it. (#8136) A row whose every initial
+ * key is known (%Intl%) is held wherever it is named: a read of a key it does not model aborts at run time. Its own
+ * @@toStringTag is its name.
  */
 export interface RealmObject {
   readonly name: string;
@@ -201,7 +203,8 @@ const realmObject = (name: string, family: RealmObject["family"]): RealmObject =
   const id = intrinsicId(name);
   const row = NATIVE_REALM_CATALOG.intrinsics.find((candidate) => candidate.id === id)!;
   const methods = [...stringKeys(row.properties.filter((p) => p.kind === "data" && p.value.kind === "intrinsic"))];
-  return { name, id, family, methods, modelled: row.identityOnly?.filter((key) => methods.includes(key)) };
+  const modelled = row.initialStringKeys ? undefined : row.identityOnly?.filter((key) => methods.includes(key));
+  return { name, id, family, methods, modelled };
 };
 /** The realm's plain objects; a read of one's name is the realm's object where its family is held. */
 export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
@@ -211,6 +214,9 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
   realmObject("Reflect", "reflect"),
   realmObject("Intl", "intl"),
 ];
+/** The catalog ids of the rows that come with the intrinsic `id` (`heldWith`). */
+export const rowsHeldWith = (id: string): readonly string[] =>
+  NATIVE_REALM_CATALOG.intrinsics.filter(({ heldWith }) => heldWith === id).map((row) => row.id);
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
@@ -445,9 +451,7 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray" | "intl";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
-  ...NATIVE_REALM_CATALOG.intrinsics
-    .filter(({ heldWith }) => heldWith === INTL_ID)
-    .map(({ id }): [string, GatedFamily[]] => [id, ["intl"]]),
+  ...rowsHeldWith(INTL_ID).map((id): [string, GatedFamily[]] => [id, ["intl"]]),
   [intrinsicId("Reflect"), ["reflect"]],
   [intrinsicId("Proxy"), ["proxy"]],
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
@@ -502,10 +506,13 @@ export const realmGlobalMayHold = (name: string): boolean =>
     OBJECT_PROTOTYPE_KEYS.has(name) ||
     Object.hasOwn(Object.prototype, name));
 
-/** (#8045) The provided and realm globals a standalone realm's global object has. */
-const STANDALONE_GLOBAL_NAMES = [...new Set([...REALM_GLOBAL_NAMES, ...PROVIDED_GLOBAL_NAMES])].filter(
-  (name) => !isUnheldGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name),
-);
+/**
+ * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global
+ * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put.
+ */
+const STANDALONE_GLOBAL_NAMES = [
+  ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => name !== INTL_NAMESPACE), ...PROVIDED_GLOBAL_NAMES]),
+].filter((name) => !isUnheldGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name));
 
 /**
  * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one

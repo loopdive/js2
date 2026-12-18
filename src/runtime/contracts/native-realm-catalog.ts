@@ -16,6 +16,7 @@ import {
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
+import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
 import {
   INTL_NAMESPACE,
   INTL_SERVICES,
@@ -23,6 +24,7 @@ import {
   INTL_SERVICE_REQUIRES,
   INTL_SERVICE_STATICS,
   INTL_ID,
+  INTL_KEYS,
   intlBoundGetterId,
   intlServicePath,
   type IntlServiceName,
@@ -203,7 +205,6 @@ function callable(
     ],
   };
 }
-type Method = readonly [name: string, length: number, requires: readonly string[]];
 const objectStatics: readonly Method[] = [
   ["assign", 2, ["ToObject", "OwnPropertyKeys", "GetOwnProperty", "Get", "Set"]],
   ["create", 2, ["OrdinaryObjectCreate", "ObjectDefineProperties"]],
@@ -1063,7 +1064,6 @@ const originalValueIntrinsics: readonly string[] = [
   ...GENERATOR_OBJECT_IDS,
   ...GENERATOR_METHOD_IDS,
   ...promiseRows().map(({ id }) => id),
-  ...intlRows().map(({ id }) => id),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -1156,15 +1156,13 @@ function familyPrototype(
     properties,
   };
 }
-/** The identity-only constructor `name` of a family whose prototype is {@link familyPrototype}'s, with its `statics`. */
-function familyConstructor(
-  name: string,
-  length: number,
-  requires: readonly string[],
-  statics: readonly Method[] = [],
-  initialName = name,
-) {
+/**
+ * The identity-only constructor `name` of a family whose prototype is {@link familyPrototype}'s, with its `statics`.
+ * Its initial name is its path's last part (`Collator` for `Intl.Collator`).
+ */
+function familyConstructor(name: string, length: number, requires: readonly string[], statics: readonly Method[] = []) {
   const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
+  const initialName = name.slice(name.lastIndexOf(".") + 1);
   return {
     ...callable(
       id,
@@ -1305,11 +1303,10 @@ function familyRows(
   statics: readonly Method[],
   methods: readonly Method[],
   getters: readonly (readonly [name: string, id: string, requires: readonly string[]])[] = [],
-  initialName: string = name,
 ): NativeRealmIntrinsic[] {
   const [id, prototype] = [`%${name}%`, `${name}.prototype`];
   return [
-    familyConstructor(name, length, requires, statics, initialName),
+    familyConstructor(name, length, requires, statics),
     familyPrototype(name, {}, [
       reference("constructor", id),
       ...methodProperties(prototype, methods),
@@ -1325,26 +1322,37 @@ function familyRows(
 }
 /**
  * ECMA-402 §8: %Intl%, holding each service constructor (`intl-services.ts`) in `familyRows`' shape; its bound
- * function's accessor is the service's getter. Every Intl row comes with the namespace.
+ * function's accessor is the service's getter. Every Intl row comes with the namespace. Where the current ECMA-402
+ * gives the namespace or a prototype more keys than the realm models, a read of one of them aborts (`regexpRows`).
  */
 function intlRows(): NativeRealmIntrinsic[] {
+  const modelled = INTL_SERVICES.map(({ name }) => name);
   const namespace = plainObjectRows({
     name: INTL_NAMESPACE,
     methods: [],
     constants: INTL_SERVICES.map(({ name }) => reference(name, intrinsicId(intlServicePath(name)))),
+    identityOnly: modelled,
+    initialStringKeys: INTL_KEYS,
     tagged: true,
   });
-  const services = INTL_SERVICES.flatMap(({ name, methods, bound }) => {
-    const [ctor, ...rows] = familyRows(
-      intlServicePath(name),
+  const services = INTL_SERVICES.flatMap((service) => {
+    const getter = [service.bound, intlBoundGetterId(service), ["RequireInternalSlot", "BoundFunctionCreate"]] as const;
+    const [ctor, prototype, ...rows] = familyRows(
+      intlServicePath(service.name),
       INTL_SERVICE_LENGTH,
       INTL_SERVICE_REQUIRES,
       INTL_SERVICE_STATICS,
-      methods,
-      [[bound, intlBoundGetterId(name), ["RequireInternalSlot", "BoundFunctionCreate"]]],
-      name,
+      service.methods,
+      [getter],
     );
-    return [{ ...ctor!, identityOnly: [...ctor!.identityOnly!, ...INTL_SERVICE_STATICS.map(([key]) => key)] }, ...rows];
+    const keys = prototype!.properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
+    return [
+      { ...ctor!, identityOnly: [...ctor!.identityOnly!, ...INTL_SERVICE_STATICS.map(([key]) => key)] },
+      service.unmodelled.length === 0
+        ? prototype!
+        : { ...prototype!, identityOnly: keys, initialStringKeys: [...keys, ...service.unmodelled] },
+      ...rows,
+    ];
   });
   // No service function has an algorithm yet: each is a function object whose call is the realm's named abort.
   return [...namespace, ...services].map((row) => ({
@@ -1766,7 +1774,6 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bigintRows(),
     ...symbolRows(),
     ...promiseRows(),
-    ...intlRows(),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
     ...generatorRows(),
@@ -1780,6 +1787,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ),
     ...typedArrayRows(),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
+    // (#8136) Last, so no earlier row moves.
+    ...intlRows(),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -1865,6 +1874,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   // (#8126) Appended, so no earlier selector moves.
   ...COLLECTION_ITERATOR_KINDS.flatMap((kind) => [iteratorPrototypeId(kind), iteratorNextId(kind)]),
+  // (#8136) Appended, so no earlier selector moves.
+  ...intlRows().map(({ id }) => id),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
