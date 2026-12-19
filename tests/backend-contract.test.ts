@@ -3,7 +3,7 @@
 // #3029-S1/S4 + #3030-T1 — backend-contract + IR-interchange freeze smoke.
 //
 // The COMPILE-TIME conformance proof lives in
-// src/experimental/contract-conformance.ts (tsc-checked via `pnpm run
+// src/ir/backend/contract-conformance.ts (tsc-checked via `pnpm run
 // typecheck`; vitest does not typecheck). This file exercises the runtime
 // behaviors the freeze pins down:
 //   - the stub ModuleAssembler's index-identity protocol (invariants A1–A5),
@@ -17,7 +17,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { StubModuleAssembler, emittersConform, makeStubBackend } from "../src/experimental/contract-conformance.js";
+import { sideBackendEmittersConform } from "../src/experimental/side-backend-conformance.js";
+import { StubModuleAssembler, emittersConform, makeStubBackend } from "../src/ir/backend/contract-conformance.js";
 import { legalityFor } from "../src/ir/backend/contract.js";
 import { IR_FORMAT_VERSION } from "../src/ir/contract.js";
 import type { TypeHandle } from "../src/ir/types.js";
@@ -84,6 +85,7 @@ describe("ModuleAssembler index identity (#3029-S4 invariants)", () => {
 describe("five-part contract surface (#3029-S1)", () => {
   it("compile-time emitter conformance is banked", () => {
     expect(emittersConform).toBe(true);
+    expect(sideBackendEmittersConform).toBe(true);
   });
 
   it("the stub backend assembles all five parts and its emitter drives a foreign sink", () => {

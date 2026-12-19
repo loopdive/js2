@@ -260,6 +260,12 @@ jobs:
         # below both (src/shared/, src/ir/).
         run: pnpm run check:prepared-closure
 
+      - name: Experimental-folder isolation gate (#8180)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
+        # Nothing under src/ outside src/experimental/ imports it, type-only
+        # imports included: side backends kept there are not product code.
+        run: pnpm run check:experimental-isolation
+
       - name: Import-cycle ratchet (#6797)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
         # codegen, ir and frontend form one ~700-file strongly-connected

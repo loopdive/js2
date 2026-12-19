@@ -62,7 +62,7 @@ Rules the stack implies:
 > [`src/ir/backend/contract.ts`](../../src/ir/backend/contract.ts) declares
 > the five interfaces (ModuleAssembler invariants A1–A7 inline);
 > [`src/ir/backend/README.md`](../../src/ir/backend/README.md) is the
-> ownership/rules README; `src/experimental/contract-conformance.ts` is the
+> ownership/rules README; `src/ir/backend/contract-conformance.ts` is the
 > tsc-enforced conformance skeleton.
 
 A backend — WasmGC, linear, bytecode, or a future MLIR/Cranelift lowering —

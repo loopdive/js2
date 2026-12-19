@@ -179,3 +179,13 @@ Drop the `it.fails` with each fix.
 - `tests/ir-scaffold.test.ts` (1)
 - `tests/issue-1182.test.ts` (10, two loops over the same five cases)
 - `tests/issue-1372-ir-destructuring-params.test.ts` (1)
+
+## Added 2026-12-19 by #8180
+
+10 more cases in 4 files, red on main `8be6e50e` (Node 22, 2026-12-19) and found when the side-backend move
+([#8180](./8180-side-backends-to-src-experimental.md)) repointed their imports. Same marking, same plan.
+
+- `tests/issue-3288.test.ts` (4)
+- `tests/issue-3499-porffor-typed-bitwise-composites.test.ts` (2)
+- `tests/issue-3500-linear-ir-recursive-call-graph-type-evidence.test.ts` (3, one loop)
+- `tests/issue-3502-string-contract.test.ts` (1)
