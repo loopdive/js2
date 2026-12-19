@@ -119,6 +119,9 @@ New passes: the 17 ToPrimitive-of-an-array files (`String(new Array(…))`, `sub
 `harness/compare-array-{different-elements,different-length,same-elements-different-order}` (String as a callback),
 `Object/S15.2.1.1_A1_T{2,4,5}` and `Object/prototype/toLocaleString/S15.2.4.3_A{12,13}`.
 
+`tests/issue-7579-array-literals.test.ts`: five stale pins (aborts of computed Array.prototype member reads,
+for-of in a function, a refusal of `Array.of`; they fail on main too) became node-agreement checks.
+
 Remaining in the family (56, by first abort): 23 calls through a value (Date `getYear`/`setYear`/`getFullYear` 12,
 RegExp.prototype.toString through a String method on a RegExp `this` 3, a constructor read as `.constructor` and
 called or constructed 4, `localeCompare` 2, Array.prototype.toLocaleString 1, `Math.sin` as a value 1), 11
