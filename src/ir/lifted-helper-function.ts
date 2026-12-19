@@ -34,7 +34,7 @@ export interface LiftedFunctionHost extends IrLiftedFunctionArtifactOwner {
 /**
  * Lift `name`: a function of the named `parameters` and of `resultTypes`, whose one block `fill` writes and whose
  * answer are the values `fill` returns. With `closure` it is that closure signature's function (it takes `__self`
- * first); without, a plain function a unit calls directly.
+ * first, and (#8167) has `captureFieldTypes`); without, a plain function a unit calls directly.
  */
 export function liftFunction(
   cx: LiftedFunctionHost,
@@ -43,10 +43,11 @@ export function liftFunction(
   resultTypes: readonly IrType[],
   fill: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => readonly IrValueId[],
   closure?: IrClosureSignature,
+  captureFieldTypes: readonly IrType[] = [],
 ): IrFuncRef {
   const lower = (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) =>
     builder.terminate({ kind: "return", values: fill(builder, args, self) });
-  return irUnitFuncRef(liftSourceBody(cx, name, parameters, resultTypes, lower, closure));
+  return irUnitFuncRef(liftSourceBody(cx, name, parameters, resultTypes, lower, closure, captureFieldTypes));
 }
 
 /**
@@ -60,6 +61,7 @@ export function liftSourceBody(
   resultTypes: readonly IrType[],
   lower: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => void,
   closure?: IrClosureSignature,
+  captureFieldTypes: readonly IrType[] = [],
 ): IrFunction {
   const identity = allocateLiftedFunctionArtifact(cx, () => name);
   recordLiftedUnitProvenance(identity, cx);
@@ -72,7 +74,7 @@ export function liftSourceBody(
   const lifted = builder.finish(
     closure && {
       signature: closure,
-      captureFieldTypes: [],
+      captureFieldTypes: [...captureFieldTypes],
       parameters: { kind: "fixed", count, publicLength: count },
     },
   );

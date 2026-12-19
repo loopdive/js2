@@ -5,6 +5,7 @@ import {
   BFN_ID_FIELD_IDX,
   CLOSURE_ARITY_FIELD_IDX,
   CLOSURE_BAG_FIELD_IDX,
+  DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD,
   CLOSURE_FUNC_FIELD_IDX,
 } from "./closure-layouts.js";
 import {
@@ -92,6 +93,11 @@ export interface BuiltinFunctionBodyOperands extends Pick<
    * %GeneratorFunction.prototype% ({@link sourceClosurePrototype}).
    */
   readonly generatorFunctionPrototype?: number;
+  /**
+   * (#8167) Where the program defines derived classes: the type of a derived constructor's bag, which holds its
+   * [[Prototype]] ({@link sourceClosurePrototype}).
+   */
+  readonly derivedConstructorBag?: number;
 }
 export type BuiltinFunctionDefinition = { locals: LocalDef[]; body: Instr[] };
 /** (#7354 P1) A writable, non-enumerable, configurable data property's descriptor word, every field present. */
@@ -147,6 +153,13 @@ export function builtinFailure(d: BuiltinFunctionBodyOperands, ordinal = 0): Ins
 export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): Instr[] {
   return [get(local), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }];
 }
+/** The bag of the source closure an externref on the stack holds, as an anyref. */
+const closureBag = (d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx">): Instr[] => [
+  { op: "any.convert_extern" },
+  { op: "ref.cast", typeIdx: d.rootTypeIdx },
+  { op: "struct.get", typeIdx: d.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+  { op: "any.convert_extern" },
+];
 /** (#8038) Whether the source closure `closure` leaves is a generator function: its bag carries the brand. */
 export function isGeneratorFunction(
   d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx">,
@@ -154,10 +167,7 @@ export function isGeneratorFunction(
 ): Instr[] {
   return [
     ...closure,
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.rootTypeIdx },
-    { op: "struct.get", typeIdx: d.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
-    { op: "any.convert_extern" },
+    ...closureBag(d),
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
     flagsOf(d),
     { op: "i32.const", value: REALM_BRAND.generatorFunction },
@@ -166,10 +176,14 @@ export function isGeneratorFunction(
 }
 /**
  * (#7354 C) The [[Prototype]] of the source closure `closure` leaves, fixed at its creation: the realm's
- * Function.prototype, or (#8130) %GeneratorFunction.prototype% for a generator function.
+ * Function.prototype, or (#8130) %GeneratorFunction.prototype% for a generator function, or (#8167) for a derived
+ * class's constructor, its heritage, which its bag holds.
  */
 export function sourceClosurePrototype(
-  d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx" | "entries" | "generatorFunctionPrototype">,
+  d: Pick<
+    BuiltinFunctionBodyOperands,
+    "rootTypeIdx" | "objectTypeIdx" | "entries" | "generatorFunctionPrototype" | "derivedConstructorBag"
+  >,
   closure: readonly Instr[],
 ): Instr[] {
   const functionPrototype: Instr[] = [
@@ -177,17 +191,37 @@ export function sourceClosurePrototype(
     { op: "ref.as_non_null" },
     { op: "extern.convert_any" },
   ];
-  if (d.generatorFunctionPrototype === undefined) return functionPrototype;
+  const implicit: Instr[] =
+    d.generatorFunctionPrototype === undefined
+      ? functionPrototype
+      : [
+          ...isGeneratorFunction(d, closure),
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "externref" } },
+            then: [global(d.generatorFunctionPrototype)],
+            else: functionPrototype,
+          },
+        ];
+  if (d.derivedConstructorBag === undefined) return implicit;
+  const bag = [...closure, ...closureBag(d)];
   return [
-    ...isGeneratorFunction(d, closure),
+    ...bag,
+    { op: "ref.test", typeIdx: d.derivedConstructorBag },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
-      then: [global(d.generatorFunctionPrototype)],
-      else: functionPrototype,
+      then: [...derivedConstructorPrototype(d.derivedConstructorBag, bag)],
+      else: implicit,
     },
   ];
 }
+/** (#8167) The [[Prototype]] a derived constructor's bag (`bag`, an anyref) holds, its heritage. */
+export const derivedConstructorPrototype = (bagType: number, bag: readonly Instr[]): Instr[] => [
+  ...bag,
+  { op: "ref.cast", typeIdx: bagType },
+  { op: "struct.get", typeIdx: bagType, fieldIdx: DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD },
+];
 /** (#7354 C) `match`'s answer for a source closure: one ordinal after the builtin entries. */
 export function sourceClosureOrdinal(d: { readonly entries: readonly unknown[] }): number {
   return d.entries.length + 1;

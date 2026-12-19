@@ -555,7 +555,8 @@ import {
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
-import { bindEntryThis, callArgs, enterClosure, environmentRead, leadingNewTarget } from "./this-binding.js";
+import { bindEntryThis, callArgs, enterClosure, environmentRead, leadingEnvironment } from "./this-binding.js";
+import { derivedSuperCall, takesDerivedFrame } from "./derived-constructors.js";
 import type { TopLevelThisPlan } from "./this-binding.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./class-values.js";
 import { generatorHome, isSyncGeneratorFunction, type IrGeneratorLoweringOptions } from "./generator-selection.js";
@@ -2044,8 +2045,9 @@ export function lowerFunctionAstToIr(
     new Set(params.filter((param) => param.type.kind === "dynamic").map((param) => param.name)),
   );
 
-  // One scope map for params and let/const locals (the selector forbids shadowing), led by (#7844) `new.target`'s.
-  const scope = new Map<string, ScopeBinding>(leadingNewTarget(fn, options.resolver, builder));
+  // One scope map for params and let/const locals (the selector forbids shadowing), led by `leadingEnvironment`'s.
+  const derivedFrame = takesDerivedFrame(fn, options.constructorInitClassShape);
+  const scope = new Map<string, ScopeBinding>(leadingEnvironment(fn, options.resolver, builder, derivedFrame));
   const functionObject = generatorClosures.leadingFunctionObject(fn, builder);
   // #1370 Phase B: synthetic `__self` for instance methods. Must be the
   // first parameter so its SSA index matches the legacy `local 0` slot the
@@ -2123,9 +2125,9 @@ export function lowerFunctionAstToIr(
 
   const stmts = fn.body.statements;
   // Constructors, synchronous zero-result bodies and (#8038) a lowered generator's have valid empty
-  // completion. Value-returning and async contracts stay explicit.
+  // completion, as (#8167) a derived constructor's `undefined`. Value-returning and async contracts stay explicit.
   const emptyVoidBody = (returnType === null && !isAsync) || isGenerator;
-  if (!isCtor && !emptyVoidBody && stmts.length < 1) {
+  if (!isCtor && !emptyVoidBody && !derivedFrame && stmts.length < 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 expects at least 1 statement in ${name}`);
   }
 
@@ -2233,7 +2235,9 @@ export function lowerFunctionAstToIr(
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
   if (cx.argumentsFrame) cx.argumentsFrame.count ??= builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
-  if (options.ambientThisStrict !== undefined) bindEntryThis(scope, builder, options.ambientThisStrict);
+  // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
+  if (options.ambientThisStrict !== undefined && !derivedFrame)
+    bindEntryThis(scope, builder, options.ambientThisStrict);
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
@@ -7610,7 +7614,11 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // because `super` is a keyword, not an identifier the receiver-lowering can
   // handle. The `this` binding (the allocated subclass instance) and the parent
   // shape (`this` shape's `.parent`) drive the emitted `<parent>_init` call.
-  if (expr.expression.kind === ts.SyntaxKind.SuperKeyword) return lowerSuperConstructorCall(expr, cx);
+  if (expr.expression.kind === ts.SyntaxKind.SuperKeyword)
+    return (
+      derivedSuperCall(expr, cx.scope, cx.builder, (argument) => lowerDynamicStoreOperand(argument, cx)) ??
+      lowerSuperConstructorCall(expr, cx)
+    );
   // #5092 first: `Number(c ? 7 : true)` converts each concrete arm inside the
   // lazy `if`; the source-bound plan (#7106 lever B) sees only what it declined
   // — the same order as the selector's `preparedNumberConversionCall`.

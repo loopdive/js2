@@ -2391,6 +2391,14 @@
       "nextBoundary": "Frontend class values (#7840): ClassDefinitionEvaluation over the class's member units and their function objects; moves with function-declaration-values.ts."
     },
     {
+      "path": "src/ir/derived-constructors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend derived class construction (#8167): AST in (`super(…)` calls, a derived constructor's `this`), IR builder out, like its siblings class-values.ts and this-binding.ts; it reads from-ast's scope binding type and function-object-lowering's realm errors, so it is clean once from-ast's frontend half and those types live in their own modules."
+    },
+    {
       "path": "src/ir/annexb-block-function-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18740,6 +18748,11 @@
     },
     {
       "path": "src/ir/program/dynamic-function-operations.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-class-heritage.ts",
       "state": "clean",
       "layer": "ir-program"
     },

@@ -11,7 +11,7 @@ import {
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
-import { PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   beforeEffectiveWrite,
   abortWhereMarked,
@@ -73,6 +73,52 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
       { op: "any.convert_extern" },
       { op: "ref.cast", typeIdx: d.objectTypeIdx },
       { op: "call", funcIdx: d.createWithPrototype },
+    ],
+  };
+}
+
+/**
+ * (#8167) `js.object.set-prototype-link(object, prototype)`: the [[Prototype]] link of a fresh ordinary object, a
+ * derived class's `prototype` (ClassDefinitionEvaluation, §15.7.14 step 8). The caller passes an ordinary object of
+ * this realm, whose link it becomes, or else `null`: the known-null link, as `create-null` makes it.
+ */
+export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreateOperands): SourceObjectDefinition {
+  const object: Instr[] = [
+    { op: "local.get", index: 0 },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+  ];
+  const prototype: Instr[] = [{ op: "local.get", index: 1 }, { op: "any.convert_extern" }];
+  const linkFlags = (update: Instr[]): Instr[] => [
+    ...object,
+    ...object,
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+    ...update,
+    { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+  ];
+  const { nullPrototype } = flags;
+  return {
+    locals: [],
+    body: [
+      ...prototype,
+      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          ...object,
+          ...prototype,
+          { op: "ref.cast", typeIdx: d.objectTypeIdx },
+          { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.proto },
+          ...linkFlags([{ op: "i32.const", value: ~nullPrototype }, { op: "i32.and" }]),
+        ],
+        else: [
+          ...object,
+          { op: "ref.null", typeIdx: d.objectTypeIdx },
+          { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.proto },
+          ...linkFlags([{ op: "i32.const", value: nullPrototype }, { op: "i32.or" }]),
+        ],
+      },
     ],
   };
 }

@@ -5,7 +5,8 @@
 // expression is evaluated). Methods, constructors and implicit constructors compile through `lowerFunctionAstToIr` and
 // run as node runs them. What the step does not take is refused at select, by name: nesting, TDZ reads and the inner
 // name (#7842). (#7844) A call without `new` throws. (#7961) Accessors, static members and literal computed keys are
-// defined: tests/issue-7961-prepared-class-elements.test.ts.
+// defined: tests/issue-7961-prepared-class-elements.test.ts. (#8167) An `extends` clause is evaluated:
+// tests/issue-8167-ir-class-extends.test.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as directCalls from "../src/ir/program-source-direct-calls.js";
 import { agreesWithNode, preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
@@ -205,7 +206,11 @@ if (r === 7) throw 1;
   );
 
   it.each([
-    ["an extends clause", "class C extends Object { m() {} }\nnew C();", "evaluates its extends clause"],
+    [
+      "a realm built-in heritage other than Object (#8167)",
+      "class C extends Array { m() {} }\nnew C();",
+      "extends the realm global `Array`",
+    ],
     ["an exported class", "export class C { m() {} }", "is exported"],
   ])(
     "keeps refusing %s",

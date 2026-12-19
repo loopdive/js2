@@ -158,6 +158,10 @@ export function buildHintedDataGet(
         ...(d.generatorFunctionPrototype !== undefined
           ? [...objectField(OBJECT_FIELD.flags), n(REALM_BRAND.generatorFunction), { op: "i32.and" } as const, miss]
           : []),
+        // (#8167) Nor is a derived class's constructor's, its heritage: the full lookup walks there.
+        ...(d.derivedConstructorBag !== undefined
+          ? [get(base), { op: "ref.test", typeIdx: d.derivedConstructorBag } as const, miss]
+          : []),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },
         ...bag(parent.typeIdx),

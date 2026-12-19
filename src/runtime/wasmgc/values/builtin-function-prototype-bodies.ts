@@ -4,6 +4,7 @@ import {
   builtinUndefined,
   ensureBuiltinRealm,
   builtinFailure,
+  derivedConstructorPrototype,
   isGeneratorFunction,
   sourceClosureOrdinal,
   type BuiltinFunctionDefinition,
@@ -210,6 +211,23 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               [get(cursor), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }],
               d.rootTypeIdx,
             ),
+            // (#8167) A derived class's constructor links to its heritage, where the lookup continues.
+            ...(d.derivedConstructorBag === undefined
+              ? []
+              : ([
+                  get(bag),
+                  { op: "any.convert_extern" },
+                  { op: "ref.test", typeIdx: d.derivedConstructorBag },
+                  {
+                    op: "if",
+                    blockType: empty,
+                    then: [
+                      ...derivedConstructorPrototype(d.derivedConstructorBag, [get(bag), { op: "any.convert_extern" }]),
+                      set(cursor),
+                      { op: "br", depth: 3 },
+                    ],
+                  },
+                ] satisfies Instr[])),
             // (#8130) A generator function's parent is %GeneratorFunction.prototype%, probed in place ((#8138) its
             // storage alone where the realm seeded its shape whole); while its own link is unresolved, its parent is
             // Function.prototype, probed next.

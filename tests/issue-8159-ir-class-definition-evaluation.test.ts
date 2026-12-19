@@ -3,8 +3,8 @@
 // #8159 — on the standalone Prepared path a class's definition evaluates the computed key of each method and accessor,
 // in element order, once (ToPropertyKey), before the element's function exists, which SetFunctionName names after
 // the key; and a member binds an array rest element in a parameter pattern. A key that reads the class's own binding
-// (its TDZ), a key that makes a function, an object rest element and an `extends` clause stay refused at select.
-// Each compile takes seconds, so the sub-checks are batched.
+// (its TDZ), a key that makes a function and an object rest element stay refused at select ((#8167) an `extends`
+// clause is evaluated now). Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -88,7 +88,6 @@ it.each([
     "class C { m([{ ...a }]) { return a; } }\nnew C().m([{}]);",
     "has an object rest element in a parameter pattern",
   ],
-  ["an extends clause", "class B {}\nclass C extends B {}\nnew C();", "evaluates its extends clause"],
   [
     "a computed key of a class in an uncalled function",
     "var k = 'm';\nfunction f() { class C { [k]() {} } return C; }",
