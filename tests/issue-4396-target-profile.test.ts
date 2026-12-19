@@ -7,7 +7,6 @@ import {
   resolveCompileTargetProfile,
   type TargetProfileInput,
 } from "../src/target-profile.js";
-import { eachWithKnownFailures } from "./helpers/known-failures.js";
 
 const cases: ReadonlyArray<readonly [string, TargetProfileInput, ReturnType<typeof resolveCompileTargetProfile>]> = [
   [
@@ -90,31 +89,31 @@ describe("#4396 target policy normalization", () => {
   // (#6979 S7) The host-assisted profile and the "auto" alias are gone: every
   // spelling that selected them is a compile error naming the issue and the
   // last release that accepted it.
-  // (#8117) The listed rows already failed on main before the gc target was removed.
-  eachWithKnownFailures(
-    [
-      ["host-assisted", { semanticProviders: "host-assisted" }],
-      ["auto", { semanticProviders: "auto" }],
-      ["implicit nativeStrings: false", { nativeStrings: false }],
-      ["fast + nativeStrings: false", { fast: true, nativeStrings: false } as TargetProfileInput],
-      ["standalone + host-assisted", { target: "standalone", semanticProviders: "host-assisted" }],
-    ],
-    (row) => row[0] === "implicit nativeStrings: false" || row[0] === "fast + nativeStrings: false",
-  )("rejects the removed %s spelling with the S7 message", (_name, input) => {
+  it.each([
+    ["host-assisted", { semanticProviders: "host-assisted" }],
+    ["auto", { semanticProviders: "auto" }],
+    ["implicit nativeStrings: false", { nativeStrings: false }],
+    ["fast + nativeStrings: false", { fast: true, nativeStrings: false } as TargetProfileInput],
+    ["standalone + nativeStrings: false", { target: "standalone", nativeStrings: false } as TargetProfileInput],
+    ["wasi + nativeStrings: false", { target: "wasi", nativeStrings: false } as TargetProfileInput],
+    ["standalone + host-assisted", { target: "standalone", semanticProviders: "host-assisted" }],
+  ])("rejects the removed %s spelling with the S7 message", (_name, input) => {
     expect(() => resolveCompileTargetProfile(input as TargetProfileInput)).toThrow(
       `#6979 removed (last accepted by js2wasm ${REMOVED_SEMANTIC_PROVIDER_RELEASE})`,
     );
   });
 
-  it("keeps nativeStrings: false a no-op where the JS host semantics never applied", () => {
-    for (const input of [
-      { target: "standalone" },
-      { target: "wasi" },
-      { strictNoHostImports: true },
-      { target: "linear" },
-    ] as const) {
-      expect(resolveCompileTargetProfile({ ...input, nativeStrings: false })).toEqual(
-        resolveCompileTargetProfile(input),
+  it("keeps nativeStrings: false a no-op on the linear backend, which has its own string lowering", () => {
+    expect(resolveCompileTargetProfile({ target: "linear", nativeStrings: false })).toEqual(
+      resolveCompileTargetProfile({ target: "linear" }),
+    );
+  });
+
+  it("the compiler surfaces the nativeStrings: false rejection on every WasmGC target", async () => {
+    const source = "export function add(a: number, b: number): number { return a + b; }";
+    for (const target of ["standalone", "wasi"] as const) {
+      await expect(compile(source, { target, nativeStrings: false })).rejects.toThrow(
+        "Compile option nativeStrings: false selected the host-assisted semantic profile",
       );
     }
   });

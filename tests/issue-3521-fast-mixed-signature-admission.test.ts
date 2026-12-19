@@ -242,32 +242,6 @@ describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => 
     }
   });
 
-  // The lane rule: `nativeStrings: false` outside the exact JS-host lane fixes
-  // no string carrier, so a string position is refused there. Pinned on a
-  // pass-through shape, which compiles on the base in those lanes — a MIXED
-  // string shape fails there for reasons that predate this slice.
-  it("refuses string positions in fast lanes with no string carrier", async () => {
-    const source = "export function echo(value: string): string { return value; }";
-    const carrierlessLanes = [
-      ["standalone", { target: "standalone", nativeStrings: false }],
-      ["strictNoHostImports", { strictNoHostImports: true, nativeStrings: false }],
-    ] as const;
-
-    for (const [lane, laneOptions] of carrierlessLanes) {
-      const result = await compileWithPoisonedDirectFunctionBodies(source, "echo", {
-        fileName: `r2f1-carrierless-${lane}.ts`,
-        experimentalIR: true,
-        fast: true,
-        trackIrOutcomes: true,
-        ...laneOptions,
-      });
-      expect(result.success, lane).toBe(false);
-      expect(result.errors.map((error) => error.message).join("\n"), lane).toContain(
-        "injected direct function-body poison: echo",
-      );
-    }
-  });
-
   // (c) neutrality — shapes rejected before the admission chain is reached at
   // all. Their unchanged routes are evidence the slice moved nothing else, not
   // evidence that the new predicate refused them.

@@ -47,7 +47,6 @@ import {
   addFuncType,
   addImport,
   addStringConstantGlobal,
-  addStringImports,
   addUnionImports,
   ensureExnTag,
   ensureI32Condition,

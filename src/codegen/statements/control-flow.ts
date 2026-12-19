@@ -15,7 +15,6 @@ import { emitToBoolean, emitToNumber } from "../coercion-engine.js";
 import { retUnboxAbiEnabled } from "../ret-unbox-abi.js"; // (#4406) JS2WASM_RET_UNBOX_ABI
 import { emitThrowTypeError } from "../expressions/helpers.js";
 import {
-  addStringImports,
   addUnionImports,
   ensureI32Condition,
   ensureNativeStringHelpers,
@@ -1311,7 +1310,7 @@ function emitSwitchStrictEq(ctx: CodegenContext, fctx: FunctionContext, lTmp: nu
     { op: "local.set", index: rAny },
   ];
   let stringArmEmitted = false;
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     ensureNativeStringHelpers(ctx);
     const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
     const strEqIdx = ctx.nativeStrHelpers.get("__str_equals");
@@ -1482,7 +1481,7 @@ export function compileSwitchStatement(ctx: CodegenContext, fctx: FunctionContex
   // For string switch: use the appropriate string type and comparison
   let strEqFuncIdx: number | undefined;
   if (switchIsString) {
-    if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+    if (ctx.nativeStrTypeIdx >= 0) {
       // Fast mode: native string comparison
       ensureNativeStringHelpers(ctx);
       const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
@@ -1491,7 +1490,6 @@ export function compileSwitchStatement(ctx: CodegenContext, fctx: FunctionContex
       wasmType = { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
     } else {
       // Non-fast mode: externref string comparison via wasm:js-string equals
-      addStringImports(ctx);
       strEqFuncIdx = ctx.jsStringImports.get("equals");
       wasmType = { kind: "externref" };
     }
@@ -1596,12 +1594,12 @@ export function compileSwitchStatement(ctx: CodegenContext, fctx: FunctionContex
       }
     } else {
       fctx.body.push({ op: "local.get", index: tmpLocalIdx });
-      if (switchIsString && ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+      if (switchIsString && ctx.nativeStrTypeIdx >= 0) {
         const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten")!;
         fctx.body.push({ op: "call", funcIdx: flattenIdx });
       }
       compileExpression(ctx, fctx, caseClause.expression, wasmType);
-      if (switchIsString && ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+      if (switchIsString && ctx.nativeStrTypeIdx >= 0) {
         const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten")!;
         fctx.body.push({ op: "call", funcIdx: flattenIdx });
       }

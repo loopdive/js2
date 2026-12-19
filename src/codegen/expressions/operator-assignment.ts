@@ -34,7 +34,6 @@ import { allocLocal, allocTempLocal, getLocalType, releaseTempLocal } from "../c
 import type { CodegenContext, FunctionContext } from "../context/types.js";
 import {
   addStringConstantGlobal,
-  addStringImports,
   addUnionImports,
   ensureI32Condition,
   localGlobalIdx,
@@ -1222,12 +1221,11 @@ function compileStringCompoundAssignment(
   expr: ts.BinaryExpression,
   name: string,
 ): ValType | null {
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     return compileNativeStringCompoundAssignment(ctx, fctx, expr, name);
   }
 
   // Ensure string imports are registered
-  addStringImports(ctx);
 
   const concatIdx = ctx.jsStringImports.get("concat");
   if (concatIdx === undefined) {
@@ -2129,7 +2127,6 @@ export function compileCompoundAssignment(
       const varHasStringAssign = hasStringAssignment(name, expr) || hasStringAssignmentInParentScopes(name, expr);
       if (rhsIsString || lhsIsString || varHasStringAssign) {
         // String concat path: current value (externref) is on stack
-        addStringImports(ctx);
         const concatIdx = ctx.jsStringImports.get("concat");
         if (concatIdx !== undefined) {
           const compoundRhsStr = compileExpression(ctx, fctx, expr.right);
@@ -2176,7 +2173,6 @@ export function compileCompoundAssignment(
     // capturing-ToPrimitive test262 row).
     if (
       op === ts.SyntaxKind.PlusEqualsToken &&
-      ctx.nativeStrings &&
       ctx.anyStrTypeIdx >= 0 &&
       (boxed.valType.kind === "ref" || boxed.valType.kind === "ref_null") &&
       ((boxed.valType as { typeIdx: number }).typeIdx === ctx.anyStrTypeIdx ||

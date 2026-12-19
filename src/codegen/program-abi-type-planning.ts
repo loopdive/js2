@@ -446,9 +446,8 @@ export class ProgramAbiTypeRegistry {
     const entrySourceId = canonicalEntrySource(this.session);
     const ref = this.stringCarrierRef();
     const structuralReferenceKey = irTypeBindingKey(ref.binding);
-    const nativeType =
-      this.ctx.nativeStrings && this.ctx.anyStrTypeIdx >= 0 ? this.ctx.mod.types[this.ctx.anyStrTypeIdx] : undefined;
-    if (this.ctx.nativeStrings && this.ctx.anyStrTypeIdx >= 0 && !nativeType) {
+    const nativeType = this.ctx.anyStrTypeIdx >= 0 ? this.ctx.mod.types[this.ctx.anyStrTypeIdx] : undefined;
+    if (this.ctx.anyStrTypeIdx >= 0 && !nativeType) {
       throw new ProgramAbiInvariantError(
         "type-remap-mismatch",
         `native string carrier type ${this.ctx.anyStrTypeIdx} is absent from the allocator module`,

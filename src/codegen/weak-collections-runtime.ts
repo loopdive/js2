@@ -159,7 +159,6 @@ export function tryCompileNativeWeakMethodCall(
   propAccess: ts.PropertyAccessExpression,
   callExpr: ts.CallExpression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   const methodName = propAccess.name.text;
 
   // WeakMap: get/set/has/delete. WeakSet: add/has/delete.

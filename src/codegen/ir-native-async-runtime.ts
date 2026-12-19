@@ -67,8 +67,8 @@ export function ensureIrNativePromiseAllProvider(ctx: CodegenContext): number {
     assertPromiseAllAbi(ctx, cached, state.promiseAllVecTypeIdx);
     return cached;
   }
-  if (ctx.wasi || !ctx.nativeStrings) {
-    throw new Error("native IR Promise.all provider requires standalone WasmGC with native strings");
+  if (ctx.wasi) {
+    throw new Error("native IR Promise.all provider requires standalone WasmGC");
   }
   requireUnoccupied(ctx, IR_ASYNC_PROMISE_ALL_NATIVE_FN);
 

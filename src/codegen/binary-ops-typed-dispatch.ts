@@ -90,7 +90,6 @@ export function tryEmitNativeMapGetLiteralNullishEquality(
     (ts.isVoidExpression(nullishLiteral) && isInertUndefinedLiteral(nullishLiteral));
   if (
     valType?.kind === "anyref" &&
-    ctx.nativeStrings &&
     ctx.targetProfile.semanticProviders === "native-first" &&
     undefinedSingletonActive(ctx) &&
     (mapGetLiteralIsNull || mapGetLiteralIsUndefined) &&
@@ -139,7 +138,6 @@ export function tryCompileEarlyNativeMapGetEquality(
   // through the oracle, rather than being admitted by its spelling.
   if (
     (isEqOp || isNeqOp) &&
-    ctx.nativeStrings &&
     ctx.targetProfile.semanticProviders === "native-first" &&
     (isDirectOracleClassifiedMapGet(ctx, expr.left) || isDirectOracleClassifiedMapGet(ctx, expr.right)) &&
     prepareNativeMapGetEquality(ctx, fctx, isStrictEqOp || isStrictNeqOp)
@@ -297,7 +295,6 @@ function tryCompileDirectOracleMapGetEquality(
     (rightType.kind === "anyref" && isDirectOracleClassifiedMapGet(ctx, expr.right));
   if (
     !oracleMapGetAnyref ||
-    !ctx.nativeStrings ||
     ctx.targetProfile.semanticProviders !== "native-first" ||
     (!strictMapGetEquality && !isLooseEq && !isLooseNeq)
   ) {
@@ -377,12 +374,7 @@ export function compileTypedBinaryDispatch(
           const isNativeStringRef = (type: ValType): boolean =>
             (type.kind === "ref" || type.kind === "ref_null") &&
             (type.typeIdx === ctx.anyStrTypeIdx || type.typeIdx === ctx.nativeStrTypeIdx);
-          if (
-            ctx.nativeStrings &&
-            ctx.anyStrTypeIdx >= 0 &&
-            isNativeStringRef(leftType) &&
-            isNativeStringRef(rightType)
-          ) {
+          if (ctx.anyStrTypeIdx >= 0 && isNativeStringRef(leftType) && isNativeStringRef(rightType)) {
             ensureNativeStringHelpers(ctx);
             const strEqIdx = ctx.nativeStrHelpers.get("__str_equals");
             if (strEqIdx !== undefined) {
@@ -429,7 +421,6 @@ export function compileTypedBinaryDispatch(
           const leftIsAnyValue = isAnyValueRef(leftType);
           const rightIsAnyValue = isAnyValueRef(rightType);
           const mixedAnyValueNativeString =
-            ctx.nativeStrings &&
             leftIsAnyValue !== rightIsAnyValue &&
             ((leftIsAnyValue && isNativeStringRef(rightType)) || (rightIsAnyValue && isNativeStringRef(leftType)));
           if (mixedAnyValueNativeString) {
@@ -511,7 +502,6 @@ export function compileTypedBinaryDispatch(
         // struct, so even `"a" === "a"` failed through this path.
         if (
           otherType.kind === "externref" &&
-          ctx.nativeStrings &&
           ctx.anyStrTypeIdx >= 0 &&
           ((leftIsRef && isStringType(leftTsType)) || (rightIsRef && isStringType(rightTsType)))
         ) {
@@ -733,7 +723,6 @@ export function compileTypedBinaryDispatch(
       if (
         isLooseEqNeq &&
         (!wrapperEquality || wrapperOverStringAllowed) &&
-        ctx.nativeStrings &&
         ctx.anyStrTypeIdx >= 0 &&
         otherIsBoxableRef &&
         ((leftIsRef && isStringType(leftTsType)) || (rightIsRef && isStringType(rightTsType)))
@@ -1242,7 +1231,7 @@ export function compileTypedBinaryDispatch(
                       // for equal strings from distinct allocations. Falls back to
                       // the eqref identity arm when not both strings.
                       const stringAndIdentityArm = (): Instr[] => {
-                        if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+                        if (ctx.anyStrTypeIdx >= 0) {
                           ensureNativeStringHelpers(ctx);
                           const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
                           const strEqIdx = ctx.nativeStrHelpers.get("__str_equals");
@@ -1291,7 +1280,6 @@ export function compileTypedBinaryDispatch(
                       let looseStrNumEmitted = false;
                       if (
                         !isStrict &&
-                        ctx.nativeStrings &&
                         ctx.anyStrTypeIdx >= 0 &&
                         (op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken)
                       ) {

@@ -550,7 +550,7 @@ function detectCanonicalCharReadLoop(
   stmt: ts.ForStatement,
 ): HoistedCharRead | null {
   // Native-string mode only.
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0 || ctx.nativeStrDataTypeIdx < 0) return null;
+  if (ctx.nativeStrTypeIdx < 0 || ctx.nativeStrDataTypeIdx < 0) return null;
   const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
   if (flattenIdx === undefined) return null;
 
@@ -1245,7 +1245,7 @@ function compileForOfStatementInner(ctx: CodegenContext, fctx: FunctionContext, 
 
   // String iteration: for (const c of "hello") iterates characters
   // In fast mode, use native string struct iteration (pure Wasm)
-  if (isStringType(exprTsType) && ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (isStringType(exprTsType) && ctx.anyStrTypeIdx >= 0) {
     compileForOfString(ctx, fctx, stmt);
     return;
   }
@@ -1270,7 +1270,7 @@ function compileForOfStatementInner(ctx: CodegenContext, fctx: FunctionContext, 
   // the collection natively first: materialize the projection (Map default →
   // `[k, v]` entries, Set default → values; explicit `.keys()/.values()/.entries()`
   // honoured) into a canonical externref $Vec and drive the array loop over it.
-  if (ctx.nativeStrings && compileForOfNativeCollection(ctx, fctx, stmt, exprTsType)) return;
+  if (compileForOfNativeCollection(ctx, fctx, stmt, exprTsType)) return;
 
   const arrayIterRecv = arrayIteratorReceiverForForOf(ctx, fctx, stmt);
   if (arrayIterRecv) {
@@ -1500,7 +1500,6 @@ function compileForOfNativeMapEntries(
   receiver: ts.Expression,
   isSet: boolean,
 ): boolean {
-  if (!ctx.nativeStrings) return false;
   // The `const/let [k, v]` binding form (the dominant Map-entries shape) and
   // (#5144 cluster Map) the single-identifier form `for (var x of map)`, which
   // binds the `[key, value]` PAIR. The latter used to fall through to the eager

@@ -21,7 +21,7 @@ import {
  * the registered provider, not the target flag, keeps this one lowering for both.
  */
 export function nativeConsoleOutputAvailable(ctx: CodegenContext): boolean {
-  return ctx.nativeStrings && (standaloneConsoleSinkAvailable(ctx) || ctx.wasiFdWriteIdx >= 0);
+  return standaloneConsoleSinkAvailable(ctx) || ctx.wasiFdWriteIdx >= 0;
 }
 
 /** Reuse the native console value renderer, without reinterpreting objects via ToPrimitive. */

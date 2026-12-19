@@ -546,7 +546,7 @@ function ensureWideFormatter(ctx: CodegenContext): number | undefined {
   const existing = ctx.funcMap.get("bigint_wide_toString_radix");
   if (existing !== undefined) return existing;
   const types = wideTypes(ctx);
-  if (types === undefined || !ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return undefined;
+  if (types === undefined || ctx.nativeStrTypeIdx < 0) return undefined;
   ensureNativeStringHelpers(ctx);
   const { locals, body } = buildWideBigIntToStringRadixDefinition(nativeStringLayoutOf(ctx), types);
   return pushHelper(
@@ -619,7 +619,7 @@ function ensureBigIntCarrierFormatter(ctx: CodegenContext): number | undefined {
   if (existing !== undefined) return existing;
   const types = wideTypes(ctx);
   const toBigInt = ctx.funcMap.get("__to_bigint");
-  if (types === undefined || toBigInt === undefined || !ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return undefined;
+  if (types === undefined || toBigInt === undefined || ctx.nativeStrTypeIdx < 0) return undefined;
   if (!ctx.funcMap.has("bigint_toString_radix")) emitNativeBigIntFormat(ctx, new Set(["bigint_toString_radix"]));
   const narrowFormat = ctx.funcMap.get("bigint_toString_radix");
   if (narrowFormat === undefined) return undefined;

@@ -187,7 +187,7 @@ export function reserveNumberToLocaleString(
 
 /** Does an `any`-receiver `.toLocaleString()` in this module need the TA helper? */
 export function taToLocaleStringApplies(ctx: CodegenContext, anchor: ts.Node): boolean {
-  return overrideScanArms(ctx, anchor) && ctx.nativeStrings && ctx.moduleUsesDynTaView === true;
+  return overrideScanArms(ctx, anchor) && ctx.moduleUsesDynTaView === true;
 }
 
 /**

@@ -50,7 +50,7 @@ export interface StandaloneCalendarPlanning {
 }
 
 function supportsStandaloneCalendarCapabilities(ctx: CodegenContext): boolean {
-  return !ctx.wasi && ctx.nativeStrings && ctx.targetProfile.environment === "none";
+  return !ctx.wasi && ctx.targetProfile.environment === "none";
 }
 
 /** Build one exact DOM plan only in the standalone native-provider lane. */

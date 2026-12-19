@@ -635,7 +635,6 @@ function r2StableValType(
     return { kind: "externref" };
   }
   if (type.kind === "string") {
-    if (!ctx.nativeStrings) return { kind: "externref" };
     return ctx.anyStrTypeIdx >= 0 ? { kind: "ref", typeIdx: ctx.anyStrTypeIdx } : undefined;
   }
   if (type.kind === "vec") {

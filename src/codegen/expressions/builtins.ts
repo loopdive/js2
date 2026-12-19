@@ -2515,123 +2515,89 @@ function compileDateMethodCall(
   if (DATE_FORMAT_MODE.has(methodName)) {
     const mode = DATE_FORMAT_MODE.get(methodName)!;
 
-    if (ctx.nativeStrings) {
-      // (#2164) Standalone / nativeStrings: build the ISO 8601 string in pure
-      // Wasm — there is no `__date_format` host import. The helper returns a
-      // `ref $NativeString`; convert to `ref $AnyString` (the type the rest of
-      // the string pipeline expects). `tsLocalShared` (i64) holds the timestamp,
-      // with `-9223372036854775808` (i64 MIN) as the Invalid-Date sentinel.
-      if (methodName === "toISOString" || methodName === "toJSON") {
-        const isoIdx = ensureDateIsoStringHelper(ctx);
-        const anyStrType: ValType = { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
+    // (#2164) Standalone / nativeStrings: build the ISO 8601 string in pure
+    // Wasm — there is no `__date_format` host import. The helper returns a
+    // `ref $NativeString`; convert to `ref $AnyString` (the type the rest of
+    // the string pipeline expects). `tsLocalShared` (i64) holds the timestamp,
+    // with `-9223372036854775808` (i64 MIN) as the Invalid-Date sentinel.
+    if (methodName === "toISOString" || methodName === "toJSON") {
+      const isoIdx = ensureDateIsoStringHelper(ctx);
+      const anyStrType: ValType = { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
 
-        // toISOString throws RangeError on Invalid Date (§21.4.4.36);
-        // toJSON returns null on Invalid Date (§21.4.4.45 — toISOString skipped).
-        fctx.body.push(
-          { op: "local.get", index: tsLocalShared },
-          { op: "i64.const", value: -9223372036854775808n },
-          { op: "i64.eq" },
-        );
-        if (methodName === "toJSON") {
-          // if invalid -> ref.null any (null); else build ISO string.
-          fctx.body.push({
-            op: "if",
-            blockType: { kind: "val", type: { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx } },
-            then: [{ op: "ref.null", typeIdx: ctx.anyStrTypeIdx }],
-            else: [
-              { op: "local.get", index: tsLocalShared },
-              { op: "call", funcIdx: isoIdx },
-            ],
-          });
-          releaseTempLocal(fctx, tsLocalShared);
-          return { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx };
-        }
-        // toISOString: throw RangeError when invalid, otherwise build the string.
-        const thenThrow: Instr[] = [];
-        {
-          const saved = fctx.body;
-          (fctx as { body: Instr[] }).body = thenThrow;
-          emitThrowRangeError(ctx, fctx, "Invalid time value");
-          (fctx as { body: Instr[] }).body = saved;
-        }
+      // toISOString throws RangeError on Invalid Date (§21.4.4.36);
+      // toJSON returns null on Invalid Date (§21.4.4.45 — toISOString skipped).
+      fctx.body.push(
+        { op: "local.get", index: tsLocalShared },
+        { op: "i64.const", value: -9223372036854775808n },
+        { op: "i64.eq" },
+      );
+      if (methodName === "toJSON") {
+        // if invalid -> ref.null any (null); else build ISO string.
         fctx.body.push({
           op: "if",
-          blockType: { kind: "empty" },
-          then: thenThrow,
-          else: [],
-        });
-        fctx.body.push({ op: "local.get", index: tsLocalShared }, { op: "call", funcIdx: isoIdx });
-        releaseTempLocal(fctx, tsLocalShared);
-        return anyStrType;
-      }
-      // (#2164 formatters slice) The remaining string formatters (toString,
-      // toUTCString/toGMTString, toDateString, toTimeString, toLocale*) build
-      // their spec format in pure Wasm via `__date_format_string(ts, mode)`.
-      // Standalone has no timezone DB, so all are rendered in UTC. An Invalid
-      // Date receiver (i64-MIN sentinel) yields the literal "Invalid Date"
-      // (§21.4.4.41.4 ToDateString → "Invalid Date") for every format.
-      {
-        const fmtStrIdx = ensureDateFormatStringHelper(ctx);
-        const anyStrType: ValType = { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
-        // if ts == i64-MIN (Invalid Date) -> "Invalid Date", else build format.
-        fctx.body.push(
-          { op: "local.get", index: tsLocalShared },
-          { op: "i64.const", value: -9223372036854775808n },
-          { op: "i64.eq" },
-        );
-        const invalidArm: Instr[] = [];
-        {
-          const saved = fctx.body;
-          (fctx as { body: Instr[] }).body = invalidArm;
-          compileStringLiteral(ctx, fctx, "Invalid Date");
-          (fctx as { body: Instr[] }).body = saved;
-        }
-        fctx.body.push({
-          op: "if",
-          blockType: { kind: "val", type: anyStrType },
-          then: invalidArm,
+          blockType: { kind: "val", type: { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx } },
+          then: [{ op: "ref.null", typeIdx: ctx.anyStrTypeIdx }],
           else: [
             { op: "local.get", index: tsLocalShared },
-            { op: "i32.const", value: mode },
-            { op: "call", funcIdx: fmtStrIdx },
+            { op: "call", funcIdx: isoIdx },
           ],
         });
         releaseTempLocal(fctx, tsLocalShared);
-        return anyStrType;
+        return { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx };
       }
-    }
-
-    const fmtIdx = ensureLateImport(ctx, "__date_format", [{ kind: "i64" }, { kind: "i32" }], [{ kind: "externref" }])!;
-    flushLateImportShifts(ctx, fctx);
-
-    // toJSON returns `null` (not "Invalid Date", not a throw) for an Invalid
-    // Date receiver (§21.4.4.45 → toISOString is skipped when ToNumber is not
-    // finite). Branch on the sentinel and return ref.null externref.
-    if (methodName === "toJSON") {
-      fctx.body.push({ op: "local.get", index: tsLocalShared });
-      fctx.body.push({ op: "i64.const", value: -9223372036854775808n });
-      fctx.body.push({ op: "i64.eq" });
-      const thenInstrs: Instr[] = [{ op: "ref.null.extern" }];
-      const elseInstrs: Instr[] = [
-        { op: "local.get", index: tsLocalShared },
-        { op: "i32.const", value: mode },
-        { op: "call", funcIdx: fmtIdx },
-      ];
+      // toISOString: throw RangeError when invalid, otherwise build the string.
+      const thenThrow: Instr[] = [];
+      {
+        const saved = fctx.body;
+        (fctx as { body: Instr[] }).body = thenThrow;
+        emitThrowRangeError(ctx, fctx, "Invalid time value");
+        (fctx as { body: Instr[] }).body = saved;
+      }
       fctx.body.push({
         op: "if",
-        blockType: { kind: "val", type: { kind: "externref" } },
-        then: thenInstrs,
-        else: elseInstrs,
+        blockType: { kind: "empty" },
+        then: thenThrow,
+        else: [],
+      });
+      fctx.body.push({ op: "local.get", index: tsLocalShared }, { op: "call", funcIdx: isoIdx });
+      releaseTempLocal(fctx, tsLocalShared);
+      return anyStrType;
+    }
+    // (#2164 formatters slice) The remaining string formatters (toString,
+    // toUTCString/toGMTString, toDateString, toTimeString, toLocale*) build
+    // their spec format in pure Wasm via `__date_format_string(ts, mode)`.
+    // Standalone has no timezone DB, so all are rendered in UTC. An Invalid
+    // Date receiver (i64-MIN sentinel) yields the literal "Invalid Date"
+    // (§21.4.4.41.4 ToDateString → "Invalid Date") for every format.
+    {
+      const fmtStrIdx = ensureDateFormatStringHelper(ctx);
+      const anyStrType: ValType = { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
+      // if ts == i64-MIN (Invalid Date) -> "Invalid Date", else build format.
+      fctx.body.push(
+        { op: "local.get", index: tsLocalShared },
+        { op: "i64.const", value: -9223372036854775808n },
+        { op: "i64.eq" },
+      );
+      const invalidArm: Instr[] = [];
+      {
+        const saved = fctx.body;
+        (fctx as { body: Instr[] }).body = invalidArm;
+        compileStringLiteral(ctx, fctx, "Invalid Date");
+        (fctx as { body: Instr[] }).body = saved;
+      }
+      fctx.body.push({
+        op: "if",
+        blockType: { kind: "val", type: anyStrType },
+        then: invalidArm,
+        else: [
+          { op: "local.get", index: tsLocalShared },
+          { op: "i32.const", value: mode },
+          { op: "call", funcIdx: fmtStrIdx },
+        ],
       });
       releaseTempLocal(fctx, tsLocalShared);
-      return { kind: "externref" };
+      return anyStrType;
     }
-
-    fctx.body.push({ op: "local.get", index: tsLocalShared });
-    fctx.body.push({ op: "i32.const", value: mode });
-    fctx.body.push({ op: "call", funcIdx: fmtIdx });
-    releaseTempLocal(fctx, tsLocalShared);
-    return { kind: "externref" };
   }
 
   // Shouldn't reach here. Timestamp was saved to a local; nothing to drop.
@@ -2641,7 +2607,7 @@ function compileDateMethodCall(
 }
 
 /**
- * (#1638) Mode selectors for `__date_format`. Kept in sync with the
+ * (#1638) Mode selectors for `__date_format_string`. Kept in sync with the
  * `_DATE_FMT_*` constants in src/runtime.ts.
  */
 const DATE_FORMAT_MODE = new Map<string, number>([

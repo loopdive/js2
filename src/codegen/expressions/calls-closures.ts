@@ -2579,11 +2579,7 @@ export function tryExternClassMethodOnAny(
   // (`!nativeStrings`) is untouched.
   // (#7060) Host-free: brand-guard the shortcut so a non-stack receiver calls its
   // own member instead of throwing; the generic arm re-dispatches with it off.
-  if (
-    ctx.nativeStrings &&
-    !disposableStackShortcutSuppressed(expr) &&
-    ctx.externClasses.get("DisposableStack")?.methods.has(methodName)
-  ) {
+  if (!disposableStackShortcutSuppressed(expr) && ctx.externClasses.get("DisposableStack")?.methods.has(methodName)) {
     const twoArm = tryEmitDisposableStackAnyTwoArm(ctx, fctx, propAccess, expr, methodName);
     if (twoArm !== undefined) return twoArm;
     const dsAny = tryCompileNativeDisposableStackAnyMethodCall(ctx, fctx, propAccess, expr, methodName);

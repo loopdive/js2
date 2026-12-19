@@ -195,7 +195,7 @@ export function emitStandaloneAnyLengthGet(ctx: CodegenContext, fctx: FunctionCo
     );
   }
   // Arm 1: a native string.
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     chain = ifExtern(
       [...get(), { op: "any.convert_extern" }, { op: "ref.test", typeIdx: ctx.anyStrTypeIdx }],
       [

@@ -38,7 +38,6 @@ import type { CodegenContext, FunctionContext } from "../context/types.js";
 import {
   addImport,
   addStringConstantGlobal,
-  addStringImports,
   addUnionImports,
   getOrRegisterRefCellType,
   nativeStringType,
@@ -257,7 +256,7 @@ function tryEmitGenericIdentityResult(
  * the same operation now agree on their result type.
  */
 function emitStringBuiltinNumberResult(ctx: CodegenContext, fctx: FunctionContext): ValType {
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0 && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0 && ctx.anyStrTypeIdx >= 0) {
     fctx.body.push({ op: "any.convert_extern" });
     fctx.body.push({ op: "ref.cast", typeIdx: ctx.anyStrTypeIdx });
     return { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
@@ -1047,7 +1046,7 @@ function compileBoundIdentifierCall(
         // concrete element type and lowers correctly (→ "" → 0).
         const elemType = arg0TsType.getNumberIndexType();
         const elemIsNever = elemType !== undefined && (elemType.flags & ts.TypeFlags.Never) !== 0;
-        if (ctx.nativeStrings && elemType !== undefined && !elemIsNever && resolveArrayInfo(ctx, arg0TsType)) {
+        if (elemType !== undefined && !elemIsNever && resolveArrayInfo(ctx, arg0TsType)) {
           const strRes = tryEmitArrayToStringNative(ctx, fctx, arg0, arg0TsType);
           // Only handle a genuine native-string ref result. (A null/undefined
           // strRes falls through to the generic path.)
@@ -1067,11 +1066,7 @@ function compileBoundIdentifierCall(
       // pure-Wasm __str_to_number BEFORE the engine's generic object-ref arm.
       if (argType?.kind === "ref" || argType?.kind === "ref_null") {
         const refTypeIdx = (argType as { typeIdx?: number }).typeIdx;
-        if (
-          ctx.nativeStrings &&
-          refTypeIdx !== undefined &&
-          (refTypeIdx === ctx.anyStrTypeIdx || refTypeIdx === ctx.nativeStrTypeIdx)
-        ) {
+        if (refTypeIdx !== undefined && (refTypeIdx === ctx.anyStrTypeIdx || refTypeIdx === ctx.nativeStrTypeIdx)) {
           // Emitted upfront during the parseNeeded finalize (declarations.ts)
           // when `Number` is referenced under native strings, so no mid-body
           // function registration (which would shift func indices) happens here.
@@ -1210,7 +1205,7 @@ function compileBoundIdentifierCall(
       // ("Symbol(" + (desc ?? "") + ")"). Implicit coercions (template literals,
       // `+`) still throw via tryThrowOnSymbolStringCoercion. In native-strings
       // mode build the descriptive string natively (zero host imports).
-      if (ctx.nativeStrings && ctx.oracle.staticJsTypeOf(strArg0) === "symbol") {
+      if (ctx.oracle.staticJsTypeOf(strArg0) === "symbol") {
         const recvType = compileExpression(ctx, fctx, strArg0, { kind: "i32" });
         if (recvType && recvType.kind !== "i32") {
           coerceType(ctx, fctx, recvType, { kind: "i32" });
@@ -1218,27 +1213,6 @@ function compileBoundIdentifierCall(
         emitSymbolToString(ctx, fctx);
         return nativeStringType(ctx);
       }
-      // (#3085) Host-mode counterpart: box the symbol id and route through the
-      // host SymbolDescriptiveString. Without this `String(sym)` falls through to
-      // the i32→number path and stringifies the raw symbol id (e.g. "101").
-      if (!ctx.nativeStrings && ctx.oracle.staticJsTypeOf(strArg0) === "symbol") {
-        const symToStrIdx = ensureLateImport(
-          ctx,
-          "__symbol_to_string",
-          [{ kind: "externref" }],
-          [{ kind: "externref" }],
-        );
-        if (symToStrIdx !== undefined) {
-          const recvType = compileExpression(ctx, fctx, strArg0, { kind: "externref" });
-          if (recvType && recvType.kind !== "externref") {
-            coerceType(ctx, fctx, recvType, { kind: "externref" });
-          }
-          flushLateImportShifts(ctx, fctx);
-          fctx.body.push({ op: "call", funcIdx: symToStrIdx });
-          return { kind: "externref" };
-        }
-      }
-
       // #2160 — String(arr) in standalone: route an array argument through its
       // native Array.prototype.toString (§23.1.3.36) instead of the generic
       // ref→string coercion, which null-derefs on WasmGC array structs in
@@ -1351,12 +1325,7 @@ function compileBoundIdentifierCall(
         // The coercion engine dispatches a statically-known toString/valueOf
         // method in Wasm and normalizes every primitive result, including a
         // void-returning method's legitimate `undefined`.
-        if (ctx.nativeStrings) {
-          return emitToString(ctx, fctx, argType, argTsType, "string");
-        }
-        // Object ref → coerce via @@toPrimitive("string") or toString(), else "[object Object]"
-        coerceType(ctx, fctx, argType, { kind: "externref" }, "string");
-        return { kind: "externref" };
+        return emitToString(ctx, fctx, argType, argTsType, "string");
       }
       // (#6656) i64: exact bigint formatter, else the number route.
       if (argType?.kind === "i64" && emitI64ToStringCall(ctx, fctx, argType))
@@ -1410,7 +1379,6 @@ function compileBoundIdentifierCall(
       // String: truthy if length > 0
       if (
         (argType?.kind === "ref" || argType?.kind === "ref_null") &&
-        ctx.nativeStrings &&
         ctx.anyStrTypeIdx >= 0 &&
         isStringType(ctx.checker.getTypeAtLocation(expr.arguments[0]!))
       ) {
@@ -1433,7 +1401,6 @@ function compileBoundIdentifierCall(
         const isPrimString =
           (argTsType.flags & ts.TypeFlags.String) !== 0 || (argTsType.flags & ts.TypeFlags.StringLiteral) !== 0;
         if (isPrimString) {
-          addStringImports(ctx);
           const lenIdx = ctx.jsStringImports.get("length");
           if (lenIdx !== undefined) {
             fctx.body.push({ op: "call", funcIdx: lenIdx });

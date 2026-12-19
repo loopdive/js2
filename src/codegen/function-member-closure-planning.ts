@@ -24,7 +24,7 @@ function physicalKey(types: readonly ValType[], result: ValType | null): string 
 function physicalResult(ctx: CodegenContext, type: IrType | null): ValType | null | undefined {
   if (type === null) return null;
   if (type.kind === "val") return type.val;
-  return type.kind === "string" && ctx.nativeStrings ? { kind: "ref", typeIdx: ctx.anyStrTypeIdx } : undefined;
+  return type.kind === "string" ? { kind: "ref", typeIdx: ctx.anyStrTypeIdx } : undefined;
 }
 
 /** The allocation's signature is the plan's, up to the string carrier preparation attaches. */
@@ -628,7 +628,7 @@ function planMemberClosure(
     (returnsVoid
       ? result !== null
       : returnsString
-        ? !ctx.nativeStrings || result?.kind !== "ref" || result.typeIdx !== ctx.anyStrTypeIdx
+        ? result?.kind !== "ref" || result.typeIdx !== ctx.anyStrTypeIdx
         : result?.kind !== "i32")
   )
     return;

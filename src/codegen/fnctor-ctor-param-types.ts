@@ -204,7 +204,6 @@ function exactNativeStringCtorParamField(
   rhsWasm: ValType,
 ): ValType | null {
   if (
-    !ctx.nativeStrings ||
     ctx.anyStrTypeIdx < 0 ||
     readEnv("JS2WASM_STRING_FIELDS") === "0" ||
     fieldName !== "input" ||

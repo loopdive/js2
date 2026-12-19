@@ -99,7 +99,6 @@ import { genericStructFactorySourceResultAbi } from "./generic-struct-factory.js
 import {
   addGeneratorImports,
   addIteratorImports,
-  addStringImports,
   addUnionImports,
   collectEnumDeclarations,
   classifyTypedArrayType,
@@ -5003,7 +5002,7 @@ export function compileDeclarations(
       // funcMap entry owned by a nested FunctionDeclaration is a true
       // function reference here; a module-level function shadowed by the
       // scope-local declaration (names.has(name) held above) is a capture.
-      if (ctx.funcMap.has(name) && ctx.funcMap.get(name) !== ctx.jsStringImports.get(name)) {
+      if (ctx.funcMap.has(name)) {
         if (ctx.funcMapOwnerDecl.has(name)) return false;
       }
       return true;

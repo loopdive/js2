@@ -272,10 +272,7 @@ export function prepareHostVoidCallbackLoweringByIdentity(
 
   const blocked = new Set<IrUnitId>();
   const hasStandaloneDomDispatcher =
-    ctx.requiresStandaloneDomInteractionCapability === true &&
-    !ctx.wasi &&
-    ctx.nativeStrings &&
-    ctx.targetProfile.environment === "none";
+    ctx.requiresStandaloneDomInteractionCapability === true && !ctx.wasi && ctx.targetProfile.environment === "none";
   const hasExactStandaloneDomDispatcher =
     hasStandaloneDomDispatcher &&
     reserveStandaloneDomCallbackDispatch(ctx, callbacks, retained) &&
@@ -586,7 +583,7 @@ export function preparePromiseDelayLoweringByIdentity(
   let boxExact = false;
   let callExact = false;
   if (standaloneNative) {
-    if (!ctx.nativeStrings || ctx.wasi || !timerExact || !canEnsureIrNativePromiseDelayProvider(ctx)) {
+    if (ctx.wasi || !timerExact || !canEnsureIrNativePromiseDelayProvider(ctx)) {
       for (const delay of activePlans) blocked.add(delay.ownerUnitId);
     }
   } else {

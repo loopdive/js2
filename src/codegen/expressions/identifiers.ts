@@ -40,7 +40,6 @@ import {
   localGlobalIdx,
   resolveWasmType,
 } from "../index.js";
-import { addHostStringConstantGlobal } from "../registry/imports.js";
 import { emitCapturedBoxGlobalRead, emitNullGuardedStructGet, getCapturedBoxGlobal } from "../property-access.js";
 import { coerceType, compileExpression, isAnyValue } from "../shared.js";
 import { fnShadowSlot, isShadowedTopLevelFn, withShadowReadSuppressed } from "../fn-global-shadow.js"; // (#4630 / #4648)
@@ -1312,7 +1311,7 @@ function compileIdentifierCore(
         coerceType(ctx, fctx, declaredType, { kind: "f64" });
         return { kind: "f64" };
       }
-      if (fact.kind === "string" && ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+      if (fact.kind === "string" && ctx.anyStrTypeIdx >= 0) {
         coerceType(ctx, fctx, declaredType, { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx });
         return { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx };
       }
@@ -1595,12 +1594,7 @@ function compileIdentifierCore(
       );
       flushLateImportShifts(ctx, fctx);
       if (getIdx !== undefined) {
-        const strGlobalIdx = addHostStringConstantGlobal(ctx, globalInfo.member);
-        if (strGlobalIdx !== undefined) {
-          fctx.body.push({ op: "global.get", index: strGlobalIdx });
-        } else {
-          fctx.body.push({ op: "ref.null.extern" });
-        }
+        fctx.body.push({ op: "ref.null.extern" });
         fctx.body.push({ op: "call", funcIdx: ctx.funcMap.get("__extern_get") ?? getIdx });
       }
     }

@@ -19,7 +19,7 @@ import { ensureAnyToStringHelper, ensureNativeStringHelpers, nativeStringType } 
 import { ensureObjectRuntime } from "./object-runtime.js";
 import { emitNativeParseNumber } from "./parse-number-native.js";
 import { addFuncType } from "./registry/types.js";
-import { addStringImportsDelegate, registerEnsureAnyHelpers } from "./shared.js";
+import { registerEnsureAnyHelpers } from "./shared.js";
 import { registerAnyBoxHelpers, registerAnyUnboxHelpers } from "./any-boxing-helpers.js";
 import { registerAnyEqHelpers } from "./any-eq-helpers.js";
 import { buildThrowJsErrorInstrs } from "./js-errors.js";
@@ -383,7 +383,7 @@ export function ensureWrapperTypes(ctx: CodegenContext): void {
 
   // $WrapperString: struct { value: externref }
   ctx.wrapperStringTypeIdx = ctx.mod.types.length;
-  const strValType: ValType = ctx.nativeStrings ? nativeStringType(ctx) : { kind: "externref" };
+  const strValType: ValType = nativeStringType(ctx);
   ctx.mod.types.push({
     kind: "struct",
     name: "WrapperString",
@@ -414,7 +414,7 @@ export function emitWrapperValueOfFunctions(ctx: CodegenContext): void {
   if (ctx.wrapperNumberTypeIdx < 0) return;
   if (ctx.funcMap.has("WrapperNumber_valueOf")) return; // already emitted
 
-  const strValType: ValType = ctx.nativeStrings ? nativeStringType(ctx) : { kind: "externref" };
+  const strValType: ValType = nativeStringType(ctx);
 
   // WrapperNumber_valueOf(self: ref $WrapperNumber) -> f64
   {
@@ -1128,7 +1128,6 @@ export function ensureAnyHelpers(ctx: CodegenContext): void {
   ensureAnyValueType(ctx);
 
   // Ensure wasm:js-string imports are available for string content comparison
-  addStringImportsDelegate(ctx);
 
   const anyTypeIdx = ctx.anyValueTypeIdx;
   const anyRef: ValType = { kind: "ref", typeIdx: anyTypeIdx };
@@ -1146,7 +1145,7 @@ export function ensureAnyHelpers(ctx: CodegenContext): void {
   // Mirrors the static-type lowering at binary-ops.ts:881-889; deliberately NOT
   // `parseFloat` (Number("0xff")=255 but parseFloat("0xff")=NaN — §7.1.4.1).
   let strToNumIdx = -1;
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     if (!ctx.funcMap.has("__str_to_number")) {
       emitNativeParseNumber(ctx, new Set(["__str_to_number"]));
     }
@@ -1167,7 +1166,7 @@ export function ensureAnyHelpers(ctx: CodegenContext): void {
   let externToStringIdx = -1;
   let anyToStringIdx = -1;
   let strConcatIdx = -1;
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     ensureNativeStringHelpers(ctx);
     ensureObjectRuntime(ctx); // registers native __extern_toString + __to_primitive
     anyToStringIdx = ensureAnyToStringHelper(ctx); // (anyref AnyValue) → ref $AnyString, tag-dispatched
@@ -1190,7 +1189,7 @@ export function ensureAnyHelpers(ctx: CodegenContext): void {
   // gate as the concat arm (helpers idempotent).
   let nativeStrFlattenIdx = -1;
   let nativeStrEqualsIdx = -1;
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     ensureNativeStringHelpers(ctx);
     nativeStrFlattenIdx = ctx.nativeStrHelpers.get("__str_flatten") ?? -1;
     nativeStrEqualsIdx = ctx.nativeStrHelpers.get("__str_equals") ?? -1;
@@ -2053,7 +2052,7 @@ export function ensureAnyHelpers(ctx: CodegenContext): void {
   // __any_typeof(a) -> ref $AnyString (native string in fast mode)
   // Returns "number", "string", "boolean", "object", "undefined" as native strings
   // Uses the $AnyString type system (WasmGC native strings)
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     const strDataTypeIdx = ctx.nativeStrDataTypeIdx;
     const strTypeIdx = ctx.nativeStrTypeIdx;
 

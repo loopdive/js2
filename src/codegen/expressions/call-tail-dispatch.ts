@@ -782,7 +782,7 @@ export function compileTailDispatch(
         // whose `.next()` answered `null`; emit the live record directly so
         // `map[Symbol.iterator]().next()` is by construction what
         // `map.entries().next()` is.
-        if (methodName === "@@iterator" && ctx.nativeStrings) {
+        if (methodName === "@@iterator") {
           const recvSymName = receiverType.getSymbol()?.name;
           if (recvSymName === "Map" || recvSymName === "Set") {
             const isSet = recvSymName === "Set";
@@ -1326,7 +1326,7 @@ export function compileTailDispatch(
         // recompile this call as the equivalent dot form (same receiver, same
         // method, same arguments) so it takes that exact path instead of
         // duplicating the logic here.
-        if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+        if (ctx.nativeStrTypeIdx >= 0) {
           const syntheticProp = ts.factory.createPropertyAccessExpression(elemAccess.expression, methodName);
           ts.setTextRange(syntheticProp, elemAccess);
           (syntheticProp as unknown as { parent: ts.Node }).parent = expr;

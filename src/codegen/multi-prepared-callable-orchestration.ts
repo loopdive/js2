@@ -160,7 +160,6 @@ export function initializeMultiPreparedProgram(
     multiAst.sourceFiles.length > 1 &&
     !ctx.wasi &&
     !ctx.fast &&
-    ctx.nativeStrings &&
     !explicitlyDisabled(readEnv("JS2WASM_MULTI_PREPARED_CALLABLE_COMPONENT_CUTOVER"));
   return createMultiPreparedProgramOwner<IrOverlayPlan>(multiAst, options, ctx);
 }

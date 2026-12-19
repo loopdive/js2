@@ -69,7 +69,6 @@ export function tryCompileNativeWeakRefNew(
   fctx: FunctionContext,
   expr: ts.NewExpression,
 ): ValType | undefined {
-  if (!ctx.nativeStrings) return undefined;
   if (!ts.isIdentifier(expr.expression) || expr.expression.text !== "WeakRef") return undefined;
   const args = expr.arguments;
   if (!args || args.length !== 1) return undefined;
@@ -113,7 +112,6 @@ export function tryCompileNativeWeakRefDeref(
   fctx: FunctionContext,
   propAccess: ts.PropertyAccessExpression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   if (propAccess.name.text !== "deref") return undefined;
 
   const typeIdx = ensureWeakRefStruct(ctx);

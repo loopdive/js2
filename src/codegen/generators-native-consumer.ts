@@ -35,12 +35,7 @@ import { addUnionImports } from "./index.js";
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { getOrRegisterVecType, getArrTypeIdxFromVec, addFuncType } from "./registry/types.js";
 import { addStringConstantGlobals, ensureExnTag } from "./registry/imports.js";
-import {
-  ensureExternIsUndefinedImport,
-  ensureGetUndefined,
-  ensureLateImport,
-  flushLateImportShifts,
-} from "./expressions/late-imports.js";
+import { ensureExternIsUndefinedImport, ensureLateImport, flushLateImportShifts } from "./expressions/late-imports.js";
 import { buildStandardTryTable } from "../ir/try-table.js";
 import { buildThrowJsErrorInstrs } from "./js-errors.js";
 import { NATIVE_GENERATOR_PROTOCOL_GET } from "./generators-native-protocol.js";
@@ -1190,10 +1185,7 @@ function buildOpenResultValueReadExtern(
   // `result.value === null` measured TRUE with `typeof` `"object"` on the
   // boxed-any carrier. `canonicalUndefinedExternInstrs` is the one lane-correct
   // producer for both lanes.
-  const getUndefIdx = ensureGetUndefined(ctx);
-  if (getUndefIdx !== undefined) flushLateImportShifts(ctx, fctx);
-  const undefInstrs: Instr[] =
-    getUndefIdx !== undefined ? [{ op: "call", funcIdx: getUndefIdx }] : canonicalUndefinedExternInstrs(ctx);
+  const undefInstrs: Instr[] = canonicalUndefinedExternInstrs(ctx);
 
   const armFor = (e: { typeIdx: number; elemValType: ValType }): Instr[] => {
     const read: Instr[] = [

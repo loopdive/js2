@@ -68,7 +68,7 @@ export function rhsStringForcesConcatLane(
   name: string,
   rightTsType: ts.Type,
 ): boolean {
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return false;
+  if (ctx.nativeStrTypeIdx < 0) return false;
   if (!isStringType(rightTsType)) return false;
   return slotNeedsExternrefBridge(ctx, compoundSlotValType(ctx, fctx, name));
 }

@@ -88,9 +88,9 @@ export interface TargetProfileInput {
   /** The only spelling is `"native-first"`, the default (#6979). */
   readonly semanticProviders?: SemanticProviderSelection;
   /**
-   * The native regime runs on native strings: `false` is rejected for an
-   * explicit native-first request and in the JavaScript environment, where it
-   * used to select the removed host-assisted profile (#6979).
+   * The native regime runs on native strings: `false` is a compile error on
+   * the WasmGC backend, where it used to select the removed host-assisted
+   * profile (#6979), and for an explicit native-first request.
    */
   readonly nativeStrings?: boolean;
   readonly hostBridge?: "auto" | "always" | "off";
@@ -186,10 +186,9 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
     capabilityPolicy = "backend-defined";
     semanticProviders = semanticProvidersExplicit ? "native-first" : "backend-defined";
   } else {
-    const implicitJsSemanticsAllowed = target !== "standalone" && !strictEnvImportGate;
-    capabilityPolicy = implicitJsSemanticsAllowed ? "ambient-js" : "explicit-only";
-    if (implicitJsSemanticsAllowed && input.nativeStrings === false)
-      throw removedSemanticProviderError("nativeStrings: false");
+    // (#6979, #8057) WasmGC has one string representation: `false` used to select host `wasm:js-string` strings.
+    if (input.nativeStrings === false) throw removedSemanticProviderError("nativeStrings: false");
+    capabilityPolicy = target !== "standalone" && !strictEnvImportGate ? "ambient-js" : "explicit-only";
     semanticProviders = "native-first";
   }
 
@@ -257,8 +256,7 @@ function validateSemanticProviderSelection(
   if (input.nativeStrings === false) {
     throw new Error(
       'Compile option semanticProviders: "native-first" conflicts with nativeStrings: false ' +
-        "(the native regime runs on native strings; host `wasm:js-string` strings under it are the planned " +
-        '"js-string" host accelerator, #6978)',
+        "(the native regime runs on native strings)",
     );
   }
   return true;

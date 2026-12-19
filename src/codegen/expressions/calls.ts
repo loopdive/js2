@@ -26,7 +26,6 @@ import {
   isNumberType,
   isNumberWrapperType,
   isPromiseType,
-  isStringType,
   isStringWrapperType,
   isSymbolType,
   isVoidType,
@@ -247,7 +246,6 @@ import { isGlobalEvalIdentifier } from "./global-builtin-identifier.js";
 import {
   addFuncType,
   addStringConstantGlobal,
-  addStringImports,
   addUnionImports,
   ensureExnTag,
   ensureI32Condition,
@@ -499,7 +497,6 @@ import { analyzeTdzAccessByPos, emitLocalTdzCheck, emitStaticTdzThrow } from "./
 import {
   emitUndefined,
   ensureExternIsUndefinedImport,
-  ensureGetUndefined,
   ensureLateImport,
   flushLateImportShifts,
 } from "./late-imports.js";
@@ -800,7 +797,7 @@ export function tryEmitArrayToStringNative(
   // Only meaningful where the native array-join path applies (standalone /
   // WASI native strings). In JS-host mode the existing __extern_toString path
   // already handles arrays, so leave that untouched.
-  if (!(ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0)) return undefined;
+  if (!(ctx.nativeStrTypeIdx >= 0)) return undefined;
   if (!resolveArrayInfo(ctx, argTsType)) return undefined;
 
   // Skip boolean-element arrays: the join-native lowering packs them as i8 and
@@ -2136,7 +2133,7 @@ export function tryEmitJsonStringifyPrimitive(
     // different types and `JSON.stringify(<number>)` emitted an INVALID MODULE
     // — a validation failure, not merely a trap — across the whole gc-native
     // lane. `ctx.nativeStrings` is the one question both arms actually ask.
-    const nativeStringArms = ctx.nativeStrings && ctx.anyStrTypeIdx >= 0;
+    const nativeStringArms = ctx.anyStrTypeIdx >= 0;
     const resultType = (nativeStringArms ? nullType : ({ kind: "externref" } as ValType)) ?? {
       kind: "externref",
     };
@@ -3549,7 +3546,6 @@ function buildDynamicApplyFallback(
   fallback: { applyIdx: number; vecNewIdx: number; vecPushIdx: number },
   argLocals: readonly number[],
   anyLocal: number,
-  undefinedIdx: number | undefined,
   undefinedSingletonPad: readonly Instr[] | undefined,
 ): Instr[] {
   const argsLocal = allocLocal(fctx, `__dyn_apply_args_${fctx.locals.length}`, { kind: "externref" });
@@ -3564,20 +3560,14 @@ function buildDynamicApplyFallback(
   }
   body.push({ op: "local.get", index: anyLocal });
   body.push({ op: "extern.convert_any" });
-  pushDynamicUndefinedExternref(body, undefinedIdx, undefinedSingletonPad);
+  pushDynamicUndefinedExternref(body, undefinedSingletonPad);
   body.push({ op: "local.get", index: argsLocal });
   body.push({ op: "call", funcIdx: fallback.applyIdx });
   return body;
 }
 
-function pushDynamicUndefinedExternref(
-  body: Instr[],
-  undefinedIdx: number | undefined,
-  singleton: readonly Instr[] | undefined,
-): void {
-  if (undefinedIdx !== undefined) {
-    body.push({ op: "call", funcIdx: undefinedIdx });
-  } else if (singleton !== undefined) {
+function pushDynamicUndefinedExternref(body: Instr[], singleton: readonly Instr[] | undefined): void {
+  if (singleton !== undefined) {
     for (const ins of singleton) body.push({ ...ins });
   } else {
     body.push({ op: "ref.null.extern" });
@@ -3659,7 +3649,6 @@ function inlineDynamicDispatchKey(ctx: CodegenContext, plan: InlineDynamicDispat
     plan.variadicArm?.funcTypeIdx ?? -1,
     plan.wantTaCtorArm,
     ctx.taCtorTypeIdx,
-    plan.undefinedIdx !== undefined,
     plan.undefinedSingletonPad !== undefined,
     plan.isUndefinedIdx !== undefined,
     (ctx as unknown as { __funcRefWrapperRootTypeIdx?: number }).__funcRefWrapperRootTypeIdx ?? -1,
@@ -3682,7 +3671,6 @@ interface InlineDynamicDispatchPlan {
   proxyArm: { proxyTypeIdx: number; dispatchIdx: number; vecNewIdx: number; vecPushIdx: number } | undefined;
   boundArm: { bfTypeIdx: number; applyIdx: number; vecNewIdx: number; vecPushIdx: number } | undefined;
   wantTaCtorArm: boolean;
-  undefinedIdx: number | undefined;
   undefinedSingletonPad: Instr[] | undefined;
   boxNumberIdx: number;
   unboxNumberIdx: number;
@@ -3905,8 +3893,7 @@ export function tryEmitInlineDynamicCall(
   if (needsProvidedUndefinedCheck) {
     ensureLateImport(ctx, "__extern_is_undefined", [{ kind: "externref" }], [{ kind: "i32" }]);
   }
-  const undefinedIdx = ensureGetUndefined(ctx);
-  const undefinedSingletonPad = undefinedIdx === undefined ? undefinedExternInstrs(ctx) : undefined;
+  const undefinedSingletonPad = undefinedExternInstrs(ctx);
   // (#2611) Flush the deferred late-import shift NOW — every other late-import
   // call site in this file flushes after the add, but this one historically did
   // not, leaving `ctx.pendingLateImportShift` dangling. `ensureLateImport`
@@ -3923,11 +3910,7 @@ export function tryEmitInlineDynamicCall(
   // range … #2043 class"). Flushing immediately — before any further function is
   // registered — repairs only the genuinely-stale pre-import indices and keeps
   // the index space self-consistent through the rest of compilation. Idempotent
-  // no-op when nothing is pending. This site (`tryEmitInlineDynamicCall` ->
-  // `__get_undefined` for the arity-pad path) is the one async-generator /
-  // destructuring-param trigger that reaches here, but the flush is correct for
-  // every path. (Mirrors `emitUndefined`, which already flushes after the same
-  // `ensureGetUndefined` add.)
+  // no-op when nothing is pending.
   flushLateImportShifts(ctx, fctx);
   // Capture the helper indices AFTER the flush: the flush re-bases `funcMap`
   // for defined functions, so these are the settled, final indices (see the
@@ -4092,7 +4075,6 @@ export function tryEmitInlineDynamicCall(
     proxyArm,
     boundArm,
     wantTaCtorArm,
-    undefinedIdx,
     undefinedSingletonPad,
     boxNumberIdx,
     unboxNumberIdx,
@@ -4133,7 +4115,6 @@ function buildInlineDynamicDispatch(
     proxyArm,
     boundArm,
     wantTaCtorArm,
-    undefinedIdx,
     undefinedSingletonPad,
     boxNumberIdx,
     unboxNumberIdx,
@@ -4146,7 +4127,7 @@ function buildInlineDynamicDispatch(
 
   // Finalize-time default; exact inline arms remain preferred.
   if (applyFallback !== undefined) {
-    dispatch = buildDynamicApplyFallback(fctx, applyFallback, argLocals, anyLocal, undefinedIdx, undefinedSingletonPad);
+    dispatch = buildDynamicApplyFallback(fctx, applyFallback, argLocals, anyLocal, undefinedSingletonPad);
   }
 
   // (#2933) Variadic builtin value-closure arm — INNERMOST (just above the
@@ -4269,7 +4250,7 @@ function buildInlineDynamicDispatch(
         } else if (pType.kind === "i32") {
           callBody.push({ op: "i32.const", value: 0 });
         } else if (pType.kind === "externref") {
-          pushDynamicUndefinedExternref(callBody, undefinedIdx, undefinedSingletonPad);
+          pushDynamicUndefinedExternref(callBody, undefinedSingletonPad);
         } else if (pType.kind === "ref" || pType.kind === "ref_null") {
           callBody.push({ op: "ref.null", typeIdx: (pType as { typeIdx: number }).typeIdx });
         }
@@ -4361,7 +4342,7 @@ function buildInlineDynamicDispatch(
       callBody.push({ op: "array.new_fixed", typeIdx: restVec.arrTypeIdx, length: restCount });
       callBody.push({ op: "struct.new", typeIdx: restVec.vecTypeIdx });
     }
-    const undefinedPad = (body: Instr[]) => pushDynamicUndefinedExternref(body, undefinedIdx, undefinedSingletonPad);
+    const undefinedPad = (body: Instr[]) => pushDynamicUndefinedExternref(body, undefinedSingletonPad);
     if (tupleRest) appendDynamicTupleRestArgument(callBody, tupleRest, fixedCount, argLocals, plan, undefinedPad);
 
     // Extract funcref from field 0 and call_ref.
@@ -4444,7 +4425,7 @@ function buildInlineDynamicDispatch(
     }
     armBody.push({ op: "local.get", index: anyLocal });
     armBody.push({ op: "extern.convert_any" });
-    pushDynamicUndefinedExternref(armBody, undefinedIdx, undefinedSingletonPad); // thisArgument = undefined
+    pushDynamicUndefinedExternref(armBody, undefinedSingletonPad); // thisArgument = undefined
     armBody.push({ op: "local.get", index: vecLocal });
     armBody.push({ op: "call", funcIdx: proxyArm.dispatchIdx });
     dispatch = [
@@ -9504,21 +9485,13 @@ function compileIIFE(ctx: CodegenContext, fctx: FunctionContext, expr: ts.CallEx
  *   - `__vec_*` structs that are not externref-backed (`number[]` — the Gap-4
  *     output-representation escalation documented in promise-combinators.ts);
  *     externref-backed vecs were already committed by arm 1.
- *   - strings when native strings are OFF (#2867 string-combinator slice:
- *     with them ON the drain has a code-point string arm, so strings take
- *     the dynamic path; with the arm absent they'd WRONGLY reject).
  *   - native-generator subjects: they iterate via the dedicated compile-time
  *     resume path (`emitNativeGeneratorToVec`), not the runtime dispatchers —
  *     the drain would wrongly reject them. Follow-up.
  *   - funcref/v128/i64-shaped values: conservative fallthrough.
  */
-export function isDynamicCombinatorArgEligible(
-  ctx: CodegenContext,
-  argType: ValType | null,
-  arg0: ts.Expression,
-): boolean {
+export function isDynamicCombinatorArgEligible(ctx: CodegenContext, argType: ValType | null): boolean {
   if (argType === null) return false;
-  if (ctx.nativeStrings !== true && isStringType(ctx.checker.getTypeAtLocation(arg0))) return false;
   switch (argType.kind) {
     case "f64":
     case "i32":
@@ -9533,7 +9506,7 @@ export function isDynamicCombinatorArgEligible(
       const structName = ctx.typeIdxToStructName.get(typeIdx);
       if (structName !== undefined && structName.startsWith("__vec_")) return false;
       if (typeIdx === ctx.anyStrTypeIdx || typeIdx === ctx.nativeStrTypeIdx || typeIdx === ctx.consStrTypeIdx) {
-        return ctx.nativeStrings === true;
+        return true;
       }
       if (nativeGeneratorInfoForForOfSubject(ctx, argType) !== undefined) return false;
       return true;

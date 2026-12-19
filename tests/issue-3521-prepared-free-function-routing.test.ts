@@ -604,35 +604,7 @@ describe("#3521 prepare-before-emit free-function routing", () => {
     );
   });
 
-  // (#6979) host-strings variant removed with the host-assisted profile.
-  it("keeps fast string pass-through signatures direct in every excluded lane", async () => {
-    const source = "export function echo(value: string): string { return value; }";
-    // (#3521 R2-F1) The `nativeStrings: true` entry moved out: an all-string
-    // pass-through IS the mixed-carrier predicate's shape once the lane fixes
-    // the native `$anyStr` carrier, so it now prepares. The three lanes left
-    // are the `nativeStrings: false` ones with no string carrier to mirror
-    // (the wasi + strictNoHostImports: false lane went with #6979).
-    const excludedLanes = [
-      ["standalone", { target: "standalone", nativeStrings: false }],
-      ["strictNoHostImports", { strictNoHostImports: true, nativeStrings: false }],
-    ] as const;
-
-    for (const [lane, laneOptions] of excludedLanes) {
-      const result = await compileWithPoisonedDirectFunctionBodies(source, "echo", {
-        fileName: "prepared-fast-host-string-excluded-" + lane + ".ts",
-        experimentalIR: true,
-        fast: true,
-        trackIrOutcomes: true,
-        ...laneOptions,
-      });
-      expect(result.success, lane).toBe(false);
-      expect(result.errors.map((error) => error.message).join("\n"), lane).toContain(
-        "injected direct function-body poison: echo",
-      );
-    }
-  });
-
-  // (#3521 R2-F1) The inverse of the pin above: a fast NATIVE-string
+  // (#3521 R2-F1) A fast NATIVE-string
   // pass-through is the mixed-carrier predicate's shape, so it prepares before
   // direct emission instead of landing on the post-direct overlay. Poisoning
   // the direct body is what makes the flip observable — the former assertion

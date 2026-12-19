@@ -124,7 +124,7 @@ export interface CodegenOptions extends BodyRouteAudit.Options {
   sourceMap?: boolean;
   /** Fast mode: i32 default numbers */
   fast?: boolean;
-  /** Use WasmGC-native strings instead of wasm:js-string imports */
+  /** WasmGC-native strings; `false` is a compile error (#6979, #8057). */
   nativeStrings?: boolean;
   /** #1588 PR-B: dual i8/i16 string storage (default false → byte-identical). */
   utf8Storage?: boolean;
@@ -1581,8 +1581,8 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   noBrandShapeTypes: Set<number>;
   /** Number of imported functions */
   numImportFuncs: number;
-  /** wasm:js-string import indices — separate from funcMap to prevent
-   *  user-defined functions from shadowing them (#1072). */
+  /** wasm:js-string import indices. Never populated since WasmGC strings are native; the IR host
+   *  string providers that still read it go with the IR host-string lane (#8057 slice 4 E2). */
   jsStringImports: Map<string, number>;
   /** Current function context (set during function compilation) */
   currentFunc: FunctionContext | null;
@@ -1689,20 +1689,10 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   funcSourceText: Map<string, string>;
   /** Map from string literal value → global import index */
   stringGlobalMap: Map<string, number>;
-  /** Host-string globals needed beside native-string literals at JS boundaries. */
-  hostStringGlobalMap: Map<string, number>;
-  /**
-   * (#1058) Throw-message strings whose import registration is deferred to the
-   * end of the body phase; undefined when deferral is inactive. See
-   * `deferrableStringConstantGlobalGet` in registry/imports.ts.
-   */
-  deferredStringConstants?: Set<string>;
   /** (#1058) Outlined dynamic-call ladders: shape key → helper function name. */
   outlinedDynamicCallHelpers?: Map<string, string>;
   /** Number of imported globals (string constants) */
   numImportGlobals: number;
-  /** Whether wasm:js-string imports have been registered */
-  hasStringImports: boolean;
   /** Map from "EnumName.Member" → numeric value */
   enumValues: Map<string, number>;
   /** Map from "EnumName.Member" → string value (for string enums) */
@@ -3437,18 +3427,21 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    * `isHeterogeneousPrimitiveUnion`) resolve to the universal `$AnyValue`
    * tagged carrier instead of externref, eliminating per-op box/unbox/typeof
    * helper round-trips. **Default derived from the lane** (#745 S4.5): ON for
-   * native-string lanes (the computed `nativeStrings` const) now that the S3
-   * (strict-eq / truthiness / string-concat) and S4 (params / returns /
-   * any-boundary) consumer sweeps made those paths carrier-agnostic; the
-   * JS-host lane stays default-OFF until S5 (hard-gated on #2141). Explicit
+   * every lane now that the S3 (strict-eq / truthiness / string-concat) and
+   * S4 (params / returns / any-boundary) consumer sweeps made those paths
+   * carrier-agnostic. Explicit
    * `CodegenOptions.unionAnyRep` wins; env kill-switch `JS2WASM_UNION_ANYREP=0`
    * forces the legacy externref regime for A/B. Modules with no such union
    * (and that never emit `__any_unbox_bool`) emit byte-identical wasm
    * regardless — see #745 S4.5 decision 4 for the two intended drift classes.
    */
   unionAnyRep: boolean;
-  /** Use WasmGC-native strings instead of wasm:js-string imports */
-  nativeStrings: boolean;
+  /**
+   * WasmGC strings are always native: `nativeStrings: false` is a compile error
+   * (#6979, #8057). Kept as a literal `true` only for the IR readers that still
+   * consult it; they fold with the IR host-string lane (#8057 slice 4 E2).
+   */
+  readonly nativeStrings: true;
   /** #1719 S1 — `ITER_OVERRIDDEN` whole-program brand for the array
    *  object-value representation track. Set by the `sourceOverridesArrayIterator`
    *  pre-scan (in index.ts) when the program may monkeypatch
@@ -4201,14 +4194,10 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    * runtime-keyed static (`C[x || 1]()`) is reachable at all.
    */
   classStaticSidecarGlobals: Map<string, number>;
-  /** Map from class name → global idx of the method-name CSV string constant (see #1047) */
-  classMethodsCsvGlobal: Map<string, number>;
   /** Map from class name → global index of the class-object externref singleton (#1395). Used so `C` resolves to a real object whose static-method descriptors are queryable. */
   classObjectGlobals: Map<string, number>;
   /** Map from class name → own static method names (for the static method allowlist; #1395) */
   classStaticMethodNames: Map<string, string[]>;
-  /** Map from class name → global idx of the static-method-name CSV string constant (#1395) */
-  classStaticMethodsCsvGlobal: Map<string, number>;
   /** #1888 S6 — lazily materialized built-in namespace singleton globals
    *  (Array/Object static method surface under standalone). */
   builtinObjectGlobals: Map<string, number>;

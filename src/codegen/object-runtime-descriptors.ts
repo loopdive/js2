@@ -1811,7 +1811,7 @@ export function buildObjectDescriptorHelpers(ctx: CodegenContext, s: ObjectDescr
     // enumerable:false, configurable:false }. Standalone + nativeStrings only —
     // the gc/host lane keeps its host `getOwnPropertyDescriptor` (byte-inert).
     const charAtIdx = ctx.nativeStrHelpers.get("__str_charAt");
-    const strExotic = ctx.nativeStrings && anyStrTypeIdx >= 0 && charAtIdx !== undefined;
+    const strExotic = anyStrTypeIdx >= 0 && charAtIdx !== undefined;
     const stringExternG = (value: string): Instr[] => {
       addStringConstantGlobal(ctx, value);
       return stringConstantExternrefInstrs(ctx, value);

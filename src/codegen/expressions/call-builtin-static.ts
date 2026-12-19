@@ -80,7 +80,6 @@ import { dynamicProtoRootFor, dynamicProtoFieldIdx, reserveDynprotoNorm } from "
 import { emitNativeGeneratorToVec, nativeGeneratorInfoForForOfSubject } from "../generators-native.js";
 import {
   addStringConstantGlobal,
-  addStringImports,
   addUnionImports,
   getArrTypeIdxFromVec,
   getOrRegisterVecType,
@@ -146,7 +145,7 @@ import { isClassStaticReflectiveMember } from "../class-static-descriptor.js"; /
 import { standaloneClassProtoObjectApplies } from "../class-proto-object.js";
 import { expectedArgumentCountOfParams } from "../../shared/function-expected-argument-count.js";
 import { mayStaticallyExpandCreateDescriptor, staticDescriptorTypeError } from "../descriptor-shape.js";
-import { emitUndefined, ensureGetUndefined, ensureLateImport, flushLateImportShifts } from "./late-imports.js";
+import { emitUndefined, ensureLateImport, flushLateImportShifts } from "./late-imports.js";
 import { resolveStructName } from "./misc.js";
 import { closedReflectiveStructName } from "../fnctor-instance-names.js";
 import * as objectGetPrototypeOf from "./object-get-prototype-of.js";
@@ -749,8 +748,7 @@ export function compileBuiltinStaticCall(
   if (
     ts.isIdentifier(propAccess.expression) &&
     isGlobalRegExpIdentifier(ctx, propAccess.expression) &&
-    propAccess.name.text === "escape" &&
-    ctx.nativeStrings
+    propAccess.name.text === "escape"
   ) {
     const arg = expr.arguments[0];
     const argTsType = arg ? ctx.checker.getTypeAtLocation(arg) : undefined;
@@ -929,7 +927,7 @@ export function compileBuiltinStaticCall(
     // #1598: nativeStrings mode (forced on for --target wasi / standalone) uses
     // a pure-Wasm __str_fromCharCode helper — no env.String_fromCharCode import.
     // #2088: the variadic concat fold is shared via compileFromCharCodeFamily.
-    if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+    if (ctx.nativeStrTypeIdx >= 0) {
       const helperIdx = ctx.nativeStrHelpers.get("__str_fromCharCode");
       if (helperIdx !== undefined) {
         const r = compileFromCharCodeFamily(ctx, fctx, expr, { native: true, helperIdx });
@@ -942,11 +940,10 @@ export function compileBuiltinStaticCall(
       // 1-arg, so each code unit produces a 1-char string joined via the
       // js-string `concat` import — register it before the shared fold so the
       // host repr can resolve it.
-      if (expr.arguments.length > 1) addStringImports(ctx);
       const r = compileFromCharCodeFamily(ctx, fctx, expr, { native: false, helperIdx: funcIdx });
       if (r === null) return r;
       // In fast mode, marshal externref string to native string.
-      if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+      if (ctx.nativeStrTypeIdx >= 0) {
         ensureNativeStringExternBridge(ctx);
         flushLateImportShifts(ctx, fctx);
         const fromExternIdx = ctx.nativeStrHelpers.get("__str_from_extern");
@@ -969,7 +966,7 @@ export function compileBuiltinStaticCall(
   ) {
     // Native strings mode: use pure-Wasm __str_fromCodePoint (no host import).
     // #2088: shares the variadic concat fold via compileFromCharCodeFamily.
-    if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+    if (ctx.nativeStrTypeIdx >= 0) {
       const helperIdx = ctx.nativeStrHelpers.get("__str_fromCodePoint");
       if (helperIdx !== undefined) {
         const r = compileFromCharCodeFamily(ctx, fctx, expr, { native: true, helperIdx, isFromCodePoint: true });
@@ -981,7 +978,6 @@ export function compileBuiltinStaticCall(
     if (funcIdx !== undefined) {
       // #2122: variadic — each code point produces a string joined via the
       // js-string `concat` import; register it before the shared fold.
-      if (expr.arguments.length > 1) addStringImports(ctx);
       const r = compileFromCharCodeFamily(ctx, fctx, expr, {
         native: false,
         helperIdx: funcIdx,
@@ -1403,7 +1399,7 @@ export function compileBuiltinStaticCall(
     // host import and (post late-import shift) emitted an invalid module
     // under --target standalone. Tentatively compile and only commit when
     // the argument genuinely lowers to a native string ref (#1610 pattern).
-    if (!hasMapFn && ctx.nativeStrings && ctx.anyStrTypeIdx >= 0 && isStringType(argTsType)) {
+    if (!hasMapFn && ctx.anyStrTypeIdx >= 0 && isStringType(argTsType)) {
       // #1919 — transactional try-lower: keep the compiled arg when it lowers
       // to a native string; otherwise roll back the body AND any locals / late
       // imports / errors so the fallback paths below start clean.
@@ -1466,7 +1462,7 @@ export function compileBuiltinStaticCall(
     // `$ObjVec` pair-indexing path, which is not yet sound here, so Map keeps
     // the existing routing — see the WeakSet/WeakMap/Map reject below.)
     const argSymName = (argTsType.symbol ?? argTsType.aliasSymbol)?.name;
-    if (!hasMapFn && ctx.nativeStrings && argSymName === "Set") {
+    if (!hasMapFn && argSymName === "Set") {
       const matType = emitCollectionIteratorVec(ctx, fctx, expr.arguments[0]!, "values", /* isSet */ true);
       if (matType != null && matType !== VOID_RESULT && (matType.kind === "ref" || matType.kind === "ref_null")) {
         return matType;
@@ -1500,7 +1496,7 @@ export function compileBuiltinStaticCall(
     // change, so they are escalated as the entries-mode substrate follow-up
     // rather than half-fixed here. Under `--target standalone` the path lowers
     // to a zero-import, fully-native module (verified), so ship that.
-    if (!hasMapFn && ctx.nativeStrings && argSymName === "Map") {
+    if (!hasMapFn && argSymName === "Map") {
       const matType = emitCollectionIteratorVec(ctx, fctx, expr.arguments[0]!, "entries", /* isSet */ false);
       if (matType != null && matType !== VOID_RESULT && (matType.kind === "ref" || matType.kind === "ref_null")) {
         // The materialized vec carries 2-element `$ObjVec` `[key, value]` pairs
@@ -3023,9 +3019,8 @@ export function compileBuiltinStaticCall(
                   // guard, so a proxy receiver reaches its trap and a
                   // proxy-of-proxy recurses), so route there instead.
                   //
-                  // Resolved AFTER the then-arm's late imports, for the same
-                  // source-order reason the `ensureGetUndefined` comment below
-                  // gives: the then-arm's funcIdx are already baked.
+                  // Resolved AFTER the then-arm's late imports (source-order
+                  // property eval): the then-arm's funcIdx are already baked.
                   const dynGopdIdx = ensureLateImport(
                     ctx,
                     "__getOwnPropertyDescriptor",
@@ -3050,20 +3045,8 @@ export function compileBuiltinStaticCall(
                     ] satisfies Instr[];
                   }
                   // (#3321) Cast would fail — the runtime miss must be JS
-                  // `undefined` on every lane: host/gc → the real
-                  // `__get_undefined` sentinel (bare null externref is `null`
-                  // there); standalone singleton regime → the tag-1
-                  // `$undefined` singleton; legacy standalone keeps the
-                  // byte-identical `ref.null.extern`. Resolved AFTER the
-                  // then-arm's late imports (source-order property eval) so
-                  // adding the import cannot skew the already-baked idxs —
-                  // and in gc all three are env imports (idx-stable), while
-                  // standalone adds no import at all here.
-                  const undefIdx = ensureGetUndefined(ctx);
-                  if (undefIdx !== undefined) {
-                    flushLateImportShifts(ctx, fctx);
-                    return [{ op: "call", funcIdx: undefIdx } satisfies Instr];
-                  }
+                  // `undefined`: the singleton regime's tag-1 `$undefined`
+                  // singleton, else the byte-identical `ref.null.extern`.
                   return (
                     undefinedExternInstrs(ctx)?.map((i) => ({ ...i })) ?? [{ op: "ref.null.extern" } satisfies Instr]
                   );
@@ -3646,7 +3629,7 @@ export function compileBuiltinStaticCall(
         return { kind: "i32" };
       }
 
-      if (bothString && ctx.nativeStrings) {
+      if (bothString) {
         // SameValue(String x, String y) === string content equality. Use the
         // native `__str_equals` (over flattened native strings) — no host call.
         const eqIdx = ctx.nativeStrHelpers.get("__str_equals");
@@ -4123,7 +4106,7 @@ export function tryCompileFromCharCodeFamilyReflective(
   innerExpr: ts.Expression,
   isCall: boolean,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return undefined;
+  if (ctx.nativeStrTypeIdx < 0) return undefined;
   let target: ts.Expression = innerExpr;
   while (ts.isParenthesizedExpression(target) || ts.isAsExpression(target) || ts.isNonNullExpression(target)) {
     target = target.expression;
