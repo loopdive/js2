@@ -1385,12 +1385,12 @@ function topoPackages(packages: Map<string, PackageNode>): { order?: PackageNode
  * imports the `js2wasm:runtime-eval` ABI exactly as a standalone root does,
  * and inherits it from the root import object (`buildProviderImportObject`
  * passes every non-env namespace through). `runtimeEvalProvider: false`
- * (#6676) promises no provider will be linked, so it stays out. (#6930) The
- * JS regime lowers eval the same way; WASI has no provider (#6979).
+ * (#6676) promises no provider will be linked, so it stays out. WASI has no
+ * provider (#6979).
  */
 function standaloneProviderRuntimeImports(options: CompileOptions): string[] {
-  const regime = ["none", "javascript"].includes(resolveCompileTargetProfile(options).environment);
-  return regime && options.runtimeEvalProvider !== false ? ["js2wasm:runtime-eval"] : [];
+  const standalone = resolveCompileTargetProfile(options).environment === "none";
+  return standalone && options.runtimeEvalProvider !== false ? ["js2wasm:runtime-eval"] : [];
 }
 
 /**

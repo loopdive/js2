@@ -8,51 +8,37 @@
 import { isBindingSiteName, isNonReferenceName, isTypePosition } from "../shared/binding-writes.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { buildIrUnitInventory, terminalIrUnitsForSource } from "./identity.js";
+import {
+  DOM_CAPABILITY_IMPORT_NAMES,
+  DOM_INTERACTION_IMPORT_NAMES,
+  type DomCapabilityActionImportName,
+  type DomCapabilityImportName,
+} from "../shared/contracts/dom-capability-ops.js";
 
-export const IR_STANDALONE_DOM_BUILTINS_IMPORTS = Object.freeze([
-  "global_document",
-  "Document_createElement",
-  "Document_get_body",
-  "Element_set_innerHTML",
-  "Element_set_textContent",
-  "CSSStyleDeclaration_set_cssText",
-  "HTMLElement_get_style",
-  "Node_appendChild",
-] as const);
-
-/** Frozen companion ABI used only by the complete Calendar interaction plan. */
-export const IR_STANDALONE_DOM_INTERACTION_IMPORTS = Object.freeze([
-  "HTMLElement_addEventListener",
-  "CSSStyleDeclaration_set_background",
-] as const);
-
-export type IrStandaloneDomImportName =
-  | (typeof IR_STANDALONE_DOM_BUILTINS_IMPORTS)[number]
-  | (typeof IR_STANDALONE_DOM_INTERACTION_IMPORTS)[number];
-
+/**
+ * The checker class a certified receiver or result has. Not the table's ABI
+ * receiver family: `el.innerHTML` certifies an `HTMLElement` receiver for the
+ * `Element_set_innerHTML` import.
+ */
 type IrStandaloneDomClassName = "Document" | "HTMLElement" | "CSSStyleDeclaration";
 
 export type IrStandaloneDomOperation =
   | {
       readonly kind: "global-get";
-      readonly importName: "global_document";
+      readonly importName: DomCapabilityActionImportName<"global">;
       readonly identifier: ts.Identifier;
       readonly resultClass: "Document";
     }
   | {
       readonly kind: "member-get";
-      readonly importName: "Document_get_body" | "HTMLElement_get_style";
+      readonly importName: DomCapabilityActionImportName<"get">;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverClass: "Document" | "HTMLElement";
       readonly resultClass: "HTMLElement" | "CSSStyleDeclaration";
     }
   | {
       readonly kind: "member-set";
-      readonly importName:
-        | "Element_set_innerHTML"
-        | "Element_set_textContent"
-        | "CSSStyleDeclaration_set_cssText"
-        | "CSSStyleDeclaration_set_background";
+      readonly importName: DomCapabilityActionImportName<"set">;
       readonly assignment: ts.BinaryExpression;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverClass: "HTMLElement" | "CSSStyleDeclaration";
@@ -61,7 +47,7 @@ export type IrStandaloneDomOperation =
     }
   | {
       readonly kind: "member-call";
-      readonly importName: "Document_createElement" | "Node_appendChild" | "HTMLElement_addEventListener";
+      readonly importName: DomCapabilityActionImportName<"method">;
       readonly call: ts.CallExpression;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverClass: "Document" | "HTMLElement";
@@ -80,7 +66,7 @@ export type IrStandaloneDomOperation =
 export interface IrStandaloneDomCapabilityPlan {
   readonly sourceFile: ts.SourceFile;
   readonly owners: ReadonlySet<ts.FunctionDeclaration>;
-  readonly imports: ReadonlySet<IrStandaloneDomImportName>;
+  readonly imports: ReadonlySet<DomCapabilityImportName>;
   /** True only for the complete two-import Calendar interaction extension. */
   readonly requiresInteraction: boolean;
   operation(node: ts.Node): IrStandaloneDomOperation | undefined;
@@ -280,10 +266,7 @@ function namespaceImportExportsLibraryDomSurface(identifier: ts.Identifier, chec
  * source's ctx-global DOM imports.
  */
 export function sourceTouchesIrStandaloneDomSurface(checker: ts.TypeChecker, sourceFile: ts.SourceFile): boolean {
-  const reservedImportNames = new Set<string>([
-    ...IR_STANDALONE_DOM_BUILTINS_IMPORTS,
-    ...IR_STANDALONE_DOM_INTERACTION_IMPORTS,
-  ]);
+  const reservedImportNames = new Set<string>([...DOM_CAPABILITY_IMPORT_NAMES, ...DOM_INTERACTION_IMPORT_NAMES]);
   let touches = false;
   const visit = (node: ts.Node): void => {
     if (touches) return;
@@ -404,13 +387,12 @@ function exactCall(access: ts.PropertyAccessExpression): ts.CallExpression | und
 function collectedDomInteractionMode(
   invalid: boolean,
   ownerCount: number,
-  imports: ReadonlySet<IrStandaloneDomImportName>,
+  imports: ReadonlySet<DomCapabilityImportName>,
 ): boolean | undefined {
-  const hasBase = IR_STANDALONE_DOM_BUILTINS_IMPORTS.every((name) => imports.has(name));
-  const interactionCount = IR_STANDALONE_DOM_INTERACTION_IMPORTS.filter((name) => imports.has(name)).length;
-  const interaction = interactionCount === IR_STANDALONE_DOM_INTERACTION_IMPORTS.length;
-  const expectedCount =
-    IR_STANDALONE_DOM_BUILTINS_IMPORTS.length + (interaction ? IR_STANDALONE_DOM_INTERACTION_IMPORTS.length : 0);
+  const hasBase = DOM_CAPABILITY_IMPORT_NAMES.every((name) => imports.has(name));
+  const interactionCount = DOM_INTERACTION_IMPORT_NAMES.filter((name) => imports.has(name)).length;
+  const interaction = interactionCount === DOM_INTERACTION_IMPORT_NAMES.length;
+  const expectedCount = DOM_CAPABILITY_IMPORT_NAMES.length + (interaction ? DOM_INTERACTION_IMPORT_NAMES.length : 0);
   return invalid ||
     ownerCount === 0 ||
     !hasBase ||
@@ -772,7 +754,7 @@ export function makeIrStandaloneDomCapabilityPlan(
 ): IrStandaloneDomCapabilityPlan | undefined {
   const operations = new WeakMap<ts.Node, IrStandaloneDomOperation>();
   const owners = new Set<ts.FunctionDeclaration>();
-  const imports = new Set<IrStandaloneDomImportName>();
+  const imports = new Set<DomCapabilityImportName>();
   let invalid = false;
   const reject = (_node: ts.Node): void => {
     invalid = true;

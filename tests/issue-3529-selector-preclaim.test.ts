@@ -192,9 +192,8 @@ describe("#3529 selector preclaim capability parity", () => {
     const selection = planIrCompilation(sourceFile, {
       experimentalIR: true,
       trackFallbacks: true,
+      // No snapshot resolver: the lane has no clock.
       isAmbientBinding: (node) => node.text === "Date",
-      hostDateSnapshots: (expression) => ({ expression, getterCalls: new Set() }),
-      supportsBackendCapability: () => false,
     });
     expect(selection.fallbacks?.find((fallback) => fallback.name === "test")?.reason).toBe(
       "date-constructor-unsupported",

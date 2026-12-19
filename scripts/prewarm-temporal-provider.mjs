@@ -26,9 +26,9 @@
  * honest here is what lets the workflow make that choice explicitly instead of
  * this script guessing.
  *
- * (#5383 S3) It now builds a provider PER TARGET. `--target host` (the default,
- * i.e. `--target gc` with the JS host adapter) is byte-identical to the
- * pre-#5383 behaviour, down to the stamp file name. `--target standalone`
+ * (#5383 S3) It now builds a provider PER TARGET. `--target host` (the default:
+ * the default compile target with the JS value bridge, `hostBridge: "always"`)
+ * keeps its pre-#5383 stamp file name. `--target standalone`
  * builds the host-free provider and stamps it under its own name, so the two
  * lanes never read each other's certificate. Repeat the flag (or pass `both`)
  * to build more than one; each target is stamped as soon as it succeeds, so a
@@ -48,6 +48,7 @@
  * (`pnpm run build:compiler-bundle`) — the entry that publishes the provider.
  */
 
+import { jsHostModeRemovedError } from "../src/target-profile.ts";
 import {
   loadTemporalPolyfillSource,
   temporalCacheDir,
@@ -66,7 +67,8 @@ function parseTargets(argv) {
     if (argv[i] !== "--target") continue;
     const value = argv[i + 1];
     if (value === "both") targets.push(undefined, "standalone");
-    else if (value === "host" || value === "gc") targets.push(undefined);
+    else if (value === "host") targets.push(undefined);
+    else if (value === "gc") throw jsHostModeRemovedError("--target gc");
     else if (value === "standalone") targets.push("standalone");
     else {
       console.error(`prewarm-temporal-provider: --target must be host|standalone|both (got ${value ?? "nothing"})`);

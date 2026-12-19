@@ -77,6 +77,24 @@ export function hasHtmlLikeComment(text: string): boolean {
   );
 }
 
+/** A line's start, then white space and `-->`: an HTML close comment (B.1.1) where the line starts in code. */
+const HTML_CLOSE_COMMENT_START = /(^|[\n\r\u2028\u2029])([^\S\n\r\u2028\u2029]*)-->/g;
+
+/**
+ * (#8141) The text with its Annex B HTML-like comments spelled as `//` comments of the same length, which TypeScript
+ * parses as the spec parses the originals: `<!--` anywhere, and `-->` after only white space at the start of a line,
+ * the text's own start included when `startsLine`. Only a text that holds no quote, backtick, slash or backslash is
+ * rewritten: no string, template, regular expression or comment can then hold one of them or span a line. Undefined
+ * for another text with an HTML-like comment; the text itself when it has none.
+ */
+export function htmlCommentsAsLineComments(text: string, startsLine: boolean): string | undefined {
+  if (!hasHtmlLikeComment(text)) return text;
+  if (/['"`/\\]/.test(text)) return undefined;
+  const lines = startsLine ? text : text.replace(/^[^\n\r\u2028\u2029]*/, "");
+  const firstLine = text.slice(0, text.length - lines.length);
+  return (firstLine + lines.replace(HTML_CLOSE_COMMENT_START, "$1$2//>")).replace(/<!--/g, "//--");
+}
+
 /**
  * (#7487) Whether a sloppy global Script text, such as a dynamic function's assembled declaration, has a static
  * SyntaxError: a parse failure or an early error of the shared check.
@@ -136,9 +154,10 @@ function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
  * (#8134) The TypeScript parse diagnostics that are a SyntaxError of the JavaScript text whatever else it holds, by
  * the text's strictness. TypeScript reports some valid JavaScript as a parse error (sloppy `010` or `'\8'`, `this?.#f`,
  * `for ([a = 'x' in {}] of [])`), so a code joins only with a reason: 1109, Expression expected, no production
- * continues at the token; 1121, an octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1).
+ * continues at the token; (#8141) 1138, Parameter declaration expected, no FormalParameter starts at the token; 1121, an
+ * octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1).
  */
-const SYNTAX_ERROR_CODES = { sloppy: new Set([1109]), strict: new Set([1109, 1121]) };
+const SYNTAX_ERROR_CODES = { sloppy: new Set([1109, 1138]), strict: new Set([1109, 1138, 1121]) };
 
 /**
  * (#8134) Whether PerformEval certainly throws a SyntaxError for the text: a proof, where `foldedEvalStaticSyntaxError`
@@ -151,11 +170,24 @@ export function evalTextCertainlyThrows(
   directEval: boolean,
   script: ParsedEvalScript,
 ): boolean {
-  if (!parsesAsScript(script.sourceFile)) return false;
-  const diagnostics = parseDiagnostics(script.sourceFile);
-  const sound = SYNTAX_ERROR_CODES[script.evalIsStrict ? "strict" : "sloppy"];
+  return certainlyThrows(script.sourceFile, evalEarlyErrorGoal(call, directEval, script));
+}
+
+/**
+ * Whether a sloppy global Script text, such as a dynamic function's assembled declaration, certainly has a static
+ * SyntaxError: the proof {@link evalTextCertainlyThrows} makes, where {@link sloppyScriptHasStaticSyntaxError} is the
+ * refusal check.
+ */
+export function sloppyScriptCertainlyThrows(sourceFile: ts.SourceFile): boolean {
+  return certainlyThrows(sourceFile, SLOPPY_SCRIPT_GOAL);
+}
+
+function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal): boolean {
+  if (!parsesAsScript(sourceFile)) return false;
+  const diagnostics = parseDiagnostics(sourceFile);
+  const sound = SYNTAX_ERROR_CODES[goal.strict ? "strict" : "sloppy"];
   if (diagnostics.length > 0) return diagnostics.every((diagnostic) => sound.has(diagnostic.code));
-  return staticEarlyError(script.sourceFile, evalEarlyErrorGoal(call, directEval, script)) !== undefined;
+  return staticEarlyError(sourceFile, goal) !== undefined;
 }
 
 /**

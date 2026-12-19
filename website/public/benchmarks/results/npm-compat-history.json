@@ -61500,6 +61500,102 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-18T19:46:15.378Z",
+      "sourceRevision": "365267bb512368c8bb900903dabf0b11b9b3a480",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-18T20:22:02.955Z",
+      "sourceRevision": "d9bd1558f16cc8b022d0767919c994ee5ed53d78",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-18T21:05:33.312Z",
+      "sourceRevision": "ad3edad4f5cf2bd0b91d36623734632c047801eb",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.11899802973253597,
+            "dynamic": 0.16907290205459455
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-18T21:33:04.225Z",
+      "sourceRevision": "8fabe1580563b92bab94d413930e2aae9732085b",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.12464302380978291,
+            "dynamic": 0.1538505044081583
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-18T21:35:12.196Z",
+      "sourceRevision": "ad3edad4f5cf2bd0b91d36623734632c047801eb",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-18T22:09:55.906Z",
+      "sourceRevision": "8fabe1580563b92bab94d413930e2aae9732085b",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-19T00:26:55.725Z",
+      "sourceRevision": "b4e8d25a710202596059edbddcd02aa56db8e724",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.18022180561187057,
+            "dynamic": 0.17510280332174394
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-19T01:37:31.150Z",
+      "sourceRevision": "197afd8286e04381fcbfc90f5f768cf1bcaeb9f5",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
     }
   ]
 }

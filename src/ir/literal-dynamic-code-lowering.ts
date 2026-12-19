@@ -38,8 +38,11 @@ export interface LiteralDynamicCodeResolver {
         functions?: readonly { name: string; value: SourceCallableUnit }[];
       }
     | undefined;
-  /** (#8134) Whether this eval site's literal text has a static SyntaxError (`literal-dynamic-code.ts`). */
-  literalEvalThrows?(call: ts.CallExpression): boolean;
+  /**
+   * (#8134, #8141) The message of the SyntaxError this eval or `Function` site throws for its literal text, which has
+   * a static one (`literal-dynamic-code.ts`); undefined when it has none.
+   */
+  literalSyntaxError?(site: ts.CallExpression | ts.NewExpression): string | undefined;
   /** (#7487) The declaration unit of this literal `Function` site's source (`literal-dynamic-code.ts`); else none. */
   literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): SourceCallableUnit | undefined;
 }
@@ -50,7 +53,7 @@ export interface LiteralDynamicCodeHost extends FunctionValueHost {
     IrFromAstResolver,
     | "literalCallerEval"
     | "literalEvalCalledInit"
-    | "literalEvalThrows"
+    | "literalSyntaxError"
     | "literalFunctionUnit"
     | "closureCodeStrictness"
   >;
@@ -74,9 +77,10 @@ export function lowerLiteralDynamicCodeSite(
     cx.builder.emitCall(callerEval.callee, callerEval.inputs.map(read!), callerEval.returnType);
     return null;
   }
-  // (#8134) PerformEval rejects the text before running it; the literal argument evaluates nothing.
-  if (ts.isCallExpression(site) && cx.resolver?.literalEvalThrows?.(site) === true)
-    return throwRealmError("%SyntaxError%", "Invalid eval source", cx.builder);
+  // (#8134, #8141) PerformEval or CreateDynamicFunction rejects the text before running it; the literal arguments
+  // evaluate nothing.
+  const syntaxError = cx.resolver?.literalSyntaxError?.(site);
+  if (syntaxError !== undefined) return throwRealmError("%SyntaxError%", syntaxError, cx.builder);
   const evaluationSite = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;
   // (#7363 A4) The eval's text, a called script of the program; `null` when the text runs nothing.
   if (evaluationSite) {
