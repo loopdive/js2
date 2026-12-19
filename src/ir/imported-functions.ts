@@ -10,6 +10,7 @@
 import { ts } from "../ts-api.js";
 import { bindingWrites, deAliasedSymbol } from "../shared/binding-write-index.js";
 import type { IrSourceId, IrUnitId } from "./identity.js";
+import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
 import {
   IrPlanningIdentityInvariantError,
   requireIrPlanningSourceId,
@@ -47,6 +48,23 @@ export interface IrIdentityImportedFunctionResolver {
   resolveImportedFunctionTarget(node: ts.Identifier): IrIdentityResolvedFunctionTarget | undefined;
   resolveTopLevelFunctionValueTarget(node: ts.Identifier): IrIdentityResolvedFunctionTarget | undefined;
   isImportBinding(node: ts.Identifier): boolean;
+}
+
+/**
+ * (#8093) The function `ns.f(…)` calls, for `ns` a namespace import of a program module whose export `f` resolves
+ * (`ModuleExports.namespaceMember`) to a top-level function declaration: the call graph's namespace arm and the
+ * direct-call plans of the code it does not visit ask the same question.
+ */
+export function resolveNamespaceMemberFunctionTarget(
+  moduleExports: ModuleExports,
+  identityContext: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId">,
+  callee: ts.PropertyAccessExpression,
+): Pick<IrIdentityResolvedFunctionTarget, "targetUnitId" | "targetName"> | undefined {
+  const declaration = callee.questionDotToken ? undefined : moduleExports.namespaceMember(callee);
+  if (!declaration || !isResolvedBinding(declaration) || !ts.isFunctionDeclaration(declaration)) return undefined;
+  const unitId = identityContext.unitIdByDeclaration.get(declaration);
+  const terminal = unitId && identityContext.terminalByUnitId.get(unitId);
+  return terminal ? { targetUnitId: terminal.id, targetName: terminal.displayName } : undefined;
 }
 
 /** Refuse a flat-name projection without discarding the structural target. */

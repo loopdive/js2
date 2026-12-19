@@ -28,6 +28,7 @@ import {
   buildIrPlanningIdentityContext,
   type IrPlanningIdentityContext,
 } from "../src/ir/planning-identity.js";
+import { createModuleExports } from "../src/ir/module-export-resolution.js";
 import { irVal, type IrClosureSignature } from "../src/ir/nodes.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
@@ -50,6 +51,7 @@ function makeGraph(files: Record<string, string>, entryFile: string): GraphFixtu
     checker: ast.checker,
     sourceFiles: ast.sourceFiles,
     identityContext: identity,
+    moduleExports: createModuleExports(ast.checker, ast.sourceFiles),
   });
   return { ast, identity, graph };
 }
@@ -1874,6 +1876,7 @@ describe("#3525 whole-program callable binding graph", () => {
       checker: reversedAst.checker,
       sourceFiles: [...reversedAst.sourceFiles].reverse(),
       identityContext: reversedIdentity,
+      moduleExports: createModuleExports(reversedAst.checker, [...reversedAst.sourceFiles].reverse()),
     });
 
     expect(second.sourceIds).toEqual(first.graph.sourceIds);
@@ -1922,6 +1925,7 @@ describe("#3525 whole-program callable binding graph", () => {
         checker: fixture.ast.checker,
         sourceFiles: [foreignSource],
         identityContext: fixture.identity,
+        moduleExports: createModuleExports(fixture.ast.checker, [foreignSource]),
       });
     } catch (error) {
       caught = error;

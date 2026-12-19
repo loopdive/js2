@@ -6,6 +6,7 @@ import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import type { IrUnitId } from "../src/shared/contracts/ir-identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
+import { createModuleExports } from "../src/ir/module-export-resolution.js";
 import { buildIrProgramCallableBindingGraph } from "../src/ir/program-callable-bindings.js";
 import { makeIrPromiseDelayResolver } from "../src/ir/promise-delay.js";
 import {
@@ -32,6 +33,7 @@ function fixture(text = ORIGINAL, reverse = false, other?: string) {
     checker: input.checker,
     sourceFiles: input.sourceFiles,
     identityContext: identity,
+    moduleExports: createModuleExports(input.checker, input.sourceFiles),
   });
   const certifiedDelays = new Map<IrUnitId, IrPromiseDelayLoweringPlan>();
   const resolver = makeIrPromiseDelayResolver(input.checker);

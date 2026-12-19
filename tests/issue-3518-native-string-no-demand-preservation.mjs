@@ -178,6 +178,7 @@ async function child(root, output) {
   const { buildIrPlanningIdentityContext } = await load("src/ir/planning-identity.ts");
   const { buildIrModuleInitPlan } = await load("src/ir/module-init-plan.ts");
   const { buildIrProgramCallableBindingGraph } = await load("src/ir/program-callable-bindings.ts");
+  const { createModuleExports } = await load("src/ir/module-export-resolution.ts");
   const { buildNativeFamilyLogicalVectors } = await load("src/ir/program-logical-types.ts");
   const { lowerFunctionAstToIr, typeNodeToIr } = await load("src/ir/from-ast.ts");
   const { AllocSiteRegistry } = await load("src/ir/analysis/alloc-registry.ts");
@@ -222,6 +223,7 @@ async function child(root, output) {
       checker: input.checker,
       sourceFiles,
       identityContext: identity,
+      moduleExports: createModuleExports(input.checker, sourceFiles),
     });
     assert.deepEqual(graph.uses, []);
     const exported = startup.some((plan) =>

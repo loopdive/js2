@@ -2,6 +2,7 @@
 
 import { ts } from "../ts-api.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
+import type { IrPlanningIdentityContext } from "./planning-identity.js";
 
 /** (#3142) The synthetic claim-unit name for the module-level statement list. */
 export const MODULE_INIT_UNIT_NAME = "<module-init>";
@@ -29,19 +30,45 @@ export function collectModuleInitPopulation(sourceFile: ts.SourceFile): ts.State
 }
 
 /**
- * (#7840) The Prepared whole-program path's module-init population: `population` (`collectModuleInitPopulation`'s) and,
- * in source order among its statements, each class declaration with code, whose definition and binding initialization
- * that path evaluates at its statement (`class-values.ts`). The ordinary pipeline keeps the shared population: its
- * class lowering evaluates no class statement.
+ * (#7840) The Prepared whole-program path's module-init population of each source: the identity's
+ * (`collectModuleInitPopulation`'s) and, in source order among its statements, each class declaration with code, whose
+ * definition and binding initialization that path evaluates at its statement (`class-values.ts`), and (#8093) each
+ * `export default <expression>` with a `*default*` home (one of `declarationValues`), evaluated at its statement
+ * (§16.2.3.7). Computed once: the direct-call plans, the startup proof and the lowering walk the same statements. The
+ * ordinary pipeline keeps the shared population: its class lowering evaluates no class statement, and its
+ * `export default` snapshot cell is legacy's.
  */
-export function preparedModuleInitPopulation(
-  sourceFile: ts.SourceFile,
-  population: readonly ts.Statement[],
-): readonly ts.Statement[] {
-  const shared = new Set(population);
-  return sourceFile.statements.filter(
-    (statement) => shared.has(statement) || (isClassDefinition(statement) && ts.isClassDeclaration(statement)),
+export function preparedModuleInitPopulations(
+  { moduleInitPopulationBySourceFile }: Pick<IrPlanningIdentityContext, "moduleInitPopulationBySourceFile">,
+  declarationValues: readonly ts.Node[],
+): ReadonlyMap<ts.SourceFile, readonly ts.Statement[]> {
+  const homes = new Set(declarationValues);
+  return new Map(
+    [...moduleInitPopulationBySourceFile].map(([sourceFile, population]) => {
+      const shared = new Set(population);
+      const statements = sourceFile.statements.filter(
+        (statement) =>
+          shared.has(statement) ||
+          (isClassDefinition(statement) && ts.isClassDeclaration(statement)) ||
+          (ts.isExportAssignment(statement) && homes.has(statement)),
+      );
+      return [sourceFile, statements];
+    }),
   );
+}
+
+/**
+ * (#8093) `export default <expression>` (not TypeScript's `export =`) the module-init can evaluate: one that defines no
+ * function or class (identity owns their code under the statement's own support unit, not under the module-init) and
+ * awaits nothing (the module-init has no top-level await).
+ */
+export function isModuleInitDefaultExport(statement: ts.Statement): statement is ts.ExportAssignment {
+  const outsideModuleInit = (node: ts.Node): boolean =>
+    ts.isFunctionLike(node) ||
+    ts.isClassLike(node) ||
+    ts.isAwaitExpression(node) ||
+    ts.forEachChild(node, (child) => outsideModuleInit(child) || undefined) === true;
+  return ts.isExportAssignment(statement) && !statement.isExportEquals && !outsideModuleInit(statement.expression);
 }
 
 /**

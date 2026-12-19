@@ -31,7 +31,8 @@ import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapC
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
-import { makeModuleInitSynthetic, preparedModuleInitPopulation } from "./module-init.js";
+import { makeModuleInitSynthetic } from "./module-init.js";
+import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
 import { bigIntOperandOption, bindingDeclarationCandidates, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "./runtime/contracts/prepared.js";
@@ -81,6 +82,10 @@ export interface SourceUnitLowering {
   }[];
   readonly globalByDeclaration: ReadonlyMap<ts.Declaration, SourceUnitLowering["globals"][number]>;
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
+  /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
+  readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
+  /** The program's export resolution (`createModuleExports`). */
+  readonly moduleExports: ModuleExports;
   readonly exportedUnits: ReadonlySet<IrUnitId>;
   readonly closureInvocations: ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan>;
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
@@ -169,6 +174,16 @@ function lowerUnitOnce(
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
     sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
     resolveModuleBinding: resolveBinding,
+    resolveNamespaceExport: (access) => {
+      const declaration = lowering.moduleExports.namespaceMember(access);
+      const global =
+        declaration && isResolvedBinding(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
+      return global && unitBinding(global);
+    },
+    defaultExportHome: (statement) => {
+      const global = lowering.globalByDeclaration.get(statement);
+      return global && unitBinding(global);
+    },
     ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
@@ -253,7 +268,7 @@ function lowerUnitOnce(
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
   const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
   const declaration = population
-    ? makeModuleInitSynthetic(preparedModuleInitPopulation(source, population))
+    ? makeModuleInitSynthetic(lowering.moduleInitStatements.get(source)!)
     : identity.declarationByUnitId.get(unit.id)!;
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);

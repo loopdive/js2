@@ -15,6 +15,7 @@ import type { IrPlanningIdentityContext } from "./planning-identity.js";
 export function postStartupCallableUnits(
   checker: ts.TypeChecker,
   identity: IrPlanningIdentityContext,
+  moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>,
   startup: readonly IrModuleInitPlan[],
 ): ReadonlySet<IrUnitId> {
   if (startup.some((plan) => plan.executable && plan.invocation.kind !== "wasm-start")) return new Set();
@@ -36,8 +37,7 @@ export function postStartupCallableUnits(
   for (const terminal of identity.inventory.terminalUnits) {
     if (terminal.kind === "module-init") {
       const source = identity.sourceFileBySourceId.get(terminal.sourceId)!;
-      for (const statement of identity.moduleInitPopulationBySourceFile.get(source) ?? [])
-        inspect(terminal.id, statement);
+      for (const statement of moduleInitStatements.get(source) ?? []) inspect(terminal.id, statement);
     } else {
       const declaration = identity.declarationByUnitId.get(terminal.id);
       if (declaration) inspect(terminal.id, declaration);

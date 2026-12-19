@@ -1053,6 +1053,8 @@ export interface IrFromAstResolver
    * module declarations return undefined.
    */
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
+  /** (#8093) `ns.x` of a namespace import `ns`: the home of the export `x` names (§10.4.6.8 [[Get]]). */
+  resolveNamespaceExport?(access: ts.PropertyAccessExpression): ModuleBindingGlobal | undefined;
   ownsScriptVarProperty?(node: ts.VariableDeclaration): boolean;
   ownsEvalVar?(node: ts.Node): boolean;
   readsEvalGlobalProperty?(node: ts.Identifier): boolean;
@@ -2553,7 +2555,7 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
       // (`host.appendChild(box);`, `console.log("…");`). Expression
       // position keeps throwing on void — only this flag differs.
       if (ts.isPropertyAccessExpression(s.expression.expression) && !s.expression.questionDotToken) {
-        lowerStatementMethodCall(s.expression, cx);
+        lowerStatementMethodCall(s.expression, s.expression.expression, cx);
         return false;
       }
       // The result SSA value is unused; DCE strips it if pure.
@@ -2783,7 +2785,7 @@ function lowerDiscardedExpression(expr: ts.Expression, cx: LowerCtx): void {
     const hostDateGetter = lowerHostDateGetterCall(expr, cx);
     if (hostDateGetter !== undefined) return;
     if (ts.isPropertyAccessExpression(expr.expression) && !expr.questionDotToken) {
-      lowerStatementMethodCall(expr, cx);
+      lowerStatementMethodCall(expr, expr.expression, cx);
       return;
     }
     const callee = expr.expression;
@@ -5096,9 +5098,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       `ir/from-ast: bare 'null' in non-reference context (${describeIrType(hint)}) is not supported in IR (${cx.funcName})`,
     );
   }
-  if (ts.isPropertyAccessExpression(expr)) {
-    return lowerPropertyAccess(expr, cx);
-  }
+  if (ts.isPropertyAccessExpression(expr)) return lowerNamespaceExportRead(expr, cx) ?? lowerPropertyAccess(expr, cx);
   if (ts.isObjectLiteralExpression(expr)) {
     return lowerObjectLiteral(expr, cx, hint);
   }
@@ -6032,6 +6032,12 @@ function lowerPreparedOrdinaryPropertyRead(expr: ts.PropertyAccessExpression, cx
     return cx.builder.emitIntrinsic("js.number.unbox", [value]);
   }
   return null;
+}
+
+/** (#8093) `ns.x` of a namespace import: the binding of the export `x` names, read live (§10.4.6.8 [[Get]]). */
+function lowerNamespaceExportRead(expr: ts.PropertyAccessExpression, cx: LowerCtx): IrValueId | undefined {
+  const binding = cx.resolver?.resolveNamespaceExport?.(expr);
+  return binding && lowerResolvedModuleBindingRead(expr.name.text, binding, cx);
 }
 
 function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): IrValueId {
@@ -7623,6 +7629,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (builtinProtoDescriptor !== null) return builtinProtoDescriptor;
   // Member calls use their existing source-bound plan.
   if (ts.isPropertyAccessExpression(expr.expression)) {
+    const namespaceCall = cx.directCalls?.get(expr);
+    if (namespaceCall) return lowerDirectCall(expr, namespaceCall, expr.expression.name.text, cx, statementPosition);
     const r = lowerMethodCallWithSourcePlan(expr, cx);
     if (r === null) {
       // Unreachable: in expression position (statementPosition=false) every
@@ -7701,6 +7709,17 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
       `ir/from-ast: direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`,
     );
   }
+  return lowerDirectCall(expr, direct, calleeName, cx, statementPosition);
+}
+
+/** A call the call graph planned (`cx.directCalls`): by name, or (#8093) of a namespace import's member (`ns.f(…)`). */
+function lowerDirectCall(
+  expr: ts.CallExpression,
+  direct: IrDirectCallLoweringPlan,
+  calleeName: string,
+  cx: LowerCtx,
+  statementPosition: boolean,
+): IrValueId | null {
   requireMatchingLoweringPlanOwner("direct call", direct.ownerUnitId, cx.ownerUnitId, cx.funcName);
   const calleeSig = direct.signature;
   const fnctorBoundary = cx.fnctorNativeStringBoundaries?.get(expr);
@@ -8873,7 +8892,10 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
  * `lowerMethodCallWithSourcePlan` directly rather than through `lowerExpr`,
  * so a certified native-buffer call (a DataView setter) is matched here.
  */
-function lowerStatementMethodCall(expr: ts.CallExpression, cx: LowerCtx): void {
+function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAccessExpression, cx: LowerCtx): void {
+  // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
+  const direct = cx.directCalls?.get(expr);
+  if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
   if (tryLowerNativeBufferOperation(expr, cx) === undefined) {
     void lowerMethodCallWithSourcePlan(expr, cx, /* statementPosition */ true);
   }
@@ -12379,6 +12401,16 @@ function inferVecDataValTypeFromContext(valTy: ValType, _cx: LowerCtx): ValType 
 }
 
 /**
+ * (#8093) `export default <expression>` (§16.2.3.7): its value initializes the `*default*` home an importer reads. The
+ * Prepared module-init holds the statement only when it has one (`preparedModuleInitPopulations`).
+ */
+function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
+  const home = cx.resolver?.defaultExportHome?.(stmt);
+  if (!home) throw new IrInvariantError("selection-preparation-mismatch", "build", "export default has no home");
+  cx.builder.emitGlobalSet(home.globalRef, lowerCarrierOperand(stmt.expression, "export default", cx));
+}
+
+/**
  * Slice 6 part 2 (#1181): body-statement dispatcher. Mirrors the
  * `isPhase1BodyStatement` selector arm in `src/ir/select.ts` —
  * accepts Block (recurses), VariableStatement, identifier-LHS /
@@ -12396,6 +12428,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
   }
   if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, classValueHost(cx))) return;
+  if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
     annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));
