@@ -4,7 +4,7 @@
 // (ArrayCreate, then CreateDataProperty per present element, left to right); a computed key is converted at run time
 // (ToString of a primitive; an object key aborts) and (#7692) a string key the receiver's chain lacks aborts where a
 // member the realm left out of a built-in object would answer the access. What stays out (iteration, spread,
-// method bodies, ToPrimitive of an array) refuses or aborts.
+// method bodies) refuses or aborts; (#8142) ToPrimitive of an array is Array.prototype.toString's join.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the harness does.
@@ -197,6 +197,18 @@ var out = s() + a[0] + b.length + String(b[3]);`,
     "a computed read of an absent name and a computed write of a new name",
     'var o = { a: 1 }, k = "b", p = {}, x = "x"; p[x] = 1; var out = String(o[k]) + String(p.x);',
   ],
+  // Pinned as aborts or refusals before main materialised these members and compiled for-of and Array.of.
+  [
+    "a computed read of an Array.prototype member: by an object key, a string, through Object.create",
+    `var key = { toString: function () { return "reverse"; } }, k = "reverse", s = "sort";
+var o = Object.create(Array.prototype);
+var out = typeof [][key] + typeof [][k] + typeof o[s];`,
+  ],
+  [
+    "for-of over a literal in a function",
+    "var f = function () { var s = 0; for (var v of [1, 2]) s += v; return s; }; var out = String(f());",
+  ],
+  ["Array.of", "var out = String(Array.of(1).length);"],
 ];
 
 describe("#7579 — array literals and computed keys agree with node", () => {
@@ -207,28 +219,11 @@ describe("#7579 — array literals and computed keys agree with node", () => {
 
 describe("#7579 — what this slice leaves out aborts or refuses", () => {
   it.each([
-    // ToPrimitive of an array tests the brand first and aborts before any read.
-    ["an array as a computed key", "var o = { 1: 2 }; var out = String(o[[1]]);"],
-    ["concatenation of a literal", 'var out = [1] + "";'],
-    ["loose equality with a literal", "var out = String([] == 0);"],
-    [
-      "an object key whose string names a member the realm did not materialise",
-      'var key = { toString: function () { return "reverse"; } }; var out = typeof [][key];',
-    ],
-    ["a computed read of a member the realm did not materialise", 'var k = "reverse"; var out = typeof [][k];'],
-    [
-      "a computed read of a member the realm did not materialise in an inherited builtin prototype",
-      'var o = Object.create(Array.prototype); var k = "sort"; var out = typeof o[k];',
-    ],
     ["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);'],
     // V8's message renders an object key its own way (`#<Object>`, a function's source, or nothing).
     [
       "a nullish receiver with an object key",
       'var n = null, k = {}, out = "no"; try { n[k]; } catch (e) { out = e.message; }',
-    ],
-    [
-      "for-of over a literal in a function",
-      "var f = function () { var s = 0; for (var v of [1, 2]) s += v; return s; }; var out = String(f());",
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
@@ -243,11 +238,14 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ],
     // Destructuring of a literal compiles since the Prepared path binds patterns (#7953).
     ["a destructured literal", "var [p, q] = [1, 2]; var out = String(p + q);"],
+    // (#8142) ToPrimitive of an array calls Array.prototype.toString, the realm's join.
+    ["an array as a computed key", "var o = { 1: 2 }; var out = String(o[[1]]);"],
+    ["concatenation of a literal", 'var out = [1] + "";'],
+    ["loose equality with a literal", "var out = String([] == 0);"],
   ])("reads %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([
     ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],
-    ["Array.of", "var out = String(Array.of(1).length);"],
     ["JSON", "var out = JSON.stringify([1]);"],
     ["bind", "var f = function () { return 1; }.bind(null); var out = String(f());"],
   ])("refuses %s", async (_label, body) => refusal(body + CALLS, runnerOptions()), SLOW);

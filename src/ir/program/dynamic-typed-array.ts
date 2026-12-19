@@ -21,6 +21,7 @@ import {
   realmElementOf,
   setTypedArrayElement,
 } from "./dynamic-typed-array-elements.js";
+import type { Construct } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
@@ -145,15 +146,7 @@ export function dynamicTypedArrayConstruction(
  * with the element type `realmElementOf` finds, and `otherwise` (the ordinary [[Construct]]) for any other
  * callee.
  */
-export function constructTypedArrayThroughValue(
-  b: ObjectStaticBuilders,
-  instr: IrInstr & {
-    readonly callee: IrValueId;
-    readonly args: readonly IrValueId[];
-    readonly result: IrValueId | null;
-  },
-  otherwise: Arm,
-): IrInstr[] {
+export function constructTypedArrayThroughValue(b: ObjectStaticBuilders, instr: Construct, otherwise: Arm): IrInstr[] {
   const realm = realmElementOf(b, instr, instr.callee);
   return [
     ...realm.instrs,

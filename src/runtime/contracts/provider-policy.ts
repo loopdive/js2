@@ -310,7 +310,7 @@ export const STRING_CONST_POLICY_DISABLED: StringConstPolicy = Object.freeze({
  * compiler-owned one-shot sentinel in front of it. On the EXACT standalone-DOM
  * lane there is no maker at all: the reserved standalone DOM dispatcher owns
  * the crossing, and the packed closure is passed straight to the DOM import.
- * Everywhere else the selection gate (`calendar-selection-support.ts`) never
+ * Everywhere else the selection gate (`planIrCalendarResolvers`) never
  * certifies the arrow, so no callback reaches the boundary and the seam is
  * `unsupported`.
  *

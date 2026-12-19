@@ -205,50 +205,8 @@ function emitNativeStringRefFromExternref(ctx: CodegenContext, fctx: FunctionCon
 }
 
 /**
- * (#3912) Marshal a NATIVE string ref on the stack into a REAL JS string
- * externref, for handing to a JS-host import.
- *
- * ## Why `coerceType(..., externref)` is NOT this
- *
- * `coerceType` lowers a GC ref to externref with `extern.convert_any`, which
- * only *widens the reference* — the host still receives the opaque WasmGC
- * `$NativeString` struct, not a string. `parseInt` then does `ToString` on it
- * and gets `"[object Object]"`-ish behaviour; V8 actually throws
- * `Cannot convert object to primitive value`, and `Number(...)` silently
- * returns `NaN`. Only `__str_to_extern` (which copies the code units out
- * through `__str_to_mem`) produces a genuine JS string.
- *
- * `__str_flatten` first, because a `$ConsString` rope has no contiguous
- * backing array for `__str_to_extern` to copy.
- *
- * This is the exact sequence `console.log`'s string arm and the
- * `string_<method>` host-method bridge already use; it is factored out here so
- * the remaining native→host argument sites can share one spelling.
- *
- * Returns false (emitting nothing) when the bridge is unavailable, so callers
- * can fall back rather than emit an invalid module.
- */
-export function emitNativeStringToHostExternref(ctx: CodegenContext, fctx: FunctionContext): boolean {
-  // (#3912 follow-up) The bridge needs `env.__str_{from,to}_mem` /
-  // `__str_extern_len`. Under `strictNoHostImports` those are DROPPED after
-  // being baked into helper bodies → `unresolved call target`, and under
-  // wasi/standalone there is no host at all. Decline so the caller keeps its
-  // previous lowering instead of producing an unbuildable module.
-  if (!hostStringBridgeUsable(ctx)) return false;
-  ensureNativeStringExternBridge(ctx);
-  flushLateImportShifts(ctx, fctx);
-  const toExternIdx = ctx.nativeStrHelpers.get("__str_to_extern");
-  if (toExternIdx === undefined) return false;
-  const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
-  if (flattenIdx !== undefined) fctx.body.push({ op: "call", funcIdx: flattenIdx });
-  fctx.body.push({ op: "call", funcIdx: toExternIdx });
-  return true;
-}
-
-/**
- * (#3912) The exact inverse: marshal a REAL JS-host string externref on the
- * stack into a native `$AnyString` ref, for a value that a JS-host import just
- * returned.
+ * (#3912) Marshal a REAL JS-host string externref on the stack into a native
+ * `$AnyString` ref, for a value that a JS-host import just returned.
  *
  * ## When to use this, and when NOT to
  *
@@ -261,16 +219,16 @@ export function emitNativeStringToHostExternref(ctx: CodegenContext, fctx: Funct
  * the native-formatter case wants `emitNativeStringRefFromExternref` instead.
  *
  * The distinction is provenance, not ValType — both are `externref` — so it can
- * only be made at the producing call site. That is why both directions are
- * emitted next to the call that creates the value.
+ * only be made at the producing call site, next to the call that creates the value.
  *
  * Returns false (emitting nothing) when the bridge is unavailable.
  */
 export function emitHostExternrefToNativeString(ctx: CodegenContext, fctx: FunctionContext): ValType | null {
-  // (#3912 follow-up) See `emitNativeStringToHostExternref` — same three host
-  // imports, same strict-mode drop. Decline rather than emit an unbuildable
-  // module; the caller then reports the value as a plain `externref`, exactly
-  // as it did before #3912.
+  // (#3912 follow-up) The bridge needs `env.__str_{from,to}_mem` /
+  // `__str_extern_len`: under `strictNoHostImports` those are dropped after being
+  // baked into helper bodies, and under wasi/standalone there is no host at all.
+  // Decline rather than emit an unbuildable module; the caller then reports the
+  // value as a plain `externref`, exactly as it did before #3912.
   if (!hostStringBridgeUsable(ctx)) return null;
   ensureNativeStringExternBridge(ctx);
   flushLateImportShifts(ctx, fctx);

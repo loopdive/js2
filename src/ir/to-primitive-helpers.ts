@@ -10,11 +10,7 @@ import { liftHelperFunction, type LiftedFunctionHost } from "./lifted-helper-fun
 import type { IrFuncRef, IrFunction } from "./nodes.js";
 import { F64 } from "./program/dynamic-value-types.js";
 import { retargetCalls } from "./program/retarget-calls.js";
-import {
-  NUMBER_FALLBACK_HELPER,
-  toPrimitiveName,
-  toPrimitiveVariantOfHelper,
-} from "./program/to-primitive-variants.js";
+import { sharedConversionFunction } from "./program/to-primitive-variants.js";
 
 /**
  * `functions` with each call of a variant's helper symbol retargeted to that variant's function, followed by those
@@ -29,13 +25,12 @@ export function liftToPrimitiveHelpers(
   const helpers = new Map<string, IrFuncRef>();
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
     if (binding.kind !== "runtime") return undefined;
-    const numeric = binding.symbol === NUMBER_FALLBACK_HELPER;
-    const variant = toPrimitiveVariantOfHelper(binding.symbol);
-    const name = numeric ? "__to_number_slow" : variant && toPrimitiveName(variant);
-    if (name === undefined) return undefined;
+    const shared = sharedConversionFunction(binding.symbol);
+    if (shared === undefined) return undefined;
+    const { name, number } = shared;
     let lifted = helpers.get(name);
     if (lifted === undefined) {
-      lifted = liftHelperFunction(host, name, binding.symbol, ["value"], undefined, numeric ? F64 : undefined);
+      lifted = liftHelperFunction(host, name, binding.symbol, ["value"], undefined, number ? F64 : undefined);
       helpers.set(name, lifted);
     }
     return lifted;

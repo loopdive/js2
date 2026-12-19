@@ -57,8 +57,6 @@ import { registerImportCollectorDelegates } from "../registry/import-collector-d
 import { expressionHasWidenedStaticType } from "../strict-eq-stale-type.js";
 import { isConsoleValueIdentifier } from "../standalone-console-object.js";
 import { collectorReceiverType } from "../builtin-subclass-receiver.js"; // (#6651 C5) inherited builtin members
-import { hostDateParseLane } from "../helpers/host-date-parse.js";
-import { noteHostRegExpSource, registerHostRegExpImports } from "../helpers/host-regexp-search.js";
 
 /** Accumulated state for the single-pass collector */
 export interface UnifiedCollectorState {
@@ -81,10 +79,6 @@ export interface UnifiedCollectorState {
   mathNeedsToUint32: boolean;
   // -- collectParseImports --
   parseNeeded: Set<string>;
-  // (#2678) HOST-mode `Date.parse(...)` / `new Date(<string>)` → host import
-  // `__date_parse_host` (delegates to JS Date.parse). Registered up-front to
-  // avoid the #2043 late-import shift; standalone/WASI use the native parser.
-  dateParseHostNeeded: boolean;
   // #1164 — the exact `(0, eval)(string);` statement owned by the IR host
   // import slice. This is collected before body planning because an IR body
   // bypasses the legacy emitter that otherwise registers __extern_eval.
@@ -163,7 +157,6 @@ export function createUnifiedCollectorState(sourceFile: ts.SourceFile): UnifiedC
     mathNeeded: new Set(),
     mathNeedsToUint32: false,
     parseNeeded: new Set(),
-    dateParseHostNeeded: false,
     hostIndirectEvalNeeded: false,
     uriNeeded: new Set(),
     escapeNeeded: new Set(),
@@ -187,8 +180,6 @@ export function createUnifiedCollectorState(sourceFile: ts.SourceFile): UnifiedC
 
 /** Single-pass visitor called on every AST node */
 export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorState, node: ts.Node): void {
-  noteHostRegExpSource(ctx, node); // (#6978) regexp host accelerator: register its imports up front
-
   // (#5384) A source `throw` means this module can hand a payload of its own to
   // whoever catches `__exn_tag`, so the host-free `__exn_render_*` readout is
   // real surface and must survive the `hostBridge: "off"` export policy (see
@@ -579,54 +570,6 @@ export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorSta
       node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskEqualsToken)
   ) {
     state.mathNeeded.add("pow");
-  }
-
-  // ── collectDateParseHostImports (#2678) ──
-  // HOST mode only — standalone/WASI use the native `__date_parse` emitted at
-  // the call site. `Date.parse(...)` (member call) and `new Date(<string>)`
-  // both delegate to the host JS `Date.parse` via `__date_parse_host`.
-  // (#6978) The native regime joins only with the `date` host accelerator.
-  if (hostDateParseLane(ctx)) {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression) &&
-      node.expression.expression.text === "Date" &&
-      node.expression.name.text === "parse" &&
-      node.arguments.length >= 1
-    ) {
-      state.dateParseHostNeeded = true;
-    }
-    if (
-      ts.isNewExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "Date" &&
-      node.arguments &&
-      node.arguments.length === 1
-    ) {
-      try {
-        const argType = ctx.checker.getTypeAtLocation(node.arguments[0]!);
-        if (argType.flags & ts.TypeFlags.StringLike || isStringType(argType)) {
-          state.dateParseHostNeeded = true;
-        }
-      } catch {
-        // type resolution may fail — skip (a runtime ToString path still applies)
-      }
-      // (#4616) A DYNAMIC arg (any/unknown/union-with-string) takes the
-      // runtime string-vs-ToNumber dispatch in new-builtin-globals.ts, whose
-      // string arm calls __date_parse_host — register it up-front too.
-      if (!state.dateParseHostNeeded) {
-        const fact = ctx.oracle.typeFactOf(node.arguments[0]!);
-        if (
-          fact.kind === "any" ||
-          fact.kind === "unknown" ||
-          fact.kind === "unresolvable" ||
-          (fact.kind === "union" && fact.parts.some((p) => p.kind === "string"))
-        ) {
-          state.dateParseHostNeeded = true;
-        }
-      }
-    }
   }
 
   // ── collectParseImports ──
@@ -1425,17 +1368,6 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
         if (previous !== undefined) ctx.funcMap.set(name, previous);
       }
     }
-  }
-
-  registerHostRegExpImports(ctx); // (#6978)
-  // ── collectDateParseHostImports finalize (#2678) ──
-  // HOST mode: register `__date_parse_host(externref) -> f64` up-front so the
-  // call sites (Date.parse / new Date(<string>)) get a stable funcidx without a
-  // mid-body late-import shift (#2043). Standalone/WASI never reach here (the
-  // scan only sets the flag for host mode); they keep the native `__date_parse`.
-  if (state.dateParseHostNeeded && hostDateParseLane(ctx) && !ctx.funcMap.has("__date_parse_host")) {
-    const typeIdx = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "f64" }]);
-    addImport(ctx, "env", "__date_parse_host", { kind: "func", typeIdx });
   }
 
   // ── collectURIImports finalize ──

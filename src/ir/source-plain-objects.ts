@@ -91,6 +91,16 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   );
 };
 
+/**
+ * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
+ * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
+ */
+function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
+  if (!isInertIntrinsicUse(node)) return "value";
+  const access = node.parent;
+  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
+}
+
 /** The family of the realm constructor `callee` names, if it names one. */
 const constructorFamily = (callee: ts.Expression): RealmFamily | undefined =>
   ts.isIdentifier(callee) ? realmConstructorId(callee.text)?.family : undefined;
@@ -309,13 +319,11 @@ export function programObjects(
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     }
-    // (#7561) `new X(…)` and `X.prototype` are how a program obtains a wrapper of X or its prototype.
-    const access = node.parent;
-    if (
-      ctor?.family === "wrapper" &&
-      ((ts.isNewExpression(access) && access.expression === node) || read?.member === "prototype")
-    )
-      wrappers.add(ctor.name);
+    if (ctor?.family === "wrapper") {
+      const use = wrapperUse(node as ts.Identifier, read?.member);
+      if (use !== undefined) wrappers.add(ctor.name);
+      if (use === "value") methodValues.add(ctor.name);
+    }
     if (ctor !== undefined && isFamilyPrimitive(ctor.family) && read?.member === "prototype")
       familyPrototypes.add(ctor.family);
     if (ctor?.family === "object") {

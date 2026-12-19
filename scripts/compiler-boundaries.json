@@ -6698,14 +6698,6 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/expressions/new-intl-host-bridge.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
       "path": "src/codegen/expressions/new-non-constructable-value.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7690,31 +7682,7 @@
       "nextBoundary": "Frontend source-shape predicate: the strictness of a piece of code, pure AST, asked by the Annex B analysis and by legacy codegen (#7372); moves with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
-      "path": "src/codegen/helpers/host-date-parse.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/helpers/host-regexp-search.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/helpers/host-intl-classes.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/helpers/host-intl-locale.ts",
+      "path": "src/codegen/helpers/intl-unavailable.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
@@ -13292,7 +13260,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/calendar-selection-support.ts",
+      "path": "src/ir/calendar-resolvers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14866,6 +14834,14 @@
       "destination": "frontend-ts",
       "owner": "7609",
       "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/global-object-escape.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8143",
+      "nextBoundary": "Source predicate of the uses through which the global object escapes, which make every Script var its property (#8143); moves with script-var-properties.ts under frontend/ts."
     },
     {
       "path": "src/ir/script-var-properties.ts",
@@ -17527,16 +17503,6 @@
       "layer": "legacy-host"
     },
     {
-      "path": "src/runtime/regexp-host-accelerator.ts",
-      "state": "unmigrated",
-      "layer": "legacy-host"
-    },
-    {
-      "path": "src/runtime/intl-host-accelerator.ts",
-      "state": "unmigrated",
-      "layer": "legacy-host"
-    },
-    {
       "path": "src/runtime/crypto-capability.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -19014,6 +18980,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/dom-capability-ops.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/date-utc.ts",
       "state": "clean",
       "layer": "foundation"
@@ -19872,6 +19843,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-iterators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-held-constructors.ts",
       "state": "clean",
       "layer": "ir-program"
     },

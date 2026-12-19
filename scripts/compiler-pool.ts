@@ -332,7 +332,7 @@ export class CompilerPool {
     label?: string,
     wasmPath?: string,
     metaPath?: string,
-    target?: "gc" | "linear" | "wasi" | "standalone",
+    target?: "linear" | "wasi" | "standalone",
     // (#2119) false ⇒ keep mapped arguments for script tests; see runTest.
     inferModuleStrictArguments?: boolean,
     requestOptions?: PreparedPoolOptions,
@@ -383,7 +383,7 @@ export class CompilerPool {
       wasmPath?: string;
       metaPath?: string;
       label?: string;
-      target?: "gc" | "linear" | "wasi" | "standalone";
+      target?: "linear" | "wasi" | "standalone";
       // (#2119) false ⇒ do not infer module-strictness (→ keep mapped
       // arguments) despite the synthetic `export function test()` wrapper.
       inferModuleStrictArguments?: boolean;
