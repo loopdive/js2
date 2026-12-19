@@ -115,6 +115,19 @@ it(
       runnerOptions(),
       "a Proxy whose target is a Proxy",
     );
+    // ToPropertyDescriptor would read a proxy as an ordinary object: the realm's define's, and the kind chain's
+    // where the IR tests the attributes' kind.
+    await abortsAtRunTime(
+      `var r = Object.defineProperty({}, "a", new Proxy({ value: 1 }, {}));`,
+      runnerOptions(),
+      "ToPropertyDescriptor of a Proxy",
+    );
+    for (const target of ["{}", "new Proxy({}, {})"])
+      await abortsAtRunTime(
+        `var r = Reflect.defineProperty(${target}, "a", new Proxy({ value: 1 }, {}));`,
+        runnerOptions(),
+        "call of a Proxy",
+      );
   },
   SLOW,
 );

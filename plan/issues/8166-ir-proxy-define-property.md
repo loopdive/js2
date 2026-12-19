@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [8158, 8039]
+related: [8158, 8039, 8171, 8172]
 loc-budget-allow:
   # 2026-12-19 (#8166): the `js.object.descriptor-fields` row of the source objects' table (+12 over main
   # ab39d8638): a row lives in this table, its body in src/runtime/wasmgc/values/object-static-bodies.ts.
@@ -62,6 +62,9 @@ Target structure:
   `unlessAbsent` and `writableField` become the shared `unlessAbsent` and `whereSetFalse`. Without a trap the walk ends
   at the target's own [[DefineOwnProperty]]: `definePropertyOrThrow` (Object.defineProperty's, now shared with the
   static) or `ordinaryDefine` (Reflect's, moved out of its Steps), by the operands' `failure`.
+- Both defines live in `dynamic-object-statics.ts`, side by side and of one shape (`object, key, attributes, then,
+  operand`), so the proxy module does not depend on Reflect's. ToPropertyDescriptor's TypeError for attributes that
+  are no object is one helper, `describedBy`, used by Reflect.defineProperty and the trap's conversion.
 - `dynamic-object-statics.ts`: `proxyStatic` answers Object.defineProperty (a `false` answer the TypeError, through
   `orThrow`, which preventExtensions now shares); the static's String-object and unheld-key guard is the module's
   `unlessUnheldKey`.
@@ -70,7 +73,7 @@ Target structure:
 
 Acceptance:
 
-- Correctness: `tests/issue-8166-ir-proxy-define-property-own-keys.test.ts` agrees with node on the trap's arguments,
+- Correctness: `tests/issue-8166-ir-proxy-define-property.test.ts` agrees with node on the trap's arguments,
   the descriptor object (its keys in FromPropertyDescriptor's order, its prototype, a trap that changes it), the read
   order (ToPropertyDescriptor before the trap's lookup), the answers of both statics, every invariant TypeError,
   forwarding through a proxy chain, and the named refusals. `tests/issue-8158-ir-proxy-remaining-traps.test.ts` and
@@ -100,8 +103,12 @@ programs identical (748 compile, the rest refuse alike).
 Code size (`.tmp/rv/size.mts`, binary bytes, base → branch): `var p = new Proxy({}, {}); var o = {};` 25,948 →
 25,948; plus one `Object.defineProperty(o, "a", { value: 1 })` 28,262 → 31,116, three 28,712 → 32,767 (+825 per
 further site, base +225); one `Reflect.defineProperty` 43,330 → 44,820, three 45,951 → 49,430 (+2,305 per further
-site, base +1,310). Without a proxy: Object.defineProperty 26,139 → 26,139, Reflect.defineProperty 39,090 → 39,089.
-The growth is #8158's follow-up (every site of a trapped internal method inlines the trap machinery), not new here.
+site, base +1,310); after the review fixes one `Reflect.defineProperty` 44,821, three 49,441 (+2,310). Without a
+proxy: Object.defineProperty 26,139 → 26,139, Reflect.defineProperty 39,090 → 39,090 (the first commit of this
+branch made it 39,089: Reflect's `true` was boxed after the define's branch instead of inside it; with
+`ordinaryDefine`'s `then` it is inside again, as on main). The growth is #8158's follow-up (every site of a trapped
+internal method inlines the trap machinery), filed as
+[#8171](8171-ir-proxy-trap-program-helpers.md).
 
 Refused by name (run-time abort), unchanged or new:
 
@@ -110,8 +117,11 @@ Refused by name (run-time abort), unchanged or new:
   as for an ordinary target;
 - a defineProperty trap's `true` answer on a target that is itself a proxy: `a Proxy whose target is a Proxy` (the
   invariant check would recurse); a `false` answer is answered;
-- attributes that are a proxy: the chains' `call of a Proxy` (ToPropertyDescriptor would read it as an ordinary
-  object);
+- attributes that are a proxy (ToPropertyDescriptor would read it as an ordinary object): Object.defineProperty
+  on a target that is no proxy `ToPropertyDescriptor of a Proxy` (new: on main it read the proxy as an ordinary
+  object, a silent wrong answer), elsewhere the kind chain's `call of a Proxy`; a proxy as a descriptor inside an
+  Object.defineProperties / Object.create map is still read wrongly, filed as
+  [#8172](8172-ir-proxy-descriptors-in-properties-maps.md);
 - the ownKeys trap and everything #8158 lists besides defineProperty.
 
 Next slice: ownKeys (22 + Reflect.ownKeys): CreateListFromArrayLike over the trap's answer with the String/Symbol type
@@ -119,4 +129,13 @@ check, the duplicates TypeError and the key-set invariants against the target's 
 non-extensible target, best as one realm row over the checked list; then Object.keys through [[GetOwnProperty]] of
 each key (the getOwnPropertyDescriptor trap) and Object.getOwnPropertyNames.
 
-Tests: `tests/issue-8166-ir-proxy-define-property-own-keys.test.ts`, 4 cases, all pass.
+Tests: `tests/issue-8166-ir-proxy-define-property.test.ts`, 4 cases, all pass.
+
+Adversarial review (fresh context, READY with minor findings), resolved: `ordinaryDefine` moved from
+`dynamic-reflect.ts` next to `definePropertyOrThrow`, both of one signature; the duplicated ToPropertyDescriptor
+TypeError arm is `describedBy`; proxy attributes on an ordinary target abort by name; the code-size follow-up is
+#8171; the slug drops "own-keys" (ownKeys is the next slice). Kept: `InternalMethod.before`. ToPropertyDescriptor
+must run before the handler's GetMethod (§20.1.2.4 step 3, §28.1.3 step 3: its getters are observable), and the
+trap's own argument, FromPropertyDescriptor(Desc), must be built before the call; with callers converting first,
+both statics would also build that argument (a §10.5.6 step 8 detail) or the method would need another hook for it.
+`before` keeps all of §10.5.6 in its row.

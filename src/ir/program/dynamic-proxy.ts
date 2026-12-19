@@ -17,7 +17,9 @@ import { PROXY_LENGTH, type ObjectTrap, type ProxyTrap } from "../../shared/cont
 import {
   byProxy,
   definePropertyOrThrow,
+  describedBy,
   hasProperty,
+  ordinaryDefine,
   paddedArguments,
   toPropertyKey,
   type ObjectStaticBuilders,
@@ -48,7 +50,6 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
-import { ordinaryDefine } from "./dynamic-reflect.js";
 
 type WriteMode = Extract<MemberSite["mode"], { readonly kind: "write" }>;
 
@@ -908,6 +909,7 @@ function definedOnTarget(
  */
 const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, attributes, failure]) => {
   const [record, descriptor] = [b.fresh(), b.fresh()];
+  b.kinds.learn(record, ["object"]);
   const converted: Arm = (r) => {
     const object = b.fresh();
     return [
@@ -916,30 +918,20 @@ const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, att
       carried(object, r),
     ];
   };
-  const defined = (target: IrValueId): Arm =>
-    failure === "throw"
-      ? definePropertyOrThrow(b, instr, target, key, record, (r) => [b.unreadAnswer(instr, r, CARRIER)])
-      : ordinaryDefine(b, instr, target, key, record);
+  const define = failure === "throw" ? definePropertyOrThrow : ordinaryDefine;
+  const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
   return {
     trap: "defineProperty",
     resultType: BOOLEAN,
     before: [
-      ...b.splitKinds(
-        instr,
-        attributes,
-        (kind) => IS_OBJECT[kind],
-        converted,
-        () => (r) => typeErrorAnswer(b, instr, "Property description must be an object", r),
-        record,
-        CARRIER,
-      ),
+      ...describedBy(b, instr, attributes, converted)(record),
       realmCall("js.object.create-default", [], descriptor),
       realmCall("js.object.descriptor-fields", [descriptor, record]),
     ],
     operands: [key, descriptor],
     called: (target, answer, result) =>
       booleanTrapResult(b, instr, answer, true, () => definedOnTarget(b, instr, target, key, record), result),
-    forward: (target) => (r) => [...defined(target)(b.fresh()), booleanConst(true, r)],
+    forward: (target) => (r) => [...define(b, instr, target, key, record, unread)(b.fresh()), booleanConst(true, r)],
   };
 };
 

@@ -118,7 +118,8 @@ of `var p = new Proxy({}, {}); var o = {};` plus the sites (base main bedad052d 
 one `Object.getPrototypeOf(o)` 26,778 → 28,989; two 26,943 → 29,548 (+559 per further site, base +165); one
 `Object.getOwnPropertyDescriptor(o, "x")` 27,867 → 31,213; three 28,255 → 33,134 (+961 per further site, base
 +194). A program without a proxy is unchanged. One shared function per trap would need the legalization to emit
-program-level helper functions, which it does not do today: a follow-up issue, not this slice.
+program-level helper functions, which it does not do today: a follow-up issue, not this slice
+([#8171](8171-ir-proxy-trap-program-helpers.md)).
 
 Adversarial review (fresh context, FIX-FIRST), resolved here: getOwnPropertyDescriptor read the target's own
 property and IsExtensible(target) after ToPropertyDescriptor ran the answer's getters (§10.5.5 steps 10 and 12 come
