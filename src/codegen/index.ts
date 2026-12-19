@@ -5955,7 +5955,7 @@ export function generateModule(
       moduleInitNames: actuallySkippedModuleInit,
     } = profilePhase("bodies", () =>
       compileIrRoutedDeclarations({
-        ctx: standaloneCalendar.reserveDirectCallbacks(irPlanningIdentityContext, !irFirst),
+        ctx: standaloneCalendar.reserveDirectCallbacks(irPlanningIdentityContext),
         sourceFile: ast.sourceFile,
         preparedClassMembers,
         preparedImplicitConstructorUnitIds,

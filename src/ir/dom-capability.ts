@@ -1,33 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #4576 — the per-source DOM authority detector and the ordinary pipeline's
-// single-source entry to the program-level certification
-// (`dom-certification.ts`, #8169).
+// #4576 — the per-source DOM authority detector. The certification itself is
+// `dom-certification.ts` (#8169).
 
 import { isBindingSiteName, isNonReferenceName, isTypePosition } from "../shared/binding-writes.js";
 import { ts, forEachChild } from "../ts-api.js";
 import {
   ambientDocumentSymbol,
-  certifyIrStandaloneDomProgram,
   declarationsAreLibraryOwned,
-  exactDomClassName,
-  isLibraryDeclaration,
-  type IrStandaloneDomCapabilityPlan,
-} from "./dom-certification.js";
+  exactDomFamily,
+  isLibDomSurfaceDeclaration,
+  LIB_DOM_SURFACE_INTERFACES,
+} from "./dom-handle-family.js";
 import { DOM_CAPABILITY_IMPORT_NAMES, DOM_INTERACTION_IMPORT_NAMES } from "../shared/contracts/dom-capability-ops.js";
-
-const IR_STANDALONE_DOM_DECLARATION_OWNERS = new Set([
-  "Document",
-  "Node",
-  "Element",
-  "HTMLElement",
-  "EventTarget",
-  "ElementCSSInlineStyle",
-  "CSSStyleDeclaration",
-  "Window",
-  "WindowEventHandlers",
-  "GlobalEventHandlers",
-]);
 
 function typeContainsLibraryDomSurface(type: ts.Type, seen: Set<ts.Type> = new Set()): boolean {
   if (seen.has(type)) return false;
@@ -36,9 +21,7 @@ function typeContainsLibraryDomSurface(type: ts.Type, seen: Set<ts.Type> = new S
     return type.types.some((member) => typeContainsLibraryDomSurface(member, seen));
   }
   const symbol = type.aliasSymbol ?? type.getSymbol();
-  return (
-    symbol !== undefined && IR_STANDALONE_DOM_DECLARATION_OWNERS.has(symbol.name) && declarationsAreLibraryOwned(symbol)
-  );
+  return symbol !== undefined && LIB_DOM_SURFACE_INTERFACES.has(symbol.name) && declarationsAreLibraryOwned(symbol);
 }
 
 /** A member name or label, never a binding: `isNonReferenceName` without the declared names, plus a binding element's key. */
@@ -134,29 +117,13 @@ export function sourceTouchesIrStandaloneDomSurface(checker: ts.TypeChecker, sou
         return;
       }
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-        if (
-          exactDomClassName(node.expression, checker) !== undefined ||
-          exactDomClassName(node, checker) !== undefined
-        ) {
+        if (exactDomFamily(node.expression, checker) !== undefined || exactDomFamily(node, checker) !== undefined) {
           touches = true;
           return;
         }
       }
       if (ts.isPropertyAccessExpression(node)) {
-        const declarations = checker.getSymbolAtLocation(node.name)?.declarations;
-        if (
-          declarations?.some((declaration) => {
-            if (!isLibraryDeclaration(declaration)) return false;
-            const normalized = declaration.getSourceFile().fileName.replace(/\\/g, "/");
-            if (normalized.endsWith("/lib.dom.d.ts")) return true;
-            const parent = declaration.parent;
-            return (
-              (ts.isInterfaceDeclaration(parent) || ts.isClassDeclaration(parent)) &&
-              parent.name !== undefined &&
-              IR_STANDALONE_DOM_DECLARATION_OWNERS.has(parent.name.text)
-            );
-          }) === true
-        ) {
+        if (checker.getSymbolAtLocation(node.name)?.declarations?.some(isLibDomSurfaceDeclaration)) {
           touches = true;
           return;
         }
@@ -169,12 +136,4 @@ export function sourceTouchesIrStandaloneDomSurface(checker: ts.TypeChecker, sou
   };
   visit(sourceFile);
   return touches;
-}
-
-/** The ordinary pipeline's plan: the program certification over its one source. */
-export function makeIrStandaloneDomCapabilityPlan(
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile,
-): IrStandaloneDomCapabilityPlan | undefined {
-  return certifyIrStandaloneDomProgram(checker, [sourceFile]);
 }

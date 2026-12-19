@@ -896,14 +896,7 @@ describe("#3523 Calendar final ten-body retirement gate", () => {
     },
   );
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails.each([
-    [
-      "callback maker",
-      `type i32 = number; function __make_callback(_id: i32, capture: object): object { return capture; }`,
-    ],
-    ["typed DOM ABI", `function Document_createElement(): number { return 1; }`],
-  ])("rejects a real source-level %s import occupant before prepared routing", async (label, prefix) => {
+  const rejectsSourceLevelImportOccupant = async (label: string, prefix: string): Promise<void> => {
     const result = await compileCalendarFresh(
       `${prefix}\n${SOURCE}`,
       true,
@@ -927,5 +920,18 @@ describe("#3523 Calendar final ten-body retirement gate", () => {
         .map(({ name }) => name)
         .filter((name) => derivedNames.has(name)),
     ).toEqual([]);
-  });
+  };
+  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
+  it.fails("rejects a real source-level callback maker import occupant before prepared routing", () =>
+    rejectsSourceLevelImportOccupant(
+      "callback maker",
+      `type i32 = number; function __make_callback(_id: i32, capture: object): object { return capture; }`,
+    ),
+  );
+  // #8169: the occupant demotes every Calendar terminal late, so the direct
+  // front end now reserves the callback dispatcher it seals (it threw "not
+  // reserved before component sealing" while the reservation assumed IR-first
+  // retained every callback owner).
+  it("rejects a real source-level typed DOM ABI import occupant before prepared routing", () =>
+    rejectsSourceLevelImportOccupant("typed DOM ABI", `function Document_createElement(): number { return 1; }`));
 });

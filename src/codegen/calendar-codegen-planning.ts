@@ -2,8 +2,8 @@
 
 import { ts } from "../ts-api.js";
 import { irCapabilityImportFuncRef, irImportFuncRef } from "../ir/callable-bindings.js";
-import { makeIrStandaloneDomCapabilityPlan, sourceTouchesIrStandaloneDomSurface } from "../ir/dom-capability.js";
-import type { IrStandaloneDomCapabilityPlan } from "../ir/dom-certification.js";
+import { sourceTouchesIrStandaloneDomSurface } from "../ir/dom-capability.js";
+import { certifyIrStandaloneDomProgram, type IrStandaloneDomCapabilityPlan } from "../ir/dom-certification.js";
 import {
   type IrHostDateGetterLoweringPlan,
   type IrHostDateSnapshotGetter,
@@ -28,7 +28,7 @@ import { requireIrOverlayFunctionUnitId, type IrOverlayIdentityPlan } from "./ir
 import { ensureStandaloneClockCapabilityImport, STANDALONE_CLOCK_IMPORT_NAME } from "./standalone-clock-capability.js";
 import {
   hasReservedStandaloneDomCallbackDispatch,
-  reserveStandaloneDomCallbackDispatch,
+  reserveStandaloneDomDirectCallbackDispatch,
 } from "./standalone-dom-callback-authority.js";
 
 /** Exact Calendar capability lifecycle shared by one compile driver. */
@@ -36,12 +36,10 @@ export interface StandaloneCalendarPlanning {
   /**
    * Reserve direct callback authority at the existing pre-body boundary. The
    * unchanged context return lets the driver anchor this side effect directly
-   * in the declaration-compilation argument evaluation.
+   * in the declaration-compilation argument evaluation. It runs under IR-first
+   * too: selection may leave any callback owner to the direct front end.
    */
-  reserveDirectCallbacks(
-    identityContext: IrPlanningIdentityContext | undefined,
-    directBodiesWillEmit?: boolean,
-  ): CodegenContext;
+  reserveDirectCallbacks(identityContext: IrPlanningIdentityContext | undefined): CodegenContext;
   /** Publish the DOM boundary with the callback slot selected during planning. */
   publishDomStringBoundary(): void;
 }
@@ -57,7 +55,7 @@ export function planStandaloneDomCapability(
   sourceFile: ts.SourceFile,
 ): IrStandaloneDomCapabilityPlan | undefined {
   if (!supportsStandaloneCalendarCapabilities(ctx)) return undefined;
-  return makeIrStandaloneDomCapabilityPlan(checker, sourceFile);
+  return certifyIrStandaloneDomProgram(checker, [sourceFile]);
 }
 
 function standaloneClockCapabilityDemanded(
@@ -258,15 +256,15 @@ function makeStandaloneCalendarPlanning(
   reservationFailure: string,
 ): StandaloneCalendarPlanning {
   return {
-    reserveDirectCallbacks(identityContext, directBodiesWillEmit = true): CodegenContext {
-      if (!directBodiesWillEmit || ctx.requiresStandaloneDomInteractionCapability !== true) return ctx;
+    reserveDirectCallbacks(identityContext): CodegenContext {
+      if (ctx.requiresStandaloneDomInteractionCapability !== true) return ctx;
       const callbacks = collectMultiStandaloneDomCallbackAuthorityPlans(
         checker,
         domPlans,
         identityContext ?? buildIdentityContext(),
       );
       if (
-        !reserveStandaloneDomCallbackDispatch(ctx, callbacks) ||
+        !reserveStandaloneDomDirectCallbackDispatch(ctx, callbacks) ||
         !hasReservedStandaloneDomCallbackDispatch(ctx, callbacks)
       ) {
         throw new Error(reservationFailure);

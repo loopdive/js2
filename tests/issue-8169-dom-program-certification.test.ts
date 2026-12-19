@@ -3,6 +3,8 @@
 // #8169 (#8053 PR B) — program-level DOM certification: handle families from
 // the lib-declared interface and module-slot certification by provenance.
 
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import { analyzeMultiSource, analyzeSource } from "../src/checker/index.js";
@@ -70,7 +72,8 @@ function findNode<T extends ts.Node>(root: ts.Node, test: (node: ts.Node) => nod
 describe("#8169 program-level DOM certification", () => {
   it("certifies a slot written from a factory in another file only when the plan covers both files", () => {
     const { checker, main, helpers } = program({ "./main.ts": MAIN, "./helpers.ts": HELPERS });
-    expect(certifyIrStandaloneDomProgram(checker, [main])).toBeUndefined();
+    // The dom@1 plan over `main` alone stands; only its slot keeps ordinary storage.
+    expect(certifyIrStandaloneDomProgram(checker, [main])?.moduleBinding(slotOf(main))).toBeUndefined();
 
     const plan = certifyIrStandaloneDomProgram(checker, [main, helpers]);
     expect(plan?.requiresInteraction).toBe(false);
@@ -107,14 +110,15 @@ describe("#8169 program-level DOM certification", () => {
         ts.isCallExpression(node) && node.getText() === `document.createElement("div")`,
     );
     expect(checker.typeToString(checker.getTypeAtLocation(call))).toBe("HTMLDivElement");
-    expect(plan?.operation(call)).toMatchObject({ kind: "member-call", resultClass: "HTMLElement" });
-    expect(plan?.handleType(checker.getTypeAtLocation(call))?.className).toBe("HTMLElement");
+    expect(plan?.operation(call)).toMatchObject({ kind: "member-call", resultFamily: "HTMLElement" });
   });
 
-  it("refuses a slot written with a non-DOM value", () => {
+  it("refuses typed storage to a slot written with a non-DOM value", () => {
     const forged = MAIN.replace("slot = make(tag);", "slot = make(tag);\n  slot = JSON.parse(tag);");
     const { checker, main, helpers } = program({ "./main.ts": forged, "./helpers.ts": HELPERS });
-    expect(certifyIrStandaloneDomProgram(checker, [main, helpers])).toBeUndefined();
+    const forgedPlan = certifyIrStandaloneDomProgram(checker, [main, helpers]);
+    expect(forgedPlan?.requiresInteraction).toBe(false);
+    expect(forgedPlan?.moduleBinding(slotOf(main))).toBeUndefined();
 
     const exact = program({ "./main.ts": MAIN, "./helpers.ts": HELPERS });
     const plan = certifyIrStandaloneDomProgram(exact.checker, [exact.main, exact.helpers]);
@@ -139,13 +143,136 @@ describe("#8169 program-level DOM certification", () => {
       "./helpers.ts": `${HELPERS}\nexport declare class Document { body: HTMLElement; }`,
     });
     const plan = certifyIrStandaloneDomProgram(checker, [main, helpers]);
-    const userDocument = findNode(helpers, ts.isClassDeclaration);
-    const libDocument = findNode(
+    const body = findNode(
       main,
-      (node): node is ts.Identifier => ts.isIdentifier(node) && node.text === "document",
+      (node): node is ts.PropertyAccessExpression =>
+        ts.isPropertyAccessExpression(node) && node.getText() === "document.body",
     );
-    expect(plan?.handleType(checker.getTypeAtLocation(libDocument))?.className).toBe("Document");
-    expect(plan?.handleType(checker.getTypeAtLocation(userDocument.name!))).toBeUndefined();
+    expect(plan?.operation(body)).toMatchObject({ kind: "member-get", receiverFamily: "Document" });
+  });
+
+  // Unprovable slots of a dom@1 plan keep ordinary storage (the provider's
+  // subtree check guards their reads); they rendered on the base and must not
+  // lose the plan.
+  it.each([
+    ["an aliased slot", `slot = document.createElement(tag); const a = slot; if (a !== null) a.textContent = "x";`, ""],
+    [
+      "a parameter write",
+      `slot = document.createElement(tag);`,
+      `export function set(e: HTMLElement): void { slot = e; }`,
+    ],
+    [
+      "a returned slot",
+      `slot = document.createElement(tag);`,
+      `export function get(): HTMLElement | null { return slot; }`,
+    ],
+    ["a loose null comparison", `slot = document.createElement(tag); if (slot != null) host.appendChild(slot);`, ""],
+    [
+      "a leaking factory",
+      `slot = el(tag); if (slot !== null) host.appendChild(slot);`,
+      `let keep: any = 0;\nfunction el(t: string): HTMLElement { const e = document.createElement(t); keep = e; return e; }`,
+    ],
+  ])("keeps a dom@1 plan and its rendering for %s", async (_label, body, prelude) => {
+    // A string parameter does not cross the standalone export boundary; the tag is a local.
+    const source = `let slot: HTMLElement | null = null;\n${prelude}
+      export function main(): void {\n  const tag: string = "p";${DOM_BODY}\n${body}\n}`;
+    const { checker, sourceFile } = analyzeSource(source, "slot.ts");
+    const plan = certifyIrStandaloneDomProgram(checker, [sourceFile]);
+    expect(plan?.requiresInteraction).toBe(false);
+    expect(plan?.moduleBinding(slotOf(sourceFile))).toBeUndefined();
+    for (const experimentalIR of [true, false]) {
+      const root = await render(source, experimentalIR, (exports) => (exports.main as () => void)());
+      expect(root.render(), `experimentalIR=${experimentalIR}`).toMatch(/^<body><p style="margin:0">local<\/p>/);
+    }
+  });
+
+  it("classifies slots by checker type, so `| undefined` and aliased unions are censused", () => {
+    const interaction = `
+      host.addEventListener("click", () => {});
+      local.style.background = "red";`;
+    const forged = (declaration: string, extra = "") =>
+      `${declaration}\nexport function main(tag: string): void {${DOM_BODY}${extra}
+        slot = document.createElement(tag);
+        slot = JSON.parse("{}");
+      }`;
+    for (const declaration of [
+      "let slot: HTMLElement | undefined = undefined;",
+      "type M = HTMLElement | null;\nlet slot: M = null;",
+      "let slot: (HTMLElement) | null = null;",
+    ]) {
+      const dom = analyzeSource(forged(declaration), "forged.ts");
+      expect(certifyIrStandaloneDomProgram(dom.checker, [dom.sourceFile])?.moduleBinding(slotOf(dom.sourceFile))).toBe(
+        undefined,
+      );
+      const closed = analyzeSource(forged(declaration, interaction), "forged-interaction.ts");
+      expect(certifyIrStandaloneDomProgram(closed.checker, [closed.sourceFile]), declaration).toBeUndefined();
+    }
+    const aliased = analyzeSource(
+      `type M = HTMLElement | null;\nlet slot: M = null;\nexport function main(tag: string): void {${DOM_BODY}
+        slot = document.createElement(tag);
+        if (slot !== null) host.appendChild(slot);
+      }`,
+      "aliased.ts",
+    );
+    const plan = certifyIrStandaloneDomProgram(aliased.checker, [aliased.sourceFile]);
+    expect(plan?.moduleBinding(slotOf(aliased.sourceFile))?.className).toBe("HTMLElement");
+  });
+
+  // #8169 review finding 1: an interaction plan whose callback owners the IR
+  // selection leaves to the direct front end used to skip the dispatcher
+  // reservation under IR-first ("not reserved before component sealing").
+  it.each([
+    ["a callback calling a module function", `count++; paint();`, ""],
+    ["a callback calling a helper", `bump();`, `function bump(): void { count++; paint(); }`],
+  ])("serves %s whichever front end compiles its owner", async (_label, callback, helper) => {
+    const source = `
+      let btn: HTMLElement | null = null;
+      let count = 0;
+      ${helper}
+      function make(tag: string): HTMLElement { const e = document.createElement(tag); e.style.cssText = "m"; return e; }
+      function paint(): void { if (btn !== null) { btn.textContent = "n" + count; btn.style.background = "c" + count; } }
+      export function main(): void {
+        const host = document.body; host.innerHTML = "";
+        btn = make("button");
+        if (btn !== null) { host.appendChild(btn); btn.addEventListener("click", () => { ${callback} }); }
+        paint();
+      }`;
+    const { checker, sourceFile } = analyzeSource(source, "inter.ts");
+    expect(certifyIrStandaloneDomProgram(checker, [sourceFile])?.requiresInteraction).toBe(true);
+    for (const experimentalIR of [true, false]) {
+      const root = await render(source, experimentalIR, (exports) => (exports.main as () => void)());
+      expect(root.render()).toBe(`<body><button style="m;bg=c0">n0</button></body>`);
+      root.children[0]!.click();
+      root.children[0]!.click();
+      expect(root.render(), `experimentalIR=${experimentalIR}`).toBe(
+        `<body><button style="m;bg=c2">n2</button></body>`,
+      );
+    }
+  });
+
+  it("dispatches an IR-retained and a directly compiled callback owner through one dispatcher", async () => {
+    const calendar = readFileSync(new URL("../website/playground/examples/dom/calendar.ts", import.meta.url), "utf8");
+    // `extra` shares no call-graph component with Calendar, so the IR keeps
+    // Calendar's owners while `"n" + selStart` leaves `extra` to the direct front end.
+    const source = `${calendar}
+export function extra(): void {
+  const tag: string = "extra";
+  const b = document.createElement(tag);
+  b.addEventListener("click", () => {
+    selStart++;
+    b.textContent = "n" + selStart;
+  });
+  document.body.appendChild(b);
+}`;
+    for (const experimentalIR of [true, false]) {
+      const root = await render(source, experimentalIR, (exports) => {
+        (exports.main as () => void)();
+        (exports.extra as () => void)();
+      });
+      const button = root.children.find(({ tag }) => tag === "extra")!;
+      button.click();
+      expect(button.textContent, `experimentalIR=${experimentalIR}`).toBe("n0");
+    }
   });
 
   it("renders an HTMLDivElement module slot through the ordinary standalone pipeline", async () => {
@@ -160,23 +287,36 @@ describe("#8169 program-level DOM certification", () => {
       }
     `;
     for (const experimentalIR of [true, false]) {
-      const result = await compile(source, { fileName: "slot.ts", target: "standalone", experimentalIR });
-      expect(result.errors).toEqual([]);
-      const root = new FakeRoot("body");
-      const imports = buildCompiledImports(result, {}, { domRoot: root });
-      const { instance } = await WebAssembly.instantiate(result.binary!, imports);
-      imports.setInstance?.(instance);
-      (instance.exports.main as () => void)();
+      const root = await render(source, experimentalIR, (exports) => (exports.main as () => void)());
       expect(root.render(), `experimentalIR=${experimentalIR}`).toBe(`<body><div style="x">hi</div></body>`);
     }
   });
 });
 
+/** Compile for the standalone target, instantiate against a fake DOM root, and run `start`. */
+async function render(
+  source: string,
+  experimentalIR: boolean,
+  start: (exports: WebAssembly.Exports) => void,
+): Promise<FakeRoot> {
+  const result = await compile(source, { fileName: "program.ts", target: "standalone", experimentalIR });
+  expect(result.errors).toEqual([]);
+  const root = new FakeRoot("body");
+  const imports = buildCompiledImports(result, { dateNow: () => CLOCK_EPOCH_MS }, { domRoot: root });
+  const { instance } = await WebAssembly.instantiate(result.binary!, imports);
+  imports.setInstance?.(instance);
+  start(instance.exports);
+  return root;
+}
+
+const CLOCK_EPOCH_MS = 1_700_000_000_000;
+
 class FakeElement {
   readonly children: FakeElement[] = [];
-  readonly style = { cssText: "" };
+  readonly style = { cssText: "", background: "" };
   textContent = "";
   private html = "";
+  private readonly listeners = new Map<string, () => void>();
   constructor(readonly tag: string) {}
   get innerHTML(): string {
     return this.html;
@@ -184,6 +324,12 @@ class FakeElement {
   set innerHTML(value: string) {
     this.html = value;
     if (value === "") this.children.length = 0;
+  }
+  addEventListener(type: string, listener: () => void): void {
+    this.listeners.set(type, listener);
+  }
+  click(): void {
+    this.listeners.get("click")?.();
   }
   appendChild(child: FakeElement): FakeElement {
     this.children.push(child);
@@ -193,7 +339,8 @@ class FakeElement {
     return candidate === this || this.children.some((child) => child.contains(candidate));
   }
   render(): string {
-    const style = this.style.cssText ? ` style="${this.style.cssText}"` : "";
+    const background = this.style.background ? `;bg=${this.style.background}` : "";
+    const style = this.style.cssText || background ? ` style="${this.style.cssText}${background}"` : "";
     return `<${this.tag}${style}>${this.textContent}${this.children.map((child) => child.render()).join("")}</${this.tag}>`;
   }
 }

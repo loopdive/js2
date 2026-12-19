@@ -3,7 +3,7 @@
  * Control flow statement lowering: return, if, switch, break, continue, labeled.
  */
 import { ts } from "../../ts-api.js";
-import { conditionRequiresDocumentPresence } from "../../ir/dom-certification.js";
+import { conditionRequiresDocumentPresence } from "../../ir/dom-operation-census.js";
 import { isBooleanType, isNumberType, isStringType } from "../../checker/type-mapper.js";
 import type { TypeFact } from "../../checker/oracle.js";
 import type { Instr, ValType } from "../../ir/types.js";

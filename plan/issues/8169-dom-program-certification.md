@@ -19,6 +19,9 @@ related: [4576, 4577]
 regression_tests:
   - tests/issue-8169-dom-program-certification.test.ts
   - tests/issue-4577-dom-module-storage-provenance.test.ts
+  - tests/issue-3523-ir-calendar-retirement.test.ts
+import-cycles-allow:
+  - codegen->ir: 304 # 2026-12-19 (#8169): calendar-codegen-planning.ts value-imports certifyIrStandaloneDomProgram from dom-certification.ts now that the single-source wrapper in dom-capability.ts is deleted (review finding 5); it was a type-only import before
 ---
 
 # Program-level DOM certification
@@ -48,62 +51,69 @@ a terminal census of 41 vs 37, a JS-environment expectation); this PR must leave
 
 ## Implementation Plan
 
-**Module.** New `src/ir/dom-certification.ts` (layer `ir-core`, a compiler-boundaries row). It owns:
+Revised after the first adversarial review (verdict FAIL, 10 findings; see "Review round 1" below).
 
-- the plan types (`IrStandaloneDomOperation`, `IrStandaloneDomCapabilityPlan`), lib-ownership predicates, the
-  `typeof document` guard predicate;
-- `certifyIrStandaloneDomProgram(checker, sourceFiles)` → one frozen plan:
-  - `operation(node)`: the existing operation union. The member arms are dispatched by one lookup in the #8156
-    table (`action`, `member`, receiver family of the row's `className`); the per-row shape checks stay as one arm
-    per import. The two hand-written setter arms become one table-driven arm.
-  - `handleType(type)`: the `capability-extern` value kind of `module-binding-value-kinds.ts`, `capability: "dom"`.
-    The family comes from the lib-declared interface: `Node`, `Element`, `HTMLElement` and every lib interface that
-    extends lib `HTMLElement` (`HTMLDivElement`, …) map to one element handle (`className: "HTMLElement"`, the
-    class Calendar's slots already carry, so the bytes do not move); `Document` and `CSSStyleDeclaration` keep their
-    own family. A user `declare class` never matches (`declarationsAreLibraryOwned`).
-  - `moduleBinding(declaration, write)`: provenance. A slot is a top-level `let x: <handle> | null = null`. It is
-    certified when every write is `null` or a certified producer result of its family, at least one write is a
-    producer result, and every other use is a strict `null` comparison, a receiver of a certified operation, or a
-    `dom-handle` argument. A producer result is a direct call of a certified factory (a top-level function with a
-    handle return type whose body has one `const` local initialized by a certified operation, returned once, used
-    otherwise only as a receiver or `dom-handle` argument). Callees resolve through import aliases, so a factory in
-    another plan file certifies. Any slot that fails makes the whole plan undefined (all-or-nothing, as before).
-  - The interaction plan still requires a closed component: every terminal of a plan source is a top-level
-    function or the module init (the #4577 atomic-component rule, without names).
-- `src/ir/dom-capability.ts` keeps the per-source authority detector `sourceTouchesIrStandaloneDomSurface` and the
-  single-source entry `makeIrStandaloneDomCapabilityPlan(checker, sourceFile)`, which calls
-  `certifyIrStandaloneDomProgram(checker, [sourceFile])`. No second implementation.
-- Consumers: `select.ts` and `calendar-codegen-planning.ts` read `plan.sourceFiles` instead of `plan.sourceFile`;
-  type imports move to `dom-certification.js`; `control-flow.ts` imports the guard from there.
+**Modules** (each a `compiler-boundaries` row: layer `mixed-needs-split` because they import the TS wrapper,
+destination `frontend-ts`, owner 8169, a module-specific `nextBoundary`):
+
+- `src/ir/dom-handle-family.ts` — lib.dom facts: `isLibraryDeclaration`, `declarationsAreLibraryOwned`,
+  `declaringInterfaceName`, `isLibDomSurfaceDeclaration`, the handle families (`IrStandaloneDomFamily`,
+  `domHandleFamily`, `exactDomFamily`), `ambientDocumentSymbol`, and `LIB_DOM_SURFACE_INTERFACES`, derived from
+  the handle interfaces plus the table's `declaredBy` column (the old `IR_STANDALONE_DOM_DECLARATION_OWNERS` and
+  `libInterfaceFamily` lists become this one source).
+- `src/ir/dom-operation-census.ts` — the operation union, the `typeof document` guard, and the census. A member
+  access resolves to one row of `src/shared/contracts/dom-capability-ops.ts`; `memberOperation` dispatches on
+  `row.action` (`get`/`set`/`method`) and reads the import name and the declaring lib interfaces from the row.
+  The one per-import fact the table does not carry is the method argument ABI (`METHOD_ARGUMENTS`, a mapped type
+  over the method import names).
+- `src/ir/dom-slot-provenance.ts` — factories and module slots. A slot is any top-level binding whose checker type
+  holds a handle (a family, or a union with a family member). It gets typed `capability-extern` storage when it
+  is `let x: <family> | null = null` and every write is `null` or a certified producer result and every other
+  use is a strict null comparison or a hand-off to a certified operation.
+- `src/ir/dom-certification.ts` — the plan type and `certifyIrStandaloneDomProgram`: census, interaction mode,
+  the closed-component check, slots. An unprovable slot refuses an interaction plan (one closed authority) and
+  keeps ordinary storage in a dom@1 plan (the provider's subtree check guards its reads at run time, as on the
+  base, where dom@1 never certified a slot).
+- `src/ir/dom-capability.ts` — only the per-source authority detector.
+- `src/codegen/standalone-dom-callback-authority.ts` — `reserveStandaloneDomDirectCallbackDispatch`: the direct
+  front end's request covers the whole certified callback population and completes an earlier IR reservation
+  (which may only be a subset of it) before sealing. `calendar-codegen-planning.ts` calls it at the pre-body
+  boundary unconditionally (the `directBodiesWillEmit = !irFirst` parameter is gone).
 
 **Deleted.** `certifyCalendarDomStorage`, `IR_STANDALONE_CALENDAR_TERMINAL_NAMES`,
-`IR_STANDALONE_CALENDAR_DOM_BINDING_NAMES`, the `el`/`tag`/`css` name checks, the unread `owners` plan field.
+`IR_STANDALONE_CALENDAR_DOM_BINDING_NAMES`, the `el`/`tag`/`css` name checks, the unread `owners` plan field,
+`makeIrStandaloneDomCapabilityPlan`, the `handleType` plan member (no production caller; PR C adds it with its
+first consumer), the setter switch and cast, the hard-coded owners and import names of the operation arms, the
+duplicated lib-path test in the detector, and the impossible `planned` checks.
 
-**Acceptance (correctness).** Every test above passes unchanged; the 4576 failure set is identical; Calendar and
-Builtins standalone binaries, IR on and off, are byte-identical to the base (sha256 below);
-`npm run -s check:prepared-bytes` output identical; a non-certified write and a user `declare class Document` still
-refuse. New `tests/issue-8169-dom-program-certification.test.ts`: cross-file factory certified only when the plan
-gets both files, `HTMLDivElement` admitted, a slot written with a non-DOM value refused, user `Document` refused.
+**Acceptance (correctness).** The DOM acceptance tests pass; the 4576 failure set is identical; Calendar and
+Builtins standalone binaries, IR on and off, are byte-identical to the base; `check:prepared-bytes` output
+identical; the reviewer's probes render on the branch wherever they rendered on the base; non-Calendar
+interaction programs compile and dispatch clicks IR on and off.
 
-**Acceptance (quality).** No name whitelist left in DOM certification; no module or function over budget; no new
-import cycle; `src/ir/dom-capability.ts` shrinks by more than the new module adds net of the deleted Calendar code.
+**Acceptance (quality).** No name whitelist; no module over 500 lines; no function over budget; dispatch by
+table row; one source for lib-interface families; no new import cycle (one granted two-way edge, below).
+
+## Review round 1 (2026-12-19, verdict FAIL) — outcome per finding
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | Non-Calendar interaction program certified, IR-on compile fails "dispatcher was not reserved before component sealing" | **Fixed at the root.** Cause: `reserveDirectCallbacks(ctx, !irFirst)` assumed IR-first retains every callback owner. Selection demoted `make`/`paint`/`main` (`call-graph-closure`, `body-shape-rejected`), so the direct front end compiled the `addEventListener` callbacks but nobody reserved the dispatcher. Worse, when the IR retained *some* owners (Calendar plus an unrelated exported listener), the IR reserved only its own and the direct callback compiled without authority: the binary validated and **trapped `unreachable` on click** (probe `partial4`, IR on, on the branch head before this fix). Now the direct front end always reserves its full population and completes an IR subset reservation before sealing. The same cause made `tests/issue-3523-ir-calendar-retirement.test.ts` "typed DOM ABI import occupant" an `it.fails` (#8117): it now passes and is a plain `it`. |
+| 2 | dom@1 programs with unprovable slots lost their plan and trapped | **Fixed.** `certifyDomModuleSlots(..., closedStorage)`: unprovable slot → `moduleBinding` undefined (ordinary storage) for dom@1, plan refused for interaction. All nine probes render as on the base. |
+| 3 | Slot detection syntactic; `HTMLElement \| undefined`, `type M = …` skipped the census; "≥1 producer write" a disguised whitelist | **Fixed.** Slots are classified by checker type (`holdsDomHandle`); only `<family> \| null` with a null initializer is storable (typed storage has one empty value). The producer-count rule is dropped: a slot that only ever holds null carries no handle, so there is no authority reason. The #4577 "sixth binding" test now pins the provenance rule instead: an unused sixth slot certifies, a sixth slot with a forged write refuses the interaction plan. |
+| 4 | `handleType` has no production caller | **Removed**; PR C adds it with its consumer. |
+| 5 | `makeIrStandaloneDomCapabilityPlan` wrapper | **Deleted**; `calendar-codegen-planning.ts` and the #4577 test call `certifyIrStandaloneDomProgram(checker, [sourceFile])`. This makes one new value edge `codegen → ir` (it was type-only), granted in the frontmatter. |
+| 6 | Hand lists in the operation arms | **Fixed.** `memberOperation` switches on `row.action`; import names and declaring interfaces come from the row. `className` is right as the ABI receiver family (it feeds the descriptor keys, so changing it would move bytes); lib.dom truth is a separate fact, now the table's `declaredBy` column (`style` → `ElementCSSInlineStyle`, `textContent`/`innerHTML` → `Element`, `addEventListener` → `HTMLElement`/`EventTarget`, checked against the compiler's lib). Families and the detector's interface set derive from one map in `dom-handle-family.ts`. |
+| 7 | 864-line mixed module | **Split** into the four modules above (81 / 116 / 459 / 232 lines). The `buildIrUnitInventory` import is not a layering problem: certification is a frontend checker analysis (destination `frontend-ts`), and the inventory is the AST-inventory half that `identity.ts`'s own boundary row keeps there. |
+| 8 | Impossible defensive branches | **Removed**: the slot statement-parent checks, `register`'s and `operation`'s `planned` checks. |
+| 9 | Naming | `IrStandaloneDomFamily`, `exactDomFamily`, operation fields `receiverFamily`/`resultFamily`. |
+| 10 | Duplicated lib.dom path test | The detector calls `isLibDomSurfaceDeclaration`, which shares `libraryFile` with `isLibraryDeclaration`. |
 
 ## Result
 
-Measured 2026-12-19 on this branch against its base `ab39d86381` (a second worktree at the base for every A/B).
+Measured 2026-12-19 on this branch against its base `80b3ebe1a2` and the pre-fix branch head `3b59e31513`.
 
-**Moved and deleted.**
-
-- New `src/ir/dom-certification.ts` (864 lines): plan types, lib-ownership predicates, handle families,
-  `typeof document` guard, the operation census, slot provenance, `certifyIrStandaloneDomProgram`.
-- `src/ir/dom-capability.ts` 1047 → 180 lines: the per-source authority detector and the single-source entry.
-- Deleted: `certifyCalendarDomStorage`, `IR_STANDALONE_CALENDAR_TERMINAL_NAMES`,
-  `IR_STANDALONE_CALENDAR_DOM_BINDING_NAMES`, the `el`/`tag`/`css` checks, the unread `owners` field. The two
-  setter arms are one table-driven arm; member dispatch is one lookup in the #8156 rows.
-- The plan field `sourceFile` became `sourceFiles`; `handleType` is new.
-- Net src LOC: -5 (`check-loc-budget`); the two DOM modules together 1047 → 1044.
-
-**Byte identity** (sha256 of `compile(..., { target: "standalone" })`, same on base and branch):
+**Byte identity** (sha256 of `compile(..., { target: "standalone" })`, identical to the base):
 
 | Program | IR | sha256 |
 |---|---|---|
@@ -112,21 +122,26 @@ Measured 2026-12-19 on this branch against its base `ab39d86381` (a second workt
 | `js/builtins.ts` | on | `b599a1cdfa9c643e89a8dc40c6640d5e8f585d4c1c36c4dc6bdccad3226b776b` |
 | `js/builtins.ts` | off | `feea4f7bad115737fa66c3fb1e7c4c4afbd8036db1591236b9fcee4755a128ce` |
 
-`npm run -s check:prepared-bytes`: output file identical to the base run (805 lines, 748 `bytes` rows).
+`npm run -s check:prepared-bytes`: output identical to the pre-fix head (805 lines, 748 `bytes` rows).
 
-**Tests.** All listed DOM tests pass unchanged (91 tests in the 10 files of the acceptance list, including the
-provenance file). `tests/issue-4576-standalone-dom-builtins.test.ts` fails the same 14 tests as on the base. Ten
-further DOM-adjacent files (`dom-containment`, `issue-2856-*`, `issue-5351`, `issue-6664`, `issue-6841`, …) fail the
-same 42 tests on base and branch. New: `tests/issue-8169-dom-program-certification.test.ts` (5 tests).
+**Reviewer probes** (`.tmp/rv`, run against a mock DOM root; base = `80b3ebe1a2`):
 
-**Behaviour that changed on purpose** (outside Calendar and Builtins):
+| Probe | Base | Branch |
+|---|---|---|
+| `inter2`, `inter3` (non-Calendar interaction) | no plan, 0 imports, traps | plan, 10 imports, renders and updates after two clicks, IR on and off |
+| `partial4` (Calendar + an unrelated exported listener, mixed IR/direct owners) | no plan (Calendar name whitelist), traps | renders and dispatches both owners' clicks; the pre-fix branch head trapped `unreachable` on click with IR on |
+| dom@1 unprovable slots (`slotAlias`, `slotParamWrite`, `factoryLeak`, `factoryOverload`, `neverWritten`, `noInit`, `varSlot`, `looseEq`, `returnSlot`) | 8 imports, renders | identical output |
+| forged writes through `\| undefined`, `type M`, parenthesized slots | provider authority violation at run time | identical (no typed storage; interaction variants refuse the plan) |
+| `div`, `slotNodeType` (lib `HTMLDivElement`, `Node` slot) | no plan, traps | plan, renders |
+| `factoryParamReturn` (appends `body` to itself) | no plan, traps | plan; the mock's `contains` recurses (program error a real DOM rejects) |
+| every other `cases1-3` probe | — | same plan verdict and render as the base |
 
-- `document.createElement("div")` (`HTMLDivElement`) now gets a plan. A probe with a top-level
-  `let slot: HTMLElement | null` written from `document.createElement("div")` threw a Wasm exception on the base
-  (no DOM imports were emitted) and now renders `<div>` through the mock root, IR on and off.
-- A dom@1-only source (no interaction) with a certified slot is now IR-claimed; before, its slot was never
-  certified and legacy compiled it. Same DOM trace in the probe.
+**Tests.** `tests/issue-8169-dom-program-certification.test.ts` (14 tests: cross-file factory, `HTMLDivElement`,
+forged write, user `Document`, five dom@1 slot shapes that keep rendering, checker-typed slots, two interaction
+programs IR on/off after clicks, mixed IR/direct callback owners, `HTMLDivElement` slot render). The 11 DOM
+acceptance files pass (123 tests). `tests/issue-4576-standalone-dom-builtins.test.ts` fails the same set as the
+pre-fix head; the ten DOM-adjacent files fail the same 43 tests on both.
 
-**Not done here.** No test262 sample: this checkout has no `test262/` tree; test262 sources never satisfy the
-eight-import census, and `check:prepared-bytes` is unchanged. The multi-source ordinary pipeline
-(`planMultiCalendar`) still builds one plan per source; the Prepared wiring is PR C.
+**Not done here.** No test262 sample: this checkout has no `test262/` tree, and test262 sources never satisfy the
+eight-import census. The multi-source ordinary pipeline still builds one plan per source; the Prepared wiring is
+PR C.
