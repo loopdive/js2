@@ -131,6 +131,23 @@ log = log * 10 + 3;
     });
   });
 
+  it("reads a leaf's default with no import cycle to run first: a diamond, and a module importing itself", async () => {
+    const leaf = { "l.mjs": `export default 40;\n` };
+    await expectNodeResult(
+      "diamond",
+      `import { g } from "./a.mjs";\nimport { h } from "./b.mjs";\nexport function run(n) { return g() + h() + n; }`,
+      {
+        ...leaf,
+        "a.mjs": `import d from "./l.mjs";\nexport function g() { return d; }\n`,
+        "b.mjs": `import * as L from "./l.mjs";\nimport "./a.mjs";\nexport function h() { return L.default; }\n`,
+      },
+    );
+    await expectNodeResult("self-import", `import { g } from "./a.mjs";\nexport function run(n) { return g() + n; }`, {
+      ...leaf,
+      "a.mjs": `import "./a.mjs";\nimport d from "./l.mjs";\nexport function g() { return d; }\n`,
+    });
+  });
+
   describe("refuses at planning what it cannot answer as Node does (never an abort body)", () => {
     async function expectRefusal(driver: string, files: Files, reason: RegExp) {
       const program = typedEntryProgram(driver, [{ name: "run", arity: 1 }]);
@@ -233,6 +250,8 @@ log = log * 10 + 3;
       await expectRefusal(nsRun("pkg.mjs", "return ns.t() + n;"), { "pkg.mjs": pkg }, /passes no namespace object/);
     });
 
+    const EARLY_READ = /is read in code that may run before its export is initialized/;
+
     it("a read with no TDZ slot from a module on an import cycle, which may run before the leaf (Node: -97)", async () => {
       const entry = `import "./r.mjs";\nimport { v } from "./a.mjs";\nexport function run(n) { return v + n; }`;
       const a = `import { g } from "./r.mjs";\nexport let v = 0;\ntry { g(); v = 2; } catch (e) { v = -100; }\n`;
@@ -242,8 +261,55 @@ log = log * 10 + 3;
         ["L.k", `import * as L from "./l.mjs";`, `export let k = 40;`],
       ]) {
         const r = `import "./a.mjs";\n${imports}\nexport function g() { return ${read}; }\n`;
-        await expectRefusal(entry, { "r.mjs": r, "a.mjs": a, "l.mjs": leaf }, /is read in a module on an import cycle/);
+        await expectRefusal(entry, { "r.mjs": r, "a.mjs": a, "l.mjs": leaf }, EARLY_READ);
       }
+    });
+
+    it("a read with no TDZ slot from a module a cycle imports: its function runs before its imports (Node: -97)", async () => {
+      // x and y are on a cycle; y runs first and calls x's `f`, which calls `g` of r before r's imports have run.
+      const y = `import { f } from "./x.mjs";\nexport let v = 0;\ntry { f(); v = 2; } catch (e) { v = -100; }\n`;
+      const entry = `import "./x.mjs";\nimport { v } from "./y.mjs";\nexport function run(n) { return v + n; }`;
+      const x = (call: string, imports: string) =>
+        `import "./y.mjs";\n${imports}\nexport function f() { return ${call}; }\n`;
+      const direct = x("g()", `import { g } from "./r.mjs";`);
+      for (const [read, imports, leaf, caller] of [
+        ["d", `import d from "./l.mjs";`, `export default 40;`, direct],
+        ["typeof d", `import d from "./l.mjs";`, `export default 40;`, direct],
+        ["L.default", `import * as L from "./l.mjs";`, `export default 40;`, direct],
+        ["L.k", `import * as L from "./l.mjs";`, `export let k = 40;`, direct],
+        ["L.k", `import * as L from "./l.mjs";`, `export const k = 40;`, direct],
+        [
+          "L.default",
+          `import * as L from "./l.mjs";`,
+          `export default 40;`,
+          x("R.g()", `import * as R from "./r.mjs";`),
+        ],
+      ]) {
+        const r = `${imports}\nexport function g() { return ${read}; }\n`;
+        await expectRefusal(entry, { "x.mjs": caller, "y.mjs": y, "r.mjs": r, "l.mjs": leaf }, EARLY_READ);
+      }
+      // The entry itself on the cycle: y calls the entry's `f` before the entry's import of r has run.
+      const onCycle = `import { v } from "./y.mjs";\nimport { g } from "./r.mjs";\nexport function f() { return g(); }\nexport function run(n) { return v + n; }`;
+      const yEntry = y.replace("./x.mjs", "./bench.mjs");
+      const r = `import d from "./l.mjs";\nexport function g() { return d; }\n`;
+      await expectRefusal(onCycle, { "y.mjs": yEntry, "r.mjs": r, "l.mjs": `export default 40;` }, EARLY_READ);
+    });
+
+    it("a write of a default import (an immutable binding: a TypeError)", async () => {
+      for (const body of ["try { d = 5; } catch (e) { return -1; } return d + n;", "if (n > 100) d++; return d + n;"])
+        await expectRefusal(
+          `import d from "./m.mjs";\nexport function run(n) { ${body} }`,
+          { "m.mjs": `export default 6 * 7;` },
+          /d writes an import binding, which is not writable/,
+        );
+    });
+
+    it("a default import of `export default <namespace import>`: there is no namespace object yet (#8162)", async () => {
+      await expectRefusal(
+        `import d from "./a.mjs";\nexport function run(n) { return d.k + n; }`,
+        { "a.mjs": `import * as x from "./b.mjs";\nexport default x;\n`, "b.mjs": `export const k = 6;\n` },
+        /d reads `export default x`, a namespace import/,
+      );
     });
 
     it("a default import of `export default <identifier>` whose binding is written (Node reads the snapshot)", async () => {

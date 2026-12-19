@@ -12,7 +12,7 @@ import { createIrBindingId, type IrBindingId, type IrSourceId, type IrUnitId } f
 import type { IrTerminalUnitRecord } from "./identity.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
-import { createModuleExports, symbolAt, type ModuleExports } from "./module-export-resolution.js";
+import { symbolAt, type ModuleExports } from "./module-export-resolution.js";
 import { resolveNamespaceMemberFunctionTarget } from "./imported-functions.js";
 export type { IrProgramCallableBindingKind, IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 
@@ -38,10 +38,7 @@ export interface BuildIrProgramCallableBindingGraphInput {
   readonly checker: ts.TypeChecker;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly identityContext: IrPlanningIdentityContext;
-}
-
-/** (#8093) The input and the program's export resolution, which chooses a namespace member call's callee. */
-interface CallableGraphInput extends BuildIrProgramCallableBindingGraphInput {
+  /** (#8093) The program's export resolution (`createModuleExports`), which chooses a namespace member call's callee. */
   readonly moduleExports: ModuleExports;
 }
 
@@ -452,7 +449,7 @@ function makeCallableForSymbol(
 }
 
 function collectCallableAliasDrafts(
-  input: CallableGraphInput,
+  input: BuildIrProgramCallableBindingGraphInput,
   maps: CallableGraphSourceMaps,
   checker: ts.TypeChecker,
   callableByDeclaration: ReadonlyMap<ts.FunctionDeclaration, SourceCallable>,
@@ -730,7 +727,7 @@ function buildCallableAliasIndex(
 }
 
 function collectCallableGraphUses(
-  input: CallableGraphInput,
+  input: BuildIrProgramCallableBindingGraphInput,
   maps: CallableGraphSourceMaps,
   callableByUnitId: ReadonlyMap<IrUnitId, SourceCallable>,
   callableForSymbol: (symbol: ts.Symbol | undefined) => SourceCallable | undefined,
@@ -768,7 +765,8 @@ function collectCallableGraphUses(
     if (!ts.isIdentifier(callee.expression)) return undefined;
     const namespace = namespaceInfoForIdentifier(callee.expression);
     if (!namespace?.sourceId) return undefined;
-    // (#8093) Export resolution chooses the callee; the namespace module's alias record names the binding.
+    // (#8093) Export resolution chooses the callee; the namespace module's alias record names the binding. Both
+    // choose an export until #8164 makes export resolution the only one: a disagreement declines the call.
     const target = resolveNamespaceMemberFunctionTarget(input.moduleExports, identityContext, callee);
     const alias = aliasIndex.finalChooseExportAlias(namespace.sourceId, callee.name.text);
     return target && alias?.record.targetUnitId === target.targetUnitId ? alias.record : undefined;
@@ -880,8 +878,7 @@ export function buildIrProgramCallableBindingGraph(
     maps.sourceFileBySourceId,
     mutableFunctionSymbols,
   );
-  const graphInput = { ...input, moduleExports: createModuleExports(input.checker, input.sourceFiles) };
-  const aliasCollection = collectCallableAliasDrafts(graphInput, maps, input.checker, population.callableByDeclaration);
+  const aliasCollection = collectCallableAliasDrafts(input, maps, input.checker, population.callableByDeclaration);
   const resolvedAliases = resolveCallableAliasDrafts(aliasCollection.aliasDrafts, callableForSymbol);
   const aliasIndex = buildCallableAliasIndex(
     resolvedAliases,
@@ -889,7 +886,7 @@ export function buildIrProgramCallableBindingGraph(
     maps.sourceIdBySourceFile,
   );
   const useIndex = collectCallableGraphUses(
-    graphInput,
+    input,
     maps,
     population.callableByUnitId,
     callableForSymbol,

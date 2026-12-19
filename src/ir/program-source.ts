@@ -1365,6 +1365,7 @@ export function prepareIrProgramSources(
       checker: input.checker,
       sourceFiles,
       identityContext: identity,
+      moduleExports,
     });
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;

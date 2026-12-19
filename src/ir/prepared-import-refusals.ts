@@ -9,14 +9,15 @@
  * - A named import of a name two `export *` provide (§16.2.1.7.3 step 7.c.ii: a SyntaxError at link time).
  * - A read of a default import or of `ns.name` for `ns` a namespace import (§10.4.6.8 [[Get]]) whose binding has no
  *   home, or that resolves to no binding, or that writes, updates or deletes the member (§10.4.6.9 [[Set]] and
- *   §10.4.6.10 [[Delete]] answer false: in module code, a TypeError).
- * - A read of such a binding with no TDZ slot from a module on an import cycle: a `*default*` home and a leaf's
- *   binding other than a function's have none (`declarationValueBindings`, `irOwnedScriptVarHome`), and only a
- *   module on a cycle can run code before a module it imports has run (`ModuleExports.onImportCycle`). A leaf is
+ *   §10.4.6.10 [[Delete]] answer false: in module code, a TypeError), or a write of such a default import (an
+ *   immutable binding, §9.1.1.5.5 CreateImportBinding: a TypeError).
+ * - A read of such a binding with no TDZ slot from a module whose code can run before a module it imports has run
+ *   (`ModuleExports.mayRunBeforeItsImports`: one on an import cycle or imported from one): a `*default*` home and a
+ *   leaf's binding other than a function's have none (`declarationValueBindings`, `irOwnedScriptVarHome`). A leaf is
  *   judged without the driver's resolved dependencies, which can only make more modules leaves.
  * - A read of a default import of `export default <identifier>` whose binding is written: the `*default*` binding
  *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
- *   follows its later writes (#8163).
+ *   follows its later writes (#8163). Or whose identifier is a namespace import, which has no home (#8162).
  * - A namespace member call (`ns.f()`) with no direct-call plan.
  * - A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`): there is no namespace object yet (#8162).
  */
@@ -157,8 +158,8 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {
     const name = node.getText();
     if (!globalByDeclaration.has(declaration)) refuse(input, node, `${name} reads an export with no Prepared home`);
-    if (holdsNoTdzSlot(declaration) && moduleExports.onImportCycle(node.getSourceFile()))
-      refuse(input, node, `${name} is read in a module on an import cycle, where it may run before its export's TDZ`);
+    if (holdsNoTdzSlot(declaration) && moduleExports.mayRunBeforeItsImports(node.getSourceFile()))
+      refuse(input, node, `${name} is read in code that may run before its export is initialized (an import cycle)`);
   };
   const evaluated = new Set([...input.moduleInitStatements.values()].flat());
   /** `ns` other than as `ns.name`'s object, or as the expression of an `export default` the module-init leaves out. */
@@ -184,8 +185,16 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     );
     const resolution = binding && moduleExports.importBinding(binding);
     if (!resolution || !isResolvedBinding(resolution) || !ts.isExportAssignment(resolution)) return;
+    if (occurrenceIsWriteTarget(node, false))
+      refuse(input, node, `${node.text} writes an import binding, which is not writable`);
     if (!ts.isIdentifier(resolution.expression)) return void readsHome(node, resolution);
     const exported = checker.getSymbolAtLocation(resolution.expression);
+    if (exported?.declarations?.some(ts.isNamespaceImport))
+      refuse(
+        input,
+        node,
+        `${node.text} reads \`export default ${resolution.expression.text}\`, a namespace import, and there is no namespace object (#8162)`,
+      );
     const writes = exported ? bindingWrites(checker, sourceFiles, exported) : [];
     if (writes.some(({ target }) => !ts.isVariableDeclaration(target.parent) || target.parent.name !== target))
       refuse(

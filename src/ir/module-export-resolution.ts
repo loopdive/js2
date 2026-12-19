@@ -31,11 +31,14 @@ export interface ModuleExports {
   /** An import binding's resolution, for an import of a program module. */
   importBinding(binding: ts.ImportClause | ts.ImportSpecifier): ExportResolution | undefined;
   /**
-   * Whether `module` lies on an import cycle with another module. A module on none evaluates after every module it
-   * imports and before every module that imports it (§16.2.1.5.3.1 InnerModuleEvaluation), so no code of its runs
-   * before an import of it is initialized.
+   * Whether code of `module` can run before a module it imports has run: `module` lies on an import cycle, or a
+   * module on one imports it, directly or not. Outside a cycle a module evaluates after every module it imports
+   * (§16.2.1.5.3.1 InnerModuleEvaluation), but its functions exist from link time (§16.2.1.6.4
+   * InitializeEnvironment), so a module on a cycle that runs before its own imports can call them. Any other caller
+   * of them evaluates after `module`'s imports: to reach a function it imports `module`, or gets the function from
+   * code that ran after `module`'s imports.
    */
-  onImportCycle(module: ts.SourceFile): boolean;
+  mayRunBeforeItsImports(module: ts.SourceFile): boolean;
 }
 
 export function symbolAt(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined {
@@ -63,7 +66,7 @@ export function createModuleExports(checker: ts.TypeChecker, sourceFiles: readon
     if (resolution === undefined) byName.set(name, (resolution = resolveExport(checker, moduleOf, module, name)));
     return resolution;
   };
-  let cyclic: ReadonlySet<ts.SourceFile> | undefined;
+  let early: ReadonlySet<ts.SourceFile> | undefined;
   return {
     moduleOf,
     resolve,
@@ -78,9 +81,9 @@ export function createModuleExports(checker: ts.TypeChecker, sourceFiles: readon
       const module = moduleOf(declaration.moduleSpecifier);
       return module && resolve(module, importedName(binding));
     },
-    onImportCycle(module) {
-      cyclic ??= modulesOnImportCycles(sourceFiles, moduleOf);
-      return cyclic.has(module);
+    mayRunBeforeItsImports(module) {
+      early ??= modulesRunnableBeforeTheirImports(sourceFiles, moduleOf);
+      return early.has(module);
     },
   };
 }
@@ -91,8 +94,14 @@ function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
 
 type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
 
-/** The modules on a cycle of the program's import graph (a module importing only itself is on none). */
-function modulesOnImportCycles(sourceFiles: readonly ts.SourceFile[], moduleOf: ModuleOf): ReadonlySet<ts.SourceFile> {
+/**
+ * The modules on a cycle of the program's import graph (a module importing only itself is on none), and the modules
+ * those import, directly or not.
+ */
+function modulesRunnableBeforeTheirImports(
+  sourceFiles: readonly ts.SourceFile[],
+  moduleOf: ModuleOf,
+): ReadonlySet<ts.SourceFile> {
   const imports = new Map(
     sourceFiles.map((source) => [
       source,
@@ -104,18 +113,22 @@ function modulesOnImportCycles(sourceFiles: readonly ts.SourceFile[], moduleOf: 
       }),
     ]),
   );
-  const reaches = (from: ts.SourceFile, to: ts.SourceFile): boolean => {
+  const reachable = (from: ts.SourceFile): Set<ts.SourceFile> => {
     const seen = new Set<ts.SourceFile>();
     const pending = [...(imports.get(from) ?? [])];
     for (let next = pending.pop(); next; next = pending.pop()) {
-      if (next === to) return true;
       if (seen.has(next)) continue;
       seen.add(next);
       pending.push(...(imports.get(next) ?? []));
     }
-    return false;
+    return seen;
   };
-  return new Set(sourceFiles.filter((source) => reaches(source, source)));
+  const early = new Set<ts.SourceFile>();
+  for (const source of sourceFiles) {
+    const reached = reachable(source);
+    if (reached.has(source)) for (const module of reached) early.add(module);
+  }
+  return early;
 }
 
 function resolveExport(
