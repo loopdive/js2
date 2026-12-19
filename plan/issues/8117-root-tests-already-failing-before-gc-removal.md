@@ -170,3 +170,12 @@ Drop the `it.fails` with each fix.
 - `tests/issue-3518-native-string-number-resources.test.ts` (10, eight of them rows of one `each`)
 - `tests/issue-3521-r2-withdrawal-multi-source.test.ts` (1)
 - `tests/issue-3526-string-boundary-schema.test.ts` (3)
+
+## Added 2026-12-19 by #8179
+
+12 more cases in 3 files, red on main `6608216b` (Node 22, 2026-12-19) and found when the selector move
+([#8179](./8179-ir-selector-out-of-src-ir.md)) repointed their imports. Same marking, same plan.
+
+- `tests/ir-scaffold.test.ts` (1)
+- `tests/issue-1182.test.ts` (10, two loops over the same five cases)
+- `tests/issue-1372-ir-destructuring-params.test.ts` (1)

@@ -175,6 +175,9 @@ adds the #8178 merge, which this branch already contained).
   ratchet, dead exports, Prepared closure, js-tag seam, kind neutrality (baseline re-keyed with the gate's own
   `--update-on-decrease`: one path), IR dialect, pushraw, IR fallbacks, CLAUDE.md paths, issue integrity, orphaned
   scripts, tracked-ignored, IR adoption, standalone arms, done-status integrity, compiler-boundaries inventory.
+- 12 cases in three of the touched files (`ir-scaffold`, `issue-1182`, `issue-1372-ir-destructuring-params`) fail on
+  main too and blocked the pre-push hook, which runs the first 20 touched files: marked `it.fails` and listed under
+  #8117, the repo convention. The other touched files keep their main-red rows untouched (213 cases, same as main).
 - Not run locally: the full test262 and vitest suites (merge queue).
 - Three workflows that trigger on `src/ir/**` (`landing-four-lane-backend`, `porffor-direct-ab`,
   `porffor-source-canary`) also trigger on `src/legacy/ir-bridge/**`, so an edit to the Linear glue still starts them.
