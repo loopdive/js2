@@ -118,7 +118,7 @@ Pure move, no code change.
 
 ## Result
 
-Head of this PR against main 400258b4, both measured 2026-12-19 on the same box (Node 22):
+Head of this PR, with main 6608216b merged in, against main 6608216b; both measured 2026-12-19 on the same box (Node 22). The test rows were measured against main 400258b4, before that merge:
 
 | check | result |
 |---|---|
