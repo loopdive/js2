@@ -72,8 +72,7 @@ export interface ObjectEnumerationHelperState {
   objOrderedIdx: number;
   objOrderedAllIdx: number;
   /** (#6882) Every "not mine — who can enumerate it?" terminal, asked in order. */
-  boundaryObjectKeysIdxs: readonly number[];
-  boundaryObjectForInKeysIdxs: readonly number[];
+  linkPeerKeysIdxs: readonly number[];
   FLAG_ENUMERABLE: number;
   FLAG_TOMBSTONE: number;
 }
@@ -103,12 +102,12 @@ function nonNullAnswerArms(terminalIdxs: readonly number[], resultLocal: number)
 }
 
 /** Non-$Object for-in snapshot: admitted JS object, or carrier bag + prototype. */
-function nonObjectForInKeysIf(ctx: CodegenContext, boundaryObjectForInKeysIdxs: readonly number[]): Instr {
+function nonObjectForInKeysIf(ctx: CodegenContext, linkPeerKeysIdxs: readonly number[]): Instr {
   return {
     op: "if",
     blockType: { kind: "empty" },
     then: [
-      ...nonNullAnswerArms(boundaryObjectForInKeysIdxs, 10),
+      ...nonNullAnswerArms(linkPeerKeysIdxs, 10),
       ...buildBagPushKeys(ctx, { vecLocal: 7, includeNonEnum: false }),
       ...protoIndexForInPushInstrs(ctx, 0, 7, 8),
       { op: "local.get", index: 7 },
@@ -284,8 +283,7 @@ export function buildObjectEnumerationHelpers(ctx: CodegenContext, s: ObjectEnum
     objVecPushIdx,
     objOrderedIdx,
     objOrderedAllIdx,
-    boundaryObjectKeysIdxs,
-    boundaryObjectForInKeysIdxs,
+    linkPeerKeysIdxs,
     FLAG_ENUMERABLE,
     FLAG_TOMBSTONE,
   } = s;
@@ -322,10 +320,7 @@ export function buildObjectEnumerationHelpers(ctx: CodegenContext, s: ObjectEnum
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [
-          ...nonNullAnswerArms(boundaryObjectKeysIdxs, 8),
-          ...bagKeysTail(ctx, { vecLocal: 7, includeNonEnum: false }),
-        ],
+        then: [...nonNullAnswerArms(linkPeerKeysIdxs, 8), ...bagKeysTail(ctx, { vecLocal: 7, includeNonEnum: false })],
       },
       // o = cast<$Object>(any) ; arr = __obj_ordered(o) ; cap = arr.len
       { op: "local.get", index: 1 },
@@ -390,9 +385,7 @@ export function buildObjectEnumerationHelpers(ctx: CodegenContext, s: ObjectEnum
         { name: "i", type: { kind: "i32" } },
         { name: "e", type: entryRefNull },
         { name: "vec", type: { kind: "externref" } },
-        ...(boundaryObjectKeysIdxs.length > 0
-          ? [{ name: "boundaryKeys", type: { kind: "externref" } as ValType }]
-          : []),
+        ...(linkPeerKeysIdxs.length > 0 ? [{ name: "boundaryKeys", type: { kind: "externref" } as ValType }] : []),
       ],
       body,
     );
@@ -466,7 +459,7 @@ export function buildObjectEnumerationHelpers(ctx: CodegenContext, s: ObjectEnum
       { op: "local.tee", index: 1 },
       { op: "ref.test", typeIdx: objectTypeIdx },
       { op: "i32.eqz" },
-      nonObjectForInKeysIf(ctx, boundaryObjectForInKeysIdxs),
+      nonObjectForInKeysIf(ctx, linkPeerKeysIdxs),
       // cur = cast<$Object>(any)
       { op: "local.get", index: 1 },
       { op: "ref.cast", typeIdx: objectTypeIdx },
@@ -630,9 +623,7 @@ export function buildObjectEnumerationHelpers(ctx: CodegenContext, s: ObjectEnum
         { name: "vec", type: { kind: "externref" } },
         { name: "seen", type: { kind: "externref" } },
         { name: "keyExt", type: { kind: "externref" } },
-        ...(boundaryObjectForInKeysIdxs.length > 0
-          ? [{ name: "boundaryKeys", type: { kind: "externref" } as ValType }]
-          : []),
+        ...(linkPeerKeysIdxs.length > 0 ? [{ name: "boundaryKeys", type: { kind: "externref" } as ValType }] : []),
       ],
       body,
     );
@@ -749,7 +740,6 @@ export function buildObjectEnumerationHelpers(ctx: CodegenContext, s: ObjectEnum
       // (#7082) `s?.[0]` on an `any` string reached this helper and missed.
       anyStrTypeIdx: objArrayLikeArms && ctx.anyStrTypeIdx >= 0 ? ctx.anyStrTypeIdx : undefined,
       vecArms: [],
-      foreignIndexedGet: ctx.funcMap.has("__boundary_object_get"),
       // (#2106 S1) OOB / non-indexable miss = undefined under the singleton
       // regime (`arr[oob] === undefined`), consistent with the `$Object` arm
       // which delegates to the (flipped) `__extern_get`. Legacy: null.

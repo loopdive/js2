@@ -15,7 +15,6 @@ import type { InnerResult } from "../shared.js";
 import { emitThrowTypeError } from "./helpers.js";
 import { ensureLateImport, flushLateImportShifts } from "./late-imports.js";
 import { buildThrowJsErrorInstrs } from "../js-errors.js";
-import { ensureBoundaryCallableKind } from "../object-runtime.js";
 import type { Instr, ValType } from "../../ir/types.js";
 import { isBigIntType, isBooleanType, isNumberType, isStringType, isSymbolType } from "../../checker/type-mapper.js";
 import { coerceType, pushDefaultValue } from "../type-coercion.js";
@@ -831,7 +830,6 @@ export function linkSymbolWrapperPrototype(ctx: CodegenContext, fctx: FunctionCo
  */
 /** Register `__is_callable` before any funcIdx is captured; it is a native union helper, so every module has it. */
 export function registerCalleeCallableGuard(ctx: CodegenContext): void {
-  ensureBoundaryCallableKind(ctx); // (#6686) admitted JS functions are callable
   ensureLateImport(ctx, "__is_callable", [{ kind: "externref" }], [{ kind: "i32" }]);
 }
 

@@ -8,10 +8,7 @@ import {
   buildOrdinaryObjectCreateBody,
   buildOrdinaryObjectInsertBody,
 } from "../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
-import {
-  buildOrdinaryObjectGrowDefinition,
-  buildOrdinaryObjectReplayGrowDefinition,
-} from "../runtime/wasmgc/values/ordinary-object-storage-definitions.js";
+import { buildOrdinaryObjectGrowDefinition } from "../runtime/wasmgc/values/ordinary-object-storage-definitions.js";
 import { buildObjectGetBody } from "../runtime/wasmgc/values/object-get-bodies.js";
 /**
  * #1472 Phase B / #4397 — Wasm-native open-object semantic provider.
@@ -92,7 +89,6 @@ import {
 import { inheritedSetAnyDirty } from "./inherited-set-gate.js"; // (#4602) per-key #4504 gate
 import type { FieldDef, Instr, ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
-import { jsValueBoundary } from "./context/types.js";
 import { classObjectDisplayName } from "./class-static-metadata.js";
 import {
   captureArgumentsToPrimitiveBindings,
@@ -110,7 +106,6 @@ import { buildHashBucketDispatch } from "./hash-bucket-dispatch.js"; // (#6698) 
 import {
   ANY_TO_STRING_HELPER,
   ensureAnyToStringHelper,
-  ensureNativeStringBoundaryBridge,
   ensureNativeStringHelpers,
   nativeStringLiteralHash,
   nativeStringLiteralInstrs,
@@ -142,7 +137,7 @@ import {
   collectTransferredNativeProtoReceivers,
 } from "./closures/transferred-native-proto.js";
 import type { TransferredNativeReceiverEntry } from "./closures/transferred-native-proto.js";
-import { addUnionImportsViaRegistry, ensureLateImport, flushLateImportShifts } from "./shared.js";
+import { addUnionImportsViaRegistry, flushLateImportShifts } from "./shared.js";
 import { reserveLinkedRealmPropertyRead } from "./object-model/linked-realm-property-read.js";
 import { reserveAccessorGetDriver, reserveAccessorSetDriver } from "./accessor-driver.js";
 import { registerDescriptorHasOwn } from "./carrier-bag-hasown.js"; // (#4055) descriptor-scoped HasProperty over the #3468 bag
@@ -150,7 +145,6 @@ import { buildNonObjectDeleteArms, reserveCarrierBagDelete } from "./carrier-bag
 import {
   CARRIER_BAG_HAS,
   CARRIER_BAG_OF,
-  bagHasElseAbsent,
   bagHasIfAbsent,
   bagKeysTail,
   buildBagPushKeys,
@@ -1009,173 +1003,15 @@ export function emitStandaloneArrayConstructor(ctx: CodegenContext, argCount: nu
   return funcIdx;
 }
 
-/**
- * (#6879) The non-`$Object` arm of `__hasOwnProperty` / `__object_hasOwn` on
- * the native regime in a JS environment: a receiver that is not a Wasm value
- * (`ref.test eq` fails — a JS object the export boundary admitted) answers
- * own-presence through the boundary MOP before the carrier-bag consult. The
- * host's gOPD returns null for a non-admitted receiver, the undefined box for
- * an absent key and the (now admitted) descriptor object for a present one, so
- * "the result is admitted" is exactly "an own property exists". Before, the
- * arm answered 0 for every JS object, so acorn's
- * `opts && hasOwn(opts, opt) ? opts[opt] : defaultOptions[opt]` dropped every
- * caller option. `undefined` (no boundary) leaves the legacy arm untouched.
- */
-function boundaryOwnPresenceArm(ctx: CodegenContext, gopdIdx: number | undefined): Instr | undefined {
-  const admittedIdx = gopdIdx === undefined ? undefined : ctx.funcMap.get("__boundary_object_is_admitted");
-  if (gopdIdx === undefined || admittedIdx === undefined) return undefined;
-  const EQ_HEAP_TYPE = -19;
-  return {
-    op: "if",
-    blockType: { kind: "empty" },
-    then: [
-      { op: "local.get", index: 2 },
-      { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
-      { op: "i32.eqz" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index: 0 },
-          { op: "local.get", index: 1 },
-          { op: "call", funcIdx: gopdIdx },
-          { op: "call", funcIdx: admittedIdx },
-          { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
-        ],
-      },
-      ...bagHasElseAbsent(ctx),
-    ],
-  };
-}
-
 export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   if (ctx.objectRuntimeTypes) return ctx.objectRuntimeTypes;
 
   // #2039: settle any deferred late-import shift before baking funcIdx values.
   flushLateImportShifts(ctx, null);
 
-  // #4399 — JS-owned objects remain host-backed only after an explicit
-  // native-first export boundary admits them. The native object runtime stays
-  // authoritative for every Wasm-owned value; these two narrow imports are
-  // consulted only by its non-$Object fallback and the runtime rejects objects
-  // that were not admitted by this module instance. Register the pair before
-  // any native helper body captures function indices.
-  const boundaryObjectInterop =
-    ctx.targetProfile.environment === "javascript" &&
-    ctx.targetProfile.hostValueInterop !== "off" &&
-    !ctx.strictNoHostImports;
-  if (boundaryObjectInterop) {
-    ensureLateImport(
-      ctx,
-      "__boundary_object_get",
-      [{ kind: "externref" }, { kind: "externref" }],
-      [{ kind: "externref" }],
-    );
-    ensureLateImport(
-      ctx,
-      "__boundary_object_set",
-      [{ kind: "externref" }, { kind: "externref" }, { kind: "externref" }],
-      [{ kind: "i32" }],
-    );
-    ensureLateImport(ctx, "__boundary_object_has", [{ kind: "externref" }, { kind: "externref" }], [{ kind: "i32" }]);
-    ensureLateImport(
-      ctx,
-      "__boundary_object_delete",
-      [{ kind: "externref" }, { kind: "externref" }],
-      [{ kind: "i32" }],
-    );
-    ensureLateImport(ctx, "__boundary_object_keys", [{ kind: "externref" }], [{ kind: "externref" }]);
-    ensureLateImport(
-      ctx,
-      "__boundary_object_call",
-      [{ kind: "externref" }, { kind: "externref" }, { kind: "externref" }],
-      [{ kind: "externref" }],
-    );
-    ensureLateImport(
-      ctx,
-      "__boundary_object_apply",
-      [{ kind: "externref" }, { kind: "externref" }, { kind: "externref" }],
-      [{ kind: "externref" }],
-    );
-    ensureLateImport(
-      ctx,
-      "__boundary_object_construct",
-      [{ kind: "externref" }, { kind: "externref" }, { kind: "externref" }],
-      [{ kind: "externref" }],
-    );
-    ensureLateImport(
-      ctx,
-      "__boundary_object_reflect_get",
-      [{ kind: "externref" }, { kind: "externref" }, { kind: "externref" }],
-      [{ kind: "externref" }],
-    );
-    ensureLateImport(
-      ctx,
-      "__boundary_object_reflect_set",
-      [{ kind: "externref" }, { kind: "externref" }, { kind: "externref" }, { kind: "externref" }],
-      [{ kind: "i32" }],
-    );
-    ensureLateImport(ctx, "__boundary_object_get_prototype", [{ kind: "externref" }], [{ kind: "externref" }]);
-    ensureLateImport(
-      ctx,
-      "__boundary_object_set_prototype",
-      [{ kind: "externref" }, { kind: "externref" }],
-      [{ kind: "externref" }],
-    );
-    ensureLateImport(
-      ctx,
-      "__boundary_object_get_own_property_descriptor",
-      [{ kind: "externref" }, { kind: "externref" }],
-      [{ kind: "externref" }],
-    );
-    ensureLateImport(
-      ctx,
-      "__boundary_object_define_property_value",
-      [{ kind: "externref" }, { kind: "externref" }, { kind: "externref" }, { kind: "f64" }],
-      [{ kind: "externref" }],
-    );
-    ensureLateImport(
-      ctx,
-      "__boundary_object_define_property_accessor",
-      [{ kind: "externref" }, { kind: "externref" }, { kind: "externref" }, { kind: "externref" }, { kind: "f64" }],
-      [{ kind: "externref" }],
-    );
-    ensureLateImport(ctx, "__boundary_object_get_own_property_names", [{ kind: "externref" }], [{ kind: "externref" }]);
-    ensureLateImport(
-      ctx,
-      "__boundary_object_get_own_property_symbols",
-      [{ kind: "externref" }],
-      [{ kind: "externref" }],
-    );
-    ensureLateImport(ctx, "__boundary_object_own_keys", [{ kind: "externref" }], [{ kind: "externref" }]);
-    ensureLateImport(ctx, "__boundary_object_is_admitted", [{ kind: "externref" }], [{ kind: "i32" }]);
-    ensureLateImport(ctx, "__boundary_object_prevent_extensions", [{ kind: "externref" }], [{ kind: "externref" }]);
-    ensureLateImport(ctx, "__boundary_object_reflect_prevent_extensions", [{ kind: "externref" }], [{ kind: "i32" }]);
-    ensureLateImport(ctx, "__boundary_object_seal", [{ kind: "externref" }], [{ kind: "externref" }]);
-    ensureLateImport(ctx, "__boundary_object_freeze", [{ kind: "externref" }], [{ kind: "externref" }]);
-    ensureLateImport(ctx, "__boundary_object_is_extensible", [{ kind: "externref" }], [{ kind: "i32" }]);
-    ensureLateImport(ctx, "__boundary_object_is_sealed", [{ kind: "externref" }], [{ kind: "i32" }]);
-    ensureLateImport(ctx, "__boundary_object_is_frozen", [{ kind: "externref" }], [{ kind: "i32" }]);
-    ensureLateImport(ctx, "__boundary_object_for_in_keys", [{ kind: "externref" }], [{ kind: "externref" }]);
-    flushLateImportShifts(ctx, null);
-  }
-  const boundaryObjectGetIdx = boundaryObjectInterop ? ctx.funcMap.get("__boundary_object_get") : undefined;
-  const boundaryObjectSetIdx = boundaryObjectInterop ? ctx.funcMap.get("__boundary_object_set") : undefined;
-  const boundaryObjectHasIdx = boundaryObjectInterop ? ctx.funcMap.get("__boundary_object_has") : undefined;
-  const boundaryObjectDeleteIdx = boundaryObjectInterop ? ctx.funcMap.get("__boundary_object_delete") : undefined;
-  const boundaryObjectKeysIdx = boundaryObjectInterop ? ctx.funcMap.get("__boundary_object_keys") : undefined;
-  const boundaryObjectCallIdx = boundaryObjectInterop ? ctx.funcMap.get("__boundary_object_call") : undefined;
-  const boundaryObjectGetPrototypeIdx = boundaryObjectInterop
-    ? ctx.funcMap.get("__boundary_object_get_prototype")
-    : undefined;
-  const boundaryObjectSetPrototypeIdx = boundaryObjectInterop
-    ? ctx.funcMap.get("__boundary_object_set_prototype")
-    : undefined;
-  // (#5383 S2d) The standalone twin of the two host-lane boundary reads above.
-  // Registered HERE, next to them, because both must exist before the index
-  // space freezes (#1984) and because they answer the same question — "this
-  // carrier is not mine; who can decode it?". On the host lane these stay
-  // undefined and every arm below is byte-identical.
+  // (#5383 S2d) The standalone link boundary's peer reads. Registered HERE
+  // because they must exist before the index space freezes (#1984); each
+  // answers "this carrier is not mine; who can decode it?".
   const {
     memberGet: peerMemberGetIdx,
     objectKeys: peerObjectKeysIdx,
@@ -1202,31 +1038,10 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   // every module that is not a wasm-consumed provider, so no other lane moves.
   const reversePeerHops = reserveStandaloneLinkReversePeer(ctx);
   const { keys: reversePeerKeysIdx, has: reversePeerHasIdx } = reversePeerHops;
-  // (#5383 S17) `__extern_has`'s boundary arm, in the tri-state the host lane's
-  // import already speaks (0 = not mine · 2 = mine and present). The reverse hop
-  // answers the same tri-state on purpose, so the arm — and its local-index
-  // arithmetic — is unchanged; only which index it calls differs. (#6882) The
-  // peer `has` terminal speaks it too, and a native-regime module in a JS
-  // environment has the boundary AND a peer or reverse hop: all are asked.
-  const hasArmIdxs = definedIdxs(peerHasIdx, boundaryObjectHasIdx, reversePeerHasIdx);
-  const boundaryObjectGetOwnPropertyDescriptorIdx = boundaryObjectInterop
-    ? ctx.funcMap.get("__boundary_object_get_own_property_descriptor")
-    : undefined;
-  const boundaryObjectDefinePropertyValueIdx = boundaryObjectInterop
-    ? ctx.funcMap.get("__boundary_object_define_property_value")
-    : undefined;
-  const boundaryObjectDefinePropertyAccessorIdx = boundaryObjectInterop
-    ? ctx.funcMap.get("__boundary_object_define_property_accessor")
-    : undefined;
-  const boundaryObjectGetOwnPropertyNamesIdx = boundaryObjectInterop
-    ? ctx.funcMap.get("__boundary_object_get_own_property_names")
-    : undefined;
-  const boundaryObjectGetOwnPropertySymbolsIdx = boundaryObjectInterop
-    ? ctx.funcMap.get("__boundary_object_get_own_property_symbols")
-    : undefined;
-  const boundaryObjectForInKeysIdx = boundaryObjectInterop
-    ? ctx.funcMap.get("__boundary_object_for_in_keys")
-    : undefined;
+  // (#5383 S17) `__extern_has`'s boundary arm, in the tri-state (0 = not mine ·
+  // 2 = mine and present) the reverse hop and (#6882) the peer `has` terminal
+  // both answer, so one arm shape serves either.
+  const hasArmIdxs = definedIdxs(peerHasIdx, reversePeerHasIdx);
 
   // Dependencies: native string helpers (flatten + equals) and the string type
   // indices they populate.
@@ -2121,10 +1936,6 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     const nullProtoRootLocal = objectProtoIndexGetMiss === undefined ? undefined : explicitReceiverLocal + 1;
     // Capture each real dependency at the donor occurrence. Only leaf operands
     // (not complete semantic arms) cross into the pure body builder.
-    const boundaryGet = boundaryObjectGetIdx ?? peerMemberGetIdx;
-    // (#6748) A native-regime module in a JS environment owns both families
-    // (peer/reverse hop AND the JS boundary); each answers for different values.
-    const peerGetFirst = boundaryObjectGetIdx !== undefined ? peerMemberGetIdx : undefined;
     const reversePeer = captureReversePeerReadBinding(reversePeerHops);
     const instance = captureInstanceReadBinding(ctx, ispScratchLocal);
     const missingPrototype = captureVecOrClosureReadBinding(ctx, getMiss, explicitReceiverLocal);
@@ -2151,8 +1962,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
       fnctorStructProto,
       objectTerminalAllowsImplicitProtoIdx,
       templateRaw: templateRawReadBinding,
-      boundaryGet,
-      peerGetFirst,
+      boundaryGet: peerMemberGetIdx,
       reversePeer,
       instance,
       missingPrototype,
@@ -2496,14 +2306,15 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
 
   // ── $__obj_grow(ref $Object) -> void ─────────────────────────────────────
   //
-  // No-host targets share the Prepared grow, which relocates the entries and so
-  // keeps a non-extensible object's properties. The JS-host lane keeps its
-  // replay grow, bug included, byte-identical (owner decision 2026-12-16, #8043).
-  const growTypes = { objectTypeIdx, propMapTypeIdx, propEntryTypeIdx, tombstoneFlag: FLAG_TOMBSTONE };
-  const grow =
-    ctx.targetProfile.environment === "javascript"
-      ? buildOrdinaryObjectReplayGrowDefinition({ ...growTypes, objInsertIdx, objFindIdx, accessorFlag: FLAG_ACCESSOR })
-      : buildOrdinaryObjectGrowDefinition({ ...growTypes, objHashIdx });
+  // The Prepared grow, shared: it relocates the entries and so keeps a
+  // non-extensible object's properties (#8043).
+  const grow = buildOrdinaryObjectGrowDefinition({
+    objectTypeIdx,
+    propMapTypeIdx,
+    propEntryTypeIdx,
+    tombstoneFlag: FLAG_TOMBSTONE,
+    objHashIdx,
+  });
   registerNative("__obj_grow", [objRef], [], grow.locals, grow.body);
   const objGrowIdx = ctx.funcMap.get("__obj_grow")!;
   // #4504 is a standalone runtime slice.  Keeping the gate here (rather than
@@ -3072,29 +2883,6 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
         // can never be deposited in the bag — the invariant that structurally
         // excludes the #4055 v1 -684 shape.
         then: [
-          // Tri-state adapter: 0 means "not an admitted boundary object";
-          // non-zero means the JS-owned receiver handled (or refused) the
-          // write, so it must not fall into a Wasm side table.
-          ...(boundaryObjectSetIdx !== undefined
-            ? ([
-                { op: "local.get", index: 0 },
-                { op: "local.get", index: 1 },
-                { op: "local.get", index: 2 },
-                { op: "call", funcIdx: boundaryObjectSetIdx },
-                ...(inheritedSetRuntimeActive
-                  ? ([
-                      { op: "local.tee", index: 10 },
-                      { op: "global.set", index: externSetResultGlobalIdx! },
-                      { op: "local.get", index: 10 },
-                    ] satisfies Instr[])
-                  : []),
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: [{ op: "return" }],
-                },
-              ] satisfies Instr[])
-            : []),
           // (#4098) Native Error values own an open `$props` sidecar. Its arm
           // precedes the disjoint instance/vec/closure carriers and preserves
           // the original Error receiver when an accessor is invoked.
@@ -3404,9 +3192,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
             { op: "return" },
           ] satisfies Instr[])
         : []),
-      // any = any.convert_extern(obj); if !ref.test $Object → ask the
-      // explicit boundary adapter, otherwise false. Adapter result 1 means the
-      // JS [[Set]] succeeded; 0 (unadmitted) and 2 (refused) both map to false.
+      // any = any.convert_extern(obj); if !ref.test $Object → false.
       { op: "local.get", index: 0 },
       { op: "any.convert_extern" },
       { op: "local.tee", index: 3 },
@@ -3415,18 +3201,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
       {
         op: "if",
         blockType: { kind: "empty" },
-        then:
-          boundaryObjectSetIdx === undefined
-            ? [{ op: "i32.const", value: 0 }, { op: "return" }]
-            : [
-                { op: "local.get", index: 0 },
-                { op: "local.get", index: 1 },
-                { op: "local.get", index: 2 },
-                { op: "call", funcIdx: boundaryObjectSetIdx },
-                { op: "i32.const", value: 1 },
-                { op: "i32.eq" },
-                { op: "return" },
-              ],
+        then: [{ op: "i32.const", value: 0 }, { op: "return" }],
       },
       // o = cast<$Object>(any); e = __obj_find(o, key)
       { op: "local.get", index: 3 },
@@ -3564,7 +3339,6 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
       ...protoIndexOwnViewSubstituteInstrs(ctx, 0), // (#4556) $NativeProto → companion
       ...buildNonObjectDeleteArms(ctx, {
         bfnDeleteIdx,
-        boundaryDeleteIdx: boundaryObjectDeleteIdx,
         objectTypeIdx,
         anyLocal: 2,
         resultLocal: 5,
@@ -3729,7 +3503,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
         objectTypeIdx,
         findOwnIdx: objFindIdx,
         builtinMetadataIdx: bfnGetMetaIdx,
-        nonObjectArm: boundaryOwnPresenceArm(ctx, boundaryObjectGetOwnPropertyDescriptorIdx) ?? bagHasIfAbsent(ctx),
+        nonObjectArm: bagHasIfAbsent(ctx),
       }),
     ];
     registerNative(
@@ -4470,14 +4244,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     proxyTrapsTypeIdx,
     objRefNull,
     propMapRef,
-    // (#6617) The two are mutually exclusive by construction — a JS-host module
-    // never has a wasm peer — so ONE arm serves both lanes, exactly as
-    // `hasArmIdxs` does for `__extern_has`.
-    boundaryObjectGetPrototypeIdx: boundaryObjectGetPrototypeIdx ?? peerGetPrototypeOfIdx,
-    // (#6748) …except in a native-regime module in a JS environment, which has
-    // both: the wasm peer is asked first.
-    peerGetPrototypeFirstIdx: boundaryObjectGetPrototypeIdx !== undefined ? peerGetPrototypeOfIdx : undefined,
-    boundaryObjectSetPrototypeIdx,
+    peerGetPrototypeIdx: peerGetPrototypeOfIdx,
     INITIAL_CAP,
     OBJ_FLAG_NONEXTENSIBLE,
     OBJ_FLAG_NULL_PROTO,
@@ -5186,21 +4953,9 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     objVecPushIdx,
     objOrderedIdx,
     objOrderedAllIdx,
-    // (#5383 S2d) On the standalone lane the peer terminal takes the SAME arm:
-    // the arm's contract is "ask, and use the answer only when it is non-null",
-    // which is exactly what the provider's normalising wrapper guarantees. The
-    // two are mutually exclusive by construction (one needs a JS host, the
-    // other needs there not to be one), so neither lane grows an arm.
-    // (#5383 S17) …and the provider takes it with the REVERSE hop, which obeys
-    // the identical "non-null means a real answer" contract. The three are
-    // mutually exclusive by construction — a module is a JS-host module, or a
-    // standalone consumer, or a standalone provider — so no lane grows an arm.
-    // (#6882) …except a native-regime module in a JavaScript environment, which
-    // has the JS boundary AND its peer (consumer) or reverse hop (provider):
-    // each answers for different values, so all are asked — peer, boundary,
-    // reverse — instead of the first one that exists.
-    boundaryObjectKeysIdxs: definedIdxs(peerObjectKeysIdx, boundaryObjectKeysIdx, reversePeerKeysIdx),
-    boundaryObjectForInKeysIdxs: definedIdxs(peerObjectKeysIdx, boundaryObjectForInKeysIdx, reversePeerKeysIdx),
+    // (#5383 S2d / S17) The link peer (consumer) or reverse hop (provider)
+    // answers "non-null means a real answer"; both are asked, peer first.
+    linkPeerKeysIdxs: definedIdxs(peerObjectKeysIdx, reversePeerKeysIdx),
     FLAG_ENUMERABLE,
     FLAG_TOMBSTONE,
   });
@@ -5228,11 +4983,6 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     objOrderedIdx,
     objOrderedAllIdx,
     externSetIdx,
-    boundaryObjectGetOwnPropertyDescriptorIdx,
-    boundaryObjectDefinePropertyValueIdx,
-    boundaryObjectDefinePropertyAccessorIdx,
-    boundaryObjectGetOwnPropertyNamesIdx,
-    boundaryObjectGetOwnPropertySymbolsIdx,
     bfnGopdIdx,
     bfnPushOwnNamesIdx,
     NONE_HEAP,
@@ -5607,30 +5357,20 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     // `resolved-callee-guard.ts` for the ABSENT and provably-PRIMITIVE arms and
     // why the primitive test is sound where a negative callable test is not.
     const resolvedMethodGuard = buildResolvedCalleeGuard(ctx, methodCallLocals);
-    // (#5383 S2h) The standalone peer terminal takes the same slot as the
-    // host lane's `__boundary_object_call`: same arm, same arguments, same
-    // "null means the peer does not own this receiver" contract.
-    const boundaryOrPeerCallIdx = boundaryObjectCallIdx ?? peerMethodCallIdx;
+    // (#5383 S2h) The standalone peer terminal: "null means the peer does not
+    // own this receiver" (settled by the forward arm's null-aware tail).
     // (#5383 S18 / #6605) …and the REVERSE twin, for a provider handed a
     // receiver its consumer owns. It takes the same slot but not the same arm
     // shape: here a `null` answer is ambiguous between "not the consumer's" and
     // "the method returned null", exactly as it is for `__extern_get`, so the
     // arm reads the hop's `callOwned` verdict instead of treating null as a
-    // miss. (#6748) A regime module in a JS env has BOTH families: peer first.
-    const peerCallFirst = boundaryObjectCallIdx !== undefined ? peerMethodCallIdx : undefined;
-    const reverseMethodCallIdx =
-      boundaryOrPeerCallIdx === undefined || boundaryObjectCallIdx !== undefined
-        ? reversePeerHops.methodCall
-        : undefined;
+    // miss.
+    const reverseMethodCallIdx = peerMethodCallIdx === undefined ? reversePeerHops.methodCall : undefined;
     const boundaryCallResultLocal =
-      boundaryOrPeerCallIdx === undefined && reverseMethodCallIdx === undefined
-        ? undefined
-        : 3 + methodCallLocals.length;
+      peerMethodCallIdx === undefined && reverseMethodCallIdx === undefined ? undefined : 3 + methodCallLocals.length;
     if (boundaryCallResultLocal !== undefined) {
       methodCallLocals.push({ name: "boundaryCallResult", type: { kind: "externref" } });
     }
-    const forwardMethodCallArm = (callIdx: number, resultLocal: number, peerNullAware: boolean): Instr[] =>
-      methodCallForwardArmInstrs(ctx, callIdx, resultLocal, peerNullAware, peerMemberGetIdx, peerGetPrototypeOfIdx);
 
     const body: Instr[] = [
       // any = any.convert_extern(recv); if null → return undefined
@@ -5674,11 +5414,14 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
         // ($Vec/string/Map/Set) are the Slice-4 arms → undefined for now (never
         // invalid Wasm).
         else: [
-          ...(peerCallFirst !== undefined && boundaryCallResultLocal !== undefined
-            ? forwardMethodCallArm(peerCallFirst, boundaryCallResultLocal, true)
-            : []),
-          ...(boundaryOrPeerCallIdx !== undefined && boundaryCallResultLocal !== undefined
-            ? forwardMethodCallArm(boundaryOrPeerCallIdx, boundaryCallResultLocal, boundaryObjectCallIdx === undefined)
+          ...(peerMethodCallIdx !== undefined && boundaryCallResultLocal !== undefined
+            ? methodCallForwardArmInstrs(
+                ctx,
+                peerMethodCallIdx,
+                boundaryCallResultLocal,
+                peerMemberGetIdx,
+                peerGetPrototypeOfIdx,
+              )
             : []),
           ...(reverseMethodCallIdx !== undefined && boundaryCallResultLocal !== undefined
             ? reverseMethodCallArmInstrs(reversePeerHops, boundaryCallResultLocal)
@@ -5742,59 +5485,14 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   // immediately instead of recursing.)
   ensureWrapperConstructorCarriers(ctx);
 
-  // Native-first JS keeps this object runtime authoritative but still exposes
-  // objects through the existing identity-cached host proxy. Export only the
-  // narrow MOP surface that proxy needs at the boundary; semantic operations
-  // remain in Wasm and standalone/WASI gain no JS-facing exports or imports.
-  if (ctx.targetProfile.environment === "javascript" && ctx.targetProfile.hostValueInterop !== "off") {
-    ensureNativeStringBoundaryBridge(ctx);
-    if (!ctx.funcMap.has("__object_is_native_open")) {
-      registerNative(
-        "__object_is_native_open",
-        [{ kind: "externref" }],
-        [{ kind: "i32" }],
-        [{ name: "any", type: { kind: "anyref" } }],
-        [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.test", typeIdx: objectTypeIdx }],
-      );
-    }
-    for (const name of [
-      "__object_is_native_open",
-      "__extern_get",
-      "__extern_set",
-      "__extern_has",
-      "__extern_length",
-      "__extern_get_idx",
-      "__objvec_new",
-      "__objvec_push",
-      "__delete_property",
-      "__object_keys",
-      "__typeof_number",
-      "__unbox_number",
-      "__typeof_boolean",
-      "__unbox_boolean",
-      "__typeof_bigint",
-      "__to_bigint",
-    ]) {
-      const funcIdx = ctx.funcMap.get(name);
-      if (funcIdx === undefined) continue;
-      const func = definedFuncAt(ctx, funcIdx);
-      if (func) func.exported = true;
-      if (!ctx.mod.exports.some((entry) => entry.name === name)) {
-        ctx.mod.exports.push({ name, desc: { kind: "func", index: funcIdx } });
-      }
-    }
-  }
-
-  // (#5383 S2d) A standalone provider publishes the same two reads to its WASM
-  // consumer that the block above publishes to a JS host. Emitted here, at the
-  // end of the object runtime, because both wrappers call terminals the block
-  // above has only just finished registering.
+  // (#5383 S2d) A standalone provider publishes its reads to its WASM consumer.
+  // Emitted here, at the end of the object runtime, because both wrappers call
+  // terminals registered only just above.
   emitStandaloneLinkBoundaryTerminals(ctx, registerNative);
 
   // (#5383 S17 / #6600) The consumer's half of the reverse channel: the two
   // normalising terminals it hands its provider as `ref.func` at init. Same
-  // position and same reason — both wrap terminals the block above has only
-  // just finished registering — and still ahead of the #1984 freeze, which the
+  // position and same reason, and still ahead of the #1984 freeze, which the
   // setter import needs.
   emitStandaloneLinkReverseLocalTerminals(ctx);
 
@@ -5817,25 +5515,6 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
   fillOrdinarySetWithReceiver(ctx);
 
   return types;
-}
-
-/**
- * Select the native Proxy carrier and its one construction-time boundary
- * classifier. Ordinary object-runtime users do not pay for this import: it is
- * needed only when ProxyCreate may receive an admitted caller-owned JS
- * function as its target. The target itself stays the same externref identity.
- */
-export function ensureNativeProxyRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
-  ensureBoundaryCallableKind(ctx);
-  return ensureObjectRuntime(ctx);
-}
-
-/** (#6686) Admitted-object callable classifier for `__is_callable`/`typeof` (adds an import). */
-export function ensureBoundaryCallableKind(ctx: CodegenContext): void {
-  if (jsValueBoundary(ctx) && !ctx.strictNoHostImports) {
-    ensureLateImport(ctx, "__boundary_object_callable_kind", [{ kind: "externref" }], [{ kind: "i32" }]);
-    flushLateImportShifts(ctx, null);
-  }
 }
 
 /**
@@ -6738,32 +6417,6 @@ export function fillApplyClosure(ctx: CodegenContext): void {
     body.unshift(...buildClosureApplyProxyGuard(proxyGuardTypeIdx, proxyApplyIdx));
   }
 
-  // Native-first keeps a caller-owned JavaScript function as that exact
-  // admitted object. Only this positive callable-kind guard crosses the
-  // boundary; every Wasm closure/Proxy/bound-function continues through the
-  // native carrier ladder below.
-  const boundaryCallableKindIdx = ctx.funcMap.get("__boundary_object_callable_kind");
-  const boundaryApplyIdx = ctx.funcMap.get("__boundary_object_apply");
-  if (boundaryCallableKindIdx !== undefined && boundaryApplyIdx !== undefined) {
-    body.unshift(
-      { op: "local.get", index: 0 },
-      { op: "call", funcIdx: boundaryCallableKindIdx },
-      { op: "i32.const", value: 1 },
-      { op: "i32.and" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index: 0 },
-          { op: "local.get", index: 1 },
-          { op: "local.get", index: 2 },
-          { op: "call", funcIdx: boundaryApplyIdx },
-          { op: "return" },
-        ],
-      },
-    );
-  }
-
   // (#6420) A standalone linked peer knows whether a foreign value has
   // [[Call]]. Route a positive peer-owned callable before the local closure
   // dispatcher: that dispatcher returns the legacy null sentinel for an
@@ -7178,9 +6831,7 @@ export function reserveBindDynHelper(ctx: CodegenContext): number {
  *     thisArg  = __extern_get_idx(args, 0)          // absent → undefined/null
  *     bound    = fresh $ObjVec of args[1..]
  *     return extern($__bound_fn{recv, thisArg, bound})
- *   native-first JS: return __extern_method_call(recv, "bind", args)
- *                    // admitted caller-owned JS function/object boundary
- *   standalone/WASI: return undefined               // historical fallback
+ *   return undefined                                // historical fallback
  */
 export function fillBindDynHelper(ctx: CodegenContext): void {
   const helperIdx = ctx.funcMap.get("__bind_dyn");
@@ -7192,7 +6843,6 @@ export function fillBindDynHelper(ctx: CodegenContext): void {
   const externGetIdxIdx = ctx.funcMap.get("__extern_get_idx");
   const objVecNewIdx = ctx.funcMap.get("__objvec_new");
   const objVecPushIdx = ctx.funcMap.get("__objvec_push");
-  const methodCallIdx = ctx.funcMap.get("__extern_method_call");
   if (
     bfIdx < 0 ||
     externLengthIdx === undefined ||
@@ -7268,18 +6918,7 @@ export function fillBindDynHelper(ctx: CodegenContext): void {
     ...bc.builtinConstructorBindArmInstrs(ctx, ANY, mintArm),
     ...buildClosureRefTestArms(ctx, ANY, mintArm),
   ];
-  const jsBoundaryFallback =
-    ctx.targetProfile.environment === "javascript" && ctx.targetProfile.hostValueInterop !== "off";
-  if (jsBoundaryFallback && methodCallIdx !== undefined) {
-    body.push(
-      { op: "local.get", index: 0 },
-      ...stringConstantExternrefInstrs(ctx, "bind"),
-      { op: "local.get", index: 1 },
-      { op: "call", funcIdx: methodCallIdx },
-    );
-  } else {
-    body.push(...(undefinedExternInstrs(ctx) ?? [{ op: "ref.null.extern" }]));
-  }
+  body.push(...(undefinedExternInstrs(ctx) ?? [{ op: "ref.null.extern" }]));
   helperFn.body = body;
   helperFn.locals = [
     { name: "any", type: { kind: "anyref" } },
@@ -7653,11 +7292,6 @@ interface ExternGetIdxBodyParams {
   anyStrTypeIdx?: number;
   /** Pre-built per-`__vec_<k>` dispatch arms (empty at registration time). */
   vecArms: Instr[];
-  /** (#6981) A JS-environment native regime admits host objects through the
-   *  export boundary: a non-null value that is no native carrier is read with
-   *  the same `Get(O, ToString(i))` as the `$Object` arm, whose `__extern_get`
-   *  owns the boundary-object fallback. False keeps the historical miss. */
-  foreignIndexedGet?: boolean;
   /** (#2106 S1) Factory for the miss ("index absent") result instrs. A FACTORY
    *  — not a shared array — because the miss appears in several branches and
    *  shared Instr objects get double-remapped by the finalize walks (see
@@ -7679,27 +7313,6 @@ interface ExternGetIdxBodyParams {
  * The typed-vec arms sit BEFORE the `$ObjVec` test because a `__vec_<k>` is not
  * a `$ObjVec`; placing them first keeps the `$ObjVec` fast path unchanged.
  */
-/** (#6981) The `foreignIndexedGet` arm: non-null → `__extern_get(v, ToString(i))`. */
-function foreignIndexedGetInstrs(p: ExternGetIdxBodyParams): Instr[] {
-  if (!p.foreignIndexedGet || !p.objArrayLikeArms) return [];
-  return [
-    { op: "local.get", index: 2 },
-    { op: "ref.is_null" },
-    { op: "i32.eqz" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: 0 },
-        { op: "local.get", index: 1 },
-        { op: "call", funcIdx: p.numberToStringIdx },
-        { op: "call", funcIdx: p.externGetIdx },
-        { op: "return" },
-      ],
-    },
-  ];
-}
-
 export function buildExternGetIdxBody(p: ExternGetIdxBodyParams): Instr[] {
   const { objArrayLikeArms, objectTypeIdx, objVecTypeIdx, objVecArrTypeIdx } = p;
   const objIdxArm: Instr[] = objArrayLikeArms
@@ -7752,7 +7365,7 @@ export function buildExternGetIdxBody(p: ExternGetIdxBodyParams): Instr[] {
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [...foreignIndexedGetInstrs(p), ...p.missInstrs(), { op: "return" }],
+      then: [...p.missInstrs(), { op: "return" }],
     },
     // vec = cast<$ObjVec>(any) ; i = i32(idx)
     { op: "local.get", index: 2 },
