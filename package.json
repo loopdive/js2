@@ -111,6 +111,7 @@
     "check:ir-kind-neutrality": "node scripts/check-ir-kind-neutrality.mjs",
     "check:jstag-seam": "node scripts/check-jstag-seam.mjs",
     "check:ir-layering": "node scripts/check-ir-layering.mjs",
+    "check:prepared-closure": "node scripts/check-prepared-closure.mjs",
     "check:import-cycles": "node scripts/check-import-cycles.mjs",
     "check:flat-dir-budget": "node scripts/check-flat-dir-budget.mjs",
     "check:compiler-boundaries": "node scripts/check-compiler-boundaries.mjs",

@@ -1,0 +1,46 @@
+---
+id: 8177
+title: "IR path: make the Prepared path self-contained and modular (parent)"
+status: in-progress
+created: 2026-12-19
+updated: 2026-12-19
+priority: high
+horizon: l
+feasibility: medium
+reasoning_effort: high
+task_type: refactor
+area: ir, compiler
+sprint: current
+goal: architecture
+assignee: ttraenkler/claude-ir-structure
+depends_on: []
+---
+
+# IR path: self-contained and modular
+
+Parent of the structure work the project lead approved on 2026-12-19, after a review of the Prepared whole-program
+path on main 3cdc3d84 (import graph and declaration reachability, scripts in the project's `ir-review/` folder).
+This file only lists the children.
+
+Measured on 3cdc3d84 (2026-12-19):
+
+| finding | figure |
+|---|---|
+| module closure of the Prepared entry modules, value imports | 2,211 files / 938k lines |
+| the same closure without the eight imports into `src/codegen*` | 934 files / 270k lines |
+| `src/ir` code only the ordinary (hybrid) pipeline reaches | 44k declaration lines (`select.ts`, `integration.ts`, …) |
+| code only tests reach | 4.7k lines `src/ir/backend`, 4.1k `src/backend/wasmgc`, 2.3k `src/runtime/wasmgc` |
+| flat `.ts` files directly in `src/ir` | 309, of which 238 on the Prepared path |
+| largest units | `from-ast.ts` 16.9k lines, `lowerIrFunctionBody` 3,466, `IrFunctionBuilder` 2,212 |
+
+## Children, in order
+
+1. [#8176](./8176-prepared-closure-without-legacy-codegen.md): cut the imports from the Prepared path into
+   `src/codegen/` and gate the closure.
+2. Move the code only the ordinary pipeline uses out of `src/ir` (move, not rewrite).
+3. Move code only tests reach into an `experimental/` folder (lead decision: keep, do not delete).
+4. Group the flat `src/ir` files into sub-directories.
+5. Split `from-ast.ts`, `lowerIrFunctionBody` and `IrFunctionBuilder` by concern.
+
+Children 2–5 get their own issue when they start. Each is a move or a split without a behaviour change: the proof
+is byte identity of the Prepared proving programs (`scripts/prepared-byte-identity.mts`) on base and head.

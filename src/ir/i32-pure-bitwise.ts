@@ -63,7 +63,7 @@
  * above requires. Every OTHER call expression still returns false.
  */
 import { forEachChild, ts } from "../ts-api.js";
-import { collectI32CoercedLocals } from "../codegen/function-body.js";
+import { collectI32CoercedLocals } from "./analysis/i32-coerced-locals.js";
 import { detectI32LoopVar } from "./analysis/loop-shape.js";
 import { matchProvenCharRead, type ProvenCharReads } from "./char-read-loop.js";
 

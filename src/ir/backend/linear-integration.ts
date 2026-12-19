@@ -41,7 +41,7 @@ import { ts } from "../../ts-api.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { LinearContext } from "../../codegen-linear/context.js";
 import { LINEAR_GENERIC_OBJECT_TAG } from "../../codegen-linear/layout.js";
-import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../codegen/fmod.js";
+import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/ordinary-helper-names.js";
 import {
   LINEAR_IR_STRING_CHAR_AT_FN,
   LINEAR_IR_STRING_CHAR_CODE_AT_FN,

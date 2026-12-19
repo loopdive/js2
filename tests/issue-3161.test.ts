@@ -18,7 +18,8 @@
 // proven math path (mint + push + funcMap) and is covered end-to-end by
 // tests/issue-3141.test.ts once a family lands on it.
 import { describe, it, expect } from "vitest";
-import { buildSelfHostedIr, type SelfHostedFuncDef } from "../src/codegen/stdlib-selfhost.js";
+import type { SelfHostedFuncDef } from "../src/frontend/builtins/contracts.js";
+import { buildSelfHostedIr } from "../src/ir/self-hosted-ir.js";
 import type { IrUnitId } from "../src/ir/identity.js";
 import { irVal, type IrType } from "../src/ir/nodes.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";

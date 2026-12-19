@@ -155,12 +155,13 @@ import {
 import { ensureIrNumberFromValueHelper } from "../codegen/helpers/ir-number-from-value.js"; // (#7106 module-init lever B)
 import { IR_NUMBER_FROM_VALUE_FEATURE, IR_NUMBER_FROM_VALUE_NATIVE_FN } from "./runtime/number-conversion-callable.js";
 import { prepareNumberConversionResolver } from "../frontend/builtins/prepare-number-conversion.js"; // (#7106 module-init lever B)
+import { ensureIrNativeMapAdapters } from "../codegen/ir-native-map.js"; // (#4461) externref-ABI adapters over the $Map helpers
 import {
-  ensureIrNativeMapAdapters,
   IR_NATIVE_MAP_GET_NUM_FN,
   IR_NATIVE_MAP_NEW_FN,
   IR_NATIVE_MAP_SET_NUM_FN,
-} from "../codegen/ir-native-map.js"; // (#4461) externref-ABI adapters over the $Map helpers
+  VEC_ELEM_SET_PREFIX,
+} from "../shared/contracts/ordinary-helper-names.js";
 import { ensureIrNativePromiseDelayProvider } from "../codegen/ir-native-promise-delay.js";
 import { ensureIrNativePromiseAllProvider } from "../codegen/ir-native-async-runtime.js";
 import {
@@ -192,7 +193,6 @@ import {
   ensureVecElemSetForElement,
   ensureVecNewSized,
   ensureVecNewSizedForElement,
-  VEC_ELEM_SET_PREFIX,
   VEC_NEW_SIZED_PREFIX,
 } from "../codegen/vec-elem-set.js"; // (#2856 C2) on-demand vec helpers
 import { parseBuiltinProtoMemberSymbol } from "../shared/ambient-intrinsics.js"; // (#7294)

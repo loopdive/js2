@@ -3063,6 +3063,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/ordinary-helper-names.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/dynamic-delete-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -7715,6 +7720,14 @@
       "destination": "frontend-ts",
       "owner": "7372",
       "nextBoundary": "Frontend source-shape predicate: the raw `use strict` directive test behind is-strict-function.ts (#7372); moves with it."
+    },
+    {
+      "path": "src/shared/constant-condition.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8176",
+      "nextBoundary": "Frontend source-shape predicate: the compile-time truth of a condition expression, read by from-ast.ts and the ordinary control-flow compiler (#8176)."
     },
     {
       "path": "src/codegen/hof-native.ts",
@@ -14029,6 +14042,14 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/self-hosted-ir.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8176",
+      "nextBoundary": "Context-free half of codegen/stdlib-selfhost.ts (#8176): builds and lowers self-hosted library IR; still reaches the TypeScript frontend through frontend/builtins/build-ir.ts (#7809)."
     },
     {
       "path": "src/ir/module-binding-string.ts",
