@@ -69,11 +69,11 @@ type Builders = ChainBuilders & {
 export type FunctionOperationBuilders = Builders;
 
 /** A TypeError with `message`, then the arm's unread `answer` into `result`. */
-const throwing = (b: Builders, message: string, answer: (result: IrValueId) => IrInstr) => (result: IrValueId) =>
+export const throwing = (b: Builders, message: string, answer: (result: IrValueId) => IrInstr) => (result: IrValueId) =>
   typeErrorThen({ ...b, carrier: CARRIER }, message, answer(result));
 
 /** Get(C, "prototype") of the once-evaluated function value `callee` into `prototype` (its own data property). */
-function getPrototype(b: Builders, callee: IrValueId, prototype: IrValueId): IrInstr[] {
+export function getPrototype(b: Builders, callee: IrValueId, prototype: IrValueId): IrInstr[] {
   const [name, key] = [b.fresh(), b.fresh()];
   return [b.text("prototype", name), carried(name, key), realmCall("js.object.get", [callee, key, callee], prototype)];
 }
@@ -222,7 +222,7 @@ const notConstructor = (b: Builders, instr: IrInstr) =>
   throwing(b, "Value is not a constructor", (r) => b.intrinsic(instr, "js.value.undefined", [], r));
 
 /** `then` where `value` is a function value, else `otherwise` (without a dispatcher where it holds none). */
-const whereFunction =
+export const whereFunction =
   (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
     if (!b.kinds.kindsOf(value).includes("function")) return otherwise(r);

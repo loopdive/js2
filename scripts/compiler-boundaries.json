@@ -2391,6 +2391,14 @@
       "nextBoundary": "Frontend class values (#7840): ClassDefinitionEvaluation over the class's member units and their function objects; moves with function-declaration-values.ts."
     },
     {
+      "path": "src/ir/derived-constructors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend derived class construction (#8167): super calls and the `this` record of a derived constructor, and its trampoline's completion; moves with class-values.ts."
+    },
+    {
       "path": "src/ir/annexb-block-function-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18698,6 +18706,11 @@
     },
     {
       "path": "src/ir/program/dynamic-function-operations.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-class-heritage.ts",
       "state": "clean",
       "layer": "ir-program"
     },

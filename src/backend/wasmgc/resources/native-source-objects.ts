@@ -69,6 +69,7 @@ import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../
 import {
   buildSourceObjectCreateDefinition,
   buildSourceObjectCreateWithPrototypeDefinition,
+  buildSourceObjectSetPrototypeLinkDefinition,
   buildSourceObjectGetPrototypeOfDefinition,
   buildSourceObjectInheritsDefinition,
   buildSourceObjectSetDefinition,
@@ -958,6 +959,10 @@ const ROWS = {
   "js.object.create-with-prototype": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: (dependencies) => buildSourceObjectCreateWithPrototypeDefinition(createOperands(dependencies)),
+  },
+  "js.object.set-prototype-link": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
+    body: (dependencies) => buildSourceObjectSetPrototypeLinkDefinition(createOperands(dependencies)),
   },
   "js.object.create-null": { binds: ({ storage }) => storage.createNull },
   "js.object.define-data": { binds: ({ descriptors }) => descriptors.defineData },
