@@ -16,6 +16,7 @@
 import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../../ts-api.js";
 import { isAssignmentOperatorKind } from "../../../ir/assignment-statement-shape.js";
+import { unwrapParens } from "../../../shared/transparent-expressions.js";
 
 /**
  * Representation required by a `with` target before any object allocation.
@@ -156,12 +157,6 @@ export function withBodyBareIdentifierWriteNames(body: ts.Statement): ReadonlySe
   };
   visit(body);
   return names;
-}
-
-function unwrapParens(expr: ts.Expression): ts.Expression {
-  let e = expr;
-  while (ts.isParenthesizedExpression(e)) e = e.expression;
-  return e;
 }
 
 function namesIntersect(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {

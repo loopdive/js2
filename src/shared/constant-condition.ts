@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
+import { unwrapParens } from "./transparent-expressions.js";
 
 /**
  * Evaluate a condition expression at compile time if possible.
@@ -56,9 +57,4 @@ export function evaluateConstantCondition(expr: ts.Expression): boolean | undefi
   }
 
   return undefined;
-}
-
-function unwrapParens(e: ts.Expression): ts.Expression {
-  while (ts.isParenthesizedExpression(e)) e = e.expression;
-  return e;
 }

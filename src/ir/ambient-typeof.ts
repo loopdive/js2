@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import ts from "typescript";
+import { unwrapParens } from "../shared/transparent-expressions.js";
 
 /**
  * (#7106 S1b) `typeof <ambient global>` for the globals every lane provides:
@@ -28,11 +29,6 @@ export const AMBIENT_TYPEOF_TAGS: Readonly<Record<string, "object" | "function">
   RegExp: "function",
   Promise: "function",
 });
-
-function unwrapParens(expr: ts.Expression): ts.Expression {
-  while (ts.isParenthesizedExpression(expr)) expr = expr.expression;
-  return expr;
-}
 
 /**
  * (#7106 S1b) Fold `typeof <ambient global> (===|!==|==|!=) "<literal>"` (either

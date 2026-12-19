@@ -52,6 +52,7 @@ import {
   type IrPlanningIdentityContext,
   type IrPlanningIdentityInvariantCode,
 } from "./planning-identity.js";
+import { unwrapParens } from "../shared/transparent-expressions.js";
 
 export type IrPrimitiveExpressionFamily = "number" | "boolean" | "string";
 export type IrDeclaredPrimitiveExpressionFamily = IrPrimitiveExpressionFamily | "primitive-union";
@@ -1256,12 +1257,6 @@ function scalarKind(type: ts.Type, options: IrModuleBindingResolverOptions): IrM
     return options.numberStorage === "f64" ? { kind: "f64" } : undefined;
   }
   return undefined;
-}
-
-function unwrapParens(expr: ts.Expression): ts.Expression {
-  let current = expr;
-  while (ts.isParenthesizedExpression(current)) current = current.expression;
-  return current;
 }
 
 function externClassNameForType(

@@ -55,6 +55,7 @@ import {
   type AdditiveLane,
 } from "../../../ir/analysis/operand-admissibility.js";
 import { moduleDeclares } from "../../../ir/module-declares.js";
+import { unwrapParens } from "../../../shared/transparent-expressions.js";
 
 /** The selector's own family proofs the walk builds on. */
 export interface PlannedClosureFamilySources {
@@ -100,12 +101,6 @@ const DYNAMIC: OperandProof = { family: "dynamic", additive: "dynamic" };
 const NUMBER: OperandProof = { family: "number", additive: "number" };
 const STRING: OperandProof = { family: "string", additive: "string" };
 const BOOLEAN: OperandProof = { family: "boolean", additive: "boolean" };
-
-function unwrapParens(expr: ts.Expression): ts.Expression {
-  let current = expr;
-  while (ts.isParenthesizedExpression(current)) current = current.expression;
-  return current;
-}
 
 function isAssignmentOperator(op: ts.SyntaxKind): boolean {
   return op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment;

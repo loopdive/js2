@@ -105,8 +105,9 @@ concern each:
 
 Reuse and duplicates removed: `select.ts`'s private `unwrapPhase1Parens` becomes the shared
 `unwrapParens` in `src/shared/transparent-expressions.ts`; its private `unwrapProjectionExpression` was identical to the
-shared `skipTransparentExpressions` and is dropped. Five more private copies of `unwrapParens` exist in files this
-change does not own (follow-up below).
+shared `skipTransparentExpressions` and is dropped. The five other private copies of `unwrapParens` outside the frozen
+legacy compiler (`ir/ambient-typeof.ts`, `ir/module-bindings.ts`, `shared/constant-condition.ts` and two selector files)
+are folded into the shared one as well; the seven copies under `src/codegen` stay (frozen path).
 
 **2. Move the selector (git mv, only import specifiers change).** 22 files:
 
