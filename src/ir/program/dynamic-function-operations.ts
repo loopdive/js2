@@ -515,6 +515,19 @@ export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
 const ERROR_WALK = "a function's [[Prototype]] walk for %Error%";
 
 /**
+ * (#8167) Where the program defines derived classes, a function's chain may pass through program functions (the
+ * heritages its constructor links to), which the walk does not model: `prototype` being a function is the run-time
+ * abort. No program object but a function is on a function's chain.
+ */
+function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId, no: Arm): BuiltinMethodTest {
+  const isFunction = b.holds(instr, prototype, ["function"]);
+  return {
+    ...isFunction,
+    answer: (s) => [...b.abort(instr, "a function's [[Prototype]] walk through a class heritage", b.fresh()), ...no(s)],
+  };
+}
+
+/**
  * The answer of a walk over the function `fn`'s [[Prototype]] chain for `prototype` (OrdinaryHasInstance's step 6,
  * isPrototypeOf's step 3): `no` (false), but (#7574) `true` where the program holds the Object family and `prototype`
  * is the realm's root, which ends every function's chain, (#7557) where it holds the Function family and `prototype`
@@ -522,7 +535,8 @@ const ERROR_WALK = "a function's [[Prototype]] walk for %Error%";
  * `prototype` is %GeneratorFunction.prototype%, whether that is `fn`'s [[Prototype]] (a generator function's), (#8138)
  * where it holds both and `prototype` is %Function%, whether that is `fn`'s (%GeneratorFunction%'s), and where
  * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
- * arm's own (unread) answer (`dynamic-error-constructors.ts`).
+ * arm's own (unread) answer (`dynamic-error-constructors.ts`), as (#8167) where `prototype` is a function in a program
+ * that defines derived classes ({@link heritageWalkTest}).
  */
 export function functionChainAnswer(
   b: ChainBuilders,
@@ -541,9 +555,10 @@ export function functionChainAnswer(
     return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
   };
   // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
-  // exact while no function's chain reaches %GeneratorFunction.prototype% or %Function% further up: a class whose heritage is a generator function,
-  // %GeneratorFunction% or `Function` is refused at select (its `extends` clause), and Object.setPrototypeOf of a
-  // function aborts (tests/issue-8138-ir-generator-function-constructor.test.ts).
+  // exact while no function's chain reaches %GeneratorFunction.prototype% or %Function% further up: (#8167) a class
+  // whose heritage is a generator function throws (no constructor), one whose heritage is %GeneratorFunction% or
+  // `Function` is refused at select (its `extends` clause), and Object.setPrototypeOf of a function aborts
+  // (tests/issue-8138-ir-generator-function-constructor.test.ts).
   const parentTest = (id: string) => () =>
     identityTest(b, instr, id, prototype, (s) => {
       const [parent, expected] = [b.fresh(), b.fresh()];
@@ -563,6 +578,7 @@ export function functionChainAnswer(
     ...(holdsFamily(program, "error")
       ? [() => identityTest(b, instr, ERROR_ID, prototype, (s) => [...b.abort(instr, ERROR_WALK, b.fresh()), ...no(s)])]
       : []),
+    ...(program.objects.derivedClasses ? [() => heritageWalkTest(b, instr, prototype, no)] : []),
   ];
   return builtinMethodChain(b, tests, no, resultType)(r);
 }

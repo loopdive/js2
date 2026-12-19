@@ -2,20 +2,21 @@
 /**
  * (#8167) A derived class's [[Construct]] on the Prepared path (§10.2.2 with [[ConstructorKind]] derived): its
  * function object's trampoline (`function-declaration-values.ts`) holds the class's heritage, read once at its
- * definition (`class-values.ts`), as its one capture, which stands for the constructor's [[GetPrototypeOf]]
- * (GetSuperConstructor, §13.3.7.2): select admits no write of a derived class's [[Prototype]]
- * (`prepared-class-refusals.ts`).
+ * definition (`class-values.ts`), as its one capture. The constructor's [[Prototype]] is linked to the same value
+ * (`__ir_class_heritage`), and the realm makes no source closure's [[Prototype]] writable, so the capture is
+ * GetSuperConstructor's answer (§13.3.7.2).
  *
  * `new` makes the new object from new.target's `prototype` before the trampoline runs (`dynamicConstruct`), the one
  * OrdinaryCreateFromConstructor the base of the chain would make; `super(…)` hands it to the parent as its `this`
  * (`__ir_super_construct`, `dynamic-class-heritage.ts`), whose answer is bound as the derived `this`.
  *
- * - Without a `constructor`, the class's own is `constructor(...args) { super(...args); }` (§15.7.14 step 14.a), run by
- *   the trampoline itself over every argument, without the array iterator.
+ * - Without a `constructor`, the class's own is `constructor(...args) { super(...args); }` (§15.7.14 step 14.a), run
+ *   by the trampoline itself over every argument, without the array iterator.
  * - With one, its unit leads with the frame (`leadingDerivedFrame`): the heritage, the new object and the record of
  *   the `this` binding, unbound until `super(…)` binds it (BindThisValue, §9.1.1.3.1), read through
- *   {@link derivedThisRead}. A record, not a ref cell: the unit's parameters are carriers. The trampoline completes the call (§10.2.2 steps 10–12): an object result replaces
- *   `this`, `undefined` answers it, and any other value is a TypeError.
+ *   {@link derivedThisRead}. A record, not a ref cell: the unit's parameters are carriers. The trampoline completes
+ *   the call (§10.2.2 steps 10–12): an object result replaces `this`, `undefined` answers it, and any other value is
+ *   a TypeError.
  */
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -83,7 +84,12 @@ function boundThis(builder: IrFunctionBuilder, record: IrValueId): IrValueId {
 /** ResolveThisBinding of a derived constructor (§9.1.1.3.4): a ReferenceError while `super(…)` has not run. */
 export function derivedThisRead(builder: IrFunctionBuilder, record: IrValueId): IrValueId {
   const value = boundThis(builder, record);
-  throwIfUndefined(builder, value, "Must call super constructor in derived class before accessing 'this'");
+  throwReferenceErrorIf(
+    builder,
+    value,
+    "unbound",
+    "Must call super constructor in derived class before accessing 'this'",
+  );
   return value;
 }
 
@@ -104,13 +110,7 @@ export function derivedSuperCall(
   if (heritage === undefined || object === undefined || record === undefined) return undefined;
   const args = expr.arguments.map((argument) => builder.emitCoerceToExternref(lowerArgument(argument)));
   const value = superConstruct(builder, heritage, object, argumentVector(builder, args));
-  builder.emitIfStmt({
-    cond: builder.emitTagTest(boundThis(builder, record), JS_TAG_IDS.Undefined),
-    then: [],
-    else: builder.collectBodyInstrs(() =>
-      throwRealmError("%ReferenceError%", "Super constructor may only be called once", builder),
-    ),
-  });
+  throwReferenceErrorIf(builder, boundThis(builder, record), "bound", "Super constructor may only be called once");
   const flags = builder.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, NUMBER);
   const [target, bound] = [record, value].map((each) => builder.emitCoerceToExternref(each));
   builder.emitCall(irIntrinsicFuncRef("js.object.define-data"), [target!, thisKey(builder), bound!, flags], null);
@@ -149,7 +149,7 @@ export function defaultDerivedConstruction(builder: IrFunctionBuilder, heritage:
   return superConstruct(builder, heritage, object, vector);
 }
 
-/** A new argument vector of `args`: a vector holds at least one carrier, so none is the first none of one `undefined`. */
+/** A new argument vector of `args`: a vector holds at least one carrier, so an empty one holds one `undefined`. */
 function argumentVector(builder: IrFunctionBuilder, args: readonly IrValueId[]): IrValueId {
   const carriers = args.length ? args : [builder.emitCoerceToExternref(builder.emitDynUndefined(JS_TAG_IDS.Undefined))];
   const count = builder.emitConst({ kind: "f64", value: args.length }, NUMBER);
@@ -159,10 +159,17 @@ function argumentVector(builder: IrFunctionBuilder, args: readonly IrValueId[]):
 const superConstruct = (builder: IrFunctionBuilder, heritage: IrValueId, object: IrValueId, vector: IrValueId) =>
   builder.emitCall(irRuntimeFuncRef(SUPER_CONSTRUCT_HELPER), [heritage, object, vector], DYNAMIC)!;
 
-function throwIfUndefined(builder: IrFunctionBuilder, value: IrValueId, message: string): void {
+/** A ReferenceError with `message` where the `this` binding `value` (its record's, `undefined` unbound) is `when`. */
+function throwReferenceErrorIf(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  when: "bound" | "unbound",
+  message: string,
+): void {
+  const thrown = builder.collectBodyInstrs(() => throwRealmError("%ReferenceError%", message, builder));
   builder.emitIfStmt({
     cond: builder.emitTagTest(value, JS_TAG_IDS.Undefined),
-    then: builder.collectBodyInstrs(() => throwRealmError("%ReferenceError%", message, builder)),
-    else: [],
+    then: when === "unbound" ? thrown : [],
+    else: when === "bound" ? thrown : [],
   });
 }

@@ -4,10 +4,13 @@
 // its IsConstructor and `prototype` checks, `extends null`), its `prototype` inherits the heritage's, and a derived
 // constructor runs `super(…)` (the parent's [[Construct]] of the new object, its `this` bound once, a ReferenceError
 // before and after), its implicit `constructor(...args) { super(...args); }` included, and completes as §10.2.2 says.
-// A realm built-in heritage other than `Object`, a `super` property and any read that could observe the derived
-// constructor's unlinked [[Prototype]] stay refused at select. Each compile takes seconds, so the sub-checks are batched.
+// The derived constructor's [[Prototype]] is its heritage, so its statics, `constructor` lookups and
+// Object.getPrototypeOf agree with node; a function's chain walk for a function and an inherited `@@hasInstance` end
+// at named run-time aborts. A realm built-in heritage other than `Object`, a `super` property, a spread `super`
+// argument and a program that reads `new.target` stay refused at select. Each compile takes seconds, so the sub-checks
+// are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -85,28 +88,86 @@ function h() { log += "h"; return P; }
 try { (class extends 3 {}); } catch (e) { r.push(e.constructor.name); }
 try { (class extends g {}); } catch (e) { r.push(e.constructor.name); }
 try { (class extends gen {}); } catch (e) { r.push(e.constructor.name); }
+try { (class extends undefined {}); } catch (e) { r.push(e.constructor.name); }
 var D = class extends h() { [(log += "k", "m")]() {} };
 var out = r.join() + log + typeof D.prototype.m;`,
+  ],
+  [
+    "the constructor's [[Prototype]] is its heritage: inherited statics through constructor and class reads",
+    `var r = [];
+class B { constructor() { r.push(String(this.constructor.tag)); } who() { return this.constructor.tag; } }
+B.tag = "T";
+class D extends B { m() { return String(this.constructor.tag); } }
+var d = new D();
+r.push(d.m(), String(d.who()), String(Object.getOwnPropertyDescriptor(D.prototype, "constructor").value.tag));
+r.push(String(d.constructor.hasOwnProperty("tag")), typeof d.constructor.hasOwnProperty, d.constructor === D);
+r.push(Object.getPrototypeOf(d.constructor) === B, Object.getPrototypeOf(D) === Function.prototype);
+r.push(D.prototype.constructor.tag, Object.getPrototypeOf(new D()).constructor.tag);
+r.push(String(D.prototype === B.prototype));
+var out = r.join();`,
+  ],
+  [
+    "static members, accessors and data inherited along a chain of derived classes",
+    `var r = [], log = "";
+class B { static s() { return 1; } static set x(v) { log += "set" + v; } static get y() { return "gy"; } }
+B.e = 1;
+Object.defineProperty(B, "tag", { get: function () { return "G"; } });
+B.call = function () { return "shadowed"; };
+class D extends B { static own() { return this.y; } }
+D.x = 5;
+var k = "tag";
+r.push(log, Object.prototype.hasOwnProperty.call(D, "x"), D.own(), D.y, typeof D.s, D[k], D.call === B.call);
+for (var key in D) r.push("k" + key);
+r.push(Object.getOwnPropertyNames(D).join("|"), "tag" in D, Reflect.has(D, "e"));
+class E extends D {}
+r.push(E.own(), E.e, Object.getPrototypeOf(E) === D, E.name, E.length);
+D.e = 2;
+r.push(B.e, E.e);
+var out = r.join();`,
+  ],
+  [
+    "a function heritage's statics, and extends Object",
+    `var r = [];
+function P() { this.p = 1; }
+P.st = "pst";
+class D extends P {}
+r.push(D.st, Object.getPrototypeOf(D) === P, new D().p, D.call === Function.prototype.call);
+class O extends Object { constructor() { super(); this.a = 1; } }
+r.push(new O().a, Object.getPrototypeOf(O) === Object, new O() instanceof Object, typeof O.keys);
+var out = r.join();`,
   ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it.each([
-  ["a realm built-in heritage", "class A extends Array {}\nnew A();", "extends the realm built-in `Array`"],
+  [
+    "a function's chain walk for a function (B.isPrototypeOf(D))",
+    "class B {}\nclass D extends B {}\nB.isPrototypeOf(D);",
+    "a function's [[Prototype]] walk through a class heritage",
+  ],
+  [
+    "an inherited @@hasInstance",
+    "class B { static [Symbol.hasInstance](v) { return v === 1; } }\nclass D extends B {}\n1 instanceof D;",
+    "an object's @@hasInstance, which the realm does not honour",
+  ],
+])(
+  "ends %s at a named run-time abort",
+  async (_label, source, reason) => {
+    await abortsAtRunTime(source, runnerOptions(), reason);
+  },
+  SLOW,
+);
+
+it.each([
+  ["a realm built-in heritage", "class A extends Array {}\nnew A();", "extends the realm global `Array`"],
   [
     "a super property",
     "class B { m() {} }\nclass C extends B { m() { return super.m(); } }\nnew C().m();",
     "a `super` reference",
   ],
-  ["a read of a derived class as a value", "class B {}\nclass C extends B {}\nvar x = C;", "is read as a value"],
-  [
-    "a static member of a derived class",
-    "class B {}\nclass C extends B { static m() {} }\nnew C();",
-    "has a static member",
-  ],
   [
     "a derived class in a program that reads new.target",
     "class B { constructor() { this.t = new.target; } }\nclass C extends B {}\nnew C();",
-    "reads `new.target`",
+    "reads `new.target`, which `super(…)` does not pass on yet",
   ],
   [
     "a closure over a derived constructor's this",
@@ -116,7 +177,7 @@ it.each([
   [
     "a spread argument of super",
     "class B {}\nclass C extends B { constructor() { super(...[1]); } }\nnew C();",
-    "a `super` reference",
+    "a spread argument in `super(…)`",
   ],
 ])(
   "refuses %s at select",

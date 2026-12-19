@@ -21,6 +21,7 @@ import {
   reserveNativeRealmBuffers,
 } from "../resources/native-realm-buffers.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
+import { DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
 import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
 import {
@@ -491,29 +492,44 @@ export function reserveNativeProgramFoundation(
   return { vectorTypes, stringTypes, earlyStrings, realm };
 }
 
-function reserveAsciiMethodBag(tx: PhysicalModuleReservations, key: string, object: TypeReservation): TypeReservation {
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== ASCII_METHOD_IDENTITY_FIELD)
-    fail("ASCII method authorization needs the extensible ordinary carrier");
-  return tx.reserveType(key + ":ascii-method-bag", {
-    kind: "struct",
+/**
+ * The final subtypes of the extensible ordinary carrier with one internal slot after its fields, at `field` (the index
+ * their bodies read): the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
+ */
+const ORDINARY_SLOT_SUBTYPES = {
+  "ascii-method-bag": {
     name: "$AsciiMethodBag",
-    final: true,
-    superTypeIdx: object.typeIndex,
-    fields: [...shape.fields, { name: "[[AsciiMethodIdentity]]", type: { kind: "externref" }, mutable: false }],
-  });
-}
-
-function reserveRealmDate(tx: PhysicalModuleReservations, key: string, object: TypeReservation): TypeReservation {
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== DATE_VALUE_FIELD)
-    fail("Date needs the extensible ordinary carrier");
-  return tx.reserveType(key + ":date", {
-    kind: "struct",
+    field: ASCII_METHOD_IDENTITY_FIELD,
+    slot: { name: "[[AsciiMethodIdentity]]", type: { kind: "externref" }, mutable: false },
+  },
+  "derived-constructor-bag": {
+    name: "$DerivedConstructorBag",
+    field: DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD,
+    slot: { name: "[[Prototype]]", type: { kind: "externref" }, mutable: false },
+  },
+  date: {
     name: "$RealmDate",
+    field: DATE_VALUE_FIELD,
+    slot: { name: "[[DateValue]]", type: { kind: "i64" }, mutable: true },
+  },
+} as const;
+
+function reserveOrdinarySlotSubtype(
+  tx: PhysicalModuleReservations,
+  key: string,
+  object: TypeReservation,
+  kind: keyof typeof ORDINARY_SLOT_SUBTYPES,
+): TypeReservation {
+  const { name, field, slot } = ORDINARY_SLOT_SUBTYPES[kind];
+  const shape = object.object;
+  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== field)
+    fail(`${name} needs the extensible ordinary carrier`);
+  return tx.reserveType(`${key}:${kind}`, {
+    kind: "struct",
+    name,
     final: true,
     superTypeIdx: object.typeIndex,
-    fields: [...shape.fields, { name: "[[DateValue]]", type: { kind: "i64" }, mutable: true }],
+    fields: [...shape.fields, slot],
   });
 }
 
@@ -547,6 +563,7 @@ function reserveKernelResources(
   const regexpLiterals = pack.strings.regexp?.literals;
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
   const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
+  const holdsDerivedConstructors = features.includes("js.object.link-constructor-heritage");
   // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
   const collectionSizes = heldCollectionSizes(pack.requirements.description.intrinsics);
   const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
@@ -569,6 +586,7 @@ function reserveKernelResources(
       holdsBuffers ||
       regexpLiterals ||
       holdsAsciiMethodBag ||
+      holdsDerivedConstructors ||
       holdsCollections ||
       holdsGenerators ||
       holdsIterators ||
@@ -581,7 +599,7 @@ function reserveKernelResources(
   const wrappers = wrapperKinds.length
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
-  const date = holdsDate ? reserveRealmDate(tx, key, layouts.object) : undefined;
+  const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
   const buffers = holdsBuffers
     ? reserveNativeRealmBuffers(
         tx,
@@ -656,7 +674,12 @@ function reserveKernelResources(
     pack.requirements.description.intrinsics,
   );
   const species = reserveNativeRealmSpecies(tx, key, pack.requirements.description.intrinsics);
-  const asciiMethodBag = holdsAsciiMethodBag ? reserveAsciiMethodBag(tx, key, layouts.object) : undefined;
+  const asciiMethodBag = holdsAsciiMethodBag
+    ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
+    : undefined;
+  const derivedConstructorBag = holdsDerivedConstructors
+    ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "derived-constructor-bag")
+    : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
     tx,
@@ -726,6 +749,7 @@ function reserveKernelResources(
     ...(collections ? { collection: collections.carrier } : {}),
     ...(buffers ? { buffer: buffers.carrier } : {}),
     ...(generators ? { generator: generators.carrier } : {}),
+    ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     algorithms: {
@@ -797,6 +821,7 @@ function reserveKernelResources(
     realmSymbols,
     species,
     asciiMethodBag,
+    derivedConstructorBag,
     lookup,
     storage,
     sameValue,
@@ -912,6 +937,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexpMatch?.types ?? []),
     ...(k.regexpCompiler?.types ?? []),
     ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
+    ...(k.derivedConstructorBag ? [k.derivedConstructorBag] : []),
     ...(buffers?.types ?? []),
   ];
   const globals: GlobalReservation[] = [

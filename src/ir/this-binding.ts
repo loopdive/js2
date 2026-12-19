@@ -221,7 +221,10 @@ function newTargetOwner(expr: ts.Expression): ts.Node | undefined {
   );
 }
 
-/** The value of the `this` expression `expr`, from the binding `scope` holds ((#8167) a derived constructor's through its record) or the script's global object. */
+/**
+ * The value of the `this` expression `expr`, from the binding `scope` holds ((#8167) a derived constructor's through
+ * its record) or the script's global object.
+ */
 function lowerThis(
   expr: ts.Expression,
   cx: {

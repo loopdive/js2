@@ -2,7 +2,8 @@
 /**
  * (#8167) The dynamic-value legalization of a derived class's steps over the program's values (`class-values.ts`,
  * `derived-constructors.ts`): ClassDefinitionEvaluation's heritage (§15.7.14 step 8), SuperCall's [[Construct]] of
- * the parent (§13.3.7.1 steps 3–6) and the check of a derived constructor's completion value. Both are written with `new`'s chains (`dynamic-function-operations.ts`).
+ * the parent (§13.3.7.1 steps 3–6) and the check of a derived constructor's completion value, written with `new`'s
+ * chains (`dynamic-function-operations.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { IR_CLOSURE_APPLY_ARGUMENTS, IR_CLOSURE_PUBLISH_CONSTRUCT } from "../core/closure-invocation-callables.js";
@@ -29,20 +30,25 @@ const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrVa
   b.intrinsic(instr, "js.value.undefined", [], r);
 
 /**
- * `__ir_class_heritage(heritage, prototype)`: steps 8.b–8.h for the evaluated `heritage`, then the link of the class's
- * fresh `prototype` object to protoParent. `null` links to null; otherwise IsConstructor(heritage), else a TypeError,
- * and its `prototype` must be an object or null, else a TypeError. A protoParent that is an object but no ordinary
- * one (a function, an exotic object) is the run-time abort: the realm links an ordinary object only.
+ * `__ir_class_heritage(heritage, prototype, constructor)`: steps 8.b–8.h for the evaluated `heritage`, then the links
+ * of the class's fresh `prototype` object to protoParent and of its `constructor` to constructorParent (step 13).
+ * `null` links the prototype to null and leaves the constructor's [[Prototype]] Function.prototype; otherwise
+ * IsConstructor(heritage), else a TypeError, and its `prototype` must be an object or null, else a TypeError, and the
+ * constructor links to the heritage. A protoParent that is an object but no ordinary one (a function, an exotic object)
+ * is the run-time abort: the realm links an ordinary object only.
  */
-export function classHeritage(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
-  const [heritage, prototype] = instr.args as readonly [IrValueId, IrValueId];
-  const linked = (parent: IrValueId) => (r: IrValueId) => [
+  const [heritage, prototype, classConstructor] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
+  const linked = (parent: IrValueId, constructorParent?: IrValueId) => (r: IrValueId) => [
     realmCall("js.object.set-prototype-link", [prototype, parent]),
+    ...(constructorParent
+      ? [realmCall("js.object.link-constructor-heritage", [classConstructor, constructorParent])]
+      : []),
     undefinedInto(f, instr)(r),
   ];
   const link = (parent: IrValueId) => (kind: CarrierKind, r: IrValueId) => {
-    if (kind === "null" || isOrdinaryObject(kind)) return linked(parent)(r);
+    if (kind === "null" || isOrdinaryObject(kind)) return linked(parent, heritage)(r);
     if (IS_OBJECT[kind]) return f.abort(instr, `a class heritage whose prototype is ${article(kind)}`, r);
     return throwing(f, "Class extends value does not have valid prototype property", undefinedInto(f, instr))(r);
   };

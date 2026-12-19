@@ -122,6 +122,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly buffer?: TypeReservation;
   /** (#8038) Where the realm holds generator objects: their carrier. */
   readonly generator?: TypeReservation;
+  /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
+  readonly derivedConstructor?: TypeReservation;
   /** (#8114) Where the realm holds iterator objects: their carrier. */
   readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
@@ -241,6 +243,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "collection",
           "buffer",
           "generator",
+          "derivedConstructor",
           "iterator",
           "promise",
           "algorithms",
@@ -308,6 +311,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   for (const [name, carrier] of [
     ["buffer", d.buffer],
     ["generator", d.generator],
+    ["derived constructor bag", d.derivedConstructor],
     ["iterator", d.iterator],
     ["promise", d.promise],
   ] as const) {
@@ -322,6 +326,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     d.collection !== undefined ||
     d.buffer !== undefined ||
     d.generator !== undefined ||
+    d.derivedConstructor !== undefined ||
     d.iterator !== undefined ||
     d.promise !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
@@ -406,6 +411,7 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.regexp) tx.assertTypeReservation(d.regexp);
   if (d.buffer) tx.assertTypeReservation(d.buffer);
   if (d.generator) tx.assertTypeReservation(d.generator);
+  if (d.derivedConstructor) tx.assertTypeReservation(d.derivedConstructor);
   if (d.iterator) tx.assertTypeReservation(d.iterator);
   if (d.promise) tx.assertTypeReservation(d.promise);
   const inventory = dependencies(tx, d),
@@ -774,6 +780,9 @@ function operands(
         ),
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
+    ...(owner.dependencies.derivedConstructor && {
+      derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
+    }),
     ...(owner.dependencies.generator && {
       generatorFunctionPrototype: tx.physicalIndex(
         pack.objects[generatorFunctionPrototypeIndex(requirementObjects)]!.global,

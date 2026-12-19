@@ -440,7 +440,7 @@ export function emitSourceCallableObject(
 ): IrValueId {
   const signature: IrClosureSignature = { params: unit.contract.params, returnType: DYNAMIC };
   const captures = heritage === undefined ? [] : [heritage];
-  const trampoline = liftTrampoline(cx, unit, signature, captures.length > 0);
+  const trampoline = liftTrampoline(cx, unit, signature, heritage !== undefined);
   const closure = cx.builder.emitClosureNew(
     trampoline,
     signature,

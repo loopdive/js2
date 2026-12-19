@@ -78,9 +78,9 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
 }
 
 /**
- * (#8167) `js.object.set-prototype-link(object, prototype)`: the [[Prototype]] link of a fresh ordinary object, a derived
- * class's `prototype` (ClassDefinitionEvaluation, §15.7.14 step 8). The caller passes an ordinary object of this realm,
- * whose link it becomes, or else `null`: the known-null link, as `create-null` makes it.
+ * (#8167) `js.object.set-prototype-link(object, prototype)`: the [[Prototype]] link of a fresh ordinary object, a
+ * derived class's `prototype` (ClassDefinitionEvaluation, §15.7.14 step 8). The caller passes an ordinary object of
+ * this realm, whose link it becomes, or else `null`: the known-null link, as `create-null` makes it.
  */
 export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreateOperands): SourceObjectDefinition {
   const object: Instr[] = [

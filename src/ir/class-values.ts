@@ -29,10 +29,9 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import type { DynamicPatternHost } from "./dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
-import { KEY_FUNCTION_NAME_HELPER, PROPERTY_KEY_HELPER } from "./program/dynamic-realm-calls.js";
+import { CLASS_HERITAGE_HELPER, KEY_FUNCTION_NAME_HELPER, PROPERTY_KEY_HELPER } from "./program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "./select.js";
 import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
-import { CLASS_HERITAGE_HELPER } from "./program/dynamic-realm-calls.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const EXTERNAL = irVal({ kind: "externref" });
@@ -95,9 +94,10 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
 
 /**
  * The class's value: (#8167) its heritage first, then its constructor's function object (holding the heritage, which a
- * derived constructor's `super` reads) and the checks and `prototype` link of its heritage (`__ir_class_heritage`),
- * then each method and accessor in source order, on its `prototype` or, when static, on the constructor itself
- * (§15.7.14 steps 8 and 29, ClassElementEvaluation of each element).
+ * derived constructor's `super` reads) and the checks and links of its heritage (`__ir_class_heritage`): its
+ * `prototype`'s and its constructor's [[Prototype]]; then each method and accessor in source order, on its
+ * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
+ * element).
  */
 export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration): IrValueId {
   const unitOf = cx.resolver!.sourceCallableUnit!;
@@ -111,7 +111,7 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
   );
   const isStatic = (member: ts.ClassElement) => (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
   const homes = {
-    constructor: elements.some(isStatic) ? b.emitCoerceToExternref(classValue) : undefined,
+    constructor: elements.some(isStatic) || heritage ? b.emitCoerceToExternref(classValue) : undefined,
     prototype:
       elements.every(isStatic) && !heritage
         ? undefined
@@ -119,7 +119,8 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
             b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
           ),
   };
-  if (heritage) b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!], DYNAMIC);
+  if (heritage)
+    b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
   for (const member of elements) {
     const home = homes[isStatic(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
