@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { REGEXP_ORIGINAL_SOURCE_FIELD } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
-import { REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
+import { REALM_BRAND, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { asOrdinaryObject } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { createOpenObjectSubtypeDeclaration } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -283,6 +283,11 @@ function constructBody(
 /** The parameter of a match function that holds ToNumber(lastIndex), which the shared core reads. */
 const LAST_INDEX_PARAM = 2;
 
+/** (#8150) The guard of %RegExp.prototype% the realm's RegExp VM reads, where the realm holds it guarded. */
+function regExpPrototypeGuard(kernel: Pick<BuiltinFunctionBodyOperands, "objects" | "objectTypeIdx">) {
+  const prototype = kernel.objects.find(({ id, guarded }) => id === REGEXP_PROTOTYPE_ID && guarded);
+  return prototype ? { guard: { prototype: prototype.global, objectTypeIdx: kernel.objectTypeIdx } } : {};
+}
 /**
  * Attach the shared UTF-16 VM to the realm object's private matcher slot: RegExpBuiltinExec from the receiver, the
  * ToString'd subject and ToNumber(lastIndex), answering whether it matched (`__realm_regexp_match`, for `test`),
@@ -426,6 +431,7 @@ export function reserveNativeRealmRegExpMatch(
           object: regexp.carrier.typeIndex,
           matcherField: REALM_REGEXP_MATCHER_FIELD,
           carrier: literals.carrier.typeIndex,
+          ...regExpPrototypeGuard(kernel),
         }),
       );
   }

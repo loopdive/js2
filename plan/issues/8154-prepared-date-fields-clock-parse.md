@@ -104,3 +104,6 @@ wrapper prototype and methods are reachable, and the run-time call of the descri
 so the case now names `Array`, a non-wrapper constructor: its prototype is held only where the program reaches it
 (checked both ways). The pinned `issue-1712-capture-closure-dispatch` and `issue-3520-closure-host-bridge-abi` failures
 reproduce on clean main `a447ae8b9` (JS-host cases after #8057) and are not this PR's.
+
+- 2026-12-19 merge with main after #8150: a call of `Date.parse` still traps, but in the method-call dispatcher
+  instead of at `%Date%`'s identity row (#8150 pins a named constructor's statics); the test asserts the trap only.

@@ -58,43 +58,51 @@ it(
 );
 
 // The realm's RegExp VM reads the flags from the matcher, not through `Get(rx, "flags")`, so %RegExp.prototype% is
-// fixed (`NativeRealmIntrinsic.fixed`): each write that would change it aborts at the write, in the kernel's named
-// abort of the row, before split or replace can answer differently from node.
+// guarded (#8150 `NativeRealmIntrinsic.guarded`): a write that changes it takes effect and clears its guard mark, and
+// split or replace then end at their site abort before they can answer differently from node.
+const SPLIT = "String.prototype.split on a RegExp with an own property besides lastIndex";
 it.each([
   [
     "a flags getter",
     `Object.defineProperty(RegExp.prototype, "flags", { get: function () { return "i"; } });
      var out = "xAy".split(/a/).length;`,
+    SPLIT,
   ],
   [
     "an ignoreCase getter",
     `Object.defineProperty(RegExp.prototype, "ignoreCase", { get: function () { return true; } });
      var out = "xAy".split(/a/).length;`,
+    SPLIT,
   ],
   [
     "an exec getter",
     `var n = 0, orig = RegExp.prototype.exec;
      Object.defineProperty(RegExp.prototype, "exec", { get: function () { n++; return orig; } });
      var out = "a,b,c".split(/,/).length + ":" + n;`,
+    SPLIT,
   ],
   [
     "an assigned exec",
     `RegExp.prototype.exec = function () { return null; }; var out = "abc".split(RegExp.prototype).length;`,
+    SPLIT,
   ],
   // A non-global answer: Node 25's @@replace takes globality from `flags`, and "g" on a non-global RegExp never ends.
   [
     "a flags getter before replace",
     `Object.defineProperty(RegExp.prototype, "flags", { get: function () { return "i"; } });
      var out = "aXa".replace(/a/, "b");`,
+    "String.prototype.replace on a RegExp with an own property besides lastIndex",
   ],
-  ["a deleted global getter", `delete RegExp.prototype.global; var out = "a,b".split(/,/).length;`],
-  ["a replaced constructor", `RegExp.prototype.constructor = function () {}; var out = "a,b".split(/,/).length;`],
+  ["a deleted global getter", `delete RegExp.prototype.global; var out = "a,b".split(/,/).length;`, SPLIT],
+  [
+    "a replaced constructor",
+    `RegExp.prototype.constructor = function () {}; var out = "a,b".split(/,/).length;`,
+    SPLIT,
+  ],
 ])(
-  "%s on RegExp.prototype aborts at the write",
-  async (_, source) => {
-    expect(await abortsAtRunTime(source, deferred(), undefined, freshRealmOut)).toMatch(
-      /:builtins:unmodelled:%RegExp\.prototype%$/,
-    );
+  "%s on RegExp.prototype takes effect, then the RegExp protocol is the site abort",
+  async (_, source, reason) => {
+    await abortsAtRunTime(source, deferred(), reason, freshRealmOut);
   },
   SLOW,
 );

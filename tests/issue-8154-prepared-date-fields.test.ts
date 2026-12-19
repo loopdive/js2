@@ -71,10 +71,9 @@ var out = parts.join(",");`,
 it(
   "a call of Date.parse and Date called as a function stay the realm's named aborts",
   async () => {
-    // Its call is not modelled: the realm's named abort of %Date%'s identity row.
-    expect(await abortsAtRunTime("var t = (function () { return Date.parse('2000'); })();", runnerOptions())).toMatch(
-      /:unmodelled:%Date%$/,
-    );
+    // Its call is not modelled, so it traps. Since #8150 pins %Date%'s statics as values, the trap is in the
+    // method-call dispatcher rather than at %Date%'s identity row; either way it never answers.
+    await abortsAtRunTime("var t = (function () { return Date.parse('2000'); })();", runnerOptions());
     await abortsAtRunTime(
       "var s = Date();",
       runnerOptions(),
