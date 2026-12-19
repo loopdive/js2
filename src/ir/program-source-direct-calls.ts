@@ -15,7 +15,7 @@ import type { IrFunction } from "./core/nodes.js";
 import { irDynamic, type IrType } from "./core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "./ast-lowering-plans.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
-import { isClassMemberDeclaration } from "./class-values.js";
+import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import { makeIrIdentityImportedFunctionResolver, resolveNamespaceMemberFunctionTarget } from "./imported-functions.js";
 import type { ModuleExports } from "./module-export-resolution.js";
@@ -121,9 +121,14 @@ export function prepareSourceDirectCalls(
   /** `inClosure`: the node lies in a closure of the unit, whose calls the call graph does not plan. */
   const visit = (ownerUnitId: IrUnitId, node: ts.Node, inClosure: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.parent.kind === ts.SyntaxKind.SourceFile) return;
-    // (#7961) A class member that is a unit is planned under that unit (below), not the code its class is defined in.
+    // (#7961) A class member that is a unit is planned under that unit (below), not the code its class is defined in;
+    // (#8159) its computed key is that code's, which evaluates it.
     const memberUnitId = isClassMemberDeclaration(node) ? identity.unitIdByDeclaration.get(node) : undefined;
-    if (memberUnitId !== undefined && identity.terminalByUnitId.has(memberUnitId)) return;
+    if (memberUnitId !== undefined && identity.terminalByUnitId.has(memberUnitId)) {
+      const { name } = node as ClassMemberDeclaration;
+      if (name && ts.isComputedPropertyName(name)) visit(ownerUnitId, name, inClosure);
+      return;
+    }
     const closure = inClosure || ts.isFunctionLike(node);
     if (closure && ts.isCallExpression(node)) plan(ownerUnitId, node);
     ts.forEachChild(node, (child) => visit(ownerUnitId, child, closure));
@@ -140,7 +145,9 @@ export function prepareSourceDirectCalls(
     const member = isClassMemberDeclaration(declaration);
     if (unit.kind === "module-init" || !declaration || !(ts.isFunctionDeclaration(declaration) || member)) continue;
     diagnostic.active = unit.id;
-    ts.forEachChild(declaration, (child) => visit(unit.id, child, member));
+    ts.forEachChild(declaration, (child) => {
+      if (!member || child !== declaration.name) visit(unit.id, child, member);
+    });
   }
   for (const [call, { ownerUnitId, target }] of directCalls) {
     const declaration =

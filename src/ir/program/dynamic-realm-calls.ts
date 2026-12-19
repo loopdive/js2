@@ -245,6 +245,13 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
   instr.target.binding.kind === "runtime" &&
   instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
 
+/**
+ * (#8159) The front end's helper symbols for a class element's computed key (`class-values.ts`): ToPropertyKey of the
+ * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
+ */
+export const PROPERTY_KEY_HELPER = "__ir_property_key";
+export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
+
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */

@@ -27,6 +27,7 @@ import type { ChainBuilders } from "./dynamic-value-chains.js";
 import {
   holdsFamily,
   holdsIteratorPrototype,
+  isSymbolKind,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -225,6 +226,35 @@ export function symbolDescriptiveString(
     symbol,
     { absent: (r) => [b.text("Symbol()", r)], present: (text) => (r) => b.framed("Symbol(", text, ")", r) },
     result,
+    STRING,
+  );
+}
+
+/**
+ * `KEY_FUNCTION_NAME_HELPER(key)`: (#8159) the name SetFunctionName gives a function under the property key `key`
+ * (§10.2.9 steps 2–4), a native string: a Symbol's description in brackets, or `""` where it has none; a string itself.
+ */
+export function dynamicKeyFunctionName(
+  b: RealmConstructionBuilders,
+  instr: Extract<IrInstr, { kind: "call" }>,
+): IrInstr[] {
+  const key = instr.args[0]!;
+  const symbolName: Arm = (r) =>
+    descriptionOf(
+      b,
+      instr,
+      key,
+      { absent: (s) => [b.text("", s)], present: (text) => (s) => b.framed("[", text, "]", s) },
+      r,
+      STRING,
+    );
+  return b.splitKinds(
+    instr,
+    key,
+    isSymbolKind,
+    symbolName,
+    (strings) => (r) => b.stringOf(instr, key, r, strings),
+    instr.result!,
     STRING,
   );
 }

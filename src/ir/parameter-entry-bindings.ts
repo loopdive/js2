@@ -67,11 +67,13 @@ export function refuseParameterTdzReads(
     demoteToLegacy("param-shape-rejected", `ir/from-ast: a parameter reads a binding in its TDZ (${funcName})`);
 }
 
-const holdsRestElement = (name: ts.BindingName): boolean =>
+/** An object rest element at any depth (ES2018 CopyDataProperties), which `dynamic-binding-pattern.ts` refuses. */
+const holdsObjectRest = (name: ts.BindingName): boolean =>
   !ts.isIdentifier(name) &&
   name.elements.some(
     (element) =>
-      ts.isBindingElement(element) && (element.dotDotDotToken !== undefined || holdsRestElement(element.name)),
+      ts.isBindingElement(element) &&
+      ((element.dotDotDotToken !== undefined && ts.isObjectBindingPattern(name)) || holdsObjectRest(element.name)),
   );
 
 /**
@@ -104,7 +106,8 @@ export function entryBindingRefusal(
 ): string | undefined {
   if (parameters.some((parameter) => parameter.dotDotDotToken || parameter.questionToken))
     return "a rest or optional parameter";
-  if (parameters.some((parameter) => holdsRestElement(parameter.name))) return "a rest element in a parameter pattern";
+  if (parameters.some((parameter) => holdsObjectRest(parameter.name)))
+    return "an object rest element in a parameter pattern";
   if (readsParameterInTdz(parameters)) return "a parameter that reads a binding in its TDZ";
   if (listClosureSharesWrittenParameter(parameters, body))
     return "a closure in its parameters that shares a written parameter";
