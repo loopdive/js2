@@ -17,7 +17,7 @@ goal: ir-full-coverage
 parent: 8046
 depends_on: []
 loc-budget-allow:
-  # 2026-12-19 (#8093): src/ir/from-ast.ts +34 lines. Each arm sits beside its siblings and reuses from-ast-private
+  # 2026-12-19 (#8093): src/ir/from-ast.ts +33 lines. Each arm sits beside its siblings and reuses from-ast-private
   # helpers: the `export default` statement arm next to the class statement arm in `lowerStmt` (one line, via
   # `lowerDefaultExport` and `lowerCarrierOperand`), the namespace member read in `lowerExprUnchecked`'s property
   # dispatch (via `lowerResolvedModuleBindingRead`), and the planned member call through the direct-call lowering,
@@ -238,7 +238,7 @@ Left open, each with its issue:
 
 ## Round 2 result (second review, 2026-12-19)
 
-Measured on the branch after merging main `62090600b0` (Node 24), each case of the review's probes
+Measured on the branch after merging main `d7991061f7` (Node 24), each case of the review's probes
 `.tmp/rv2/c1.mts`–`c7.mts` (and `c8.mts`, the #8162 rows) through `compileMulti` (`.tmp/rv2/h.mts`); base is the
 review's `.tmp/rv2/hb.mts` on main `197afd8286`.
 
@@ -264,19 +264,19 @@ review's `.tmp/rv2/hb.mts` on main `197afd8286`.
 | c7 `dflt-tdz`, `dflt-tdz-ns` | ReferenceError | abort | throws at instantiation | throws at instantiation (unchanged) |
 | every other rv2 case | — | — | equal or refused | unchanged: equal to Node or refused |
 
-All 72 rv2 rows: 0 abort bodies; 3 rows differ from Node: `named-let-tdz-cycle` (#8165, base too) and the two
+All 77 rows (65 of `c1`–`c7`, 12 of `c8`): 0 abort bodies; 3 rows differ from Node: `named-let-tdz-cycle` (#8165, base too) and the two
 `dflt-tdz` rows, where Node throws a ReferenceError and the binary throws during module evaluation.
 
 Checks, round 2:
 
 - `tests/issue-8093-prepared-import-binding-in-function-body.test.ts`: 20 tests; every refusal case asserts the stage
   `refused` (never `abort-body`) and its reason.
-- test262 IR, standalone, base main `62090600b0` vs branch, both run here: `language/module-code` + `language/import`
+- test262 IR, standalone, base main `d7991061f7` vs branch, both run here (also run against `62090600b0` before the last merge, same result): `language/module-code` + `language/import`
   + `language/export` (624 rows): 201 → 201 passes, 0 pass → not-pass, 4 fail → compile_error
   (`eval-export-dflt-expr-err-get-value`, `eval-export-dflt-expr-err-eval`, `instn-named-bndng-dflt-named`,
   `instn-named-bndng-dflt-expr`: each a wrong answer before, now a planning refusal), 6 refusal texts changed; ES5
   sample (300 rows): 280 → 280, 0 changes.
-- `check:prepared-bytes`: 805 rows identical to base main `62090600b0` (748 binaries).
+- `check:prepared-bytes`: 805 rows identical to base main `d7991061f7` (748 binaries), and to `62090600b0` before the last merge.
 - `check:ir-fallbacks`: OK. Nearby tests (20 files): failures identical to base (`issue-7471` three delete cases,
   `issue-7833` generators, `issue-3214` eight, `issue-4530` two).
 
