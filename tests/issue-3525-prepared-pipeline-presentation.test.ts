@@ -16,13 +16,20 @@ import {
 import * as gcCodegen from "../src/codegen/index.js";
 import * as linearCodegen from "../src/codegen-linear/index.js";
 import * as linearIntegration from "../src/legacy/ir-bridge/linear-integration.js";
-import { encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { emitBinary } from "../src/emit/binary.js";
 import * as binaryEmitter from "../src/emit/binary.js";
-import * as preparation from "../src/ir/program-preparation.js";
-import * as consumer from "../src/ir/program-consumer.js";
-import { subscribePreparedIrProgram, type PreparedIrProgramObservation } from "../src/ir/program-observation.js";
-import { preparedIrProgramOwner, type PreparedIrBackendOptions, type PreparedIrProgram } from "../src/ir/program.js";
+import * as preparation from "../src/ir/prepared-program/program-preparation.js";
+import * as consumer from "../src/ir/prepared-program/program-consumer.js";
+import {
+  subscribePreparedIrProgram,
+  type PreparedIrProgramObservation,
+} from "../src/ir/prepared-program/program-observation.js";
+import {
+  preparedIrProgramOwner,
+  type PreparedIrBackendOptions,
+  type PreparedIrProgram,
+} from "../src/ir/prepared-program/program.js";
 import type { WasmModule } from "../src/ir/types.js";
 import type { CompileOptions } from "../src/index.js";
 import { buildCompiledAdapterImports, instantiateWasm } from "../src/runtime.js";

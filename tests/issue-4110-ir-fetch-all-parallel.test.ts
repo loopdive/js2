@@ -33,7 +33,7 @@ import {
 import {
   derivePreparedComponentDependencies,
   type PreparedComponentAbiEntry,
-} from "../src/ir/prepared-component-dependencies.js";
+} from "../src/ir/prepared-program/prepared-component-dependencies.js";
 import { attachIrVecLayouts } from "../src/legacy/ir-bridge/vec-layout.js";
 import { irSupportTypeRef, irTypeBindingKey } from "../src/ir/abi-bindings.js";
 import type { WasmFunction } from "../src/ir/types.js";

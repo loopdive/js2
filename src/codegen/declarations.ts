@@ -35,8 +35,8 @@ import {
   exactPreparedAccessorExpressionKey,
   exactPreparedAccessorSyntaxKey,
   isBoundedPreparedAccessorClass,
-} from "../ir/class-accessor-safety.js";
-import { MODULE_INIT_UNIT_NAME } from "../ir/module-init.js";
+} from "../ir/classes/class-accessor-safety.js";
+import { MODULE_INIT_UNIT_NAME } from "../ir/modules/module-init.js";
 import { collectShapes } from "../shape-inference.js";
 // (#3623) Total top-level ExpressionStatement classification: the allow-list's fall-through
 // leaves evidence instead of silently dropping the #1268/#2671/#2992/#3366/#3468/#3592/#3615 class.

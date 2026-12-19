@@ -17,8 +17,8 @@ import {
   tryLowerPromiseDelayConstruction,
   type IrPromiseDelayLoweringHost,
   type IrPromiseDelayLoweringPlans,
-} from "../src/ir/promise-delay-lowering.js";
-import type { IrPromiseDelayCertification, IrPromiseDelayResolver } from "../src/ir/promise-delay.js";
+} from "../src/ir/async/promise-delay-lowering.js";
+import type { IrPromiseDelayCertification, IrPromiseDelayResolver } from "../src/ir/async/promise-delay.js";
 import { ts } from "../src/ts-api.js";
 
 function source(fileName: string, ownerNames: readonly string[]): ts.SourceFile {

@@ -17,7 +17,7 @@ import {
   type IrCountedStringAppendFinalArtifact,
   type IrCountedStringAppendSiteClaim,
   type IrCountedStringAppendSiteIdentity,
-} from "../../src/ir/counted-string-append-provenance.js";
+} from "../../src/ir/strings/counted-string-append-provenance.js";
 import {
   buildIrUnitInventory,
   createIrClassId,

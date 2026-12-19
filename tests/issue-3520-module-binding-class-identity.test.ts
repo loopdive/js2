@@ -13,7 +13,7 @@ import {
   type IrLegacyModuleBindingResolver,
   type IrLocalClassExpressionResolver,
   type IrModuleBindingResolver,
-} from "../src/ir/module-bindings.js";
+} from "../src/ir/modules/module-bindings.js";
 import type { IrClassShape } from "../src/ir/nodes.js";
 import {
   buildIrPlanningIdentityContext,

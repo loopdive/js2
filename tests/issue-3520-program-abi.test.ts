@@ -19,7 +19,7 @@ import {
   type ProgramAbiInvariantCode,
   type ProgramAbiOrderKey,
   type ProgramAbiPlanEntry,
-} from "../src/ir/program-abi.js";
+} from "../src/ir/prepared-program/program-abi.js";
 
 const F64_TO_F64 = Object.freeze({
   params: Object.freeze(["f64"]),

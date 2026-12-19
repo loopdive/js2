@@ -15,9 +15,9 @@ import {
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import type { RuntimeProviderDefinition } from "../src/ir/runtime/contracts/manifest.js";
-import type { PhysicalNativeStringSetup, PhysicalSetupPlan } from "../src/ir/program-physical-plan.js";
-import type { EmittedPreparedIrProgram } from "../src/ir/program.js";
-import { emittedNativeRealmSlots } from "../src/ir/program-consumer.js";
+import type { PhysicalNativeStringSetup, PhysicalSetupPlan } from "../src/ir/prepared-program/program-physical-plan.js";
+import type { EmittedPreparedIrProgram } from "../src/ir/prepared-program/program.js";
+import { emittedNativeRealmSlots } from "../src/ir/prepared-program/program-consumer.js";
 import type { NativeSetupSlots } from "../src/compiler/prepared-provider-census.js";
 import { RUNTIME_PROVIDERS } from "../src/ir/runtime/manifest.js";
 import { preparedIrDataMismatch } from "../src/ir/program/data.js";
@@ -54,8 +54,8 @@ vi.mock("../src/compiler/prepared-provider-census.js", async (original) => {
     },
   };
 });
-vi.mock("../src/ir/program-consumer.js", async (original) => {
-  const real = await original<typeof import("../src/ir/program-consumer.js")>();
+vi.mock("../src/ir/prepared-program/program-consumer.js", async (original) => {
+  const real = await original<typeof import("../src/ir/prepared-program/program-consumer.js")>();
   return {
     ...real,
     emittedSupportFunctionReceipts: (...args: Parameters<typeof real.emittedSupportFunctionReceipts>) => {

@@ -39,7 +39,7 @@ process.env.JS2WASM_IR_SHAPE_DIAG = "1";
 const { compile } = await import("../src/index.js");
 const { planIrCompilation } = await import("../src/legacy/ir-bridge/selection/select.js");
 const { buildImports } = await import("../src/runtime.js");
-const { staticSpreadSourceShape } = await import("../src/ir/array-spread-shape.js");
+const { staticSpreadSourceShape } = await import("../src/ir/arrays/array-spread-shape.js");
 // Restored as `""` rather than deleted (`delete` is lint-banned here): the
 // selector tests `=== "1"`, so an empty string disarms it just as an absent
 // var does.

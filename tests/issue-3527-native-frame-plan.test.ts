@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { planPreparedNativeAsyncFrame } from "../src/ir/program/prepared-native-async-frame-plan.js";
 import type { PreparedNativeFrameInput } from "../src/ir/program/prepared-async-frame-contracts.js";
 import { planPreparedHostAsyncFrame } from "../src/ir/program/prepared-async-frame-plan.js";

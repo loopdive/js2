@@ -2,8 +2,11 @@
 
 import { describe, expect, it } from "vitest";
 import { preparedIrProgramCallableResults } from "../src/ir/program-callable-contract.js";
-import { prepareIrProgramAbiEntries, preparedIrCallableSignature } from "../src/ir/program-abi-contracts.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import {
+  prepareIrProgramAbiEntries,
+  preparedIrCallableSignature,
+} from "../src/ir/prepared-program/program-abi-contracts.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { forEachInstrDeep, irVal } from "../src/ir/nodes.js";
 import { sourcePacket, typedOptions } from "./helpers/typed-program-fixtures.js";
 

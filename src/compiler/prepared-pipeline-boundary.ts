@@ -4,7 +4,7 @@ import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import type { PipelineInput } from "../compiler.js";
 import type { MultiTypedAST } from "../checker/index.js";
 import type { PreparedIrPipelinePresentationResult } from "./ir-program-presentation.js";
-import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/program.js";
+import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
 import { detectEarlyErrors, validateSafeMode, validateHardenedMode } from "./validation.js";
 import { failResult } from "./output.js";
 import { preparedBackendTarget, requestedCompileTarget } from "../target-profile.js";

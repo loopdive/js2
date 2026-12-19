@@ -3,14 +3,14 @@
 // The source-text and SHA-256 receipts of the #3518 ownership move were retired by #7380 PR 2a (they broke on every
 // edit of src/ir/program/data.ts); what remains checks the forwarded objects and their behaviour.
 import { describe, expect, it } from "vitest";
-import * as oldProgram from "../src/ir/program.js";
+import * as oldProgram from "../src/ir/prepared-program/program.js";
 import * as oldInput from "../src/ir/program-input.js";
 import * as data from "../src/ir/program/data.js";
 import * as errors from "../src/ir/program/errors.js";
 import * as admission from "../src/ir/program/input.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { IR_CLASS_SHAPE_CELL } from "../src/ir/core/types.js";
-import { captureTypedIrProgramInput } from "../src/ir/program-source.js";
+import { captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { sourcePacket, startupFiles, typedOptions } from "./helpers/typed-program-fixtures.js";
 import { createTestIrClassId } from "./helpers/ir-identities.js";
 

@@ -12,7 +12,14 @@ import {
   recordFieldFactFinal,
   recordFieldFactPlusRhs,
 } from "./fnctor-field-fact-trace.js";
-import { type AnalysisState, F64, type FieldWrite, NO_FIELDS, STRING, unwrap } from "../../ir/fnctor-graph-model.js";
+import {
+  type AnalysisState,
+  F64,
+  type FieldWrite,
+  NO_FIELDS,
+  STRING,
+  unwrap,
+} from "../../ir/classes/fnctor-graph-model.js";
 import {
   _propagationCore as core,
   type InferExtension,

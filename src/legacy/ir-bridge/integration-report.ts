@@ -2,7 +2,7 @@
 
 import type { IrUnitId } from "../../ir/identity.js";
 import type { PreparedCountedStringAppendReceipt } from "../../ir/ast-lowering-plans.js";
-import { requireValidPreparedCountedStringAppendReceipt } from "../../ir/counted-string-append-provenance.js";
+import { requireValidPreparedCountedStringAppendReceipt } from "../../ir/strings/counted-string-append-provenance.js";
 import {
   classifyIrFailure,
   type IrInvariantCode,

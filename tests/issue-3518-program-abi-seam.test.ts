@@ -24,10 +24,10 @@ import {
   ProgramAbiMap as CompatibilityMap,
   ProgramAbiInvariantError as CompatibilityError,
   LegacyAbiAdapter,
-} from "../src/ir/program-abi.js";
+} from "../src/ir/prepared-program/program-abi.js";
 import { irGlobalBindingKey } from "../src/ir/abi-bindings.js";
 import { irSourceGlobalBindingKey } from "../src/ir/core/binding-key-primitives.js";
-import { PreparedIrCandidateProgramBuilder } from "../src/ir/prepare.js";
+import { PreparedIrCandidateProgramBuilder } from "../src/ir/prepared-program/prepare.js";
 
 const root = resolve(import.meta.dirname, "..");
 const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: "entry.ts" });
@@ -326,7 +326,7 @@ describe("canonical program ABI seam", () => {
     const file = resolve(root, "src/ir/program/__abi_seam_type_probe.ts");
     const content = `
       import { ProgramAbiMap as Canonical } from './abi.js';
-      import { ProgramAbiMap as Old, LegacyAbiAdapter } from '../program-abi.js';
+      import { ProgramAbiMap as Old, LegacyAbiAdapter } from '../prepared-program/program-abi.js';
       import type { IrUnitInventory, IrSourceId, IrClassId, IrUnitId, IrBindingId } from '../identity.js';
       declare const inventory: IrUnitInventory;
       const old: Old = new Old(inventory);
@@ -385,7 +385,7 @@ describe("canonical program ABI seam", () => {
     const script = String.raw`
       import assert from 'node:assert/strict';
       import { ProgramAbiMap } from './src/ir/program/abi.ts';
-      import { ProgramAbiMap as Old } from './src/ir/program-abi.ts';
+      import { ProgramAbiMap as Old } from './src/ir/prepared-program/program-abi.ts';
       assert.equal(Old, ProgramAbiMap);
       const names = ['plan', 'sealPlan', 'bindFinalIndex', 'finishBinding'];
       const originals = new Map(names.map(name => [name, ProgramAbiMap.prototype[name]]));
@@ -396,9 +396,9 @@ describe("canonical program ABI seam", () => {
       };
       try {
         const { analyzeMultiSource } = await import('./src/checker/index.ts');
-        const { prepareWholeIrProgram } = await import('./src/ir/program-preparation.ts');
-        const { encodePreparedIrProgram, decodePreparedIrProgram } = await import('./src/ir/program-codec.ts');
-        const { acceptPreparedIrProgram, emitAcceptedIrProgram } = await import('./src/ir/program-consumer.ts');
+        const { prepareWholeIrProgram } = await import('./src/ir/prepared-program/program-preparation.ts');
+        const { encodePreparedIrProgram, decodePreparedIrProgram } = await import('./src/ir/prepared-program/program-codec.ts');
+        const { acceptPreparedIrProgram, emitAcceptedIrProgram } = await import('./src/ir/prepared-program/program-consumer.ts');
         const { emitBinary } = await import('./src/emit/binary.ts');
         const policy = { target: 'standalone', backend: 'wasmgc' };
         const fixtures = [

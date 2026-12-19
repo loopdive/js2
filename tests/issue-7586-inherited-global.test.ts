@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { ts } from "../src/ts-api.js";
-import { unboundProgramGlobal } from "../src/ir/builtin-global-binding.js";
+import { unboundProgramGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { expect, it } from "vitest";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 

@@ -107,7 +107,7 @@ interface Candidate {
  * SHORTHAND IS DELIBERATELY EXCLUDED. `{ eval }` (ShorthandPropertyAssignment)
  * IS a reference to the binding, and so is a computed key `{ [eval]: 1 }`;
  * both must keep counting. The mirror predicate in
- * `src/ir/runtime-eval-boundary-plan.ts` (`isMemberName`) makes the same
+ * `src/ir/eval/runtime-eval-boundary-plan.ts` (`isMemberName`) makes the same
  * distinction — keep the two in sync.
  */
 function isNonReferenceEvalMention(identifier: ts.Identifier): boolean {

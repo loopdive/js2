@@ -12,8 +12,8 @@
  */
 
 import type { ValType } from "../../ir/types.js";
-import type { ObjectStaticProvider } from "../../ir/object-statics.js";
-import type { StoredStaticAliasProvider } from "../../ir/uncurried-object-alias.js";
+import type { ObjectStaticProvider } from "../../ir/objects/object-statics.js";
+import type { StoredStaticAliasProvider } from "../../ir/objects/uncurried-object-alias.js";
 
 export type ObjectRuntimeProvider = StoredStaticAliasProvider | ObjectStaticProvider;
 

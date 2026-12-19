@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../src/ts-api.js";
-import { absentProgramGlobal } from "../src/ir/builtin-global-binding.js";
+import { absentProgramGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { expect, it } from "vitest";
 import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 

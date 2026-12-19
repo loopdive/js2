@@ -15,9 +15,9 @@ import {
   literalDynamicCodeFileName,
   literalDynamicCodeTexts,
   pairLiteralDynamicCodeSources,
-} from "../src/ir/literal-dynamic-code.js";
+} from "../src/ir/eval/literal-dynamic-code.js";
 import { runsAtStartup } from "../src/ir/program/startup.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import {
   compile,
   compileMulti,

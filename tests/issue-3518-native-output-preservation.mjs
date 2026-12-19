@@ -153,10 +153,10 @@ async function child(root, directory, expected) {
   register({ tsconfig: join(root, "tsconfig.json") });
   const load = (path) => import(pathToFileURL(join(root, path)).href);
   const { sourceInput, requireProgram } = await load("tests/helpers/typed-program-fixtures.ts");
-  const { prepareWholeIrProgram } = await load("src/ir/program-preparation.ts");
-  const { encodePreparedIrProgram, decodePreparedIrProgram } = await load("src/ir/program-codec.ts");
+  const { prepareWholeIrProgram } = await load("src/ir/prepared-program/program-preparation.ts");
+  const { encodePreparedIrProgram, decodePreparedIrProgram } = await load("src/ir/prepared-program/program-codec.ts");
   const { acceptPreparedIrProgram, acceptedPhysicalSetupPlan, emitAcceptedIrProgram, emittedStartupAdapterIndex } =
-    await load("src/ir/program-consumer.ts");
+    await load("src/ir/prepared-program/program-consumer.ts");
   const { emitBinary } = await load("src/emit/binary.ts");
   const { emitWat } = await load("src/emit/wat.ts");
   const complete = [];

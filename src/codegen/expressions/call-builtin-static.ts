@@ -19,7 +19,7 @@ import { emitToInt32 } from "../binary-ops.js";
 import { emitTaIntElemConversion, tryEmitPackedTaOfWithSpread } from "../array/ta-int-elem-coercion.js"; // (#7018)
 import { integrityVarKey, widenedVarKeyFromDecl } from "../widened-var-key.js";
 import type { Instr, ValType } from "../../ir/types.js";
-import { isPristineEs5IntrinsicIsFrozenCall } from "../../ir/object-integrity.js";
+import { isPristineEs5IntrinsicIsFrozenCall } from "../../ir/objects/object-integrity.js";
 import { resolveArrayInfo, typedArraySearchSignedness } from "../array-methods.js";
 import { admitArrayFromVecCarrier } from "../array-from-vec-carrier.js";
 import { numberIsPredicateOps } from "../number-is-predicate-ops.js";
@@ -1982,7 +1982,7 @@ export function compileBuiltinStaticCall(
 
     // Test262's original top-level harness is not yet IR-claimed. Keep this
     // compatibility adapter thin: the semantic classification remains owned
-    // by ir/object-integrity and is shared with selector + AST→IR lowering.
+    // by ir/objects/object-integrity and is shared with selector + AST→IR lowering.
     if (
       method === "isFrozen" &&
       isPristineEs5IntrinsicIsFrozenCall(expr, (node) => isGlobalBuiltinIdentifier(ctx, fctx, node))

@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import * as nativeValues from "../src/backend/wasmgc/resources/native-values.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
 import { deriveNativeValueResourcePlan } from "../src/ir/program/native-value-resources.js";
@@ -14,8 +14,8 @@ import {
 import { createEmptyModule } from "../src/ir/types.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { planNativeValueResources } from "../src/ir/program-physical-plan.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { planNativeValueResources } from "../src/ir/prepared-program/program-physical-plan.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import {
   reserveNativeStringLiteralResources,

@@ -3,9 +3,9 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import {
   collectNativeStringValueDemands,

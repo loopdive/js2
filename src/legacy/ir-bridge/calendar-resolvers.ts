@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { ts } from "../../ts-api.js";
-import type { IrStandaloneDomCapabilityPlan } from "../../ir/dom-capability-plan.js";
-import { makeIrHostDateSnapshotResolver, type IrHostDateSnapshotResolver } from "../../ir/host-date.js";
-import { makeIrHostVoidCallbackResolver, type IrHostVoidCallbackResolver } from "../../ir/host-extern.js";
+import type { IrStandaloneDomCapabilityPlan } from "../../ir/dom/dom-capability-plan.js";
+import { makeIrHostDateSnapshotResolver, type IrHostDateSnapshotResolver } from "../../ir/host/host-date.js";
+import { makeIrHostVoidCallbackResolver, type IrHostVoidCallbackResolver } from "../../ir/host/host-extern.js";
 
 export interface IrCalendarResolverPlan {
   readonly supportsDateSnapshots: boolean;

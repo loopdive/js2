@@ -18,7 +18,7 @@ import {
   nativeInvocationGetterDispatch,
   requireCompletedNativeInvocation,
 } from "../../src/backend/wasmgc/resources/native-invocation.js";
-import { beginNativeSourceClosureEmission } from "../../src/ir/program-native-invocation.js";
+import { beginNativeSourceClosureEmission } from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";

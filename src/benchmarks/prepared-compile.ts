@@ -9,7 +9,7 @@
  * runs on the final binary: a benchmark module needs no JS host.
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import type { AbortSiteRow } from "../ir/abort-bodies.js";
+import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { optimizeBinaryAsync } from "../optimize.js";
 import {
   compileMulti,

@@ -4,7 +4,7 @@
 // block functions may hold a `catch` and stores that stay in the text's own bindings.
 import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { literalDynamicCodeTexts } from "../src/ir/literal-dynamic-code.js";
+import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
 import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 const agrees = async (source: string) => {

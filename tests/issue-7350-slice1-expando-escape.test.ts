@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
+import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/frontend/typescript.js";
 import {
   abortsAtRunTime,
@@ -300,7 +300,7 @@ describe("#7350 slice 1 — a write of the key stops the fold, whatever reaches 
 });
 
 // #7628: a read by a key that is no literal writes every key on any object, unless the key's values are known
-// (`src/ir/key-values.ts`) and name no key writer. `≈` is `(1).constructor, "isNaN", {value: 1}`; no stop row spells
+// (`src/ir/objects/key-values.ts`) and name no key writer. `≈` is `(1).constructor, "isNaN", {value: 1}`; no stop row spells
 // a writer name as a literal, which would stop it by the mention arm instead.
 describe("#7628 — a read by a key that is no literal", () => {
   const D = '(1).constructor, "isNaN", {value: 1}';

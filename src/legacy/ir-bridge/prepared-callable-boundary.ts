@@ -4,7 +4,7 @@ import { irCallableBindingKey, irUnitCallableBindingId } from "../../ir/callable
 import type { IrBindingId, IrUnitId, IrUnitInventory } from "../../ir/identity.js";
 import type { IrLoweredSignature } from "../../ir/lower.js";
 import { IrInvariantError } from "../../ir/outcomes.js";
-import type { PreparedComponentClosureSupportEvidence } from "../../ir/prepared-instruction-support.js";
+import type { PreparedComponentClosureSupportEvidence } from "../../ir/prepared-program/prepared-instruction-support.js";
 import { forEachInstrDeep, irTypeEquals, type IrFunction, type IrType, type IrValueId } from "../../ir/nodes.js";
 import { irTypeKey } from "../../ir/type-key.js";
 import type { FuncHandle, FuncTypeDef, ValType, WasmFunction, WasmModule } from "../../ir/types.js";

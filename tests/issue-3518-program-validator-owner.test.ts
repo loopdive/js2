@@ -3,14 +3,14 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { assertPreparedIrProgram as oldValidate } from "../src/ir/program-validation.js";
 import { assertPreparedIrProgram as validate } from "../src/ir/program/validation.js";
-import { ProgramAbiMap as oldAbiMap } from "../src/ir/program-abi.js";
+import { ProgramAbiMap as oldAbiMap } from "../src/ir/prepared-program/program-abi.js";
 import { ProgramAbiMap } from "../src/ir/program/abi.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
-import { PreparedIrProgramInvariantError as oldError } from "../src/ir/program.js";
+import { PreparedIrProgramInvariantError as oldError } from "../src/ir/prepared-program/program.js";
 import { preparedIrReadonlyMap } from "../src/ir/program/data.js";
 import { irCapabilityImportFuncRef, irCallableBindingKey } from "../src/ir/core/callable-bindings.js";
 import type { PreparedIrAbiEntry, PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { requireProgram, sourceInput } from "./helpers/typed-program-fixtures.js";
 
 let program: PreparedIrProgram;

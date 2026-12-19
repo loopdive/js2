@@ -39,10 +39,14 @@ import {
   isBoundedPreparedNestedFieldCallInitializer,
   isBoundedPreparedNestedOrdinaryClass,
   isNestedOrdinaryClassFieldCallInventoryCandidate,
-} from "./class-accessor-safety.js";
-import { collectModuleInitPopulation, moduleInitExportAssignment, MODULE_INIT_UNIT_NAME } from "./module-init.js";
-import { literalComputedInstanceMethodKey } from "./class-method-names.js";
-import { classDefinitionExpressions } from "./class-definition-expressions.js";
+} from "./classes/class-accessor-safety.js";
+import {
+  collectModuleInitPopulation,
+  moduleInitExportAssignment,
+  MODULE_INIT_UNIT_NAME,
+} from "./modules/module-init.js";
+import { literalComputedInstanceMethodKey } from "./classes/class-method-names.js";
+import { classDefinitionExpressions } from "./classes/class-definition-expressions.js";
 import type { IrPreparationFailure } from "./outcomes.js";
 import type {
   IrSourceKind,

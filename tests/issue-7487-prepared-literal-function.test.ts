@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7487 — a call or `new` of the global `Function` whose arguments are all string literals becomes a `function` row
-// of the literal dynamic-code relation (`src/ir/literal-dynamic-code.ts`): the script `<function:N>.js` holding one
+// of the literal dynamic-code relation (`src/ir/eval/literal-dynamic-code.ts`): the script `<function:N>.js` holding one
 // declaration `__js2wasm_dynamic_function_<N>`, built by `functionSourceText`. The site evaluates to a fresh function
 // object of that declaration named "anonymous" (`literal-dynamic-code-lowering.ts`), while the global `Function` is
 // pristine (#7363 A4's proof); otherwise it refuses at select by name. A site after `break` is never lowered, so its
@@ -13,7 +13,7 @@ import {
   literalDynamicCodeTexts,
   pairLiteralDynamicCodeSources,
   verifyLiteralDynamicCodeSources,
-} from "../src/ir/literal-dynamic-code.js";
+} from "../src/ir/eval/literal-dynamic-code.js";
 import { functionSourceText } from "../src/shared/contracts/function-source-text.js";
 import {
   compile,

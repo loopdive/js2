@@ -4,7 +4,7 @@ import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
 import { emitBinary } from "../../src/emit/binary.js";
 import { readFileSync } from "node:fs";
 import type { PreparedIrProgram } from "../../src/ir/program/prepared-contracts.js";
-import { decodePreparedIrProgram } from "../../src/ir/program-codec.js";
+import { decodePreparedIrProgram } from "../../src/ir/prepared-program/program-codec.js";
 import { assertPreparedIrProgram } from "../../src/ir/program-validation.js";
 import { deriveNativeValueResourcePlan } from "../../src/ir/program/native-value-resources.js";
 import {

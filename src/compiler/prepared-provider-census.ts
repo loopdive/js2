@@ -7,20 +7,24 @@
  */
 
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
-import type { EmittedPreparedIrProgram, PreparedIrBackendOptions, PreparedIrProgram } from "../ir/program.js";
+import type {
+  EmittedPreparedIrProgram,
+  PreparedIrBackendOptions,
+  PreparedIrProgram,
+} from "../ir/prepared-program/program.js";
 import {
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
   emittedSupportFunctionReceipts,
-} from "../ir/program-consumer.js";
+} from "../ir/prepared-program/program-consumer.js";
 import type { EmittedNativeRealmSlots } from "../backend/wasmgc/program/native-realm.js";
 import {
   nativeRole,
   type NativeStringValueAbiBinding,
   type PhysicalNativeNumberFormatSetup,
   type PhysicalNativeStringSetup,
-} from "../ir/program-physical-plan.js";
+} from "../ir/prepared-program/program-physical-plan.js";
 import {
   formatterSetupJoins,
   formatterJoins,
@@ -55,7 +59,7 @@ import { RUNTIME_PROVIDERS } from "../ir/runtime/manifest.js";
 import { selectNativeLiteralDemand } from "../backend/wasmgc/program/native-string-values.js";
 import type { NativeStringLiteralSelection } from "../runtime/wasmgc/values/string-literal-bodies.js";
 import { irCallableBindingKey } from "../ir/core/callable-bindings.js";
-import { f64LeafClosure, f64LeafSymbol } from "../ir/f64-leaf-callables.js";
+import { f64LeafClosure, f64LeafSymbol } from "../ir/prepared-program/f64-leaf-callables.js";
 import { preparedIrRuntimeCallableBindingId } from "../ir/program-runtime-abi.js";
 import type { ValType } from "../ir/types.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";

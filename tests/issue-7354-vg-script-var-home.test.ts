@@ -8,7 +8,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
-import { type NamedVariableDeclaration, scriptVarReadsFollowInitializer } from "../src/ir/module-binding-script-var.js";
+import {
+  type NamedVariableDeclaration,
+  scriptVarReadsFollowInitializer,
+} from "../src/ir/modules/module-binding-script-var.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,

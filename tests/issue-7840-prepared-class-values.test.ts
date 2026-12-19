@@ -8,7 +8,7 @@
 // defined: tests/issue-7961-prepared-class-elements.test.ts. (#8167) An `extends` clause is evaluated:
 // tests/issue-8167-ir-class-extends.test.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as directCalls from "../src/ir/program-source-direct-calls.js";
+import * as directCalls from "../src/ir/prepared-program/program-source-direct-calls.js";
 import { agreesWithNode, preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());

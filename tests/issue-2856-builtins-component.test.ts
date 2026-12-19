@@ -13,7 +13,7 @@ import {
   makeIrAmbientBindingPredicate,
   makeIrDeclaredPrimitiveExpressionClassifier,
   makeIrPrimitiveExpressionClassifier,
-} from "../src/ir/module-bindings.js";
+} from "../src/ir/modules/module-bindings.js";
 import { buildTypeMap } from "../src/ir/propagate.js";
 import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports } from "../src/runtime.js";

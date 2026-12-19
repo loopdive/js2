@@ -2,7 +2,11 @@
 
 import { irClassTypeRef, irTypeBindingKey } from "../ir/abi-bindings.js";
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../ir/identity.js";
-import { ProgramAbiInvariantError, type ProgramAbiPlanEntry, type ProgramAbiSlotSpace } from "../ir/program-abi.js";
+import {
+  ProgramAbiInvariantError,
+  type ProgramAbiPlanEntry,
+  type ProgramAbiSlotSpace,
+} from "../ir/prepared-program/program-abi.js";
 import type { StructTypeDef, TypeDef, ValType, WasmModule } from "../ir/types.js";
 import {
   consumePreparedCallableImportDescriptor,

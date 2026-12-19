@@ -10,7 +10,7 @@ import {
   irRuntimeSupportOccurrences,
   irNumberFormatDemandOwners,
 } from "../src/ir/program/runtime-support.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
 import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import { createIrSourceId } from "../src/ir/identity.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";

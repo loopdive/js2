@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-import { emitPreparedAsyncAwait } from "../src/ir/async-from-ast.js";
+import { emitPreparedAsyncAwait } from "../src/ir/async/async-from-ast.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { typeNodeToIr } from "../src/ir/from-ast.js";
 import { JS_TAG_IDS } from "../src/ir/js-tag-domain.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
 import type { RuntimeManifestPolicy } from "../src/runtime/contracts/provider-policy.js";
 import { ts } from "../src/ts-api.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";

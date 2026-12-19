@@ -10,8 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { programObjects } from "../src/ir/source-plain-objects.js";
-import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
+import { programObjects } from "../src/ir/objects/source-plain-objects.js";
+import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,

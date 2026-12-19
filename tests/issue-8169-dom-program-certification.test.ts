@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { analyzeMultiSource, analyzeSource } from "../src/checker/index.js";
 import { compile, type CompileResult } from "../src/index.js";
-import { certifyIrStandaloneDomProgram } from "../src/ir/dom-certification.js";
+import { certifyIrStandaloneDomProgram } from "../src/ir/dom/dom-certification.js";
 import { buildCompiledImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 

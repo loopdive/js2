@@ -2,15 +2,18 @@
 
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { subscribePreparedIrProgram, type PreparedIrProgramObservation } from "../src/ir/program-observation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import {
+  subscribePreparedIrProgram,
+  type PreparedIrProgramObservation,
+} from "../src/ir/prepared-program/program-observation.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import {
   freezePreparedIrValue,
   preparedIrDataMismatch,
   preparedIrReadonlyMap,
   type PreparedIrProgram,
-} from "../src/ir/program.js";
+} from "../src/ir/prepared-program/program.js";
 import type { RuntimeManifestPolicy } from "../src/ir/runtime-manifest.js";
 import type { IrInstr } from "../src/ir/nodes.js";
 import { rebuiltPreparedData } from "./helpers/rebuilt-prepared-data.js";

@@ -2,16 +2,16 @@
 import type { IrBackendTargetCapability } from "./backend/legality.js";
 import type { ts } from "../ts-api.js";
 import type { IrClassId } from "./identity.js";
-import type { IrGeneratorSelectionOptions } from "./generator-selection.js";
+import type { IrGeneratorSelectionOptions } from "./async/generator-selection.js";
 import type { IrCountedStringAppendPlan } from "./analysis/counted-string-append.js";
 import type { IrClassShape } from "./nodes.js";
-import type { IrImportedFunctionResolver } from "./imported-functions.js";
-import type { IrHostDateSnapshotResolver } from "./host-date.js";
-import type { IrHostVoidCallbackResolver } from "./host-extern.js";
-import type { IrPromiseDelayResolver } from "./promise-delay.js";
-import type { IrRuntimeEvalFunctionAnswers } from "./runtime-eval-boundary-plan.js";
-import type { IrNativeBufferSurfacePlan } from "./native-buffer-surface.js";
-import type { IrStandaloneDomCapabilityPlan } from "./dom-capability-plan.js";
+import type { IrImportedFunctionResolver } from "./modules/imported-functions.js";
+import type { IrHostDateSnapshotResolver } from "./host/host-date.js";
+import type { IrHostVoidCallbackResolver } from "./host/host-extern.js";
+import type { IrPromiseDelayResolver } from "./async/promise-delay.js";
+import type { IrRuntimeEvalFunctionAnswers } from "./eval/runtime-eval-boundary-plan.js";
+import type { IrNativeBufferSurfacePlan } from "./arrays/native-buffer-surface.js";
+import type { IrStandaloneDomCapabilityPlan } from "./dom/dom-capability-plan.js";
 import type {
   IrDeclaredPrimitiveExpressionFamily,
   IrLegacyLocalClassExpressionResolver,
@@ -19,18 +19,18 @@ import type {
   IrLocalClassExpressionResolver,
   IrModuleBindingResolver,
   IrPrimitiveExpressionFamily,
-} from "./module-bindings.js";
+} from "./modules/module-bindings.js";
 import type { IrFnctorSelectionAdmissionResolver, TypeMap } from "./propagate.js";
 import type { IrBackendKind } from "./analysis/backend-legality.js";
 import type { IrArrayElementFamily } from "./array-methods/element-family.js";
-import type { IrProgramCallableUse } from "./program-callable-bindings.js";
+import type { IrProgramCallableUse } from "./prepared-program/program-callable-bindings.js";
 
 export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGeneratorSelectionOptions {
   /** Exact whole-program fixed-target call evidence for M1A. */
   readonly resolveProgramCallableUse?: (call: ts.CallExpression) => IrProgramCallableUse | undefined;
   /** Exact stable same-source function bindings, only at property receiver sites. */
   readonly functionObjectValues?: IrImportedFunctionResolver;
-  readonly functionMemberClosures?: import("./function-member-closure-plan.js").IrFunctionMemberClosures;
+  readonly functionMemberClosures?: import("./functions/function-member-closure-plan.js").IrFunctionMemberClosures;
   readonly experimentalIR?: boolean;
   /**
    * Exact shared #3518 proof for a counted string append loop. When omitted,

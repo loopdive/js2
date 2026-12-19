@@ -9,7 +9,7 @@
  */
 import { ts } from "../ts-api.js";
 import type { FieldDef, StructTypeDef } from "../ir/types.js";
-import { ProgramAbiInvariantError } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { CodegenContext } from "./context/types.js";
 
 function hasStaticModifier(node: ts.Node & { readonly modifiers?: ts.NodeArray<ts.ModifierLike> }): boolean {

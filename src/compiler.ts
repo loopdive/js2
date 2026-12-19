@@ -36,7 +36,7 @@ import {
 import { assertCodegenRegistrationsComplete } from "./codegen/shared.js";
 import { isFatalCodegenDiagnostic } from "./codegen/context/errors.js";
 import type { WasmModule } from "./ir/types.js";
-import type { AbortBodies } from "./ir/abort-bodies.js";
+import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
   beginPreparedPresentationFinalization,
@@ -48,8 +48,12 @@ import {
   type IrProgramPresentationGap,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
-import { freezePreparedIrValue, PreparedIrProgramInvariantError, type PreparedIrBackendOptions } from "./ir/program.js";
-import type { IrWholeProgramPreparationInput } from "./ir/program-preparation.js";
+import {
+  freezePreparedIrValue,
+  PreparedIrProgramInvariantError,
+  type PreparedIrBackendOptions,
+} from "./ir/prepared-program/program.js";
+import type { IrWholeProgramPreparationInput } from "./ir/prepared-program/program-preparation.js";
 import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
 import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
@@ -1154,7 +1158,7 @@ function runPipeline(input: PipelineInput): CompileResult {
 
 /**
  * Internal productive checkpoint; public entry points keep their existing route. `unlowerableBodies` switches on the
- * abort-body policy (#7354 U, `ir/abort-bodies.ts`) and records its functions.
+ * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions.
  */
 export function runPreparedIrPipelinePresentation(
   input: PipelineInput & Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources">,

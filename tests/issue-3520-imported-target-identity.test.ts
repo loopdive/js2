@@ -9,7 +9,7 @@ import {
   projectIrIdentityImportedTargetToLegacy,
   type IrIdentityImportedFunctionResolver,
   type IrImportedFunctionResolver,
-} from "../src/ir/imported-functions.js";
+} from "../src/ir/modules/imported-functions.js";
 import {
   buildIrPlanningIdentityContext,
   IrPlanningIdentityInvariantError,

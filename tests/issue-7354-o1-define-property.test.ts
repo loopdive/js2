@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7354 O1 — `Object.defineProperty` and `Object.getOwnPropertyDescriptor` through the strict Prepared entry
-// (src/ir/realm-static-call.ts, src/ir/program/dynamic-object-statics.ts, the realm's descriptor bodies), with the
+// (src/ir/realm/realm-static-call.ts, src/ir/program/dynamic-object-statics.ts, the realm's descriptor bodies), with the
 // test262 runner's options. Each accepted program runs twice against node: its answer returns, a wrong one throws. A
 // TypeError the specification demands is caught by the program itself, so it is part of node's answer.
 import { afterEach, describe, expect, it, vi } from "vitest";

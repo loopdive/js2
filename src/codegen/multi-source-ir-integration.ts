@@ -9,7 +9,7 @@ import type {
 import { asVal, irVal, type IrType } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import type { IrLegacyUnitProjection, IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import { isExactDynamicStringReplaceNumberParser } from "../ir/dynamic-string-parser-shape.js";
+import { isExactDynamicStringReplaceNumberParser } from "../ir/strings/dynamic-string-parser-shape.js";
 import { ts } from "../ts-api.js";
 import type { CodegenContext } from "./context/types.js";
 import type { PreparedProgramAbiPendingScope } from "./program-abi-prepared-transaction.js";

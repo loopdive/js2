@@ -4,7 +4,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { evaluateConstantCondition } from "../../shared/constant-condition.js";
-import { conditionRequiresDocumentPresence } from "../../ir/dom-certification.js";
+import { conditionRequiresDocumentPresence } from "../../ir/dom/dom-certification.js";
 import { isBooleanType, isNumberType, isStringType } from "../../checker/type-mapper.js";
 import type { TypeFact } from "../../checker/oracle.js";
 import type { Instr, ValType } from "../../ir/types.js";

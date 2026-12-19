@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { irFirstBodyIsProvenLowerable } from "../src/codegen/ir-first-gate.js";
 import { compile } from "../src/index.js";
 import { additiveOperandsProvable, type AdditiveLane } from "../src/ir/analysis/operand-admissibility.js";
-import { patternLeafReadsElement } from "../src/ir/literal-pattern-plan.js";
+import { patternLeafReadsElement } from "../src/ir/bindings/literal-pattern-plan.js";
 
 type Value = number | boolean | string;
 

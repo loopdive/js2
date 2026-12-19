@@ -25,7 +25,7 @@ import {
   type IrType,
 } from "../src/ir/nodes.js";
 import { buildIrLegacyUnitProjection, buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { ProgramAbiInvariantError, type ProgramAbiInvariantCode } from "../src/ir/program-abi.js";
+import { ProgramAbiInvariantError, type ProgramAbiInvariantCode } from "../src/ir/prepared-program/program-abi.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createEmptyModule, type GlobalDef } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";

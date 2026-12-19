@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { encodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import {
   compareExports,
   compareExportsAsync,

@@ -6,7 +6,7 @@ import { analyzeMultiSource } from "../src/checker/index.js";
 import {
   resolveOrdinaryObjectClosureSignature,
   type OrdinaryObjectClosureDeclaration,
-} from "../src/ir/ordinary-object-closure-signatures.js";
+} from "../src/ir/objects/ordinary-object-closure-signatures.js";
 
 function signatures(source: string) {
   const ast = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");

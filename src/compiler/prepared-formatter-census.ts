@@ -8,14 +8,18 @@
  * callable associations), never by a function name; the census owns the slot, signature and receipt joins.
  */
 
-import type { EmittedPreparedIrProgram, PreparedIrBackendOptions, PreparedIrProgram } from "../ir/program.js";
+import type {
+  EmittedPreparedIrProgram,
+  PreparedIrBackendOptions,
+  PreparedIrProgram,
+} from "../ir/prepared-program/program.js";
 import {
   internalNativeBinding,
   nativeSupplementalOrder,
   type NativeStringValueAbiBinding,
   type PhysicalNativeNumberFormatSetup,
   type PhysicalNativeStringSetup,
-} from "../ir/program-physical-plan.js";
+} from "../ir/prepared-program/program-physical-plan.js";
 import { preparedIrRuntimeAbiAnchor } from "../ir/program-runtime-abi.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import {

@@ -63,7 +63,7 @@ import type ts from "typescript";
 
 import { irSupportFuncRef } from "../ir/callable-bindings.js";
 import type { IrUnitId } from "../ir/identity.js";
-import { ProgramAbiInvariantError } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { WasmFunction } from "../ir/types.js";
 import { MATH_LIBRARY } from "../stdlib/math/index.js";
 import type { CodegenContext } from "./context/types.js";

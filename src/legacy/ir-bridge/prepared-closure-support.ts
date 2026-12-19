@@ -15,7 +15,7 @@ import type {
 import { addFuncType } from "../../codegen/registry/types.js";
 import { irTypeBindingKey } from "../../ir/abi-bindings.js";
 import type { IrUnitId } from "../../ir/identity.js";
-import type { PreparedComponentClosureSupportEvidence } from "../../ir/prepared-component-dependencies.js";
+import type { PreparedComponentClosureSupportEvidence } from "../../ir/prepared-program/prepared-component-dependencies.js";
 import { IrInvariantError } from "../../ir/outcomes.js";
 import {
   forEachInstrDeep,

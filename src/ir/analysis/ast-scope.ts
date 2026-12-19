@@ -28,7 +28,7 @@
  * them (`resolvesToSourceBinding`, `argumentsObjectOwner`) is IR-only.
  *
  * Same precedent as `src/ir/js-tag.ts` (#3113 slice 1) and
- * `src/ir/async-static.ts` / `src/ir/regexp-runtime-contract.ts` (#3113 S2):
+ * `src/ir/async/async-static.ts` / `src/ir/regexp/regexp-runtime-contract.ts` (#3113 S2):
  * move the shared vocabulary below the IR rather than routing a new edge
  * through the bridge.
  */

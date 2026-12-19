@@ -5,7 +5,7 @@ import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory, createDerivedIrUnitId } from "../src/ir/identity.js";
 import { assertPreparedIrProgramPopulation } from "../src/ir/program-population.js";
 import type { IrFunction } from "../src/ir/nodes.js";
-import type { ProgramAbiDerivedUnitRecord } from "../src/ir/program-abi.js";
+import type { ProgramAbiDerivedUnitRecord } from "../src/ir/prepared-program/program-abi.js";
 
 function fixture() {
   const source = ts.createSourceFile(

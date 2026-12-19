@@ -10,11 +10,11 @@ import { inspect, types as utilTypes } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { compileMultiSource, runPreparedIrPipelinePresentation } from "../src/compiler.js";
-import * as producer from "../src/ir/async-prepare-ir.js";
+import * as producer from "../src/ir/async/async-prepare-ir.js";
 import * as presentation from "../src/compiler/ir-program-presentation.js";
 import * as gcCodegen from "../src/codegen/index.js";
 import * as linearCodegen from "../src/codegen-linear/index.js";
-import { emittedPhysicalSetupPlan, emittedProgramBindingIndex } from "../src/ir/program-consumer.js";
+import { emittedPhysicalSetupPlan, emittedProgramBindingIndex } from "../src/ir/prepared-program/program-consumer.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { ts } from "../src/ts-api.js";
 

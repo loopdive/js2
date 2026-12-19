@@ -30,7 +30,7 @@ import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservat
 import { createEmptyModule } from "../src/ir/types.js";
 import type { NativeBuiltinFunctionRequirements } from "../src/backend/wasmgc/resources/native-builtin-function-requests.js";
 import { requireNativeStringLiteral } from "../src/backend/wasmgc/resources/native-string-literals.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 import { GETTER_SOURCE } from "./helpers/native-descriptor-fixture.js";
 import * as captureLayouts from "../src/runtime/wasmgc/values/closure-capture-layouts.js";

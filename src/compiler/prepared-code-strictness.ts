@@ -9,7 +9,7 @@ import type { CompileOptions } from "../index.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
-import { exportCarrierProjection } from "../ir/source-dynamic-contracts.js";
+import { exportCarrierProjection } from "../ir/dynamic/source-dynamic-contracts.js";
 
 /** `inferModuleStrictArguments` is the compile option: whether a top-level `import`/`export` makes code strict. */
 export function preparedCodeStrictness(inferModuleStrictArguments: boolean | undefined): (node: ts.Node) => boolean {

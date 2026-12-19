@@ -14,7 +14,7 @@ import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import { irCallableBindingKey, irIntrinsicFuncRef, irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
 import { buildIrUnitInventory, createIrBindingId } from "../src/ir/identity.js";
 import { IR_STRING_COMPARE_FN } from "../src/ir/from-ast.js";
-import { ProgramAbiInvariantError } from "../src/ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../src/ir/prepared-program/program-abi.js";
 import {
   createEmptyModule,
   type FuncTypeDef,

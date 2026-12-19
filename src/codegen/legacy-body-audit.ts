@@ -4,7 +4,7 @@ import type { ClassDeclaration, ClassExpression, Node, SourceFile } from "typesc
 import type { IrClassId, IrClassRecord, IrSourceId, IrSourceRecord, IrUnitId, IrUnitKind } from "../ir/identity.js";
 import { nonExecutableOutcomeDefect, type IrObservedOutcome } from "../ir/outcomes.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import type { ProgramAbiDerivedUnitRecord } from "../ir/program-abi.js";
+import type { ProgramAbiDerivedUnitRecord } from "../ir/prepared-program/program-abi.js";
 import {
   irCompileRouteManifestEntry,
   type IrBodyRouteAuditPipeline,

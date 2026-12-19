@@ -10,7 +10,7 @@ import {
 } from "../src/codegen-linear/string-repeat.js";
 import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { forEachInstrDeep, type IrInstr } from "../src/ir/nodes.js";
-import { parseIrCountedStringAppendSiteId } from "../src/ir/counted-string-append-provenance.js";
+import { parseIrCountedStringAppendSiteId } from "../src/ir/strings/counted-string-append-provenance.js";
 import { IR_STRING_REPEAT_FN } from "../src/ir/string-runtime.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { compile } from "../src/index.js";

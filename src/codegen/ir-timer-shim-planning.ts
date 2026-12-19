@@ -7,7 +7,7 @@ import {
   certifyExactInjectedTimerShim,
   isPreparedInjectedTimerShimOwner,
   type IrInjectedTimerShimCertification,
-} from "../ir/injected-timer-shim.js";
+} from "../ir/async/injected-timer-shim.js";
 import type { IrUnitId } from "../ir/identity.js";
 import { asVal, irDynamic, type IrType } from "../ir/nodes.js";
 import { IrInvariantError, type IrPreparationFailure } from "../ir/outcomes.js";

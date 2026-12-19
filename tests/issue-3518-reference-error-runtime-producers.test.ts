@@ -20,7 +20,7 @@ import {
 } from "../src/ir/identity.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { asBlockId, asValueId, irVal, type IrFuncRef, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
-import type { PreparedIrProgramProducerInput } from "../src/ir/program.js";
+import type { PreparedIrProgramProducerInput } from "../src/ir/prepared-program/program.js";
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime-callable-declarations.js";
 import {
   resolveRuntimeHostCapabilityFuncRecord,

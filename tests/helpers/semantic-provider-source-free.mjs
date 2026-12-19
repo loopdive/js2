@@ -19,7 +19,7 @@ const PROBES = [
   "src/ir/async-plan.ts",
   "src/ir/async-plan.ts?probe=1",
   "src/ir/async-plan.ts#probe",
-  "src/ir/program-prepare-ir.ts",
+  "src/ir/prepared-program/program-prepare-ir.ts",
   "src/ir/core/intrinsics.ts?duplicate=1",
 ];
 function probeURL(root, probe) {

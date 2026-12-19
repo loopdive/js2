@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as legacy from "../src/legacy/ir-bridge/async-prepare.js";
-import * as canonical from "../src/ir/async-prepare-ir.js";
+import * as canonical from "../src/ir/async/async-prepare-ir.js";
 import { verifyIrAsyncPlan } from "../src/ir/async-plan.js";
-import { prepareWholeProgramAsyncFunctions } from "../src/ir/runtime-program-producers.js";
+import { prepareWholeProgramAsyncFunctions } from "../src/ir/prepared-program/runtime-program-producers.js";
 import { asValueId, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { INTRINSIC_SIGNATURE_VERSION } from "../src/ir/intrinsics.js";
 import { irImportFuncRef } from "../src/ir/callable-bindings.js";
@@ -45,9 +45,9 @@ describe("IR-only async preparation extraction", () => {
   });
 
   it.each([
-    "src/ir/async-prepare-ir.ts",
-    "src/ir/runtime-program-producers.ts",
-    "src/ir/async-linear-prepare.ts",
+    "src/ir/async/async-prepare-ir.ts",
+    "src/ir/prepared-program/runtime-program-producers.ts",
+    "src/ir/async/async-linear-prepare.ts",
     "src/ir/passes/monomorphize.ts",
   ])("%s constructs derived IDs only through canonical F0 values", (path) => {
     const imports = source(path).statements.filter(ts.isImportDeclaration);
@@ -61,7 +61,7 @@ describe("IR-only async preparation extraction", () => {
     );
     expect(creators).toHaveLength(1);
     expect(ts.isStringLiteral(creators[0]!.moduleSpecifier) && creators[0]!.moduleSpecifier.text).toBe(
-      path.includes("/passes/")
+      path.split("/").length > 3
         ? "../../shared/contracts/identity-values.js"
         : "../shared/contracts/identity-values.js",
     );
@@ -235,7 +235,7 @@ describe("IR-only async preparation extraction", () => {
         return result;
       }});
       const { oneAwaitFunction, identityFunction, producerInput } = await import('./tests/helpers/typed-middleend-fixtures.ts');
-      const { prepareWholeProgramAsyncFunctions } = await import('./src/ir/runtime-program-producers.ts');
+      const { prepareWholeProgramAsyncFunctions } = await import('./src/ir/prepared-program/runtime-program-producers.ts');
       const { monomorphize } = await import('./src/ir/passes/monomorphize.ts');
       const result = prepareWholeProgramAsyncFunctions(producerInput([oneAwaitFunction(), identityFunction(1)]));
       assert.equal(result.kind, 'prepared'); assert.equal(result.functions.length, 3);

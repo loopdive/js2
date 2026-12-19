@@ -9,8 +9,8 @@ import { describe, expect, it } from "vitest";
 
 import { analyzeSource } from "../src/checker/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
-import { generatorLoweringOption } from "../src/ir/generator-selection.js";
-import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async-linear-prepare.js";
+import { generatorLoweringOption } from "../src/ir/async/generator-selection.js";
+import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async/async-linear-prepare.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
 import { irDynamic } from "../src/ir/nodes.js";

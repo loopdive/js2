@@ -5,13 +5,13 @@ import { describe, expect, it } from "vitest";
 import { nativePromiseCaptureKernel } from "./helpers/native-promise-capture-kernel.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
 import { captureNativeFamilyRuntimeSupport } from "./helpers/native-family-runtime-support.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";
 import { deriveNativePromiseResourcePlan } from "../src/ir/program/native-promise-resources.js";
-import { planNativePromiseResources } from "../src/ir/program-physical-plan.js";
+import { planNativePromiseResources } from "../src/ir/prepared-program/program-physical-plan.js";
 import { deriveNativeVectorResourcePlan } from "../src/ir/program/native-vector-resources.js";
 import { reserveNativeVectorTypes } from "../src/backend/wasmgc/resources/native-vectors.js";
 import {

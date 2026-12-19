@@ -292,7 +292,7 @@ describe("actual owned flatten execution", () => {
       const seen = new Set();
       registerHooks({ resolve(specifier, context, next) {
         const result = next(specifier, context);
-        if (/\/src\/(codegen|checker|frontend)\//.test(result.url) || /\/src\/ir\/program-source\./.test(result.url)) throw Error("forbidden frontend/legacy import " + result.url);
+        if (/\/src\/(codegen|checker|frontend)\//.test(result.url) || /\/src\/ir\/prepared-program\/program-source\./.test(result.url)) throw Error("forbidden frontend/legacy import " + result.url);
         if (result.url.includes("/src/")) seen.add(result.url);
         return result;
       }});

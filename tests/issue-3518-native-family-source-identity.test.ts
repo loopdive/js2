@@ -6,19 +6,19 @@ import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import type { IrUnitId } from "../src/shared/contracts/ir-identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { createModuleExports } from "../src/ir/module-export-resolution.js";
-import { buildIrProgramCallableBindingGraph } from "../src/ir/program-callable-bindings.js";
-import { makeIrPromiseDelayResolver } from "../src/ir/promise-delay.js";
+import { createModuleExports } from "../src/ir/modules/module-export-resolution.js";
+import { buildIrProgramCallableBindingGraph } from "../src/ir/prepared-program/program-callable-bindings.js";
+import { makeIrPromiseDelayResolver } from "../src/ir/async/promise-delay.js";
 import {
   collectIrPromiseDelayOwners,
   buildIrPromiseDelayLoweringPlans,
   validateNativePromiseDelaySupportByIdentity,
   type IrPromiseDelayLoweringPlan,
-} from "../src/ir/promise-delay-lowering.js";
-import { prepareNativeAsyncSourceFamilies } from "../src/ir/program-native-async-source.js";
-import { buildNativeFamilyLogicalVectors } from "../src/ir/program-logical-types.js";
+} from "../src/ir/async/promise-delay-lowering.js";
+import { prepareNativeAsyncSourceFamilies } from "../src/ir/prepared-program/program-native-async-source.js";
+import { buildNativeFamilyLogicalVectors } from "../src/ir/prepared-program/program-logical-types.js";
 import { irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 import * as lowerer from "../src/ir/from-ast.js";
 

@@ -724,7 +724,7 @@ describe("new canonical-owner admission is distinct from full preparation closur
     for (const path of CANONICAL_ROOTS) expect(allowedCanonicalPath(path)).toBe(true);
     for (const path of [
       "src/ir/async-plan.ts",
-      "src/ir/program-prepare-ir.ts",
+      "src/ir/prepared-program/program-prepare-ir.ts",
       "src/checker/index.ts",
       "src/codegen/index.ts",
       "src/ir/core/intrinsics.ts?foreign=1",

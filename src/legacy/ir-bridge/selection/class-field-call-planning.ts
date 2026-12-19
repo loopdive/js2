@@ -2,7 +2,7 @@
 
 import { ts } from "../../../ts-api.js";
 import { irUnitFuncRef } from "../../../ir/callable-bindings.js";
-import { isBoundedPreparedNestedFieldCallInitializer } from "../../../ir/class-accessor-safety.js";
+import { isBoundedPreparedNestedFieldCallInitializer } from "../../../ir/classes/class-accessor-safety.js";
 import {
   getIrNestedClassFieldCallInventoryCandidates,
   type IrNestedClassFieldCallFieldCandidate,
@@ -12,7 +12,7 @@ import {
 import type {
   IrIdentityImportedFunctionResolver,
   IrIdentityResolvedFunctionTarget,
-} from "../../../ir/imported-functions.js";
+} from "../../../ir/modules/imported-functions.js";
 import {
   closureSignatureEquals,
   irTypeEquals,

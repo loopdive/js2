@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { ProgramAbiPlanEntry } from "../ir/program-abi.js";
+import type { ProgramAbiPlanEntry } from "../ir/prepared-program/program-abi.js";
 
 type ProgramAbiIntent = ProgramAbiPlanEntry["intent"];
 

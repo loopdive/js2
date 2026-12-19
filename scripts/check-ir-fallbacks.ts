@@ -64,13 +64,16 @@ import {
 } from "../src/legacy/ir-bridge/selection/select-identity.js";
 import type { IrFallback, IrFallbackReason, IrSelection } from "../src/legacy/ir-bridge/selection/select.js";
 import type { IrObservedOutcome } from "../src/ir/outcomes.js";
-import { makeIrHostGlobalResolver } from "../src/ir/host-extern.js";
-import { makeIrPromiseDelayResolver } from "../src/ir/promise-delay.js";
-import { makeIrCheckerSelectionOptions, makeIrIdentityModuleBindingResolver } from "../src/ir/module-bindings.js";
+import { makeIrHostGlobalResolver } from "../src/ir/host/host-extern.js";
+import { makeIrPromiseDelayResolver } from "../src/ir/async/promise-delay.js";
+import {
+  makeIrCheckerSelectionOptions,
+  makeIrIdentityModuleBindingResolver,
+} from "../src/ir/modules/module-bindings.js";
 import {
   makeIrIdentityImportedFunctionResolver,
   projectIrIdentityImportedFunctionResolverToLegacy,
-} from "../src/ir/imported-functions.js";
+} from "../src/ir/modules/imported-functions.js";
 import { compile, compileFiles } from "../src/index.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));

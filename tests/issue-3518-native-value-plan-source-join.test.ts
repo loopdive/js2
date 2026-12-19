@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { planNativeValueResources } from "../src/ir/program-physical-plan.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { planNativeValueResources } from "../src/ir/prepared-program/program-physical-plan.js";
 import { assertNativeValueResourcePlanFor } from "../src/ir/program/native-value-resources.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";

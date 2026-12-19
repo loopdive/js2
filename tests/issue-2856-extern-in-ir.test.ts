@@ -20,7 +20,7 @@ import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { compile } from "../src/index.js";
 import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
-import { makeIrHostGlobalResolver } from "../src/ir/host-extern.js";
+import { makeIrHostGlobalResolver } from "../src/ir/host/host-extern.js";
 import { buildTypeMap } from "../src/ir/propagate.js";
 
 const DOM_SRC = `

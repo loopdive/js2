@@ -105,7 +105,7 @@ const APPEND_SOURCE = `export function build(n: number): string {
  * PARAMETER, loses the producer's encoding evidence for `s`, so from-ast
  * demotes the whole owner with `string-evidence-unsupported` and the seam is
  * never reached. Both demotes are pre-existing and are the string-builder shape
- * gate's business (`src/ir/string-builder-shape.ts`), not this slice's — the
+ * gate's business (`src/ir/strings/string-builder-shape.ts`), not this slice's — the
  * census recorded the same thing for its APPENDREAD and APPENDPLUS fixtures.
  */
 const CONCAT_ALL_SOURCE = `export function cat(a: string, b: string): string { return a + b; }

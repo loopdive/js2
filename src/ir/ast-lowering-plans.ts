@@ -11,21 +11,21 @@ import {
   type IrType,
 } from "./nodes.js";
 import type { IrCountedStringAppendPlan } from "./analysis/counted-string-append.js";
-import type { IrCountedStringAppendSiteId } from "./counted-string-append-provenance.js";
+import type { IrCountedStringAppendSiteId } from "./strings/counted-string-append-provenance.js";
 import {
   requireIrPlanningOwnerUnitId,
   requireIrPlanningSourceId,
   type IrLegacyUnitProjection,
   type IrPlanningIdentityContext,
 } from "./planning-identity.js";
-import type { IrPromiseDelayLoweringPlans } from "./promise-delay-lowering.js";
-import type { IrFnctorArgumentProjection } from "./fnctor-argument-projection.js";
+import type { IrPromiseDelayLoweringPlans } from "./async/promise-delay-lowering.js";
+import type { IrFnctorArgumentProjection } from "./classes/fnctor-argument-projection.js";
 import type { IrFnctorShape } from "./fnctor-abi.js";
 import type { FuncHandle, FuncTypeDef, ValType, WasmFunction } from "./types.js";
 import { sameIrCallableBinding } from "./callable-bindings.js";
-import type { IrIdentityImportedFunctionResolver } from "./imported-functions.js";
+import type { IrIdentityImportedFunctionResolver } from "./modules/imported-functions.js";
 import { ts } from "../ts-api.js";
-import { requireCompilerTimerShimPlan } from "./timer-shim-lowering.js";
+import { requireCompilerTimerShimPlan } from "./async/timer-shim-lowering.js";
 
 export interface IrImportedOptionalParamPlan {
   readonly constantDefault?:
@@ -439,7 +439,7 @@ export interface IrIntegrationLoweringPlans {
   readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
   readonly importedCalls: ReadonlyMap<ts.CallExpression, IrImportedCallLoweringPlan>;
   readonly topLevelFunctionValues: ReadonlyMap<ts.Identifier, IrTopLevelFunctionValueLoweringPlan>;
-  readonly functionMemberClosures?: import("./function-member-closure-plan.js").IrFunctionMemberClosures;
+  readonly functionMemberClosures?: import("./functions/function-member-closure-plan.js").IrFunctionMemberClosures;
   readonly hostVoidCallbacks: ReadonlyMap<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan>;
   readonly hostDateSnapshots: ReadonlyMap<ts.NewExpression, IrHostDateSnapshotLoweringPlan>;
   readonly hostDateGetters: ReadonlyMap<ts.CallExpression, IrHostDateGetterLoweringPlan>;

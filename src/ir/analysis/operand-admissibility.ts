@@ -16,7 +16,7 @@
 import type { UndefinedRead } from "../../checker/oracle.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { isPrimitiveLiteral } from "../descriptor-literal.js";
+import { isPrimitiveLiteral } from "../objects/descriptor-literal.js";
 
 /**
  * The value family an operand lowers to — the representation class the typing

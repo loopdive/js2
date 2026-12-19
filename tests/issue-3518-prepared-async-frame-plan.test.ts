@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { beforeAll, describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { ProgramAbiMap } from "../src/ir/program/abi.js";
-import { preparedIrCallableSignature } from "../src/ir/program-abi-contracts.js";
+import { preparedIrCallableSignature } from "../src/ir/prepared-program/program-abi-contracts.js";
 import { freezePreparedIrValue } from "../src/ir/program/data.js";
 import { asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { irCallableBindingKey } from "../src/ir/callable-bindings.js";
@@ -15,7 +15,7 @@ import {
   sealPreparedIrAsyncRuntimeContainers,
   type IrAsyncPlan,
 } from "../src/ir/async-plan.js";
-import type { PreparedIrProgram } from "../src/ir/program.js";
+import type { PreparedIrProgram } from "../src/ir/prepared-program/program.js";
 import {
   planPreparedHostAsyncFrame,
   type PreparedHostAsyncFrameInput,

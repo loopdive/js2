@@ -133,9 +133,9 @@ import {
   type IrFallbackReason,
   type IrSelection,
 } from "../legacy/ir-bridge/selection/select.js";
-import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/effective-type-annotations.js";
-import { irClosureSignatureFromFunctionTypeNode } from "../ir/closure-signature-from-type-node.js";
-import { irFunctionBodyReturnsValue } from "../ir/function-body-shape.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/functions/effective-type-annotations.js";
+import { irClosureSignatureFromFunctionTypeNode } from "../ir/functions/closure-signature-from-type-node.js";
+import { irFunctionBodyReturnsValue } from "../ir/functions/function-body-shape.js";
 import type {
   IrFnctorNativeStringBoundaryPlan,
   IrFnctorParameterPreselectionPlan,
@@ -145,12 +145,12 @@ import type {
   IrImportedCallLoweringPlan,
   IrTopLevelFunctionValueLoweringPlan,
 } from "../ir/ast-lowering-plans.js";
-import { makeIrHostGlobalResolver } from "../ir/host-extern.js"; // (#2856)
+import { makeIrHostGlobalResolver } from "../ir/host/host-extern.js"; // (#2856)
 import { irBackendCapabilityQuery } from "../ir/backend/legality.js";
-import { collectModuleInitPopulation, MODULE_INIT_UNIT_NAME } from "../ir/module-init.js";
+import { collectModuleInitPopulation, MODULE_INIT_UNIT_NAME } from "../ir/modules/module-init.js";
 import { holdModuleInitChunksForIr, releaseModuleInitChunks } from "./module-init-chunks.js";
-import { literalComputedInstanceMethodKey } from "../ir/class-method-names.js";
-import { isBoundedPreparedAccessorClass } from "../ir/class-accessor-safety.js";
+import { literalComputedInstanceMethodKey } from "../ir/classes/class-method-names.js";
+import { isBoundedPreparedAccessorClass } from "../ir/classes/class-accessor-safety.js";
 import {
   buildIrModuleInitPlan,
   reconcileIrModuleInitPlan,
@@ -158,8 +158,8 @@ import {
   type IrModuleInitEvaluationEntry,
   type IrModuleInitInvocationKind,
   type IrModuleInitPlanningEvidence,
-} from "../ir/module-init-plan.js";
-import type { IrRuntimeEvalBoundaryPlan } from "../ir/runtime-eval-boundary-plan.js";
+} from "../ir/modules/module-init-plan.js";
+import type { IrRuntimeEvalBoundaryPlan } from "../ir/eval/runtime-eval-boundary-plan.js";
 import {
   buildIrUnitInventory,
   type BuildIrUnitInventoryOptions,
@@ -177,13 +177,13 @@ import {
   requireIrPlanningOwnerUnitId,
   type IrPlanningIdentityContext,
 } from "../ir/planning-identity.js";
-import { makeIrPromiseDelayResolver } from "../ir/promise-delay.js";
-import { containsStringBuilderLoopShape } from "../ir/string-builder-shape.js";
+import { makeIrPromiseDelayResolver } from "../ir/async/promise-delay.js";
+import { containsStringBuilderLoopShape } from "../ir/strings/string-builder-shape.js";
 import {
   buildIrPromiseDelayLoweringPlans,
   collectIrPromiseDelayOwners,
   type IrPromiseDelayLoweringPlans,
-} from "../ir/promise-delay-lowering.js";
+} from "../ir/async/promise-delay-lowering.js";
 import {
   bigIntOperandOption,
   makeIrArrayElementFamilyClassifier,
@@ -194,13 +194,13 @@ import {
   type IrModuleBindingDeclaration,
   type IrModuleBindingResolver,
   type IrScriptVarHome,
-} from "../ir/module-bindings.js"; // (#2856 Capability C)
+} from "../ir/modules/module-bindings.js"; // (#2856 Capability C)
 import {
   collectPreparedIrAsyncOwners,
   prepareIrAsyncSelectionOptions,
   registerIrAsyncPromiseDelayResolver,
 } from "./async-ir-planning.js";
-import { unwrapPromiseTypeNode } from "../ir/async-static.js"; // (#1373b C-1)
+import { unwrapPromiseTypeNode } from "../ir/async/async-static.js"; // (#1373b C-1)
 import {
   hasMultiIrProgramCallableBoundary,
   initializeIrProgramCallableBindingGraph,
@@ -2622,7 +2622,7 @@ export interface IrOverlayPlan {
   /** Checker-certified source-unit and ambient-host call sites, keyed by exact AST node. */
   readonly importedCalls: Map<ts.CallExpression, IrImportedCallLoweringPlan>;
   readonly topLevelFunctionValues: Map<ts.Identifier, IrTopLevelFunctionValueLoweringPlan>;
-  readonly functionMemberClosures?: import("../ir/function-member-closure-plan.js").IrFunctionMemberClosures;
+  readonly functionMemberClosures?: import("../ir/functions/function-member-closure-plan.js").IrFunctionMemberClosures;
   /** Exact ambient addEventListener void arrows admitted by B2/Calendar. */
   readonly hostVoidCallbacks: Map<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan>;
   /** Exact ambient Date snapshot constructors and getter uses admitted by Calendar. */

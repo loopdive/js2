@@ -1,14 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
-import { irBool } from "../src/ir/boolean-brand.js";
+import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal, type IrValueId } from "../src/ir/nodes.js";
 import { createGvnCounters } from "../src/ir/passes/gvn-core.js";
 import { projectTruth } from "../src/ir/passes/project-truth.js";
-import { prepareIrProgramAbiEntries, preparedIrDraftAbiLookup } from "../src/ir/program-abi-contracts.js";
+import {
+  prepareIrProgramAbiEntries,
+  preparedIrDraftAbiLookup,
+} from "../src/ir/prepared-program/program-abi-contracts.js";
 import { ownTypedIrProgramInput } from "../src/ir/program-input.js";
-import { optimizePreparedIrProgramIr } from "../src/ir/program-middleend-ir.js";
+import { optimizePreparedIrProgramIr } from "../src/ir/prepared-program/program-middleend-ir.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import { sourcePacket, typedOptions } from "./helpers/typed-program-fixtures.js";

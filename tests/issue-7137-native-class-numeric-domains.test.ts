@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal } from "../src/ir/nodes.js";
-import { coerceIrNumeric } from "../src/ir/numeric-slot-coercion.js";
+import { coerceIrNumeric } from "../src/ir/numeric/numeric-slot-coercion.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 async function compileAndRun(source: string, target: "standalone" | "wasi") {

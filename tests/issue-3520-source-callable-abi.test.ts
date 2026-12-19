@@ -8,7 +8,7 @@ import { compile, compileMulti, type CompileResult } from "../src/index.js";
 import { irSupportGlobalRef } from "../src/ir/abi-bindings.js";
 import { irSupportFuncRef, irUnitCallableBindingId } from "../src/ir/callable-bindings.js";
 import { buildIrUnitInventory, type IrUnitInventory, type IrUnitRecord } from "../src/ir/identity.js";
-import type { ProgramAbiPlanEntry } from "../src/ir/program-abi.js";
+import type { ProgramAbiPlanEntry } from "../src/ir/prepared-program/program-abi.js";
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 

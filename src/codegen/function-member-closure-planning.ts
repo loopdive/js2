@@ -1,9 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
-import type { IrIdentityImportedFunctionResolver, IrIdentityResolvedFunctionTarget } from "../ir/imported-functions.js";
+import type {
+  IrIdentityImportedFunctionResolver,
+  IrIdentityResolvedFunctionTarget,
+} from "../ir/modules/imported-functions.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import type { IrFunctionMemberClosurePlan, IrFunctionMemberClosures } from "../ir/function-member-closure-plan.js";
+import type {
+  IrFunctionMemberClosurePlan,
+  IrFunctionMemberClosures,
+} from "../ir/functions/function-member-closure-plan.js";
 import type { IrUnitId } from "../ir/identity.js";
 import type { IrClosureSignature, IrType, IrTypeRef } from "../ir/nodes.js";
 import type { TypeDef, ValType } from "../ir/types.js";

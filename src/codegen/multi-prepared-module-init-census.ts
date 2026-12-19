@@ -18,7 +18,7 @@ import {
   type IrModuleInitPlan,
   type IrModuleInitPlanningEvidence,
   type LegacyModuleInitStaticEntry,
-} from "../ir/module-init-plan.js";
+} from "../ir/modules/module-init-plan.js";
 import type { IrSourceId, IrSourceKind, IrUnitId, IrUnitInventory } from "../ir/identity.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";

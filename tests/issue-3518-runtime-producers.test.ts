@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createCodegenContext } from "../src/codegen/context/create-context.js";
 import { lowerPreparedIrAsyncFunction } from "../src/codegen/ir-async-frame.js";
 import { addFuncType } from "../src/codegen/registry/types.js";
-import { emitPreparedAsyncAwait } from "../src/ir/async-from-ast.js";
+import { emitPreparedAsyncAwait } from "../src/ir/async/async-from-ast.js";
 import { ASYNC_RUNTIME_FEATURES } from "../src/ir/async-runtime-providers.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { createEmptyModule, type WasmFunction } from "../src/ir/types.js";
@@ -26,11 +26,14 @@ import {
 } from "../src/ir/identity.js";
 import { prepareIrRuntimeManifest, type IrRuntimeManifestDemands } from "../src/ir/intrinsic-support.js";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
-import { PreparedIrProgramInvariantError, type PreparedIrProgramProducerInput } from "../src/ir/program.js";
+import {
+  PreparedIrProgramInvariantError,
+  type PreparedIrProgramProducerInput,
+} from "../src/ir/prepared-program/program.js";
 import {
   prepareWholeProgramAsyncFunctions,
   prepareWholeProgramRuntimeManifest,
-} from "../src/ir/runtime-program-producers.js";
+} from "../src/ir/prepared-program/runtime-program-producers.js";
 import type { RuntimeManifestPolicy } from "../src/ir/runtime-manifest.js";
 import {
   assertRuntimeHostCapabilityRecord,
@@ -633,7 +636,7 @@ describe("#3518 complete-program runtime producers", () => {
   it("reattaches the runtime in a fresh process with frontend imports blocked", () => {
     const input = numericAwaitProgram();
     const loader = `export async function load(url, context, next) {
-      if (/\\/src\\/(?:ts-api|ir\\/(?:async-prepare|async-linear-prepare|from-ast)|codegen\\/async-(?:ir|linear)-planning)\\.ts(?:\\?|$)|\\/node_modules\\/typescript\\//.test(url)) {
+      if (/\\/src\\/(?:ts-api|ir\\/(?:async-prepare|async\\/async-linear-prepare|from-ast)|codegen\\/async-(?:ir|linear)-planning)\\.ts(?:\\?|$)|\\/node_modules\\/typescript\\//.test(url)) {
         throw new Error('blocked frontend: ' + url);
       }
       return next(url, context);

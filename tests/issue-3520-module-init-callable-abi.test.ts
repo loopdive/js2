@@ -12,7 +12,7 @@ import type { CodegenContext, CodegenOptions } from "../src/codegen/context/type
 import { compile, compileMulti, type CompileResult } from "../src/index.js";
 import { irSupportFuncRef, irUnitCallableBindingId } from "../src/ir/callable-bindings.js";
 import { buildIrUnitInventory, type IrSourceId, type IrUnitInventory } from "../src/ir/identity.js";
-import type { ProgramAbiPlanEntry } from "../src/ir/program-abi.js";
+import type { ProgramAbiPlanEntry } from "../src/ir/prepared-program/program-abi.js";
 import type { WasmExport, WasmFunction } from "../src/ir/types.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 

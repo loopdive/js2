@@ -5,7 +5,7 @@ import { irCallableBindingKey, irSupportFuncRef, irUnitCallableBindingId } from 
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../ir/identity.js";
 import { createIrBindingId } from "../ir/identity-values.js";
 import type { IrFuncRef, IrGlobalRef } from "../ir/nodes.js";
-import { ProgramAbiInvariantError } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { FuncHandle, FuncTypeDef, GlobalDef, WasmFunction } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { definedFuncHandleOf } from "./func-space.js";

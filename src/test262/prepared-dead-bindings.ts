@@ -4,7 +4,7 @@ import type { analyzeMultiSource } from "../checker/index.js";
 import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { preparedEntrySourceGoal } from "../compiler/prepared-code-strictness.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
-import { literalFunctionSiteTexts, rejectsLiteralEvalText } from "../ir/literal-dynamic-code.js";
+import { literalFunctionSiteTexts, rejectsLiteralEvalText } from "../ir/eval/literal-dynamic-code.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { deadBindingElisionApplies, elideDeadTopLevelBindings, type LiteralDynamicTexts } from "../deadcode-elide.js";
 import type { CompileTargetProfile } from "../target-profile.js";

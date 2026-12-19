@@ -16,7 +16,7 @@ import {
   emptyArrayInferenceDiagnostic,
   inferEmptyArrayElementTypes,
   type EmptyArrayInferenceResult,
-} from "../src/ir/array-element-inference.js";
+} from "../src/ir/arrays/array-element-inference.js";
 import { LINEAR_ARRAY_FORWARDING } from "../src/ir/analysis/linear-memory-plan.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../src/ir/callable-bindings.js";
 import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";

@@ -228,7 +228,7 @@ function lexicalDeclaration(id: ts.Identifier): ts.Declaration | undefined {
 }
 
 /**
- * Same primitive mapping as `primitiveClosureTypeFromTypeNode` (ir/closure-signature-from-type-node.ts)
+ * Same primitive mapping as `primitiveClosureTypeFromTypeNode` (ir/functions/closure-signature-from-type-node.ts)
  * (number→f64, boolean→i32, string→string). The SLOT side always goes through
  * the selector's own helper (`hooks.slotSignature`); a value-side divergence
  * can only make this module answer "may differ", never the reverse.

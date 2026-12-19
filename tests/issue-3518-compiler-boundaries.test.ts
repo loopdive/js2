@@ -126,8 +126,8 @@ it("records exactly the existing frontend debt affected by contracts-only activa
       "usage-inference",
     ].map((name) => `src/checker/${name}.ts`),
     "src/ir/planning-sites.ts",
-    "src/ir/program-logical-types.ts",
-    "src/ir/program-native-async-source.ts",
+    "src/ir/prepared-program/program-logical-types.ts",
+    "src/ir/prepared-program/program-native-async-source.ts",
   ];
   expect(changed).toHaveLength(17);
   for (const path of changed)

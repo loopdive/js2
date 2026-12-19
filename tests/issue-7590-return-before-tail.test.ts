@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import ts from "typescript";
 import { expect, it } from "vitest";
-import { statementsThroughReturn } from "../src/ir/function-returns.js";
+import { statementsThroughReturn } from "../src/ir/functions/function-returns.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it.each([

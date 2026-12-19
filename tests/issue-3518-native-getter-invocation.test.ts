@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { closureInvocationPlans, sourceInput } from "./helpers/typed-program-fixtures.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { deriveNativeObjectAccessRequirements } from "../src/ir/program/native-object-access-requirements.js";
 import {
@@ -18,7 +18,10 @@ import {
   reserveNativeInvocationResources,
 } from "../src/backend/wasmgc/resources/native-invocation.js";
 import { bindNativeSourceClosureCallables } from "../src/backend/wasmgc/resources/native-source-closure-callables.js";
-import { beginNativeSourceClosureEmission, bindNativeSourceClosureUnits } from "../src/ir/program-native-invocation.js";
+import {
+  beginNativeSourceClosureEmission,
+  bindNativeSourceClosureUnits,
+} from "../src/ir/prepared-program/program-native-invocation.js";
 import {
   GETTER_SOURCE,
   CALL_SOURCE,

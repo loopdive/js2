@@ -11,7 +11,7 @@ import { runPreparedIrPipelinePresentation } from "../src/compiler.js";
 import { createJavaScriptAdapterManifest, validateJavaScriptAdapterManifest } from "../src/adapter-manifest.js";
 import { validateExportBoundaryPolicies } from "../src/boundary-policy.js";
 import { buildCompiledAdapterImports, instantiateWasm, wrapExports, wrapCompiledExports } from "../src/runtime.js";
-import * as consumer from "../src/ir/program-consumer.js";
+import * as consumer from "../src/ir/prepared-program/program-consumer.js";
 import * as gcCodegen from "../src/codegen/index.js";
 import * as linearCodegen from "../src/codegen-linear/index.js";
 import { emitBinary } from "../src/emit/binary.js";

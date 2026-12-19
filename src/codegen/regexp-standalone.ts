@@ -120,7 +120,7 @@ import {
 import {
   STANDALONE_REGEXP_CARRIER_TEST_HELPER,
   STANDALONE_REGEXP_CARRIER_TO_STRING_HELPER,
-} from "../ir/regexp-runtime-contract.js";
+} from "../ir/regexp/regexp-runtime-contract.js";
 import { integrityVarKey } from "./widened-var-key.js";
 import { emitRegExpSymbolMatchBody, emitRegExpSymbolSearchBody } from "./regexp-exec-protocol.js";
 import { emitRegExpSymbolReplaceBody } from "./regexp-replace-protocol.js";

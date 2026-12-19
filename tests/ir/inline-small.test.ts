@@ -35,7 +35,7 @@ import {
   type IrType,
   type IrValueId,
 } from "../../src/ir/index.js";
-import { createIrCountedStringAppendSiteId } from "../../src/ir/counted-string-append-provenance.js";
+import { createIrCountedStringAppendSiteId } from "../../src/ir/strings/counted-string-append-provenance.js";
 import { AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
 import { IrFunctionBuilder } from "../../src/ir/builder.js";
 import { inlineSmall } from "../../src/ir/passes/inline-small.js";

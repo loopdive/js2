@@ -22,12 +22,12 @@ import {
   optimizePreparedIrProgram,
   resolveIrPreparationControlsFromEnv,
   runHygienePasses,
-} from "../src/ir/program-middleend.js";
+} from "../src/ir/prepared-program/program-middleend.js";
 import {
   optimizePreparedIrProgramIr,
   runHygienePassesIr,
   type IrPreparationControls,
-} from "../src/ir/program-middleend-ir.js";
+} from "../src/ir/prepared-program/program-middleend-ir.js";
 import {
   duplicateFunction,
   evaluateNumeric,

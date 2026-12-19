@@ -21,7 +21,7 @@ import {
   type PreparedClassAccessorWritebackEvidence,
   type PreparedComponentClosureSupportEvidence,
   type PreparedDynamicInstructionSupportEvidence,
-} from "../../ir/prepared-component-dependencies.js";
+} from "../../ir/prepared-program/prepared-component-dependencies.js";
 import {
   prepareDependencyCompletePreparedComponents,
   sealDependencyCompletePreparedComponents,

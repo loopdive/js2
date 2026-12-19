@@ -23,15 +23,15 @@ const admissionOnly = flags.includes("--admission-only");
 const forbidden = [
   /\/src\/(checker|frontend|codegen|codegen-linear|legacy)\//,
   /\/src\/(ts-api|compiler|index)\.[cm]?[jt]s$/,
-  /\/src\/ir\/(from-ast|async-from-ast|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(from-ast|async\/async-from-ast|identity|prepared-program\/program-source|prepared-program\/program-preparation|prepared-program\/program-middleend)\.[cm]?[jt]s$/,
   /\/src\/ir\/passes\/gvn\.[cm]?[jt]s$/,
   /\/node_modules\/(typescript|typescript7)\//,
 ];
 if (admissionOnly)
   forbidden.push(
     /\/src\/compiler\//,
-    /\/src\/ir\/(program|program-input|alloc-registry|program-prepare-ir|program-codec|program-observation|program-validation|program-runtime-validation|verify)\.[cm]?[jt]s$/,
-    /\/src\/ir\/(runtime-[^/]+|async-[^/]+|intrinsic[^/]*|string-runtime)\.[cm]?[jt]s$/,
+    /\/src\/ir\/(prepared-program\/program|program-input|alloc-registry|prepared-program\/program-prepare-ir|prepared-program\/program-codec|prepared-program\/program-observation|program-validation|program-runtime-validation|verify)\.[cm]?[jt]s$/,
+    /\/src\/ir\/(runtime-[^/]+|prepared-program\/runtime-[^/]+|eval\/runtime-[^/]+|async\/[^/]+|intrinsic[^/]*|string-runtime)\.[cm]?[jt]s$/,
     /\/src\/runtime\/(?!contracts\/)/,
   );
 const guardLoader = `data:text/javascript,${encodeURIComponent(`
@@ -162,13 +162,14 @@ try {
     if (report.newExitListeners) throw new Error("admission installed legacy effects");
     report.ok = true;
   } else {
-    const { subscribePreparedIrProgram } = await import("../../src/ir/program-observation.ts");
+    const { subscribePreparedIrProgram } = await import("../../src/ir/prepared-program/program-observation.ts");
     const unsubscribe = subscribePreparedIrProgram(() => {
       report.observations++;
     });
     try {
-      const { prepareTypedIrProgram } = await import("../../src/ir/program-prepare-ir.ts");
-      const { encodePreparedIrProgram, decodePreparedIrProgram } = await import("../../src/ir/program-codec.ts");
+      const { prepareTypedIrProgram } = await import("../../src/ir/prepared-program/program-prepare-ir.ts");
+      const { encodePreparedIrProgram, decodePreparedIrProgram } =
+        await import("../../src/ir/prepared-program/program-codec.ts");
       const result = prepareTypedIrProgram(input, options);
       if (result.kind !== "prepared") throw new Error(`${result.kind}: ${result.detail}`);
       report.sourceUnits = result.program.inventory.terminalUnits.length;

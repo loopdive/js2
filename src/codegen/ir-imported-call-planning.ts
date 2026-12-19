@@ -4,13 +4,13 @@ import { ts } from "../ts-api.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ir/ast-lowering-plans.js";
 import { planIrNestedClassFieldCalls } from "../legacy/ir-bridge/selection/class-field-call-planning.js";
 import type { MultiPreparedFunctionValueSupportReceipt } from "./multi-prepared-scalar-leaf.js";
-import { collectIrClassInstanceInitializers } from "../ir/class-instance-initializers.js";
+import { collectIrClassInstanceInitializers } from "../ir/classes/class-instance-initializers.js";
 import { irSupportGlobalRef, irTypeBindingKey } from "../ir/abi-bindings.js";
 import { irImportFuncRef, irSupportFuncRef, irUnitFuncRef, sameIrCallableBinding } from "../ir/callable-bindings.js";
-import type { IrIdentityImportedFunctionResolver } from "../ir/imported-functions.js";
+import type { IrIdentityImportedFunctionResolver } from "../ir/modules/imported-functions.js";
 import type { IrBindingId, IrSourceId, IrUnitId, IrNestedClassFieldCallAdmission } from "../ir/identity.js";
 import type { IrClosureSignature, IrType } from "../ir/nodes.js";
-import type { IrModuleInitEvaluationEntry, IrModuleInitPlanningEvidence } from "../ir/module-init-plan.js";
+import type { IrModuleInitEvaluationEntry, IrModuleInitPlanningEvidence } from "../ir/modules/module-init-plan.js";
 import { classifyIrFailure, IrInvariantError, IrUnsupportedError, type IrPreparationFailure } from "../ir/outcomes.js";
 import type { LatticeType } from "../ir/propagate.js";
 import {
@@ -18,7 +18,7 @@ import {
   functionObjectStoreRoot,
   type IrSelection,
 } from "../legacy/ir-bridge/selection/select.js";
-import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/effective-type-annotations.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/functions/effective-type-annotations.js";
 import type { ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import type { IrClassShapeLookup } from "./ir-class-shapes.js";
@@ -244,7 +244,7 @@ function programCallableBoundaryUse(
   identityPlan: irOverlayIdentity.IrOverlayIdentityPlan,
   ownerUnitId: IrUnitId,
   call: ts.CallExpression,
-): import("../ir/program-callable-bindings.js").IrProgramCallableUse | undefined {
+): import("../ir/prepared-program/program-callable-bindings.js").IrProgramCallableUse | undefined {
   const graph = ctx.irProgramCallableCutoverEnabled ? ctx.irProgramCallableBindingGraph : undefined;
   if (!graph) return undefined;
   const use = graph.resolveCall(call, ownerUnitId);
@@ -300,7 +300,7 @@ function planProgramCallableCall(
   ownerName: string,
   owner: ts.FunctionDeclaration,
   call: ts.CallExpression,
-  use: import("../ir/program-callable-bindings.js").IrProgramCallableUse,
+  use: import("../ir/prepared-program/program-callable-bindings.js").IrProgramCallableUse,
   classShapeSidecar: IrClassShapeLookup,
   resolvePositionType: IrPositionTypeResolver,
 ): IrImportedCallLoweringPlan {

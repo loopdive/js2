@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { analyzeSource } from "../src/checker/index.js";
 import { compile } from "../src/index.js";
-import { makeIrLocalClassExpressionResolver } from "../src/ir/module-bindings.js";
+import { makeIrLocalClassExpressionResolver } from "../src/ir/modules/module-bindings.js";
 import type { IrClassShape } from "../src/ir/nodes.js";
 import { ts } from "../src/ts-api.js";
 import { instantiateWithRuntime } from "./equivalence/helpers.js";

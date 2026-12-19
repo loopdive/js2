@@ -22,7 +22,7 @@ import type {
   WasmFunction,
   WasmModule,
 } from "../../ir/types.js";
-import type { IrModuleBindingRefusal } from "../../ir/module-bindings.js";
+import type { IrModuleBindingRefusal } from "../../ir/modules/module-bindings.js";
 import type { IrObservedOutcome } from "../../ir/outcomes.js";
 import type { IrR2Withdrawal } from "../../legacy/ir-bridge/r2-withdrawal.js";
 import type { NullableElemParamOverride } from "../array-hof-nullable-elem-param.js"; // (#6602)
@@ -30,7 +30,7 @@ import type { StandaloneRegExpEngineConfig } from "../regexp-standalone.js";
 import type { ObjectRuntimeTypes } from "../object-runtime.js";
 import type { FallbackCounts } from "../fallback-telemetry.js";
 import type { CompileTargetProfile } from "../../target-profile.js";
-import type { IrRuntimeEvalBoundaryPlan } from "../../ir/runtime-eval-boundary-plan.js";
+import type { IrRuntimeEvalBoundaryPlan } from "../../ir/eval/runtime-eval-boundary-plan.js";
 import type { RuntimeEvalSourceTags } from "../runtime-eval-boundary.js";
 import type { StandaloneCapabilityDemandState } from "./capability-state.js";
 import type * as BodyRouteAudit from "./body-route-audit.js";

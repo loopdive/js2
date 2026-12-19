@@ -4,8 +4,8 @@ import { setImmediate as yieldToReporter } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { captureNativeFamilyRuntimeSupport } from "./helpers/native-family-runtime-support.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";
@@ -14,7 +14,7 @@ import {
   planNativeVectorResources,
   planPreparedNativeDelayCombinatorResources,
   reservePreparedNativeDelayCombinatorResources,
-} from "../src/ir/program-physical-plan.js";
+} from "../src/ir/prepared-program/program-physical-plan.js";
 import {
   declareNativeClosureResources,
   reserveNativeClosureResourcesPrefix,

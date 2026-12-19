@@ -20,9 +20,9 @@ import {
   projectIrIdentityImportedFunctionResolverToLegacy,
   type IrIdentityImportedFunctionResolver,
   type IrImportedFunctionResolver,
-} from "../ir/imported-functions.js";
+} from "../ir/modules/imported-functions.js";
 
-export type { IrIdentityImportedFunctionResolver } from "../ir/imported-functions.js";
+export type { IrIdentityImportedFunctionResolver } from "../ir/modules/imported-functions.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import {
   buildIrLegacyUnitProjection,
@@ -31,7 +31,7 @@ import {
   type IrPlanningIdentityContext,
 } from "../ir/planning-identity.js";
 import { IR_STRING_REPEAT_FN } from "../ir/string-runtime.js";
-import { createIrCountedStringAppendSiteId } from "../ir/counted-string-append-provenance.js";
+import { createIrCountedStringAppendSiteId } from "../ir/strings/counted-string-append-provenance.js";
 import {
   buildIrUnitTypeMap,
   projectIrUnitTypeMapToLegacy,

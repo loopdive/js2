@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7354 O1) The dynamic-value legalization of the recognised `Object` statics (`src/ir/realm-static-call.ts`): the
+ * (#7354 O1) The dynamic-value legalization of the recognised `Object` statics (`src/ir/realm/realm-static-call.ts`): the
  * front end emits one helper call per static over its arguments as carriers, already evaluated in source order and
  * padded with `undefined` to the catalog's length; this module writes the specification's steps that precede the
  * realm's descriptor bodies (`object-static-bodies.ts`): each argument's kind test (a TypeError for a primitive) and

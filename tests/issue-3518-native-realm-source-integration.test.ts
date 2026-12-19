@@ -15,8 +15,8 @@ import {
   prepareBackendRealmProgram,
 } from "./helpers/native-realm-source-integration.js";
 import { prepareGetterProgram, GETTER_SOURCE } from "./helpers/native-getter-invocation-fixture.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { acceptedPhysicalSetupPlan, acceptPreparedIrProgram } from "../src/ir/program-consumer.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { acceptedPhysicalSetupPlan, acceptPreparedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
 import { replayOptions, replayProgram } from "./helpers/ir-whole-program-replay.js";
 import { nativeInvocationFunctions } from "../src/backend/wasmgc/resources/native-invocation.js";
 import { nativeInvocationSubstrateReservationInventory } from "../src/backend/wasmgc/resources/native-invocation-substrate.js";
@@ -26,7 +26,7 @@ import {
   requireCompletedNativeRealmBootstrap,
   fillNativeRealmResources,
 } from "../src/backend/wasmgc/program/native-realm.js";
-import { beginNativeSourceClosureEmission } from "../src/ir/program-native-invocation.js";
+import { beginNativeSourceClosureEmission } from "../src/ir/prepared-program/program-native-invocation.js";
 import { requireNativeSourceClosureTypes } from "../src/backend/wasmgc/resources/native-source-closures.js";
 import { declareNativeBuiltinFunctionRequests } from "../src/backend/wasmgc/resources/native-builtin-function-requests.js";
 import {

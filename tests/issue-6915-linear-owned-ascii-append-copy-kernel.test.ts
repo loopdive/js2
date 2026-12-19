@@ -13,7 +13,7 @@ import { compile } from "../src/index.js";
 import { getLastLinearIrReport, type LinearIrResult } from "../src/legacy/ir-bridge/linear-integration.js";
 import { assertFrozenIrBodyBatch, type FrozenIrBodyBatch } from "../src/ir/frozen-body-batch.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
-import { freezePreparedIrValue, preparedIrReadonlyMap } from "../src/ir/program.js";
+import { freezePreparedIrValue, preparedIrReadonlyMap } from "../src/ir/prepared-program/program.js";
 import {
   LinearMemoryPlan,
   LINEAR_STRING_ELEMENTS_OFFSET as DATA,

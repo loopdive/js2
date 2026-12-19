@@ -62,7 +62,7 @@
  *      new legacy fallback, no fallback-budget growth).
  */
 import { forEachChild, ts } from "../../ts-api.js";
-import { isAssignedByPatternOrForOfHead } from "../destructuring-pattern-shape.js";
+import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
 import { detectI32LoopVar } from "./loop-shape.js";

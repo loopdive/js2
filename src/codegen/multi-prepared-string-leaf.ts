@@ -32,7 +32,7 @@ import {
 import {
   requireCurrentIrCountedStringAppendPlanSite,
   requireValidPreparedCountedStringAppendReceipt,
-} from "../ir/counted-string-append-provenance.js";
+} from "../ir/strings/counted-string-append-provenance.js";
 import type { IrSourceId, IrUnitId } from "../ir/identity.js";
 import type { IrIntegrationReport } from "../legacy/ir-bridge/integration-report.js";
 import { asVal } from "../ir/nodes.js";

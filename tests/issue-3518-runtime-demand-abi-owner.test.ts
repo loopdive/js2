@@ -11,7 +11,7 @@ import { irVal, type IrFunction, type IrInstr } from "../src/ir/core/nodes.js";
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime/callable-declarations.js";
 import { preparedIrProgramOwner } from "../src/ir/program/owner.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { sourceInput, sourcePacket, requireProgram } from "./helpers/typed-program-fixtures.js";
 
 let source: ReturnType<typeof sourcePacket>["source"];

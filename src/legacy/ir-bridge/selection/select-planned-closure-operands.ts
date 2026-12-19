@@ -17,9 +17,9 @@
 
 import { forEachChild, ts } from "../../../ts-api.js";
 import { isSlotFreeI32IdentityLowered } from "../../../ir/analysis/i32-slots.js";
-import { planLiteralPattern } from "../../../ir/literal-pattern-plan.js";
-import type { IrFunctionMemberClosurePlan } from "../../../ir/function-member-closure-plan.js";
-import type { IrDeclaredPrimitiveExpressionFamily } from "../../../ir/module-bindings.js";
+import { planLiteralPattern } from "../../../ir/bindings/literal-pattern-plan.js";
+import type { IrFunctionMemberClosurePlan } from "../../../ir/functions/function-member-closure-plan.js";
+import type { IrDeclaredPrimitiveExpressionFamily } from "../../../ir/modules/module-bindings.js";
 import {
   additiveOperandsProvable,
   additiveResultFamily,
@@ -54,7 +54,7 @@ import {
   type OperandFamily,
   type AdditiveLane,
 } from "../../../ir/analysis/operand-admissibility.js";
-import { moduleDeclares } from "../../../ir/module-declares.js";
+import { moduleDeclares } from "../../../ir/modules/module-declares.js";
 import { stripParens } from "../../../shared/binding-writes.js";
 
 /** The selector's own family proofs the walk builds on. */

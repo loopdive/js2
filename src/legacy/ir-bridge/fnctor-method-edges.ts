@@ -109,7 +109,7 @@ import {
   symOf,
   unwrap,
   writeKey,
-} from "../../ir/fnctor-graph-model.js";
+} from "../../ir/classes/fnctor-graph-model.js";
 import { computeDefiniteCtorFields, scanFieldWrites } from "./fnctor-field-writes.js";
 import {
   type FieldFacts,

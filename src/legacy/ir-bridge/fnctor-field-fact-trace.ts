@@ -20,7 +20,7 @@
  */
 import { ts } from "../../ts-api.js";
 import type { IrUnitId } from "../../ir/identity.js";
-import type { AnalysisState, FieldWrite } from "../../ir/fnctor-graph-model.js";
+import type { AnalysisState, FieldWrite } from "../../ir/classes/fnctor-graph-model.js";
 import type { LatticeType } from "../../ir/propagate.js";
 import { readEnv } from "../../env.js";
 

@@ -2,9 +2,9 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { forEachInstrDeep, type IrType } from "../src/ir/core/nodes.js";
 import { assertSourceBooleanAnyReturns } from "../src/frontend/boolean-return-boundary.js";

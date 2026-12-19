@@ -12,7 +12,7 @@ import {
   reconcileMultiPreparedModuleInitCensus,
   type MultiPreparedModuleInitCensus,
 } from "../src/codegen/multi-prepared-module-init-census.js";
-import { collectModuleInitPopulation } from "../src/ir/module-init.js";
+import { collectModuleInitPopulation } from "../src/ir/modules/module-init.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";

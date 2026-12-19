@@ -8,7 +8,7 @@ import type {
   IrIntegrationReport,
   IrIntegrationTerminalEvidence,
 } from "../legacy/ir-bridge/integration.js";
-import { collectModuleInitPopulation, MODULE_INIT_UNIT_NAME } from "../ir/module-init.js";
+import { collectModuleInitPopulation, MODULE_INIT_UNIT_NAME } from "../ir/modules/module-init.js";
 import type { IrObservedOutcome, IrPreparationFailure } from "../ir/outcomes.js";
 import { nonExecutableOutcomeDefect } from "../ir/outcomes.js";
 import type { IrObservedOutcomeWithBodyAccountingNote } from "../legacy/ir-bridge/body-accounting-note.js";

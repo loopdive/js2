@@ -80,7 +80,7 @@
  *
  * The self-contained arm is reachable exactly when the boundary plan found no
  * bare `Function` VALUE read (`intrinsic-value` + `intrinsicName: "Function"`,
- * ir/runtime-eval-boundary-plan.ts). So a module that reaches the carrier arm
+ * ir/eval/runtime-eval-boundary-plan.ts). So a module that reaches the carrier arm
  * provably contains no bare `Function` read to disagree with, and the arm
  * itself emits only `__new_plain_object` / `__defineProperty_value` — defined
  * functions, never imports. `tests/issue-4442.test.ts` asserts the import list

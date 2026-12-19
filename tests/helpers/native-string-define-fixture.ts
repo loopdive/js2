@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { readFileSync } from "node:fs";
-import { decodePreparedIrProgram } from "../../src/ir/program-codec.js";
+import { decodePreparedIrProgram } from "../../src/ir/prepared-program/program-codec.js";
 import { deriveNativeObjectAccessRequirements } from "../../src/ir/program/native-object-access-requirements.js";
 import {
   reserveNativeBooleanResources,

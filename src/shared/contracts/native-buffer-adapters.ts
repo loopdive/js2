@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7274) Symbolic native ArrayBuffer / DataView adapter ABI, shared by the IR
- * producer (`ir/native-buffer-lowering.ts`) and the backend provider
+ * producer (`ir/arrays/native-buffer-lowering.ts`) and the backend provider
  * (`codegen/buffers/ir-native-buffer.ts`).
  */
 

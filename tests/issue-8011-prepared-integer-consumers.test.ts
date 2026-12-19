@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { requireProgram, sourcePacket, typedOptions } from "./helpers/typed-program-fixtures.js";
 import { expect, it } from "vitest";
 import { irValueTypes } from "../src/ir/analysis/value-types.js";
 import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "../src/ir/async-plan.js";
-import { irBool } from "../src/ir/boolean-brand.js";
+import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal, type IrFunction, type IrType } from "../src/ir/nodes.js";
 import { narrowBitwiseResults } from "../src/ir/passes/narrow-bitwise-results.js";

@@ -10,7 +10,7 @@
  *   target, a for-in/for-of head or a `var` re-declaration left the capture
  *   by-value and the closure read a stale snapshot.
  * - (#4495) The slot-widening analyses — module bindings
- *   (`ir/heterogeneous-module-bindings.ts`), function locals
+ *   (`ir/modules/heterogeneous-module-bindings.ts`), function locals
  *   (`codegen/analysis/mixed-assignment-carrier.ts`) and the numeric-local
  *   proof (`codegen/numeric-property-analysis.ts`) — also ask WHAT is stored.
  *   A string-initialised binding written by `[x] = [f()]` kept its native-string
