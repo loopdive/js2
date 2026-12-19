@@ -2557,7 +2557,7 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
       // (`host.appendChild(box);`, `console.log("…");`). Expression
       // position keeps throwing on void — only this flag differs.
       if (ts.isPropertyAccessExpression(s.expression.expression) && !s.expression.questionDotToken) {
-        lowerStatementMethodCall(s.expression, cx);
+        lowerStatementMethodCall(s.expression, s.expression.expression, cx);
         return false;
       }
       // The result SSA value is unused; DCE strips it if pure.
@@ -2787,7 +2787,7 @@ function lowerDiscardedExpression(expr: ts.Expression, cx: LowerCtx): void {
     const hostDateGetter = lowerHostDateGetterCall(expr, cx);
     if (hostDateGetter !== undefined) return;
     if (ts.isPropertyAccessExpression(expr.expression) && !expr.questionDotToken) {
-      lowerStatementMethodCall(expr, cx);
+      lowerStatementMethodCall(expr, expr.expression, cx);
       return;
     }
     const callee = expr.expression;
@@ -7625,7 +7625,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // Member calls use their existing source-bound plan.
   if (ts.isPropertyAccessExpression(expr.expression)) {
     const namespaceCall = cx.directCalls?.get(expr);
-    if (namespaceCall) return lowerDirectCall(expr, namespaceCall, cx, statementPosition);
+    if (namespaceCall) return lowerDirectCall(expr, namespaceCall, expr.expression.name.text, cx, statementPosition);
     const r = lowerMethodCallWithSourcePlan(expr, cx);
     if (r === null) {
       // Unreachable: in expression position (statementPosition=false) every
@@ -7704,13 +7704,14 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
       `ir/from-ast: direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`,
     );
   }
-  return lowerDirectCall(expr, direct, cx, statementPosition);
+  return lowerDirectCall(expr, direct, calleeName, cx, statementPosition);
 }
 
 /** A call the call graph planned (`cx.directCalls`): by name, or (#8093) of a namespace import's member (`ns.f(…)`). */
 function lowerDirectCall(
   expr: ts.CallExpression,
   direct: IrDirectCallLoweringPlan,
+  calleeName: string,
   cx: LowerCtx,
   statementPosition: boolean,
 ): IrValueId | null {
@@ -7740,7 +7741,7 @@ function lowerDirectCall(
   if (expandedArgExprs.length !== calleeSig.params.length && arity === null) {
     demoteToLegacy(
       "call-arity-unsupported",
-      `ir/from-ast: call to ${direct.target.name} has ${expandedArgExprs.length} args, expected ${calleeSig.params.length} in ${cx.funcName}`,
+      `ir/from-ast: call to ${calleeName} has ${expandedArgExprs.length} args, expected ${calleeSig.params.length} in ${cx.funcName}`,
     );
   }
   const args: IrValueId[] = [];
@@ -8886,10 +8887,10 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
  * `lowerMethodCallWithSourcePlan` directly rather than through `lowerExpr`,
  * so a certified native-buffer call (a DataView setter) is matched here.
  */
-function lowerStatementMethodCall(expr: ts.CallExpression, cx: LowerCtx): void {
+function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAccessExpression, cx: LowerCtx): void {
   // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
-  if (direct) return void lowerDirectCall(expr, direct, cx, /* statementPosition */ true);
+  if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
   if (tryLowerNativeBufferOperation(expr, cx) === undefined) {
     void lowerMethodCallWithSourcePlan(expr, cx, /* statementPosition */ true);
   }

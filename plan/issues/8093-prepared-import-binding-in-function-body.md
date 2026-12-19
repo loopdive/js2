@@ -24,10 +24,11 @@ loc-budget-allow:
   # extracted from `lowerCall` into `lowerDirectCall` so the call-by-name arm, the expression-position member arm and
   # the statement-position member arm share it. Moving them out would need a host of callbacks into from-ast.
   - src/ir/from-ast.ts
-  # 2026-12-19 (#8093 review finding 2): src/ir/program-source.ts +5 lines. The driver computes the Prepared module-init
-  # statements once (`preparedModuleInitPopulations`) and hands the one map to the startup proof, the direct-call
-  # planner and the lowering, and refuses a dropped `export default` there (`refuseDroppedDefaultExport`): two calls,
-  # an import and two arguments; the logic lives in `module-init.ts`.
+  # 2026-12-19 (#8093 review rounds 1 and 2): src/ir/program-source.ts +11 lines. The driver builds the program's export
+  # resolution once (`createModuleExports`) and the Prepared module-init statements once (`preparedModuleInitPopulations`),
+  # hands both to the contracts, the direct-call planner and the lowering plan, and asks the import refusals over that
+  # plan (`refuseUnloweredImports(units, diagnostic)`): three imports, two constants, four plan fields and one call; the
+  # logic lives in `module-export-resolution.ts` and `prepared-import-refusals.ts`.
   - src/ir/program-source.ts
 ---
 
@@ -95,8 +96,9 @@ Target structure (no new parallel path):
   binding is `*default*` (`valueBindingName` already names it so) and lexical like a class's. Its home is registered in
   `globalByDeclaration` under the `ExportAssignment`, so `resolveModuleBinding` answers the importer's read unchanged.
   `preparedModuleInitPopulations` adds the statement when it has a home, and `lowerStmt` stores its value
-  (`lowerCarrierOperand`) into the home, next to the class statement arm. Only a leaf of a module graph gets a home (it
-  imports nothing, so no read precedes the statement: the rule a class home follows), and only an expression the
+  (`lowerCarrierOperand`) into the home, next to the class statement arm. Only a leaf of a module graph gets a home. The home has
+  no TDZ slot, and an import cycle elsewhere can run a reader before the leaf (review round 2): a read from a module
+  on an import cycle refuses at planning (`prepared-import-refusals.ts`). Only an expression the
   module-init can evaluate: none that defines a function or class (identity scans that code under the statement's own
   `export-assignment` support unit, not under the module-init) and none with `await`.
 - **Namespace.** One export resolution for a namespace member, `src/ir/module-export-resolution.ts`
@@ -125,6 +127,34 @@ Acceptance: both shapes compile on the Prepared path and return Node's value; re
 `language/module-code`, `language/import`, `language/export` and of ES5; `check:prepared-bytes` unchanged. Code
 quality: no new lowering path; the default home reuses the value-declaration mechanism, the namespace member read reuses
 the named-import read, the namespace call reuses the direct-call lowering.
+
+### Round 2 (second review, 2026-12-19): target structure
+
+A refusal is always acceptable, a wrong answer never, and an abort body (a unit claimed, then thrown at lowering)
+becomes a planning refusal. The fix refuses; it adds no semantics.
+
+- **`src/ir/module-export-resolution.ts`** becomes the program's one export-resolution object, `createModuleExports`,
+  built once per program (one source set, `resolve` memoized per module and name) and handed to its users: the value-read
+  census, the direct-call planner, the lowering plan and the refusals. The call graph builds its own from its input
+  (its tests build the graph alone). It answers a resolution with its reason (`missing`, `ambiguous`, `unmodelled`),
+  the module a specifier names (`moduleOf`, which reuses `symbolAt`, now exported from here instead of the call graph's
+  private copy), an import binding's resolution, and whether a module lies on an import cycle (`onImportCycle`).
+- **`resolveNamespaceMemberFunctionTarget`** (`src/ir/imported-functions.ts`, beside `resolveImportedFunctionTarget`):
+  the call `ns.f(…)` makes, asked by both the call graph's namespace arm and the direct-call planner, replacing the
+  planner's private `namespaceMemberTarget`.
+- **`src/ir/prepared-import-refusals.ts`** (new, beside `prepared-class-refusals.ts`): every Prepared import refusal,
+  asked once over the lowering plan before any body. The dropped-`export default` refusal and its inertness rule move
+  here from `module-init.ts`, which keeps only the populations. Added: an ambiguous named import; a namespace member
+  write, update or delete; a member that resolves to no binding; a member call with no direct-call plan; a namespace
+  import read as a value; a read with no home; a read with no TDZ slot from a module on an import cycle; a default
+  import of a written `export default <identifier>`; any unread `export default` that is not inert (function and class
+  expressions included), with an imported name inert only when it is a namespace import or an imported function, and a
+  `var` inert wherever it is declared.
+- from-ast loses the cast and narrating comment in `lowerStatementMethodCall`: it takes the member callee its callers
+  already narrowed.
+
+Code-quality acceptance: one resolver object instead of four `new Set(sourceFiles)` and an unmemoized recursion; no
+duplicate of `symbolAt` or of the namespace member target; refusal policy in one refusal module; no `includes` scan.
 
 ## Result
 
@@ -184,7 +214,12 @@ Left open, each with its issue:
   (`Object.keys(ns)`, `ns["f"]`, `ns?.f()`, `ns.t()` with `this`) and an imported function as a value
   (`const g = ns.f`, `typeof f`).
 - [#8163](8163-prepared-default-import-of-export-default-identifier.md): a default import of
-  `export default <identifier>` reads the identifier live (Node 4, main and branch 53), a wrong answer on main too.
+  `export default <identifier>` reads the identifier live (Node 4, main 53). Since round 2 the branch refuses it when
+  the binding is written; #8163 routes the read to the `*default*` home.
+- [#8164](8164-module-export-resolution-single-owner.md): fold the call graph's `finalChooseExportAlias` and the
+  checker-alias reads of named and default imports into `module-export-resolution.ts`.
+- [#8165](8165-prepared-named-import-leaf-binding-tdz-across-cycle.md): a named import of a leaf's `let` read before
+  the leaf runs, through an import cycle elsewhere (Node -97, main and branch 5), a wrong answer on main too.
 
 ## Review (fresh context, 2026-12-19): FAIL → findings fixed or rebutted
 
@@ -200,3 +235,60 @@ Left open, each with its issue:
 | 7 | from-ast growth | `lowerStmt` arm is one line; the statement path calls `lowerDirectCall` directly; grant restated (+34) |
 | 8 | `IrInvariantError` in `lowerDefaultExport` | kept: `defaultExportHome` is optional on the resolver interface (the ordinary pipeline has none), so a statement in the population without a home is a preparation mismatch, named instead of a `TypeError` |
 | 9 | tests | added: ambiguous star (read and call), `export default` call and object, `ns.t()` refusal, `ns.default` snapshot, non-leaf default refusal, unread default refusal, `export *`, `export { default } from`, top-level `ns.f()` |
+
+## Round 2 result (second review, 2026-12-19)
+
+Measured on the branch after merging main `62090600b0` (Node 24), each case of the review's probes
+`.tmp/rv2/c1.mts`–`c7.mts` (and `c8.mts`, the #8162 rows) through `compileMulti` (`.tmp/rv2/h.mts`); base is the
+review's `.tmp/rv2/hb.mts` on main `197afd8286`.
+
+| case | Node | base | before round 2 | after |
+|---|---|---|---|---|
+| c4 `leaf-default-tdz-cycle` (and `-top`) | -97 | abort | 5 (wrong) | refused: read in a module on an import cycle |
+| c4 `leaf-default-tdz-cycle-ns` (and `-top`) | -97 | abort | 5 (wrong) | refused (same) |
+| c4 `ns-let-tdz-cycle` (and `-top`) | -97 | abort | 5 (wrong) | refused (same) |
+| c4 `named-let-tdz-cycle` | -97 | 5 | 5 | 5: pre-existing, not this PR's (#8165) |
+| c1/c2 `dflt-alias-tdz-cycle` | ReferenceError | 3 | 3 (wrong) | refused: dropped `export default` (an import of a `let` is not inert) |
+| c7 `ns-default-and-import-default` | 5 | abort | 54 (wrong) | refused: `d` reads a written `export default v` |
+| c1/c2 `named-ambig` | SyntaxError | 13 | 13 (wrong) | refused: conflicting `export *` bindings |
+| c1/c2 `star-cycle-missing` | 4 | abort | abort | refused: resolves to no binding (missing) |
+| c1 `star-as-ns` (`ns.inner.x`) | 12 | abort | abort | refused: resolves to no binding (unmodelled) |
+| c1/c2 `default-plus-star` | 104 | abort | abort | refused: no Prepared home |
+| c1 `ns-assign`, `ns-incr`, `ns-cmpd`, `ns-delete` | -1 | abort | abort | refused: writes a namespace member |
+| c1/c2 `ns-default-call-this` | 4 | abort | abort | refused: `ns.default()` has no direct-call plan |
+| c1/c2 `nonleaf-inert-default-read`, c1 `-ns` | 8 | abort | abort | refused: no Prepared home |
+| c6 `iife-dropped`, `fnexpr-iife-dropped`, `call-with-arrow-arg`, `iife-read`, `throw-unresolvable-in-iife` | 8/8/8/7/throws | refused (other) | refused (other) | refused: dropped `export default` |
+| c6 `arrow-read` | 7 | refused (other) | refused (other) | refused: no Prepared home |
+| c7 `dflt-var-later` | 5 | 5 | refused | 5 (a `var` is inert) |
+| c8 `Object.keys(ns)`, `ns["f"]()` | 6, 10 | stack overflow, abort | stack overflow, abort | refused: namespace import read as a value (#8162) |
+| c7 `dflt-tdz`, `dflt-tdz-ns` | ReferenceError | abort | throws at instantiation | throws at instantiation (unchanged) |
+| every other rv2 case | — | — | equal or refused | unchanged: equal to Node or refused |
+
+All 72 rv2 rows: 0 abort bodies; 3 rows differ from Node: `named-let-tdz-cycle` (#8165, base too) and the two
+`dflt-tdz` rows, where Node throws a ReferenceError and the binary throws during module evaluation.
+
+Checks, round 2:
+
+- `tests/issue-8093-prepared-import-binding-in-function-body.test.ts`: 20 tests; every refusal case asserts the stage
+  `refused` (never `abort-body`) and its reason.
+- test262 IR, standalone, base main `62090600b0` vs branch, both run here: `language/module-code` + `language/import`
+  + `language/export` (624 rows): 201 → 201 passes, 0 pass → not-pass, 4 fail → compile_error
+  (`eval-export-dflt-expr-err-get-value`, `eval-export-dflt-expr-err-eval`, `instn-named-bndng-dflt-named`,
+  `instn-named-bndng-dflt-expr`: each a wrong answer before, now a planning refusal), 6 refusal texts changed; ES5
+  sample (300 rows): 280 → 280, 0 changes.
+- `check:prepared-bytes`: 805 rows identical to base main `62090600b0` (748 binaries).
+- `check:ir-fallbacks`: OK. Nearby tests (20 files): failures identical to base (`issue-7471` three delete cases,
+  `issue-7833` generators, `issue-3214` eight, `issue-4530` two).
+
+## Review round 2 (fresh context, 2026-12-19): FAIL → findings
+
+| # | finding | outcome |
+|---|---|---|
+| 1 | leaf `*default*` home and leaf namespace reads have no TDZ slot; an import cycle elsewhere runs a reader first (c4: Node -97, branch 5) | fixed: a read of a binding with no TDZ slot (a `*default*` home, a leaf's non-function binding) from a module on an import cycle refuses (`ModuleExports.onImportCycle`); the false leaf-safety comments are replaced; the named-import case is #8165 |
+| 2 | `inertDefaultExpression` took every import as initialized (`dflt-alias-tdz-cycle`) | fixed: only a namespace import or an imported function declaration is inert |
+| 3 | `ns.default` snapshot vs `d` live (Node 5, branch 54) | fixed by refusal: a default import of `export default <identifier>` whose binding is written refuses; #8163 keeps the routing |
+| 4 | ResolveExport not the single resolution; ambiguous named import (Node SyntaxError, 13) | fixed: an ambiguous named import refuses; a `missing` one is not vetoed, since the resolution does not model TypeScript-only exports a value import may name; the fold is #8164 |
+| 5 | abort bodies | fixed: each listed case refuses at planning (table above); the ambiguous-star test asserts the refusal |
+| 6 | `export default c; var c = 1` refused; closure-containing default exempt from the drop refusal | fixed both: a `var` is inert (5), and every unread non-inert `export default` refuses, function and class expressions included (an `await` one stays #8161's) |
+| 7 | quality | fixed: `resolveNamespaceMemberFunctionTarget` in `imported-functions.ts` shared by the call graph and the planner; one memoized `createModuleExports` per program; `symbolAt` shared; refusal policy in `prepared-import-refusals.ts`; `Set` instead of `includes`; the from-ast cast removed |
+| 8 | follow-ups | 8161/8162/8163 rewritten with an Implementation Plan; #8164 and #8165 filed |

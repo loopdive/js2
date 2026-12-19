@@ -13,12 +13,12 @@ area: ir
 sprint: current
 goal: ir-full-coverage
 parent: 8046
-depends_on: []
+depends_on: [8161]
 ---
 
 # A default import of `export default <identifier>` reads the identifier live
 
-Found in the #8093 review (2026-12-19). A wrong answer, on main before #8093 too.
+Found in the #8093 review (2026-12-19). A wrong answer on main before #8093; since #8093's round 2 a refusal.
 
 ```js
 // pkg.mjs
@@ -30,19 +30,26 @@ import d from "./pkg.mjs";
 export function run(n) { return d + n; }
 ```
 
-`run(3)`: Node 4; main `b4e8d25a71` and the #8093 branch 53. `resolveModuleBinding` (`src/ir/program-source-units.ts`)
-follows the TS checker's alias, which takes `export default v` for an alias of `v`; the spec makes it an
-`AssignmentExpression` evaluated into the `*default*` binding. A namespace import's `ns.default` already answers 4 on the
-#8093 branch, since it resolves through `src/ir/module-export-resolution.ts`.
+`run(3)`: Node 4; main `197afd8286` 53. `resolveModuleBinding` (`src/ir/program-source-units.ts`) follows the TS
+checker's alias, which takes `export default v` for an alias of `v`; the spec makes it an `AssignmentExpression`
+evaluated into the `*default*` binding. A namespace import's `ns.default` answers 4, since it resolves through
+`src/ir/module-export-resolution.ts`. With both in one program (`.tmp/rv2/c7.mts` `ns-default-and-import-default`),
+Node 5, main 54. The #8093 branch refuses a default import whose `export default <identifier>` names a written binding
+(`prepared-import-refusals.ts`).
 
-## Scope
+## Implementation Plan
 
-Resolve a default import (and `import { default as d }`) through `module-export-resolution.ts` as the namespace member
-read does, so the read reaches the `ExportAssignment`'s `*default*` home, and record that read in
-`declarationsReadAsValues`. A module that imports gets no home yet (#8161), so that case refuses instead of answering
-wrongly; measure the test262 module-code sample for passes lost to that refusal before landing.
+- **Module.** `src/ir/program-source-units.ts` (`resolveModuleBinding`): a default import (and `import { default as
+  d }`) resolves through `ModuleExports.importBinding`, so the read reaches the `ExportAssignment`'s `*default*` home,
+  as `ns.default` does; `declarationsReadAsValues` records the read through the same resolution.
+- **Depends on #8161:** only a leaf's `export default` has a home today, and a non-leaf `export default v` read
+  through the checker alias passes in test262 today; routing it to a missing home would refuse it. Land after #8161
+  gives every `export default` a home, or keep the checker alias for an unwritten identifier.
+- **Reuse / removed:** reuses the export resolution and the `*default*` home; removes the written-identifier refusal
+  in `prepared-import-refusals.ts`. Part of #8164's fold of import reads into `module-export-resolution.ts`.
+- **Code-quality acceptance:** no second resolution of a default import; the checker alias is no longer asked for it.
 
 ## Acceptance
 
-The program above answers 4 or refuses; no test262 pass → not-pass in `language/module-code`, `language/import`,
+Both programs answer as Node; no test262 pass → not-pass in `language/module-code`, `language/import`,
 `language/export`.

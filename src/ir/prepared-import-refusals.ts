@@ -18,6 +18,7 @@
  *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
  *   follows its later writes (#8163).
  * - A namespace member call (`ns.f()`) with no direct-call plan.
+ * - A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`): there is no namespace object yet (#8162).
  */
 import { ts } from "../ts-api.js";
 import { identifierValueSymbol, occurrenceIsWriteTarget } from "../shared/binding-writes.js";
@@ -159,9 +160,25 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     if (holdsNoTdzSlot(declaration) && moduleExports.onImportCycle(node.getSourceFile()))
       refuse(input, node, `${name} is read in a module on an import cycle, where it may run before its export's TDZ`);
   };
+  const evaluated = new Set([...input.moduleInitStatements.values()].flat());
+  /** `ns` other than as `ns.name`'s object, or as the expression of an `export default` the module-init leaves out. */
+  const namespaceValue = (node: ts.Identifier, namespace: ts.NamespaceImport): void => {
+    const { parent } = node;
+    const unevaluated = ts.isExportAssignment(parent) && !evaluated.has(parent);
+    const member = ts.isPropertyAccessExpression(parent) && parent.expression === node;
+    if (!member && !unevaluated && moduleExports.moduleOf(namespace.parent.parent.moduleSpecifier))
+      refuse(
+        input,
+        node,
+        `${node.text} is a namespace import read as a value, and there is no namespace object (#8162)`,
+      );
+  };
   const visitIdentifier = (node: ts.Identifier): void => {
     if (!isValueReference(node) || ts.isExportSpecifier(node.parent)) return;
-    const binding = identifierValueSymbol(checker, node)?.declarations?.find(
+    const declarations = identifierValueSymbol(checker, node)?.declarations;
+    const namespace = declarations?.find(ts.isNamespaceImport);
+    if (namespace) return void namespaceValue(node, namespace);
+    const binding = declarations?.find(
       (declaration): declaration is ts.ImportClause | ts.ImportSpecifier =>
         ts.isImportClause(declaration) || ts.isImportSpecifier(declaration),
     );
