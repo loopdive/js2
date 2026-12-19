@@ -19,14 +19,14 @@ import { buildNodeEnvDtsForSource } from "../src/checker/index.js";
 
 describe("#1772 P2-b — node:process std-IO capability entries", () => {
   it("process.stdout/stderr write is satisfiable under standalone WASI", () => {
-    const wasi = { wasi: true, allowFs: false };
+    const wasi = { wasi: true };
     expect(isMemberSatisfiable("node:process", "write", wasi)).toBe(true);
     expect(isMemberSatisfiable("node:process", "stdout", wasi)).toBe(true);
     expect(isMemberSatisfiable("node:process", "stderr", wasi)).toBe(true);
   });
 
   it("process std-IO is satisfiable under a JS host too (js-host-fs provider)", () => {
-    const host = { wasi: false, allowFs: false };
+    const host = { wasi: false };
     expect(isMemberSatisfiable("node:process", "write", host)).toBe(true);
     expect(isMemberSatisfiable("node:process", "stdout", host)).toBe(true);
   });
@@ -38,7 +38,7 @@ describe("#1772 P2-b — node:process std-IO capability entries", () => {
   });
 
   it("a fabricated unsatisfiable member is undefined (unknown), not satisfiable", () => {
-    const wasi = { wasi: true, allowFs: false };
+    const wasi = { wasi: true };
     // An unmapped member returns `undefined` (caller decides — usually permissive),
     // and is certainly not `true`.
     expect(isMemberSatisfiable("node:process", "__nope_no_such_member__", wasi)).toBe(undefined);

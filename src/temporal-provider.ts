@@ -191,7 +191,6 @@ function providerOptionFingerprint(options: CompileOptions | undefined): string 
     utf8Storage: options?.utf8Storage === true,
     hostBridge: options?.hostBridge ?? "auto",
     platform: options?.platform ?? "web",
-    ...(options?.hostAccelerators?.length ? { hostAccelerators: [...options.hostAccelerators].sort() } : {}),
   });
 }
 
