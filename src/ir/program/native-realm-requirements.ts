@@ -500,6 +500,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.date-time",
       "js.object.set-date-time",
       "js.object.date-utc",
+      "js.object.date-component",
     ]),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
     pinned: pinnedMembers([

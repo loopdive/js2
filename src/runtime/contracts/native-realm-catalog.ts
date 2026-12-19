@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
   collectionSizeGetterId,
@@ -462,6 +463,8 @@ export const REGEXP_MATCH_CONTRACTS = Object.freeze([
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
+/** (#8154) `Date.parse`: held as a value, so its descriptor and identity are the realm's; its call is not modelled. */
+const DATE_PARSE_METHOD = "parse";
 export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "toLowerCase",
   "toUpperCase",
@@ -566,7 +569,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Array: ARRAY_STATICS,
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   Date: [DATE_UTC_METHOD],
-  "Date.prototype": DATE_TIME_METHODS,
+  "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
@@ -1314,7 +1317,7 @@ function dateRows(): NativeRealmIntrinsic[] {
   ];
   const statics: readonly Method[] = [
     [DATE_NOW_METHOD, 0, ["CurrentTime"]],
-    ["parse", 1, ["ToString", "ParseDateTime"]],
+    [DATE_PARSE_METHOD, 1, ["ToString", "ParseDateTime"]],
     [DATE_UTC_METHOD, DATE_UTC_DEFAULTS.length, ["ToNumber", "MakeDay", "MakeTime", "TimeClip"]],
   ];
   const legacy: readonly Method[] = [
@@ -1332,7 +1335,7 @@ function dateRows(): NativeRealmIntrinsic[] {
     {
       ...familyConstructor("Date", 7, ["TimeClip"], statics),
       knownStringShape: true as const,
-      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, DATE_UTC_METHOD],
+      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, DATE_UTC_METHOD, DATE_PARSE_METHOD],
     },
     {
       ...prototype,
@@ -1968,6 +1971,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...intlRows().map(({ id }) => id),
   // (#8150) Appended, so no earlier selector moves.
   ...REGEXP_LEGACY_STATIC_IDS,
+  // (#8154) Appended, so no earlier selector moves.
+  realmMethodId("Date", DATE_PARSE_METHOD),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
