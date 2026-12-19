@@ -14836,6 +14836,14 @@
       "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/global-object-escape.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8143",
+      "nextBoundary": "Source predicate of the uses through which the global object escapes, which make every Script var its property (#8143); moves with script-var-properties.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/script-var-properties.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18968,6 +18976,11 @@
     },
     {
       "path": "src/shared/contracts/date-now.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/dom-capability-ops.ts",
       "state": "clean",
       "layer": "foundation"
     },

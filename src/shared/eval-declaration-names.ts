@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The declared names of an eval Script (§19.2.1.3), shared by the legacy fold and the IR's literal eval. */
+import { annexBBlockFunctions } from "./annexb-block-functions.js";
 import { ts } from "../ts-api.js";
 
 export function addFoldedEvalBindingNames(name: ts.BindingName, names: Set<string>): void {
@@ -57,9 +58,10 @@ export function foldedEvalDeclarationNames(sourceFile: ts.SourceFile): FoldedEva
 
 /**
  * (#8045) The keys GlobalDeclarationInstantiation (§16.1.7) creates on the global object for the Script
- * `sourceFile`, in creation order: the top-level functions' names, each placed by its last declaration
- * (functionsToInitialize), then the other VarDeclaredNames in source order. Undefined where an Annex B block function
- * can add a key (B.3.2.2), or where a TypeScript ambient, namespace or enum declaration's emit differs from its names.
+ * `sourceFile`, in creation order: (#8143) the new var bindings of its Annex B block functions (B.3.2.2, in place of
+ * step 12), the top-level functions' names, each placed by its last declaration (functionsToInitialize), then the other
+ * VarDeclaredNames in source order. Undefined where a block function is not one `annexBBlockFunctions` models, or
+ * where a TypeScript ambient, namespace or enum declaration's emit differs from its names.
  */
 export function scriptGlobalDeclarationKeys(sourceFile: ts.SourceFile): readonly string[] | undefined {
   const { varNames, blockFunctionNames } = foldedEvalDeclarationNames(sourceFile);
@@ -68,9 +70,15 @@ export function scriptGlobalDeclarationKeys(sourceFile: ts.SourceFile): readonly
     ts.isEnumDeclaration(statement) ||
     (ts.canHaveModifiers(statement) &&
       ts.getModifiers(statement)?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword));
-  if (blockFunctionNames.size || sourceFile.statements.some(typeScriptOnly)) return undefined;
+  const blockFunctions = annexBBlockFunctions(sourceFile);
+  const modelled = new Set(blockFunctions.map(({ declaration }) => declaration.name.text));
+  if ([...blockFunctionNames].some((name) => !modelled.has(name)) || sourceFile.statements.some(typeScriptOnly))
+    return undefined;
   const functions = sourceFile.statements.flatMap((statement) =>
     ts.isFunctionDeclaration(statement) && statement.name ? [statement.name.text] : [],
   );
-  return [...new Set([...[...new Set(functions.reverse())].reverse(), ...varNames])];
+  const annexB = blockFunctions.flatMap(({ declaration, writesVar, varExists }) =>
+    writesVar && !varExists ? [declaration.name.text] : [],
+  );
+  return [...new Set([...annexB, ...[...new Set(functions.reverse())].reverse(), ...varNames])];
 }
