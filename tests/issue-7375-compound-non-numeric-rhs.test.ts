@@ -108,7 +108,7 @@ describe("#7375 — a numeric compound reads a boolean or string right-hand side
     expect(supportsIrBackendTargetCapability(profile({ fast: true }), "native-dynamic-to-number")).toBe(false);
   });
 
-  // The ordinary selector asks the same table.
+  // The ordinary selector asks the same table: standalone claims the module-init.
   it('the ordinary pipeline on standalone claims `x *= "1"`', async () => {
     const result = await compileOrdinary('var x; x = "1"; x *= "1"; if (x !== 1) throw "bad";', {
       fileName: "test.js",

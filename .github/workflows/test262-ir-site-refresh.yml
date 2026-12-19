@@ -1,0 +1,50 @@
+name: Test262 IR site refresh
+
+# (#8155) Keep the site's IR standalone test262 figures (headline, editions, ES5 and ES2015) at
+# main's tip instead of the daily run's commit. Each run takes one cheap step
+# (scripts/test262-ir-site-refresh.mjs): wait for an in-flight measurement, dispatch an IR-only
+# full measurement of main (Test262 Sharded, compiler_path_measurement, 20 shards at a time, never
+# promotes a baseline), or redeploy Pages after one. At most one refresh measurement runs at a
+# time, so a burst of merges is covered by one run of the newest tip.
+on:
+  push:
+    branches: [main]
+  # A finished measurement (or any main run) is the moment to dispatch the next one or deploy.
+  workflow_run:
+    workflows: ["Test262 Sharded"]
+    types: [completed]
+    branches: [main]
+  # Fallback in case a completion event is not delivered (a run dispatched with GITHUB_TOKEN).
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write # dispatch test262-sharded.yml and deploy-pages.yml
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+concurrency:
+  # Serialized so two triggers never both dispatch. Not cancelled: each run lasts seconds, and
+  # GitHub keeps only the newest pending one, which reads the latest state anyway.
+  group: test262-ir-site-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'loopdive/js2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            scripts/test262-ir-site-refresh.mjs
+            scripts/lib/gh-api-retry.mjs
+          sparse-checkout-cone-mode: false
+      - name: Take the next refresh step
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/test262-ir-site-refresh.mjs

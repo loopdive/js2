@@ -28,7 +28,6 @@ import { brandExternMethodResult } from "./shared.js";
 import { ensureNativeStringBoundaryBridge, ensureNativeStringHelpers } from "./native-strings.js";
 import { nativeTypeFromTypeNode } from "./native-type-annotations.js";
 import { reportError } from "./context/errors.js";
-import { registerHostIntlExternClasses } from "./helpers/host-intl-classes.js";
 import { registerAmbientParseImport } from "./ambient-parse-import.js";
 import { isStandaloneUnavailableTimerGlobal } from "./standalone-timers.js";
 import {
@@ -286,11 +285,6 @@ export function registerBuiltinExternClasses(ctx: CodegenContext): void {
       properties: new Map([["constructor", { type: { kind: "externref" }, readonly: true }]]),
     });
   }
-
-  // Intl.* — host extern classes where a host Intl exists (#6986: host-assisted
-  // lane, or the native regime with the `intl` accelerator). #6839 ListFormat
-  // prelude, #5355 DateTimeFormat gate and the no-host compile error live there.
-  registerHostIntlExternClasses(ctx);
 
   // (#1792) node:url — `URL` / `URLSearchParams` as host constructors. Both are
   // WHATWG globals present in Node 18+ and every browser, so the JS-host path
@@ -778,10 +772,8 @@ function collectExternDeclarationsImpl(
       // (~60: eval/alert/fetch/scroll/…), each then dropped by the allowlist
       // gate under --target wasi. User-file calls pass no set → always register.
       if (libReferencedNames && !libReferencedNames.has(name)) continue;
-      // Skip node:fs functions — they're handled by dedicated dispatch:
-      //   • WASI target → __wasi_*  syscall helpers (#1035)
-      //   • non-WASI + allowFs → __node_fs_* JS-host imports (#1491)
-      if (ctx.wasiNodeFsFuncs.has(name) && (ctx.wasi || ctx.allowFs)) continue;
+      // Skip node:fs functions under WASI — the __wasi_* syscall helpers own them (#1035).
+      if (ctx.wasiNodeFsFuncs.has(name) && ctx.wasi) continue;
       // #2696 — raw-WASI intrinsics (#2657): the `wasm:memory` accessors
       // (store32/load32/store8/load8) lower to INLINE memory ops and the
       // `wasi_snapshot_preview1` fd funcs (fd_read/fd_write) bind to the real

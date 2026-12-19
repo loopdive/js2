@@ -132,25 +132,15 @@ export interface CompileTargetProfile {
   readonly accelerators?: readonly HostAcceleratorFamily[];
 }
 
-/** (#6978) Whether `family` is a selected host accelerator of `profile`. */
-export function hasHostAccelerator(
-  profile: Pick<CompileTargetProfile, "accelerators">,
-  family: HostAcceleratorFamily,
-): boolean {
-  return profile.accelerators?.includes(family) === true;
-}
-
 /**
- * (#6986) Does this build have a host `Intl` to call? On WasmGC only under the
- * selected `intl` accelerator (#6979 removed the host-assisted lane, the other
- * way to get one). There is no native Intl beyond the `Intl.ListFormat`
- * prelude (#6839), so a build that uses `Intl` without the accelerator is a
- * compile error naming it rather than a silent run-time failure. The linear
- * backend keeps its own behaviour.
+ * (#6986) Does this build have an `Intl` to call? Never on WasmGC: there is no
+ * native Intl beyond the `Intl.ListFormat` prelude (#6839), and the host `Intl`
+ * (the `intl` accelerator) left main with the JS host mode (#8057), so a build
+ * that uses `Intl` is a compile error rather than a silent run-time failure.
+ * The linear backend keeps its own behaviour.
  */
-export function hostIntlAvailable(profile: Pick<CompileTargetProfile, "backend" | "accelerators">): boolean {
-  if (profile.backend !== "wasmgc") return true;
-  return hasHostAccelerator(profile, "intl");
+export function hostIntlAvailable(profile: Pick<CompileTargetProfile, "backend">): boolean {
+  return profile.backend !== "wasmgc";
 }
 
 /**

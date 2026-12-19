@@ -97,8 +97,8 @@ const providerBinary = readCachedRuntimeEvalProvider(
 );
 const provider = providerBinary ? new WebAssembly.Module(providerBinary) : undefined;
 
-/** Both direct-eval lowerings: the default (`legacy`) and `reified-host`, which promotes caller locals to cells. */
-const LOWERINGS = [{ directEval: "legacy" }, { directEval: "reified-host" }] as const;
+/** The direct-eval lowering (`reified-host` left main with the JS host mode, #8057). */
+const LOWERINGS = [{ directEval: "legacy" }] as const;
 const compiled = new Map<string, CompileResult>();
 
 beforeAll(async () => {

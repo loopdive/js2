@@ -15,11 +15,12 @@
 // better balancing signal than replacing the map from one unusually fast or
 // slow runner.
 //
-// Default source JSONL: benchmarks/results/test262-current.jsonl for host,
-// benchmarks/results/test262-standalone-results.jsonl for standalone.
+// Default source JSONL: benchmarks/results/test262-standalone-results.jsonl.
+// Standalone is the only target since the JS host mode left main (#8057).
 import { readFileSync, writeFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, relative, resolve } from "path";
+import { jsHostModeRemovedError } from "../src/target-profile.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
@@ -41,15 +42,11 @@ const threshold = (() => {
   if (raw) return parseInt(raw, 10);
   return 1000;
 })();
-const target = argValue("--target") || "gc";
-const defaultInput =
-  target === "standalone"
-    ? resolve(REPO_ROOT, "benchmarks/results/test262-standalone-results.jsonl")
-    : resolve(REPO_ROOT, "benchmarks/results/test262-current.jsonl");
-const defaultOutput =
-  target === "gc"
-    ? resolve(REPO_ROOT, "tests/test262-slow-tests.json")
-    : resolve(REPO_ROOT, `tests/test262-slow-tests-${target}.json`);
+const target = argValue("--target") || "standalone";
+if (target === "gc") throw jsHostModeRemovedError("--target gc");
+if (target !== "standalone") throw new Error("--target must be standalone");
+const defaultInput = resolve(REPO_ROOT, "benchmarks/results/test262-standalone-results.jsonl");
+const defaultOutput = resolve(REPO_ROOT, "tests/test262-slow-tests-standalone.json");
 const inputArgs = argValues("--input");
 const INPUTS = (inputArgs.length > 0 ? inputArgs : [defaultInput]).map((input) => resolve(REPO_ROOT, input));
 const OUTPUT = resolve(REPO_ROOT, argValue("--output") || defaultOutput);
