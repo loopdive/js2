@@ -161,6 +161,8 @@ function isSyncDelegation(node: ts.Node): boolean {
   return fn !== undefined && isSyncGeneratorFunction(fn);
 }
 
+/** (#8157) The read whose descriptor can hold an accessor's getter, on `Object` and on `Reflect`. */
+const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -199,6 +201,7 @@ export function programObjects(
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
   let reflectLists = false;
+  let readsDescriptors = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
   let readsObjectValue = false;
@@ -333,6 +336,10 @@ export function programObjects(
     if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
+    // (#8157) A property descriptor holds an accessor's getter as a value.
+    readsDescriptors ||=
+      objectStatic === DESCRIPTOR_READ ||
+      (read?.object?.family === "reflect" && (read.member === undefined || read.member === DESCRIPTOR_READ));
     functions ||=
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
@@ -454,6 +461,7 @@ export function programObjects(
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(reflectLists ? { reflectLists: true as const } : {}),
+    ...(readsDescriptors || staticValues.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),

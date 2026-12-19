@@ -37,6 +37,7 @@ import {
   SYMBOL_ID,
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
+  NATIVE_GETTER_IDS,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
@@ -75,7 +76,7 @@ import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
-import { typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
@@ -166,6 +167,11 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
+/** (#8157) A native getter's call: the kernel runs its algorithm over the call's `this`. */
+const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
+  realmCall("js.object.call-getter", [callee, receiver], result),
+];
+
 /** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
 const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
 
@@ -202,8 +208,9 @@ const ARRAY_ALGORITHMS = {
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
  * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
  * family, (#7933) the keyed collections' methods where it names a collection, (#8038) %GeneratorPrototype%'s where it
- * holds a generator, (#8071) the Promise family's, the statics it reads as values, and `Function.prototype` (whose call
- * answers `undefined`) where it holds the Function family.
+ * holds a generator, (#8071) the Promise family's, (#8157) the native getters of its families where it reads a property
+ * descriptor, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds
+ * the Function family.
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
@@ -343,6 +350,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     // (#8129) String.prototype[@@iterator] alike.
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]
+      : []),
+    // (#8157) The native getters, which only a descriptor's `get` read as a value reaches.
+    ...(objects.readsDescriptors
+      ? NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, ids]) =>
+          ids.map((id) => identityRung(id, nativeGetter, {})),
+        )
       : []),
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")
