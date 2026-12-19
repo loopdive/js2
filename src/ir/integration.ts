@@ -61,7 +61,8 @@ import {
   ensureStandaloneClockCapabilityImport,
   standaloneClockCapabilityImport,
 } from "../codegen/standalone-clock-capability.js";
-import { certifyIrStandaloneDomProgram, type IrStandaloneDomCapabilityPlan } from "./dom-certification.js";
+import type { IrStandaloneDomCapabilityPlan } from "./dom-capability-plan.js";
+import { certifyIrStandaloneDomProgram } from "./dom-certification.js";
 import { makeIrNativeBufferSurfacePlan, type IrNativeBufferSurfacePlan } from "./native-buffer-surface.js";
 import { isIrNativeBufferRuntimeSymbol } from "../shared/contracts/native-buffer-adapters.js";
 import { irBackendCapabilityQuery } from "./backend/legality.js";

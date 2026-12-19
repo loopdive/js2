@@ -8,19 +8,14 @@
 
 import { ts, forEachChild } from "../ts-api.js";
 import type { IrModuleCapabilityExternValueKind } from "./module-binding-value-kinds.js";
-import { domHandleFamily, type IrStandaloneDomFamily } from "./dom-handle-family.js";
+import type { DomModuleBindingCertifier, IrStandaloneDomFamily } from "./dom-capability-plan.js";
+import { domHandleFamily } from "./dom-handle-family.js";
 import {
   consumesDomHandle,
   isPlainCall,
   operationResultFamily,
   type DomOperationCensus,
 } from "./dom-operation-census.js";
-
-/** The certified storage kind of a slot declaration, or of one write to it. */
-export type DomModuleBindingCertifier = (
-  declaration: ts.VariableDeclaration,
-  writeValue?: ts.Expression,
-) => IrModuleCapabilityExternValueKind | undefined;
 
 const handleKind = (className: IrStandaloneDomFamily): IrModuleCapabilityExternValueKind =>
   Object.freeze({ kind: "capability-extern", capability: "dom", className });
@@ -51,7 +46,7 @@ function isNullLiteral(node: ts.Node): boolean {
 /**
  * A factory returns one fresh handle: its body has no nested function, one
  * `const` local initialized by a certified operation, and one `return` of that
- * local, which is otherwise only handed to certified operations.
+ * local as its last statement, which is otherwise only handed to certified operations.
  */
 function factoryResultFamily(
   owner: ts.FunctionDeclaration,
@@ -77,7 +72,9 @@ function factoryResultFamily(
   };
   forEachChild(owner.body, inspect);
   const local = produced.length === 1 ? produced[0]! : undefined;
-  const returned = returns.length === 1 ? returns[0]!.expression : undefined;
+  // The one `return` ends the body, so no path falls off the end with `undefined`.
+  const returned =
+    returns.length === 1 && owner.body.statements.at(-1) === returns[0] ? returns[0]!.expression : undefined;
   if (
     !closed ||
     !local ||
@@ -112,7 +109,7 @@ function holdsDomHandle(type: ts.Type, checker: ts.TypeChecker): boolean {
 }
 
 /** Every identifier a top-level declaration binds, through destructuring patterns. */
-function boundIdentifiers(name: ts.BindingName): ts.Identifier[] {
+export function boundIdentifiers(name: ts.BindingName): ts.Identifier[] {
   if (ts.isIdentifier(name)) return [name];
   return name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : boundIdentifiers(element.name)));
 }

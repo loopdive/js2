@@ -13402,9 +13402,17 @@
       "path": "src/ir/dom-capability.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8169",
+      "nextBoundary": "Per-source DOM authority detector of the standalone DOM capability (#4576, #8169): a pure checker reader over the lib.dom facts that moves to frontend-ts with the TS wrapper."
+    },
+    {
+      "path": "src/ir/dom-capability-plan.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
       "destination": "ir-core",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+      "owner": "8169",
+      "nextBoundary": "Contract of the standalone DOM capability plan (#8169): the operation, family and plan types selection, lowering and codegen planning consume; type-only, so it moves to ir-core once the ts node types reach it through the frontend contract."
     },
     {
       "path": "src/ir/dom-certification.ts",

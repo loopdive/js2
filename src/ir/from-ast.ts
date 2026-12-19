@@ -379,7 +379,7 @@ import {
   stringElementReadLowerable,
   stringMemberReadLowerable,
 } from "./capability.js";
-import type { IrStandaloneDomOperation } from "./dom-certification.js";
+import type { IrStandaloneDomOperation } from "./dom-capability-plan.js";
 import type { IrNativeBufferOperation } from "./native-buffer-surface.js";
 import { lowerNativeBufferOperation } from "./native-buffer-lowering.js"; // (#7274)
 import { IR_CONSOLE_METHODS, IR_NUMBER_TO_STRING_NATIVE_FN } from "./host-free-runtime.js";

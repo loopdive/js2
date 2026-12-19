@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { analyzeMultiSource, analyzeSource } from "../src/checker/index.js";
-import { compile } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { certifyIrStandaloneDomProgram } from "../src/ir/dom-certification.js";
 import { buildCompiledImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
@@ -181,7 +181,7 @@ describe("#8169 program-level DOM certification", () => {
     expect(plan?.requiresInteraction).toBe(false);
     expect(plan?.moduleBinding(slotOf(sourceFile))).toBeUndefined();
     for (const experimentalIR of [true, false]) {
-      const root = await render(source, experimentalIR, (exports) => (exports.main as () => void)());
+      const { root } = await render(source, experimentalIR, (exports) => (exports.main as () => void)());
       expect(root.render(), `experimentalIR=${experimentalIR}`).toMatch(/^<body><p style="margin:0">local<\/p>/);
     }
   });
@@ -240,13 +240,69 @@ describe("#8169 program-level DOM certification", () => {
     const { checker, sourceFile } = analyzeSource(source, "inter.ts");
     expect(certifyIrStandaloneDomProgram(checker, [sourceFile])?.requiresInteraction).toBe(true);
     for (const experimentalIR of [true, false]) {
-      const root = await render(source, experimentalIR, (exports) => (exports.main as () => void)());
+      const { root } = await render(source, experimentalIR, (exports) => (exports.main as () => void)());
       expect(root.render()).toBe(`<body><button style="m;bg=c0">n0</button></body>`);
       root.children[0]!.click();
       root.children[0]!.click();
       expect(root.render(), `experimentalIR=${experimentalIR}`).toBe(
         `<body><button style="m;bg=c2">n2</button></body>`,
       );
+    }
+  });
+
+  // #8169 review round 2: the plan certifies a listener only when the
+  // callback resolver serves it, and refuses a source binding that occupies a
+  // provider import name. Before, these were certified and then trapped on
+  // click or failed provider validation at instantiation.
+  const INTERACTION = (top: string, registration: string): string => `
+    let count = 0;
+    ${top}
+    function paint(): void {}
+    export function main(): void {
+      const host = document.body; host.innerHTML = "";
+      const b = document.createElement("i");
+      b.style.cssText = "m"; b.style.background = "c"; b.textContent = "t";
+      host.appendChild(b);
+      ${registration}
+    }`;
+  it("certifies the interaction control of the refusals below", () => {
+    const { checker, sourceFile } = analyzeSource(
+      INTERACTION("", `b.addEventListener("click", () => { count++; paint(); });`),
+      "control.ts",
+    );
+    expect(certifyIrStandaloneDomProgram(checker, [sourceFile])?.requiresInteraction).toBe(true);
+  });
+  it.each([
+    ["an empty callback body", INTERACTION("", `b.addEventListener("click", () => {});`)],
+    ["an expression-bodied callback", INTERACTION("", `b.addEventListener("click", () => paint());`)],
+    ["a callback with a parameter", INTERACTION("", `b.addEventListener("click", (ev) => { count++; });`)],
+    ["a value-returning callback", INTERACTION("", `b.addEventListener("click", () => count++);`)],
+    ["an async callback", INTERACTION("", `b.addEventListener("click", async () => { count++; });`)],
+    [
+      "a slot written from a factory that can fall off its end",
+      INTERACTION(
+        `let btn: HTMLElement | null = null;
+        function make(tag: string): HTMLElement { const e = document.createElement(tag); if (tag === "u") return e; }`,
+        `btn = make("u"); if (btn !== null) { host.appendChild(btn); btn.addEventListener("click", () => { count++; }); }`,
+      ),
+    ],
+    [
+      "a function occupying a provider import name",
+      `function Node_appendChild(): number { return 1; }\nexport function main(tag: string): void {${DOM_BODY}}`,
+    ],
+    [
+      "a used variable occupying a provider import name",
+      `let Element_set_innerHTML = 3;\nexport function main(tag: string): void {${DOM_BODY}\nlocal.textContent = "n" + Element_set_innerHTML;}`,
+    ],
+  ])("refuses %s at certification", async (_label, source) => {
+    const { checker, sourceFile } = analyzeSource(source, "refused.ts");
+    expect(certifyIrStandaloneDomProgram(checker, [sourceFile])).toBeUndefined();
+    for (const experimentalIR of [true, false]) {
+      const result = await compile(source, { fileName: "program.ts", target: "standalone", experimentalIR });
+      const providerImports = WebAssembly.Module.imports(new WebAssembly.Module(result.binary!)).filter(
+        ({ name }) => name === "Node_appendChild" || name === "HTMLElement_addEventListener",
+      );
+      expect(providerImports, `experimentalIR=${experimentalIR}`).toEqual([]);
     }
   });
 
@@ -265,13 +321,22 @@ export function extra(): void {
   document.body.appendChild(b);
 }`;
     for (const experimentalIR of [true, false]) {
-      const root = await render(source, experimentalIR, (exports) => {
+      const { root, result } = await render(source, experimentalIR, (exports) => {
         (exports.main as () => void)();
         (exports.extra as () => void)();
       });
+      const compiled = result.irCompiledFuncs ?? [];
+      expect(compiled.includes("main"), `IR keeps Calendar's main, experimentalIR=${experimentalIR}`).toBe(
+        experimentalIR,
+      );
+      expect(compiled).not.toContain("extra");
       const button = root.children.find(({ tag }) => tag === "extra")!;
       button.click();
       expect(button.textContent, `experimentalIR=${experimentalIR}`).toBe("n0");
+      const before = root.render();
+      const calendarTarget = findElement(root, (element) => element.tag !== "extra" && element.hasListener("click"))!;
+      calendarTarget.click();
+      expect(root.render(), `Calendar click dispatches, experimentalIR=${experimentalIR}`).not.toBe(before);
     }
   });
 
@@ -287,7 +352,7 @@ export function extra(): void {
       }
     `;
     for (const experimentalIR of [true, false]) {
-      const root = await render(source, experimentalIR, (exports) => (exports.main as () => void)());
+      const { root } = await render(source, experimentalIR, (exports) => (exports.main as () => void)());
       expect(root.render(), `experimentalIR=${experimentalIR}`).toBe(`<body><div style="x">hi</div></body>`);
     }
   });
@@ -298,7 +363,7 @@ async function render(
   source: string,
   experimentalIR: boolean,
   start: (exports: WebAssembly.Exports) => void,
-): Promise<FakeRoot> {
+): Promise<{ readonly root: FakeRoot; readonly result: CompileResult }> {
   const result = await compile(source, { fileName: "program.ts", target: "standalone", experimentalIR });
   expect(result.errors).toEqual([]);
   const root = new FakeRoot("body");
@@ -306,7 +371,7 @@ async function render(
   const { instance } = await WebAssembly.instantiate(result.binary!, imports);
   imports.setInstance?.(instance);
   start(instance.exports);
-  return root;
+  return { root, result };
 }
 
 const CLOCK_EPOCH_MS = 1_700_000_000_000;
@@ -331,6 +396,9 @@ class FakeElement {
   click(): void {
     this.listeners.get("click")?.();
   }
+  hasListener(type: string): boolean {
+    return this.listeners.has(type);
+  }
   appendChild(child: FakeElement): FakeElement {
     this.children.push(child);
     return child;
@@ -343,6 +411,15 @@ class FakeElement {
     const style = this.style.cssText || background ? ` style="${this.style.cssText}${background}"` : "";
     return `<${this.tag}${style}>${this.textContent}${this.children.map((child) => child.render()).join("")}</${this.tag}>`;
   }
+}
+
+function findElement(root: FakeElement, test: (element: FakeElement) => boolean): FakeElement | undefined {
+  if (test(root)) return root;
+  for (const child of root.children) {
+    const found = findElement(child, test);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 class FakeRoot extends FakeElement {

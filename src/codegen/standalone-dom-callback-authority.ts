@@ -154,7 +154,9 @@ export function reserveStandaloneDomDirectCallbackDispatch(
   callbacks: ReadonlyMap<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan>,
 ): boolean {
   const existing = standaloneDomCallbackReservations.get(ctx);
-  if (!existing || existing.materialized) return reserveStandaloneDomCallbackDispatch(ctx, callbacks);
+  if (!existing) return reserveStandaloneDomCallbackDispatch(ctx, callbacks);
+  // The direct front end reserves before any body compiles, so before sealing.
+  if (existing.materialized) throw new Error("standalone DOM callback dispatcher sealed before the direct reservation");
   const expectedByKey = exactStandaloneDomCallbackExpectations(callbacks);
   for (const [key, reserved] of existing.expectedByKey) {
     if (expectedByKey.get(key)?.node !== reserved.node) return false;

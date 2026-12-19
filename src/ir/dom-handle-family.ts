@@ -8,15 +8,7 @@
 
 import { ts } from "../ts-api.js";
 import { DOM_CAPABILITY_OPS } from "../shared/contracts/dom-capability-ops.js";
-
-/**
- * A certified handle's family, which is the `className` of its
- * `capability-extern` value kind. `HTMLElement` is the one element handle:
- * `Node`, `Element` and every lib `HTML*Element` share it, so
- * `el.innerHTML` on an `HTMLDivElement` certifies the `Element_set_innerHTML`
- * import.
- */
-export type IrStandaloneDomFamily = "Document" | "HTMLElement" | "CSSStyleDeclaration";
+import type { IrStandaloneDomFamily } from "./dom-capability-plan.js";
 
 /** The lib interfaces whose values are handles, by family; the table's `className`s are among them. */
 const LIB_HANDLE_INTERFACE_FAMILIES: ReadonlyMap<string, IrStandaloneDomFamily> = new Map([

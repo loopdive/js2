@@ -20,6 +20,10 @@ regression_tests:
   - tests/issue-8169-dom-program-certification.test.ts
   - tests/issue-4577-dom-module-storage-provenance.test.ts
   - tests/issue-3523-ir-calendar-retirement.test.ts
+# 2026-12-19 (#8169 review round 2): src/ir/integration.ts +1 line, the plan type now comes from the
+# type-only contract module dom-capability-plan.ts, certifyIrStandaloneDomProgram from dom-certification.ts.
+loc-budget-allow:
+  - src/ir/integration.ts
 import-cycles-allow:
   - codegen->ir: 304 # 2026-12-19 (#8169): calendar-codegen-planning.ts value-imports certifyIrStandaloneDomProgram from dom-certification.ts now that the single-source wrapper in dom-capability.ts is deleted (review finding 5); it was a type-only import before
 ---

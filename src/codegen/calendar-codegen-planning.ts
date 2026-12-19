@@ -3,7 +3,8 @@
 import { ts } from "../ts-api.js";
 import { irCapabilityImportFuncRef, irImportFuncRef } from "../ir/callable-bindings.js";
 import { sourceTouchesIrStandaloneDomSurface } from "../ir/dom-capability.js";
-import { certifyIrStandaloneDomProgram, type IrStandaloneDomCapabilityPlan } from "../ir/dom-certification.js";
+import type { IrStandaloneDomCapabilityPlan } from "../ir/dom-capability-plan.js";
+import { certifyIrStandaloneDomProgram } from "../ir/dom-certification.js";
 import {
   type IrHostDateGetterLoweringPlan,
   type IrHostDateSnapshotGetter,
@@ -26,10 +27,7 @@ import type { CodegenContext } from "./context/types.js";
 import { publishStandaloneDomStringBoundary } from "./dom-string-boundary.js";
 import { requireIrOverlayFunctionUnitId, type IrOverlayIdentityPlan } from "./ir-overlay-identity.js";
 import { ensureStandaloneClockCapabilityImport, STANDALONE_CLOCK_IMPORT_NAME } from "./standalone-clock-capability.js";
-import {
-  hasReservedStandaloneDomCallbackDispatch,
-  reserveStandaloneDomDirectCallbackDispatch,
-} from "./standalone-dom-callback-authority.js";
+import { reserveStandaloneDomDirectCallbackDispatch } from "./standalone-dom-callback-authority.js";
 
 /** Exact Calendar capability lifecycle shared by one compile driver. */
 export interface StandaloneCalendarPlanning {
@@ -206,21 +204,21 @@ function collectStandaloneDomCallbackAuthorityPlans(
     const visit = (node: ts.Node): void => {
       if (node !== statement.body && ts.isFunctionLike(node)) return;
       if (ts.isCallExpression(node) && domPlan.operation(node)?.importName === "HTMLElement_addEventListener") {
+        // The census certified this listener through the same resolver.
         const certified = certify(node);
-        if (certified) {
-          if (requireIrPlanningOwnerUnitId(identityContext, certified.callback) !== ownerUnitId) {
-            throw new Error("standalone DOM callback certification changed its exact terminal owner");
-          }
-          callbacks.set(certified.callback, {
-            ownerUnitId,
-            ownerName: owner.legacyMatchName,
-            signature: { params: [], returnType: null },
-            captureNames: certified.captureNames,
-            liftedOrdinal: liftedOrdinal++,
-            standaloneDomReusable: true,
-          });
-          return;
+        if (!certified) throw new Error("standalone DOM plan certified a listener the callback resolver refuses");
+        if (requireIrPlanningOwnerUnitId(identityContext, certified.callback) !== ownerUnitId) {
+          throw new Error("standalone DOM callback certification changed its exact terminal owner");
         }
+        callbacks.set(certified.callback, {
+          ownerUnitId,
+          ownerName: owner.legacyMatchName,
+          signature: { params: [], returnType: null },
+          captureNames: certified.captureNames,
+          liftedOrdinal: liftedOrdinal++,
+          standaloneDomReusable: true,
+        });
+        return;
       }
       ts.forEachChild(node, visit);
     };
@@ -263,12 +261,7 @@ function makeStandaloneCalendarPlanning(
         domPlans,
         identityContext ?? buildIdentityContext(),
       );
-      if (
-        !reserveStandaloneDomDirectCallbackDispatch(ctx, callbacks) ||
-        !hasReservedStandaloneDomCallbackDispatch(ctx, callbacks)
-      ) {
-        throw new Error(reservationFailure);
-      }
+      if (!reserveStandaloneDomDirectCallbackDispatch(ctx, callbacks)) throw new Error(reservationFailure);
       return ctx;
     },
     publishDomStringBoundary(): void {

@@ -22,51 +22,20 @@ import {
   exactDomFamily,
   isLibraryDeclaration,
   libInterfaceFamily,
-  type IrStandaloneDomFamily,
 } from "./dom-handle-family.js";
-
-/** How the provider receives one source argument; `nullish` is the omitted options slot. */
-type DomArgumentBoundary = "native-string" | "dom-handle" | "native-callback-zero-void" | "nullish";
-
-export type IrStandaloneDomOperation =
-  | {
-      readonly kind: "global-get";
-      readonly importName: DomCapabilityActionImportName<"global">;
-      readonly identifier: ts.Identifier;
-      readonly resultFamily: "Document";
-    }
-  | {
-      readonly kind: "member-get";
-      readonly importName: DomCapabilityActionImportName<"get">;
-      readonly access: ts.PropertyAccessExpression;
-      readonly receiverFamily: IrStandaloneDomFamily;
-      readonly resultFamily: IrStandaloneDomFamily;
-    }
-  | {
-      readonly kind: "member-set";
-      readonly importName: DomCapabilityActionImportName<"set">;
-      readonly assignment: ts.BinaryExpression;
-      readonly access: ts.PropertyAccessExpression;
-      readonly receiverFamily: IrStandaloneDomFamily;
-      /** This exact provider projects a native `$AnyString` at the boundary. */
-      readonly valueBoundary: "native-string";
-    }
-  | {
-      readonly kind: "member-call";
-      readonly importName: DomCapabilityActionImportName<"method">;
-      readonly call: ts.CallExpression;
-      readonly access: ts.PropertyAccessExpression;
-      readonly receiverFamily: IrStandaloneDomFamily;
-      readonly resultFamily: IrStandaloneDomFamily | null;
-      readonly argumentBoundaries: readonly DomArgumentBoundary[];
-    };
+import type {
+  IrStandaloneDomArgumentBoundary,
+  IrStandaloneDomFamily,
+  IrStandaloneDomOperation,
+} from "./dom-capability-plan.js";
+import { makeIrHostVoidCallbackResolver } from "./host-extern.js";
 
 /**
  * The argument ABI of each method row, which the table does not carry. The
  * mapped type makes a new method row add its entry here.
  */
 const METHOD_ARGUMENTS: {
-  readonly [N in DomCapabilityActionImportName<"method">]: readonly DomArgumentBoundary[];
+  readonly [N in DomCapabilityActionImportName<"method">]: readonly IrStandaloneDomArgumentBoundary[];
 } = Object.freeze({
   Document_createElement: Object.freeze(["native-string"] as const),
   Node_appendChild: Object.freeze(["dom-handle"] as const),
@@ -132,8 +101,7 @@ function memberIsDeclaredByRow(
 function resolvedCallIsDeclaredByRow(call: ts.CallExpression, row: DomMemberOp, checker: ts.TypeChecker): boolean {
   const declaration = checker.getResolvedSignature(call)?.getDeclaration();
   if (!declaration || !isLibraryDeclaration(declaration)) return false;
-  const name = "name" in declaration ? declaration.name : undefined;
-  return !!name && ts.isIdentifier(name) && name.text === row.member && isDeclaredByRow(declaration, row);
+  return isDeclaredByRow(declaration, row);
 }
 
 function exactAssignment(access: ts.PropertyAccessExpression): ts.BinaryExpression | undefined {
@@ -249,18 +217,26 @@ function setterOperation(
   return [[access, assignment], operation];
 }
 
+/**
+ * One argument of a certified call against its boundary. A callback fits only
+ * when the host-void callback resolver serves it: the callback dispatcher
+ * lowers exactly that population, so the plan never certifies a listener the
+ * dispatcher would drop (#8169).
+ */
 function argumentFits(
-  argument: ts.Expression | undefined,
-  boundary: DomArgumentBoundary,
+  call: ts.CallExpression,
+  index: number,
+  boundary: IrStandaloneDomArgumentBoundary,
   checker: ts.TypeChecker,
 ): boolean {
+  const argument = call.arguments[index];
   switch (boundary) {
     case "native-string":
       return isExactlyString(argument!, checker);
     case "dom-handle":
       return exactDomFamily(argument!, checker) === "HTMLElement";
     case "native-callback-zero-void":
-      return ts.isArrowFunction(argument!);
+      return makeIrHostVoidCallbackResolver(checker)(call)?.callback === argument;
     case "nullish":
       // The call's arity excludes the options slot, so it is always omitted.
       return true;
@@ -279,7 +255,7 @@ function methodOperation(
     !isPlainCall(call) ||
     call.arguments.length !== argumentBoundaries.filter((boundary) => boundary !== "nullish").length ||
     !resolvedCallIsDeclaredByRow(call, row, checker) ||
-    !argumentBoundaries.every((boundary, index) => argumentFits(call.arguments[index], boundary, checker))
+    !argumentBoundaries.every((boundary, index) => argumentFits(call, index, boundary, checker))
   ) {
     return undefined;
   }
@@ -308,7 +284,8 @@ function memberOperation(
   const receiver = access.expression;
   if (
     !row ||
-    !memberIsDeclaredByRow(access, row, checker) ||
+    // A call is checked by its resolved signature (`methodOperation`).
+    (row.action !== "method" && !memberIsDeclaredByRow(access, row, checker)) ||
     (receiverFamily === "Document" && !(ts.isIdentifier(receiver) && ambientDocumentSymbol(receiver, checker)))
   ) {
     return undefined;
