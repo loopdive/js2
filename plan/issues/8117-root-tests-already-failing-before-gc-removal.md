@@ -79,7 +79,7 @@ Drop the `it.fails` with each fix.
 - `tests/issue-3522-ir-recursive-closure-ownership.test.ts` (2)
 - `tests/issue-3522-nested-class-static.test.ts` (3)
 - `tests/issue-3523-ir-algorithms-retirement.test.ts` (3)
-- `tests/issue-3523-ir-calendar-retirement.test.ts` (7)
+- `tests/issue-3523-ir-calendar-retirement.test.ts` (6; #8169 flipped the source-level typed DOM ABI occupant to `it`)
 - `tests/issue-3523-module-init-discovery-static.test.ts` (5)
 - `tests/issue-3523-module-init-single-pass.test.ts` (2)
 - `tests/issue-3523-r4m1-string-module-storage.test.ts` (1)

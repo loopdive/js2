@@ -2,11 +2,9 @@
 
 import { ts } from "../ts-api.js";
 import { irCapabilityImportFuncRef, irImportFuncRef } from "../ir/callable-bindings.js";
-import {
-  makeIrStandaloneDomCapabilityPlan,
-  sourceTouchesIrStandaloneDomSurface,
-  type IrStandaloneDomCapabilityPlan,
-} from "../ir/dom-capability.js";
+import { sourceTouchesIrStandaloneDomSurface } from "../ir/dom-capability.js";
+import type { IrStandaloneDomCapabilityPlan } from "../ir/dom-capability-plan.js";
+import { certifyIrStandaloneDomProgram } from "../ir/dom-certification.js";
 import {
   type IrHostDateGetterLoweringPlan,
   type IrHostDateSnapshotGetter,
@@ -29,22 +27,17 @@ import type { CodegenContext } from "./context/types.js";
 import { publishStandaloneDomStringBoundary } from "./dom-string-boundary.js";
 import { requireIrOverlayFunctionUnitId, type IrOverlayIdentityPlan } from "./ir-overlay-identity.js";
 import { ensureStandaloneClockCapabilityImport, STANDALONE_CLOCK_IMPORT_NAME } from "./standalone-clock-capability.js";
-import {
-  hasReservedStandaloneDomCallbackDispatch,
-  reserveStandaloneDomCallbackDispatch,
-} from "./standalone-dom-callback-authority.js";
+import { reserveStandaloneDomDirectCallbackDispatch } from "./standalone-dom-callback-authority.js";
 
 /** Exact Calendar capability lifecycle shared by one compile driver. */
 export interface StandaloneCalendarPlanning {
   /**
    * Reserve direct callback authority at the existing pre-body boundary. The
    * unchanged context return lets the driver anchor this side effect directly
-   * in the declaration-compilation argument evaluation.
+   * in the declaration-compilation argument evaluation. It runs under IR-first
+   * too: selection may leave any callback owner to the direct front end.
    */
-  reserveDirectCallbacks(
-    identityContext: IrPlanningIdentityContext | undefined,
-    directBodiesWillEmit?: boolean,
-  ): CodegenContext;
+  reserveDirectCallbacks(identityContext: IrPlanningIdentityContext | undefined): CodegenContext;
   /** Publish the DOM boundary with the callback slot selected during planning. */
   publishDomStringBoundary(): void;
 }
@@ -60,7 +53,7 @@ export function planStandaloneDomCapability(
   sourceFile: ts.SourceFile,
 ): IrStandaloneDomCapabilityPlan | undefined {
   if (!supportsStandaloneCalendarCapabilities(ctx)) return undefined;
-  return makeIrStandaloneDomCapabilityPlan(checker, sourceFile);
+  return certifyIrStandaloneDomProgram(checker, [sourceFile]);
 }
 
 function standaloneClockCapabilityDemanded(
@@ -211,21 +204,21 @@ function collectStandaloneDomCallbackAuthorityPlans(
     const visit = (node: ts.Node): void => {
       if (node !== statement.body && ts.isFunctionLike(node)) return;
       if (ts.isCallExpression(node) && domPlan.operation(node)?.importName === "HTMLElement_addEventListener") {
+        // The census certified this listener through the same resolver.
         const certified = certify(node);
-        if (certified) {
-          if (requireIrPlanningOwnerUnitId(identityContext, certified.callback) !== ownerUnitId) {
-            throw new Error("standalone DOM callback certification changed its exact terminal owner");
-          }
-          callbacks.set(certified.callback, {
-            ownerUnitId,
-            ownerName: owner.legacyMatchName,
-            signature: { params: [], returnType: null },
-            captureNames: certified.captureNames,
-            liftedOrdinal: liftedOrdinal++,
-            standaloneDomReusable: true,
-          });
-          return;
+        if (!certified) throw new Error("standalone DOM plan certified a listener the callback resolver refuses");
+        if (requireIrPlanningOwnerUnitId(identityContext, certified.callback) !== ownerUnitId) {
+          throw new Error("standalone DOM callback certification changed its exact terminal owner");
         }
+        callbacks.set(certified.callback, {
+          ownerUnitId,
+          ownerName: owner.legacyMatchName,
+          signature: { params: [], returnType: null },
+          captureNames: certified.captureNames,
+          liftedOrdinal: liftedOrdinal++,
+          standaloneDomReusable: true,
+        });
+        return;
       }
       ts.forEachChild(node, visit);
     };
@@ -241,12 +234,9 @@ function collectMultiStandaloneDomCallbackAuthorityPlans(
 ): Map<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan> {
   const callbacks = new Map<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan>();
   for (const domPlan of domPlans) {
-    for (const [callback, plan] of collectStandaloneDomCallbackAuthorityPlans(
-      checker,
-      domPlan.sourceFile,
-      domPlan,
-      identityContext,
-    )) {
+    for (const [callback, plan] of domPlan.sourceFiles.flatMap((sourceFile) => [
+      ...collectStandaloneDomCallbackAuthorityPlans(checker, sourceFile, domPlan, identityContext),
+    ])) {
       if (callbacks.has(callback)) {
         throw new Error("standalone DOM callback certification repeated one exact multi-source callback node");
       }
@@ -264,19 +254,14 @@ function makeStandaloneCalendarPlanning(
   reservationFailure: string,
 ): StandaloneCalendarPlanning {
   return {
-    reserveDirectCallbacks(identityContext, directBodiesWillEmit = true): CodegenContext {
-      if (!directBodiesWillEmit || ctx.requiresStandaloneDomInteractionCapability !== true) return ctx;
+    reserveDirectCallbacks(identityContext): CodegenContext {
+      if (ctx.requiresStandaloneDomInteractionCapability !== true) return ctx;
       const callbacks = collectMultiStandaloneDomCallbackAuthorityPlans(
         checker,
         domPlans,
         identityContext ?? buildIdentityContext(),
       );
-      if (
-        !reserveStandaloneDomCallbackDispatch(ctx, callbacks) ||
-        !hasReservedStandaloneDomCallbackDispatch(ctx, callbacks)
-      ) {
-        throw new Error(reservationFailure);
-      }
+      if (!reserveStandaloneDomDirectCallbackDispatch(ctx, callbacks)) throw new Error(reservationFailure);
       return ctx;
     },
     publishDomStringBoundary(): void {
@@ -319,7 +304,7 @@ export function planMultiCalendar(
   const domPlans = sourceFiles
     .map((sourceFile) => planStandaloneDomCapability(ctx, checker, sourceFile))
     .filter((plan): plan is IrStandaloneDomCapabilityPlan => plan !== undefined);
-  const plannedSources = new Set(domPlans.map(({ sourceFile }) => sourceFile));
+  const plannedSources = new Set(domPlans.flatMap(({ sourceFiles }) => sourceFiles));
   const domAuthorityClosed = sourceFiles.every(
     (sourceFile) => !sourceTouchesIrStandaloneDomSurface(checker, sourceFile) || plannedSources.has(sourceFile),
   );
