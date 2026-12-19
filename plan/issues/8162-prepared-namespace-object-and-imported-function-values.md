@@ -27,7 +27,7 @@ Measured on the #8093 branch (main `b4e8d25a71` + #8093, Node 24, 2026-12-19):
 
 | driver | Node | branch |
 |---|---|---|
-| `Object.keys(ns).length` | equals Node's count | abort-body: `identifier "ns" is not in scope` |
+| `Object.keys(ns).length` | equals Node's count | abort-body: `identifier "ns" is not in scope`; on main `197afd8286` (base and branch alike) preparation overflows the stack (`Maximum call stack size exceeded`, an invariant error, not a refusal) |
 | `const g = ns.f; g()` | 10 | abort-body: `identifier "ns" is not in scope` |
 | `import { f }`, `const g = f; g()` | 10 | abort-body: `identifier "f" is not in scope` |
 | `ns["f"]()`, `ns?.f()`, `ns.missing`, `ns.x = 3` (TypeError) | 10, 10, 4, 2 | abort-body |

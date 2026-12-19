@@ -157,14 +157,17 @@ after identical, measured on the first revision): none reaches the driver, each 
 Checks:
 
 - `tests/issue-8093-prepared-import-binding-in-function-body.test.ts`: 13 tests, each result compared with Node's, or
-  the refusal named.
+  the refusal named. (`Object.keys(ns)` overflows the stack in preparation on main `197afd8286`, base and branch
+  alike; the test asserts only that it does not compile, #8162.)
 - test262 IR, standalone, base `b4e8d25a71` vs branch, both run here: `language/module-code` + `language/import` +
   `language/export` (624 rows): 201 → 201 passes, 0 verdict changes, one error text changed (`eval-export-dflt-expr-in.js` now refuses at
   planning, by the dropped-`export default` rule, instead of at lowering); ES5 sample (every 30th file of the edition, 300 rows): 280 → 280, 0 changes.
   Refusing an unread `export default` that awaits was measured too: it turned 12 passes of
   `module-code/top-level-await/syntax/export-dflt-assign-expr-await-expr-*` into compile errors, so the refusal leaves
   an expression the module-init cannot evaluate to #8161.
-- `check:prepared-bytes`: all 805 rows identical to base (748 binaries; both logs run here). Ordinary-pipeline standalone and wasi binaries of six programs (namespace call
+  After merging main `197afd8286`, rerun against that base: 624 rows 201 → 201 (0 verdict changes, the same one error
+  text), ES5 300 rows 280 → 280 (0 changes).
+- `check:prepared-bytes`: all 805 rows identical to base (748 binaries; both logs run here, before and after merging main `197afd8286`). Ordinary-pipeline standalone and wasi binaries of six programs (namespace call
   and read, default import, top-level namespace call, `export *` call, `export default make()`, a class program):
   byte-identical to base.
 - `check:ir-fallbacks`: OK. Nearby Prepared tests (19 files: module homes, class values, export carriers,
