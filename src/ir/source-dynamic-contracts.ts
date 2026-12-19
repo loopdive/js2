@@ -94,7 +94,7 @@ import {
   functionName,
   type ValueDeclaration,
 } from "./function-declaration-values.js";
-import { primitiveSignature, promiseFulfillment } from "../frontend/function-export-signature.js";
+import { primitiveSignature } from "../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
 import { materializesStableArguments, readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
@@ -122,7 +122,6 @@ type Signature = { readonly params: readonly IrType[]; readonly returnType: IrTy
 type SourcePolicy = Pick<RuntimeManifestPolicy, "backend" | "target" | "stringConst">;
 /** The policy a declaration's lane is decided under: with whether the host calls a declaration (its export leaves). */
 type LanePolicy = SourcePolicy & { readonly hostCalled: (declaration: ts.FunctionDeclaration) => boolean };
-type DynamicLane = "host-async" | "native" | undefined;
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
 /**
@@ -180,16 +179,16 @@ export const stringTypedOf =
     mayBeString(checker.getTypeAtLocation(node));
 
 /**
- * The lane of `declaration`'s contracts. The native lane is for functions no host calls: an `export` modifier
- * (also `export default`) leaves it here, unless (#7833) the export is the declaration's function value or (#8050)
- * the export does not leave the program. A function exported by name (`export { f }`) keeps the native contract, and
- * the presentation's export join refuses it unless its export is its value, since its slots are not the host's.
+ * Whether `declaration`'s contracts are on the native lane, which is for synchronous functions no host calls: an
+ * `export` modifier (also `export default`) leaves it here, unless (#7833) the export is the declaration's function
+ * value or (#8050) the export does not leave the program. A function exported by name (`export { f }`) keeps the
+ * native contract, and the presentation's export join refuses it unless its export is its value, since its slots are
+ * not the host's.
  */
-function dynamicLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): DynamicLane {
-  if (policy.backend !== "wasmgc") return undefined;
-  if (hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return policy.target === "host" ? "host-async" : undefined;
+function nativeContractLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): boolean {
+  if (policy.backend !== "wasmgc" || hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return false;
   const hostCalled = declaration !== undefined && policy.hostCalled(declaration);
-  return policy.target === "standalone" && !hostCalled ? "native" : undefined;
+  return policy.target === "standalone" && !hostCalled;
 }
 
 function hasModifier(
@@ -200,7 +199,7 @@ function hasModifier(
 }
 
 /**
- * The dynamic (or host Promise) contract of a parameter, if its lane admits one; natively also an unannotated one.
+ * The dynamic contract of a parameter, if its lane admits one: an annotated `any`, or an unannotated parameter.
  * (#7354 W2) Only a syntactic annotation types a parameter natively (`syntacticAnnotation`); a JSDoc `@param` is a
  * comment (#7667). Provenance asks it of a parameter read.
  */
@@ -210,46 +209,29 @@ function sourceDynamicParameter(
   declaration: ts.FunctionDeclaration,
   parameter: ts.ParameterDeclaration,
 ): IrType | undefined {
-  const lane = dynamicLane(policy, declaration);
+  if (!nativeContractLane(policy, declaration)) return undefined;
   const annotation = syntacticAnnotation(parameter);
-  if (annotation === undefined) return lane === "native" ? { kind: "dynamic" } : undefined;
-  if (annotatedAny(checker, annotation)) return lane ? checkerAny(checker, parameter.name) : undefined;
-  if (lane !== "host-async") return undefined;
-  // Preserve logical any independently of a typed Promise's host callable carrier.
-  for (const type of [checker.getTypeFromTypeNode(annotation), checker.getTypeAtLocation(parameter.name)]) {
-    const fulfillment = promiseFulfillment(checker, type);
-    if (!fulfillment || (fulfillment.flags & ts.TypeFlags.NumberLike) === 0) return undefined;
-  }
-  return { kind: "val", val: { kind: "externref" } };
+  if (annotation === undefined) return { kind: "dynamic" };
+  return annotatedAny(checker, annotation) ? checkerAny(checker, parameter.name) : undefined;
 }
 
-/**
- * The dynamic result contract: `Promise<any>` on a host async frame; natively an annotated `any`, or an
- * unannotated result the checker cannot vouch for.
- */
+/** The dynamic result contract on the native lane: an annotated `any`, or an unannotated result the checker cannot vouch for. */
 function sourceDynamicResult(
   checker: ts.TypeChecker,
   policy: LanePolicy,
   declaration: ts.FunctionDeclaration,
   carries: Carries,
 ): IrType | undefined {
-  const lane = dynamicLane(policy, declaration);
+  if (!nativeContractLane(policy, declaration)) return undefined;
   const signature = checker.getSignatureFromDeclaration(declaration);
-  if (!lane || !signature) return undefined;
-  const any = checker.getAnyType();
-  const result = checker.getReturnTypeOfSignature(signature);
-  if (lane === "native") {
-    // The producer refuses a declaration without a body before it asks for a contract.
-    const annotation = syntacticAnnotation(declaration);
-    const dynamic = annotation
-      ? annotatedAny(checker, annotation) && result === any
-      : uncheckedResult(declaration.body!, result === any, carries);
-    return dynamic ? { kind: "dynamic" } : undefined;
-  }
-  if (promiseFulfillment(checker, result) !== any) return undefined;
-  if (declaration.type && promiseFulfillment(checker, checker.getTypeFromTypeNode(declaration.type)) !== any)
-    return undefined;
-  return { kind: "dynamic" };
+  if (!signature) return undefined;
+  const resultIsAny = checker.getReturnTypeOfSignature(signature) === checker.getAnyType();
+  // The producer refuses a declaration without a body before it asks for a contract.
+  const annotation = syntacticAnnotation(declaration);
+  const dynamic = annotation
+    ? annotatedAny(checker, annotation) && resultIsAny
+    : uncheckedResult(declaration.body!, resultIsAny, carries);
+  return dynamic ? { kind: "dynamic" } : undefined;
 }
 
 /**
@@ -263,7 +245,7 @@ function sourceBooleanResult(
   declaration: ts.FunctionDeclaration,
 ): IrType | undefined {
   const signature = checker.getSignatureFromDeclaration(declaration);
-  return dynamicLane(policy, declaration) === "native" &&
+  return nativeContractLane(policy, declaration) &&
     declaration.type === undefined &&
     signature !== undefined &&
     (checker.getReturnTypeOfSignature(signature).flags & ts.TypeFlags.BooleanLike) !== 0
@@ -281,9 +263,7 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
       ts.isFunctionDeclaration(expression) ||
       ts.isArrowFunction(expression) ||
       objectMember) &&
-    !(
-      objectClosure && dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native"
-    ) &&
+    !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
     (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
     !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
@@ -1168,7 +1148,7 @@ function returnLands(
   }
   return (
     ts.isFunctionDeclaration(owner) &&
-    dynamicLane(policy, owner) === undefined &&
+    !nativeContractLane(policy, owner) &&
     primitiveSignature(checker, owner)?.result === "number"
   );
 }
