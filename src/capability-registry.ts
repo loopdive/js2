@@ -3,12 +3,8 @@
 import type { HostImportInventoryEntry } from "./host-import-policy.js";
 import type { WasmModule, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
-import {
-  DOM_CAPABILITY_IMPORTS,
-  DOM_CAPABILITY_PERMISSIONS,
-  DOM_INTERACTION_CAPABILITY_IMPORTS,
-  DOM_INTERACTION_CAPABILITY_PERMISSIONS,
-} from "./dom-capability-contract.js";
+import { domCapabilityImportContracts } from "./dom-capability-contract.js";
+import { DOM_CAPABILITY_HEADERS, type DomCapabilityId } from "./shared/contracts/dom-capability-ops.js";
 
 export type CapabilityProviderId = "js-host" | "wasi-preview1" | "node" | "embedder";
 
@@ -104,14 +100,24 @@ const capability = (
   id: string,
   permissions: readonly string[],
   providers: readonly CapabilityProviderDefinition[],
+  abiVersion: PlatformCapabilityDefinition["abiVersion"] = 1,
 ): PlatformCapabilityDefinition =>
   Object.freeze({
     id,
     abiNamespace: `js2wasm:capability/${id}`,
-    abiVersion: 1 as const,
+    abiVersion,
     permissions: Object.freeze([...permissions]),
     providers: Object.freeze([...providers]),
   });
+
+/** A DOM capability's header and closed embedder import contract come from the operation table. */
+const domCapability = (id: DomCapabilityId): PlatformCapabilityDefinition =>
+  capability(
+    id,
+    DOM_CAPABILITY_HEADERS[id].permissions,
+    [provider("embedder", ["none"], "env", domCapabilityImportContracts(id), true)],
+    DOM_CAPABILITY_HEADERS[id].version,
+  );
 
 const TIMER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract[] = Object.freeze([
   Object.freeze({
@@ -180,12 +186,8 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
     ["timers:schedule"],
     [provider("embedder", ["none", "unknown"], "env", TIMER_PROVIDER_IMPORTS)],
   ),
-  dom: capability("dom", DOM_CAPABILITY_PERMISSIONS, [
-    provider("embedder", ["none"], "env", DOM_CAPABILITY_IMPORTS, true),
-  ]),
-  "dom-interaction": capability("dom-interaction", DOM_INTERACTION_CAPABILITY_PERMISSIONS, [
-    provider("embedder", ["none"], "env", DOM_INTERACTION_CAPABILITY_IMPORTS, true),
-  ]),
+  dom: domCapability("dom"),
+  "dom-interaction": domCapability("dom-interaction"),
 });
 
 function valTypeName(type: ValType): string {

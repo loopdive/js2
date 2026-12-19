@@ -3,59 +3,46 @@
 import type { ImportDescriptor } from "./index.js";
 
 import {
-  DOM_CAPABILITY_HEADERS,
   DOM_CAPABILITY_IMPORT_NAMES,
   DOM_INTERACTION_IMPORT_NAMES,
   domCapabilityOps,
   type DomCapabilityId,
   type DomCapabilityImportName,
-  type DomCapabilityOp,
 } from "./shared/contracts/dom-capability-ops.js";
 
 export { DOM_CAPABILITY_IMPORT_NAMES, DOM_INTERACTION_IMPORT_NAMES };
 
 /** Exact standalone embedder ABI for the bounded DOM subtree capability. */
-export const DOM_CAPABILITY_ID = "dom" as const;
-export const DOM_CAPABILITY_PERMISSIONS = DOM_CAPABILITY_HEADERS.dom.permissions;
+export const DOM_CAPABILITY_ID = "dom" satisfies DomCapabilityId;
+/** Optional Calendar interaction ABI; base dom@1 remains unchanged. */
+export const DOM_INTERACTION_CAPABILITY_ID = "dom-interaction" satisfies DomCapabilityId;
 
-interface DomImportContract<N extends DomCapabilityImportName> {
-  readonly name: N;
+interface DomImportContract {
+  readonly name: DomCapabilityImportName;
   readonly kind: "func";
   readonly params: readonly string[];
   readonly results: readonly string[];
 }
 
-export type DomCapabilityImportContract = DomImportContract<DomCapabilityImportName<"dom">>;
-
-function importContracts<R extends DomCapabilityOp>(ops: readonly R[]): readonly DomImportContract<R["importName"]>[] {
+/** One capability's frozen provider import contracts, in published order. */
+export function domCapabilityImportContracts(capability: DomCapabilityId): readonly DomImportContract[] {
   return Object.freeze(
-    ops.map(({ importName, params, results }) =>
+    domCapabilityOps(capability).map(({ importName, params, results }) =>
       Object.freeze({ name: importName, kind: "func" as const, params, results }),
     ),
   );
 }
 
-export const DOM_CAPABILITY_IMPORTS = importContracts(domCapabilityOps("dom"));
-
-/** Frozen optional Calendar interaction ABI; base dom@1 remains unchanged. */
-export const DOM_INTERACTION_CAPABILITY_ID = "dom-interaction" as const;
-export const DOM_INTERACTION_CAPABILITY_PERMISSIONS = DOM_CAPABILITY_HEADERS["dom-interaction"].permissions;
-
-export type DomInteractionImportContract = DomImportContract<DomCapabilityImportName<"dom-interaction">>;
-
-export const DOM_INTERACTION_CAPABILITY_IMPORTS = importContracts(domCapabilityOps("dom-interaction"));
-
-// Authority checks must never depend on a caller-mutable collection. The
-// exported tuple above is useful for manifests/tests; this private membership
-// table is the only source used by the runtime/codegen guards.
+// Authority checks must never depend on a caller-mutable collection: these
+// private membership sets, not the exported name lists, back the guards.
 const DOM_CAPABILITY_IMPORT_NAME_SET: ReadonlySet<string> = new Set(DOM_CAPABILITY_IMPORT_NAMES);
 const DOM_INTERACTION_IMPORT_NAME_SET: ReadonlySet<string> = new Set(DOM_INTERACTION_IMPORT_NAMES);
 
-export function isDomCapabilityImportName(name: string): name is DomCapabilityImportContract["name"] {
+export function isDomCapabilityImportName(name: string): name is DomCapabilityImportName<"dom"> {
   return DOM_CAPABILITY_IMPORT_NAME_SET.has(name);
 }
 
-export function isDomInteractionImportName(name: string): name is DomInteractionImportContract["name"] {
+export function isDomInteractionImportName(name: string): name is DomCapabilityImportName<"dom-interaction"> {
   return DOM_INTERACTION_IMPORT_NAME_SET.has(name);
 }
 

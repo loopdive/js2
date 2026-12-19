@@ -42,8 +42,9 @@ the registry entries already read the contract lists.
   - `DOM_CAPABILITY_HEADERS`: per capability, its ABI version and ordered permission list;
   - `DOM_CAPABILITY_OPS`: one frozen row per operation with capability id, Wasm import name, descriptor class (`null`
     for the declared global `document`), action (`global`/`get`/`set`/`method`), member, params, results, string
-    sites (param indices that carry a native string), permission. The descriptor arity is `params.length`, so it
-    is not stored twice;
+    argument (`stringArg`: the argument that carries a native string). The descriptor arity is `params.length`, so
+    it is not stored twice. (The first draft also had a per-row `permission` column; no code read it, so the
+    review round dropped it.)
   - `domCapabilityOps(id)`, `DOM_CAPABILITY_IMPORT_NAMES`, `DOM_INTERACTION_IMPORT_NAMES`, and the
     `DomCapabilityImportName<id>` type.
 - **Derived.**
@@ -66,7 +67,7 @@ the registry entries already read the contract lists.
 
 ## Result
 
-- Regression test: `tests/issue-8156-dom-capability-op-table.test.ts` (4 tests). It checks that the contract and IR
+- Regression test: `tests/issue-8156-dom-capability-op-table.test.ts` (4 tests; 3 after the review round, below). It checks that the contract and IR
   name lists, the registry providers and permissions, and the descriptor checks all equal the table, and that each
   row's permission and string sites fit its header and signature.
 - `src/` net LOC: +156 / -167 = **-11** (new module 81 lines).
@@ -87,3 +88,26 @@ the registry entries already read the contract lists.
   the Calendar binaries and the adapter manifest equal a build of that main, `check:prepared-bytes` equals that
   main's, and `issue-4398-capability-registry` (22/22) and `issue-4577-standalone-clock-capability` (23/23) now
   pass on both, with the DOM tests above still passing.
+
+### Review round (fresh-context review: PASS WITH NITS, 2026-12-19)
+
+- Every table column now has a `src/` reader: the header `version` and `permissions` feed the registry
+  (`domCapability(id)` in `src/capability-registry.ts`), `stringArg` derives the runtime's
+  `DomCapabilityStringSite` type, the rest feed the contract lists and descriptor keys. The per-row `permission`
+  column had no reader and is gone.
+- Derived types: the IR operation's `importName` fields are `DomCapabilityActionImportName<"get">` etc.; the
+  runtime's `DomCapabilityImports`/`DomInteractionImports` are key-checked against the table (a missing or extra
+  key is a type error, checked with a probe); the runtime's own `DomCapabilityImportName`/`DomInteractionImportName`
+  aliases and the contract's `DomCapabilityImportContract`/`DomInteractionImportContract`,
+  `DOM_CAPABILITY_IMPORTS`, `DOM_INTERACTION_CAPABILITY_IMPORTS` and the two `*_PERMISSIONS` exports are replaced
+  by `domCapabilityImportContracts(id)` and the shared types. `DOM_CAPABILITY_OPS` is module-private.
+- The regression test now pins a literal snapshot of the ten published imports (name, params, results, descriptor
+  intent) and the two headers, without casts (3 tests).
+- `src/` net LOC vs main `b4e8d25a71`: +232 / -235 = **-3**.
+- Calendar binaries, import list and adapter-manifest hash: identical to before the round (which equalled main);
+  `check:prepared-bytes` identical.
+- Tests: new test 3/3; `dom-capability-adapter` 3/3, `issue-4398-capability-registry` 22/22, all four
+  `issue-4577-*` files (59/59), `issue-3522-ir-builtins-retirement` 7/7, `issue-3523-ir-calendar-retirement`
+  14/14, `issue-4576-ir-ascii-case-selection` 1/1, `playground-example` 1/1. The other 33 `issue-3522-*`/
+  `issue-3523-*` files: 395/402; the same 7 tests (`super-accessor` 4, `private-method-call-sites` 2,
+  `module-init-discovery-static` 1) fail on a main `b4e8d25a71` worktree.

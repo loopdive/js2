@@ -11,32 +11,34 @@ import { buildIrUnitInventory, terminalIrUnitsForSource } from "./identity.js";
 import {
   DOM_CAPABILITY_IMPORT_NAMES,
   DOM_INTERACTION_IMPORT_NAMES,
+  type DomCapabilityActionImportName,
   type DomCapabilityImportName,
 } from "../shared/contracts/dom-capability-ops.js";
 
+/**
+ * The checker class a certified receiver or result has. Not the table's ABI
+ * receiver family: `el.innerHTML` certifies an `HTMLElement` receiver for the
+ * `Element_set_innerHTML` import.
+ */
 type IrStandaloneDomClassName = "Document" | "HTMLElement" | "CSSStyleDeclaration";
 
 export type IrStandaloneDomOperation =
   | {
       readonly kind: "global-get";
-      readonly importName: "global_document";
+      readonly importName: DomCapabilityActionImportName<"global">;
       readonly identifier: ts.Identifier;
       readonly resultClass: "Document";
     }
   | {
       readonly kind: "member-get";
-      readonly importName: "Document_get_body" | "HTMLElement_get_style";
+      readonly importName: DomCapabilityActionImportName<"get">;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverClass: "Document" | "HTMLElement";
       readonly resultClass: "HTMLElement" | "CSSStyleDeclaration";
     }
   | {
       readonly kind: "member-set";
-      readonly importName:
-        | "Element_set_innerHTML"
-        | "Element_set_textContent"
-        | "CSSStyleDeclaration_set_cssText"
-        | "CSSStyleDeclaration_set_background";
+      readonly importName: DomCapabilityActionImportName<"set">;
       readonly assignment: ts.BinaryExpression;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverClass: "HTMLElement" | "CSSStyleDeclaration";
@@ -45,7 +47,7 @@ export type IrStandaloneDomOperation =
     }
   | {
       readonly kind: "member-call";
-      readonly importName: "Document_createElement" | "Node_appendChild" | "HTMLElement_addEventListener";
+      readonly importName: DomCapabilityActionImportName<"method">;
       readonly call: ts.CallExpression;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverClass: "Document" | "HTMLElement";
