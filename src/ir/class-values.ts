@@ -16,7 +16,7 @@ import { ts } from "../ts-api.js";
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { propertyKeyFunctionName } from "../shared/named-evaluation.js";
-import { irIntrinsicFuncRef } from "./callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import { newTargetContract } from "./this-binding.js";
 import { isClassGeneratorMethod } from "./generator-selection.js";
@@ -27,13 +27,16 @@ import {
 } from "./function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
+import type { DynamicPatternHost } from "./dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
+import { KEY_FUNCTION_NAME_HELPER, PROPERTY_KEY_HELPER } from "./program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "./select.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const EXTERNAL = irVal({ kind: "externref" });
 const NUMBER = irVal({ kind: "f64" });
 const BOOLEAN = irVal({ kind: "i32", boolean: true });
+const STRING: IrType = Object.freeze({ kind: "string" });
 
 /**
  * A class member whose code is a unit of its own here: a method, an accessor or the constructor, with a body. The
@@ -73,8 +76,8 @@ export interface ClassValueResolver {
   sourceCallableUnit?(declaration: SourceCallableUnit["declaration"]): SourceCallableUnit;
 }
 
-/** The slice of the lowering context a class value is made in. */
-export interface ClassValueHost extends FunctionValueHost {
+/** The slice of the lowering context a class value is made in: (#8159) its computed keys lower in the class's scope. */
+export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
     LaneResolver & {
@@ -91,7 +94,7 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
   const b = cx.builder;
   const classValue = emitSourceCallableObject(cx, unitOf(node));
   const elements = node.members.filter(
-    (member): member is Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration> =>
+    (member): member is ClassElementDeclaration =>
       isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member),
   );
   const isStatic = (member: ts.ClassElement) => (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
@@ -106,10 +109,48 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
   for (const member of elements) {
     const home = homes[isStatic(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
-    defineElement(b, home, propertyKeyFunctionName(member.name)!, field, emitSourceCallableObject(cx, unitOf(member)));
+    const key = elementKey(cx, member);
+    defineElement(b, home, key.value, field, emitSourceCallableObject(cx, unitOf(member), key.functionName));
   }
   return classValue;
 }
+
+type ClassElementDeclaration = Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration>;
+
+/**
+ * The expression a computed key evaluates; none for a key that evaluates nothing: a name, or a computed string or
+ * numeric literal. Syntactic on purpose: `[('x')]` and `[-1]` are evaluated as any other expression.
+ */
+export function evaluatedKey(name: ts.PropertyName): ts.Expression | undefined {
+  if (!ts.isComputedPropertyName(name)) return undefined;
+  const { expression } = name;
+  const literal =
+    ts.isStringLiteral(expression) || ts.isNumericLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression);
+  return literal ? undefined : expression;
+}
+
+/**
+ * An element's property key, as the realm's define takes it, and (#8159) for a computed key the key's part of the name
+ * SetFunctionName gives the element's function (§10.2.9; `emitFunctionObjectInit` adds an accessor's prefix). A
+ * literal key is its text, and
+ * the function keeps its own name. A computed key is evaluated here, in element order, and converted once
+ * (§13.2.5.4 ComputedPropertyName: ToPropertyKey, `PROPERTY_KEY_HELPER`), before the element's function exists.
+ */
+function elementKey(
+  cx: ClassValueHost,
+  member: ClassElementDeclaration,
+): { readonly value: IrValueId; readonly functionName?: IrValueId } {
+  const b = cx.builder;
+  const computed = evaluatedKey(member.name);
+  if (!computed) return { value: text(b, propertyKeyFunctionName(member.name)!) };
+  const key = b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [cx.lowerDynamic(computed)], DYNAMIC)!;
+  return {
+    value: b.emitCoerceToExternref(key),
+    functionName: b.emitCall(irRuntimeFuncRef(KEY_FUNCTION_NAME_HELPER), [key], STRING)!,
+  };
+}
+
+const text = (b: IrFunctionBuilder, value: string) => b.emitCoerceToExternref(b.emitStringConst(value));
 
 /**
  * DefinePropertyOrThrow(`home`, `key`, descriptor) of a class element (§10.2.8 DefineMethodProperty; §15.4.5 for an
@@ -121,25 +162,24 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
 function defineElement(
   b: IrFunctionBuilder,
   home: IrValueId,
-  key: string,
+  key: IrValueId,
   field: "value" | "get" | "set",
   callable: IrValueId,
 ): void {
-  const text = (value: string) => b.emitCoerceToExternref(b.emitStringConst(value));
   const flag = (value: boolean) =>
     b.emitCoerceToExternref(b.emitBox(b.emitConst({ kind: "bool", value }, BOOLEAN), irDynamic(JS_TAG_IDS.Boolean)));
   const attributes = b.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], EXTERNAL)!;
   const attribute = (name: string, value: IrValueId) =>
     b.emitCall(
       irIntrinsicFuncRef("js.object.define-data"),
-      [attributes, text(name), value, b.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, NUMBER)],
+      [attributes, text(b, name), value, b.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, NUMBER)],
       null,
     );
   attribute(field, b.emitCoerceToExternref(callable));
   attribute("enumerable", flag(false));
   attribute("configurable", flag(true));
   if (field === "value") attribute("writable", flag(true));
-  b.emitCall(irIntrinsicFuncRef("js.object.descriptor-define"), [home, text(key), attributes], null);
+  b.emitCall(irIntrinsicFuncRef("js.object.descriptor-define"), [home, key, attributes], null);
 }
 
 /**

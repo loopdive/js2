@@ -111,6 +111,19 @@ export function toPropertyKey(
 }
 
 /**
+ * `PROPERTY_KEY_HELPER(value)`: (#8159) {@link toPropertyKey} of `value` into the call's result, which holds a string
+ * or a Symbol.
+ */
+export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const result = instr.result!;
+  b.kinds.learn(
+    result,
+    b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind)),
+  );
+  return toPropertyKey(b, instr, instr.args[0]!, result);
+}
+
+/**
  * The `in` operator's steps after its operands: a TypeError for a receiver that is no object, else
  * {@link hasProperty}. Neither reads a property or converts the key of a primitive receiver.
  */
