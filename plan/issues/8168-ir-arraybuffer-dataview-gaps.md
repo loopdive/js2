@@ -92,16 +92,25 @@ Acceptance:
 
 ## Result
 
-Census (Prepared, standalone, `--harness real`), base main ab39d8638 vs this branch, same files:
+Census (Prepared, standalone, `--harness real`, 2026-12-19), base main ab39d8638 (`/home/user/wt-base`) vs this branch
+after the review fixes and the merge of main f9ceb4379, same files:
 
 | Set | Files | Base pass | Branch pass | Pass → not pass |
 | --- | --- | --- | --- | --- |
-| Lane subset (above) | 298 | 185 | 238 | 0 |
-| ES5 sample (`/home/user/lanes/s5.txt`, base `w13/s5-base.jsonl`) | 1,200 | 991 | 1,000 | 0 |
+| Lane subset (above) | 298 | 185 | 248 | 0 |
+| ES5 sample (`/home/user/lanes/s5.txt`, base `w13/s5-base.jsonl`) | 1,200 | 991 | 1,016 | 0 |
 
-All 39 detach files and 13 of the 14 `isView` files pass; `isView/prop-desc.js` still needs `verifyProperty` on an
+The branch numbers include what main gained between ab39d8638 and f9ceb4379 (before the merge: 238 and 1,000). All 39
+detach files and 13 of the 14 `isView` files pass; `isView/prop-desc.js` still needs `verifyProperty` on an
 identity-only constructor. Prepared proving programs (`scripts/prepared-byte-identity.mts`, 805 programs): identical on
-base and branch.
+main f9ceb4379 and the branch. The legacy standalone pipeline, with the changed Test262 runtime: the same verdict on
+main and the branch for 93 files (the 53 subset files that detach and 40 ES5 sample files).
+
+Adversarial review (fresh context): FIX-FIRST, resolved in this PR: the property name `__detached__` no longer
+detaches (a private host entry does); `slice`/`fill` test the bounds after their conversions; one detached-buffer
+message; one source for a buffer constructor's statics; the detach contract has no result; `typed-array-count`'s 0
+explained. Pre-existing aborts it found (own keys of a TypedArray, its `toString`, an inline `{valueOf}` argument) are
+#8174.
 
 Not done, next slices:
 
