@@ -345,3 +345,21 @@ Checks:
 - test262 IR standalone, base main `80b3ebe1a2` vs branch, both run here: module-code + import + export (624 rows)
   201 → 201, 0 pass → not-pass; ES5 sample (300 rows) 281 → 281, 0 changes.
 - `check:prepared-bytes`: 805 rows identical to main `80b3ebe1a2`. `check:ir-fallbacks`: OK. Ratchet chain: OK.
+
+## Merge-queue fixes (2026-12-19, base main `f9ceb4379d`)
+
+The merge group failed `quality` on two gates this change caused:
+
+- **compiler-boundaries** (`unclassified-module`): the two new files had no row in
+  `scripts/compiler-boundaries.json`. Both are now `mixed-needs-split` with destination `frontend-ts`, next to
+  `src/ir/module-init-vars.ts`: they read only the TypeScript AST.
+- **import-cycles** (`twoWayDirEdges[codegen->ir]` 303 → 304): the new value edge was
+  `codegen/multi-prepared-callable-orchestration.ts -> ir/module-export-resolution.ts`. The fix removes it with no
+  grant: `BuildIrProgramCallableBindingGraphInput.moduleExports` is now optional. `program-source.ts` passes the
+  instance its lowering shares, and the codegen caller leaves it out, so the graph resolves the same `sourceFiles`
+  itself.
+
+The `issue-tests-pinned` failures in the same run were already there:
+`tests/issue-1712-capture-closure-dispatch.test.ts` (3) and `tests/issue-3520-closure-host-bridge-abi.test.ts` (2)
+fail the same way on plain main `f9ceb4379d`, run locally, and in the merge group of #8260 (job 155674778176), which
+then landed.

@@ -12,7 +12,7 @@ import { createIrBindingId, type IrBindingId, type IrSourceId, type IrUnitId } f
 import type { IrTerminalUnitRecord } from "./identity.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
-import { symbolAt, type ModuleExports } from "./module-export-resolution.js";
+import { createModuleExports, symbolAt, type ModuleExports } from "./module-export-resolution.js";
 import { resolveNamespaceMemberFunctionTarget } from "./imported-functions.js";
 export type { IrProgramCallableBindingKind, IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 
@@ -38,9 +38,14 @@ export interface BuildIrProgramCallableBindingGraphInput {
   readonly checker: ts.TypeChecker;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly identityContext: IrPlanningIdentityContext;
-  /** (#8093) The program's export resolution (`createModuleExports`), which chooses a namespace member call's callee. */
-  readonly moduleExports: ModuleExports;
+  /**
+   * (#8093) The program's export resolution, which chooses a namespace member call's callee. The Prepared program
+   * passes the instance its lowering shares; when omitted the graph resolves `sourceFiles` itself.
+   */
+  readonly moduleExports?: ModuleExports;
 }
+
+type CallableGraphInput = BuildIrProgramCallableBindingGraphInput & { readonly moduleExports: ModuleExports };
 
 export type IrProgramCallableBindingInvariantCode =
   | "source-set-mismatch"
@@ -187,7 +192,7 @@ interface CallableGraphUseIndex {
 }
 
 function buildCallableGraphSourceMaps(
-  input: BuildIrProgramCallableBindingGraphInput,
+  input: CallableGraphInput,
   sourceFiles: ReadonlySet<ts.SourceFile>,
 ): CallableGraphSourceMaps {
   const inventorySources = input.identityContext.inventory.sources;
@@ -256,7 +261,7 @@ function makeCallableGraphDeAlias(checker: ts.TypeChecker): (symbol: ts.Symbol |
 }
 
 function collectCallableGraphPopulation(
-  input: BuildIrProgramCallableBindingGraphInput,
+  input: CallableGraphInput,
   maps: CallableGraphSourceMaps,
   deAlias: (symbol: ts.Symbol | undefined) => ts.Symbol | undefined,
 ): CallableGraphPopulation {
@@ -449,7 +454,7 @@ function makeCallableForSymbol(
 }
 
 function collectCallableAliasDrafts(
-  input: BuildIrProgramCallableBindingGraphInput,
+  input: CallableGraphInput,
   maps: CallableGraphSourceMaps,
   checker: ts.TypeChecker,
   callableByDeclaration: ReadonlyMap<ts.FunctionDeclaration, SourceCallable>,
@@ -727,7 +732,7 @@ function buildCallableAliasIndex(
 }
 
 function collectCallableGraphUses(
-  input: BuildIrProgramCallableBindingGraphInput,
+  input: CallableGraphInput,
   maps: CallableGraphSourceMaps,
   callableByUnitId: ReadonlyMap<IrUnitId, SourceCallable>,
   callableForSymbol: (symbol: ts.Symbol | undefined) => SourceCallable | undefined,
@@ -823,7 +828,7 @@ function collectCallableGraphUses(
 }
 
 function finalizeCallableGraph(
-  input: BuildIrProgramCallableBindingGraphInput,
+  input: CallableGraphInput,
   finalRecords: readonly IrProgramCallableBindingRecord[],
   useIndex: CallableGraphUseIndex,
 ): IrProgramCallableBindingGraph {
@@ -860,8 +865,10 @@ function finalizeCallableGraph(
 
 /** Build a structural, immutable callable graph for one exact source census. */
 export function buildIrProgramCallableBindingGraph(
-  input: BuildIrProgramCallableBindingGraphInput,
+  request: BuildIrProgramCallableBindingGraphInput,
 ): IrProgramCallableBindingGraph {
+  const moduleExports = request.moduleExports ?? createModuleExports(request.checker, request.sourceFiles);
+  const input: CallableGraphInput = { ...request, moduleExports };
   const sourceFiles = new Set(input.sourceFiles);
   const maps = buildCallableGraphSourceMaps(input, sourceFiles);
   const deAlias = makeCallableGraphDeAlias(input.checker);

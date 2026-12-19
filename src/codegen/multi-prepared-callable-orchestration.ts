@@ -25,7 +25,6 @@ import {
   type IrProgramCallableUse,
 } from "../ir/program-callable-bindings.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import { createModuleExports } from "../ir/module-export-resolution.js";
 import { effectiveIrParamTypeNode, irClosureSignatureFromFunctionTypeNode, type IrSelection } from "../ir/select.js";
 import { ts } from "../ts-api.js";
 import type { CodegenContext, CodegenError, CodegenOptions } from "./context/types.js";
@@ -176,7 +175,6 @@ export function initializeIrProgramCallableBindingGraph(
     checker: multiAst.checker,
     sourceFiles: multiAst.sourceFiles,
     identityContext,
-    moduleExports: createModuleExports(multiAst.checker, multiAst.sourceFiles),
   });
 }
 
