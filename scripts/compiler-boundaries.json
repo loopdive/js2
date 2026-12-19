@@ -13260,7 +13260,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/calendar-selection-support.ts",
+      "path": "src/ir/calendar-resolvers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14834,6 +14834,14 @@
       "destination": "frontend-ts",
       "owner": "7609",
       "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/global-object-escape.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8143",
+      "nextBoundary": "Source predicate of the uses through which the global object escapes, which make every Script var its property (#8143); moves with script-var-properties.ts under frontend/ts."
     },
     {
       "path": "src/ir/script-var-properties.ts",
@@ -19830,6 +19838,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-iterators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-held-constructors.ts",
       "state": "clean",
       "layer": "ir-program"
     },

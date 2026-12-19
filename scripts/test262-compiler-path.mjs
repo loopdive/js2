@@ -39,7 +39,7 @@ export function test262RequestedCompilerPathMetadata(raw, target) {
         ? "ir"
         : target === "linear"
           ? "legacy"
-          : target === undefined || ["gc", "wasi", "standalone"].includes(target)
+          : target === undefined || ["wasi", "standalone"].includes(target)
             ? "hybrid"
             : "unknown",
   };

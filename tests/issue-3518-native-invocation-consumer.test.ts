@@ -417,7 +417,6 @@ describe("explicit native boxing dependency", () => {
     if (accepted.kind !== "accepted") throw new Error(accepted.detail);
     const plan = acceptedPhysicalSetupPlan(accepted);
     expect(plan.nativeStrings?.resources.mode).toBe("number-boundary");
-    expect(plan.hostNumberBoundary?.imports ?? []).toEqual([]);
     const missing = planPhysicalSetup(program, options, program.runtime[0]!);
     expect(missing.kind).toBe("unsupported");
     if (missing.kind === "planned") throw new Error("native policy granted a box without its value setup");

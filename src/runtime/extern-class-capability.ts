@@ -415,7 +415,7 @@ function resolveExternClassMethod(
         // `_wrapForHost` never builds a callable for a closure struct.
         // Apply the same two-step marshalling every other host-dispatch
         // path already uses (`wrapHostValue` in `__extern_method_call`,
-        // the keyed-collection arm above, `wrapLinkedProviderValue`):
+        // the keyed-collection arm above):
         // callable bridge first, host facade otherwise.
         //
         // HOT PATH: the added work stays inside `hasStructArg`; the DOM

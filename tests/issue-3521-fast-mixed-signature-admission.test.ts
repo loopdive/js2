@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { compile, type CompileResult, type IrObservedOutcome, wrapExports } from "../src/index.js";
+import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 // Register the low-level codegen delegates used by generateModule.
@@ -114,22 +114,30 @@ describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => 
     }
   }
 
-  // (a) runtime oracle — the prepared bodies compute the same answers. The
-  // string shapes are driven through `wrapExports` (native strings marshal at
-  // the boundary); a `$vec` cannot be passed in, so the vector shapes run
-  // through a scalar wrapper.
-  // Red on main since #8200 (standalone default target), measured 2026-12-17; host-regime behaviour, owned by the JS-host removal (#8057). Inverted sentinel until fixed or deleted.
-  it.fails("preserves scalar and string behaviour through the prepared route", async () => {
+  // (a) runtime oracle — the prepared bodies compute the same answers. A
+  // standalone string cannot cross the JS boundary, so every shape runs
+  // in-module behind a scalar wrapper, as the vector shapes do below.
+  it("preserves scalar and string behaviour through the prepared route", async () => {
     const result = await compileWithPoisonedDirectFunctionBodies(
       `
-      export function len(s: string): number { return s.length; }
-      export function c(s: string): number { return s.charCodeAt(0); }
-      export function t(n: number): string { return \`n=\${n}\`; }
-      export function eq(a: string, b: string): boolean { return a === b; }
-      export function longer(s: string, n: number): boolean { return s.length > n; }
-      export function bs(b: boolean): string { return b ? "y" : "n"; }
+      function len(s: string): number { return s.length; }
+      function c(s: string): number { return s.charCodeAt(0); }
+      function t(n: number): string { return \`n=\${n}\`; }
+      function eq(a: string, b: string): boolean { return a === b; }
+      function longer(s: string, n: number): boolean { return s.length > n; }
+      function bs(b: boolean): string { return b ? "y" : "n"; }
+      export function main(): number {
+        let failures = 0;
+        if (len("abc") !== 3) failures |= 1;
+        if (c("a") !== 97) failures |= 2;
+        if (t(1) !== "n=1") failures |= 4;
+        if (!eq("a", "a") || eq("a", "b")) failures |= 8;
+        if (!longer("abc", 2)) failures |= 16;
+        if (bs(true) !== "y") failures |= 32;
+        return failures;
+      }
       `,
-      "len,c,t,eq,longer,bs",
+      "len,c,t,eq,longer,bs,main",
       {
         fileName: "r2f1-runtime-oracle.ts",
         experimentalIR: true,
@@ -139,14 +147,10 @@ describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => 
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const exports = wrapExports(await instantiate(result), { signatures: result.exportSignatures });
-    expect(exports.len!("abc")).toBe(3);
-    expect(exports.c!("a")).toBe(97);
-    expect(exports.t!(1)).toBe("n=1");
-    expect(exports.eq!("a", "a")).toBe(1);
-    expect(exports.eq!("a", "b")).toBe(0);
-    expect(exports.longer!("abc", 2)).toBe(1);
-    expect(exports.bs!(1)).toBe("y");
+    for (const name of ["len", "c", "t", "eq", "longer", "bs"]) {
+      expect(outcome(result, name), name).toMatchObject(PREPARED);
+    }
+    expect((await instantiate(result)).main!()).toBe(0);
   });
 
   // Red on main at 7cc5d52322 before #6979 S7-a and unrelated to it (fast-lane boolean[] ABI binding / fast-vs-native byte divergence); inverted sentinel until fixed.

@@ -224,8 +224,6 @@ export function planIrFallbackGateEntry(graph: IrFallbackPlanningGraph): IrSelec
         checker,
         {
           numberStorage: "f64",
-          allowHostExterns: false,
-          allowBuiltinMapExtern: false,
           allowNativeMapStorage: true,
           scriptVarModel: "statement-and-for-heads",
         },

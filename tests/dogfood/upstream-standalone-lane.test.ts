@@ -11,7 +11,7 @@ import {
   UPSTREAM_TARGET_ENV,
   UPSTREAM_TEST_STANDALONE_EXPORTS,
   runStandaloneUpstreamTestsIsolated,
-  upstreamTarget,
+  assertStandaloneUpstreamLane,
   // @ts-expect-error — .mjs dogfood lane has no declaration file
 } from "./upstream-standalone-lane.mjs";
 
@@ -64,7 +64,9 @@ async function runLane(source: string) {
   const previousNodeOptions = process.env.NODE_OPTIONS;
   const previousTarget = process.env[UPSTREAM_TARGET_ENV];
   process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
-  process.env[UPSTREAM_TARGET_ENV] = "standalone";
+  // No opt-in: standalone is the default lane.
+  // biome-ignore lint/performance/noDelete: `process.env.X = undefined` stores the string "undefined"
+  delete process.env[UPSTREAM_TARGET_ENV];
   try {
     const result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 400_000 });
     return { result, written: readFileSync(generatedPath, "utf8") };
@@ -80,10 +82,13 @@ async function runLane(source: string) {
 }
 
 describe("#7013 standalone upstream unit lane", () => {
-  it("selects the lane only from an explicit opt-in", () => {
-    expect(upstreamTarget({})).toBe("gc");
-    expect(upstreamTarget({ [UPSTREAM_TARGET_ENV]: "standalone" })).toBe("standalone");
-    expect(() => upstreamTarget({ [UPSTREAM_TARGET_ENV]: "wasi" })).toThrow(/must be/);
+  it("is the default lane and rejects the removed JS host lane", () => {
+    expect(() => assertStandaloneUpstreamLane({})).not.toThrow();
+    expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: "standalone" })).not.toThrow();
+    for (const value of ["gc", "js-host"]) {
+      expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: value })).toThrow(/needs the JS host mode/);
+    }
+    expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: "wasi" })).toThrow(/must be/);
   });
 
   it("runs the suite in a zero-import standalone binary with the harness compiled in", async () => {

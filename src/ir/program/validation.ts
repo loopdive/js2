@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { TypedIrProgramInput } from "./input-contracts.js";
-import { moduleInitPlanFields, type IrModuleInitPlan, type IrModuleInitBindingIntent } from "./startup.js";
+import { bindsRealm, moduleInitPlanFields, type IrModuleInitPlan, type IrModuleInitBindingIntent } from "./startup.js";
 import type { IrSiteId, IrInstr } from "../core/nodes.js";
 import type {
   IrSourceMapSpan,
@@ -398,16 +398,6 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
   const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
-  // Literal Function bodies can contribute a declaration-only unit. They never instantiate a second realm.
-  const bindsRealm = (plan: (typeof program.startup)[number]) =>
-    plan.invocation.kind !== "none" ||
-    plan.executable ||
-    plan.bindings.length !== 0 ||
-    plan.liveSeeds.length !== 0 ||
-    plan.evaluations.length !== 0 ||
-    plan.exports.length !== 0 ||
-    plan.createdProperties !== undefined ||
-    plan.declaredProperties !== undefined;
   const realmPlans = program.startup.filter(bindsRealm);
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
@@ -469,6 +459,8 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
       (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
     )
       invalid(`startup source ${source.id} has invalid declared Script properties`);
+    if (plan.readsUndeclaredKeys !== undefined && (plan.readsUndeclaredKeys !== true || declared === undefined))
+      invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();

@@ -53,6 +53,7 @@ import {
   isArray,
   jsonParse,
   mathPow,
+  objectToLocaleString,
   mathExtrema,
   ownProperty,
   prototypeOf,
@@ -100,6 +101,7 @@ import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
+import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -112,6 +114,8 @@ export interface BuiltinRung {
   readonly thisless?: boolean;
   /** (#8071) The realm itself calls it through a value (a job calls a thenable's `then`), whatever the source reads. */
   readonly realmCalls?: boolean;
+  /** (#8142) It has a [[Construct]], which `new` through a value answers (`dynamic-held-constructors.ts`). */
+  readonly constructible?: true;
   readonly ids: readonly string[];
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
@@ -261,6 +265,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
       }),
     ),
+    // (#8142) The wrapper constructors called through a value (`[].map(String)`).
+    ...heldConstructorRungs(program),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
     ...(holdsFamily(program, "bigint")
       ? [
@@ -287,6 +293,13 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
               name,
             }),
           )
+      : []),
+    ...(holdsFamily(program, "object")
+      ? [
+          identityRung(objectPrototypeMethodId(BUILTIN_RUNG_NAMES.localeString), objectToLocaleString, {
+            name: BUILTIN_RUNG_NAMES.localeString,
+          }),
+        ]
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
