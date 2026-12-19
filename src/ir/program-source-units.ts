@@ -32,7 +32,7 @@ import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
 import { makeModuleInitSynthetic } from "./module-init.js";
-import { namespaceMemberDeclaration } from "./module-export-resolution.js";
+import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
 import { bigIntOperandOption, bindingDeclarationCandidates, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "./runtime/contracts/prepared.js";
@@ -84,6 +84,8 @@ export interface SourceUnitLowering {
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
   /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
+  /** The program's export resolution (`createModuleExports`). */
+  readonly moduleExports: ModuleExports;
   readonly exportedUnits: ReadonlySet<IrUnitId>;
   readonly closureInvocations: ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan>;
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
@@ -149,7 +151,6 @@ function lowerUnitOnce(
     ownerUnitId: unit.id,
     ...(lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
   });
-  const programSources = new Set(input.sourceFiles);
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
     const shorthand =
       ts.isExternalModule(source) && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
@@ -174,8 +175,9 @@ function lowerUnitOnce(
     sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
     resolveModuleBinding: resolveBinding,
     resolveNamespaceExport: (access) => {
-      const declaration = namespaceMemberDeclaration(input.checker, programSources, access);
-      const global = declaration && lowering.globalByDeclaration.get(declaration);
+      const declaration = lowering.moduleExports.namespaceMember(access);
+      const global =
+        declaration && isResolvedBinding(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
       return global && unitBinding(global);
     },
     defaultExportHome: (statement) => {

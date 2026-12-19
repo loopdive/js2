@@ -2,9 +2,7 @@
 
 import { ts } from "../ts-api.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
-import { identifierValueSymbol } from "../shared/binding-writes.js";
-import { IrUnsupportedError } from "./outcomes.js";
-import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./planning-identity.js";
+import type { IrPlanningIdentityContext } from "./planning-identity.js";
 
 /** (#3142) The synthetic claim-unit name for the module-level statement list. */
 export const MODULE_INIT_UNIT_NAME = "<module-init>";
@@ -71,66 +69,6 @@ export function isModuleInitDefaultExport(statement: ts.Statement): statement is
     ts.isAwaitExpression(node) ||
     ts.forEachChild(node, (child) => outsideModuleInit(child) || undefined) === true;
   return ts.isExportAssignment(statement) && !statement.isExportEquals && !outsideModuleInit(statement.expression);
-}
-
-/**
- * (#8093) Refuse an `export default <expression>` the Prepared module-init could evaluate but leaves out (it has no
- * `*default*` home) and whose evaluation could be observed: leaving it out would drop its effects
- * (`export default (c = 5)`) or its throw (`export default unresolvable`). The refusal is owned by its module's init.
- * Observably inert: a literal, an array or object literal of inert values, and a name initialized by then (an import, a
- * function, or a declaration of its module before the statement). One the module-init cannot evaluate is #8161's:
- * refusing an `await` would turn test262's top-level-await syntax passes into compile errors.
- */
-export function refuseDroppedDefaultExport(
-  checker: ts.TypeChecker,
-  identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">,
-  moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>,
-  diagnostic: IrPlanningDiagnosticOwner,
-): void {
-  for (const [sourceFile, statements] of moduleInitStatements)
-    for (const statement of sourceFile.statements)
-      if (
-        isModuleInitDefaultExport(statement) &&
-        !statements.includes(statement) &&
-        !inertDefaultExpression(checker, statement.expression, statement)
-      ) {
-        diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
-        throw new IrUnsupportedError(
-          "type-resolution-unsupported",
-          "build",
-          "`export default <expression>` is evaluated only for an importer's read of a module that imports nothing",
-        );
-      }
-}
-
-function inertDefaultExpression(checker: ts.TypeChecker, expression: ts.Expression, statement: ts.Statement): boolean {
-  const inert = (node: ts.Expression): boolean => inertDefaultExpression(checker, node, statement);
-  if (ts.isParenthesizedExpression(expression)) return inert(expression.expression);
-  if (ts.isPrefixUnaryExpression(expression)) return ts.isLiteralExpression(expression.operand);
-  if (ts.isArrayLiteralExpression(expression))
-    return expression.elements.every((element) => ts.isOmittedExpression(element) || inert(element));
-  if (ts.isObjectLiteralExpression(expression))
-    return expression.properties.every(
-      (property) =>
-        (ts.isShorthandPropertyAssignment(property) && inert(property.name)) ||
-        (ts.isPropertyAssignment(property) && !ts.isComputedPropertyName(property.name) && inert(property.initializer)),
-    );
-  if (
-    ts.isLiteralExpression(expression) ||
-    expression.kind === ts.SyntaxKind.TrueKeyword ||
-    expression.kind === ts.SyntaxKind.FalseKeyword ||
-    expression.kind === ts.SyntaxKind.NullKeyword
-  )
-    return true;
-  if (!ts.isIdentifier(expression)) return false;
-  const symbol = identifierValueSymbol(checker, expression);
-  if (!symbol || (symbol.flags & ts.SymbolFlags.Alias) !== 0) return symbol !== undefined; // an import is initialized
-  const declaration = symbol.valueDeclaration;
-  return (
-    declaration !== undefined &&
-    declaration.getSourceFile() === statement.getSourceFile() &&
-    (ts.isFunctionDeclaration(declaration) || declaration.getEnd() <= statement.getStart())
-  );
 }
 
 /**

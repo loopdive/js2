@@ -7625,7 +7625,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // Member calls use their existing source-bound plan.
   if (ts.isPropertyAccessExpression(expr.expression)) {
     const namespaceCall = cx.directCalls?.get(expr);
-    if (namespaceCall) return lowerDirectCall(expr, namespaceCall, expr.expression.name.text, cx, statementPosition);
+    if (namespaceCall) return lowerDirectCall(expr, namespaceCall, cx, statementPosition);
     const r = lowerMethodCallWithSourcePlan(expr, cx);
     if (r === null) {
       // Unreachable: in expression position (statementPosition=false) every
@@ -7704,14 +7704,13 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
       `ir/from-ast: direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`,
     );
   }
-  return lowerDirectCall(expr, direct, calleeName, cx, statementPosition);
+  return lowerDirectCall(expr, direct, cx, statementPosition);
 }
 
 /** A call the call graph planned (`cx.directCalls`): by name, or (#8093) of a namespace import's member (`ns.f(…)`). */
 function lowerDirectCall(
   expr: ts.CallExpression,
   direct: IrDirectCallLoweringPlan,
-  calleeName: string,
   cx: LowerCtx,
   statementPosition: boolean,
 ): IrValueId | null {
@@ -7741,7 +7740,7 @@ function lowerDirectCall(
   if (expandedArgExprs.length !== calleeSig.params.length && arity === null) {
     demoteToLegacy(
       "call-arity-unsupported",
-      `ir/from-ast: call to ${calleeName} has ${expandedArgExprs.length} args, expected ${calleeSig.params.length} in ${cx.funcName}`,
+      `ir/from-ast: call to ${direct.target.name} has ${expandedArgExprs.length} args, expected ${calleeSig.params.length} in ${cx.funcName}`,
     );
   }
   const args: IrValueId[] = [];
@@ -8890,8 +8889,7 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
 function lowerStatementMethodCall(expr: ts.CallExpression, cx: LowerCtx): void {
   // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
-  const member = (expr.expression as ts.PropertyAccessExpression).name.text; // both callers test the member shape
-  if (direct) return void lowerDirectCall(expr, direct, member, cx, /* statementPosition */ true);
+  if (direct) return void lowerDirectCall(expr, direct, cx, /* statementPosition */ true);
   if (tryLowerNativeBufferOperation(expr, cx) === undefined) {
     void lowerMethodCallWithSourcePlan(expr, cx, /* statementPosition */ true);
   }

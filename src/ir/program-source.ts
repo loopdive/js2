@@ -40,7 +40,9 @@ import { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 import { buildIrUnitTypeMap } from "./propagate.js";
 import { buildIrModuleInitPlan } from "./module-init-plan.js";
-import { preparedModuleInitPopulations, refuseDroppedDefaultExport } from "./module-init.js";
+import { preparedModuleInitPopulations } from "./module-init.js";
+import { createModuleExports } from "./module-export-resolution.js";
+import { refuseUnloweredImports } from "./prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "./literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "./program/startup.js";
 import { prepareSourceGlobals } from "./program-source-globals.js";
@@ -1358,6 +1360,7 @@ export function prepareIrProgramSources(
   const diagnostic: IrPlanningDiagnosticOwner = { active: undefined };
   try {
     const types = buildIrUnitTypeMap(sourceFiles, input.checker, identity);
+    const moduleExports = createModuleExports(input.checker, sourceFiles);
     const callGraph = buildIrProgramCallableBindingGraph({
       checker: input.checker,
       sourceFiles,
@@ -1376,10 +1379,10 @@ export function prepareIrProgramSources(
       toPrimitiveOwner,
       identity,
       propertyReadBase: readBase,
+      moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
-    refuseDroppedDefaultExport(input.checker, identity, moduleInitStatements, diagnostic);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts, sourceFiles, input.checker);
     if (refusal) {
@@ -1502,6 +1505,7 @@ export function prepareIrProgramSources(
     const directCalls = prepareSourceDirectCalls(
       input.checker,
       sourceFiles,
+      moduleExports,
       identity,
       moduleInitStatements,
       startup,
@@ -1521,6 +1525,7 @@ export function prepareIrProgramSources(
       globalByDeclaration,
       postStartupUnits,
       moduleInitStatements,
+      moduleExports,
       exportedUnits,
       closureInvocations,
       closureCallableParameters,
@@ -1544,6 +1549,7 @@ export function prepareIrProgramSources(
       abortBodies: input.unlowerableBodies,
       literalCode: code,
     };
+    refuseUnloweredImports(units, diagnostic);
     for (const unit of inventory.terminalUnits) {
       diagnostic.active = unit.id;
       if (functions.some((fn) => fn.unitId === unit.id)) continue;

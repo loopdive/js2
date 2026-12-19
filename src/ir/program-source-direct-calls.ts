@@ -17,8 +17,8 @@ import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "./ast-lowe
 import { irUnitFuncRef } from "./callable-bindings.js";
 import { isClassMemberDeclaration } from "./class-values.js";
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
-import { makeIrIdentityImportedFunctionResolver } from "./imported-functions.js";
-import { namespaceMemberDeclaration } from "./module-export-resolution.js";
+import { makeIrIdentityImportedFunctionResolver, resolveNamespaceMemberFunctionTarget } from "./imported-functions.js";
+import type { ModuleExports } from "./module-export-resolution.js";
 import { functionLikeReferencesOwnThis } from "../shared/body-references-own-this.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { IrUnsupportedError } from "./outcomes.js";
@@ -65,6 +65,7 @@ function unsupported(detail: string): never {
 export function prepareSourceDirectCalls(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
+  moduleExports: ModuleExports,
   identity: ReturnType<typeof buildIrPlanningIdentityContext>,
   moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>,
   startup: readonly IrModuleInitPlan[],
@@ -99,17 +100,6 @@ export function prepareSourceDirectCalls(
     });
   }
   const callableResolver = makeIrIdentityImportedFunctionResolver(checker, sourceFiles, identity);
-  const programSources = new Set(sourceFiles);
-  /** (#8093) `ns.f(…)` of a namespace import's function: the call graph's namespace arm, outside a declaration body. */
-  const namespaceMemberTarget = (callee: ts.PropertyAccessExpression) => {
-    const declaration = callee.questionDotToken
-      ? undefined
-      : namespaceMemberDeclaration(checker, programSources, callee);
-    const targetUnitId =
-      declaration && ts.isFunctionDeclaration(declaration) && identity.unitIdByDeclaration.get(declaration);
-    const terminal = targetUnitId ? identity.terminalByUnitId.get(targetUnitId) : undefined;
-    return terminal && { targetUnitId: terminal.id, targetName: terminal.displayName };
-  };
   const plan = (ownerUnitId: IrUnitId, call: ts.CallExpression): void => {
     if (directCalls.has(call) || call.questionDotToken) return;
     const callee = call.expression;
@@ -117,7 +107,7 @@ export function prepareSourceDirectCalls(
       ? (callableResolver.resolveImportedFunctionTarget(callee) ??
         callableResolver.resolveTopLevelFunctionValueTarget(callee))
       : ts.isPropertyAccessExpression(callee)
-        ? namespaceMemberTarget(callee)
+        ? resolveNamespaceMemberFunctionTarget(moduleExports, identity, callee)
         : undefined;
     if (!target || requiresBindingCall(target.targetUnitId)) return;
     const signature = signatures.get(target.targetUnitId);

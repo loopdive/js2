@@ -12,7 +12,8 @@ import { createIrBindingId, type IrBindingId, type IrSourceId, type IrUnitId } f
 import type { IrTerminalUnitRecord } from "./identity.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
-import { activeSourceFileForModule, namespaceMemberDeclaration } from "./module-export-resolution.js";
+import { createModuleExports, symbolAt, type ModuleExports } from "./module-export-resolution.js";
+import { resolveNamespaceMemberFunctionTarget } from "./imported-functions.js";
 export type { IrProgramCallableBindingKind, IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 
 /** One direct fixed-target call admitted by the whole-program graph. */
@@ -37,6 +38,11 @@ export interface BuildIrProgramCallableBindingGraphInput {
   readonly checker: ts.TypeChecker;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly identityContext: IrPlanningIdentityContext;
+}
+
+/** (#8093) The input and the program's export resolution, which chooses a namespace member call's callee. */
+interface CallableGraphInput extends BuildIrProgramCallableBindingGraphInput {
+  readonly moduleExports: ModuleExports;
 }
 
 export type IrProgramCallableBindingInvariantCode =
@@ -106,14 +112,6 @@ function invariant(code: IrProgramCallableBindingInvariantCode, message: string)
 
 function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   return ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some((modifier) => modifier.kind === kind);
-}
-
-function symbolAt(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined {
-  try {
-    return checker.getSymbolAtLocation(node);
-  } catch {
-    return undefined;
-  }
 }
 
 function compareAliasDraft(a: AliasDraft, b: AliasDraft): number {
@@ -454,12 +452,12 @@ function makeCallableForSymbol(
 }
 
 function collectCallableAliasDrafts(
-  input: BuildIrProgramCallableBindingGraphInput,
+  input: CallableGraphInput,
   maps: CallableGraphSourceMaps,
   checker: ts.TypeChecker,
   callableByDeclaration: ReadonlyMap<ts.FunctionDeclaration, SourceCallable>,
 ): CallableGraphAliasCollection {
-  const sourceFiles = new Set(input.sourceFiles);
+  const { moduleOf } = input.moduleExports;
   const aliasDrafts: AliasDraft[] = [];
   const namespaceImports = new Map<ts.NamespaceImport, NamespaceImportInfo>();
   const addAliasDraft = (draft: AliasDraft): void => {
@@ -473,7 +471,7 @@ function collectCallableAliasDrafts(
 
       if (ts.isImportDeclaration(statement) && statement.importClause && !statement.importClause.isTypeOnly) {
         const clause = statement.importClause;
-        const moduleFile = activeSourceFileForModule(checker, statement.moduleSpecifier, sourceFiles);
+        const moduleFile = moduleOf(statement.moduleSpecifier);
         if (clause.name && !clause.isTypeOnly) {
           addAliasDraft({
             sourceFile,
@@ -564,9 +562,7 @@ function collectCallableAliasDrafts(
               syntaxStart: specifier.getStart(sourceFile),
               tieBreak: "export-named:" + exportedName + ":" + localName,
               targetSymbol: symbolAt(checker, specifier.propertyName ?? specifier.name),
-              targetModuleFile: statement.moduleSpecifier
-                ? activeSourceFileForModule(checker, statement.moduleSpecifier, sourceFiles)
-                : undefined,
+              targetModuleFile: statement.moduleSpecifier ? moduleOf(statement.moduleSpecifier) : undefined,
               targetModuleExportName: statement.moduleSpecifier ? localName : undefined,
               fromExportStar: false,
             });
@@ -578,7 +574,7 @@ function collectCallableAliasDrafts(
         statement.moduleSpecifier &&
         !statement.exportClause
       ) {
-        const moduleFile = activeSourceFileForModule(checker, statement.moduleSpecifier, sourceFiles);
+        const moduleFile = moduleOf(statement.moduleSpecifier);
         const moduleSourceId = moduleFile ? maps.sourceIdBySourceFile.get(moduleFile) : undefined;
         const exports = moduleExports(checker, statement.moduleSpecifier)
           .filter((exported) => exported.name !== "default")
@@ -734,7 +730,7 @@ function buildCallableAliasIndex(
 }
 
 function collectCallableGraphUses(
-  input: BuildIrProgramCallableBindingGraphInput,
+  input: CallableGraphInput,
   maps: CallableGraphSourceMaps,
   callableByUnitId: ReadonlyMap<IrUnitId, SourceCallable>,
   callableForSymbol: (symbol: ts.Symbol | undefined) => SourceCallable | undefined,
@@ -742,7 +738,6 @@ function collectCallableGraphUses(
   namespaceImports: ReadonlyMap<ts.NamespaceImport, NamespaceImportInfo>,
 ): CallableGraphUseIndex {
   const { checker, identityContext } = input;
-  const programSources = new Set(input.sourceFiles);
   const namespaceInfoByDeclaration = new Map<ts.NamespaceImport, NamespaceImportInfo>(namespaceImports);
   const namespaceInfoForIdentifier = (identifier: ts.Identifier): NamespaceImportInfo | undefined => {
     const symbol = symbolAt(checker, identifier);
@@ -774,9 +769,9 @@ function collectCallableGraphUses(
     const namespace = namespaceInfoForIdentifier(callee.expression);
     if (!namespace?.sourceId) return undefined;
     // (#8093) Export resolution chooses the callee; the namespace module's alias record names the binding.
-    const declaration = namespaceMemberDeclaration(checker, programSources, callee);
+    const target = resolveNamespaceMemberFunctionTarget(input.moduleExports, identityContext, callee);
     const alias = aliasIndex.finalChooseExportAlias(namespace.sourceId, callee.name.text);
-    return alias && alias.target.declaration === declaration ? alias.record : undefined;
+    return target && alias?.record.targetUnitId === target.targetUnitId ? alias.record : undefined;
   };
 
   const uses: IrProgramCallableUse[] = [];
@@ -885,7 +880,8 @@ export function buildIrProgramCallableBindingGraph(
     maps.sourceFileBySourceId,
     mutableFunctionSymbols,
   );
-  const aliasCollection = collectCallableAliasDrafts(input, maps, input.checker, population.callableByDeclaration);
+  const graphInput = { ...input, moduleExports: createModuleExports(input.checker, input.sourceFiles) };
+  const aliasCollection = collectCallableAliasDrafts(graphInput, maps, input.checker, population.callableByDeclaration);
   const resolvedAliases = resolveCallableAliasDrafts(aliasCollection.aliasDrafts, callableForSymbol);
   const aliasIndex = buildCallableAliasIndex(
     resolvedAliases,
@@ -893,7 +889,7 @@ export function buildIrProgramCallableBindingGraph(
     maps.sourceIdBySourceFile,
   );
   const useIndex = collectCallableGraphUses(
-    input,
+    graphInput,
     maps,
     population.callableByUnitId,
     callableForSymbol,

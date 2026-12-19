@@ -18,7 +18,7 @@
  */
 import { readsAmbientThisGlobal } from "../shared/body-references-own-this.js";
 import { identifierValueSymbol } from "../shared/binding-writes.js";
-import { namespaceMemberDeclaration } from "./module-export-resolution.js";
+import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
 import { isValueReference } from "../shared/intrinsic-prototype-writes.js";
 import { isLeafModule } from "./module-init-vars.js";
 import { isModuleInitDefaultExport } from "./module-init.js";
@@ -136,14 +136,15 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * called by name, in the Script or in a certified dynamic source, needs its value too: the dispatcher binds `this`
  * for that call (OrdinaryCallBindThis), which a direct call does not. (#8038) So does a sync generator: each of its
  * calls reads its function object's `prototype` (`generatorFunctionObject` in from-ast). (#8093) In a Module graph, so
- * does a leaf's `export default <expression>` that an importer reads: a leaf imports nothing, so no read of its
- * `*default*` binding can run before the statement that initializes it.
+ * does a leaf's `export default <expression>` that an importer reads. Its home has no TDZ slot: a read that may run
+ * before the statement, from a module on an import cycle, refuses (`prepared-import-refusals.ts`).
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
   sourceFiles: readonly ts.SourceFile[],
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+  moduleExports: ModuleExports,
   supportsModuleHome: (declaration: ts.FunctionDeclaration) => boolean,
   exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
 ): readonly ValueDeclaration[] {
@@ -158,7 +159,6 @@ export function declarationsReadAsValues(
   const called = new Set<ts.Declaration>();
   const calledByName = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
-  const programSources = new Set(sourceFiles);
   const visit = (node: ts.Node, startup: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.body && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
       exported.add(node);
@@ -179,9 +179,10 @@ export function declarationsReadAsValues(
       }
     }
     // (#8093) `ns.x` of a namespace import reads (or, as a callee, calls) the binding its export resolves to.
-    const member =
-      modules && ts.isPropertyAccessExpression(node) && namespaceMemberDeclaration(checker, programSources, node);
-    if (member && startup) (isCallee(node) ? called : read).add(member);
+    if (modules && startup && ts.isPropertyAccessExpression(node)) {
+      const member = moduleExports.namespaceMember(node);
+      if (member && isResolvedBinding(member)) (isCallee(node) ? called : read).add(member);
+    }
     ts.forEachChild(node, (child) => visit(child, startup));
   };
   // A Script's certified dynamic sources share its bindings: their calls of a name can need its receiver binding.
@@ -230,7 +231,8 @@ const isCallee = (callee: ts.Expression): boolean =>
  * code). (#7840) A class's is declared as its home is built: initialized where its statement runs (§15.7.15
  * InitializeBoundName), with no TDZ slot since select admits no read that may precede that, and not mutable since
  * select admits no write either (`prepared-class-refusals.ts`). The source binding is `let`-like; #7842, which admits
- * a write and an earlier read, gives it both. (#8093) A `*default*` binding is the same: no identifier names it.
+ * a write and an earlier read, gives it both. (#8093) A `*default*` binding is initialized at its statement too, and
+ * no identifier writes it; a read that may precede the statement refuses (`prepared-import-refusals.ts`).
  */
 export function declarationValueBindings(
   sourceFile: ts.SourceFile,

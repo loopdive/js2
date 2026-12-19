@@ -29,6 +29,7 @@
  */
 import type { TypeOracle } from "../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
+import type { ModuleExports } from "./module-export-resolution.js";
 import { primitiveRealmMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
 import { NATIVE_WRAPPER_CONSTRUCTORS } from "../runtime/contracts/native-realm-catalog.js";
@@ -509,7 +510,8 @@ export interface DynamicSourceInput {
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
  * (#7777) `toPrimitiveOwner`: the unit that holds the program's shared OrdinaryToPrimitive, the entry's initializer; a
- * program whose entry has none converts in place.
+ * program whose entry has none converts in place. (#8093) `moduleExports`: the program's export resolution, which
+ * names the binding a namespace import's member reads.
  */
 export function programDynamicContracts(
   input: DynamicSourceInput,
@@ -522,12 +524,14 @@ export function programDynamicContracts(
     toPrimitiveOwner,
     identity,
     propertyReadBase,
+    moduleExports,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
     readonly toPrimitiveOwner?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
+    readonly moduleExports: ModuleExports;
   },
 ): ProgramDynamicContracts {
   const { checker } = input;
@@ -549,6 +553,7 @@ export function programDynamicContracts(
         startupSources,
         sourceFiles,
         input.inventoryOptions?.resolvedDependencies,
+        moduleExports,
         (fn) =>
           identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
           !fn.asteriskToken &&
