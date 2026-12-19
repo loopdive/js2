@@ -286,7 +286,7 @@ export function programObjects(
   const visit = (node: ts.Node): void => {
     argumentsObjects ||= materializesStableArguments(
       node,
-      ts.isFunctionExpression(node) && codeStrictness?.(node) !== undefined,
+      (ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && codeStrictness?.(node) !== undefined,
     );
     callsStringMethods ||= ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
