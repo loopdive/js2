@@ -75,7 +75,6 @@ import { allocLocal } from "./context/locals.js";
 import { withSpeculativeCompile } from "./context/speculative.js"; // (#1919) transactional rollback
 import { undefinedExternInstrs } from "./any-helpers.js";
 import { tryEmitSpreadHostArgs } from "./host-method-args.js"; // (#6616) runtime-length spread
-import { ensureGetUndefined } from "./expressions/late-imports.js";
 import { ensureObjVecBuilders, reserveApplyClosure } from "./object-runtime.js";
 import { coerceType, compileExpression } from "./shared.js";
 import { hasSpreadArgument } from "./spread-arg-list.js";
@@ -133,8 +132,7 @@ export function tryEmitStandaloneDynamicSpreadCall(
   // `pushDynamicUndefinedExternref` in calls.ts: the (#2106 S1) singleton when
   // the module has one, else a null externref (which every host-free
   // `__extern_is_undefined` consumer treats as `undefined`).
-  const undefinedIdx = receiver === undefined ? ensureGetUndefined(ctx) : undefined;
-  const undefinedPad = receiver === undefined && undefinedIdx === undefined ? undefinedExternInstrs(ctx) : undefined;
+  const undefinedPad = receiver === undefined ? undefinedExternInstrs(ctx) : undefined;
 
   return withSpeculativeCompile<ValType | undefined>(ctx, fctx, () => {
     const calleeLocal = allocLocal(fctx, `__sds_callee_${fctx.locals.length}`, EXTERNREF);
@@ -143,8 +141,7 @@ export function tryEmitStandaloneDynamicSpreadCall(
     // §13.3.6.1: the MemberExpression — receiver included — is evaluated before
     // the arguments.
     if (receiver === undefined) {
-      if (undefinedIdx !== undefined) fctx.body.push({ op: "call", funcIdx: undefinedIdx });
-      else if (undefinedPad !== undefined) for (const ins of undefinedPad) fctx.body.push({ ...ins });
+      if (undefinedPad !== undefined) for (const ins of undefinedPad) fctx.body.push({ ...ins });
       else fctx.body.push({ op: "ref.null.extern" });
     } else if (!pushAsExtern(ctx, fctx, receiver)) {
       return { commit: false, value: undefined };

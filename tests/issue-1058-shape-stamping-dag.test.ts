@@ -38,7 +38,7 @@ it("#1058 stamps a shared instruction DAG once for all colliding shapes", () => 
     ]),
     structInsertionOrder: new Map(),
     shapeIdByStructName: new Map(),
-    shapeNameCsvById: [],
+    nextShapeId: 1,
   } as unknown as CodegenContext;
 
   expect(resolveSameShapeFieldNameCollisions(ctx)).toEqual([0, 1]);

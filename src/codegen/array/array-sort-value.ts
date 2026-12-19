@@ -560,7 +560,7 @@ export function stringVecSortCompare(
   elemType: ValType,
   defined: (pushLeft: Instr[], pushRight: Instr[]) => Instr[],
 ): (pushLeft: Instr[], pushRight: Instr[]) => Instr[] {
-  if (!ctx.nativeStrings || !stringVecElementIsNullable(ctx, propAccess.expression, elemType)) return defined;
+  if (!stringVecElementIsNullable(ctx, propAccess.expression, elemType)) return defined;
   const left = allocLocal(fctx, `__nsort_l_${fctx.locals.length}`, elemType);
   const right = allocLocal(fctx, `__nsort_r_${fctx.locals.length}`, elemType);
   const isNull = (value: Instr[]): Instr[] => [...value, { op: "ref.is_null" }];

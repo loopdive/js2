@@ -141,8 +141,8 @@ const _registeredDelegates = new Set<string>();
  * wires it. Kept in sync with the `register*` functions below; used to produce
  * an actionable diagnostic when a delegate is invoked (or asserted) before its
  * owning module has been imported. Only delegates with a *throwing* stub are
- * listed — slots with a safe default (`materializeStructAsObject` → false,
- * `addStringImports` → no-op) are intentionally optional and omitted.
+ * listed — slots with a safe default (`materializeStructAsObject` → false)
+ * are intentionally optional and omitted.
  */
 const REQUIRED_DELEGATE_OWNERS: Readonly<Record<string, string>> = {
   compileExpression: "expressions.ts",
@@ -868,22 +868,3 @@ export function compileSuperElementAccess(
 
 // ── resolveEnclosingClassName registration ────────────────────────────
 // (delegate stub already existed but was never registered — fixed here)
-
-// ── addStringImports ─────────────────────────────────────────────────
-// Delegate to break circular dependency: any-helpers.ts needs string
-// imports but addStringImports lives in index.ts which imports any-helpers.
-
-type AddStringImportsFn = (ctx: CodegenContext) => void;
-
-let _addStringImports: AddStringImportsFn = () => {
-  // No-op before registration — standalone mode may not have string imports
-};
-
-export function registerAddStringImports(fn: AddStringImportsFn): void {
-  _addStringImports = fn;
-  markRegistered("addStringImports");
-}
-
-export function addStringImportsDelegate(ctx: CodegenContext): void {
-  _addStringImports(ctx);
-}

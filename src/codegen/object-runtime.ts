@@ -5108,7 +5108,7 @@ export function ensureObjectRuntime(ctx: CodegenContext): ObjectRuntimeTypes {
     // path — semantics unchanged. Gated on every dep resolving; emits nothing
     // otherwise (host mode: `nativeStrings` off ⇒ no arm).
     const strFastPath = ((): Instr[] => {
-      if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0 || ctx.nativeStrTypeIdx < 0) return [];
+      if (ctx.anyStrTypeIdx < 0 || ctx.nativeStrTypeIdx < 0) return [];
       const unboxIdx = ctx.funcMap.get("__unbox_number");
       const boxIdx = ctx.funcMap.get("__box_number");
       const sliceIdx = ctx.funcMap.get("__str_slice") ?? ctx.nativeStrHelpers.get("__str_slice");
@@ -9545,7 +9545,7 @@ export function unshiftExternGetWrapperCtorArm(ctx: CodegenContext): void {
  * visible.
  */
 export function unshiftExternGetStringExoticArm(ctx: CodegenContext): void {
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0 || ctx.nativeStrTypeIdx < 0) return;
+  if (ctx.anyStrTypeIdx < 0 || ctx.nativeStrTypeIdx < 0) return;
   const objectTypes = ctx.objectRuntimeTypes;
   if (!objectTypes) return;
   const fn = ctx.mod.functions.find((candidate) => candidate.name === "__extern_get");

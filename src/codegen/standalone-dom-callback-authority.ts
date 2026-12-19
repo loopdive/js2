@@ -95,12 +95,7 @@ export function reserveStandaloneDomCallbackDispatch(
   callbacks: ReadonlyMap<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan>,
   retainedOwnerUnitIds?: ReadonlySet<IrUnitId>,
 ): boolean {
-  if (
-    ctx.requiresStandaloneDomInteractionCapability !== true ||
-    ctx.wasi ||
-    !ctx.nativeStrings ||
-    ctx.targetProfile.environment !== "none"
-  ) {
+  if (ctx.requiresStandaloneDomInteractionCapability !== true || ctx.wasi || ctx.targetProfile.environment !== "none") {
     return false;
   }
   const expectedByKey = exactStandaloneDomCallbackExpectations(callbacks, retainedOwnerUnitIds);

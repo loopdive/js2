@@ -91,8 +91,6 @@ export const OBJECT_PROTO_TOSTRING_CLASSIFY_FN = "__opts_classify";
  * so splice the late nominal tests into both existing consumers in place.
  */
 export function fillStandaloneObjectProtoToStringFnctorArms(ctx: CodegenContext): void {
-  if (!ctx.nativeStrings) return;
-
   const fnctors = [
     ...new Set([
       ...ctx.fnctorReservedTypeIdx.values(),
@@ -217,7 +215,6 @@ export function fillIterRecObjectProtoToStringArms(ctx: CodegenContext): void {
 }
 
 function spliceIterRecArms(ctx: CodegenContext): void {
-  if (!ctx.nativeStrings) return;
   // No registration here: a module that never built an iterator record cannot
   // receive one, and minting the struct purely to emit dead arms would churn the
   // type index space (the `$__vec_base` discipline in the classifier).
@@ -314,7 +311,7 @@ function spliceIterRecArms(ctx: CodegenContext): void {
 export function ensureObjectProtoToStringClassifierFn(ctx: CodegenContext): number | undefined {
   const existing = ctx.funcMap.get(OBJECT_PROTO_TOSTRING_CLASSIFY_FN);
   if (existing !== undefined) return existing;
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return undefined;
+  if (ctx.nativeStrTypeIdx < 0) return undefined;
 
   // A synthetic FunctionContext whose ONLY parameter is the receiver. The
   // classifier allocates its own scratch locals through `allocLocal`, which

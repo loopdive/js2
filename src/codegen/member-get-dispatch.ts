@@ -51,7 +51,7 @@ import { staticHostPropertyKeyInstrs } from "./host-property-key.js";
 import { findAlternateStructsForField } from "./property-access.js";
 import { FLAG_ACCESSOR, FLAG_TOMBSTONE } from "./object-runtime.js"; // (#4157)
 import { nativeStringLiteralInstrs } from "./native-string-literals.js"; // (#4157)
-import { addStringConstantGlobal, registerLateReadStringConstant } from "./registry/imports.js";
+import { addStringConstantGlobal } from "./registry/imports.js";
 import { addFuncType } from "./registry/types.js";
 import {
   addUnionImportsViaRegistry,
@@ -117,7 +117,7 @@ function nullableAnyStringResurrectionBox(
   fieldType: ValType,
   scratchLocalIdx: number,
 ): Instr[] | undefined {
-  if (fieldType.kind !== "ref_null" || !ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return undefined;
+  if (fieldType.kind !== "ref_null" || ctx.anyStrTypeIdx < 0) return undefined;
   if (fieldType.typeIdx !== ctx.anyStrTypeIdx) return undefined;
   return [
     { op: "local.set", index: scratchLocalIdx },
@@ -423,18 +423,8 @@ export function reserveMemberGetDispatch(
     [{ kind: "externref" }],
   );
   if (getIdx === undefined) return undefined;
-  registerLateReadStringConstant(ctx, propName);
+  addStringConstantGlobal(ctx, propName);
   addUnionImportsViaRegistry(ctx);
-  // (#3032 W6) A `value` dispatcher may grow a sentinel-canonicalizing arm for
-  // the native-generator IteratorResult structs at fill time; under a JS host
-  // that arm produces the REAL host `undefined` (`__get_undefined`) instead of
-  // the null externref (which reads back as JS `null` and fails
-  // `assert.sameValue(result.value, undefined)`). Register the import NOW —
-  // the fill must not add imports. No-op under standalone/native-strings
-  // (same gate as ensureGetUndefined; the fill keeps null-extern there).
-  if (propName === "value" && !ctx.nativeStrings) {
-    ensureLateImport(ctx, "__get_undefined", [], [{ kind: "externref" }]);
-  }
   // (#2963) Ensure the method-value singleton machinery (trampoline + cache
   // global) for every class-method candidate of this prop, and record the
   // fill-time arms. BEFORE the flush below so all import additions settle
@@ -1082,13 +1072,7 @@ function buildMemberGetInlineCacheArm(
     !opts.hasArms &&
     findColdStructsForField(ctx, propName).length === 0 &&
     findFnctorLayoutStructsForField(ctx, propName).length === 0;
-  if (
-    readEnv("JS2WASM_MEMBER_GET_IC") !== "1" ||
-    !eligible ||
-    !ctx.nativeStrings ||
-    objTypes === undefined ||
-    HSTR < 0
-  ) {
+  if (readEnv("JS2WASM_MEMBER_GET_IC") !== "1" || !eligible || objTypes === undefined || HSTR < 0) {
     return { arm: [], locals: [] };
   }
   addStringConstantGlobal(ctx, propName);

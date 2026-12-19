@@ -88,9 +88,9 @@ export interface TargetProfileInput {
   /** The only spelling is `"native-first"`, the default (#6979). */
   readonly semanticProviders?: SemanticProviderSelection;
   /**
-   * The native regime runs on native strings: `false` is rejected for an
-   * explicit native-first request and in the JavaScript environment, where it
-   * used to select the removed host-assisted profile (#6979).
+   * The native regime runs on native strings: `false` is a compile error on
+   * the WasmGC backend, where it used to select the removed host-assisted
+   * profile (#6979), and for an explicit native-first request.
    */
   readonly nativeStrings?: boolean;
   readonly hostBridge?: "auto" | "always" | "off";
@@ -186,10 +186,9 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
     capabilityPolicy = "backend-defined";
     semanticProviders = semanticProvidersExplicit ? "native-first" : "backend-defined";
   } else {
-    const implicitJsSemanticsAllowed = target !== "standalone" && !strictEnvImportGate;
-    capabilityPolicy = implicitJsSemanticsAllowed ? "ambient-js" : "explicit-only";
-    if (implicitJsSemanticsAllowed && input.nativeStrings === false)
-      throw removedSemanticProviderError("nativeStrings: false");
+    // (#6979, #8057) WasmGC has one string representation: `false` used to select host `wasm:js-string` strings.
+    if (input.nativeStrings === false) throw removedHostStringsError();
+    capabilityPolicy = target !== "standalone" && !strictEnvImportGate ? "ambient-js" : "explicit-only";
     semanticProviders = "native-first";
   }
 
@@ -222,8 +221,7 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
 
 /**
  * (#6979) The last js2wasm release whose compiler accepted a host-semantic
- * spelling: `semanticProviders: "auto"` and the implicit host-assisted
- * profile behind `nativeStrings: false`. The S6 `"host-assisted"` spelling
+ * spelling: `semanticProviders: "auto"`. The S6 `"host-assisted"` spelling
  * never shipped in a release.
  */
 export const REMOVED_SEMANTIC_PROVIDER_RELEASE = "0.71.0";
@@ -233,6 +231,14 @@ function removedSemanticProviderError(spelling: string): Error {
     `Compile option ${spelling} selected the host-assisted semantic profile, which #6979 removed ` +
       `(last accepted by js2wasm ${REMOVED_SEMANTIC_PROVIDER_RELEASE}). The native semantic regime is the only ` +
       "ECMAScript implementation; omit the option.",
+  );
+}
+
+/** (#8057) Target-neutral: every WasmGC target rejects host strings, not only the JS one. */
+function removedHostStringsError(): Error {
+  return new Error(
+    "Compile option nativeStrings: false (host strings) is not supported on the WasmGC backend, whose strings " +
+      "are always native (#6979, #8057); omit the option.",
   );
 }
 
@@ -257,8 +263,7 @@ function validateSemanticProviderSelection(
   if (input.nativeStrings === false) {
     throw new Error(
       'Compile option semanticProviders: "native-first" conflicts with nativeStrings: false ' +
-        "(the native regime runs on native strings; host `wasm:js-string` strings under it are the planned " +
-        '"js-string" host accelerator, #6978)',
+        "(the native regime runs on native strings)",
     );
   }
   return true;

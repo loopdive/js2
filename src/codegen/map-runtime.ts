@@ -1682,7 +1682,6 @@ export function tryCompileNativeMapMethodCall(
   propAccess: ts.PropertyAccessExpression,
   callExpr: ts.CallExpression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   const methodName = propAccess.name.text;
 
   // forEach drives a callback over the entries vector (24.1.3.5) — separate path.
@@ -1766,7 +1765,6 @@ export function tryCompileNativeMapSizeGet(
   fctx: FunctionContext,
   receiver: ts.Expression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   ensureMapHelpers(ctx);
   const sizeIdx = ctx.mapHelpers.get("__map_size");
   if (sizeIdx === undefined || ctx.mapTypeIdx < 0) return undefined;
@@ -1847,7 +1845,6 @@ export function tryCompileNativeCollectionForEach(
   // wrong-brand receiver) instead of the static trapping cast.
   reflective?: { recvExpr: ts.Expression; cbArg: ts.Expression | undefined; brand: ReceiverBrandSpec },
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   if (propAccess.name.text !== "forEach") return undefined;
   ensureMapHelpers(ctx);
   if (ctx.mapTypeIdx < 0) return undefined;
@@ -1861,7 +1858,7 @@ export function tryCompileNativeCollectionForEach(
     (ts.isIdentifier(cbArg) &&
       (ctx.funcMap.has(cbArg.text) ||
         ctx.closureMap.has(cbArg.text) ||
-        (ctx.nativeStrings && ctx.checker.getTypeAtLocation(cbArg).getCallSignatures().length === 1)));
+        ctx.checker.getTypeAtLocation(cbArg).getCallSignatures().length === 1));
   if (!willBeClosure) {
     // (#3573) Spec 24.1.3.5 / 24.2.3.6: "If IsCallable(callbackfn) is false,
     // throw a TypeError". A statically non-callable LITERAL argument (`null` /
@@ -1935,7 +1932,7 @@ export function tryCompileNativeCollectionForEach(
   if (cbResult && (cbResult.kind === "ref" || cbResult.kind === "ref_null")) {
     closureTypeIdx = (cbResult as { typeIdx: number }).typeIdx;
     closureInfo = ctx.closureInfoByTypeIdx.get(closureTypeIdx);
-  } else if (ctx.nativeStrings && cbResult?.kind === "externref") {
+  } else if (cbResult?.kind === "externref") {
     const dynamic = resolveDynamicCallbackClosure(ctx, cbArg);
     if (dynamic) {
       closureInfo = dynamic.closureInfo;
@@ -2161,7 +2158,6 @@ export function compileNativeCollectionIterator(
   kind: "keys" | "values" | "entries",
   isSet: boolean,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   if (callExpr.arguments.length !== 0) return undefined;
   const live = emitLiveCollectionIterRec(ctx, fctx, propAccess.expression, kind, isSet);
   if (live !== undefined) return live;
@@ -2258,7 +2254,6 @@ export function emitCollectionIteratorVec(
   // TypeError on a wrong-brand receiver) instead of the static cast/bail.
   brand?: ReceiverBrandSpec,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   ensureMapHelpers(ctx);
   if (ctx.mapTypeIdx < 0) return undefined;
 

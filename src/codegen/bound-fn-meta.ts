@@ -97,7 +97,7 @@ export function seedBoundFunctionMetaOnStack(
   // Settle the string helpers BEFORE either seed snapshots a funcMap index —
   // registering them mid-seed would bake indices taken across a shift.
   ensureObjectRuntime(ctx);
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) ensureNativeStringHelpers(ctx);
+  if (ctx.anyStrTypeIdx >= 0) ensureNativeStringHelpers(ctx);
   const boundLocal = allocLocal(fctx, `__bindfn_val_${fctx.locals.length}`, { kind: "externref" });
   fctx.body.push({ op: "local.tee", index: boundLocal });
   fctx.body.push({ op: "drop" });
@@ -226,7 +226,7 @@ export function seedBoundFunctionName(
   boundLocal: number,
   targetLocal: number,
 ): void {
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return;
+  if (ctx.anyStrTypeIdx < 0) return;
   ensureObjectRuntime(ctx);
   ensureNativeStringHelpers(ctx);
   const getIdx = ctx.funcMap.get("__extern_get");

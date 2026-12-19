@@ -92,7 +92,6 @@ describe("#7136 native provider availability", () => {
   for (const [name, overrides] of [
     ["missing standalone sink", { funcMap: new Map() }],
     ["missing WASI syscall", WASI],
-    ["non-native strings", { nativeStrings: false }],
   ] as const) {
     it(`fails closed for ${name}`, () => {
       const ctx = providerContext(overrides);

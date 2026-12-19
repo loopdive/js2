@@ -110,7 +110,7 @@ function resolveDeps(ctx: CodegenContext): ProducerDeps | undefined {
   // helpers here rather than at the comparison site: this is reserve time, so
   // the registration is append-only, whereas the same call from inside a
   // function body is the mid-body late-import shift hazard (#1839).
-  if (ctx.nativeStrings) ensureNativeStringHelpers(ctx);
+  ensureNativeStringHelpers(ctx);
   const applyClosure = reserveApplyClosure(ctx);
   const externLength = ctx.funcMap.get("__extern_length");
   const externGetIdx = ctx.funcMap.get("__extern_get_idx");

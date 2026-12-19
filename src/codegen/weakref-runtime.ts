@@ -25,8 +25,7 @@
  *   - `new WeakRef(x)` → coerce `x` to anyref, `struct.new $WeakRef`
  *   - `wr.deref()`     → cast receiver to `$WeakRef`, `struct.get 0` → anyref
  *
- * Everything is emitted lazily and only when `ctx.nativeStrings`. JS-host mode
- * is untouched (both paths stay byte-identical to before this change).
+ * Everything is emitted lazily, on first use.
  */
 import { ts } from "../ts-api.js";
 import type { Instr, StructTypeDef, ValType } from "../ir/types.js";
@@ -69,7 +68,6 @@ export function tryCompileNativeWeakRefNew(
   fctx: FunctionContext,
   expr: ts.NewExpression,
 ): ValType | undefined {
-  if (!ctx.nativeStrings) return undefined;
   if (!ts.isIdentifier(expr.expression) || expr.expression.text !== "WeakRef") return undefined;
   const args = expr.arguments;
   if (!args || args.length !== 1) return undefined;
@@ -113,7 +111,6 @@ export function tryCompileNativeWeakRefDeref(
   fctx: FunctionContext,
   propAccess: ts.PropertyAccessExpression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   if (propAccess.name.text !== "deref") return undefined;
 
   const typeIdx = ensureWeakRefStruct(ctx);

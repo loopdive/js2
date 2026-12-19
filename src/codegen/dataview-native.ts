@@ -8092,9 +8092,7 @@ export function ensureTaDynSetHelper(ctx: CodegenContext): number | undefined {
   const sourceAnyLocal = allocLocal(fctx, "sourceAny", { kind: "anyref" } as ValType);
   const sourceOpsLocal = allocLocal(fctx, "sourceOps", { kind: "externref" });
   const sourceStringLocal =
-    ctx.nativeStrings && ctx.anyStrTypeIdx >= 0
-      ? allocLocal(fctx, "sourceString", { kind: "ref", typeIdx: ctx.anyStrTypeIdx })
-      : undefined;
+    ctx.anyStrTypeIdx >= 0 ? allocLocal(fctx, "sourceString", { kind: "ref", typeIdx: ctx.anyStrTypeIdx }) : undefined;
   // `__extern_length` is intentionally an object-runtime reader and does not
   // know about the boxed runtime-kind TypedArray carrier. Keep the source
   // view's own length locals separate from the target locals: the source

@@ -46,7 +46,6 @@ export function irFnctorArgumentProjectionRouteIsActive(
     route.experimentalIR &&
     route.postLegacyPhysicalReservation &&
     route.irFirstEnvironment === "0" &&
-    ctx.nativeStrings === true &&
     ctx.wasi === false &&
     ctx.fast === false
   );

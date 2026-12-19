@@ -349,26 +349,16 @@ function emitBoundsCheckedArrayGetUndef(
     emitBoundsCheckedArrayGet(fctx, arrTypeIdx, elementType);
     return;
   }
-  // (#2029) `ensureLateImport` does not refuse `__get_undefined`, so in
-  // standalone / native-strings mode it would register and LEAK the host import
-  // (module then fails to instantiate). Force the standalone fallback here, as
-  // the canonical `ensureGetUndefined` does.
-  const getUndefIdx = ctx.nativeStrings
-    ? undefined
-    : ensureLateImport(ctx, "__get_undefined", [], [{ kind: "externref" }]);
   // (#2106 S1) Determine the OOB "undefined" else-arm producer:
-  //   - host mode → the `__get_undefined` import call;
-  //   - standalone/nativeStrings with the $undefined singleton flag ON → the
-  //     tag-1 singleton (so the externref default-check, which is singleton-only
-  //     under the flag, fires the destructuring default for a past-length index);
-  //   - standalone flag OFF → the legacy fallback below (byte-identical).
+  //   - with the $undefined singleton flag ON → the tag-1 singleton (so the
+  //     externref default-check, which is singleton-only under the flag, fires
+  //     the destructuring default for a past-length index);
+  //   - flag OFF → the legacy fallback below (byte-identical).
   // Without the singleton arm, standalone OOB yielded raw `ref.null.extern`,
   // which the flag-on `__extern_is_undefined` (singleton-only) does NOT treat as
   // undefined → array-pattern defaults spuriously failed to fire (the #2106
   // array-absence producer gap: `[x=9]=[]`, `[,y=9]=[1]`, `[a,b=9]=[1]`).
-  const singletonOobInstrs = getUndefIdx === undefined ? undefinedExternInstrs(ctx) : undefined;
-  const oobElse: Instr[] | undefined =
-    getUndefIdx !== undefined ? [{ op: "call", funcIdx: getUndefIdx }] : singletonOobInstrs;
+  const oobElse: Instr[] | undefined = undefinedExternInstrs(ctx);
   if (oobElse === undefined) {
     // standalone flag OFF — can't get JS undefined, fall back to regular path
     emitBoundsCheckedArrayGet(fctx, arrTypeIdx, elementType);
@@ -901,8 +891,6 @@ export function destructureParamObjectExternref(
     if (!propNameText) continue;
 
     addStringConstantGlobal(ctx, propNameText);
-    const strGlobalIdx = ctx.stringGlobalMap.get(propNameText);
-    if (strGlobalIdx === undefined && !ctx.nativeStrings) continue;
 
     getIdx = ctx.funcMap.get("__extern_get");
     if (getIdx === undefined) continue;

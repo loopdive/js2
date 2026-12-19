@@ -28,7 +28,6 @@ export function tryCompileDerivedAsciiCaseBinding(
   if (isModuleInitChunkFunctionContext(fctx)) return false;
   if (
     readEnv("JS2WASM_NATIVE_ASCII_CASE_SCALAR") === "0" ||
-    !ctx.nativeStrings ||
     !(stmt.declarationList.flags & ts.NodeFlags.Const) ||
     !ts.isIdentifier(decl.name) ||
     !decl.initializer ||

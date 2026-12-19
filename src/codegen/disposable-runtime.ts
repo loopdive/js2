@@ -681,7 +681,6 @@ export function tryCompileNativeDisposableStackAnyMethodCall(
   callExpr: ts.CallExpression,
   methodName: string,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   // Slice 2: the callback methods `defer`/`adopt`/`use` route through the native
   // append/use substrate guarded by the same `ref.test $DisposableStack` shape
   // dispatch. Slice 1 handles `dispose` below.
@@ -995,7 +994,6 @@ export function tryCompileNativeDisposableStackAnyDisposedGet(
   fctx: FunctionContext,
   receiver: ts.Expression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   const t = ensureDisposableStackTypes(ctx);
   // `__extern_get` + the boxing helpers live in the native object runtime.
   ensureObjectRuntime(ctx);
@@ -1059,7 +1057,6 @@ export function tryCompileNativeDisposableStackMethodCall(
   propAccess: ts.PropertyAccessExpression,
   callExpr: ts.CallExpression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   const methodName = propAccess.name.text;
   const args = callExpr.arguments;
   ensureDisposableStackTypes(ctx);
@@ -1256,7 +1253,6 @@ export function tryCompileNativeDisposableStackDisposedGet(
   fctx: FunctionContext,
   receiver: ts.Expression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   const t = ensureDisposableStackTypes(ctx);
   const recvType = compileExpression(ctx, fctx, receiver);
   if (recvType === null) return undefined;

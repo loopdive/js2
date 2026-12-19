@@ -90,7 +90,7 @@ const DEFAULT_RADIX = 10;
  * had to repair only applies to late IMPORTS.
  */
 function ensureBigIntRadixFormatter(ctx: CodegenContext): number | undefined {
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return undefined;
+  if (ctx.nativeStrTypeIdx < 0) return undefined;
   if (!ctx.funcMap.has("bigint_toString_radix")) {
     emitNativeBigIntFormat(ctx, new Set(["bigint_toString_radix"]));
   }
@@ -159,7 +159,7 @@ export function unshiftAnyToStringBigIntArm(ctx: CodegenContext): void {
  */
 export function unshiftExternMethodCallBigIntPrimitiveArm(ctx: CodegenContext): void {
   if (ctx.nativeBigIntTypeIdx < 0) return;
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return;
+  if (ctx.nativeStrTypeIdx < 0) return;
   const objVecTypeIdx = ctx.objectRuntimeTypes?.objVecTypeIdx;
   const objVecArrTypeIdx = ctx.objectRuntimeTypes?.objVecArrTypeIdx;
   if (objVecTypeIdx === undefined || objVecArrTypeIdx === undefined) return;

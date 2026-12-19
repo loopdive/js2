@@ -2348,7 +2348,7 @@ export function compileNamespaceStaticCall(
       // Checker-only guard first (no emission for non-Set/Map args), then a
       // #1919-transactional probe confirms the arg genuinely lowers to the
       // native `$Map` struct (mirrors compileForOfNativeCollection).
-      if (nativeCombinatorEligible && arg0 !== undefined && ctx.nativeStrings && ctx.mapTypeIdx >= 0) {
+      if (nativeCombinatorEligible && arg0 !== undefined && ctx.mapTypeIdx >= 0) {
         const argTsType = ctx.checker.getTypeAtLocation(arg0);
         const symName = argTsType.getSymbol()?.getName() ?? argTsType.aliasSymbol?.name;
         if (symName === "Set" || symName === "Map") {
@@ -2437,7 +2437,7 @@ export function compileNamespaceStaticCall(
           fctx.body.push({ op: "ref.null.extern" });
           return { kind: "externref" };
         }
-        if (isDynamicCombinatorArgEligible(ctx, argType, arg0)) {
+        if (isDynamicCombinatorArgEligible(ctx, argType)) {
           // (#6651 D2b) all/race step the iterator in spec order instead of draining it.
           const driven = isPromiseSubclassReceiver
             ? undefined

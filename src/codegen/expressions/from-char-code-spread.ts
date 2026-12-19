@@ -26,7 +26,6 @@ import { allocLocal } from "../context/locals.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { hostStringRepr, nativeStringRepr, type StringRepr } from "../builtin-scaffold.js";
 import { emitThrowRangeError } from "../js-errors.js";
-import { addStringImports } from "../registry/imports.js";
 import { buildSpreadArgList, hasSpreadArgument } from "../spread-arg-list.js";
 
 /** Options shared with the non-spread family lowering. */
@@ -100,7 +99,6 @@ export function compileFromCharCodeFamilySpread(
   // needs `concat` regardless of the SYNTACTIC argument count (the non-spread
   // caller registers it only for `arguments.length > 1`, and a lone
   // `String.fromCharCode(...src)` has exactly one argument node).
-  if (!native) addStringImports(ctx);
   const makeRepr = (): StringRepr | undefined => (native ? nativeStringRepr(ctx) : hostStringRepr(ctx));
   const reprAtEntry = makeRepr();
   if (reprAtEntry === undefined) return null;

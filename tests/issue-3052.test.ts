@@ -32,6 +32,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { expectHostStringsRemoved } from "./helpers/removed-host-strings.js";
 import { compileAndInstantiate } from "../src/runtime-instantiate.js";
 
 // A flat class whose method calls a VOID instance method in statement position
@@ -63,9 +64,7 @@ const LANES = [
 
 describe("#3052 — IR class.call void method in statement position — genuine emission", () => {
   it("host (externref): nativeStrings: false is rejected since #6979 removed the host lane", async () => {
-    await expect(compile(COUNTER, { fileName: "test.ts", experimentalIR: true, nativeStrings: false })).rejects.toThrow(
-      "Compile option nativeStrings: false selected the host-assisted semantic profile, which #6979 removed",
-    );
+    await expectHostStringsRemoved(COUNTER, { fileName: "test.ts", experimentalIR: true });
   });
 
   for (const { lane, options } of LANES) {
