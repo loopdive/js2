@@ -53,6 +53,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
+  isView,
   jsonParse,
   mathPow,
   objectToLocaleString,
@@ -257,11 +258,17 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(holdsFamily(program, "buffer")
-      ? BUILTIN_RUNG_NAMES.dataView.map((name) =>
-          identityRung(realmMethodId("DataView.prototype", name), (b, call, r) => dataViewMethod(b, call, name, r), {
-            name,
+      ? [
+          identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
+            name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
+            thisless: true,
           }),
-        )
+          ...BUILTIN_RUNG_NAMES.dataView.map((name) =>
+            identityRung(realmMethodId("DataView.prototype", name), (b, call, r) => dataViewMethod(b, call, name, r), {
+              name,
+            }),
+          ),
+        ]
       : []),
     ...(holdsFamily(program, "typedArray")
       ? [

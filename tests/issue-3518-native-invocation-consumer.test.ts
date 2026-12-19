@@ -193,7 +193,7 @@ describe("source-produced method and apply execution through the native consumer
     expect(child.signal).toBeNull();
     const report = JSON.parse(child.stdout.trim().split("\n").at(-1)!);
     // (pinned until #7809) The consumer still loads the TypeScript frontend: since #7619 `f64LeafBody` lowers the Math
-    // library's source text when it fills a leaf (math-runtime-providers -> math-helpers -> stdlib-selfhost ->
+    // library's source text when it fills a leaf (program-f64-leaves -> self-hosted-ir ->
     // frontend/builtins/build-ir). This pin fails once #7809 removes that edge: then the replay exits 0, and this row
     // asserts `ok`, empty `typescriptModules`, `frontendModules` and `failures` again.
     expect(child.status, child.stderr).toBe(1);

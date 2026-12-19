@@ -159,15 +159,18 @@ import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/cont
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 
 import { checkerOracleOf, TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
+import { IR_DYN_ADD_FN } from "../shared/contracts/dynamic-operator-helpers.js";
 import {
-  IR_DYN_ADD_FN,
-  IR_DYN_METHOD_CALL_0_FN,
-  IR_DYN_CALL_VALUE_FN,
   IR_DYN_CALL_BOX_FN,
-  IR_DYN_CALL_ARGUMENT_FN,
+  IR_DYN_METHOD_CALL_0_FN,
   IR_DYN_METHOD_CALL_1_FN,
   IR_DYN_STRING_REPLACE_FN,
-} from "../codegen/dyn-ops.js";
+} from "../shared/contracts/dynamic-call-helpers.js";
+import {
+  IR_NATIVE_MAP_GET_NUM_FN,
+  IR_NATIVE_MAP_NEW_FN,
+  IR_NATIVE_MAP_SET_NUM_FN,
+} from "../shared/contracts/native-map-adapters.js";
 import { irDynamicMethodCallHelperName, irDynamicMethodCallNeedsWrapper } from "./dynamic-method-call-names.js";
 import { isUnderscoreStripReplace } from "./dynamic-string-parser-shape.js";
 import {
@@ -190,7 +193,6 @@ import {
   type RegExpCarrierMethod,
   staticRegExpPair,
 } from "../shared/regexp-static.js";
-import { IR_NATIVE_MAP_GET_NUM_FN, IR_NATIVE_MAP_NEW_FN, IR_NATIVE_MAP_SET_NUM_FN } from "../codegen/ir-native-map.js"; // (#4461) native $Map adapter ABI
 // (#1373b C-1) Leaf-module async helpers (no codegen/index cycle).
 import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async-static.js";
 import {
@@ -198,7 +200,7 @@ import {
   nestedOrdinaryClassLexicalBindingName,
 } from "./class-accessor-safety.js";
 import { remainderFastPathPlan } from "./analysis/remainder-fast-path.js";
-import { evaluateConstantCondition } from "../codegen/statements/control-flow.js";
+import { evaluateConstantCondition } from "../shared/constant-condition.js";
 import type { IrClassInstanceInitializer } from "./class-instance-initializers.js";
 import { staticMemberBindingIsUnsound } from "./class-overrides.js";
 import { countedStringAppendPlanIsCurrent } from "./analysis/counted-string-append.js";
@@ -7478,7 +7480,6 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
-    symbols: { IR_DYN_CALL_BOX_FN, IR_DYN_CALL_VALUE_FN, IR_DYN_CALL_ARGUMENT_FN },
   };
 }
 

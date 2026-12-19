@@ -2,7 +2,7 @@
 /**
  * (#7932) The buffer family on the dynamic-value legalization, beside Date (`dynamic-date.ts`): `new ArrayBuffer(…)`
  * and `new DataView(…)` with the realm's constructor as callee (§25.1.4.1, §25.3.2.1), and DataView.prototype's
- * accessors by the callee's identity (GetViewValue and SetViewValue, §25.3.1.5-6).
+ * accessors by the callee's identity (GetViewValue and SetViewValue, §25.3.1.5-6); (#8168) the host's DetachArrayBuffer entry.
  *
  * This module writes the steps that can run the program's code, in the specification's order (ToNumber of an index, a
  * length or a value, ToBoolean of `littleEndian`); the realm's bodies own every step on the internal slots, the
@@ -20,9 +20,11 @@ import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
+import { holdsFamily } from "./dynamic-value-kinds.js";
 import { carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
+type Call = Extract<IrInstr, { kind: "call" }>;
 
 /** ToIndex(`value`) into the f64 `result` (§7.1.22): an absent value is 0, as `undefined` is. */
 export function toIndex(
@@ -79,6 +81,20 @@ function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
   };
   return requireBrand(b, instr, buffer, b.kinds.kindsOf(buffer), REALM_BRAND.arrayBuffer, message, create, result);
 }
+
+/**
+ * (#8168) The Test262 host's private entry for DetachArrayBuffer (§25.1.3.5), a name no program binds: on a host
+ * without `structuredClone`, `$262.detachArrayBuffer` calls it (`scripts/test262-fyi-runtime.js`), as `$262.evalScript`
+ * calls `__js2wasm_global_script_eval`. The front end writes its call as the helper call of the same name.
+ */
+export const DETACH_ARRAY_BUFFER_ENTRY = "__js2wasm_detach_array_buffer";
+
+/**
+ * The legalized helper call `__js2wasm_detach_array_buffer(buffer)`: DetachArrayBuffer where `buffer` is a realm
+ * ArrayBuffer; nothing in a program without the buffers, which holds none.
+ */
+export const hostDetachArrayBuffer = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  holdsFamily(b.program, "buffer") ? [realmCall("js.object.detach-array-buffer", [instr.args[0]!])] : [];
 
 /** `new` of the realm's buffer constructor `ctor`; its call without `new` is the TypeError. */
 export function dynamicBufferConstruction(

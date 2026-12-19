@@ -37,8 +37,7 @@ import { buildVectorGrowStoreBody, type VectorGrowStoreGapFill } from "../runtim
 import { f64HolesActive } from "./vec-f64-hole-presence.js";
 import { HOLE_F64_BITS } from "./value-tags.js";
 
-/** Reserved name prefix; the suffix is the vec STRUCT typeIdx. */
-export const VEC_ELEM_SET_PREFIX = "__vec_elem_set_";
+import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
 export const VEC_NEW_SIZED_PREFIX = "__vec_new_sized_";
 export const HOLEY_ARRAY_NEW = "__holey_array_new";
 

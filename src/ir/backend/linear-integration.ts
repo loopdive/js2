@@ -41,7 +41,8 @@ import { ts } from "../../ts-api.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { LinearContext } from "../../codegen-linear/context.js";
 import { LINEAR_GENERIC_OBJECT_TAG } from "../../codegen-linear/layout.js";
-import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../codegen/fmod.js";
+import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
+import { VEC_ELEM_SET_PREFIX } from "../../shared/contracts/vector-store-helper.js";
 import {
   LINEAR_IR_STRING_CHAR_AT_FN,
   LINEAR_IR_STRING_CHAR_CODE_AT_FN,
@@ -1967,7 +1968,7 @@ function makeLinearIrResolver(
           }
           // (#2956 L2) Vec mutation is an abstract element-store request. On
           // linear it maps to the canonical grow-on-OOB array runtime.
-          if (symbol.startsWith(IR_VEC_ELEM_SET_PREFIX) || symbol.startsWith("__vec_elem_set_")) {
+          if (symbol.startsWith(IR_VEC_ELEM_SET_PREFIX) || symbol.startsWith(VEC_ELEM_SET_PREFIX)) {
             return resolveRuntimeFunc("__arr_set");
           }
           throw new Error(`linear-ir: unsupported intrinsic '${symbol}' (${ref.name})`);

@@ -3,7 +3,8 @@
  * (#7932) The bodies of the realm's buffer family (§25.1, §25.3). An ArrayBuffer, a DataView and (#7978) a TypedArray
  * are one carrier, an ordinary object with five more fields ({@link BUFFER_FIELD}): the bytes, the viewed ArrayBuffer
  * (null for an ArrayBuffer itself), the view's window on the bytes and a TypedArray's element type. No buffer is
- * detached or resized on this path, so a view shares its buffer's byte array for its lifetime. The brand in the
+ * resized on this path, so a view shares its buffer's byte array for its lifetime; (#8168) DetachArrayBuffer clears
+ * the ArrayBuffer's bytes, and a view reads that through its viewed buffer ({@link viewDetached}). The brand in the
  * object's flags tells the three apart. A TypedArray's own bodies are `realm-typed-array-bodies.ts`.
  *
  * The caller has run every step that can call the program (ToNumber, ToBoolean, RequireInternalSlot of a method's
@@ -12,7 +13,12 @@
  */
 import type { BlockType, FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
-import { DATA_VIEW_ELEMENTS, ELEMENT_SIZE, type TypedArrayElement } from "../../contracts/realm-buffer-family.js";
+import {
+  DATA_VIEW_ELEMENTS,
+  DETACHED_BUFFER_MESSAGE,
+  ELEMENT_SIZE,
+  type TypedArrayElement,
+} from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
@@ -41,6 +47,7 @@ export const REALM_BUFFER_LITERALS = Object.freeze({
   viewLength: "Invalid DataView length",
   access: "Offset is outside the bounds of the DataView",
   receiver: "Receiver is not a buffer of the getter's kind",
+  detached: DETACHED_BUFFER_MESSAGE,
 } as const);
 
 /** The longest byte array the realm allocates: a longer one is the allocation's RangeError (§6.2.9.1 step 2). */
@@ -88,6 +95,25 @@ export const carrierLocal = (d: CarrierOperands, name: string): LocalDef => ({
 export const rangeErrorWhere = (d: RealmBufferOperands, test: Instr[], message: string): Instr[] => [
   ...test,
   { op: "if", blockType: empty, then: d.throwRangeError(message) },
+];
+/** (#8168) IsDetachedBuffer (an i32) of the ArrayBuffer carrier `buffer` pushes: its bytes are cleared. */
+const detached = (d: CarrierOperands, buffer: Instr[]): Instr[] => [
+  ...buffer,
+  field(d, BUFFER_FIELD.data),
+  { op: "ref.is_null" },
+];
+/** (#8168) IsDetachedBuffer (an i32) of the [[ViewedArrayBuffer]] of the view carrier `view` pushes. */
+export const viewDetached = (d: CarrierOperands, view: Instr[]): Instr[] =>
+  detached(d, [
+    ...view,
+    field(d, BUFFER_FIELD.buffer),
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.bufferTypeIdx },
+  ]);
+/** (#8168) The TypeError of an operation on a detached buffer, where the i32 `test` pushes is not zero. */
+export const detachedTypeErrorWhere = (d: RealmBufferOperands, test: Instr[]): Instr[] => [
+  ...test,
+  { op: "if", blockType: empty, then: d.throwTypeError(REALM_BUFFER_LITERALS.detached) },
 ];
 /** The RangeError `message` where the f64 `local` exceeds the i32 `limit` pushes. */
 const rangeErrorAbove = (d: RealmBufferOperands, local: number, limit: Instr[], message: string): Instr[] =>
@@ -175,8 +201,33 @@ export function buildArrayBufferCreateDefinition(d: RealmBufferOperands): Defini
 }
 
 /**
+ * (#8168) `js.object.detach-array-buffer(object)`: DetachArrayBuffer (§25.1.3.5) where `object` is a realm ArrayBuffer,
+ * its bytes cleared and its byte length 0.
+ */
+export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Definition {
+  const buffer = 1;
+  return {
+    locals: [carrierLocal(d, "buffer")],
+    body: [
+      ...isBranded(d, 0, REALM_BRAND.arrayBuffer),
+      { op: "i32.eqz" },
+      { op: "if", blockType: empty, then: [{ op: "return" }] },
+      ...carrierOf(d, 0),
+      set(buffer),
+      get(buffer),
+      { op: "ref.null", typeIdx: d.bytesTypeIdx },
+      { op: "struct.set", typeIdx: d.bufferTypeIdx, fieldIdx: BUFFER_FIELD.data },
+      get(buffer),
+      i32(0),
+      { op: "struct.set", typeIdx: d.bufferTypeIdx, fieldIdx: BUFFER_FIELD.byteLength },
+    ],
+  };
+}
+
+/**
  * `js.object.create-data-view(buffer, byteOffset) -> view`: the view of the realm ArrayBuffer `buffer` from the index
- * `byteOffset` to its end (§25.3.2.1 steps 5-8), the RangeError where the offset is past the buffer.
+ * `byteOffset` to its end (§25.3.2.1 steps 4-8), the TypeError where it is detached and the RangeError where the
+ * offset is past it.
  */
 export function buildDataViewCreateDefinition(d: RealmBufferOperands): Definition {
   const buffer = 2;
@@ -186,6 +237,7 @@ export function buildDataViewCreateDefinition(d: RealmBufferOperands): Definitio
     body: [
       ...carrierOf(d, 0),
       set(buffer),
+      ...detachedTypeErrorWhere(d, detached(d, [get(buffer)])),
       ...rangeErrorAbove(d, 1, byteLength, REALM_BUFFER_LITERALS.viewOffset),
       ...allocate(d, [{ op: "global.get", index: d.prototypes.dataView }], REALM_BRAND.dataView, [
         get(buffer),
@@ -386,13 +438,14 @@ export const elementCount = (d: CarrierOperands, view: Instr[]): Instr[] => [
 
 /**
  * The window of `size` bytes at the index in the f64 local `index` of the view in the externref local 0: the
- * RangeError where it ends past the view (§25.3.1.5 step 11), else the view into `view` and the window's first byte
- * in its byte array into `start`.
+ * TypeError where its buffer is detached and the RangeError where it ends past the view (§25.3.1.5 steps 9-11), else
+ * the view into `view` and the window's first byte in its byte array into `start`.
  */
 function viewWindow(d: RealmBufferOperands, index: number, size: number, view: number, start: number): Instr[] {
   return [
     ...carrierOf(d, 0),
     set(view),
+    ...detachedTypeErrorWhere(d, viewDetached(d, [get(view)])),
     get(index),
     f64(size),
     { op: "f64.add" },
@@ -507,6 +560,17 @@ export function buildDataViewSetDefinition(d: RealmBufferOperands): Definition {
 export type BufferSlot = "buffer" | "byteLength" | "byteOffset" | "length";
 
 /**
+ * (#8168) What a view's getter of a number answers where its buffer is detached: a DataView's throws the TypeError
+ * (§25.3.4.2-3), a TypedArray's answers 0 (§23.2.3.2-3, §23.2.3.21); an ArrayBuffer's own byte length is 0 then.
+ */
+function detachedView(d: RealmBufferOperands, brand: number, slot: BufferSlot, carrier: number): Instr[] {
+  if (slot === "buffer" || brand === REALM_BRAND.arrayBuffer) return [];
+  const zero: Instr[] = [f64(0), { op: "call", funcIdx: d.boxNumber }, { op: "return" }];
+  const answer = brand === REALM_BRAND.dataView ? d.throwTypeError(REALM_BUFFER_LITERALS.detached) : zero;
+  return [...viewDetached(d, [get(carrier)]), { op: "if", blockType: empty, then: answer }];
+}
+
+/**
  * A prototype getter `(this) -> value` (§25.1.6.1, §25.3.4.1-3): the slot `slot` of a carrier with `brand`, the
  * TypeError for any other `this`.
  */
@@ -520,6 +584,7 @@ export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: numbe
       { op: "if", blockType: empty, then: d.throwTypeError(REALM_BUFFER_LITERALS.receiver) },
       ...carrierOf(d, 0),
       set(carrier),
+      ...detachedView(d, brand, slot, carrier),
       ...(slot === "length" ? elementCount(d, [get(carrier)]) : [get(carrier), field(d, BUFFER_FIELD[slot])]),
       ...(slot === "buffer" ? [] : ([{ op: "f64.convert_i32_s" }, { op: "call", funcIdx: d.boxNumber }] as Instr[])),
     ],

@@ -5,8 +5,15 @@
 
 import { irCallableBindingKey } from "./core/callable-bindings.js";
 import type { IrType } from "./core/types.js";
-import { f64LeafCallable, f64LeafClosure, f64LeafSymbol, isF64LeafRef } from "./f64-leaf-callables.js";
-import { f64LeafBody } from "./math-runtime-providers.js";
+import {
+  f64LeafCallable,
+  f64LeafClosure,
+  f64LeafSymbol,
+  isF64LeafRef,
+  type F64LeafCallable,
+} from "./f64-leaf-callables.js";
+import type { IrLowerResolver } from "./lower.js";
+import { IrInvariantError } from "./outcomes.js";
 import type { ProgramAbiPlanEntry } from "./program/abi.js";
 import { canonicalProvider, preparedIrDataMismatch } from "./program/data.js";
 import { preparedIrCallableSignature } from "./program-abi-contracts.js";
@@ -17,6 +24,7 @@ import {
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
 import { RUNTIME_PROVIDERS } from "./runtime/manifest.js";
+import { lowerMathLibraryFunction } from "./self-hosted-ir.js";
 import type { ValType } from "./types.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../wasm/physical/module-reservations.js";
 
@@ -88,6 +96,32 @@ export function planF64Leaves(
   for (const { plan, contract } of program.abi.entries)
     if (contract.kind === "callable" && isF64LeafRef(contract.ref) && !planned.has(plan.id)) throw contradictory();
   return leaves;
+}
+
+/**
+ * The body of a pure f64 leaf in a module that reserved its callees: `calleeHandle` answers the function of a
+ * callee by name. A leaf reaches nothing else, so every other reference is an invariant failure.
+ */
+function f64LeafBody(
+  { ref, body }: F64LeafCallable,
+  calleeHandle: (name: string) => number,
+  internFuncType: IrLowerResolver["internFuncType"],
+): ReturnType<typeof lowerMathLibraryFunction> {
+  if (typeof body === "function") return body();
+  if (!("source" in body)) return body.build();
+  const foreign = (what: string) => (): never => {
+    throw new IrInvariantError(
+      "selection-preparation-mismatch",
+      "resolve",
+      `f64 leaf ${ref.name} references a ${what}`,
+    );
+  };
+  return lowerMathLibraryFunction(body, {
+    resolveFunc: (ref) => calleeHandle(ref.name),
+    resolveGlobal: foreign("global"),
+    resolveType: foreign("type"),
+    internFuncType,
+  });
 }
 
 /** Fill every planned leaf; `reserved` answers the function reserved for a leaf of the same plan. */

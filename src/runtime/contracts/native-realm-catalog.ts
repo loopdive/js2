@@ -63,6 +63,7 @@ import {
   TYPED_ARRAY_STATIC_LENGTHS,
   TYPED_ARRAY_STATICS,
   bufferGetterId,
+  ARRAY_BUFFER_IS_VIEW,
   type BufferAccessorOwner,
 } from "./realm-buffer-family.js";
 
@@ -575,6 +576,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   "DataView.prototype": DATA_VIEW_METHODS,
+  ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
@@ -1670,17 +1672,33 @@ function iteratorObjectRows(kind: IteratorObjectKind): NativeRealmIntrinsic[] {
     ...members(prototype, next),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+/** A buffer constructor's own row: its length, what it requires, (#8168) its statics and its aliases. */
+interface BufferConstructorRow {
+  readonly length: number;
+  readonly requires: readonly string[];
+  readonly statics?: readonly Method[];
+  readonly aliases?: readonly string[];
+}
 /**
- * (#7932) §25.1.4-6 and §25.3.2-4, in `regexpRows`' shape: a buffer constructor `ctor` (identity-only: `length`, `name`
- * and `prototype`), the prototype of `owner` (`constructor`, the getters of {@link BUFFER_ACCESSORS} and `methods`; any
- * other string key of the specification is in `initialStringKeys` alone, so a read of it aborts instead of missing)
- * and one row per getter and method.
+ * (#7932) §25.1.4-6 and §25.3.2-4, in `regexpRows`' shape: the constructor of `owner` (identity-only: `length`, `name`,
+ * `prototype` and its statics), its prototype (`constructor`, the getters of {@link BUFFER_ACCESSORS} and `methods`;
+ * any other string key of the specification is in `initialStringKeys` alone, so a read of it aborts instead of
+ * missing) and one row per getter, method and static.
  */
-function bufferRows(owner: BufferAccessorOwner, ctor: NativeRealmIntrinsic, methods: readonly Method[] = []) {
+function bufferRows(
+  owner: BufferAccessorOwner,
+  { length, requires, statics = [], aliases }: BufferConstructorRow,
+  methods: readonly Method[] = [],
+) {
+  const ctor = familyConstructor(owner, length, requires, statics);
   const accessors = BUFFER_ACCESSORS[owner];
   const modelled = [...accessors, ...methods.map(([method]) => method)];
   return [
-    ctor,
+    {
+      ...ctor,
+      aliases: aliases ?? ctor.aliases,
+      identityOnly: [...ctor.identityOnly, ...statics.map(([name]) => name)],
+    },
     {
       ...familyPrototype(owner, {}, [
         reference("constructor", intrinsicId(owner)),
@@ -1703,6 +1721,7 @@ function bufferRows(owner: BufferAccessorOwner, ctor: NativeRealmIntrinsic, meth
       ),
     ),
     ...members(`${owner}.prototype`, methods),
+    ...members(owner, statics),
   ].map((row): NativeRealmIntrinsic => ({ ...row, heldWith: row.id }));
 }
 const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
@@ -1710,7 +1729,8 @@ const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
   TYPED_ARRAY_STATIC_LENGTHS[name],
   ["IsConstructor", "TypedArrayCreate"],
 ]);
-const typedArrayConstructor = familyConstructor("TypedArray", 0, ["ThrowTypeError"], typedArrayStatics);
+/** (#8168) §25.1.5.1: ArrayBuffer.isView reads only its argument's internal slots. */
+const isView: readonly Method[] = [[ARRAY_BUFFER_IS_VIEW, 1, []]];
 /**
  * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; (#8098) its statics `from` and `of`; (#8108) its
  * @@species, `withSymbolKeys`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3,
@@ -1720,14 +1740,9 @@ const typedArrayConstructor = familyConstructor("TypedArray", 0, ["ThrowTypeErro
 const typedArrayRows = (): NativeRealmIntrinsic[] => [
   ...bufferRows(
     "TypedArray",
-    {
-      ...typedArrayConstructor,
-      aliases: [TYPED_ARRAY_ID],
-      identityOnly: [...typedArrayConstructor.identityOnly, ...TYPED_ARRAY_STATICS],
-    },
+    { length: 0, requires: ["ThrowTypeError"], statics: typedArrayStatics, aliases: [TYPED_ARRAY_ID] },
     TYPED_ARRAY_METHODS.map((name): Method => [name, TYPED_ARRAY_METHOD_LENGTHS[name], ["ValidateTypedArray"]]),
   ),
-  ...members("TypedArray", typedArrayStatics).map((row) => ({ ...row, heldWith: row.id })),
   ...TYPED_ARRAY_ELEMENTS.flatMap((element): NativeRealmIntrinsic[] => {
     const name = `${element}Array` as const;
     const size = data("BYTES_PER_ELEMENT", { kind: "number", value: ELEMENT_SIZE[element] }, false, false);
@@ -1864,10 +1879,10 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...generatorRows(),
     ...ITERATOR_OBJECT_KINDS.flatMap(iteratorObjectRows),
     ...proxyRows(),
-    ...bufferRows("ArrayBuffer", familyConstructor("ArrayBuffer", 1, ["ToIndex", "AllocateArrayBuffer"])),
+    ...bufferRows("ArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: isView }),
     ...bufferRows(
       "DataView",
-      familyConstructor("DataView", 1, ["RequireInternalSlot", "ToIndex", "OrdinaryCreateFromConstructor"]),
+      { length: 1, requires: ["RequireInternalSlot", "ToIndex", "OrdinaryCreateFromConstructor"] },
       dataViewMethods,
     ),
     ...typedArrayRows(),
@@ -1973,6 +1988,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...REGEXP_LEGACY_STATIC_IDS,
   // (#8154) Appended, so no earlier selector moves.
   realmMethodId("Date", DATE_PARSE_METHOD),
+  // (#8168) Appended, so no earlier selector moves.
+  realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

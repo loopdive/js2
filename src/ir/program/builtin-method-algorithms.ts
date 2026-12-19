@@ -211,17 +211,27 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
   ];
 }
 
+/** Whether a carrier of the given kind has one of the realm's brands `brands` (their flag bits). */
+const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: number): Arm =>
+  isOrdinaryObject(kind) ? (r) => b.selectorCall("js.object.has-brand", [value], brands, r) : constant(false);
+
 /** Whether a carrier of the given kind has the realm's Array brand. */
 export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
-  isOrdinaryObject(kind)
-    ? (r) => b.selectorCall("js.object.has-brand", [value], REALM_BRAND.array, r)
-    : constant(false);
+  brandOfKind(b, value, kind, REALM_BRAND.array);
+
+/** The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. */
+const argumentBranded =
+  (brands: number) =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const argument = call.args[0];
+    if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
+    const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+      boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brands), r);
+    return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+  };
 
 /** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
-export function isArray(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const argument = call.args[0];
-  if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    boxedBoolean(b, call.instr, arrayBrandOfKind(b, argument, kind), r);
-  return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
-}
+export const isArray = argumentBranded(REALM_BRAND.array);
+
+/** (#8168) §25.1.5.1 ArrayBuffer.isView: whether the call's first argument has a [[ViewedArrayBuffer]]. */
+export const isView = argumentBranded(REALM_BRAND.dataView | REALM_BRAND.typedArray);

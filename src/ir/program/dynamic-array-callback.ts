@@ -28,13 +28,14 @@ export const callbackMethod = (method: string, iteration: Iteration, elementsOf:
   withCallback(
     method,
     elementsOf,
-    (b, call, object, callback, length) => (r) =>
-      iteration(b, call.instr, visitor(b, call.instr, object, callback, call.args[1]), length, r),
+    (b, call, object, callback, length, dense) => (r) =>
+      iteration(b, call.instr, visitor(b, call.instr, object, callback, call.args[1], dense), length, r),
   );
 
 /**
  * The steps every callback method takes before its visits: the receiver step of `elementsOf`, its length read once
- * into `length`, then `then` where the first argument is callable, else the TypeError.
+ * into `length`, then `then` (told whether the elements are `dense`) where the first argument is callable, else the
+ * TypeError.
  */
 export const withCallback =
   (
@@ -46,6 +47,7 @@ export const withCallback =
       object: IrValueId,
       callback: IrValueId,
       length: IrValueId,
+      dense: boolean,
     ) => Arm,
   ) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
@@ -65,13 +67,19 @@ export const withCallback =
         return [
           ...read,
           ...callable.instrs,
-          b.branch(callable.cond, then(b, call, object, callback, length), invalid, r, CARRIER),
+          b.branch(
+            callable.cond,
+            then(b, call, object, callback, length, elements.dense === true),
+            invalid,
+            r,
+            CARRIER,
+          ),
         ];
       };
     return elements.receive(iterate, result, STRING_ELEMENTS);
   };
 
-/** The visit of one index: Has, then for a present element Get and the callback's call. */
+/** The visit of one index: Has (true for `dense` elements), then for a present element Get and the callback's call. */
 export interface Visitor {
   readonly object: IrValueId;
   readonly zero: IrValueId;
@@ -100,6 +108,7 @@ export function visitor(
   object: IrValueId,
   callback: IrValueId,
   thisArg: IrValueId | undefined,
+  dense: boolean,
 ): Visitor {
   const zero = b.fresh();
   const receiver = thisArg ?? b.fresh();
@@ -119,7 +128,10 @@ export function visitor(
       numberConst(0, zero),
       ...(thisArg === undefined ? [b.intrinsic(instr, "js.value.undefined", [], receiver)] : []),
     ],
-    present: (index, key, has) => [...indexKey(b, index, key), realmCall("js.object.has", [object, key], has)],
+    present: (index, key, has) => [
+      ...indexKey(b, index, key),
+      dense ? booleanConst(true, has) : realmCall("js.object.has", [object, key], has),
+    ],
     call,
     apply: (index, key, value, truth) => {
       const answer = b.fresh();

@@ -34,13 +34,10 @@ import {
   IR_DYN_CALL_ARGUMENT_FN,
   IR_DYN_CALL_BOX_FN,
   IR_DYN_CALL_VALUE_FN,
+  IR_DYN_METHOD_CALL_0_FN,
+  IR_DYN_METHOD_CALL_1_FN,
+  IR_DYN_STRING_REPLACE_FN,
 } from "../shared/contracts/dynamic-call-helpers.js";
-
-export { IR_DYN_ADD_FN, IR_DYN_GE_FN, IR_DYN_GT_FN, IR_DYN_LE_FN, IR_DYN_LT_FN };
-export const IR_DYN_METHOD_CALL_0_FN = "__ir_dyn_method_call_0";
-export const IR_DYN_METHOD_CALL_1_FN = "__ir_dyn_method_call_1";
-export { IR_DYN_CALL_BOX_FN, IR_DYN_CALL_VALUE_FN, IR_DYN_CALL_ARGUMENT_FN };
-export const IR_DYN_STRING_REPLACE_FN = "__ir_dyn_string_replace";
 
 export type IrDynamicRuntimeNeed =
   | "add"
