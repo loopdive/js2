@@ -97,6 +97,7 @@ import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynamic-typed-array.js";
+import { markerDetachOf } from "./dynamic-buffer.js";
 import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
@@ -273,6 +274,7 @@ export function legalizeDynamicValues(
         typedArrayElementWrite(objectStatics, ...args),
     }),
     ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics),
+    ...markerDetachOf(program, builders),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).

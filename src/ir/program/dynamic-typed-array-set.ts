@@ -8,7 +8,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
-import { arrayLength, arrayLikeObject, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { arrayLength, arrayLikeObject, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { nonNegative, relativeIndex, relativeRange, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -18,10 +18,11 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 /**
- * %TypedArray%.prototype.set (§23.2.3.26) of the validated receiver: ToIntegerOrInfinity of the offset, the RangeError
- * where it is negative, then SetTypedArrayFromTypedArray of a TypedArray source and SetTypedArrayFromArrayLike of any
- * other value, ToObject first: each the RangeError where the source's length from the offset passes the receiver's
- * end, else the copy; the answer is `undefined`.
+ * %TypedArray%.prototype.set (§23.2.3.26) of a TypedArray receiver: ToIntegerOrInfinity of the offset, the RangeError
+ * where it is negative, (#8168) the TypeError where the receiver is out of bounds, then SetTypedArrayFromTypedArray of
+ * a TypedArray source (the TypeError where it is out of bounds) and SetTypedArrayFromArrayLike of any other value,
+ * ToObject first: each the RangeError where the source's length from the offset passes the receiver's end, else the
+ * copy; the answer is `undefined`.
  */
 export const typedArraySet =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
@@ -52,7 +53,7 @@ export const typedArraySet =
         object,
         REALM_BRAND.typedArray,
         fitting(
-          (length) => [arrayLength(object, length)],
+          (length) => [...requireInBounds(b, object), arrayLength(object, length)],
           (count) => copyThroughClone(b, instr, "set index", object, [zero, count], receiver, at),
         ),
         fitting(
@@ -65,6 +66,7 @@ export const typedArraySet =
       const object = b.fresh();
       const kinds = b.kinds.kindsOf(source);
       return [
+        ...requireInBounds(b, receiver),
         ...arrayLikeObject(b, instr, source, kinds, "%TypedArray%.prototype.set source", undefined, object),
         ...fromObject(object)(s),
       ];

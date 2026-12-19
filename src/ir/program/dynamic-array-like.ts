@@ -109,6 +109,11 @@ export interface Elements {
     onString?: Arm | typeof STRING_ELEMENTS,
   ) => IrInstr[];
   readonly length: (object: IrValueId, result: IrValueId) => IrInstr[];
+  /**
+   * (#8168) A callback method visits every index below the length without HasProperty: a TypedArray's (§23.2.3), whose
+   * element reads `undefined` once its buffer is detached.
+   */
+  readonly dense?: true;
 }
 /** The {@link Elements} of the receiver of `call` to the built-in `<prototype>.<method>`. */
 export type ElementsOf = (b: ObjectStaticBuilders, call: BuiltinCall, method: string) => Elements;
@@ -119,9 +124,21 @@ export const arrayLikeElements: ElementsOf = (b, call, method) => ({
   length: (object, result) => lengthOfArrayLike(b, call.instr, object, result).instrs,
 });
 
-/** (#8070) A TypedArray's [[ArrayLength]], a Number, into `result`. */
+/** (#8070) A TypedArray's [[ArrayLength]], a Number, into `result`: (#8168) 0 where it is out of bounds. */
 export const arrayLength = (object: IrValueId, result: IrValueId): IrInstr =>
   realmCall("js.object.typed-array-count", [object], result);
+
+/** (#8168) ValidateTypedArray's TypeError (§23.2.4.4) where the TypedArray `object` is out of bounds (detached). */
+export function requireInBounds(b: ObjectStaticBuilders, object: IrValueId): IrInstr[] {
+  const outOfBounds = b.fresh();
+  return [
+    realmCall("js.object.typed-array-out-of-bounds", [object], outOfBounds),
+    statementIf(
+      outOfBounds,
+      typeError({ ...b, carrier: CARRIER }, "Cannot perform this operation on a detached ArrayBuffer"),
+    ),
+  ];
+}
 
 /** The instructions of a read of `length`, and the "length" key they build (for a later Set of it). */
 export interface LengthRead {
@@ -337,11 +354,16 @@ type IteratedLength = (object: IrValueId, result: IrValueId) => IrInstr[];
 /** The default iterators, whose `next` walks the indices of what they iterate. */
 export type IndexedFamily = "array" | "typedArray";
 
-/** The length `family`'s iterator reads: an Array's LengthOfArrayLike, a TypedArray's own length. */
+/**
+ * The length `family`'s iterator reads: an Array's LengthOfArrayLike, a TypedArray's own length, (#8168) the TypeError
+ * where it is out of bounds.
+ */
 export const iteratedLength =
   (b: ObjectStaticBuilders, instr: IrInstr, family: IndexedFamily): IteratedLength =>
   (object, result) =>
-    family === "array" ? lengthOfArrayLike(b, instr, object, result).instrs : [arrayLength(object, result)];
+    family === "array"
+      ? lengthOfArrayLike(b, instr, object, result).instrs
+      : [...requireInBounds(b, object), arrayLength(object, result)];
 
 /**
  * `arm` of the family whose length an array iterator over `object` reads (§23.1.5.2.1): a TypedArray's where `object`

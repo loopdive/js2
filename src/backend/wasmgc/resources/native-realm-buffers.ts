@@ -26,6 +26,7 @@ import { builtinTypeError, builtinUndefined } from "../../../runtime/wasmgc/valu
 import {
   BUFFER_FIELD,
   buildArrayBufferCreateDefinition,
+  buildArrayBufferDetachDefinition,
   buildBufferGetterDefinition,
   buildDataViewCreateDefinition,
   buildDataViewGetDefinition,
@@ -46,6 +47,7 @@ import {
   buildTypedArrayElementDefinition,
   buildTypedArrayGetDefinition,
   buildTypedArrayLengthDefinition,
+  buildTypedArrayOutOfBoundsDefinition,
   buildTypedArraySetDefinition,
   buildTypedArrayTagDefinition,
   buildTypedArrayViewDefinition,
@@ -80,6 +82,7 @@ const BUFFER_BODIES: Readonly<
   "js.object.data-view-length": buildDataViewLengthDefinition,
   "js.object.data-view-get": buildDataViewGetDefinition,
   "js.object.data-view-set": buildDataViewSetDefinition,
+  "js.object.detach-array-buffer": buildArrayBufferDetachDefinition,
 };
 type TypedArrayOperands = RealmTypedArrayOperands & TypedArrayKeyOperands;
 const TYPED_ARRAY_BODIES: Readonly<
@@ -95,6 +98,7 @@ const TYPED_ARRAY_BODIES: Readonly<
   "js.object.typed-array-element": buildTypedArrayElementDefinition,
   "js.object.typed-array-buffer": buildTypedArrayBufferDefinition,
   "js.object.typed-array-byte-offset": buildTypedArrayByteOffsetDefinition,
+  "js.object.typed-array-out-of-bounds": buildTypedArrayOutOfBoundsDefinition,
 };
 const declared = (types: readonly IrType[]): ValType[] => types.map((type) => asVal(type)!);
 const declaration = (feature: OrdinaryObjectRuntimeFeature) =>
@@ -179,7 +183,7 @@ export function reserveNativeRealmBuffers(
     superTypeIdx: object.typeIndex,
     fields: [
       ...shape.fields,
-      { name: "[[ArrayBufferData]]", type: { kind: "ref", typeIdx: bytes.typeIndex }, mutable: false },
+      { name: "[[ArrayBufferData]]", type: { kind: "ref_null", typeIdx: bytes.typeIndex }, mutable: true },
       { name: "[[ViewedArrayBuffer]]", type: EXT, mutable: false },
       { name: "[[ByteOffset]]", type: I32, mutable: false },
       { name: "[[ByteLength]]", type: I32, mutable: true },

@@ -300,6 +300,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",
+      "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
       "%get DataView.prototype.byteLength%",

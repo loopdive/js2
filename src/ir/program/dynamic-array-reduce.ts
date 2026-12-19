@@ -27,8 +27,8 @@ import { BOOLEAN, CARRIER, booleanConst, statementIf } from "./dynamic-value-typ
  * callback, called with `this` undefined and the accumulator first, answers the next one.
  */
 export const arrayReduce = (method: string, direction: Direction) => (elementsOf: ElementsOf) =>
-  withCallback(method, elementsOf, (b, call, object, callback, length) => (r) => {
-    const v = visitor(b, call.instr, object, callback, undefined);
+  withCallback(method, elementsOf, (b, call, object, callback, length, dense) => (r) => {
+    const v = visitor(b, call.instr, object, callback, undefined, dense);
     const accumulator = b.slot(`${method} accumulator`, VALUE);
     const next = b.slot(`${method} next index`, INDEX);
     const range = direction === UP ? ascending(v.zero, length) : descending(b, length);

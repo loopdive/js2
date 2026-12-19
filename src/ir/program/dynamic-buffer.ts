@@ -2,7 +2,7 @@
 /**
  * (#7932) The buffer family on the dynamic-value legalization, beside Date (`dynamic-date.ts`): `new ArrayBuffer(…)`
  * and `new DataView(…)` with the realm's constructor as callee (§25.1.4.1, §25.3.2.1), and DataView.prototype's
- * accessors by the callee's identity (GetViewValue and SetViewValue, §25.3.1.5-6).
+ * accessors by the callee's identity (GetViewValue and SetViewValue, §25.3.1.5-6); (#8168) the host's detach.
  *
  * This module writes the steps that can run the program's code, in the specification's order (ToNumber of an index, a
  * length or a value, ToBoolean of `littleEndian`); the realm's bodies own every step on the internal slots, the
@@ -17,9 +17,11 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
+import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
@@ -79,6 +81,23 @@ function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
   };
   return requireBrand(b, instr, buffer, b.kinds.kindsOf(buffer), REALM_BRAND.arrayBuffer, message, create, result);
 }
+
+/**
+ * (#8168) Where `program` holds the buffers, the member write of the host's detach marker (`DETACH_MARKER_KEY`):
+ * DetachArrayBuffer where the receiver is a realm ArrayBuffer, else the ordinary `write`.
+ */
+export const markerDetachOf = (
+  program: LegalizationProgram,
+  b: Pick<ObjectStaticBuilders, "fresh">,
+): Pick<MemberAccessBuilders, "markerDetach"> =>
+  holdsFamily(program, "buffer")
+    ? {
+        markerDetach: (receiver, write) => {
+          const detached = b.fresh();
+          return [realmCall("js.object.detach-array-buffer", [receiver], detached), statementIf(detached, [], write)];
+        },
+      }
+    : {};
 
 /** `new` of the realm's buffer constructor `ctor`; its call without `new` is the TypeError. */
 export function dynamicBufferConstruction(

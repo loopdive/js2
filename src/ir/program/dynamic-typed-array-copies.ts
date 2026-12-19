@@ -87,8 +87,9 @@ export const typedArraySlice =
   };
 
 /**
- * %TypedArray%.prototype.subarray (§23.2.3.29) of the validated receiver: the relative range, then the new TypedArray
- * of the species on the receiver's buffer, from the byte offset of the range's first element, of its count.
+ * %TypedArray%.prototype.subarray (§23.2.3.29) of a TypedArray receiver: the relative range (over length 0 where it
+ * is out of bounds, (#8168) as its buffer's view then throws), then the new TypedArray of the species on the
+ * receiver's buffer, from the byte offset of the range's first element, of its count.
  */
 export const typedArraySubarray =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>

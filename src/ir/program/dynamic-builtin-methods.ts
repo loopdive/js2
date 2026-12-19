@@ -132,8 +132,7 @@ export function requireBrand(
 
 /**
  * {@link requireBrand} of the receiver of `call` to the built-in `<prototype>.<method>`, with its incompatible-receiver
- * TypeError: RequireInternalSlot, and (#8070) ValidateTypedArray, which checks no detached or out-of-bounds
- * TypedArray yet as the realm has no detach and no resizable buffer.
+ * TypeError: RequireInternalSlot, and (#8070) ValidateTypedArray's first step (its bounds: `requireInBounds`).
  */
 export function requireReceiverBrand(
   b: ChainBuilders,

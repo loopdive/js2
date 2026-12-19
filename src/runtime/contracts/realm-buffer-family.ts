@@ -9,6 +9,8 @@ export const BUFFER_CONSTRUCTORS = Object.freeze(["ArrayBuffer", "DataView"] as 
 export type BufferConstructor = (typeof BUFFER_CONSTRUCTORS)[number];
 /** A realm holds the buffers whole: where it holds this prototype, it holds both constructors' rows. */
 export const ARRAY_BUFFER_PROTOTYPE_ID = "%ArrayBuffer.prototype%";
+/** (#8168) ArrayBuffer's static (§25.1.5.1): whether its argument has a [[ViewedArrayBuffer]]. */
+export const ARRAY_BUFFER_IS_VIEW = "isView";
 
 /**
  * Each element type's size in bytes (§23.2, Table 70): a TypedArray's `BYTES_PER_ELEMENT`, and the bytes a DataView
@@ -55,8 +57,15 @@ export const BUFFER_CONTRACTS = Object.freeze([
   "js.object.data-view-length",
   "js.object.data-view-get",
   "js.object.data-view-set",
+  "js.object.detach-array-buffer",
 ] as const);
 export type BufferContract = (typeof BUFFER_CONTRACTS)[number];
+
+/**
+ * (#8168) The property whose [[Set]] on an ArrayBuffer is this host's DetachArrayBuffer (§25.1.3.5): the Test262 host
+ * hook `$262.detachArrayBuffer` of a host without `structuredClone` writes it (`scripts/test262-fyi-runtime.js`).
+ */
+export const DETACH_MARKER_KEY = "__detached__";
 
 /** (#7978) The TypedArray constructors of ES2015, by element type. */
 export type TypedArrayConstructor = `${TypedArrayElement}Array`;
@@ -80,9 +89,9 @@ export const TYPED_ARRAY_PROTOTYPE_ID = "%TypedArray.prototype%";
 /**
  * The realm contracts the TypedArrays' functions serve: construction, a view's window, the write of a converted
  * element, the element index a key names on an object (`typed-array-key`, the integer-indexed exotic object's
- * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`) and the
+ * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`), the
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
- * offset of an element).
+ * offset of an element) and (#8168) IsTypedArrayOutOfBounds.
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",
@@ -95,6 +104,7 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-element",
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
+  "js.object.typed-array-out-of-bounds",
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([...BUFFER_CONTRACTS, ...TYPED_ARRAY_CONTRACTS]);
