@@ -30,7 +30,7 @@
 import type { BindingLeaf } from "./binding-pattern-plan.js";
 import { isLeafModule, moduleBindingLexicalFlags } from "./module-init-vars.js";
 import { GLOBAL_CONSTANTS } from "../shared/ambient-intrinsics.js";
-import { withVarDeclarationSymbol } from "../shared/var-declaration-lists.js";
+import { withBodyReferenceSymbol } from "../shared/var-declaration-lists.js";
 import { isJsPropertyDeclarationTarget } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 import { type NamedVariableDeclaration, scriptVarReadsFollowInitializer } from "./module-binding-script-var.js";
@@ -111,9 +111,7 @@ export function irOwnedScriptVarHome(
     // each later one a write. A JS property declaration on the binding (`o.p = v`, `Object.defineProperty(o, …)`)
     // declares no binding; the call itself is refused by name where from-ast meets it (#7364).
     const declarators = moduleBindingDeclarations(declaration.name, checker, "with-for-in-of-heads");
-    const symbol =
-      withVarDeclarationSymbol(declaration.name, checker, "with-for-in-of-heads") ??
-      checker.getSymbolAtLocation(declaration.name);
+    const symbol = withBodyReferenceSymbol(declaration.name, checker) ?? checker.getSymbolAtLocation(declaration.name);
     const declarations = symbol?.declarations ?? [];
     const own = (other: ts.Declaration) =>
       !other.getSourceFile().isDeclarationFile && !isJsPropertyDeclarationTarget(other);

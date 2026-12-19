@@ -128,7 +128,7 @@ export function withBodyBareIdentifierWriteNames(body: ts.Statement): ReadonlySe
   const names = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (node !== body && isFunctionOrClassBoundary(node)) return;
-    if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
+    if (ts.isBinaryExpression(node) && isAssignmentOperatorKind(node.operatorToken.kind)) {
       const target = unwrapParens(node.left);
       if (ts.isIdentifier(target)) names.add(target.text);
     }
@@ -163,7 +163,7 @@ function unwrapParens(expr: ts.Expression): ts.Expression {
   return e;
 }
 
-function isAssignmentOperator(kind: ts.SyntaxKind): boolean {
+export function isAssignmentOperatorKind(kind: ts.SyntaxKind): boolean {
   return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 }
 

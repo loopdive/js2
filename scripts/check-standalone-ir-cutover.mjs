@@ -66,7 +66,7 @@ const DERIVED_DISPOSITIONS = new Set([
 ]);
 
 const SOURCE_KINDS = new Set(["entry", "source", "library", "synthetic"]);
-const TARGETS = new Set(["gc", "linear", "wasi", "standalone"]);
+const TARGETS = new Set(["linear", "wasi", "standalone"]);
 const UNIT_KINDS = new Set([
   "top-level-function",
   "nested-function",

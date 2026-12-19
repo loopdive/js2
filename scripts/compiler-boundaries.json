@@ -6698,14 +6698,6 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/expressions/new-intl-host-bridge.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
       "path": "src/codegen/expressions/new-non-constructable-value.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7690,31 +7682,7 @@
       "nextBoundary": "Frontend source-shape predicate: the strictness of a piece of code, pure AST, asked by the Annex B analysis and by legacy codegen (#7372); moves with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
-      "path": "src/codegen/helpers/host-date-parse.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/helpers/host-regexp-search.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/helpers/host-intl-classes.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/helpers/host-intl-locale.ts",
+      "path": "src/codegen/helpers/intl-unavailable.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
@@ -14001,7 +13969,15 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "4206",
-      "nextBoundary": "Keep the Script producer's Object Environment Record resolution on the shared property-presence and write operations as more statement shapes gain support."
+      "nextBoundary": "Only the ordinary pipeline's closed-object slice is left here; the Prepared lane's records are lowering/object-environment.ts."
+    },
+    {
+      "path": "src/ir/lowering/object-environment.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8135",
+      "nextBoundary": "Add the record's @@unscopables check and the capture of records by hoisted function declarations, generators and async functions."
     },
     {
       "path": "src/ir/lowering/abrupt-exits.ts",
@@ -17523,16 +17499,6 @@
     },
     {
       "path": "src/runtime/platform-arg-marshal.ts",
-      "state": "unmigrated",
-      "layer": "legacy-host"
-    },
-    {
-      "path": "src/runtime/regexp-host-accelerator.ts",
-      "state": "unmigrated",
-      "layer": "legacy-host"
-    },
-    {
-      "path": "src/runtime/intl-host-accelerator.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
     },

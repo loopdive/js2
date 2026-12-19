@@ -101,7 +101,7 @@ import { emitWat } from "./emit/wat.js";
 import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
 import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
 import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
-import { injectTimerShimOnly, preprocessImports } from "./import-resolver.js";
+import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
 import { jsHostModeRemovedError, preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
@@ -844,12 +844,7 @@ function buildCodegenOptions(
   }
   if (options.allowFs) throw jsHostModeRemovedError("Compile option allowFs: true");
   const targetProfile = resolveCompileTargetProfile(options);
-  if (options.directEval === "reified-host" && targetProfile.target !== "gc") {
-    throw new Error(
-      `Compile option directEval: "reified-host" requires the WasmGC JavaScript-host target; ` +
-        `target: "${targetProfile.target}" does not use that cell bridge.`,
-    );
-  }
+  if (options.directEval === "reified-host") throw jsHostModeRemovedError('Compile option directEval: "reified-host"');
   if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone") {
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
   }
@@ -910,7 +905,6 @@ function buildCodegenOptions(
     nativeStrings: options.nativeStrings,
     hostBridge: options.hostBridge,
     semanticProviders: options.semanticProviders,
-    hostAccelerators: options.hostAccelerators,
     utf8Storage: options.utf8Storage,
     testRuntime: options.testRuntime,
     wasi: targetProfile.target === "wasi",
@@ -923,7 +917,6 @@ function buildCodegenOptions(
     standalone: targetProfile.target === "standalone",
     standaloneGlobalThisImport: options.standaloneGlobalThisImport,
     standaloneMicrotaskNotifyImport: options.standaloneMicrotaskNotifyImport,
-    directEval: options.directEval,
     runtimeEvalProvider: options.runtimeEvalProvider,
     // (#2141 S1) honest any-boxing regime flag (default off = legacy tag-5 ABI).
     honestAnyBoxing: options.honestAnyBoxing,
@@ -967,7 +960,6 @@ function buildCodegenOptions(
     wasiNodeFsFuncs: prep?.wasiNodeFsFuncs,
     wasiRawImports: prep?.wasiRawImports,
     wasiMemAccessors: prep?.wasiMemAccessors,
-    allowFs: options.allowFs ?? false,
     // (#4238 slice 1) internal provider-build enablers — all default-off, so a
     // compile that does not set them is byte-identical.
     externNativeTypes: options.externNativeTypes === true,
@@ -1370,14 +1362,7 @@ function finalizePipelineModule(
   // before binary/WAT/helper emission, so an unsupported construct is a compile
   // diagnostic rather than a module that depends on a retired runtime path.
   const imports = buildImportManifest(mod);
-  // (#6978) Selected host-accelerator families classify as `host-accelerator`.
-  const hostImportInventory = buildHostImportInventory(
-    mod,
-    imports,
-    input.codegenOptions.link,
-    targetEnvironment,
-    targetProfile.accelerators,
-  );
+  const hostImportInventory = buildHostImportInventory(mod, imports, input.codegenOptions.link, targetEnvironment);
   if (targetProfile.backend === "wasmgc") {
     const forbidden = hostImportInventory.filter((entry) => entry.classification === "unknown");
     if (forbidden.length > 0) {
@@ -1794,9 +1779,8 @@ function compileSingleSource(
   //
   // Before preprocessing strips import declarations, detect node:fs imports
   // for WASI mode (preprocessing replaces them with declare stubs).
-  // #1491 — detect named fs imports for both WASI (#1035 syscall path) and the
-  // new JS-host imports (non-WASI). Detection is identical; the codegen branch
-  // is selected based on `ctx.wasi` + `ctx.allowFs`.
+  // #1491 — detect named fs imports: WASI lowers them to syscalls (#1035);
+  // other targets refuse them at the call site.
   // #1928/#1054 — same-line eval/super rewrites still contribute structural provenance.
   const evalResult = rewriteEvalSuperCallWithMap(cjsRewritten);
   const cjsRewritten2 = evalResult.source;
@@ -2028,20 +2012,8 @@ export async function compileMultiSource(
     Object.fromEntries(Object.entries(definedFiles).map(([k, v]) => [k, rewriteCjsRequire(v)])),
   );
   const multiTargetProfile = resolveCompileTargetProfile(options);
-  // Keep the graph's import declarations intact, but give each source the
-  // same callback-aware timer ABI as single-source compilation. Without this
-  // narrow prelude, multi-file `setTimeout` calls resolve to the raw ambient
-  // host function and pass an unwrapped Wasm closure across the boundary.
-  const timerShimmedFiles = profilePhase("timer-shim", () =>
-    Object.fromEntries(
-      Object.entries(rewrittenFiles).map(([k, v]) => [
-        k,
-        injectTimerShimOnly(v, { host: multiTargetProfile.target === "gc" }),
-      ]),
-    ),
-  );
   // #6839 — per-file Wasm-native `Intl.ListFormat` prelude (host-free targets only).
-  const listFormatFiles = applyIntlListFormatPreludeToFiles(multiTargetProfile, timerShimmedFiles);
+  const listFormatFiles = applyIntlListFormatPreludeToFiles(multiTargetProfile, rewrittenFiles);
   const processedFiles = profilePhase("ground-call-fold", () =>
     foldGroundCallsInMulti(listFormatFiles, entryFile, options.optimize),
   );

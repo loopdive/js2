@@ -23,6 +23,7 @@
  * it sits in `src/shared` so `src/ir` and `src/codegen` share it without a
  * codegen<->ir import edge.
  */
+import { withBodyReferenceSymbol } from "./var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 
 /** What one store writes into its target. */
@@ -78,11 +79,14 @@ const NUMERIC_COMPOUND_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.Synt
   ts.SyntaxKind.CaretEqualsToken,
 ]);
 
-/** The binding an identifier reads. A shorthand property name has its own symbol, distinct from its value's. */
+/**
+ * The binding an identifier reads. A shorthand property name has its own symbol, distinct from its value's. A name in a
+ * `with` body reads it past the object environment.
+ */
 export function identifierValueSymbol(checker: ts.TypeChecker, identifier: ts.Identifier): ts.Symbol | undefined {
   return ts.isShorthandPropertyAssignment(identifier.parent) && identifier.parent.name === identifier
     ? checker.getShorthandAssignmentValueSymbol(identifier.parent)
-    : checker.getSymbolAtLocation(identifier);
+    : (checker.getSymbolAtLocation(identifier) ?? withBodyReferenceSymbol(identifier, checker));
 }
 
 /** True for a compound assignment operator whose write-back is ToNumeric (`-=`, `**=`, `|=`, …). */

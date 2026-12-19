@@ -8,7 +8,12 @@
 import { ts, forEachChild } from "../ts-api.js";
 import { identifierValueSymbol, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictContext } from "../shared/is-strict-function.js";
-import { isForOfVarHeadList, isVarDeclarationList } from "../shared/var-declaration-lists.js";
+import {
+  isForOfVarHeadList,
+  isInWithBody,
+  isVarDeclarationList,
+  withBodyReferenceSymbol,
+} from "../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "./destructuring-pattern-shape.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
 import { patternLeaves } from "./binding-pattern-plan.js";
@@ -111,7 +116,8 @@ const analysed = new WeakMap<ts.Block, BodyBindings>();
  * body reads or writes (one cell per activation, wherever the function is created), or that code reaches outside the
  * statement declaring it or before its declaration (from-ast binds a declaration where it stands), and the var binding
  * of each Annex B function (B.3.3.1). A `for-in` or (#8115) `for-of` head, a pattern's leaves too, writes the hoisted
- * `var`. Analysed once per body.
+ * `var`, and (#8135) so does a `with` body's initializer, through the object Environment Records past which the
+ * `var` is bound. Analysed once per body.
  */
 export function hoistedBodyNames(body: ts.Block, checker: ts.TypeChecker): ReadonlyMap<string, HoistedStorage> {
   return bodyBindings(body, checker).names;
@@ -148,9 +154,9 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
       if (inFunction) readByFunction.add(symbol);
     }
     if (ts.isIdentifier(node) && inFunction && !isOwnName(node)) namedInFunction.add(node.text);
-    // The checker gives a `var` in a `with` body no symbol: it keeps its own lowering.
     for (const name of bodyVarNames(node, body)) {
-      const own = checker.getSymbolAtLocation(name);
+      // (#8135) The checker gives a `var` in a `with` body no symbol at its name; the name resolves to it there.
+      const own = checker.getSymbolAtLocation(name) ?? withBodyReferenceSymbol(name, checker);
       if (own !== undefined) add(declarations, own, node as ts.VariableDeclaration);
     }
     if (ts.isFunctionDeclaration(node) && enclosingFunctionBody(node) === body && annexBApplies(node))
@@ -160,7 +166,9 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   ts.forEachChild(body, (child) => visit(child, false));
   for (const [symbol, declared] of declarations) {
     if (
-      declared.some((d) => ts.isForInStatement(d.parent.parent) || ts.isForOfStatement(d.parent.parent)) ||
+      declared.some(
+        (d) => ts.isForInStatement(d.parent.parent) || ts.isForOfStatement(d.parent.parent) || isInWithBody(d),
+      ) ||
       readByFunction.has(symbol) ||
       references.get(symbol)!.some((r) => declared.some((d) => outside(r, d)))
     )

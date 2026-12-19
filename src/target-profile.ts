@@ -132,25 +132,15 @@ export interface CompileTargetProfile {
   readonly accelerators?: readonly HostAcceleratorFamily[];
 }
 
-/** (#6978) Whether `family` is a selected host accelerator of `profile`. */
-export function hasHostAccelerator(
-  profile: Pick<CompileTargetProfile, "accelerators">,
-  family: HostAcceleratorFamily,
-): boolean {
-  return profile.accelerators?.includes(family) === true;
-}
-
 /**
- * (#6986) Does this build have a host `Intl` to call? On WasmGC only under the
- * selected `intl` accelerator (#6979 removed the host-assisted lane, the other
- * way to get one). There is no native Intl beyond the `Intl.ListFormat`
- * prelude (#6839), so a build that uses `Intl` without the accelerator is a
- * compile error naming it rather than a silent run-time failure. The linear
- * backend keeps its own behaviour.
+ * (#6986) Does this build have an `Intl` to call? Never on WasmGC: there is no
+ * native Intl beyond the `Intl.ListFormat` prelude (#6839), and the host `Intl`
+ * (the `intl` accelerator) left main with the JS host mode (#8057), so a build
+ * that uses `Intl` is a compile error rather than a silent run-time failure.
+ * The linear backend keeps its own behaviour.
  */
-export function hostIntlAvailable(profile: Pick<CompileTargetProfile, "backend" | "accelerators">): boolean {
-  if (profile.backend !== "wasmgc") return true;
-  return hasHostAccelerator(profile, "intl");
+export function hostIntlAvailable(profile: Pick<CompileTargetProfile, "backend">): boolean {
+  return profile.backend !== "wasmgc";
 }
 
 /**
@@ -177,9 +167,9 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
         : "gc";
   if (input.target === "gc") throw jsHostModeRemovedError('Compile option target: "gc"');
   const target = input.target ?? projected ?? DEFAULT_COMPILE_TARGET;
+  if (target === "gc") throw jsHostModeRemovedError("Codegen option standalone: false");
   const backend: CompileBackend = target === "linear" ? "linear" : "wasmgc";
-  const environment: CompileEnvironment =
-    target === "gc" ? "javascript" : target === "wasi" ? "wasi" : target === "standalone" ? "none" : "unknown";
+  const environment: CompileEnvironment = target === "wasi" ? "wasi" : target === "standalone" ? "none" : "unknown";
 
   // Preserve #1524's exact compatibility rule: WASI enables the env-import
   // gate unless explicitly disabled. Standalone owns a separate hard no-host
@@ -206,16 +196,7 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
   rejectHostAccelerators(input.hostAccelerators);
 
   const hostBridge = input.hostBridge ?? "auto";
-  const hostValueInterop: HostValueInteropPolicy =
-    hostBridge === "off"
-      ? "off"
-      : hostBridge === "always"
-        ? environment === "javascript"
-          ? "required"
-          : "enabled"
-        : environment === "javascript"
-          ? "required"
-          : "off";
+  const hostValueInterop: HostValueInteropPolicy = hostBridge === "always" ? "enabled" : "off";
 
   // (#5385 S5, #6708 S6, #6979 S7) The regime is the only semantic
   // implementation on WasmGC: standalone, the JavaScript environment with or

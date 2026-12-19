@@ -33,8 +33,9 @@ describe("#8110 the JS host mode is a compile error on main", () => {
     expect(() => resolveCompileTargetProfile({ target: "gc" })).toThrow('target: "gc"');
   });
 
-  it("rejects allowFs and host accelerators, which only the JS host mode had", async () => {
+  it("rejects allowFs, host accelerators and reified-host direct eval, which only the JS host mode had", async () => {
     await expect(compile(SOURCE, { allowFs: true })).rejects.toThrow(BRANCH_HINT);
+    await expect(compile(SOURCE, { directEval: "reified-host" })).rejects.toThrow(BRANCH_HINT);
     await expect(compile(SOURCE, { hostAccelerators: ["regexp"] })).rejects.toThrow(BRANCH_HINT);
   });
 

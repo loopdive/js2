@@ -46,6 +46,7 @@ export function isPreparedFallthroughTail(stmt: ts.Statement, unselected: boolea
       (ts.isForInStatement(stmt) ||
         ts.isForOfStatement(stmt) ||
         ts.isLabeledStatement(stmt) ||
+        ts.isWithStatement(stmt) ||
         (ts.isVariableStatement(stmt) && isFallthroughTailList(stmt.declarationList, regular))))
   );
 }

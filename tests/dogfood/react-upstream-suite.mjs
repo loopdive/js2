@@ -36,7 +36,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 
 import { compile } from "../../src/index.ts";
-import { wrapExports } from "../../src/runtime.ts";
 import { setupReact } from "./setup-react.mjs";
 import { setupReactUpstreamSuite } from "./setup-react-upstream-suite.mjs";
 import { extractReactUpstreamTests } from "./react-upstream-extract.mjs";
@@ -45,9 +44,9 @@ import { installReactUpstreamInfrastructure } from "./react-upstream-infrastruct
 import { REACT_EXPECT_SHIM, LAST_ERROR_EXPORT, buildTestFunction, withTimeout } from "./react-upstream-shim.mjs";
 import {
   STANDALONE_COMPILE_OVERRIDES,
-  isStandaloneUpstreamLane,
   runStandaloneUpstreamTestsIsolated,
   standaloneHarnessExports,
+  assertStandaloneUpstreamLane,
 } from "./upstream-standalone-lane.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -63,16 +62,16 @@ const DEFAULT_REACT_TEST_TIMEOUT_MS = 2_000;
 // `var exports = {}` makes the published CommonJS implementation an internal
 // module value. Every byte of the implementation after that one binding is
 // unmodified; the appended code only observes React's public API.
-function buildModuleSource(reactSource, tests, carriers = null) {
+function buildModuleSource(reactSource, tests, carriers) {
   return [
     "var exports = {};",
     reactSource,
     "var __REACT__ = exports;",
-    ...(isStandaloneUpstreamLane() && carriers ? standaloneCarrierSources(carriers, tests) : []),
+    ...standaloneCarrierSources(carriers, tests),
     REACT_EXPECT_SHIM,
     ...tests.map((test) => buildTestFunction(test)),
     LAST_ERROR_EXPORT,
-    ...(isStandaloneUpstreamLane() ? [reactStandaloneExports(tests)] : []),
+    reactStandaloneExports(tests),
   ].join("\n");
 }
 
@@ -252,13 +251,12 @@ export async function runHarness({
   const build = process.env.DOGFOOD_REACT_BUILD === "development" ? "development" : "production";
   const modulePath = join(packageRoot, "package", "cjs", `react.${build}.js`);
   const reactSource = readFileSync(modulePath, "utf-8");
-  const carriers = isStandaloneUpstreamLane()
-    ? {
-        jsxRuntime: readFileSync(join(packageRoot, "package", "cjs", `react-jsx-runtime.${build}.js`), "utf-8"),
-        jsxDevRuntime: readFileSync(join(packageRoot, "package", "cjs", `react-jsx-dev-runtime.${build}.js`), "utf-8"),
-        version: JSON.parse(readFileSync(join(packageRoot, "package", "package.json"), "utf-8")).version,
-      }
-    : null;
+  assertStandaloneUpstreamLane();
+  const carriers = {
+    jsxRuntime: readFileSync(join(packageRoot, "package", "cjs", `react-jsx-runtime.${build}.js`), "utf-8"),
+    jsxDevRuntime: readFileSync(join(packageRoot, "package", "cjs", `react-jsx-dev-runtime.${build}.js`), "utf-8"),
+    version: JSON.parse(readFileSync(join(packageRoot, "package", "package.json"), "utf-8")).version,
+  };
 
   const report = {
     generatedAt: new Date().toISOString(),
@@ -377,7 +375,7 @@ export async function runHarness({
           compile(moduleSource, {
             fileName: `react.${build}.js`,
             skipSemanticDiagnostics: true,
-            ...(isStandaloneUpstreamLane() ? STANDALONE_COMPILE_OVERRIDES : {}),
+            ...STANDALONE_COMPILE_OVERRIDES,
           }),
           compileTimeoutMs,
           `compile ${file}`,
@@ -423,9 +421,9 @@ export async function runHarness({
     admitted = admitted.concat(batchTests);
 
     let compiled = null;
-    if (validates && isStandaloneUpstreamLane()) {
+    if (validates) {
       try {
-        // The JS-host per-test budget (2 s) bounds an awaited promise; here it
+        // The per-test budget (2 s) bounds an awaited native promise; here it
         // bounds a whole synchronous Wasm call on a loaded box, so floor it.
         const run = await runStandaloneUpstreamTestsIsolated(result, {
           testTimeoutMs: Math.max(testTimeoutMs, 30_000),
@@ -437,16 +435,6 @@ export async function runHarness({
         };
       } catch (error) {
         firstError = `standalone: ${error instanceof Error ? error.message : String(error)}`;
-      }
-    } else if (validates) {
-      try {
-        const imports = result.importObject ?? {};
-        const { instance } = await WebAssembly.instantiate(result.binary, imports);
-        imports.__setExports?.(instance.exports);
-        imports.__setInstance?.(instance);
-        compiled = wrapExports(instance.exports, { signatures: result.exportSignatures });
-      } catch (error) {
-        firstError = `instantiate failed: ${error instanceof Error ? error.message : String(error)}`;
       }
     }
 
@@ -465,10 +453,6 @@ export async function runHarness({
         `${validates ? "valid" : `INVALID — ${String(firstError).slice(0, 70)}`}`,
     );
 
-    // The native oracle receives the exact host React values it would see in
-    // Node.  Only the compiled call path may opt into reifying values that
-    // crossed the Wasm/host boundary.
-    hostInfrastructure.infrastructure.prepareReactValues = false;
     const nativeResults = new Map(
       (await runNative(batchTests, nativeReact, testTimeoutMs, hostInfrastructure.infrastructure)).map((entry) => [
         entry.id,
@@ -499,13 +483,6 @@ export async function runHarness({
   const tests = [];
   for (const test of admitted) {
     const { native, compiled, firstError } = runResults.get(test.id) ?? {};
-    const readCompiledError = () => {
-      try {
-        return compiled?.__react_last_error?.() ?? "";
-      } catch {
-        return "";
-      }
-    };
     const entry = {
       id: test.id,
       file: test.file,
@@ -531,33 +508,14 @@ export async function runHarness({
       tests.push(entry);
       continue;
     }
-    if (compiled.standaloneResults) {
-      const outcome = compiled.standaloneResults.get(test.id);
-      entry.compiledPassed = outcome?.passed === true;
-      entry.status = entry.compiledPassed ? "pass" : "fail";
-      if (!entry.compiledPassed) {
-        entry.compiledMessage = outcome?.error ?? "missing standalone result";
-        const carrier = standaloneCarrierOf(entry.compiledMessage);
-        if (carrier) entry.standaloneCarrier = carrier;
-      }
-      tests.push(entry);
-      continue;
+    const outcome = compiled.standaloneResults.get(test.id);
+    entry.compiledPassed = outcome?.passed === true;
+    entry.status = entry.compiledPassed ? "pass" : "fail";
+    if (!entry.compiledPassed) {
+      entry.compiledMessage = outcome?.error ?? "missing standalone result";
+      const carrier = standaloneCarrierOf(entry.compiledMessage);
+      if (carrier) entry.standaloneCarrier = carrier;
     }
-    let value;
-    try {
-      hostInfrastructure.infrastructure.prepareReactValues = true;
-      value = await withTimeout(compiled[test.id](), testTimeoutMs, `compiled ${test.fullName}`);
-    } catch (error) {
-      entry.status = "trapped";
-      entry.compiledMessage = error instanceof Error ? error.message : String(error);
-      tests.push(entry);
-      continue;
-    } finally {
-      hostInfrastructure.infrastructure.prepareReactValues = false;
-    }
-    entry.compiledPassed = value === 1;
-    entry.status = value === 1 ? "pass" : "fail";
-    if (value !== 1) entry.compiledMessage = readCompiledError();
     tests.push(entry);
   }
 
@@ -604,18 +562,16 @@ export async function runHarness({
     invalidBatches: invalidBatches.length,
     binaryValidates: report.validation.validates,
   };
-  if (isStandaloneUpstreamLane()) {
-    // (#7025) Scored tests whose failure is a missing host carrier (jsdom, the
-    // host renderers / test utils) vs. the ones a zero-import module can reach.
-    const carrierBound = tests.filter((test) => test.standaloneCarrier).length;
-    report.summary.standaloneCarrierBound = carrierBound;
-    report.summary.standaloneReachable = scored.length - carrierBound;
-    report.summary.headline += `; ${scored.length - carrierBound} reachable without host carriers`;
-  }
+  // (#7025) Scored tests whose failure is a missing host carrier (jsdom, the
+  // host renderers / test utils) vs. the ones a zero-import module can reach.
+  const carrierBound = tests.filter((test) => test.standaloneCarrier).length;
+  report.summary.standaloneCarrierBound = carrierBound;
+  report.summary.standaloneReachable = scored.length - carrierBound;
+  report.summary.headline += `; ${scored.length - carrierBound} reachable without host carriers`;
 
-  // (#7013) The standalone lane writes beside, never over, the JS-host report.
-  const reportPath = isStandaloneUpstreamLane() ? REPORT_PATH.replace(/\.json$/, ".standalone.json") : REPORT_PATH;
-  if (isStandaloneUpstreamLane()) report.target = "standalone";
+  // (#7013) The standalone report keeps its `.standalone.json` name beside the retired JS-host one.
+  const reportPath = REPORT_PATH.replace(/\.json$/, ".standalone.json");
+  report.target = "standalone";
   mkdirSync(dirname(reportPath), { recursive: true });
   writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   log(`[dogfood] ${report.summary.headline}`);

@@ -10,6 +10,7 @@ import fs from "node:fs";
 import { parseTest262CompilerPath, requireTest262CompilerPath } from "./test262-compiler-path.mjs";
 import { relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { jsHostModeRemovedError } from "../src/target-profile.ts";
 import { discoverFixtureGraph } from "./test262-fixture-graph.mjs";
 import { FyiSourceExecutor, runTest } from "./run-test262-fyi.mjs";
 import { enforceTest262FyiRuntime } from "./test262-fyi-runtime.mjs";
@@ -21,15 +22,13 @@ import { enforceTest262FyiRuntime } from "./test262-fyi-runtime.mjs";
 // invocation of this CLI. Both are otherwise internal to this module.
 export { FyiSourceExecutor, runTest };
 
-const SUPPORTED_TARGETS = new Set(["gc", "standalone"]);
-
 function usage() {
   return `Usage: js2-test262 [options] <assembled-test-file>
 
 Run one source file through js2's original-harness Test262 executor.
 
 Options:
-  --target <target>          gc or standalone
+  --target <target>          standalone (the default and only target)
   --compiler-path <path>     legacy (compatibility) or ir (currently unavailable)
   --test262-root <path>      Test262 checkout containing test/ and harness/
   --engine-suffix <suffix>  Temporary filename suffix added by the caller
@@ -40,7 +39,7 @@ Options:
 
 export function parseArgs(argv) {
   const options = {
-    target: undefined,
+    target: "standalone",
     compilerPath: parseTest262CompilerPath(process.env.TEST262_COMPILER_PATH),
     test262Root: undefined,
     engineSuffix: undefined,
@@ -80,9 +79,8 @@ export function parseArgs(argv) {
   }
 
   if (options.help || options.checkRuntime) return options;
-  if (!SUPPORTED_TARGETS.has(options.target)) {
-    throw new Error("--target must be gc or standalone");
-  }
+  if (options.target === "gc") throw jsHostModeRemovedError("--target gc");
+  if (options.target !== "standalone") throw new Error("--target must be standalone");
   if (!options.test262Root) throw new Error("--test262-root is required");
   if (!options.inputPath) throw new Error("an assembled test file is required");
   return options;
