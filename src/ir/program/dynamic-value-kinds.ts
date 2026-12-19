@@ -246,6 +246,12 @@ export interface ProgramObjects {
    * CreateListFromArrayLike the built-in caller's element read serves (`withArgumentList`).
    */
   readonly reflectLists?: true;
+  /**
+   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`, called,
+   * read as a value or reached through an escaping `Object`): the read of the realm's ones that answers an accessor's
+   * getter as a value.
+   */
+  readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   /**

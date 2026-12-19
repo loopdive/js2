@@ -1,5 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { KEYED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
+import {
+  KEYED_COLLECTIONS,
+  SIZED_COLLECTIONS,
+  collectionSizeGetterId,
+} from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
@@ -307,7 +311,6 @@ const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = KEYED_COLLECTIONS.map(
   creates: (use) => use.feature === "js.object.create-collection" && use.selector === selector,
   always: [],
 }));
-const SIZED_COLLECTIONS = KEYED_COLLECTIONS.filter(({ weak }) => !weak);
 /** (#7699) The contracts that create a RegExp: a literal's, and a constructed one. */
 const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp", "js.object.construct-regexp"]);
 /** Uses that create an array or need its prototype (arguments objects hold the intrinsic Array.prototype.values). */

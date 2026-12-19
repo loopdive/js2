@@ -90,6 +90,10 @@ export const COLLECTION_BRAND = { Map: 0x100000, Set: 0x200000, WeakMap: 0x40000
 
 /** The catalog id of the `size` getter of a collection that is not weak (§24.1.3.10, §24.2.3.9). */
 export const collectionSizeGetterId = (name: KeyedCollectionName): string => `%get ${name}.prototype.size%`;
+/** The collections that are not weak: those with a `size` getter. */
+export const SIZED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze(
+  KEYED_COLLECTIONS.filter(({ weak }) => !weak),
+);
 
 /** What `js.object.collection-entry(collection, index, part)` reads of an entry. */
 export const COLLECTION_ENTRY = { key: 0, value: 1 } as const;

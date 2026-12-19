@@ -140,10 +140,12 @@ export const TYPED_ARRAY_STATICS = Object.freeze(Object.keys(TYPED_ARRAY_STATIC_
 const bufferGetterIds = (owners: readonly BufferAccessorOwner[]): readonly string[] =>
   owners.flatMap((owner) => BUFFER_ACCESSORS[owner].map((name) => bufferGetterId(owner, name)));
 export const BUFFER_GETTER_IDS = bufferGetterIds(BUFFER_CONSTRUCTORS);
+/** %TypedArray.prototype%'s getters (§23.2.3): `buffer`, `byteLength`, `byteOffset`, `length`. */
+export const TYPED_ARRAY_GETTER_IDS = bufferGetterIds(["TypedArray"]);
 /** The rows a realm holding the TypedArrays holds whole: %TypedArray%, the nine constructors, their prototypes, the getters. */
 export const TYPED_ARRAY_BASE_IDS: readonly string[] = Object.freeze([
   ...["TypedArray", ...TYPED_ARRAY_CONSTRUCTORS].flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
-  ...bufferGetterIds(["TypedArray"]),
+  ...TYPED_ARRAY_GETTER_IDS,
 ]);
 /**
  * Every row of the TypedArrays: the base, (#8070) %TypedArray.prototype%'s methods and (#8098) %TypedArray%'s statics,
