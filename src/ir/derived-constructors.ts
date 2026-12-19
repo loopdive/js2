@@ -59,9 +59,15 @@ export function derivedConstructorContract(fn: ts.Node): { readonly leadingDeriv
   return isDerivedConstructor(fn) ? { leadingDerivedFrame: true } : {};
 }
 
+/**
+ * Whether `fn`'s unit leads with the derived frame: a derived constructor that is its class value's unit. The legacy
+ * class shape's constructor (`_init`, which `initShape` names) takes its instance and its parent's `_init` instead.
+ */
+export const takesDerivedFrame = (fn: ts.Node, initShape: unknown): boolean =>
+  initShape === undefined && isDerivedConstructor(fn);
+
 /** The scope entries of a derived constructor's leading frame parameters, which its scope starts with. */
-export function derivedFrameParameters(fn: ts.Node, builder: IrFunctionBuilder) {
-  if (!isDerivedConstructor(fn)) return [];
+export function derivedFrameParameters(builder: IrFunctionBuilder) {
   const local = (name: string, type: IrType) => ({ kind: "local" as const, value: builder.addParam(name, type), type });
   return [
     [HERITAGE, local("__heritage", DYNAMIC)],

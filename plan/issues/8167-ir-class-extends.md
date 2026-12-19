@@ -19,8 +19,8 @@ depends_on: [7840, 7844, 8159]
 related: [7488, 7961]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-19 (#8167): +7 lines; the three seams only lowerFunctionAstToIr and lowerCall own: a derived
-  # constructor's frame leads its scope (one call, `leadingEnvironment`), its entry binds no receiver `this`, its empty
+  # 2026-12-19 (#8167): +8 lines; the three seams only lowerFunctionAstToIr and lowerCall own: a derived
+  # constructor's frame leads its scope (one call, `leadingEnvironment`, decided once by `takesDerivedFrame`), its entry binds no receiver `this`, its empty
   # body completes with `undefined`, and `super(…)` dispatches to `derivedSuperCall` before the ordinary pipeline's
   # class-shape arm. The logic lives in derived-constructors.ts.
   - src/backend/wasmgc/resources/native-source-objects.ts
@@ -29,7 +29,8 @@ loc-budget-allow:
   # bodies are in source-object-bodies.ts and source-function-object-bodies.ts.
 func-budget-allow:
   - src/ir/from-ast.ts::lowerFunctionAstToIr
-  # 2026-12-19 (#8167): +2 lines, the derived constructor's entry `this` and empty-body seams above.
+  # 2026-12-19 (#8167): +3 lines, the derived constructor's entry `this` and empty-body seams above and the one
+  # `takesDerivedFrame` decision they read (the ordinary pipeline's `_init` constructor takes no frame).
   - src/ir/source-plain-objects.ts::programObjects
   # 2026-12-19 (#8167): +4 lines, the `derivedClasses` program flag (its `let`, its one test in the existing visitor,
   # its spread into the answer), the shape of its `delegatesYield` sibling: the source scan is one walk.
@@ -107,3 +108,12 @@ Next slices: `super` properties through the home object, `new.target` propagatio
 record must carry new.target beside the callee), spread arguments in `super(…)`, a function's chain walk through
 program functions (`isPrototypeOf`), derived classes of realm built-ins (their [[Construct]] from new.target's
 `prototype`), and the typed `this` slot ([#8173](8173-ir-derived-this-frame-slot.md)).
+
+### Merge-queue fix (2026-12-19)
+
+The first queue runs (e.g. merge_group run 50463578993) parked on the hybrid IR floor (`check:ir-only -- --policy=hybrid`:
+`website/playground/examples/js/classes.ts`, standalone emitted 29 < 38) and three equivalence cases (#7156, #7223,
+#423 struct-field-index). Cause: the derived frame keyed on `isDerivedConstructor` alone, so the ordinary pipeline's
+derived constructor (legacy `_init` ABI) also took the frame parameters and skipped its receiver `this`, and its body
+no longer lowered. `takesDerivedFrame` now requires the class-value unit (no `_init` shape); pinned by the ordinary
+pipeline case in `tests/issue-8167-ir-class-extends.test.ts`. `issue-tests-pinned` (#1712, #3520) fails on main too.

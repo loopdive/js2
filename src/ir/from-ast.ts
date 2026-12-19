@@ -554,7 +554,7 @@ import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
 import { bindEntryThis, callArgs, enterClosure, environmentRead, leadingEnvironment } from "./this-binding.js";
-import { derivedSuperCall, isDerivedConstructor } from "./derived-constructors.js";
+import { derivedSuperCall, takesDerivedFrame } from "./derived-constructors.js";
 import type { TopLevelThisPlan } from "./this-binding.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./class-values.js";
 import { generatorHome, isSyncGeneratorFunction, type IrGeneratorLoweringOptions } from "./generator-selection.js";
@@ -2044,7 +2044,8 @@ export function lowerFunctionAstToIr(
   );
 
   // One scope map for params and let/const locals (the selector forbids shadowing), led by `leadingEnvironment`'s.
-  const scope = new Map<string, ScopeBinding>(leadingEnvironment(fn, options.resolver, builder));
+  const derivedFrame = takesDerivedFrame(fn, options.constructorInitClassShape);
+  const scope = new Map<string, ScopeBinding>(leadingEnvironment(fn, options.resolver, builder, derivedFrame));
   const functionObject = generatorClosures.leadingFunctionObject(fn, builder);
   // #1370 Phase B: synthetic `__self` for instance methods. Must be the
   // first parameter so its SSA index matches the legacy `local 0` slot the
@@ -2124,7 +2125,7 @@ export function lowerFunctionAstToIr(
   // Constructors, synchronous zero-result bodies and (#8038) a lowered generator's have valid empty
   // completion, as (#8167) a derived constructor's `undefined`. Value-returning and async contracts stay explicit.
   const emptyVoidBody = (returnType === null && !isAsync) || isGenerator;
-  if (!isCtor && !emptyVoidBody && !isDerivedConstructor(fn) && stmts.length < 1) {
+  if (!isCtor && !emptyVoidBody && !derivedFrame && stmts.length < 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 expects at least 1 statement in ${name}`);
   }
 
@@ -2233,7 +2234,7 @@ export function lowerFunctionAstToIr(
   if (cx.argumentsFrame) cx.argumentsFrame.count ??= builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
-  if (options.ambientThisStrict !== undefined && !isDerivedConstructor(fn))
+  if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);

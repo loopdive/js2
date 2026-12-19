@@ -85,6 +85,7 @@ export function leadingEnvironment(
   fn: ts.Node,
   resolver: LaneResolver,
   builder: IrFunctionBuilder,
+  derivedFrame: boolean,
 ): readonly (readonly [string, LocalThis])[] {
   const newTarget = (): LocalThis => ({
     kind: "local",
@@ -93,7 +94,7 @@ export function leadingEnvironment(
   });
   return [
     ...(newTargetParameter(fn, onPreparedDynamicLane(resolver)) ? [[NEW_TARGET, newTarget()] as const] : []),
-    ...derivedFrameParameters(fn, builder),
+    ...(derivedFrame ? derivedFrameParameters(builder) : []),
   ];
 }
 
