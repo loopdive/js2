@@ -637,7 +637,7 @@ function primitiveExpressionClassifier(checker: ts.TypeChecker): IrPrimitiveExpr
 
 /**
  * (#7106) The checker-backed selection options every IR selection planner
- * passes (`codegen/index.ts`, `ir/integration.ts`, the linear backend, the
+ * passes (`codegen/index.ts`, `legacy/ir-bridge/integration.ts`, the linear backend, the
  * fallback gate): one factory, so the planners cannot drift apart.
  */
 export function makeIrCheckerSelectionOptions(
@@ -755,9 +755,9 @@ export type IrModuleBindingRefusalArm =
 
 /**
  * (#5285) One unrepresentable top-level declaration, as reported by
- * `surveyModuleBindingRefusals` (`ir/integration.ts`). Declared here rather
+ * `surveyModuleBindingRefusals` (`legacy/ir-bridge/integration.ts`). Declared here rather
  * than beside the survey because `ir/outcomes.ts` carries the list on the
- * `<module-init>` row and must not take an edge on `ir/integration.ts`.
+ * `<module-init>` row and must not take an edge on `legacy/ir-bridge/integration.ts`.
  *
  * `name` is `d.name.text`, never a source slice: the corpus carries a
  * non-ASCII binding (`const id = café`, `tests/dogfood/corpus/escapes-unicode.js`).

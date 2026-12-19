@@ -55,7 +55,7 @@ const FRONTEND_MODULES = [
   /\/src\/codegen\/index\./,
   /\/src\/codegen-linear\/index\./,
   /\/src\/ir\/async-from-ast\./,
-  /\/src\/ir\/async-prepare\./,
+  /\/src\/legacy\//,
   /\/src\/ir\/runtime-program-producers\./,
   /\/src\/ir\/program-source\./,
   /\/src\/ir\/program-preparation\./,

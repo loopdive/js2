@@ -5,7 +5,7 @@
 //
 // Why this test exists, stated as the defect it would have caught: every
 // instrument that reported this census was fail-fast. `buildModuleBindingsMap`
-// (`src/ir/integration.ts`) throws on the first top-level declaration with no
+// (`src/legacy/ir-bridge/integration.ts`) throws on the first top-level declaration with no
 // supported storage, and the `JS2WASM_IR_SHAPE_DIAG` reject-arm recorder in
 // `src/ir/select.ts` is first-wins by construction. Read as a survey, either one
 // answers "exactly one category" for every file regardless of what the file

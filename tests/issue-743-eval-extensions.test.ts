@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #743 — the SATELLITE evaluator extensions, levers 2 and 3
-// (src/ir/fnctor-module-consts.ts + the conditional-join rule in
-// src/ir/fnctor-eval-extensions.ts).
+// (src/legacy/ir-bridge/fnctor-module-consts.ts + the conditional-join rule in
+// src/legacy/ir-bridge/fnctor-eval-extensions.ts).
 //
 // The `Scope.flags` probe measured that acorn's slot needs EXACTLY three
 // evaluator rules and that any two of them move nothing: the bitwise producer
@@ -25,7 +25,7 @@
 import { describe, expect, it, afterEach, beforeEach } from "vitest";
 import { fnctorFieldProvenanceRecords, resetFnctorFieldProvenance } from "../src/codegen/fnctor-field-provenance.js";
 import { compile } from "../src/index.js";
-import { computeFnctorGraphCtorParamFacts } from "../src/ir/fnctor-method-edges.js";
+import { computeFnctorGraphCtorParamFacts } from "../src/legacy/ir-bridge/fnctor-method-edges.js";
 import { ts } from "../src/ts-api.js";
 
 function fixture(source: string): { checker: ts.TypeChecker; file: ts.SourceFile } {

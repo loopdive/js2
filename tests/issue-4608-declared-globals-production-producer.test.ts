@@ -13,7 +13,7 @@ import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import { irModuleGlobalRef, irSupportGlobalRef } from "../src/ir/abi-bindings.js";
 import { irBindingKey, irModuleDeclarations } from "../src/ir/declared-types.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { compileIrPathFunctions } from "../src/ir/integration.js";
+import { compileIrPathFunctions } from "../src/legacy/ir-bridge/integration.js";
 import {
   asBlockId,
   asValueId,

@@ -105,7 +105,7 @@ import {
   planIrNativeBufferSurface, // (#7274)
   type IrIntegrationError,
   type IrIntegrationReport,
-} from "../ir/integration.js";
+} from "../legacy/ir-bridge/integration.js";
 import {
   asVal,
   IR_CLASS_SHAPE_CELL,
@@ -127,7 +127,7 @@ import {
   type IrPreparationStage,
   type IrUnsupportedCode,
 } from "../ir/outcomes.js";
-import type { IrR2Withdrawal } from "../ir/r2-withdrawal.js";
+import type { IrR2Withdrawal } from "../legacy/ir-bridge/r2-withdrawal.js";
 import {
   effectiveIrParamTypeNode,
   jsDocParamIsExternrefCandidate,
@@ -768,7 +768,7 @@ import {
   planSingleSourceStandaloneCalendar,
   planStandaloneDomCapability,
 } from "./calendar-codegen-planning.js";
-import { planIrCalendarResolvers } from "../ir/calendar-resolvers.js";
+import { planIrCalendarResolvers } from "../legacy/ir-bridge/calendar-resolvers.js";
 import { emitDateHostBridge } from "./date-host-bridge.js";
 import {
   emitStructFieldGetters,
@@ -1593,7 +1593,7 @@ function resolvePositionType(
  * to lower so the caller can fall back to legacy.
  *
  * The resulting `IrType.object` is consumed by the IR's
- * `ObjectStructRegistry` (in `src/ir/integration.ts`) which dedups by
+ * `ObjectStructRegistry` (in `src/legacy/ir-bridge/integration.ts`) which dedups by
  * the legacy `fieldsHashKey` — so a lattice-derived `{x: f64, y: f64}`
  * produces the same anonymous struct (`__anon_<n>`) the legacy path
  * would have produced for an explicit `{ x: number, y: number }`
@@ -2481,7 +2481,7 @@ const STRICT_IR_REASONS: ReadonlySet<IrFallbackReason> = new Set<IrFallbackReaso
 // and one `unexpected-internal-throw` invariant that already hard-errors).
 // ---------------------------------------------------------------------------
 const STRICT_IR_POSTCLAIM_CODES: ReadonlySet<IrUnsupportedCode> = new Set<IrUnsupportedCode>([
-  // `class-member-unsupported` — its ONLY post-claim site (src/ir/integration.ts,
+  // `class-member-unsupported` — its ONLY post-claim site (src/legacy/ir-bridge/integration.ts,
   // the `isCtorMember` arm) demotes when `collectIrClassInstanceInitializers`
   // returns undefined, i.e. the class has a dynamically computed instance-field
   // name. The selector calls THAT EXACT helper first, in both the explicit-
@@ -4249,7 +4249,7 @@ interface IrFirstBodyRouting {
   /** Callable boundary candidates awaiting pre-seal certification. */
   readonly preparedCallableBoundaryCandidates?: ReadonlyMap<
     IrUnitId,
-    import("../ir/prepared-callable-boundary.js").PreparedCallableBoundaryCandidate
+    import("../legacy/ir-bridge/prepared-callable-boundary.js").PreparedCallableBoundaryCandidate
   >;
   /** Exact free-function body authority for the direct declaration seam. */
   readonly skipBodyUnitIds?: ReadonlySet<IrUnitId>;
@@ -13970,21 +13970,21 @@ export { createCodegenContext } from "./context/create-context.js";
 export { reportError } from "./context/errors.js";
 export { allocLocal, allocTempLocal, getLocalType, releaseTempLocal } from "./context/locals.js";
 export { attachSourcePos, getSourcePos } from "./context/source-pos.js";
-// (#7106 propertyHelper) the IR's dynamic delete wrappers (ir/integration.ts).
+// (#7106 propertyHelper) the IR's dynamic delete wrappers (legacy/ir-bridge/integration.ts).
 export { ensureIrDynamicDeleteHelper, irDeleteSiteIsStrict } from "./ir-dynamic-delete.js";
-// (#7106) the IR's generic dynamic instanceof wrapper (ir/integration.ts).
+// (#7106) the IR's generic dynamic instanceof wrapper (legacy/ir-bridge/integration.ts).
 export {
   ensureIrDynamicInstanceOfHelper,
   IR_DYN_INSTANCEOF_HELPER,
   irDynamicInstanceOfAtLegacyParity,
 } from "./ir-dynamic-instanceof.js";
-// (#7106 levers R1, R2) the `.test` / `.exec` carrier helpers (ir/integration.ts).
+// (#7106 levers R1, R2) the `.test` / `.exec` carrier helpers (legacy/ir-bridge/integration.ts).
 export { ensureStandaloneRegExpCarrierExecHelper } from "./regexp-exec-carrier.js";
 export { ensureStandaloneRegExpCarrierTestHelper } from "./regexp-standalone.js";
-export { linkRuntimeEvalGlobalEval, runtimeEvalOwnsGlobalEval } from "./expressions/runtime-eval-provider.js"; // (#7106 A2c) ir/integration.ts
-// (#7274) the IR's native ArrayBuffer adapters (ir/integration.ts).
+export { linkRuntimeEvalGlobalEval, runtimeEvalOwnsGlobalEval } from "./expressions/runtime-eval-provider.js"; // (#7106 A2c) legacy/ir-bridge/integration.ts
+// (#7274) the IR's native ArrayBuffer adapters (legacy/ir-bridge/integration.ts).
 export { irNativeBufferProvider, nativeBufferProvidersAvailable } from "./buffers/ir-native-buffer.js";
-// (#7106) GDI prologue replay for an IR-claimed <module-init> (ir/integration.ts).
+// (#7106) GDI prologue replay for an IR-claimed <module-init> (legacy/ir-bridge/integration.ts).
 export {
   buildModuleInitPrologueCall,
   moduleInitPrologueMayEmit,

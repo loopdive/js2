@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-07",
+  "generated": "2026-12-19",
   "populationRule": "A kind is in scope iff it is the `readonly kind` discriminant of a top-level `export interface` that is an arm of the `IrInstr` or `IrTerminator` union in src/ir/nodes.ts. Excluded: the symbolic-reference types IrFuncRef/IrGlobalRef/IrTypeRef (kinds func/global/type) and every inline union member of a payload type. See scripts/check-ir-kind-neutrality.mjs.",
   "ratchet": {
     "unresolved": 3,
@@ -382,7 +382,7 @@
       "where": "dialect",
       "declaredAt": "src/ir/core/dialect/js.ts#IrInstrForOfString",
       "why": "This is `%String.prototype%[@@iterator]` inlined as a statement form. The per-iteration element is a CODE POINT rendered as a one-element string — the intent field resolves to `__str_charAt_cp`, deliberately not the code-unit `string.char_at` next door. Its general sibling `forof.iter` is already in the dialect, so keeping the string specialization in core splits one protocol across the boundary.",
-      "evidence": ["src/ir/core/dialect/js.ts#3e17367e06f8", "src/ir/integration.ts#1fe930603d42"]
+      "evidence": ["src/ir/core/dialect/js.ts#3e17367e06f8", "src/legacy/ir-bridge/integration.ts#1fe930603d42"]
     },
     "forof.vec": {
       "verdict": "neutral",

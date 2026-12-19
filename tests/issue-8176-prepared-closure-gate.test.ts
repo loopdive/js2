@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * #8176 — the Prepared-path closure gate (`scripts/check-prepared-closure.mjs`) fires on a synthetic `src/` tree:
- * a value import that reaches `src/codegen/` fails and names the chain, a type-only import does not, and the Linear
+ * a value import that reaches `src/codegen/` or `src/legacy/` fails and names the chain, a type-only import does not, and the Linear
  * backend is reachable only through its listed modules. Every import that enters codegen is reported, a dynamic one too. The last row runs the gate on the real tree.
  */
 import { spawnSync } from "node:child_process";
@@ -79,9 +79,18 @@ describe("#8176 Prepared-path closure gate", () => {
     expect(refused.output).toContain("-> codegen-linear/runtime.ts");
   });
 
+  it("fails a value import into the legacy bridge", () => {
+    const { status, output } = gate({
+      "compiler/driver.ts": `import { plan } from "../legacy/ir-bridge/integration.js";\nexport const run = plan;\n`,
+      "legacy/ir-bridge/integration.ts": `export const plan = 1;\n`,
+    });
+    expect(status).toBe(1);
+    expect(output).toContain("compiler/driver.ts\n    -> legacy/ir-bridge/integration.ts");
+  });
+
   it("holds on the real tree", () => {
     const { status, output } = gate();
-    expect(output).toContain("none under src/codegen/");
+    expect(output).toContain("none under src/codegen/ or src/legacy/");
     expect(status).toBe(0);
   });
 });

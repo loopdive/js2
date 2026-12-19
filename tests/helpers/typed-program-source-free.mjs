@@ -21,9 +21,9 @@ if (
 const probe = flags.includes("--probe-forbidden-import");
 const admissionOnly = flags.includes("--admission-only");
 const forbidden = [
-  /\/src\/(checker|frontend|codegen|codegen-linear)\//,
+  /\/src\/(checker|frontend|codegen|codegen-linear|legacy)\//,
   /\/src\/(ts-api|compiler|index)\.[cm]?[jt]s$/,
-  /\/src\/ir\/(from-ast|async-from-ast|async-prepare|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(from-ast|async-from-ast|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
   /\/src\/ir\/passes\/gvn\.[cm]?[jt]s$/,
   /\/node_modules\/(typescript|typescript7)\//,
 ];
@@ -31,7 +31,7 @@ if (admissionOnly)
   forbidden.push(
     /\/src\/compiler\//,
     /\/src\/ir\/(program|program-input|alloc-registry|program-prepare-ir|program-codec|program-observation|program-validation|program-runtime-validation|verify)\.[cm]?[jt]s$/,
-    /\/src\/ir\/(runtime-[^/]+|async-[^/]+|intrinsic[^/]*|string-runtime|generator-support)\.[cm]?[jt]s$/,
+    /\/src\/ir\/(runtime-[^/]+|async-[^/]+|intrinsic[^/]*|string-runtime)\.[cm]?[jt]s$/,
     /\/src\/runtime\/(?!contracts\/)/,
   );
 const guardLoader = `data:text/javascript,${encodeURIComponent(`

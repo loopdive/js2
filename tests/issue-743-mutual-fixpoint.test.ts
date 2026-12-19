@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #743 — field↔param MUTUAL fixpoint in the fnctor graph satellite
-// (src/ir/fnctor-method-edges.ts).
+// (src/legacy/ir-bridge/fnctor-method-edges.ts).
 //
 // The previous slice (#4166, method-call + `new this` edges) closed the call
 // graph and moved the acorn census 41 → 40, then measured that the dominant
@@ -25,7 +25,7 @@ import { fnctorFieldProvenanceRecords, resetFnctorFieldProvenance } from "../src
 import {
   computeFnctorGraphCtorParamFacts,
   computeFnctorGraphCtorThisReadFacts,
-} from "../src/ir/fnctor-method-edges.js";
+} from "../src/legacy/ir-bridge/fnctor-method-edges.js";
 import { ts } from "../src/ts-api.js";
 
 function fixture(source: string): { checker: ts.TypeChecker; file: ts.SourceFile } {

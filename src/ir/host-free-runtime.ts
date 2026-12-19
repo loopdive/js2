@@ -7,7 +7,7 @@
  *
  * Why a contract module rather than a direct import of the codegen helper: the
  * IR front-end names a *semantic* callable and the resolver picks the lane's
- * provider (`resolveAndObserveCallableProvider` in `ir/integration.ts`), exactly
+ * provider (`resolveAndObserveCallableProvider` in `legacy/ir-bridge/integration.ts`), exactly
  * as `IR_STRING_CHAR_CODE_AT_FN` & co. do in `ir/string-runtime.ts`. `from-ast`
  * therefore never learns whether the module has native strings, a host import,
  * or neither.

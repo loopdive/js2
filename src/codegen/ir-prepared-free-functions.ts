@@ -10,12 +10,16 @@ import {
 import { requireValidPreparedCountedStringAppendReceipt } from "../ir/counted-string-append-provenance.js";
 import { isBoundedPreparedAccessorClass } from "../ir/class-accessor-safety.js";
 import { irPreparedNestedOrdinaryClass } from "../ir/identity.js";
-import { compilerTimerShimTerminalUnitIds } from "../ir/compiler-timer-shim-preparation.js";
+import { compilerTimerShimTerminalUnitIds } from "../legacy/ir-bridge/compiler-timer-shim-preparation.js";
 import type { IrClassId, IrUnitId } from "../ir/identity.js";
-import { compileIrPathFunctions, type IrIntegrationReport, type IrTypeOverrideMap } from "../ir/integration.js";
+import {
+  compileIrPathFunctions,
+  type IrIntegrationReport,
+  type IrTypeOverrideMap,
+} from "../legacy/ir-bridge/integration.js";
 import { asVal, type IrClassShape, type IrType } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrR2Withdrawal, IrR2WithdrawalReason } from "../ir/r2-withdrawal.js";
+import type { IrR2Withdrawal, IrR2WithdrawalReason } from "../legacy/ir-bridge/r2-withdrawal.js";
 import {
   buildIrLegacyUnitProjection,
   requireIrPlanningOwnerUnitId,
@@ -60,7 +64,7 @@ import { containsUnplannedNestedExecutableSyntax } from "./ir-prepared-nested-ex
 import { applyArgArrayTypeErrorMaterializesReceiver } from "./apply-arglist-typeerror.js";
 import { prepareImplicitConstructorSupports } from "./ir-plain-implicit-constructors.js";
 import { hasPreparedFunctionObjectReference } from "./ir-imported-call-planning.js";
-import type { PreparedCallableBoundaryCandidate } from "../ir/prepared-callable-boundary.js";
+import type { PreparedCallableBoundaryCandidate } from "../legacy/ir-bridge/prepared-callable-boundary.js";
 
 /** Preserve the inherited compile-once allowlist for owners not prepared early. */
 export function computePreparedInheritedIrFirstSkipUnitIds(

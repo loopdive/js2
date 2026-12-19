@@ -79,7 +79,7 @@ interface Case {
    * tracked separately, out of scope for #1183). Assert against an
    * expected JS-computed value instead of dual-running. The IR path
    * fixes the bug for itself by re-resolving by name in
-   * `resolver.resolveFunc` (see `src/ir/integration.ts`).
+   * `resolver.resolveFunc` (see `src/legacy/ir-bridge/integration.ts`).
    */
   expectedValue: number;
 }

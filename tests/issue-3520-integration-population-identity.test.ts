@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { buildIrUnitInventory, type IrTerminalUnitRecord, type IrUnitId } from "../src/ir/identity.js";
-import { validateIrIntegrationPopulation } from "../src/ir/integration-identity.js";
+import { validateIrIntegrationPopulation } from "../src/legacy/ir-bridge/integration-identity.js";
 import { IrInvariantError } from "../src/ir/outcomes.js";
 import {
   buildIrLegacyUnitProjection,

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it, vi } from "vitest";
-import * as dynamicSupport from "../src/ir/prepared-dynamic-support.js";
-import * as closureSupport from "../src/ir/prepared-closure-support.js";
+import * as dynamicSupport from "../src/legacy/ir-bridge/prepared-dynamic-support.js";
+import * as closureSupport from "../src/legacy/ir-bridge/prepared-closure-support.js";
 import { forEachInstrDeep, type IrInstr } from "../src/ir/nodes.js";
 import { irUnitCallableBindingId, irUnitFuncRef, irCallableBindingKey } from "../src/ir/callable-bindings.js";
 import { definedFuncAt, funcSignatureOf } from "../src/codegen/func-space.js";

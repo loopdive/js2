@@ -5,7 +5,7 @@ import { irCallableBindingKey } from "../ir/callable-bindings.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import type { IrBindingId, IrClassId, IrUnitId } from "../ir/identity.js";
 import type { IrIntegrationLoweringPlans } from "../ir/ast-lowering-plans.js";
-import type { IrIntegrationReport, IrTypeOverrideMap } from "../ir/integration.js";
+import type { IrIntegrationReport, IrTypeOverrideMap } from "../legacy/ir-bridge/integration.js";
 import { asVal, type IrClassShape, type IrFuncRef, type IrGlobalRef, type IrType } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import type { IrSelection } from "../ir/select.js";

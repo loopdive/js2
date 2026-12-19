@@ -26,7 +26,7 @@ import {
   ASYNC_RUNTIME_FEATURES,
   type AsyncHostAdapter,
 } from "../src/ir/async-runtime-providers.js";
-import { attachIrExternSupport } from "../src/ir/extern-support.js";
+import { attachIrExternSupport } from "../src/legacy/ir-bridge/extern-support.js";
 import { buildIrUnitInventory, type IrTerminalUnitRecord } from "../src/ir/identity.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { asBlockId, asValueId, irVal, type IrFunction } from "../src/ir/nodes.js";

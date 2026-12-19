@@ -11,7 +11,7 @@ import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
 import { createIrCountedStringAppendSiteId } from "../src/ir/counted-string-append-provenance.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { buildIrUnitInventory, createDerivedIrUnitId, type IrSourceId, type IrUnitId } from "../src/ir/identity.js";
-import { buildIrIntegrationReport } from "../src/ir/integration-report.js";
+import { buildIrIntegrationReport } from "../src/legacy/ir-bridge/integration-report.js";
 import {
   buildIrLegacyUnitProjection,
   buildIrPlanningIdentityContext,

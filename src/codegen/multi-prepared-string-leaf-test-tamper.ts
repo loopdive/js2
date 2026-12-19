@@ -4,7 +4,7 @@
 
 import type { PreparedCountedStringAppendReceipt } from "../ir/ast-lowering-plans.js";
 import type { IrUnitId } from "../ir/identity.js";
-import type { IrIntegrationReport } from "../ir/integration-report.js";
+import type { IrIntegrationReport } from "../legacy/ir-bridge/integration-report.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import { readEnv } from "../env.js";
 

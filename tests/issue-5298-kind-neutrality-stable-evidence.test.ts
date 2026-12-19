@@ -41,7 +41,7 @@ const TMP_ROOT = path.join(REPO, ".tmp");
 const KIND = "forof.string";
 const QUOTE_FILE = "src/ir/core/dialect/js.ts";
 const QUOTE = "Code-point extraction intent";
-const DRIFT_FILE = "src/ir/integration.ts";
+const DRIFT_FILE = "src/legacy/ir-bridge/integration.ts";
 const DRIFT_QUOTE = "__str_charAt_cp";
 
 let sandbox: string;
@@ -70,6 +70,7 @@ beforeAll(() => {
   sandbox = mkdtempSync(path.join(TMP_ROOT, "issue-5298-"));
   mkdirSync(path.join(sandbox, "scripts"), { recursive: true });
   cpSync(path.join(REPO, "src/ir"), path.join(sandbox, "src/ir"), { recursive: true });
+  cpSync(path.join(REPO, "src/legacy/ir-bridge"), path.join(sandbox, "src/legacy/ir-bridge"), { recursive: true });
   for (const f of [SCRIPT, BASELINE]) cpSync(path.join(REPO, f), path.join(sandbox, f));
 });
 

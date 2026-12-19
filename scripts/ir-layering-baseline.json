@@ -1,16 +1,5 @@
 {
-  "generated": "2026-12-19T08:12:36.619Z",
-  "total": 89,
-  "files": {
-    "ir/closure-struct-registry.ts": 3,
-    "ir/compiler-timer-shim-preparation.ts": 4,
-    "ir/dynamic-number-lowering.ts": 3,
-    "ir/integration.ts": 54,
-    "ir/math-runtime-providers.ts": 3,
-    "ir/number-to-string-provider.ts": 6,
-    "ir/prepared-callable-resolution.ts": 3,
-    "ir/prepared-closure-support.ts": 5,
-    "ir/prepared-component-sealing.ts": 3,
-    "ir/prepared-vector-support.ts": 5
-  }
+  "generated": "2026-12-19T08:44:10.442Z",
+  "total": 0,
+  "files": {}
 }

@@ -42,7 +42,7 @@ import {
   computeFnctorGraphCtorThisReadFacts,
   computeFnctorGraphFieldVerdicts,
   computeFnctorGraphFieldWriteJoins,
-} from "../ir/fnctor-method-edges.js";
+} from "../legacy/ir-bridge/fnctor-method-edges.js";
 import type { LatticeType } from "../ir/propagate.js";
 import {
   fieldWriteVerdictEnabled,
@@ -311,7 +311,7 @@ export function inferFnctorFieldTypeFromCtorParam(
   // cannot decide: NO identifier sites at all (acorn's `Parser` is only ever
   // constructed via `new this(…)` in its write-once static methods), or sites
   // whose args are themselves untyped forwards. The satellite fixpoint
-  // (src/ir/fnctor-method-edges.ts) carries prototype/static METHOD call edges
+  // (src/legacy/ir-bridge/fnctor-method-edges.ts) carries prototype/static METHOD call edges
   // and `new this(…)` edges to convergence, so a fact here has joined every
   // construction path the module contains — including the transitive
   // entrypoint → static-method → `new this` chain. Consumption stays f64-only,

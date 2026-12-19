@@ -90,7 +90,7 @@ const reservedIn = new WeakSet<CodegenContext>();
 /**
  * Slice B needs a scratch local; Slice A does not. Several callers reach
  * `coerceType` with a DETACHED body-only shim rather than a real function
- * context — `ir/integration.ts`'s `emitToNumber` provider builds
+ * context — `legacy/ir-bridge/integration.ts`'s `emitToNumber` provider builds
  * `{ body: [], savedBodies: [] }` and says so in its comment ("this detached
  * buffer allocates no locals"). `allocTempLocal` reads `fctx.params.length +
  * fctx.locals.length`, so on such a shim it throws

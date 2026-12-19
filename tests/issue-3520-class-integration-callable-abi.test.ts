@@ -8,7 +8,7 @@ import { compileDeclarations, collectDeclarations } from "../src/codegen/declara
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import { irSupportFuncRef, irUnitFuncRef } from "../src/ir/callable-bindings.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { compileIrPathFunctions } from "../src/ir/integration.js";
+import { compileIrPathFunctions } from "../src/legacy/ir-bridge/integration.js";
 import type { IrClassShape } from "../src/ir/nodes.js";
 import { buildIrLegacyUnitProjection, buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import type { IrSelection } from "../src/ir/select.js";

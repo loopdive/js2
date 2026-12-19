@@ -9,7 +9,7 @@ import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import {
   assertPreparedCallableBoundaryCandidate,
   type PreparedCallableBoundaryCandidate,
-} from "../src/ir/prepared-callable-boundary.js";
+} from "../src/legacy/ir-bridge/prepared-callable-boundary.js";
 import { projectIrFunctionSignature, type IrLoweredSignature } from "../src/ir/lower.js";
 import type { IrFunction, IrInstr, IrType, IrTypeRef } from "../src/ir/nodes.js";
 import { createEmptyModule, type FuncTypeDef, type ValType, type WasmFunction } from "../src/ir/types.js";

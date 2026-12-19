@@ -13,7 +13,7 @@ import {
 } from "../ir/ast-lowering-plans.js";
 import { makeIrHostVoidCallbackResolver, type IrHostVoidCallbackResolver } from "../ir/host-extern.js";
 import { makeIrHostDateSnapshotResolver, type IrHostDateSnapshotResolver } from "../ir/host-date.js";
-import type { IrCalendarResolverPlan } from "../ir/calendar-resolvers.js";
+import type { IrCalendarResolverPlan } from "../legacy/ir-bridge/calendar-resolvers.js";
 import { buildIrUnitInventory, type BuildIrUnitInventoryOptions, type IrUnitId } from "../ir/identity.js";
 import { collectModuleInitPopulation } from "../ir/module-init.js";
 import { IrInvariantError } from "../ir/outcomes.js";

@@ -22,7 +22,7 @@ import { compile } from "../src/index.js";
 import {
   computeFnctorGraphCtorParamFacts,
   computeFnctorGraphCtorThisReadFacts,
-} from "../src/ir/fnctor-method-edges.js";
+} from "../src/legacy/ir-bridge/fnctor-method-edges.js";
 import { ts } from "../src/ts-api.js";
 
 function fixture(source: string): { checker: ts.TypeChecker; file: ts.SourceFile } {

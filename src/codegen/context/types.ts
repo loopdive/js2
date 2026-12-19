@@ -24,7 +24,7 @@ import type {
 } from "../../ir/types.js";
 import type { IrModuleBindingRefusal } from "../../ir/module-bindings.js";
 import type { IrObservedOutcome } from "../../ir/outcomes.js";
-import type { IrR2Withdrawal } from "../../ir/r2-withdrawal.js";
+import type { IrR2Withdrawal } from "../../legacy/ir-bridge/r2-withdrawal.js";
 import type { NullableElemParamOverride } from "../array-hof-nullable-elem-param.js"; // (#6602)
 import type { StandaloneRegExpEngineConfig } from "../regexp-standalone.js";
 import type { ObjectRuntimeTypes } from "../object-runtime.js";
@@ -1635,7 +1635,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   /**
    * (#5285) Every unrepresentable top-level declaration of a source's
    * `<module-init>` population, in source order — not just the first, which is
-   * all a fail-fast path can report. Written by `ir/integration.ts` ONLY under
+   * all a fail-fast path can report. Written by `legacy/ir-bridge/integration.ts` ONLY under
    * `JS2WASM_IR_SHAPE_DIAG=1`, read once in `recordObservedIrOutcomes`, and
    * absent on every production compile. Keyed by source file so one map spans a
    * multi-source compile.

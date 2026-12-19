@@ -7,9 +7,9 @@ const [packetFile, censusFile, mode = "replay"] = process.argv.slice(2);
 if (!packetFile || !censusFile || !["replay", "probe"].includes(mode))
   throw new Error("invalid runtime-support replay arguments");
 const patterns = [
-  /\/src\/(checker|frontend|codegen|codegen-linear|stdlib)\//,
+  /\/src\/(checker|frontend|codegen|codegen-linear|legacy|stdlib)\//,
   /\/src\/(ts-api|compiler|index)\.[cm]?[jt]s$/,
-  /\/src\/ir\/(from-ast|async-from-ast|async-prepare|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(from-ast|async-from-ast|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
   /\/node_modules\/(typescript|typescript7)\//,
 ];
 const loader = `data:text/javascript,${encodeURIComponent(`

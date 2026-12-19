@@ -13,7 +13,7 @@ import "../src/codegen/expressions.js";
 
 // A prepared derived callable whose compatibility label is already taken in the
 // legacy function map is given this deterministic physical name instead
-// (`src/ir/prepared-closure-support.ts`, `prepareDerivedCallableSlots`). It is a
+// (`src/legacy/ir-bridge/prepared-closure-support.ts`, `prepareDerivedCallableSlots`). It is a
 // physical-slot label, not a source name: the SOURCE function keeps the label.
 const RELABELLED_DERIVED_0 = "__\u0000js2_ir_prepared_derived_0";
 

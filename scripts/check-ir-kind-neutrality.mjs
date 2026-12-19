@@ -667,7 +667,7 @@ const VERDICTS = {
       "splits one protocol across the boundary.",
     evidence: [
       { file: path.join(DIALECT_DIR, "js.ts"), quote: "Code-point extraction intent" },
-      { file: "src/ir/integration.ts", quote: "__str_charAt_cp" },
+      { file: "src/legacy/ir-bridge/integration.ts", quote: "__str_charAt_cp" },
     ],
   },
 
