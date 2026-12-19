@@ -257,7 +257,7 @@ function emitErrorStructConstructor(
   // helper finds the interned global.
   addStringConstantGlobal(ctx, displayName);
   let name: ErrorNameValue;
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     const literal = nativeStringLiteralMaterialization(ctx, displayName);
     name =
       literal.kind === "global"

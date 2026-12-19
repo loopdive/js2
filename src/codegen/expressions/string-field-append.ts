@@ -38,7 +38,7 @@ function tryEmitNativeStringSlotAppend(
 ): ValType | null | undefined {
   if (op !== ts.SyntaxKind.PlusEqualsToken) return undefined;
   if (slotType?.kind !== "ref" && slotType?.kind !== "ref_null") return undefined;
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return undefined;
+  if (ctx.anyStrTypeIdx < 0) return undefined;
   if (slotType.typeIdx !== ctx.anyStrTypeIdx && slotType.typeIdx !== ctx.nativeStrTypeIdx) return undefined;
   // A flat `$NativeString` slot cannot hold the ConsString concat result.
   const flat = slotType.typeIdx === ctx.nativeStrTypeIdx && ctx.nativeStrTypeIdx !== ctx.anyStrTypeIdx;

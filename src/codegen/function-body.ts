@@ -746,7 +746,7 @@ export function compileFunctionBody(ctx: CodegenContext, decl: ts.FunctionDeclar
       // pre-allocating the binding's local — the binding is replaced by a
       // synthetic buffer/len/cap/mat triple set up at declaration time.
       // Only runs in nativeStrings mode (JS-host concat avoids GC pressure).
-      if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+      if (ctx.anyStrTypeIdx >= 0) {
         const presize = new Map<ts.VariableDeclaration, StringBuilderPresizeInfo>();
         const builders = detectStringBuilders(ctx, decl.body, presize);
         if (builders.size > 0) fctx.pendingStringBuilders = builders;

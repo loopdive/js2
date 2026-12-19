@@ -2912,9 +2912,8 @@ function preRegisterCapturingSibling(
       capturesOuter = true;
       break;
     }
-    // A user function in funcMap is not an outer capture. wasm:js-string
-    // builtins are excluded because a same-named outer local may shadow them.
-    if (ctx.funcMap.has(name) && ctx.funcMap.get(name) !== ctx.jsStringImports.get(name)) continue;
+    // A user function in funcMap is not an outer capture.
+    if (ctx.funcMap.has(name)) continue;
   }
   if (shouldCaptureEnclosingDirectEvalState(ctx, fctx, stmt)) capturesOuter = true;
   if (!capturesOuter) return false;

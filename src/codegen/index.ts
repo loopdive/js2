@@ -434,7 +434,7 @@ import { inlineIsTruthyCallSites } from "./is-truthy-inline-ic.js"; // (#4157) T
 import { inlineMemberGetCallSites } from "./member-get-inline-ic.js"; // (#4157) call-site inline cache
 import { fillFusedToNumber } from "./tonumber-fast-paths.js"; // (#4157) flag-gated, default ON
 import { fillTypedMemberSetF64Dispatch } from "./member-set-f64.js"; // (#4157 A) write-side f64 twin
-import { emitUndefined, ensureGetUndefined, reconcileNativeStrFinalizeShift } from "./expressions/late-imports.js";
+import { emitUndefined, reconcileNativeStrFinalizeShift } from "./expressions/late-imports.js";
 import { fillProtoIteratorDriver, reserveArrayProtoIteratorOverrideGlobals } from "./expressions/proto-override.js";
 import { CALL_ACCESSOR_GET, fillAccessorDrivers } from "./accessor-driver.js";
 import { fillObjLitToPrimitive } from "./objlit-to-primitive.js"; // (#3481 step 3)
@@ -567,14 +567,11 @@ import { appendAnonExpandoBagSlots } from "./object-model/anon-expando-bag-slot.
 import {
   addImport,
   addStringConstantGlobal,
-  beginDeferredStringConstants,
-  resolveDeferredStringConstants,
   ensureExnTag,
   exportedExnTagIndex,
   localGlobalIdx,
   nextModuleGlobalIdx,
   // #808 — moved to registry/imports.ts; imported back for index.ts's own callers.
-  addStringImports,
   addUnionImports,
   collectAllSourceImports,
   collectUsedExternImports,
@@ -605,13 +602,7 @@ import { profileCount, profilePhase } from "../compile-profile.js";
 import { reportModuleScale } from "./module-scale-profile.js"; // (#4645) scale checkpoints
 import { frameSnapshotAtCompile } from "./function-body.js";
 import { describeInternalError } from "./internal-error.js";
-import {
-  brandExternMethodResult,
-  ensureLateImport,
-  flushLateImportShifts,
-  registerAddStringImports,
-  registerAddUnionImports,
-} from "./shared.js";
+import { brandExternMethodResult, ensureLateImport, flushLateImportShifts, registerAddUnionImports } from "./shared.js";
 import {
   stackBalance,
   getFixupEvents,
@@ -781,8 +772,6 @@ import { planIrCalendarResolvers } from "../ir/calendar-resolvers.js";
 import { emitDateHostBridge } from "./date-host-bridge.js";
 import {
   emitStructFieldGetters,
-  emitStructFieldBooleanMarkers,
-  emitStructFieldPresenceGetters,
   emitStructFieldSetters,
   resolveSameShapeFieldNameCollisions,
 } from "./struct-field-exports.js"; // (#3272) extracted verbatim
@@ -2381,7 +2370,7 @@ function irFieldTypeMatchesLegacyValType(
     return true;
   }
   if (ir.kind === "string") {
-    if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) return isAnyStringSlot(ctx, vt);
+    if (ctx.anyStrTypeIdx >= 0) return isAnyStringSlot(ctx, vt);
     return vt.kind === "externref";
   }
   if (ir.kind === "dynamic") return irDynamicCarrierMatchesSlot(ctx, vt); // (#7223)
@@ -3090,7 +3079,7 @@ function planIrOverlay(
             numberStorage: ctx.fast ? "i32" : "f64",
             oracle: ctx.oracle,
             // (#4461) Native strings ⇒ `Map` lives in the WasmGC `$Map` struct.
-            allowNativeMapStorage: ctx.nativeStrings,
+            allowNativeMapStorage: true,
             ...capabilityExternBindingOptions(standaloneDomCapability, nativeBufferSurface),
             allowBoundedTopLevelAccessorSelectionCandidates: true,
             stableFnctorArrayPrototypeNames: ctx.fnctorEscapeGate?.stableArrayPrototypeNames,
@@ -3101,7 +3090,7 @@ function planIrOverlay(
         );
   const numberConversion = irNumberConversionPlan(ast.checker, ast.sourceFile); // (#7106 module-init lever B)
   const classifyArrayElementFamily = makeIrArrayElementFamilyClassifier(ast.checker, ctx.oracle);
-  const supportsStandalonePromiseDelay = ctx.nativeStrings && !ctx.wasi && !ctx.fast;
+  const supportsStandalonePromiseDelay = !ctx.wasi && !ctx.fast;
   const resolvePromiseDelay =
     supportsStandalonePromiseDelay && options.resolveModuleBindings !== false
       ? makeIrPromiseDelayResolver(ast.checker)
@@ -3273,12 +3262,11 @@ function planIrOverlay(
         const fact = ctx.oracle.typeFactOf(receiver);
         return fact.kind === "any" || fact.kind === "unknown";
       },
-      // Enumerated keys use the host string ABI; native `in` supplies boxing.
-      forInHeadValueIsHostString: !ctx.nativeStrings,
+      forInHeadValueIsHostString: false,
       // (#7106 propertyHelper) …and on a native-strings lane the same externref
       // IS the non-fast dynamic carrier of the key string, so the head can be
       // read as a dynamic value instead.
-      forInHeadValueIsDynamicCarrier: ctx.nativeStrings && !ctx.fast,
+      forInHeadValueIsDynamicCarrier: !ctx.fast,
       nativeDynamicInBuildable: !ctx.fast,
       resolveHostGlobal: makeIrHostGlobalResolver(ast.checker),
       ...(calendarResolvers.hostVoidCallback ? { hostVoidCallbacks: calendarResolvers.hostVoidCallback } : {}),
@@ -3348,7 +3336,7 @@ function planIrOverlay(
       supportsNumberToFixed: irNativeNumberToFixedAvailable(ctx),
       supportsNativeConsoleOutput: nativeConsoleOutputAvailable(ctx),
       isNativeI32SlotRead: (expr) => irNativeI32SlotRead(ctx, ast.checker, expr),
-      supportsStringArrayLiterals: !ctx.fast && ctx.nativeStrings,
+      supportsStringArrayLiterals: !ctx.fast,
       supportsGlobalEval: (call) => runtimeEvalOwnsGlobalEval(ctx, call),
       ...backendCapabilitySelectionOptions,
       ...programCallableSelectionOptions(ctx, identityContext, ast.sourceFile),
@@ -3976,7 +3964,6 @@ function prepareMultiIrImportedLowering(
   if (plan.importedCalls.size === 0) return selection;
   const retained = new Set(plan.identityPlan.safeFunctionUnitIds);
   const blocked = new Set<IrUnitId>();
-  let requestedLateImport = false;
 
   for (const [call, callPlan] of plan.importedCalls) {
     requireMultiIrOwnerClaim(plan, callPlan.ownerUnitId, callPlan.ownerName);
@@ -4006,16 +3993,11 @@ function prepareMultiIrImportedLowering(
         global: argcGlobal,
       });
     }
-    for (let i = call.arguments.length; i < callPlan.params.length; i++) {
-      if (!importedMissingArgNeedsUndefined(callPlan.params[i]!)) continue;
-      if (ensureGetUndefined(ctx) === undefined) blocked.add(callPlan.ownerUnitId);
-      else requestedLateImport = true;
+    // A missing argument needs a JS `undefined`, which a host-free build cannot import.
+    if (callPlan.params.slice(call.arguments.length).some(importedMissingArgNeedsUndefined)) {
+      blocked.add(callPlan.ownerUnitId);
     }
   }
-
-  // A new host import shifts every defined funcIdx. Settle that once before
-  // looking up callback targets or creating trampolines that capture an index.
-  if (requestedLateImport) flushLateImportShifts(ctx, null);
 
   for (const valuePlan of plan.topLevelFunctionValues.values()) {
     requireMultiIrOwnerClaim(plan, valuePlan.ownerUnitId, valuePlan.ownerName);
@@ -4531,8 +4513,7 @@ function preparedExactLexicalModuleInit(
   identityContext: IrPlanningIdentityContext,
 ): PreparedLexicalModuleInitEvidence | undefined {
   const exactInvocationLane =
-    (ctx.nativeStrings &&
-      !ctx.wasi &&
+    (!ctx.wasi &&
       planning?.plan.invocation.target === "standalone" &&
       (planning.plan.invocation.kind === "wasm-start" || planning.plan.invocation.kind === "deferred-export")) ||
     // (#3523 R4 gap 3) The WASI lane. `nativeStrings` auto-enables for WASI, so
@@ -4541,10 +4522,7 @@ function preparedExactLexicalModuleInit(
     // export: it is the single `_start` export built by `addWasiStartExport`,
     // and the body carries the `__init_done` idempotence guard planted at
     // preparation instead of spliced afterwards.
-    (ctx.wasi &&
-      ctx.nativeStrings &&
-      planning?.plan.invocation.target === "wasi" &&
-      planning.plan.invocation.kind === "wasi-start-export");
+    (ctx.wasi && planning?.plan.invocation.target === "wasi" && planning.plan.invocation.kind === "wasi-start-export");
   if (
     ctx.fast ||
     // (#3523 R4 gap 3) `strictNoHostImports` is DERIVED — `strictEnvImportGate`
@@ -4695,10 +4673,7 @@ function preparedLexicalComponentPreflightFailure(
     ),
   );
   const hasStandaloneDomDispatcher =
-    ctx.requiresStandaloneDomInteractionCapability === true &&
-    !ctx.wasi &&
-    ctx.nativeStrings &&
-    ctx.targetProfile.environment === "none";
+    ctx.requiresStandaloneDomInteractionCapability === true && !ctx.wasi && ctx.targetProfile.environment === "none";
   const hasExactStandaloneDomDispatcher =
     hasStandaloneDomDispatcher &&
     reserveStandaloneDomCallbackDispatch(ctx, plan.hostVoidCallbacks, retainedFunctionUnitIds) &&
@@ -5337,9 +5312,6 @@ const SHARED_RUNTIME_NUMBER_FORMAT_EXPORTS = [
  */
 function emitSharedRuntimeProviderExports(ctx: CodegenContext): void {
   if (!ctx.runtimeProvider) return;
-  if (!ctx.nativeStrings) {
-    throw new Error("the js2wasm:runtime provider requires standalone/WASI native strings");
-  }
 
   emitNativeNumberFormat(ctx, new Set(SHARED_RUNTIME_NUMBER_FORMAT_EXPORTS));
   for (const name of SHARED_RUNTIME_NUMBER_FORMAT_EXPORTS) {
@@ -5665,9 +5637,7 @@ export function generateModule(
     // collide with the newly-inserted import slots (e.g. `__str_copy_tree`
     // gets shadowed by `String_fromCharCode`). Pre-registering here avoids
     // any late-import shift.
-    if (ctx.testRuntime && ctx.nativeStrings) {
-      // wasm:js-string.length, charCodeAt, concat, substring, equals
-      addStringImports(ctx);
+    if (ctx.testRuntime) {
       // env.String_fromCharCode((f64) -> externref) — used by __test_str_to_externref
       if (!ctx.funcMap.has("String_fromCharCode")) {
         const fccTypeIdx = addFuncType(ctx, [{ kind: "f64" }], [{ kind: "externref" }]);
@@ -5806,7 +5776,7 @@ export function generateModule(
     noteRegexPropertySource(ctx, ast.sourceFile); // (#6677) link the \p{…} table only if spellable
     noteUntypedRegExpDemand(ctx, ast.sourceFile); // (#6651 B10)
 
-    if (options?.experimentalIR && ctx.nativeStrings && !ctx.wasi && !ctx.fast) {
+    if (options?.experimentalIR && !ctx.wasi && !ctx.fast) {
       registerIrAsyncPromiseDelayResolver(ctx, makeIrPromiseDelayResolver(ast.checker));
     }
     prepareIdentityPreservingStructuralParams(ctx, [ast.sourceFile]);
@@ -5941,8 +5911,6 @@ export function generateModule(
       }
     }
     // Third pass: compile function bodies
-    // (#1058) Batch throw-message string imports until the bodies are done.
-    beginDeferredStringConstants(ctx);
     const {
       actuallySkipped,
       functionUnitIds: actuallySkippedFunctionUnitIds,
@@ -6100,8 +6068,6 @@ export function generateModule(
     // (#6619) Its f64 twin, same gate shape.
     if (moduleHasF64TypedConstructFormal(ctx)) armExternF64ArgTypeGuardForLinkedProvider(ctx);
 
-    resolveDeferredStringConstants(ctx);
-
     // Fixup pass: reconcile struct.new argument counts with actual struct field counts.
     // Dynamic field additions during expression compilation can add fields to struct types
     // after the constructor's struct.new was already emitted (#516).
@@ -6184,8 +6150,6 @@ export function generateModule(
     // per-add global-index fixup made this a top cost centre on large modules.
     profilePhase("struct-field-accessors", () => {
       emitStructFieldGetters(ctx);
-      emitStructFieldBooleanMarkers(ctx);
-      emitStructFieldPresenceGetters(ctx);
       emitStructFieldSetters(ctx);
     });
 
@@ -7081,7 +7045,7 @@ export function generateModule(
     finalizeFunctionPoisonPillCalls(ctx);
 
     // #1984 — freeze the index spaces. Every legitimate late import mutation
-    // (addUnionImports / addStringImports / reconcileNativeStrFinalizeShift,
+    // (addUnionImports / reconcileNativeStrFinalizeShift,
     // across gc/wasi/standalone) has run by this point; the remaining passes
     // (stackBalance, fixupExternConvertAny, emit) do NOT add imports. Any
     // addImport/ensureLateImport after here is a producer bug and throws at
@@ -7386,9 +7350,8 @@ function applyModuleInitGuard(ctx: CodegenContext): void {
   // inside the body the preparation snapshot sealed. Re-splicing here would
   // both double-guard the body and reassign a sealed body, so this route only
   // AUTHENTICATES — and fails closed. The three planted instruction objects
-  // must still be the body's leading triple, by object identity: index values
-  // are shifted in place by `fixupModuleGlobalIndices`, so identity survives
-  // every legitimate late mutation while a body replacement does not.
+  // must still be the body's leading triple, by object identity: identity
+  // survives every legitimate in-place mutation while a body replacement does not.
   const reservation = ctx.preparedWasiModuleInitGuard;
   const planted = reservation?.planted;
   if (planted) {
@@ -7475,7 +7438,7 @@ function addWasiStartExport(ctx: CodegenContext): void {
   // the fd_write + proc_exit imports the printer needs (registerWasiImports set
   // both when the source contains a `throw`). A no-op otherwise, so the `_start`
   // body stays byte-identical for every non-throwing module.
-  if (ctx.wasi && ctx.exnTagIdx >= 0 && ctx.nativeStrings && ctx.wasiFdWriteIdx >= 0 && ctx.wasiProcExitIdx >= 0) {
+  if (ctx.wasi && ctx.exnTagIdx >= 0 && ctx.wasiFdWriteIdx >= 0 && ctx.wasiProcExitIdx >= 0) {
     ensureWasiStartExnPrinter(ctx);
   }
 
@@ -10058,8 +10021,6 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
       sealedVars: new Set(ctx.sealedVars),
       nonExtensibleVars: new Set(ctx.nonExtensibleVars),
     };
-    // (#1058) Batch throw-message string imports until the bodies are done.
-    beginDeferredStringConstants(ctx);
     profilePhase("bodies", () => {
       const lastIndex = multiAst.sourceFiles.length - 1;
       for (const [index, sf] of multiAst.sourceFiles.entries()) {
@@ -10106,7 +10067,6 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
     compileMultiPreparedProgramOverlays(multiPreparedProgram, multiAst, options, ctx, irAuthority);
 
     multiPreparedProgram?.sealRoutesComplete();
-    profilePhase("resolve-deferred-string-constants", () => resolveDeferredStringConstants(ctx));
     // Fixup pass: reconcile struct.new argument counts with actual struct field counts.
     profilePhase("fixup-struct-new-args", () => fixupStructNewArgCounts(ctx));
     frameStage(ctx, "fixupStructNewArgCounts");
@@ -10175,8 +10135,6 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
     // single grouped one: the finer split is what makes a pathological compile
     // attributable, which is the whole point of the #4645 instrumentation.
     profilePhase("emit-struct-field-getters", () => emitStructFieldGetters(ctx));
-    profilePhase("emit-struct-field-boolean-markers", () => emitStructFieldBooleanMarkers(ctx));
-    profilePhase("emit-struct-field-presence-getters", () => emitStructFieldPresenceGetters(ctx));
     profilePhase("emit-struct-field-setters", () => emitStructFieldSetters(ctx));
 
     // (#2660 M3) Same ordering as the single-source pipeline.
@@ -10445,7 +10403,7 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
     profilePhase("emit-new-vec-f64-export", () => emitNewVecF64Export(ctx));
 
     // Emit __test_str_from_externref / __test_str_to_externref helpers
-    // (no-op unless ctx.testRuntime && ctx.nativeStrings).
+    // (no-op unless ctx.testRuntime).
     profilePhase("emit-test-runtime-string-helpers", () => emitTestRuntimeStringHelpers(ctx));
 
     // Emit __call_@@iterator export for runtime Symbol.iterator dispatch.
@@ -10995,11 +10953,10 @@ export const STRING_METHODS: Record<string, { params: ValType[]; result: ValType
   normalize: { params: [{ kind: "externref" }], result: { kind: "externref" } },
 };
 
-// Register addStringImports so any-helpers.ts can call it via the delegate
-// (breaks circular dep: index.ts → any-helpers.ts → shared.ts ← index.ts)
-registerAddStringImports(addStringImports);
-// #1471: lets late-imports.ts route box/unbox/typeof/is_truthy names to the
-// in-module native funcs under no-JS-host mode without an import cycle.
+// Register addUnionImports as a shared.ts delegate (breaks the circular dep
+// index.ts → any-helpers.ts → shared.ts ← index.ts). #1471: lets late-imports.ts
+// route box/unbox/typeof/is_truthy names to the in-module native funcs under
+// no-JS-host mode without an import cycle.
 registerAddUnionImports(addUnionImports);
 
 /** Parse a RegExp literal text (e.g. "/\\d+/gi") into pattern and flags — the IR's one splitter. */
@@ -11474,85 +11431,6 @@ function inheritedArrayElementType(
 }
 
 /**
- * Whether an interface is only a typed view over the built-in Map carrier.
- *
- * TypeScript uses interfaces such as `PragmaMap extends Map<...>` and
- * `ReadonlyPragmaMap extends ReadonlyMap<...>` to refine method signatures.
- * Those declarations do not create JavaScript objects of their own: values are
- * still ordinary Maps. Registering each refining interface as a closed struct
- * makes an asserted `new Map()` fail the first method receiver cast.
- */
-const inheritedMapCarrierCache = new WeakMap<ts.TypeChecker, WeakMap<ts.Type, boolean>>();
-
-function isAmbientLibraryMapSymbol(symbol: ts.Symbol | undefined): boolean {
-  if (symbol?.name !== "Map" && symbol?.name !== "ReadonlyMap") return false;
-  const declarations = symbol.declarations;
-  if (!declarations || declarations.length === 0) return false;
-  return declarations.every((declaration) => {
-    const sourceFile = declaration.getSourceFile();
-    const baseName = sourceFile.fileName.split(/[\\/]/).pop() ?? sourceFile.fileName;
-    return sourceFile.isDeclarationFile && (sourceFile.hasNoDefaultLib || /^lib\..*\.d\.ts$/i.test(baseName));
-  });
-}
-
-function inheritsMapCarrier(checker: ts.TypeChecker, type: ts.Type | undefined, seen?: Set<ts.Type>): boolean {
-  // With semantic diagnostics skipped, an erroneous conditional/rest
-  // signature can expose a hole in the checker's base-type list. A missing
-  // base is simply not evidence of a Map carrier.
-  if (type === undefined) return false;
-  if (seen === undefined) {
-    let byType = inheritedMapCarrierCache.get(checker);
-    if (!byType) {
-      byType = new WeakMap();
-      inheritedMapCarrierCache.set(checker, byType);
-    }
-    const cached = byType.get(type);
-    if (cached !== undefined) return cached;
-    const result = inheritsMapCarrier(checker, type, new Set());
-    byType.set(type, result);
-    return result;
-  }
-  if (seen.has(type) || !(type.flags & ts.TypeFlags.Object)) return false;
-  seen.add(type);
-
-  const objectType = type as ts.InterfaceType;
-  const symbol = objectType.symbol ?? type.symbol;
-  // A real subclass has its own runtime identity/layout. Only interface views
-  // are representation-erased aliases of their Map base.
-  if (objectType.objectFlags & ts.ObjectFlags.Class) return false;
-  if (isAmbientLibraryMapSymbol(symbol)) return true;
-  const referencedTarget =
-    objectType.objectFlags & ts.ObjectFlags.Reference ? (objectType as unknown as ts.TypeReference).target : undefined;
-  const interfaceType =
-    objectType.objectFlags & ts.ObjectFlags.Interface
-      ? objectType
-      : ((referencedTarget?.objectFlags ?? 0) & ts.ObjectFlags.Interface) !== 0
-        ? referencedTarget
-        : undefined;
-  if (interfaceType === undefined) return false;
-  try {
-    return (checker.getBaseTypes(interfaceType) ?? []).some((base) => inheritsMapCarrier(checker, base, seen));
-  } catch {
-    // A semantically invalid heritage clause can leave a partially resolved
-    // interface in skipSemanticDiagnostics mode. Map-carrier recognition is
-    // an optimization/correctness refinement, so uncertain types fail closed.
-    return false;
-  }
-}
-
-/**
- * Return the ambient host class that implements a Map-refining interface.
- *
- * JS-host builds can dispatch `PragmaMap extends Map` directly through the
- * ordinary Map imports. Native-string/standalone builds deliberately retain
- * their existing exact-symbol routing until the native Map runtime supports
- * refined interface receivers as a separate change.
- */
-export function hostMapCarrierClassName(ctx: CodegenContext, type: ts.Type): "Map" | undefined {
-  return !ctx.nativeStrings && inheritsMapCarrier(ctx.checker, type) ? "Map" : undefined;
-}
-
-/**
  * Resolve a ts.Type to a ValType, using the struct registry and anonymous type map.
  * Use this instead of mapTsTypeToWasm in the codegen to get real type indices.
  */
@@ -11599,7 +11477,7 @@ export function resolveWasmType(ctx: CodegenContext, tsType: ts.Type, _depth = 0
   // native `$Object` slot (#1910 S2 / #2160). Resolving it to `$AnyString` would
   // make the wrapper-`$Object` externref fail the ref.cast on bind → null. It must
   // fall through to the externref wrapper branch below.
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0 && isStringType(tsType) && !isStringWrapperType(tsType)) {
+  if (ctx.anyStrTypeIdx >= 0 && isStringType(tsType) && !isStringWrapperType(tsType)) {
     return { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
   }
 
@@ -11647,11 +11525,9 @@ export function resolveWasmType(ctx: CodegenContext, tsType: ts.Type, _depth = 0
     // `readonly T[]` / `ReadonlyArray<T>` lower to `T[]`; otherwise fields fall
     // through to a mismatched anonymous struct (#1748).
     // Match-result subtypes retain their specialized fields and carriers.
-    const inheritedArrayElement =
-      ["Array", "ReadonlyArray", "RegExpIndicesArray"].includes(builtinSymName ?? "") ||
-      (!ctx.nativeStrings && (sym?.name === "RegExpExecArray" || sym?.name === "RegExpMatchArray"))
-        ? undefined
-        : inheritedArrayElementType(ctx.checker, tsType);
+    const inheritedArrayElement = ["Array", "ReadonlyArray", "RegExpIndicesArray"].includes(builtinSymName ?? "")
+      ? undefined
+      : inheritedArrayElementType(ctx.checker, tsType);
     if (builtinSymName === "Array" || builtinSymName === "ReadonlyArray" || inheritedArrayElement) {
       const typeArgs = ctx.checker.getTypeArguments(tsType as ts.TypeReference);
       const elemTsType = inheritedArrayElement ?? typeArgs[0];
@@ -11728,14 +11604,6 @@ export function resolveWasmType(ctx: CodegenContext, tsType: ts.Type, _depth = 0
       return { kind: "ref_null", typeIdx: vecIdx };
     }
 
-    // A user interface extending Map/ReadonlyMap is a compile-time view over
-    // the same native Map instance, just as NodeArray is a view over Array.
-    // Resolve it before the named-interface struct lookup below so method calls
-    // retain the `$Map` receiver created by `new Map()`.
-    if (hostMapCarrierClassName(ctx, tsType) !== undefined) {
-      return { kind: "externref" };
-    }
-
     // Wrapper types (Number, String, Boolean) — map to externref.
     // new Number(x), new String(x), new Boolean(x) are wrapper objects (typeof "object").
     if (builtinSymName === "Number" && tsType.flags & ts.TypeFlags.Object) {
@@ -11801,7 +11669,7 @@ export function resolveWasmType(ctx: CodegenContext, tsType: ts.Type, _depth = 0
     // becomes `ref $Map` so `new Map()` stores directly and method/.size
     // dispatch reads a typed receiver (no externref round-trip / illegal cast).
     // JS-host mode keeps Map as an externref-backed externClass (falls through).
-    if (builtinSymName === "Map" && ctx.nativeStrings) {
+    if (builtinSymName === "Map") {
       ensureMapRuntimeTypes(ctx);
       if (ctx.mapTypeIdx >= 0) return { kind: "ref", typeIdx: ctx.mapTypeIdx };
     }
@@ -11810,7 +11678,7 @@ export function resolveWasmType(ctx: CodegenContext, tsType: ts.Type, _depth = 0
     // mode (a Set is a Map with key === value). A `Set`-typed binding becomes
     // `ref $Map` so `new Set()` stores directly and method/.size dispatch reads
     // a typed receiver. JS-host mode keeps Set as an externref externClass.
-    if (builtinSymName === "Set" && ctx.nativeStrings) {
+    if (builtinSymName === "Set") {
       ensureMapRuntimeTypes(ctx);
       if (ctx.mapTypeIdx >= 0) return { kind: "ref", typeIdx: ctx.mapTypeIdx };
     }
@@ -11818,7 +11686,7 @@ export function resolveWasmType(ctx: CodegenContext, tsType: ts.Type, _depth = 0
     // (#2162) WeakMap / WeakSet → the SAME native `$Map` struct in standalone /
     // nativeStrings mode (they reuse the Map backing store with object-identity
     // keys and no iteration). JS-host mode keeps them as externref externClasses.
-    if ((builtinSymName === "WeakMap" || builtinSymName === "WeakSet") && ctx.nativeStrings) {
+    if (builtinSymName === "WeakMap" || builtinSymName === "WeakSet") {
       ensureMapRuntimeTypes(ctx);
       if (ctx.mapTypeIdx >= 0) return { kind: "ref", typeIdx: ctx.mapTypeIdx };
     }
@@ -14141,7 +14009,6 @@ export {
   nextModuleGlobalIdx,
   // #808 — re-exported from registry/imports.ts so existing `from "./index.js"`
   // importers across the codebase keep resolving after the extraction.
-  addStringImports,
   addUnionImports,
   addIteratorImports,
   addGeneratorImports,

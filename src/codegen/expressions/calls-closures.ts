@@ -1034,7 +1034,7 @@ export function compileClosureCall(
       // A late string-constant import added while compiling the call arguments
       // (between the receiver push at the top and this funcref-re-resolution
       // push) shifts every module-global index by +1 and rewrites the
-      // ALREADY-EMITTED `global.get` in `fctx.body` via `fixupModuleGlobalIndices`
+      // ALREADY-EMITTED `global.get` in `fctx.body` via the late import-global shift (removed by #8170)
       // (which also updates the `ctx.moduleGlobals` map). The stale captured
       // `moduleIdx` would emit a NEW `global.get` with the pre-shift index
       // AFTER the shift already ran, so the shifter never visits it — the
@@ -2579,11 +2579,7 @@ export function tryExternClassMethodOnAny(
   // (`!nativeStrings`) is untouched.
   // (#7060) Host-free: brand-guard the shortcut so a non-stack receiver calls its
   // own member instead of throwing; the generic arm re-dispatches with it off.
-  if (
-    ctx.nativeStrings &&
-    !disposableStackShortcutSuppressed(expr) &&
-    ctx.externClasses.get("DisposableStack")?.methods.has(methodName)
-  ) {
+  if (!disposableStackShortcutSuppressed(expr) && ctx.externClasses.get("DisposableStack")?.methods.has(methodName)) {
     const twoArm = tryEmitDisposableStackAnyTwoArm(ctx, fctx, propAccess, expr, methodName);
     if (twoArm !== undefined) return twoArm;
     const dsAny = tryCompileNativeDisposableStackAnyMethodCall(ctx, fctx, propAccess, expr, methodName);

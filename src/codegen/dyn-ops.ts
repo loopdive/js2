@@ -135,7 +135,7 @@ function ensureDynamicAdd(ctx: CodegenContext, carrier: ValType): void {
   // then concat or numeric add). `__any_add` reads only the `$AnyValue` tag, so a
   // boxed object reached it as "[object Object]" without calling `valueOf`.
   if (ctx.funcMap.has(IR_DYN_ADD_FN)) return;
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) ensureObjectRuntime(ctx); // `__to_primitive`, as `emitAnyAdd`
+  if (ctx.anyStrTypeIdx >= 0) ensureObjectRuntime(ctx); // `__to_primitive`, as `emitAnyAdd`
   const fctx = makeHelperFctx(IR_DYN_ADD_FN, "lhs", carrier);
   fctx.params.push({ name: "rhs", type: carrier });
   const funcIdx = reservePlaceholder(ctx, IR_DYN_ADD_FN, [carrier, carrier], IR_DYN_ADD_FN);

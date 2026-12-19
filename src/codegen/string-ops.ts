@@ -35,7 +35,7 @@ import { reportError } from "./context/errors.js";
 import { allocLocal, getLocalType } from "./context/locals.js";
 import type { ClosureInfo, CodegenContext, FunctionContext, HoistedCharRead } from "./context/types.js";
 import { buildThrowJsErrorInstrs, emitThrowTypeError, getFuncParamTypes } from "./expressions/helpers.js";
-import { addStringImports, flatStringType, nativeStringType, resolveIdentifierType, resolveWasmType } from "./index.js";
+import { flatStringType, nativeStringType, resolveIdentifierType, resolveWasmType } from "./index.js";
 import {
   ensureAnyToStringHelper,
   ensureNativeStringExternBridge,
@@ -566,7 +566,7 @@ export function compileStringLiteral(
   node?: ts.Node,
 ): ValType | null {
   // Fast mode: materialize as NativeString GC struct inline
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     return compileNativeStringLiteral(ctx, fctx, value);
   }
 
@@ -578,7 +578,6 @@ export function compileStringLiteral(
   }
 
   // Late registration: string was not collected in first pass — register on demand
-  addStringImports(ctx);
   addStringConstantGlobal(ctx, value);
   const lateGlobalIdx = ctx.stringGlobalMap.get(value);
   if (lateGlobalIdx !== undefined) {
@@ -636,7 +635,7 @@ export function compileTemplateExpression(
   expr: ts.TemplateExpression,
 ): ValType | null {
   // Fast mode: use native string concat
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     return compileNativeTemplateExpression(ctx, fctx, expr);
   }
 
@@ -648,9 +647,8 @@ export function compileTemplateExpression(
     }
   }
 
-  // Ensure string imports (concat, etc.) are available — template literals need concat
-  addStringImports(ctx);
-
+  // (#8170) Host-string remnant: `jsStringImports` is never populated, so this
+  // returns null; #8170 E2 deletes the path.
   const concatIdx = ctx.jsStringImports.get("concat");
   const toStrIdx = ctx.funcMap.get("number_toString");
   if (concatIdx === undefined) return null;
@@ -924,7 +922,7 @@ function pushTemplateStringElem(
     return;
   }
   compileStringLiteral(ctx, fctx, text, expr);
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) fctx.body.push({ op: "extern.convert_any" });
+  if (ctx.nativeStrTypeIdx >= 0) fctx.body.push({ op: "extern.convert_any" });
 }
 
 /**
@@ -940,8 +938,6 @@ function compileStringRaw(
   rawParts: readonly string[],
   substitutions: readonly ts.Expression[],
 ): ValType | null {
-  addStringImports(ctx);
-
   // (#2160) Native-strings (standalone / WASI) path. The generic host-concat
   // loop below mixes representations here: a numeric substitution leaves an f64
   // / a `number_toString` externref that the native accumulator (a `ref
@@ -953,7 +949,7 @@ function compileStringRaw(
   // The no-substitution case already worked via the generic template-vec fix;
   // this fixes the WITH-substitution case. (My prior #1812 added this branch
   // but was closed as superseded after only the no-subst case was probed.)
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     const nativeConcatIdx = ctx.nativeStrHelpers.get("__str_concat");
     if (nativeConcatIdx === undefined) {
       reportError(ctx, expr, "String.raw: native string concat helper unavailable");
@@ -1678,7 +1674,7 @@ export function emitBoolToString(ctx: CodegenContext, fctx: FunctionContext): Va
   // module fails validation with "Invalid global index: 4294967295"). Select
   // a NativeString GC struct in each arm instead, built inline by
   // `compileNativeStringLiteral`.
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     const trueInstrs = nativeStringLiteralInstrs(ctx, "true");
     const falseInstrs = nativeStringLiteralInstrs(ctx, "false");
     fctx.body.push({
@@ -1950,11 +1946,11 @@ export function compileStringBinaryOp(
   // TypeError before any concat lowering (native, batched, or host) runs.
   if (op === ts.SyntaxKind.PlusToken) {
     if ([expr.left, expr.right].some((operand) => tryThrowOnSymbolStringCoercion(ctx, fctx, operand))) {
-      return ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0 ? nativeStringType(ctx) : { kind: "externref" };
+      return ctx.nativeStrTypeIdx >= 0 ? nativeStringType(ctx) : { kind: "externref" };
     }
   }
   // Fast mode: native string operations
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     const strFlattenIdx = ctx.nativeStrHelpers.get("__str_flatten")!;
 
     switch (op) {
@@ -2031,7 +2027,6 @@ export function compileStringBinaryOp(
   }
 
   // Ensure string imports are registered (may not be if no string literals in source)
-  addStringImports(ctx);
 
   // Constant-fold entire concat expression if all operands are compile-time constants (#1004)
   if (op === ts.SyntaxKind.PlusToken) {
@@ -3866,7 +3861,7 @@ export function compileNativeStringMethodCall(
  *            default rather than a wrong value).
  *
  * Standalone/WASI native-string mode only; the caller gates on
- * `ctx.nativeStrings && ctx.anyStrTypeIdx >= 0`.
+ * `ctx.anyStrTypeIdx >= 0`.
  */
 export function compileGuardedNativeStringMethodCall(
   ctx: CodegenContext,

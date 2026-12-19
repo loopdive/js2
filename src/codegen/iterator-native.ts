@@ -2516,9 +2516,7 @@ export function ensureNativeExternSlice(ctx: CodegenContext): number | undefined
   // registers the string runtime if a string literal hasn't already.
   const strArm: Instr[] = [];
   let charVecGeom: { funcIdx: number; vecTypeIdx: number } | undefined;
-  if (ctx.nativeStrings) {
-    charVecGeom = ensureStrToCharVecHelper(ctx);
-  }
+  charVecGeom = ensureStrToCharVecHelper(ctx);
 
   // Local layout:
   //   0 = src   (externref, param)
@@ -2935,7 +2933,6 @@ export function fillNativeIteratorLateArms(ctx: CodegenContext): void {
   // array, since their local indices differ.
   const buildStringArm = (familyLocal?: number): Instr[] => {
     const arm: Instr[] = [];
-    if (!ctx.nativeStrings) return arm;
     const charVecGeom = ensureStrToCharVecHelper(ctx);
     if (ctx.anyStrTypeIdx < 0) return arm;
     arm.push(
@@ -3061,7 +3058,7 @@ export function fillNativeIteratorLateArms(ctx: CodegenContext): void {
   // bodies. (#6484: the two lanes also differ in their family-slot index, so a
   // clone would carry the wrong `local.set` anyway.)
   const strictStringArm: Instr[] = strictRuntime ? buildStringArm(undefined) : [];
-  if (strictRuntime && ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (strictRuntime && ctx.anyStrTypeIdx >= 0) {
     // `new String(…)` is represented by the open `$Object` wrapper, not by a
     // primitive `$AnyString`.  Its intrinsic string slot is nevertheless a
     // valid spread source.  Resolve that slot before the strict OBJ arm so an
@@ -3431,7 +3428,7 @@ export function fillIteratorMethodPresent(ctx: CodegenContext): void {
   // A native string's `@@iterator` lives on %String.prototype%, which the
   // `$Object` HasProperty walk does not reach (`Array.from("ab", fn)` walked
   // as an array-like and answered empty); the ladder's string arm drives it.
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) typeIdxs.add(ctx.anyStrTypeIdx);
+  if (ctx.anyStrTypeIdx >= 0) typeIdxs.add(ctx.anyStrTypeIdx);
   const staticArms: Instr[] = [...typeIdxs]
     .sort((a, b) => a - b)
     .flatMap((t): Instr[] => [

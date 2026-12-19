@@ -365,7 +365,7 @@ function buildFnctorPrototypeWriteArm(
   setResultGlobalIdx: number | undefined,
 ): Instr[] {
   const constructibleTypeIdxs = [...ctx.constructibleClosureTypeIdxs];
-  if (constructibleTypeIdxs.length === 0 || ctx.nativeStrings !== true || ctx.nativeStrTypeIdx < 0) return [];
+  if (constructibleTypeIdxs.length === 0 || ctx.nativeStrTypeIdx < 0) return [];
 
   if (sharedSetAvailable && (setOwnIdx === undefined || setResultGlobalIdx === undefined)) return [];
   const defineValueIdx = ctx.funcMap.get("__defineProperty_value");
@@ -1285,8 +1285,7 @@ function fillClosureMethodCall(
     objVecPushIdx !== undefined &&
     objVecTypeIdx !== undefined &&
     objVecArrTypeIdx !== undefined &&
-    nativeStrTypeIdx >= 0 &&
-    ctx.nativeStrings === true;
+    nativeStrTypeIdx >= 0;
 
   if (!builtinRouteAvailable) {
     setBody(CLOSURE_METHOD_CALL, [], ownPropRoute());

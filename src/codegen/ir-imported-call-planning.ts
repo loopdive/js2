@@ -887,7 +887,6 @@ export function preparedMemberInit(
   const identity = plan.identityPlan.identityContext;
   if (
     ctx.fast ||
-    !ctx.nativeStrings ||
     ctx.wasi ||
     ctx.strictNoHostImports ||
     ctx.targetProfile.semanticProviders !== "native-first" ||

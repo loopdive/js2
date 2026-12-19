@@ -184,7 +184,6 @@ function collectionMethodTarget(
  * would shift indices (#2604).
  */
 export function isCollectionReflectiveCallShape(ctx: CodegenContext, expr: ts.CallExpression): boolean {
-  if (!ctx.nativeStrings) return false;
   if (!ts.isPropertyAccessExpression(expr.expression)) return false;
   const dispatch = expr.expression;
   if (dispatch.name.text !== "call") return false;
@@ -201,7 +200,6 @@ export function tryCompileCollectionReflectiveCall(
   fctx: FunctionContext,
   expr: ts.CallExpression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   if (!ts.isPropertyAccessExpression(expr.expression)) return undefined;
   const dispatch = expr.expression; // `<closure>.call`
   if (dispatch.name.text !== "call") return undefined; // .apply deferred

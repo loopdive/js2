@@ -5456,7 +5456,7 @@ export function compileArrayLiteral(
   const firstElem = firstSignificantElem ?? expr.elements[0]!;
   if (ts.isSpreadElement(firstElem)) {
     const spreadType = ctx.checker.getTypeAtLocation(firstElem.expression);
-    if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0 && isStringType(spreadType)) {
+    if (ctx.anyStrTypeIdx >= 0 && isStringType(spreadType)) {
       // (#1470) String spread iterates code points (§22.1.5.1) — each
       // element is a single-code-point string. Must match the element type
       // `__str_to_char_vec` produces (same key as `__str_split`'s string[]).
@@ -5474,7 +5474,6 @@ export function compileArrayLiteral(
     // `ref.null; ref.as_non_null` — a null-deref trap at construction. Widen to
     // the universal carrier when any fixed element is not a string.
     if (
-      ctx.nativeStrings &&
       (elemWasm.kind === "ref" || elemWasm.kind === "ref_null") &&
       (elemWasm.typeIdx === ctx.anyStrTypeIdx || elemWasm.typeIdx === ctx.nativeStrTypeIdx) &&
       expr.elements.some(
@@ -5655,7 +5654,7 @@ export function compileArrayLiteral(
           // That is what makes compareArray.js report `[0, 'a', undefined]` as
           // `[0, NaN, NaN]`, so `compareArray(first, second)` answers `true`
           // for arrays that differ only in their string elements.
-          if (el.kind === ts.SyntaxKind.StringLiteral && ctx.nativeStrings) return false;
+          if (el.kind === ts.SyntaxKind.StringLiteral) return false;
           const t = resolveWasmType(ctx, ctx.checker.getTypeAtLocation(el));
           return t.kind === "ref" || t.kind === "ref_null" || t.kind === "externref";
         });
@@ -5671,7 +5670,7 @@ export function compileArrayLiteral(
         // contextual element type is not `any`), preserving the #1021/#786
         // first-element fast path and the historical `[0, "last"]` behaviour.
         let hasNativeStringElem = false;
-        if (!hasObjectElem && ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+        if (!hasObjectElem && ctx.anyStrTypeIdx >= 0) {
           // An inner tuple `[7, "ab"]` of an `any[]` is contextually typed `any`
           // DIRECTLY (not `Array<any>`); a top-level `const a: any[] = [7, "ab"]`
           // is contextually `Array<any>` (element type `any`). Accept either — both
@@ -5739,7 +5738,6 @@ export function compileArrayLiteral(
           elemWasm = { kind: "externref" };
         }
       } else if (
-        ctx.nativeStrings &&
         ctx.anyStrTypeIdx >= 0 &&
         (elemWasm.kind === "ref" || elemWasm.kind === "ref_null") &&
         ((elemWasm as { typeIdx: number }).typeIdx === ctx.anyStrTypeIdx ||
@@ -5772,7 +5770,6 @@ export function compileArrayLiteral(
           elemWasm = { kind: "externref" };
         }
       } else if (
-        ctx.nativeStrings &&
         ctx.anyStrTypeIdx >= 0 &&
         (elemWasm.kind === "ref" || elemWasm.kind === "ref_null") &&
         ((elemWasm as { typeIdx: number }).typeIdx === ctx.anyStrTypeIdx ||
@@ -6123,24 +6120,23 @@ export function compileArrayLiteral(
       // a canonical externref `$Vec`; the fill loop (Step 3) coerces each
       // externref element to the result element type. (Bare `[...map]` spreads
       // `[k, v]` entry pairs — deferred to the entries-pair slice #2162/#9.)
-      if (ctx.nativeStrings) {
-        const subjType = ctx.checker.getTypeAtLocation(el.expression);
-        const subjName = (subjType.symbol ?? subjType.aliasSymbol)?.name;
-        if (subjName === "Set") {
-          const matType = emitCollectionIteratorVec(ctx, fctx, el.expression, "values", /* isSet */ true);
-          if (matType != null && matType !== VOID_RESULT && (matType.kind === "ref" || matType.kind === "ref_null")) {
-            const matVecTypeIdx = matType.typeIdx;
-            const srcLocal = allocLocal(fctx, `__spread_coll_${fctx.locals.length}`, matType);
-            fctx.body.push({ op: "local.tee", index: srcLocal });
-            fctx.body.push({ op: "struct.get", typeIdx: matVecTypeIdx, fieldIdx: 0 });
-            fctx.body.push({ op: "i32.add" });
-            spreadLocals.push({ local: srcLocal, elemIdx: i, srcVecTypeIdx: matVecTypeIdx });
-            continue;
-          }
-          // Driver declined (non-native receiver) — fall through to the generic
-          // path, which compiles the subject itself below.
+      const subjType = ctx.checker.getTypeAtLocation(el.expression);
+      const subjName = (subjType.symbol ?? subjType.aliasSymbol)?.name;
+      if (subjName === "Set") {
+        const matType = emitCollectionIteratorVec(ctx, fctx, el.expression, "values", /* isSet */ true);
+        if (matType != null && matType !== VOID_RESULT && (matType.kind === "ref" || matType.kind === "ref_null")) {
+          const matVecTypeIdx = matType.typeIdx;
+          const srcLocal = allocLocal(fctx, `__spread_coll_${fctx.locals.length}`, matType);
+          fctx.body.push({ op: "local.tee", index: srcLocal });
+          fctx.body.push({ op: "struct.get", typeIdx: matVecTypeIdx, fieldIdx: 0 });
+          fctx.body.push({ op: "i32.add" });
+          spreadLocals.push({ local: srcLocal, elemIdx: i, srcVecTypeIdx: matVecTypeIdx });
+          continue;
         }
+        // Driver declined (non-native receiver) — fall through to the generic
+        // path, which compiles the subject itself below.
       }
+
       const srcType = compileExpression(ctx, fctx, el.expression);
       if (!srcType) continue;
       // (#2169) Spread of a Wasm-native generator (`[...g()]`). The subject is a
@@ -6179,7 +6175,6 @@ export function compileArrayLiteral(
       }
       if (
         (srcType.kind === "ref" || srcType.kind === "ref_null") &&
-        ctx.nativeStrings &&
         ctx.anyStrTypeIdx >= 0 &&
         (srcType.typeIdx === ctx.anyStrTypeIdx || srcType.typeIdx === ctx.nativeStrTypeIdx)
       ) {

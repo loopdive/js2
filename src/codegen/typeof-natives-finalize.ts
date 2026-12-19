@@ -89,7 +89,6 @@ function symbolExclusionArm(symbolTypeIdx: number | undefined): Instr[] {
  * closure base wrapper was registered.
  */
 export function fillStandaloneTypeofClosureArms(ctx: CodegenContext): void {
-  if (!ctx.nativeStrings) return;
   // #4564: the Date half must not depend on any of the callable latches below.
   // Both splices self-gate on their own finalized carrier types/helpers, so run
   // them before the typeof-only early return.

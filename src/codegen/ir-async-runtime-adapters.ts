@@ -42,7 +42,7 @@ function collectPreparedAsyncBackendRequirements(
     if (runtime.kind !== "standalone-native-wasmgc") {
       throw new Error(`IR async function ${fn.name} selected a host runtime on the wrong target`);
     }
-    if (ctx.wasi || !ctx.nativeStrings || ctx.targetProfile.environment !== "none") {
+    if (ctx.wasi || ctx.targetProfile.environment !== "none") {
       throw new Error(`IR async function ${fn.name} selected a native standalone runtime on the wrong target`);
     }
     for (const requirement of runtime.backendRequirements) requirements.add(requirement);

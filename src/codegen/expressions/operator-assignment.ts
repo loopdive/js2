@@ -34,7 +34,6 @@ import { allocLocal, allocTempLocal, getLocalType, releaseTempLocal } from "../c
 import type { CodegenContext, FunctionContext } from "../context/types.js";
 import {
   addStringConstantGlobal,
-  addStringImports,
   addUnionImports,
   ensureI32Condition,
   localGlobalIdx,
@@ -1151,19 +1150,6 @@ export function isCompoundAssignment(op: ts.SyntaxKind): boolean {
 }
 
 /**
- * Handle string += : load current string value, compile RHS (coercing
- * numbers to string if needed), call concat, store back.
- *
- * In nativeStrings mode (auto-on for `--target wasi`), routes through the
- * native `__str_concat` helper which expects `ref $AnyString` operands and
- * returns `ref $AnyString`. The legacy host-import branch uses
- * `wasm:js-string concat` with externref operands. The two branches must
- * not be mixed: calling `addStringImports` late in nativeStrings mode adds
- * 5 host imports without shifting already-emitted module function indices,
- * which corrupts every `call funcIdx=N` instruction whose index now points
- * at a host import instead of the intended native helper (#1175).
- */
-/**
  * (#2058) `x += rhs` where the result may be a runtime string. Compute
  * `x + rhs` via the shared runtime-dispatched add (`emitAnyAdd`: JS `+` host
  * bridge, or a standalone tag-dispatch concat/add), then store the resulting
@@ -1222,12 +1208,11 @@ function compileStringCompoundAssignment(
   expr: ts.BinaryExpression,
   name: string,
 ): ValType | null {
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     return compileNativeStringCompoundAssignment(ctx, fctx, expr, name);
   }
 
   // Ensure string imports are registered
-  addStringImports(ctx);
 
   const concatIdx = ctx.jsStringImports.get("concat");
   if (concatIdx === undefined) {
@@ -2035,7 +2020,7 @@ export function compileCompoundAssignment(
 
     // Re-read the global index after RHS compilation: compiling the RHS may
     // trigger addStringConstantGlobal which shifts all global indices via
-    // fixupModuleGlobalIndices. The already-emitted global.get was shifted
+    // the late import-global shift (removed by #8170). The already-emitted global.get was shifted
     // in-place, but our local `capturedIdx` variable is now stale.
     const capturedIdxPost = ctx.capturedGlobals.get(name)!;
     if (needsCoerce) coerceType(ctx, fctx, { kind: "f64" }, globalType);
@@ -2129,7 +2114,6 @@ export function compileCompoundAssignment(
       const varHasStringAssign = hasStringAssignment(name, expr) || hasStringAssignmentInParentScopes(name, expr);
       if (rhsIsString || lhsIsString || varHasStringAssign) {
         // String concat path: current value (externref) is on stack
-        addStringImports(ctx);
         const concatIdx = ctx.jsStringImports.get("concat");
         if (concatIdx !== undefined) {
           const compoundRhsStr = compileExpression(ctx, fctx, expr.right);
@@ -2176,7 +2160,6 @@ export function compileCompoundAssignment(
     // capturing-ToPrimitive test262 row).
     if (
       op === ts.SyntaxKind.PlusEqualsToken &&
-      ctx.nativeStrings &&
       ctx.anyStrTypeIdx >= 0 &&
       (boxed.valType.kind === "ref" || boxed.valType.kind === "ref_null") &&
       ((boxed.valType as { typeIdx: number }).typeIdx === ctx.anyStrTypeIdx ||

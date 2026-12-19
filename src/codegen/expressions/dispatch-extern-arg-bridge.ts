@@ -46,7 +46,7 @@ export function standaloneMissingStringArgRead(
   to: ValType,
 ): Instr[] | null {
   if (standaloneRefToExternBridge(ctx, from, to) === null) return null;
-  if (from.kind !== "ref_null" || !ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return null;
+  if (from.kind !== "ref_null" || ctx.anyStrTypeIdx < 0) return null;
   if (from.typeIdx !== ctx.anyStrTypeIdx) return null;
   return [
     { op: "local.get", index: argLocal },

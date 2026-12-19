@@ -63,7 +63,7 @@ export function isVariadicValueStatic(builtinName: string, propName: string): bo
  * and reflective `.name`/`.length` still hold).
  */
 export function prepareStringFromCharCodeValueRead(ctx: CodegenContext): boolean {
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return false;
+  if (ctx.nativeStrTypeIdx < 0) return false;
   ensureNativeStringHelpers(ctx);
   if (nativeStringRepr(ctx) === undefined) return false;
   if (ctx.nativeStrHelpers.get("__str_fromCharCode") === undefined) return false;

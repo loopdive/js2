@@ -6128,7 +6128,7 @@ export function tryCompileStandaloneRegExpLastIndexWrite(
   // Keep the native-string undefined sentinel arm in `coerceType`, where the
   // nullable `$AnyString` → externref mapping is canonicalized to `undefined`.
   const isNullableNativeString =
-    ctx.nativeStrings && valType.kind === "ref_null" && ctx.anyStrTypeIdx >= 0 && valType.typeIdx === ctx.anyStrTypeIdx;
+    valType.kind === "ref_null" && ctx.anyStrTypeIdx >= 0 && valType.typeIdx === ctx.anyStrTypeIdx;
   if (valType.kind === "ref" || valType.kind === "ref_null") {
     // The same nominal object can be observed later by an untyped assertion
     // helper.  Remember this concrete shape before it crosses the raw slot so
@@ -6439,7 +6439,7 @@ export function inferStandaloneRegExpMatchResultType(
   ctx: CodegenContext,
   decl: ts.VariableDeclaration,
 ): ValType | null {
-  if (!usesNativeRegExpProvider(ctx) || !ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return null;
+  if (!usesNativeRegExpProvider(ctx) || ctx.anyStrTypeIdx < 0) return null;
   const carrier = standaloneMatchResultDeclarationCarrier(ctx, decl);
   return carrier === null ? null : standaloneMatchResultCarrierType(ctx, carrier);
 }

@@ -146,7 +146,7 @@ function hasInternalCallSites(funcName: string, sourceFile: ts.SourceFile): bool
  */
 function dtsSeedAtomToValType(ctx: CodegenContext, atom: DtsSeedAtom): ValType | null {
   if (atom === "f64") return { kind: "f64" };
-  if (atom === "string" && ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (atom === "string" && ctx.anyStrTypeIdx >= 0) {
     return { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
   }
   return null;
@@ -545,7 +545,7 @@ export function inferParamTypeFromCallSites(
               // from body use. Under-applied/null/non-string sites contribute
               // opaque definitions to that verdict and therefore fail closed.
               const stringArg =
-                ctx.nativeStrings && ctx.anyStrTypeIdx >= 0 && ctx.stringLocalVerdict?.(arg, arg.text) === true
+                ctx.anyStrTypeIdx >= 0 && ctx.stringLocalVerdict?.(arg, arg.text) === true
                   ? ({ kind: "ref", typeIdx: ctx.anyStrTypeIdx } as ValType)
                   : null;
               if (declaration && ctx.usageInference.scalarForDecl(declaration) === "number") {
@@ -1240,7 +1240,6 @@ export function inferImplicitAnyParamType(
   if (
     parameter &&
     ts.isIdentifier(parameter.name) &&
-    ctx.nativeStrings &&
     ctx.anyStrTypeIdx >= 0 &&
     // (#2867 S2) The scope-resolved string verdict reasons about the definitions
     // this file can see. An escaping function has callers it cannot see, so the

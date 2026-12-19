@@ -142,7 +142,6 @@ export function tryCompileNativeSetMethodCall(
   propAccess: ts.PropertyAccessExpression,
   callExpr: ts.CallExpression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   const methodName = propAccess.name.text;
 
   // forEach drives a callback over the entries vector (24.2.3.6) — for a Set the
@@ -209,7 +208,6 @@ export function tryCompileNativeSetSizeGet(
   fctx: FunctionContext,
   receiver: ts.Expression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   ensureSetHelpers(ctx);
   const sizeIdx = ctx.mapHelpers.get("__map_size");
   if (sizeIdx === undefined || ctx.mapTypeIdx < 0) return undefined;

@@ -2081,7 +2081,7 @@ export function tryCompileDateCallWithoutNew(
   if (!ts.isIdentifier(callee) || callee.text !== "Date") return undefined;
   if (ctx.classSet.has("Date")) return undefined;
   if (!resolvesToAmbientGlobal(ctx, callee)) return undefined;
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return undefined;
+  if (ctx.nativeStrTypeIdx < 0) return undefined;
 
   for (const arg of expr.arguments ?? []) {
     const argResult = compileExpression(ctx, fctx, arg);

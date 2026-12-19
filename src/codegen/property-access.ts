@@ -113,7 +113,6 @@ import { emitSymbolDescLoad } from "./symbol-native.js";
 import {
   addUnionImports,
   classifyTypedArrayType,
-  hostMapCarrierClassName,
   resolveWasmType,
   undefinedTypedMemberReadProducesExternref,
   TYPED_ARRAY_NAMES,
@@ -1085,18 +1084,6 @@ export function resolveStructNameForExpr(
   if (isAccessorReceiver(ctx, bareIdent)) return undefined;
   const assertedCarrier = identityPreservingStructuralParamCarrier(ctx, bareIdent);
   if (assertedCarrier !== undefined) {
-    return undefined;
-  }
-  // A host Map-refining interface (`PragmaMap extends Map`, for example) is a
-  // checker-only name over an externref runtime carrier. Suppress only that
-  // known representation-erased family here. A generic `T extends Node` can
-  // also resolve conservatively to externref, but its concrete expression may
-  // still have a valid struct carrier; globally trusting externref here makes
-  // generic clone/write code emit mismatched struct.set operands.
-  if (
-    resolvedCarrier?.kind === "externref" &&
-    hostMapCarrierClassName(ctx, ctx.checker.getTypeAtLocation(expression)) !== undefined
-  ) {
     return undefined;
   }
   // (#2838 L5) `this`-receiver: override the TS type with the runtime truth ONLY
@@ -2479,7 +2466,7 @@ function compileHeldOptionalMemberRead(
   if (compileExternPropertyGetFromStack(ctx, fctx, tsObjType, propName)) {
     elseResultType = { kind: "externref" };
   } else if (isStringType(tsObjType) && propName === "length") {
-    if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+    if (ctx.anyStrTypeIdx >= 0) {
       // len is field 0 of $AnyString — works for both FlatString and ConsString
       fctx.body.push({ op: "struct.get", typeIdx: ctx.anyStrTypeIdx, fieldIdx: 0 });
     } else {
@@ -2609,9 +2596,7 @@ export function compileExternPropertyGetFromStack(
   objType: ts.Type,
   propName: string,
 ): boolean {
-  const className =
-    hostMapCarrierClassName(ctx, objType) ??
-    (isExternalDeclaredClass(objType, ctx.checker) ? objType.getSymbol()?.name : undefined);
+  const className = isExternalDeclaredClass(objType, ctx.checker) ? objType.getSymbol()?.name : undefined;
   const info = className ? findExternInfoForMember(ctx, className, propName, "property") : null;
   const funcIdx = info ? ctx.funcMap.get(`${info.importPrefix}_get_${propName}`) : undefined;
   if (funcIdx === undefined) return false;
@@ -2697,7 +2682,7 @@ export function receiverIsNativeStringValType(
   fctx: FunctionContext,
   recv: ts.Expression,
 ): boolean {
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return false;
+  if (ctx.anyStrTypeIdx < 0) return false;
   // (#3753 S1c) `this.<field>` inside a typed twin, where #3753 S1b promoted the
   // slot to a native string ref. The value IS a `$AnyString` by construction —
   // the struct field's own wasm type says so — but the receiver's TS type is
@@ -2754,7 +2739,7 @@ export function receiverMayBeNativeStringAtRuntime(
   recv: ts.Expression,
   t: ts.Type = ctx.checker.getTypeAtLocation(recv),
 ): boolean {
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return false;
+  if (ctx.anyStrTypeIdx < 0) return false;
   return (
     (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 ||
     (t.isUnion() && t.types.some((part) => (part.flags & ts.TypeFlags.StringLike) !== 0))
@@ -3031,7 +3016,7 @@ export function tryEmitConstructorViaTag(
     fctx.body = arm;
     // (#5169) The swap DETACHES the enclosing body — `ctx.currentFunc.body` IS
     // `arm`, and this function is not in `ctx.mod.functions` yet — so nothing
-    // `fixupModuleGlobalIndices` walks can reach `savedBody`. Each arm interns
+    // the late import-global shift (removed by #8170) walks can reach `savedBody`. Each arm interns
     // string constants (`emitLazyClassObjectGet`'s CSV / class name / static
     // names, and `emitLazyProtoGet`'s method CSV), and every intern inserts an
     // IMPORTED global that slides the module-global range up by one. So the
@@ -3846,13 +3831,13 @@ export function compileExternPropertyGet(
   objType: ts.Type,
   propName: string,
 ): ValType | null {
-  const className = hostMapCarrierClassName(ctx, objType) ?? objType.getSymbol()?.name;
+  const className = objType.getSymbol()?.name;
   if (!className) return null;
 
   // (#1103a) Native Map `.size` accessor in standalone / nativeStrings mode →
   // `__map_size` instead of the `Map_get_size` host import. Mirrors the method
   // interception in expressions/extern.ts.
-  if (className === "Map" && propName === "size" && ctx.nativeStrings) {
+  if (className === "Map" && propName === "size") {
     addUnionImports(ctx);
     const sizeResult = tryCompileNativeMapSizeGet(ctx, fctx, expr.expression);
     if (sizeResult !== undefined) return sizeResult as ValType;
@@ -3861,7 +3846,7 @@ export function compileExternPropertyGet(
   // (#2162) Native Set `.size` accessor in standalone / nativeStrings mode →
   // `__map_size` (the Set reuses the Map backing store) instead of the
   // `Set_get_size` host import.
-  if (className === "Set" && propName === "size" && ctx.nativeStrings) {
+  if (className === "Set" && propName === "size") {
     addUnionImports(ctx);
     const sizeResult = tryCompileNativeSetSizeGet(ctx, fctx, expr.expression);
     if (sizeResult !== undefined) return sizeResult as ValType;
@@ -3870,7 +3855,7 @@ export function compileExternPropertyGet(
   // (#3231) Native DisposableStack `.disposed` accessor in standalone /
   // nativeStrings mode → the struct's `disposed` flag instead of the
   // `DisposableStack_get_disposed` host import.
-  if (className === "DisposableStack" && propName === "disposed" && ctx.nativeStrings) {
+  if (className === "DisposableStack" && propName === "disposed") {
     addUnionImports(ctx);
     const disposedResult = tryCompileNativeDisposableStackDisposedGet(ctx, fctx, expr.expression);
     if (disposedResult !== undefined) return disposedResult as ValType;
@@ -3882,7 +3867,7 @@ export function compileExternPropertyGet(
   // `SuppressedError_get_error` / `SuppressedError_get_suppressed` host imports.
   // Identity-preserving: the stored externref is returned verbatim, so
   // `se.error === originalError` holds via `ref.eq`.
-  if (className === "SuppressedError" && (propName === "error" || propName === "suppressed") && ctx.nativeStrings) {
+  if (className === "SuppressedError" && (propName === "error" || propName === "suppressed")) {
     const ownFieldResult = emitExternrefBackedOwnFieldRead(ctx, fctx, expr, propName);
     if (ownFieldResult !== undefined) return ownFieldResult;
   }
@@ -4812,7 +4797,7 @@ export function compileElementAccess(
   // one #3027 uses; the emission is unchanged (`__to_primitive` of a primitive
   // string is identity per §7.1.1 step 1, so the wrapper slot-read doubles as
   // a pass-through).
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     const recvWrapTsType = memberReceiverStaticType(ctx, fctx, expr.expression); // (#4495)
     if (
       (isStringWrapperType(recvWrapTsType) || receiverStaticJsType(ctx, fctx, expr.expression) === "string") &&
@@ -4872,7 +4857,6 @@ export function compileElementAccess(
   // (#1910 R4) or by the array/vec paths below; only fires for a
   // non-numeric, statically-resolvable key.
   if (
-    ctx.nativeStrings &&
     ctx.anyStrTypeIdx >= 0 &&
     !isNumericIndexExpression(ctx, expr.argumentExpression, fctx) &&
     // (#1930) Query the receiver's static string-ness via the TypeOracle, not
@@ -6038,10 +6022,9 @@ export function compileElementAccessBody(
       // (plain array, non-numeric consumer, not the regex-match vec). The
       // shared helper DEFAULT stays false (the #2198 S2 blast-radius
       // discipline: subview / typed-array / array-method callers are
-      // byte-identical). Standalone is neutral by construction:
-      // `ensureGetUndefined` returns undefined under nativeStrings, so the
-      // helper falls back to `ref.null.extern` — the standalone undefined
-      // convention.
+      // byte-identical). Neutral by construction: with no host `undefined`
+      // import the helper falls back to `ref.null.extern` — the standalone
+      // undefined convention.
       const externUndefOob =
         oobUndefined && (arrDef.element.kind === "externref" || arrDef.element.kind === "ref_extern");
       emitBoundsCheckedArrayGet(fctx, arrTypeIdx, arrDef.element, ctx, externUndefOob, taSignedness, vecLenBoundInstrs);
@@ -6130,8 +6113,8 @@ export function compileElementAccessBody(
     // (#2773 S7) F1 completion for externref elements: plain-array OOB reads
     // JS `undefined`, not `ref.null.extern` — same call-site-scoped opt-in as
     // the vec-struct site above (see the full note there). Shared default
-    // untouched; standalone neutral (`ensureGetUndefined` → undefined →
-    // helper falls back to `ref.null.extern`).
+    // untouched; neutral (no host `undefined` import → the helper falls back
+    // to `ref.null.extern`).
     const externUndefOobArr =
       oobUndefinedArr && (typeDef.element.kind === "externref" || typeDef.element.kind === "ref_extern");
     emitBoundsCheckedArrayGet(fctx, typeIdx, typeDef.element, ctx, externUndefOobArr, taSignednessArr);

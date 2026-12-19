@@ -60,7 +60,7 @@ import {
 } from "./relational-to-primitive.js";
 // (#4491 T4) §13.15.3 `+` over object operands.
 import { admitsObjectAdd } from "./add-to-primitive.js";
-import { addStringImports, addUnionImports, resolveWasmType } from "./index.js";
+import { addUnionImports, resolveWasmType } from "./index.js";
 import { isI32CompatibleOperand, nativeTypeOfExpression } from "./native-type-annotations.js";
 import type { InnerResult } from "./shared.js";
 import { coerceType, compileExpression, ensureAnyHelpers, flushLateImportShifts, VOID_RESULT } from "./shared.js";
@@ -1020,9 +1020,7 @@ export function compileBinaryExpression(
         // genuinely-assigned string the is_null test is simply false — same
         // result as the old fold.
         const isNullableNativeString =
-          (valType.kind === "ref_null" || valType.kind === "ref") &&
-          ctx.nativeStrings &&
-          valType.typeIdx === ctx.anyStrTypeIdx;
+          (valType.kind === "ref_null" || valType.kind === "ref") && valType.typeIdx === ctx.anyStrTypeIdx;
         // A concrete GC reference unioned with `undefined` uses ref.null as
         // that undefined value. TypeScript's generic `append<T>(to: T[] |
         // undefined, ...)` is the parser witness: treating a null vec as
@@ -1251,7 +1249,7 @@ export function compileBinaryExpression(
       // native `__str_to_number` scanner is §7.1.4.1 StringToNumber (NaN for a
       // non-numeric string, 0 for empty), and `f64.eq` reproduces +0===-0 and
       // NaN≠NaN — so `"1"==1`, `0==""`, `false==""`, `"x"==1` all match Node.
-      if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+      if (ctx.anyStrTypeIdx >= 0) {
         // Ensure the native StringToNumber scanner exists. Its signature is
         // `(externref) -> f64`; it converts the externref back to ref $AnyString
         // internally (any.convert_extern + ref.cast).
@@ -1572,7 +1570,6 @@ export function compileBinaryExpression(
     isStringConcatExpr(expr.right) ||
     isLogicalAssignNamedEvalNameRead(ctx, expr.right);
   if (
-    ctx.nativeStrings &&
     ctx.nativeStrTypeIdx >= 0 &&
     isEqualityOp &&
     !wrapperEquality &&
@@ -1638,14 +1635,10 @@ export function compileBinaryExpression(
   // tested lowerings (wrapper equality, Date, RegExp) for rows this slice did
   // not measure. Absent-not-wrong — a declined arm keeps today's behaviour.
   const rightIsObjectOperand =
-    !rightIsStrLike &&
-    ctx.nativeStrings &&
-    ctx.anyStrTypeIdx >= 0 &&
-    ctx.oracle.typeFactOf(expr.right).kind === "object";
+    !rightIsStrLike && ctx.anyStrTypeIdx >= 0 && ctx.oracle.typeFactOf(expr.right).kind === "object";
   const rightIsAbstractNonString =
     (!rightIsStrLike &&
       (rightTsType.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 &&
-      ctx.nativeStrings &&
       ctx.anyStrTypeIdx >= 0) ||
     rightIsObjectOperand ||
     // (#6774 S19) any other non-primitive checker type (`var y = {}`) may
@@ -2588,7 +2581,7 @@ export function emitAnyRelational(
   numericShortcut = false, // (#6999) host-free any-arm: two Wasm numbers skip the cascade
 ): ValType {
   // Registered before the operands compile, so its setup cannot desync funcIdxs.
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     ensureObjectRuntime(ctx);
     prepareSymbolToNumberGuard(ctx, fctx);
   }
@@ -2639,7 +2632,7 @@ export function emitAnyRelational(
 
   // ── Standalone / WASI: §7.2.13 in-module ──
   // both strings → lexicographic __str_compare; else ToNumber both + f64 compare.
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     ensureNativeStringHelpers(ctx);
     addUnionImports(ctx);
     // §7.2.12 step 1 — the arm below must be chosen from the PRIMITIVES.

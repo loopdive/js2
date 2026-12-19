@@ -8,6 +8,7 @@ import { irGlobalBindingKey, irImportGlobalRef } from "../src/ir/abi-bindings.js
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { type GlobalDef, createEmptyModule } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
+import { HOST_STRINGS_REMOVED } from "./helpers/removed-host-strings.js";
 
 function fixture(nativeStrings: boolean) {
   const sourceFile = ts.createSourceFile(
@@ -45,12 +46,10 @@ describe("#3520 production imported-global ABI planning", () => {
   });
 
   // The host `string_constants` import path is reached only with
-  // `nativeStrings: false`, which #6979 (S7) removed from the JS target: the
+  // `nativeStrings: false`, which #6979 (S7) and #8057 removed from WasmGC: the
   // context now refuses it. The native counterpart follows.
   it("refuses the host string_constants lane (nativeStrings: false, removed by #6979)", () => {
-    expect(() => fixture(false)).toThrow(
-      "Compile option nativeStrings: false selected the host-assisted semantic profile, which #6979 removed",
-    );
+    expect(() => fixture(false)).toThrow(HOST_STRINGS_REMOVED);
   });
 
   it("keeps native string constants out of the import space across late/interleaved imports", () => {

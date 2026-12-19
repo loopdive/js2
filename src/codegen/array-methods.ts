@@ -35,7 +35,6 @@ import {
 import { isAnyStringSubtype } from "./native-strings-shared.js";
 import type { ClosureInfo, CodegenContext, FunctionContext } from "./context/types.js";
 import {
-  addStringImports,
   addUnionImports,
   resolveWasmType,
   resolveWasmTypeForClosureReturn,
@@ -95,7 +94,7 @@ import {
   emitIndexOfAbsentSearchValue,
   evalSearchFromIndex,
 } from "./array-includes-search-value.js";
-import { emitUndefined, ensureGetUndefined } from "./expressions/late-imports.js";
+import { emitUndefined } from "./expressions/late-imports.js";
 import {
   canonicalUndefinedExternInstrs,
   ensureExternSameValueZeroHelper,
@@ -235,7 +234,7 @@ export function nativeStringElementEqInstrs(
   fctx: FunctionContext,
   elemType: ValType,
 ): Instr[] | undefined {
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return undefined;
+  if (ctx.anyStrTypeIdx < 0) return undefined;
   if (elemType.kind !== "ref" && elemType.kind !== "ref_null") return undefined;
   if (elemType.typeIdx !== ctx.anyStrTypeIdx) return undefined;
 
@@ -793,16 +792,6 @@ export function emitBoundsCheckedArrayGet(
   fctx.body.push({ op: "local.set", index: idxLocal }); // save index
   fctx.body.push({ op: "local.set", index: arrLocal }); // save array ref
 
-  // (#1396) When the destructuring caller asked for an undefined sentinel and
-  // the element type is externref-shaped, register the `__get_undefined`
-  // import BEFORE building the if-block so its funcIdx is stable and any
-  // index-shifts have already been flushed into the current function body.
-  let undefinedFuncIdx: number | undefined;
-  if (useUndefinedSentinel && ctx && (elementType.kind === "externref" || elementType.kind === "ref_extern")) {
-    undefinedFuncIdx = ensureGetUndefined(ctx);
-    if (undefinedFuncIdx !== undefined) flushLateImportShifts(ctx, fctx);
-  }
-
   // Condition: idx >= 0 && idx < bound
   // We use: (unsigned)idx < bound — this handles negative indices too
   // since negative i32 interpreted as unsigned is > any valid length.
@@ -857,10 +846,7 @@ export function emitBoundsCheckedArrayGet(
     useUndefinedSentinel && ctx && (elementType.kind === "externref" || elementType.kind === "ref_extern")
       ? undefinedExternInstrs(ctx)
       : undefined;
-  const elseInstrs: Instr[] =
-    undefinedFuncIdx !== undefined
-      ? [{ op: "call", funcIdx: undefinedFuncIdx }]
-      : (singletonOob ?? defaultValueInstrs(valueType));
+  const elseInstrs: Instr[] = singletonOob ?? defaultValueInstrs(valueType);
 
   // When the element type is a non-null ref, the else branch produces ref.null
   // which is ref_null. Use ref_null as the block type so both branches validate,
@@ -1039,7 +1025,7 @@ export function resolveArrayInfo(
   // In fast mode, strings are NativeString structs that look like arrays
   // (struct { len: i32, data: ref array }). Reject them here so string
   // methods are dispatched via compileNativeStringMethodCall instead.
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0 && isStringType(tsType)) return null;
+  if (ctx.nativeStrTypeIdx >= 0 && isStringType(tsType)) return null;
   const wasmType = resolveWasmType(ctx, tsType);
   return resolveArrayInfoFromWasmType(ctx, wasmType);
 }
@@ -1968,7 +1954,7 @@ export function compileArrayMethodCall(
   }
 
   // The expression whose lowered type replaces the checker's vec (see nativeJoinProbeExpr).
-  const storageExpr = nativeJoinProbeExpr(ctx.nativeStrings, methodName, receiverExpr);
+  const storageExpr = nativeJoinProbeExpr(methodName, receiverExpr);
 
   let { vecTypeIdx, arrTypeIdx, elemType } = arrInfo;
   // #1286: tracks whether the probe found the receiver to be externref at
@@ -3491,12 +3477,10 @@ function compileArrayIndexOf(
   // (`Object.defineProperty(Array.prototype,"0",…)`), which the flat WasmGC vec
   // cannot model — those pass coincidentally via this S1 `$Hole → undefined` map,
   // and a spec-correct skip regresses them for no offsetting test262 win. Keep S1
-  // here (net-0) until prototype-index inheritance is modeled. Pre-ensure
-  // `__get_undefined` so the detached `holeToUndefinedInstrs` flush can't shift
-  // the captured `__host_eq` funcIdx.
+  // here (net-0) until prototype-index inheritance is modeled. Settle pending
+  // late imports so no shift lands after the `__host_eq` funcIdx is captured.
   let holeMap: Instr[] = [];
   if (ctx.usesArrayHoles && elemType.kind === "externref" && holeSearchReadsUndefined(ctx)) {
-    ensureGetUndefined(ctx);
     flushLateImportShifts(ctx, fctx);
     holeMap = holeToUndefinedInstrs(ctx, fctx);
   }
@@ -3665,11 +3649,10 @@ function compileArrayIncludes(
     }
     // (#2001 S1) §22.1.3.13 includes uses Get (holes → undefined), so
     // `[,].includes(undefined) === true`. Map the `$Hole` slot to undefined
-    // before SameValueZero. Pre-ensure `__get_undefined` so the detached
-    // mapping's flush can't shift the captured `__same_value_zero` funcIdx.
+    // before SameValueZero. Settle pending late imports before the
+    // `__same_value_zero` funcIdx is captured.
     let incHoleMap: Instr[] = [];
     if (ctx.usesArrayHoles) {
-      ensureGetUndefined(ctx);
       flushLateImportShifts(ctx, fctx);
       incHoleMap = holeToUndefinedInstrs(ctx, fctx);
     }
@@ -5315,7 +5298,7 @@ function compileArrayJoin(
   // Closure-producing receiver calls are admitted here too. Their dispatcher
   // skips the non-transactional receiver probe above, so the closure and its
   // native result vec are emitted exactly once.
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     return compileArrayJoinNative(ctx, fctx, propAccess, callExpr, vecTypeIdx, arrTypeIdx, elemType);
   }
 
@@ -6186,13 +6169,10 @@ function setupArrayLoop(
 ): ArrayLoopLocals {
   // (#2001 S1) When the per-iteration callback value-mapping (`$Hole →
   // undefined`, built as detached instrs in `buildClosureCallInstrs`) may run,
-  // pre-register + flush `__get_undefined` HERE, while we still own `fctx.body`.
-  // `holeToUndefinedInstrs` calls `emitUndefined`, whose late-import flush would
-  // otherwise fire mid-detached-build and shift the already-captured closure
-  // funcIdx out from under the `call_ref` (→ null-deref). Pre-ensuring makes
-  // the later `emitUndefined` a no-op lookup. Gated like the mapping itself.
+  // flush pending late imports HERE, while we still own `fctx.body`, so no shift
+  // lands mid-detached-build under the captured closure funcIdx. Gated like the
+  // mapping itself.
   if (ctx.usesArrayHoles && elemType.kind === "externref") {
-    ensureGetUndefined(ctx);
     flushLateImportShifts(ctx, fctx);
   }
   const receiverType = compileExpression(
@@ -7457,20 +7437,12 @@ function compileArrayReduceRight(
   const numKind = ctx.fast ? "i32" : "f64";
   const bridgeName = ctx.fast ? "__call_2_i32" : "__call_2_f64";
 
-  // (#2809) Pre-ensure `__get_undefined` BEFORE `setupArrayCallback` emits the
-  // callback closure's `ref.func`. The seed/loop below map a `$Hole` element to
-  // `undefined` via `holeToUndefinedInstrs`, which calls `emitUndefined` into a
-  // DETACHED body — so its internal `flushLateImportShifts` patches that detached
-  // array, NOT the real `fctx.body` holding the closure `ref.func`. If
-  // `__get_undefined` is first registered there, the late-import funcIdx shift is
-  // silently consumed and the closure `ref.func` is left pointing at the wrong
-  // (pre-shift) function → `call_ref` dereferences a stale/null funcref and traps
-  // (the regressed sparse-`[,,,]` `reduceRight` null-deref, reference_1461 class).
-  // Registering it here, while `fctx.body` is the real body, makes the shift flush
-  // against the right instrs and renders the later `holeToUndefinedInstrs`
-  // registrations idempotent (no further shift).
+  // (#2809) Settle pending late imports BEFORE `setupArrayCallback` emits the
+  // callback closure's `ref.func`: the seed/loop below map a `$Hole` element to
+  // `undefined` into a DETACHED body, and a shift consumed there would leave the
+  // closure `ref.func` stale (the sparse-`[,,,]` `reduceRight` null-deref,
+  // reference_1461 class).
   if (ctx.usesArrayHoles && elemType.kind === "externref") {
-    ensureGetUndefined(ctx);
     flushLateImportShifts(ctx, fctx);
   }
 
@@ -8478,7 +8450,7 @@ function compileArrayDefaultToStringSort(
   // the probe was dead code. Removed here, together with #3902's temporary
   // `coercion-sites-allow` for this file, exactly as #3902's frontmatter
   // instructed. `native` is now the plain question it always meant to ask.
-  const native = ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0;
+  const native = ctx.nativeStrTypeIdx >= 0;
   // (#3579) HOST default sort only supports numeric or externref (boxed-any /
   // js-string) elements. A ref/ref_null (struct) element cannot flow into the
   // `string_compare(externref, externref)` host import, so bail to the caller's
@@ -9700,7 +9672,6 @@ function compileArrayLastIndexOf(
   // indices we can't model, so keep the S1 `$Hole → undefined` map (net-0).
   let liofHoleMap: Instr[] = [];
   if (ctx.usesArrayHoles && elemType.kind === "externref" && holeSearchReadsUndefined(ctx)) {
-    ensureGetUndefined(ctx);
     flushLateImportShifts(ctx, fctx);
     liofHoleMap = holeToUndefinedInstrs(ctx, fctx);
   }

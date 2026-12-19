@@ -35,7 +35,7 @@ export function prepareNativePromiseNumberBoundary(ctx: CodegenContext): void {
 
 /** Publish the boundary only for the standalone native semantic-provider lane. */
 export function prepareStandaloneNativePromiseNumberBoundary(ctx: CodegenContext): void {
-  if (ctx.nativeStrings && ctx.targetProfile.environment === "none") {
+  if (ctx.targetProfile.environment === "none") {
     prepareNativePromiseNumberBoundary(ctx);
   }
 }

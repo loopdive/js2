@@ -484,7 +484,7 @@ function isNumericExpression(ctx: CodegenContext, expr: ts.Expression | undefine
 // anything else / mixed → unsupported (bail to the #680 diagnostic).
 function isStringYieldExpression(ctx: CodegenContext, expr: ts.Expression | undefined): boolean {
   if (!expr) return false;
-  if (!(ctx.nativeStrings && ctx.anyStrTypeIdx >= 0)) return false;
+  if (!(ctx.anyStrTypeIdx >= 0)) return false;
   return isStringType(ctx.checker.getTypeAtLocation(expr));
 }
 
@@ -2007,7 +2007,7 @@ function buildNativeGeneratorPlan(ctx: CodegenContext, decl: GeneratorDecl): Nat
       case "boolean":
         return { kind: "i32", boolean: true };
       case "string":
-        return ctx.nativeStrings && ctx.anyStrTypeIdx >= 0 ? nativeStringType(ctx) : { kind: "externref" };
+        return ctx.anyStrTypeIdx >= 0 ? nativeStringType(ctx) : { kind: "externref" };
       case "bigint":
         return { kind: "i64", bigint: true };
       case "symbol":
@@ -5812,7 +5812,7 @@ function bindNamedExpressionOwnName(decl: ts.FunctionExpression, resumeFctx: Fun
 export function ensureNativeGeneratorResumeFunction(ctx: CodegenContext, info: NativeGeneratorInfo): number {
   const fnName = `__gen_resume_${sanitizeTypeName(info.functionName)}`;
   // (#2941) SINGLE SOURCE OF TRUTH = `ctx.funcMap`, which every late-import
-  // shifter (`shiftLateImportIndices` / `addStringImports` / `addUnionImports`)
+  // shifter (`shiftLateImportIndices` / `addUnionImports`)
   // keeps current. `info.resumeFuncIdx` is a plain cached number that NO shift
   // pass walked (unlike `nativeStrHelpers` / `mapHelpers` / the async-scheduler
   // side-channels), so once the resume function is emitted, a late import that

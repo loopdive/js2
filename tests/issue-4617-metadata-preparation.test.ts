@@ -9,8 +9,6 @@ import {
   materializePreparedFnMetaSlot,
   prepareFnMetaSlotOfMeta,
 } from "../src/codegen/function-instance-meta.js";
-import { nativeStringLiteralInstrs } from "../src/codegen/native-string-literals.js";
-import { addHostStringConstantGlobal } from "../src/codegen/registry/imports.js";
 import { type GlobalDef, createEmptyModule } from "../src/ir/types.js";
 
 const META = { name: "prepared metadata", length: 2 };
@@ -22,21 +20,6 @@ function fixture(
   const module = createEmptyModule();
   const ctx = createCodegenContext(module, ast.checker, options);
   return { ctx, module };
-}
-
-function addLateHostStringGlobal(ctx: ReturnType<typeof fixture>["ctx"]): number {
-  const importsBefore = ctx.mod.imports.length;
-  const globalsBefore = ctx.numImportGlobals;
-  const globalIdx = addHostStringConstantGlobal(ctx, "late host global");
-  expect(globalIdx).toBe(globalsBefore);
-  expect(ctx.mod.imports).toHaveLength(importsBefore + 1);
-  expect(ctx.numImportGlobals).toBe(globalsBefore + 1);
-  expect(ctx.mod.imports.at(-1)).toMatchObject({
-    module: "string_constants",
-    name: "late host global",
-    desc: { kind: "global", type: { kind: "externref" } },
-  });
-  return globalIdx!;
 }
 
 describe("#4617 prepared function metadata slots", () => {
@@ -66,38 +49,6 @@ describe("#4617 prepared function metadata slots", () => {
     if (nameGlobalIdx === undefined) throw new Error("missing metadata name literal");
     expect(initialize.then[0]).toEqual({ op: "global.get", index: nameGlobalIdx });
     expect(initialize.then.at(-1)).toEqual({ op: "global.set", index: globalIdx });
-  });
-
-  it("materializes prepared metadata against its retained slot after a real host global fixup", () => {
-    const { ctx, module } = fixture({ standalone: false, nativeStrings: true, strictNoHostImports: false });
-    const prepared = prepareFnMetaSlotOfMeta(ctx, META);
-    const originalIdx = ctx.fnInstanceMetaGlobalByKey!.get(prepared.key);
-    if (originalIdx === undefined) throw new Error("missing prepared metadata global");
-
-    addLateHostStringGlobal(ctx);
-    const shiftedIdx = ctx.fnInstanceMetaGlobalByKey!.get(prepared.key);
-    expect(shiftedIdx).toBe(originalIdx + 1);
-    expect(module.globals[shiftedIdx! - ctx.numImportGlobals]).toBe(prepared.global);
-    const materialized = materializePreparedFnMetaSlot(ctx, prepared);
-    expect(materialized.init[0]).toEqual({ op: "global.get", index: shiftedIdx });
-    expect(materialized.init.at(-1)).toEqual({ op: "global.get", index: shiftedIdx });
-  });
-
-  it("keeps a materialized native name bound to its same global after a real host global fixup", () => {
-    const { ctx, module } = fixture({ standalone: false, nativeStrings: true, strictNoHostImports: false });
-    const prepared = prepareFnMetaSlotOfMeta(ctx, META);
-    materializePreparedFnMetaSlot(ctx, prepared);
-    const [nativeKey, nativeIdx] = [...ctx.nativeStrLiteralGlobals.entries()][0] ?? [];
-    if (nativeKey === undefined || nativeIdx === undefined) throw new Error("missing native name literal");
-    const nativeGlobal = module.globals[nativeIdx - ctx.numImportGlobals];
-
-    addLateHostStringGlobal(ctx);
-    const shiftedNativeIdx = ctx.nativeStrLiteralGlobals.get(nativeKey);
-    expect(shiftedNativeIdx).toBe(nativeIdx + 1);
-    expect(module.globals[shiftedNativeIdx! - ctx.numImportGlobals]).toBe(nativeGlobal);
-    const globalsBeforeReuse = module.globals.length;
-    expect(nativeStringLiteralInstrs(ctx, META.name)).toEqual([{ op: "global.get", index: shiftedNativeIdx }]);
-    expect(module.globals).toHaveLength(globalsBeforeReuse);
   });
 
   it("rejects a structural clone that replaces its retained metadata global", () => {

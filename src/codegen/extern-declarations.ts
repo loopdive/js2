@@ -22,7 +22,7 @@ import { hasDeclareModifier } from "./ast-modifiers.js";
 import { isExternalDeclaredClass, isVoidType, mapTsTypeToWasm } from "../checker/type-mapper.js";
 import { FS_PATH_BASED_MEMBERS, WASI_NODE_FS_ALIAS_SENTINEL } from "../checker/node-capability-map.js";
 import { addFuncType } from "./registry/types.js";
-import { addImport, addStringConstantGlobal, addStringImports } from "./registry/imports.js";
+import { addImport } from "./registry/imports.js";
 import { brandExternMethodResult } from "./shared.js";
 import { ensureNativeStringHelpers } from "./native-strings.js";
 import { nativeTypeFromTypeNode } from "./native-type-annotations.js";
@@ -59,128 +59,16 @@ function externMethod(
 }
 
 /**
- * Register built-in collection types (Set, Map, WeakMap, WeakSet) as extern classes
- * if they weren't already collected from lib .d.ts files. This ensures these types
- * are available for extern class method dispatch even when lib file scanning fails
- * (e.g., bundled/browser environments where readLibFile returns empty strings).
+ * Register built-in host types as extern classes if they weren't already
+ * collected from lib .d.ts files. This ensures these types are available for
+ * extern class method dispatch even when lib file scanning fails (e.g.,
+ * bundled/browser environments where readLibFile returns empty strings).
  */
 export function registerBuiltinExternClasses(ctx: CodegenContext): void {
-  // Set methods — all take (self: externref, ...args: externref) → externref.
-  // (#2162) In standalone / nativeStrings mode `Set` is served by the
-  // WasmGC-native runtime (src/codegen/set-runtime.ts, reusing the Map backing
-  // store), intercepted at the new-expression / method-call / .size sites.
-  // Registering it as an externClass here would eagerly emit a `Set_new` host
-  // import the standalone module can't satisfy, so skip it in that mode (mirrors
-  // the Map gating below). JS-host mode keeps the externClass path unchanged.
-  if (!ctx.externClasses.has("Set") && !ctx.nativeStrings) {
-    const methods = new Map<string, { params: ValType[]; results: ValType[]; requiredParams: number }>();
-    // ES2015 methods
-    methods.set("add", externMethod(1)); // add(value) → Set
-    methods.set("has", externMethod(1)); // has(value) → boolean (externref)
-    methods.set("delete", externMethod(1)); // delete(value) → boolean (externref)
-    methods.set("clear", externMethod(0, false)); // clear() → void
-    methods.set("forEach", externMethod(1)); // forEach(callback) → void (externref for simplicity)
-    methods.set("entries", externMethod(0)); // entries() → Iterator
-    methods.set("keys", externMethod(0)); // keys() → Iterator
-    methods.set("values", externMethod(0)); // values() → Iterator
-    // ES2025 Set methods
-    methods.set("union", externMethod(1)); // union(other) → Set
-    methods.set("intersection", externMethod(1)); // intersection(other) → Set
-    methods.set("difference", externMethod(1)); // difference(other) → Set
-    methods.set("symmetricDifference", externMethod(1)); // symmetricDifference(other) → Set
-    methods.set("isSubsetOf", externMethod(1)); // isSubsetOf(other) → boolean (externref)
-    methods.set("isSupersetOf", externMethod(1)); // isSupersetOf(other) → boolean (externref)
-    methods.set("isDisjointFrom", externMethod(1)); // isDisjointFrom(other) → boolean (externref)
-
-    ctx.externClasses.set("Set", {
-      importPrefix: "Set",
-      namespacePath: [],
-      className: "Set",
-      constructorParams: [{ kind: "externref" }], // new Set(iterable?)
-      methods,
-      properties: new Map([["size", { type: { kind: "externref" }, readonly: true }]]),
-    });
-  }
-
-  // Map methods.
-  // (#1103a) In standalone / nativeStrings mode, `Map` is served by the
-  // WasmGC-native runtime (src/codegen/map-runtime.ts), intercepted at the
-  // new-expression / method-call / .size sites. Registering it as an
-  // externClass here would eagerly emit a `Map_new` host import the standalone
-  // module can't satisfy, so skip registration in that mode. JS-host mode keeps
-  // the externClass path unchanged. (Slice 1 covers number/string keys with
-  // new/get/set/has/delete/clear/size; forEach / iteration / new Map(iterable)
-  // are slice 2 — those fall through and currently have no standalone path.)
-  if (!ctx.externClasses.has("Map") && !ctx.nativeStrings) {
-    const methods = new Map<string, { params: ValType[]; results: ValType[]; requiredParams: number }>();
-    methods.set("get", externMethod(1));
-    methods.set("set", externMethod(2));
-    methods.set("has", externMethod(1));
-    methods.set("delete", externMethod(1));
-    methods.set("clear", externMethod(0, false));
-    methods.set("forEach", externMethod(1));
-    methods.set("entries", externMethod(0));
-    methods.set("keys", externMethod(0));
-    methods.set("values", externMethod(0));
-    // (#837) TC39 Stage 3 "upsert" proposal: Map.prototype.getOrInsert /
-    // .getOrInsertComputed. Both take (key, value|callback) and return the
-    // existing or newly-inserted value as externref.
-    methods.set("getOrInsert", externMethod(2));
-    methods.set("getOrInsertComputed", externMethod(2));
-
-    ctx.externClasses.set("Map", {
-      importPrefix: "Map",
-      namespacePath: [],
-      className: "Map",
-      constructorParams: [{ kind: "externref" }],
-      methods,
-      properties: new Map([["size", { type: { kind: "externref" }, readonly: true }]]),
-    });
-  }
-
-  // WeakMap methods.
-  // (#2162) Skip under nativeStrings — the native weak-collection runtime
-  // (weak-collections-runtime.ts, reusing the Map backing store) serves it, so
-  // registering the externClass would leak a `WeakMap_new` host import.
-  if (!ctx.externClasses.has("WeakMap") && !ctx.nativeStrings) {
-    const methods = new Map<string, { params: ValType[]; results: ValType[]; requiredParams: number }>();
-    methods.set("get", externMethod(1));
-    methods.set("set", externMethod(2));
-    methods.set("has", externMethod(1));
-    methods.set("delete", externMethod(1));
-    // (#837) TC39 Stage 3 "upsert" proposal: WeakMap.prototype.getOrInsert /
-    // .getOrInsertComputed. Mirrors Map's signatures.
-    methods.set("getOrInsert", externMethod(2));
-    methods.set("getOrInsertComputed", externMethod(2));
-
-    ctx.externClasses.set("WeakMap", {
-      importPrefix: "WeakMap",
-      namespacePath: [],
-      className: "WeakMap",
-      constructorParams: [{ kind: "externref" }],
-      methods,
-      properties: new Map(),
-    });
-  }
-
-  // WeakSet methods.
-  // (#2162) Skip under nativeStrings — served by the native weak-collection
-  // runtime; registering the externClass would leak a `WeakSet_new` host import.
-  if (!ctx.externClasses.has("WeakSet") && !ctx.nativeStrings) {
-    const methods = new Map<string, { params: ValType[]; results: ValType[]; requiredParams: number }>();
-    methods.set("add", externMethod(1));
-    methods.set("has", externMethod(1));
-    methods.set("delete", externMethod(1));
-
-    ctx.externClasses.set("WeakSet", {
-      importPrefix: "WeakSet",
-      namespacePath: [],
-      className: "WeakSet",
-      constructorParams: [{ kind: "externref" }],
-      methods,
-      properties: new Map(),
-    });
-  }
+  // Set, Map, WeakMap, WeakSet, URL/URLSearchParams and TextEncoder/TextDecoder are never
+  // extern classes: native runtimes (set-runtime.ts, map-runtime.ts, weak-collections-runtime.ts,
+  // the native UTF-8 lowering) serve them, and registering any of them would leak an
+  // unsatisfiable `*_new` host import.
 
   // FinalizationRegistry (#1600) — host-delegate in JS mode, no-op stub in
   // standalone. The spec never guarantees cleanup callbacks run, so a registry
@@ -280,115 +168,6 @@ export function registerBuiltinExternClasses(ctx: CodegenContext): void {
       methods,
       properties: new Map([["constructor", { type: { kind: "externref" }, readonly: true }]]),
     });
-  }
-
-  // (#1792) node:url — `URL` / `URLSearchParams` as host constructors. Both are
-  // WHATWG globals present in Node 18+ and every browser, so the JS-host path
-  // binds them via `builtinCtors` (runtime.ts) exactly like Set/Map. `new
-  // URL(...)` / `new URLSearchParams(...)` lower to `URL_new` /
-  // `URLSearchParams_new`; instance property reads (`.pathname`,
-  // `.searchParams`, …) flow through the generic `__extern_get` host import and
-  // method calls (`.get`, `.getAll`, …) through `__extern_method_call`. The
-  // method tables below give the typed-dispatch path exact arities. Standalone
-  // (WASI) needs a pure-Wasm URL parser — deferred (#1792 approach step 4), so
-  // skip registration under nativeStrings to avoid leaking an unsatisfiable
-  // `URL_new` host import into the standalone module.
-  if (!ctx.externClasses.has("URL") && !ctx.nativeStrings) {
-    const methods = new Map<string, { params: ValType[]; results: ValType[]; requiredParams: number }>();
-    methods.set("toString", externMethod(0)); // toString() → string
-    methods.set("toJSON", externMethod(0)); // toJSON() → string
-    ctx.externClasses.set("URL", {
-      importPrefix: "URL",
-      namespacePath: [],
-      className: "URL",
-      constructorParams: [{ kind: "externref" }, { kind: "externref" }], // new URL(url, base?)
-      methods,
-      // All URL instance properties are host getters read via __extern_get;
-      // listing the common ones as readonly gives the typed path their shape.
-      properties: new Map(
-        [
-          "href",
-          "origin",
-          "protocol",
-          "username",
-          "password",
-          "host",
-          "hostname",
-          "port",
-          "pathname",
-          "search",
-          "searchParams",
-          "hash",
-        ].map((p) => [p, { type: { kind: "externref" } as ValType, readonly: p === "origin" }]),
-      ),
-    });
-  }
-
-  if (!ctx.externClasses.has("URLSearchParams") && !ctx.nativeStrings) {
-    const methods = new Map<string, { params: ValType[]; results: ValType[]; requiredParams: number }>();
-    methods.set("append", externMethod(2)); // append(name, value) → void
-    methods.set("delete", externMethod(2, false)); // delete(name, value?) → void
-    methods.set("get", externMethod(1)); // get(name) → string | null
-    methods.set("getAll", externMethod(1)); // getAll(name) → string[]
-    methods.set("has", externMethod(2)); // has(name, value?) → boolean
-    methods.set("set", externMethod(2, false)); // set(name, value) → void
-    methods.set("sort", externMethod(0, false)); // sort() → void
-    methods.set("toString", externMethod(0)); // toString() → string
-    methods.set("forEach", externMethod(1, false)); // forEach(cb) → void
-    methods.set("entries", externMethod(0)); // entries() → Iterator
-    methods.set("keys", externMethod(0)); // keys() → Iterator
-    methods.set("values", externMethod(0)); // values() → Iterator
-    ctx.externClasses.set("URLSearchParams", {
-      importPrefix: "URLSearchParams",
-      namespacePath: [],
-      className: "URLSearchParams",
-      constructorParams: [{ kind: "externref" }], // new URLSearchParams(init?)
-      methods,
-      properties: new Map([["size", { type: { kind: "externref" }, readonly: true }]]),
-    });
-  }
-
-  // TextEncoder / TextDecoder are Web and Node globals, but JavaScript
-  // packages frequently use them without importing a DOM or Node declaration
-  // file.  In that case the checker has no nominal class to hand to the
-  // normal extern collector and `new TextEncoder()` used to compile as a
-  // null/undefined value.  Register the small host surface synthetically so
-  // the existing extern-class constructor and method dispatch can bind the
-  // real constructors supplied by `getWebHostConstructors()` in runtime.ts.
-  // Host-free targets deliberately keep the native UTF-8 lowering and must
-  // not acquire TextEncoder_* imports (#1752/#1780).
-  if (!ctx.nativeStrings && !ctx.strictNoHostImports) {
-    if (!ctx.externClasses.has("TextEncoder")) {
-      const methods = new Map<string, { params: ValType[]; results: ValType[]; requiredParams: number }>();
-      methods.set("encode", externMethod(1)); // encode(input?) -> Uint8Array
-      methods.set("encodeInto", externMethod(2)); // encodeInto(input, destination) -> result
-      ctx.externClasses.set("TextEncoder", {
-        importPrefix: "TextEncoder",
-        namespacePath: [],
-        className: "TextEncoder",
-        constructorParams: [],
-        methods,
-        properties: new Map([["encoding", { type: { kind: "externref" }, readonly: true }]]),
-      });
-    }
-    if (!ctx.externClasses.has("TextDecoder")) {
-      const methods = new Map<string, { params: ValType[]; results: ValType[]; requiredParams: number }>();
-      methods.set("decode", externMethod(2)); // decode(input?, options?) -> string
-      ctx.externClasses.set("TextDecoder", {
-        importPrefix: "TextDecoder",
-        namespacePath: [],
-        className: "TextDecoder",
-        // label? and options? are both optional; null padding is stripped by
-        // the generic extern_class constructor adapter in runtime.ts.
-        constructorParams: [{ kind: "externref" }, { kind: "externref" }],
-        methods,
-        properties: new Map([
-          ["encoding", { type: { kind: "externref" }, readonly: true }],
-          ["fatal", { type: { kind: "externref" }, readonly: true }],
-          ["ignoreBOM", { type: { kind: "externref" }, readonly: true }],
-        ]),
-      });
-    }
   }
 
   // #1238 — synthetic ExternClassInfo for String and Array.
@@ -1090,7 +869,7 @@ function collectExternFromDeclareVar(ctx: CodegenContext, decl: ts.VariableDecla
   // Skip registering it as an externClass from the lib `declare var Map`
   // declaration — otherwise the extern-class import registration eagerly
   // emits a `Map_new` host import the standalone module can't satisfy.
-  if (className === "Map" && ctx.nativeStrings) return;
+  if (className === "Map") return;
   // (#6664) lib.dom classes with no standalone provider: every member would
   // otherwise lower to an `env::` import (`MessageChannel_new`, …).
   if (isStandaloneUnprovidedExternClass(ctx, className)) return;
@@ -1929,16 +1708,9 @@ export function collectEnumDeclarations(ctx: CodegenContext, sourceFile: ts.Sour
 
   // Register string enum literals as string constant globals
   if (stringEnumLiterals.length > 0) {
-    if (ctx.nativeStrings) {
-      ensureNativeStringHelpers(ctx);
-      for (const value of stringEnumLiterals) {
-        if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
-      }
-    } else {
-      addStringImports(ctx);
-      for (const value of stringEnumLiterals) {
-        addStringConstantGlobal(ctx, value);
-      }
+    ensureNativeStringHelpers(ctx);
+    for (const value of stringEnumLiterals) {
+      if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
     }
   }
 }

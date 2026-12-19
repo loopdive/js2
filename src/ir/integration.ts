@@ -89,7 +89,6 @@ import { ensureLateImport, flushLateImportShifts } from "../codegen/shared.js"; 
 import { getOrRegisterPromiseType, createPromiseRejectionEmissionBindings } from "../codegen/async-scheduler.js";
 import {
   addGeneratorImports,
-  addStringImports,
   addUnionImports, // (#2949 slice 3) host-mode dynamic op imports (__box_number/__typeof_* family)
   TYPED_ARRAY_NAMES,
   scriptVarHome,
@@ -8689,7 +8688,6 @@ function prepareStrings(ctx: CodegenContext, fns: BuiltFn[]): BuiltFn[] {
   }
   if (usesStringOp && !ctx.nativeStrings) {
     // Host-string backend: ensure all five `wasm:js-string` imports exist.
-    addStringImports(ctx);
     // Pre-register every string literal as a global import. The helper is
     // idempotent on `value`, so repeat calls (e.g. literals also collected
     // by the legacy path) are no-ops.

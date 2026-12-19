@@ -17,7 +17,7 @@ import type { Instr, ValType } from "../ir/types.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { stringConstantExternrefInstrs } from "./native-strings.js";
 import { emitWasiErrorConstructor } from "./registry/error-types.js";
-import { addStringConstantGlobal, deferrableStringConstantGlobalGet, ensureExnTag } from "./registry/imports.js";
+import { addStringConstantGlobal, ensureExnTag } from "./registry/imports.js";
 import { ensureLateImport, flushLateImportShifts } from "./shared.js";
 
 /** The real-instance JS error kinds that have an `__new_<Kind>` constructor. */
@@ -60,14 +60,13 @@ export function buildThrowJsErrorInstrs(
   opts?: { flush?: FunctionContext; forceInModuleCtor?: boolean },
 ): Instr[] {
   emitWasiErrorConstructor(ctx, kind, 1);
-  const deferredMessage = deferrableStringConstantGlobalGet(ctx, message);
-  if (!deferredMessage) addStringConstantGlobal(ctx, message);
+  addStringConstantGlobal(ctx, message);
   const ctorIdx = opts?.forceInModuleCtor
     ? ctx.funcMap.get(`__new_${kind}`)
     : ensureLateImport(ctx, `__new_${kind}`, [{ kind: "externref" }], [{ kind: "externref" }]);
   if (opts?.flush) flushLateImportShifts(ctx, opts.flush);
   const tagIdx = ensureExnTag(ctx);
-  const instrs: Instr[] = deferredMessage ?? [...stringConstantExternrefInstrs(ctx, message)];
+  const instrs: Instr[] = [...stringConstantExternrefInstrs(ctx, message)];
   // If the constructor isn't available, the message externref is still on the
   // stack — degrade to throwing a string. Both paths produce the same tag.
   if (ctorIdx !== undefined) {

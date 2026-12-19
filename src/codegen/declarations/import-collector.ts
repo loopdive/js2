@@ -34,7 +34,6 @@ import {
   MATH_HOST_METHODS_2ARG,
   STRING_METHODS,
   addIteratorImports,
-  addStringImports,
   addUnionImports,
   hasAsyncModifier,
   hasDeclareModifier,
@@ -48,7 +47,7 @@ import { emitNativeBigIntFormat } from "../bigint-format-native.js";
 import { emitNativeParseNumber } from "../parse-number-native.js";
 import { resolveGlobalParseBuiltin } from "../global-builtin-resolution.js";
 import { emitWasiErrorConstructor, isWasiErrorName } from "../registry/error-types.js";
-import { addImport, addStringConstantGlobal } from "../registry/imports.js";
+import { addImport } from "../registry/imports.js";
 import { addFuncType, getOrRegisterTemplateVecType } from "../registry/types.js";
 import { emitNativeUriDecode, emitNativeUriEncode } from "../uri-encoding-native.js";
 import type { ValType } from "../../ir/types.js";
@@ -616,7 +615,7 @@ export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorSta
       // WasmGC string ref, not an externref the host `__unbox_number` can read.
       // Emit the pure-Wasm §7.1.4.1 StringToNumber helper so the call site can
       // route the string ref through it instead of the no-op host path (#1688).
-      if (ctx.nativeStrings) state.parseNeeded.add(STR_TO_NUMBER_HELPER);
+      state.parseNeeded.add(STR_TO_NUMBER_HELPER);
     }
   }
   // #2160 — `Number.parseInt` / `Number.parseFloat` (§21.1.2.12-13) are the same
@@ -643,7 +642,7 @@ export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorSta
   ) {
     const operandType = ctx.checker.getTypeAtLocation(node.operand);
     if (operandType.flags & ts.TypeFlags.StringLike) {
-      state.parseNeeded.add(ctx.nativeStrings ? STR_TO_NUMBER_HELPER : "parseFloat");
+      state.parseNeeded.add(STR_TO_NUMBER_HELPER);
     }
   }
   if (
@@ -684,7 +683,7 @@ export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorSta
         const leftType = ctx.checker.getTypeAtLocation(node.left);
         const rightType = ctx.checker.getTypeAtLocation(node.right);
         if (isStringType(leftType) || isStringType(rightType)) {
-          state.parseNeeded.add(ctx.nativeStrings ? STR_TO_NUMBER_HELPER : "parseFloat");
+          state.parseNeeded.add(STR_TO_NUMBER_HELPER);
         }
       } catch {
         // Type resolution may fail
@@ -1173,11 +1172,6 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
     if (state.primitiveNeeded.has(name)) bigintNative.add(name);
   }
   if (bigintNative.size > 0) emitNativeBigIntFormat(ctx, bigintNative);
-  if (state.primitiveNeeded.has("string_compare") && !ctx.nativeStrings) {
-    // In native strings mode, __str_compare Wasm helper handles this — no host import needed
-    const t = addFuncType(ctx, [{ kind: "externref" }, { kind: "externref" }], [{ kind: "i32" }]);
-    addImport(ctx, "env", "string_compare", { kind: "func", typeIdx: t });
-  }
 
   // ── collectStringLiterals finalize ──
   // Register the empty string if any other strings are in the pool — it's used
@@ -1196,17 +1190,10 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
     getOrRegisterTemplateVecType(ctx);
   }
   if (state.stringLiterals.size > 0) {
-    if (ctx.nativeStrings) {
-      ensureNativeStringHelpers(ctx);
-      for (const value of state.stringLiterals) {
-        if (!ctx.stringGlobalMap.has(value)) {
-          ctx.stringGlobalMap.set(value, -1);
-        }
-      }
-    } else {
-      addStringImports(ctx);
-      for (const value of state.stringLiterals) {
-        addStringConstantGlobal(ctx, value);
+    ensureNativeStringHelpers(ctx);
+    for (const value of state.stringLiterals) {
+      if (!ctx.stringGlobalMap.has(value)) {
+        ctx.stringGlobalMap.set(value, -1);
       }
     }
   }
@@ -1240,7 +1227,7 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
       "split",
     ]);
     for (const method of state.stringMethodNeeded) {
-      const nativeStringMethod = ctx.nativeStrings && NATIVE_STR_METHODS.has(method);
+      const nativeStringMethod = NATIVE_STR_METHODS.has(method);
       if (nativeStringMethod) {
         ensureNativeStringHelpers(ctx);
       }
@@ -1257,16 +1244,6 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
       const params: ValType[] = [{ kind: "externref" }, ...sig.params];
       const t = addFuncType(ctx, params, [sig.result]);
       addImport(ctx, "env", `string_${method}`, { kind: "func", typeIdx: t });
-    }
-    if ((state.stringMethodNeeded.has("split") || state.stringMethodNeeded.has("match")) && !ctx.nativeStrings) {
-      if (!ctx.funcMap.has("__extern_get")) {
-        const getType = addFuncType(ctx, [{ kind: "externref" }, { kind: "externref" }], [{ kind: "externref" }]);
-        addImport(ctx, "env", "__extern_get", { kind: "func", typeIdx: getType });
-      }
-      if (!ctx.funcMap.has("__extern_length")) {
-        const lenType = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "f64" }]);
-        addImport(ctx, "env", "__extern_length", { kind: "func", typeIdx: lenType });
-      }
     }
   }
 
@@ -1379,25 +1356,13 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
 
   // ── collectStringStaticImports finalize ──
   if (state.needsFromCharCode) {
-    if (ctx.nativeStrings) {
-      // #1598: pure-Wasm path — emit __str_fromCharCode helper, no host import.
-      // nativeStrings is forced on for --target wasi / standalone, so this also
-      // covers the no-JS-host case. The call site (calls.ts) routes to the
-      // helper and never registers env.String_fromCharCode in this mode.
-      ensureNativeStringHelpers(ctx);
-    } else {
-      const typeIdx = addFuncType(ctx, [{ kind: "f64" }], [{ kind: "externref" }]);
-      addImport(ctx, "env", "String_fromCharCode", { kind: "func", typeIdx });
-    }
+    // #1598: pure-Wasm path — emit __str_fromCharCode helper, no host import.
+    // The call site (calls.ts) routes to the helper.
+    ensureNativeStringHelpers(ctx);
   }
   if (state.needsFromCodePoint) {
-    if (ctx.nativeStrings) {
-      // Native strings mode: use pure-Wasm helper, no host import needed
-      ensureNativeStringHelpers(ctx);
-    } else {
-      const typeIdx = addFuncType(ctx, [{ kind: "f64" }], [{ kind: "externref" }]);
-      addImport(ctx, "env", "String_fromCodePoint", { kind: "func", typeIdx });
-    }
+    // Pure-Wasm helper, no host import.
+    ensureNativeStringHelpers(ctx);
   }
 
   // ── collectJsonImports finalize ──
@@ -1452,31 +1417,17 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
   // host imports unregistered is exactly what selects the native path there.
 
   if (state.forInLiterals.size > 0) {
-    if (ctx.nativeStrings) {
-      ensureNativeStringHelpers(ctx);
-      for (const value of state.forInLiterals) {
-        if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
-      }
-    } else {
-      addStringImports(ctx);
-      for (const value of state.forInLiterals) {
-        addStringConstantGlobal(ctx, value);
-      }
+    ensureNativeStringHelpers(ctx);
+    for (const value of state.forInLiterals) {
+      if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
     }
   }
 
   // ── collectInExprStringLiterals finalize ──
   if (state.inExprLiterals.size > 0) {
-    if (ctx.nativeStrings) {
-      ensureNativeStringHelpers(ctx);
-      for (const value of state.inExprLiterals) {
-        if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
-      }
-    } else {
-      addStringImports(ctx);
-      for (const value of state.inExprLiterals) {
-        addStringConstantGlobal(ctx, value);
-      }
+    ensureNativeStringHelpers(ctx);
+    for (const value of state.inExprLiterals) {
+      if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
     }
   }
 
@@ -1485,16 +1436,9 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
     addUnionImports(ctx);
   }
   if (state.objectMethodLiterals.size > 0) {
-    if (ctx.nativeStrings) {
-      ensureNativeStringHelpers(ctx);
-      for (const value of state.objectMethodLiterals) {
-        if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
-      }
-    } else {
-      addStringImports(ctx);
-      for (const value of state.objectMethodLiterals) {
-        addStringConstantGlobal(ctx, value);
-      }
+    ensureNativeStringHelpers(ctx);
+    for (const value of state.objectMethodLiterals) {
+      if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
     }
   }
 

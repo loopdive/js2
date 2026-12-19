@@ -15,6 +15,7 @@ export const DATA_STRUCT_HOST_BRIDGE_ROLE = "data-struct-host-bridge";
 
 export const DATA_STRUCT_HOST_BRIDGE_ORDINAL = Object.freeze({
   isDataStruct: 0,
+  // Reserved: no producer since #8170, but the host runtime still binds bit 1 of the fixed two-slot table.
   structFieldNames: 1,
 } as const);
 
@@ -39,7 +40,6 @@ const publishedDataStructHostBridgeManifests = new WeakSet<CodegenContext>();
 
 function dataStructHostBridgeDefinition(logicalName: string): { physicalBase: string; bit: number } {
   if (logicalName === "__is_data_struct") return { physicalBase: "$d0", bit: 0 };
-  if (logicalName === "__struct_field_names") return { physicalBase: "$d1", bit: 1 };
   throw new Error(`unknown data-struct host bridge ${logicalName}`);
 }
 

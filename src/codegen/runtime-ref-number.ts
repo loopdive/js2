@@ -16,10 +16,7 @@ export function tryRuntimeRefToNumber(
   // (#6788) A JS-host array carrier reduces to its join, not through the host
   // struct walker, which answers "[object Object]" → NaN.
 
-  if (
-    ctx.nativeStrings &&
-    (typeIdx === ctx.anyStrTypeIdx || (ctx.nativeStrTypeIdx >= 0 && typeIdx === ctx.nativeStrTypeIdx))
-  ) {
+  if (typeIdx === ctx.anyStrTypeIdx || (ctx.nativeStrTypeIdx >= 0 && typeIdx === ctx.nativeStrTypeIdx)) {
     let strToNumberIdx = ctx.funcMap.get("__str_to_number");
     if (strToNumberIdx === undefined) {
       addUnionImports(ctx);

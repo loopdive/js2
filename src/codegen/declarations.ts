@@ -99,7 +99,6 @@ import { genericStructFactorySourceResultAbi } from "./generic-struct-factory.js
 import {
   addGeneratorImports,
   addIteratorImports,
-  addStringImports,
   addUnionImports,
   collectEnumDeclarations,
   classifyTypedArrayType,
@@ -5003,7 +5002,7 @@ export function compileDeclarations(
       // funcMap entry owned by a nested FunctionDeclaration is a true
       // function reference here; a module-level function shadowed by the
       // scope-local declaration (names.has(name) held above) is a capture.
-      if (ctx.funcMap.has(name) && ctx.funcMap.get(name) !== ctx.jsStringImports.get(name)) {
+      if (ctx.funcMap.has(name)) {
         if (ctx.funcMapOwnerDecl.has(name)) return false;
       }
       return true;
@@ -5707,8 +5706,8 @@ export function compileDeclarations(
     pass1DiagnosticMark = ctx.errors.length; // (#4195) see dedupeDiagnosticsFrom
     compiledInitFctx = profilePhase("module-init-pass1", () => compileModuleInitBody());
     pass1ClosureRegistryMark = markModuleInitClosureRegistry(ctx); // (#5335)
-    // Expose the pending init body so fixupModuleGlobalIndices can adjust it
-    // when addStringConstantGlobal is called during function body compilation.
+    // Expose the pending init body so the late func-index shift
+    // (late-imports.ts) can adjust it during function body compilation.
     ctx.pendingInitBody = compiledInitFctx.body;
   } else if (discoveryStatic) {
     profileCount("module-init-statements", ctx.moduleInitStatements.length);

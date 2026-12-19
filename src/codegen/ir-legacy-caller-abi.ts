@@ -25,9 +25,9 @@ function isScalarAbiKeyword(kind: ts.SyntaxKind): boolean {
  * (#3518) `string` is certifiable in EVERY mode because both front-ends read
  * the same two context fields to pick the carrier, and nothing else:
  *
- *   legacy `resolveWasmType`   `ctx.nativeStrings && ctx.anyStrTypeIdx >= 0`
+ *   legacy `resolveWasmType`   `ctx.anyStrTypeIdx >= 0`
  *                              ? `(ref $AnyStr)` : externref
- *   IR     `resolveString()`   `ctx.nativeStrings && ctx.anyStrTypeIdx >= 0`
+ *   IR     `resolveString()`   `ctx.anyStrTypeIdx >= 0`
  *                              ? `(ref $AnyStr)` : externref
  *
  * They therefore agree by construction, not by coincidence — including the

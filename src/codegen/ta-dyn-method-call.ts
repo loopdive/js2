@@ -393,7 +393,7 @@ export function taDynJoinLengthInstrs(
 export function unshiftExternMethodCallTaDynViewArm(ctx: CodegenContext): void {
   const dynIdx = ctx.taDynViewTypeIdx;
   if (dynIdx === undefined || dynIdx < 0) return;
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return;
+  if (ctx.nativeStrTypeIdx < 0) return;
   const objVecTypeIdx = ctx.objectRuntimeTypes?.objVecTypeIdx;
   const objVecArrTypeIdx = ctx.objectRuntimeTypes?.objVecArrTypeIdx;
   if (objVecTypeIdx === undefined || objVecArrTypeIdx === undefined) return;

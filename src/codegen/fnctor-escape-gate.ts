@@ -2317,7 +2317,7 @@ export function deriveFnctorFields(
   // `JS2WASM_STRING_FIELDS=0` reproduces the pre-#3753 field shapes exactly,
   // which is what makes a same-container A/B possible (mirrors S4a's
   // `JS2WASM_NUMERIC_FIELDS=0`).
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0 && readEnv("JS2WASM_STRING_FIELDS") !== "0") {
+  if (ctx.anyStrTypeIdx >= 0 && readEnv("JS2WASM_STRING_FIELDS") !== "0") {
     for (const field of fields) {
       if (field.type.kind !== "externref") continue;
       if (onlyConditional.get(field.name) === true) continue;

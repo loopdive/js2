@@ -1086,11 +1086,7 @@ export function promoteAccessorCapturesToGlobals(
     // has no nested owner declaration (it is a module-level function) and
     // the local is not that function's own hoisted value binding, the local
     // provably SHADOWS the function — promote it.
-    if (
-      !transitiveOnly?.forceValueNames?.has(name) &&
-      ctx.funcMap.has(name) &&
-      ctx.funcMap.get(name) !== ctx.jsStringImports.get(name)
-    ) {
+    if (!transitiveOnly?.forceValueNames?.has(name) && ctx.funcMap.has(name)) {
       const shadowsModuleFn =
         !ctx.funcMapOwnerDecl.has(name) && !(fctx.hoistedFunctionValueBindings?.has(name) ?? false);
       if (!shadowsModuleFn) continue;
@@ -3134,7 +3130,7 @@ export function compileLiftedClosureBody(
 
   // #1210: detect string-builder patterns BEFORE hoisting so the hoist
   // pass can skip pre-allocating the matched binding's local.
-  if (ts.isBlock(body) && ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ts.isBlock(body) && ctx.anyStrTypeIdx >= 0) {
     const presize = new Map<ts.VariableDeclaration, StringBuilderPresizeInfo>();
     const builders = detectStringBuilders(ctx, body, presize);
     if (builders.size > 0) liftedFctx.pendingStringBuilders = builders;
@@ -4336,7 +4332,6 @@ export function compileArrowAsCallback(
       : undefined;
     if (
       ctx.funcMap.has(name) &&
-      ctx.funcMap.get(name) !== ctx.jsStringImports.get(name) &&
       directReferencedNames.has(name) &&
       callbackBindingOwnsMappedFunction(ctx, name, bindingDeclaration) &&
       !transitivelyRequiredNames.has(name) &&

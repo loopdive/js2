@@ -35,12 +35,7 @@ import { addUnionImports } from "./index.js";
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { getOrRegisterVecType, getArrTypeIdxFromVec, addFuncType } from "./registry/types.js";
 import { addStringConstantGlobals, ensureExnTag } from "./registry/imports.js";
-import {
-  ensureExternIsUndefinedImport,
-  ensureGetUndefined,
-  ensureLateImport,
-  flushLateImportShifts,
-} from "./expressions/late-imports.js";
+import { ensureExternIsUndefinedImport, ensureLateImport, flushLateImportShifts } from "./expressions/late-imports.js";
 import { buildStandardTryTable } from "../ir/try-table.js";
 import { buildThrowJsErrorInstrs } from "./js-errors.js";
 import { NATIVE_GENERATOR_PROTOCOL_GET } from "./generators-native-protocol.js";
@@ -1177,23 +1172,13 @@ function buildOpenResultValueReadExtern(
   const externVT: ValType = { kind: "externref" };
   // Scratch for the sentinel bit-test (allocated once; arms are alternatives).
   const f64Scratch = allocLocal(fctx, `__gen_val_f64_${fctx.locals.length}`, { kind: "f64" });
-  // (#3032 W6) Canonical `undefined` for the sentinel/done arms: the REAL host
-  // `undefined` under a JS host (null externref reads back as JS `null`, which
-  // fails `assert.sameValue(result.value, undefined)`); the null externref in
-  // standalone/native-strings (ensureGetUndefined returns undefined there —
-  // byte-identical to the pre-W6 lowering). In-body `call` instrs are repaired
-  // by the late-import shifter body walks, same as `__box_number` above.
-  // (#2864 wave-2 S1) …and in standalone/native-strings that fallback is the
-  // tag-1 `$undefined` singleton, NOT `ref.null.extern`. The parenthetical above
-  // ("byte-identical to the pre-W6 lowering") was describing the null externref,
-  // which the current standalone value model reads back as JS **null** —
-  // `result.value === null` measured TRUE with `typeof` `"object"` on the
-  // boxed-any carrier. `canonicalUndefinedExternInstrs` is the one lane-correct
-  // producer for both lanes.
-  const getUndefIdx = ensureGetUndefined(ctx);
-  if (getUndefIdx !== undefined) flushLateImportShifts(ctx, fctx);
-  const undefInstrs: Instr[] =
-    getUndefIdx !== undefined ? [{ op: "call", funcIdx: getUndefIdx }] : canonicalUndefinedExternInstrs(ctx);
+  // (#3032 W6, #2864 wave-2 S1) Canonical `undefined` for the sentinel/done
+  // arms: the tag-1 `$undefined` singleton, NOT `ref.null.extern` — the native
+  // value model reads a null externref back as JS **null** (`result.value ===
+  // null` measured TRUE with `typeof` `"object"` on the boxed-any carrier),
+  // failing `assert.sameValue(result.value, undefined)`.
+  // `canonicalUndefinedExternInstrs` is the one producer.
+  const undefInstrs: Instr[] = canonicalUndefinedExternInstrs(ctx);
 
   const armFor = (e: { typeIdx: number; elemValType: ValType }): Instr[] => {
     const read: Instr[] = [

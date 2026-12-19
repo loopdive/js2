@@ -167,7 +167,7 @@ function makeNativeStringsBuildResolver(ctx: CodegenContext): IrFromAstResolver 
   return {
     ...NATIVE_STRINGS_FROMAST_RESOLVER,
     resolveString(): ValType {
-      if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+      if (ctx.anyStrTypeIdx >= 0) {
         return { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
       }
       return { kind: "externref" };
@@ -475,7 +475,7 @@ function lowerAndRegister(ctx: CodegenContext, name: string, ir: IrFunction): nu
   // op reaching lowering in host-strings mode means a def was emitted from
   // the wrong place — fail loudly rather than miscompile.
   const requireNativeStrings = (what: string): void => {
-    if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) {
+    if (ctx.anyStrTypeIdx < 0) {
       throw new Error(
         `stdlib-selfhost: ${name} needs ${what} but the compilation is not in native-strings mode — ` +
           `string-family builtins must be emitted from ensureNativeStringHelpers`,
@@ -576,7 +576,7 @@ function lowerAndRegister(ctx: CodegenContext, name: string, ir: IrFunction): nu
       return ensureExnTag(ctx);
     },
     resolveString(): ValType {
-      if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+      if (ctx.anyStrTypeIdx >= 0) {
         return { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
       }
       return { kind: "externref" };

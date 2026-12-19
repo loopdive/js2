@@ -179,7 +179,6 @@ export {
 export {
   emitUndefined,
   ensureExternIsUndefinedImport,
-  ensureGetUndefined,
   ensureLateImport,
   flushLateImportShifts,
   patchStructNewForAddedField,
