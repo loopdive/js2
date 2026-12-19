@@ -25,6 +25,7 @@ import { emitRealmBuiltinCaller } from "./realm-builtin-caller.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "./program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
+import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { IrFuncRef, IrValueId } from "./nodes.js";
 import { IrInvariantError } from "./outcomes.js";
 import {
@@ -43,6 +44,8 @@ export interface ModuleInitResolver {
   realmBuiltinCaller?(): boolean;
   /** (#8071) The program may enqueue promise jobs: the initializer ends with their drain. */
   realmJobs?(): boolean;
+  /** (#8093) The `*default*` home an importer reads an `export default <expression>`'s value from, if one does. */
+  defaultExportHome?(statement: ts.ExportAssignment): ModuleBindingGlobal | undefined;
 }
 
 /** The slice of the `<module-init>` lowering context this module reads and extends. */

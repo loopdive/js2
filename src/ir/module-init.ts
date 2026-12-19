@@ -31,16 +31,21 @@ export function collectModuleInitPopulation(sourceFile: ts.SourceFile): ts.State
 /**
  * (#7840) The Prepared whole-program path's module-init population: `population` (`collectModuleInitPopulation`'s) and,
  * in source order among its statements, each class declaration with code, whose definition and binding initialization
- * that path evaluates at its statement (`class-values.ts`). The ordinary pipeline keeps the shared population: its
- * class lowering evaluates no class statement.
+ * that path evaluates at its statement (`class-values.ts`), and (#8093) each `export default <expression>` with a
+ * `*default*` home (`defaultHome`), evaluated at its statement (§16.2.3.7). The ordinary pipeline keeps the shared
+ * population: its class lowering evaluates no class statement, and its `export default` snapshot cell is legacy's.
  */
 export function preparedModuleInitPopulation(
   sourceFile: ts.SourceFile,
   population: readonly ts.Statement[],
+  defaultHome: (statement: ts.ExportAssignment) => boolean,
 ): readonly ts.Statement[] {
   const shared = new Set(population);
   return sourceFile.statements.filter(
-    (statement) => shared.has(statement) || (isClassDefinition(statement) && ts.isClassDeclaration(statement)),
+    (statement) =>
+      shared.has(statement) ||
+      (isClassDefinition(statement) && ts.isClassDeclaration(statement)) ||
+      (ts.isExportAssignment(statement) && defaultHome(statement)),
   );
 }
 

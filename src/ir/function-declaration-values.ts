@@ -100,9 +100,9 @@ export function exportsAsValue(
 
 /**
  * (#7840) A top-level declaration whose binding holds its value in a home: a function declaration read as a value, or
- * a class declaration.
+ * a class declaration, or (#8093) an `export default <expression>` another module reads, whose binding is `*default*`.
  */
-export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration;
+export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration | ts.ExportAssignment;
 
 /** (#7840) A named top-level class declaration with code: its binding holds its constructor's function object. */
 export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
@@ -110,8 +110,8 @@ export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclarat
 }
 
 /**
- * (#7833) A declaration's binding: its name, or for an anonymous `export default function` the module's
- * `*default*` binding (§16.2.1.6.4), which no source name can spell.
+ * (#7833) A declaration's binding: its name, or for an anonymous `export default function` (and (#8093) an
+ * `export default <expression>`) the module's `*default*` binding (§16.2.1.6.4), which no source name can spell.
  */
 export function valueBindingName(declaration: ValueDeclaration): string {
   return declaration.name?.text ?? "*default*";
@@ -133,7 +133,9 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * (`declarationValues`), not by its export's join. (#7737) A Script's declaration that reads its own receiver and is
  * called by name, in the Script or in a certified dynamic source, needs its value too: the dispatcher binds `this`
  * for that call (OrdinaryCallBindThis), which a direct call does not. (#8038) So does a sync generator: each of its
- * calls reads its function object's `prototype` (`generatorFunctionObject` in from-ast).
+ * calls reads its function object's `prototype` (`generatorFunctionObject` in from-ast). (#8093) In a Module graph, so
+ * does a leaf's `export default <expression>` that an importer reads: a leaf imports nothing, so no read of its
+ * `*default*` binding can run before the statement that initializes it.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -184,6 +186,7 @@ export function declarationsReadAsValues(
     source.statements.filter(
       (statement): statement is ValueDeclaration =>
         (isClassValueDeclaration(statement) && (read.has(statement) || called.has(statement))) ||
+        (multiple && isModuleInitDefaultExport(statement) && read.has(statement)) ||
         (ts.isFunctionDeclaration(statement) &&
           (!multiple || supportsModuleHome(statement)) &&
           ((statement.name !== undefined &&
@@ -194,6 +197,20 @@ export function declarationsReadAsValues(
             (exported.has(statement) && exportedAsValue(statement)))),
     ),
   );
+}
+
+/**
+ * (#8093) `export default <expression>` (not TypeScript's `export =`) the module-init can evaluate: one that defines no
+ * function or class (identity owns their code under the statement's own support unit, not under the module-init) and
+ * awaits nothing (the module-init has no top-level await).
+ */
+function isModuleInitDefaultExport(statement: ts.Statement): statement is ts.ExportAssignment {
+  const outsideModuleInit = (node: ts.Node): boolean =>
+    ts.isFunctionLike(node) ||
+    ts.isClassLike(node) ||
+    ts.isAwaitExpression(node) ||
+    ts.forEachChild(node, (child) => outsideModuleInit(child) || undefined) === true;
+  return ts.isExportAssignment(statement) && !statement.isExportEquals && !outsideModuleInit(statement.expression);
 }
 
 /**
@@ -220,7 +237,7 @@ const isCallee = (identifier: ts.Identifier): boolean =>
  * code). (#7840) A class's is declared as its home is built: initialized where its statement runs (§15.7.15
  * InitializeBoundName), with no TDZ slot since select admits no read that may precede that, and not mutable since
  * select admits no write either (`prepared-class-refusals.ts`). The source binding is `let`-like; #7842, which admits
- * a write and an earlier read, gives it both.
+ * a write and an earlier read, gives it both. (#8093) A `*default*` binding is the same: no identifier names it.
  */
 export function declarationValueBindings(
   sourceFile: ts.SourceFile,
@@ -231,7 +248,7 @@ export function declarationValueBindings(
 ): IrModuleInitBindingIntent[] {
   return declarations.map((declaration, index) => {
     const ordinal = firstOrdinal + index;
-    const lexical = ts.isClassDeclaration(declaration);
+    const lexical = !ts.isFunctionDeclaration(declaration);
     return Object.freeze({
       declarationOrdinal: ordinal,
       names: Object.freeze([valueBindingName(declaration)]),
@@ -278,7 +295,7 @@ export interface FunctionDeclarationValue extends SourceCallableUnit {
 export type DeclarationValue =
   | (FunctionDeclarationValue & { readonly global: FunctionValueGlobal })
   | {
-      readonly declaration: ts.ClassDeclaration;
+      readonly declaration: ts.ClassDeclaration | ts.ExportAssignment;
       readonly home: ModuleBindingGlobal;
       readonly global: FunctionValueGlobal;
     };
@@ -327,7 +344,8 @@ export interface FunctionValueGlobal {
  * Each declaration's home on the startup binding its script's plan holds for it, and a function declaration's value.
  * A function name with a second declaration (whose last-wins and Annex B semantics are not modelled), or a unit whose
  * contract the trampoline cannot carry, refuses by name, owned by the declaration's unit (`diagnostic`). (#7840) A
- * class binding no identifier writes (select refuses a write) holds its function object from its statement on.
+ * class binding no identifier writes (select refuses a write) holds its function object from its statement on, and
+ * (#8093) a `*default*` binding the value of its `export default` expression.
  */
 export function declarationValues(
   checker: ts.TypeChecker,
@@ -342,9 +360,9 @@ export function declarationValues(
     const sourceId = identity.sourceIdBySourceFile.get(declaration.getSourceFile());
     const plan = startup.find((row) => row.sourceId === sourceId)!;
     const binding = plan.bindings.find((row) => row.names[0] === name && row.start === declaration.getStart())!;
-    if (ts.isClassDeclaration(declaration)) {
+    if (!ts.isFunctionDeclaration(declaration)) {
       const global = moduleInitDynamicHome(plan.unitId!, plan.sourceId, binding.globalBindingId!, name, {
-        type: irDynamic(JS_TAG_IDS.Function),
+        type: irDynamic(ts.isClassDeclaration(declaration) ? JS_TAG_IDS.Function : undefined),
         mutable: false,
       });
       return { declaration, home: global.binding, global };

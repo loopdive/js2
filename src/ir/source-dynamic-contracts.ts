@@ -623,7 +623,8 @@ export function programDynamicContracts(
       : undefined;
   const source = programObjects(
     sourceFiles,
-    declarationValues.length > 0 ||
+    // (#8093) A `*default*` home holds an expression's value, no function object of the program's.
+    declarationValues.some((declaration) => !ts.isExportAssignment(declaration)) ||
       blockFunctions.length > 0 ||
       (functionObjects &&
         (literalCode.functionSites.size > 0 ||

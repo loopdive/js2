@@ -165,6 +165,16 @@ function lowerUnitOnce(
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
     sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
     resolveModuleBinding: resolveBinding,
+    resolveNamespaceExport: (access) =>
+      ts.isIdentifier(access.expression) &&
+      ts.isIdentifier(access.name) &&
+      input.checker.getSymbolAtLocation(access.expression)?.declarations?.some(ts.isNamespaceImport)
+        ? resolveBinding(access.name)
+        : undefined,
+    defaultExportHome: (statement) => {
+      const global = lowering.globalByDeclaration.get(statement);
+      return global && unitBinding(global);
+    },
     ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
@@ -249,7 +259,9 @@ function lowerUnitOnce(
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
   const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
   const declaration = population
-    ? makeModuleInitSynthetic(preparedModuleInitPopulation(source, population))
+    ? makeModuleInitSynthetic(
+        preparedModuleInitPopulation(source, population, (statement) => lowering.globalByDeclaration.has(statement)),
+      )
     : identity.declarationByUnitId.get(unit.id)!;
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
