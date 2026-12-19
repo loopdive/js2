@@ -19,7 +19,7 @@ import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../ir/callable-bindings.js
 import { irVal, irVec } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import type { IrPromiseDelayResolver } from "../ir/promise-delay.js";
-import type { IrSelectionOptions } from "../ir/select.js";
+import type { IrSelectionOptions } from "../ir/selection-options.js";
 import type { ValType } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import type { IrSourceId, IrTerminalUnitRecord, IrUnitId } from "../ir/identity.js";

@@ -25,7 +25,8 @@ import {
   type IrProgramCallableUse,
 } from "../ir/program-callable-bindings.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import { effectiveIrParamTypeNode, irClosureSignatureFromFunctionTypeNode, type IrSelection } from "../ir/select.js";
+import { effectiveIrParamTypeNode, type IrSelection } from "../ir/select.js";
+import { irClosureSignatureFromFunctionTypeNode } from "../ir/closure-signature-from-type-node.js";
 import { ts } from "../ts-api.js";
 import type { CodegenContext, CodegenError, CodegenOptions } from "./context/types.js";
 import type { IrOverlayPlan } from "./index.js";

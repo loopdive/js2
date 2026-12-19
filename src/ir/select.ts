@@ -1,61 +1,4 @@
-// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// Per-function selector — decides which functions to route through the IR
-// path vs. the legacy direct AST→Wasm emission.
-//
-// Phase 1 (shipped) numeric/bool subset: a function is claimed when
-//   - all params are typed `number` or `boolean` via an explicit TS type
-//     annotation;
-//   - return type is typed `number` or `boolean`;
-//   - the function body is a "tail":
-//       - zero or more `(let|const) <name> = <expr>;` declarations followed by
-//       - either `return <expr>;` OR `if (<expr>) <tail> else <tail>`
-//         where both arms are themselves valid tails;
-//   - every `<expr>` is composed only of literals, param / local references,
-//     and the supported unary / binary / conditional operators.
-//
-// Phase 2 extensions:
-//   - `isPhase1Expr` accepts `CallExpression` whose callee is an Identifier.
-//     The callee doesn't need to be resolvable at shape-check time — the
-//     call-graph closure below ensures every claimed function's callees are
-//     also claimed, and the AST→IR lowerer rejects unknown callees cleanly.
-//   - Param / return types may come from a propagated TypeMap
-//     (`buildTypeMap` in `./propagate.ts`) instead of an explicit TS
-//     annotation. That unlocks recursive numeric kernels like `fib` whose
-//     params are untyped in source but provably `number` via caller flow.
-//   - After individual claims are collected, a call-graph closure pass
-//     drops any function whose local callers OR local callees are not
-//     themselves claimed. Rationale: the IR path replaces `typeIdx` on
-//     the Wasm function record, so if a legacy-compiled caller already
-//     emitted a `call` with the OLD signature, the post-IR module will
-//     fail Wasm validation. Closing under both edges guarantees every
-//     cross-function call in the module is legacy↔legacy or IR↔IR.
-//
-// Slice 4 (#1169d) — class instances accepted in OUTER functions:
-//   - The selector recognises `TypeReferenceNode` referring to a class
-//     declared in the same compilation unit. Functions whose params /
-//     return are class-typed pass the type gate.
-//   - `isPhase1Expr` accepts `NewExpression` (Identifier callee naming a
-//     local class), `PropertyAccessExpression` on a (potentially) class
-//     receiver, and `CallExpression` whose callee is a property-access on
-//     a class receiver (method call).
-//   - Statement-position `<obj>.<field> = <expr>` is allowed (in addition
-//     to bare call expressions and the existing var-decl / if shapes).
-//   - The selector accepts these shapes structurally; the actual
-//     class-vs-non-class dispatch happens at the AST→IR lowering layer,
-//     where the class registry is consulted to validate that the receiver
-//     IS in fact a known class. If not, the lowerer throws and the
-//     function falls back to legacy.
-//   - Class methods themselves (and constructors) are NOT claimed in
-//     slice 4 — they remain on the legacy class-bodies path. The
-//     selector only scans top-level `ts.FunctionDeclaration` nodes.
-//   - The call-graph closure tolerates calls into class constructors /
-//     methods because those are LEGACY-compiled with stable signatures
-//     before the IR runs (allocated by `collectClassDeclaration`). The
-//     `localClasses` set drives that exemption.
-
-import type { IrBackendTargetCapability } from "./backend/legality.js";
-import { someReturnedValue, statementsThroughReturn } from "./function-returns.js";
+import { statementsThroughReturn } from "./function-returns.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { switchCaseTests } from "./switch-case-tests.js";
 import { isStableDirectCallTarget, localIsRewritten } from "./lattice-param-facts.js";
@@ -70,21 +13,16 @@ import {
 import { literalComputedInstanceMethodKey } from "./class-method-names.js";
 import { classBindingNames, staticMemberBindingIsUnsound } from "./class-overrides.js";
 import { callableParameterMayReceiveForeignSignature } from "./closure-signature-flow.js";
-import { privateMemberMangledName, type IrClassId, type IrUnitId } from "./identity.js";
+import { privateMemberMangledName, type IrUnitId } from "./identity.js";
 import {
   classNameIsAmbiguous,
   privateNameReadsNonField,
   staticPrivateFieldOwner,
   staticPrivateThisCallClassName,
 } from "./private-member-syntax.js";
-import {
-  isAsyncIrReady,
-  isUnpreparedAsyncCallee,
-  preparedAsyncPromiseAllArguments,
-  type IrAsyncSelectionOptions,
-} from "./async-selection.js";
+import { isAsyncIrReady, isUnpreparedAsyncCallee, preparedAsyncPromiseAllArguments } from "./async-selection.js";
 export { isAsyncIrReady } from "./async-selection.js";
-import { generatorSelectionRefusal, type IrGeneratorSelectionOptions } from "./generator-selection.js";
+import { generatorSelectionRefusal } from "./generator-selection.js";
 import { collectIrSafeVarDeclarationLists } from "./function-local-var.js";
 import { isInLoopOfOwnFunction, isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { carrierLeafReads, collectIrSafeModuleVarDeclarationLists } from "./module-init-vars.js";
@@ -98,7 +36,6 @@ import {
   ambientStringPrototypeBorrow,
   matchArrayPrototypeBorrowCall,
 } from "./array-prototype-borrow-call.js";
-import type { IrCountedStringAppendPlan } from "./analysis/counted-string-append.js";
 import { stringBuilderForcedLegacy } from "./string-builder-shape.js";
 import { demoteOnLegacyCallerPolicy, jsHostExternsEnabled } from "./legacy-caller-policy.js";
 import { planArrayLiteralSpread } from "./array-spread-shape.js";
@@ -110,7 +47,6 @@ import {
   isRealmObjectConstruction,
   unitInKeysAreOwnOnly,
   type EmptyObjectExpression,
-  type OpenCarrierHome,
   type EmptyObjectBinding,
 } from "./empty-object-literal.js";
 import { createObjectStaticSelector, type ObjectStaticValueRules } from "./select-object-statics.js";
@@ -120,10 +56,9 @@ import { selectWithEnvironmentClosures } from "./with-environment.js";
 // (#1373b C-1) Pure-syntactic async helpers from the LEAF module (safe for
 // ir/* — async-static.ts imports only ts-api, so no codegen/index cycle).
 import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async-static.js";
-import { closureSignatureEquals, type IrClassShape, type IrClosureSignature, type IrType } from "./nodes.js";
+import { closureSignatureEquals, type IrClosureSignature, type IrType } from "./nodes.js";
 import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "./imported-functions.js";
 import { programCallablePhase1Verdict, visitProgramCallableUse } from "./program-callable-selection.js";
-import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { lowersAsPreparedComponent } from "./prepared-component-ownership.js";
 import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, type IrMathMethodPlan } from "./math-method-table.js";
 import { admitAmbientGlobalFunctionCall } from "./ambient-global-function-call.js";
@@ -149,15 +84,11 @@ export {
   isFunctionObjectReceiverUse,
   functionObjectStoreRoot,
 } from "./select-expression-structure.js";
-import type { IrHostDateSnapshotResolver } from "./host-date.js";
 import {
   closureLiteralIsBuildable,
   closureLiteralDefaultParamStart as plannedClosureDefaultStart,
   closureParameterTypeIsBuildable,
 } from "./select-closure-literal.js";
-import type { IrHostVoidCallbackResolver } from "./host-extern.js";
-import type { IrPromiseDelayResolver } from "./promise-delay.js";
-import type { IrRuntimeEvalFunctionAnswers } from "./runtime-eval-boundary-plan.js";
 import {
   isNumericArrayTypeNode,
   mutableParameterHasIrSlot,
@@ -184,18 +115,14 @@ import {
 import { isNonReferenceName, isStoreTarget, outermostParenthesized } from "../shared/binding-writes.js";
 import { firstConstBindingWrite } from "./const-binding-writes.js";
 import type {
-  IrDeclaredPrimitiveExpressionFamily,
-  IrLegacyLocalClassExpressionResolver,
   IrLegacyModuleBindingResolver,
-  IrLocalClassExpressionResolver,
   IrModuleBindingResolver,
   IrPrimitiveExpressionFamily,
   IrStableFunctionCallPlan,
 } from "./module-bindings.js";
-import type { IrFnctorAdmission, IrFnctorSelectionAdmissionResolver, LatticeType, TypeMap } from "./propagate.js";
-import type { RecursiveTypeEvidence } from "./type-evidence.js";
+import type { IrFnctorAdmission, LatticeType, TypeMap } from "./propagate.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./ambient-typeof.js";
-import { matchRegExpCarrierCall, staticRegExpPair } from "../shared/regexp-static.js";
+import { matchRegExpCarrierCall } from "../shared/regexp-static.js";
 import { regExpMatchReadValueAdmitted, regExpMatchUseAdmitted } from "./regexp-match-uses.js";
 import type { IrFallbackReason } from "../shared/contracts/ir-preparation-failure.js";
 import { plannedClosureOperandRefusal } from "./select-planned-closure-operands.js";
@@ -258,8 +185,28 @@ import {
 import { everyYieldedValue, producesCarrier } from "./analysis/carrier-expression.js";
 import { someBigIntOperand } from "./bigint-operand-refusal.js";
 import { isSlotFreeI32IdentityLowered } from "./analysis/i32-slots.js";
-import { selectVecSearchOrJoin, type IrArrayElementFamily } from "./array-methods/selection.js";
+import { selectVecSearchOrJoin } from "./array-methods/selection.js";
 import { selectStaticPredicateCall } from "./static-predicates/selection.js";
+import { unwrapParens, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
+import {
+  referencesSuper,
+  irFunctionBodyReturnsValue,
+  functionBodyAlwaysTerminates,
+  thenArmTerminates,
+  switchAllPathsTerminate,
+  tryAllPathsTerminate,
+} from "./function-body-shape.js";
+import {
+  mixedPrimitiveConditionalArms,
+  boundedMixedConditionalPrimitiveFamily,
+} from "./mixed-primitive-conditional.js";
+import { peelAssignmentChain, expressionStatementMutatesAtTopLevel } from "./assignment-statement-shape.js";
+import {
+  irClosureSignatureFromFunctionTypeNode,
+  primitiveClosureTypeFromTypeNode,
+} from "./closure-signature-from-type-node.js";
+import { admittedOpenCarrierValues, admittedOwnPropertyCalls } from "./selection-admissions.js";
+import type { IrSelectionOptions, IrStructuralSelectorAccessorAbiEvidence } from "./selection-options.js";
 export type { IrFallbackReason } from "../shared/contracts/ir-preparation-failure.js";
 // excluded here (eval, non-selected with shapes, import(), Proxy)
 
@@ -349,7 +296,7 @@ let declinedProbeArm: string | null = null;
  * The probe's restore is unchanged: only the detail string moves.
  */
 function expressionStatementCatchAllNo(arm: string, expr: ts.Expression): false {
-  const inner = ts.isDeleteExpression(unwrapPhase1Parens(expr)) ? "expr-delete-no-ir-lowering" : declinedProbeArm;
+  const inner = ts.isDeleteExpression(unwrapParens(expr)) ? "expr-delete-no-ir-lowering" : declinedProbeArm;
   declinedProbeArm = null;
   return shapeNo(inner === null ? arm : `${arm}(${inner})`, expr);
 }
@@ -436,412 +383,6 @@ export interface IrModuleInitAssessment {
   /** (#2856 Step-1 parity) Reject-arm detail for `body-shape-rejected`,
    *  populated only when `JS2WASM_IR_SHAPE_DIAG=1`. */
   readonly detail?: string;
-}
-
-export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGeneratorSelectionOptions {
-  /** Exact stable same-source function bindings, only at property receiver sites. */
-  readonly functionObjectValues?: IrImportedFunctionResolver;
-  readonly functionMemberClosures?: import("./function-member-closure-plan.js").IrFunctionMemberClosures;
-  readonly experimentalIR?: boolean;
-  /**
-   * Exact shared #3518 proof for a counted string append loop. When omitted,
-   * the selector retains the historical checker-free direct-path deferral.
-   */
-  readonly planCountedStringAppend?: (loop: ts.ForStatement) => IrCountedStringAppendPlan | null;
-  /** When true, the returned selection includes a `fallbacks` array listing
-   *  every top-level FunctionDeclaration that the selector did NOT claim
-   *  along with the reason it was rejected. Off by default — populating
-   *  this list adds a small per-function overhead. */
-  readonly trackFallbacks?: boolean;
-  /**
-   * Authoritative direct-callable projection for an unannotated parameter
-   * whose source call sites establish a concrete scalar slot. The selector
-   * consumes that decision instead of widening the parameter to `dynamic` and
-   * withdrawing later on type parity.
-   */
-  readonly resolveImplicitParamType?: (
-    parameter: ts.ParameterDeclaration,
-  ) => "f64" | "bool" | "string" | "object" | "dynamic" | undefined;
-  /** Exact #3521 parseInt/parseFloat native-string boundary call sites. */
-  readonly fnctorNativeStringBoundary?: (call: ts.CallExpression) => boolean;
-  /** Exact #3521 global underscore replacement inside the linked parser. */
-  readonly fnctorNativeStringReplace?: (call: ts.CallExpression) => boolean;
-  /**
-   * Exact legacy callable-ABI proof for an unannotated parameter projected as
-   * the ordinary non-fast numeric vec. General object/any evidence is not
-   * sufficient for the module numeric-array direct-call bridge.
-   */
-  readonly implicitParamUsesNumericVecAbi?: (parameter: ts.ParameterDeclaration) => boolean;
-  /**
-   * (#4612) True when the LEGACY backend has ALREADY registered this
-   * unannotated position with a carrier the IR's `dynamic` cannot equal.
-   *
-   * The `dynamic` verdict below is only sound because the IR's dynamic carrier
-   * is by construction the same one legacy gives the same declaration
-   * (`resolvePositionType`'s dynamic arm in codegen/index.ts says so). #4155
-   * broke that equality for one family: legacy refines an unannotated position
-   * whose checker type is an approved-standalone function-style-constructor
-   * instance to that fnctor's reserved struct, which the IR — reading the
-   * propagated lattice, not the checker — never sees. Claiming such a position
-   * as dynamic guarantees a POST-claim `abi-signature-parity` withdrawal (plus
-   * a #3551 caller cascade); declining here keeps it a pre-claim decline.
-   *
-   * Pass a `ts.ParameterDeclaration` for a parameter position, or the owning
-   * declaration for the return position. Provided by the real-compile call
-   * site, which owns the registered legacy signatures; bare selector callers
-   * omit it and keep the historical behaviour.
-   */
-  readonly dynamicCarrierDivergesFromLegacy?: (position: ts.Node) => boolean;
-  /**
-   * (#7106 item 1) Does legacy's REGISTERED signature carry plain externref
-   * in this JSDoc-typed parameter position? Consulted only for
-   * `jsDocParamIsExternrefCandidate` positions; `undefined`/false keeps the
-   * selector's prior (syntactic) answer. Reads the same artifact the
-   * `abi-signature-parity` guard compares against.
-   */
-  readonly jsDocParamLowersAsExternref?: (parameter: ts.ParameterDeclaration) => boolean;
-  /**
-   * (#7331) Does legacy register this unannotated function's result as the
-   * dynamic carrier because a returned value's checker type is stale (a
-   * binding written across domains)? The override map gives the IR function
-   * that result whatever the selector resolved from the lattice.
-   */
-  readonly resultWidensToDynamic?: (fn: ts.FunctionDeclaration) => boolean;
-  /** (#7448) `jsDocParamLowersAsExternref`'s question for the function's result. */
-  readonly legacyResultIsExternref?: (fn: ts.FunctionDeclaration) => boolean;
-  /**
-   * Standalone/WASI normally close claims over local callers. A production
-   * planner may exempt a callee when its direct callable and IR overlay share
-   * one fully certified ABI, making a legacy caller's pre-emitted call safe.
-   */
-  readonly legacyCallerAbiIsProjected?: (declaration: ts.FunctionDeclaration) => boolean;
-  /** Whether this backend configuration has the runtime bridges required by
-   * dynamic arithmetic, named method calls, and mutable dynamic counters. */
-  readonly dynamicRuntimeBuildable?: boolean;
-  /**
-   * Checker-backed certification for recursive call-graph components. A
-   * rejected component is kept on the direct path even when optimistic
-   * propagation found a scalar-looking signature. Accepted components still
-   * pass every ordinary selector shape and closure gate.
-   */
-  readonly recursiveTypeEvidence?: RecursiveTypeEvidence;
-  /**
-   * (#2856) Host-extern support — resolves a bare identifier that is NOT a
-   * local/param binding to an ambient host global (`document`, `console`, …).
-   * Returns the extern class name (`"Document"`, `"Console"`) when the
-   * identifier's real binding (checker-resolved, so user shadowing wins) is a
-   * lib `declare var` of extern-class shape that the legacy backend would
-   * register (`isExternalDeclaredClass` parity); `undefined` otherwise.
-   *
-   * Provided by the `planIrCompilation` call sites (codegen index /
-   * check-ir-fallbacks), which own a TypeChecker; select.ts stays
-   * checker-free. Only consulted when `jsHostExterns` is true — the
-   * capability is mode-gated via `hostExternCapability` (capability.ts):
-   * standalone/wasi/strictNoHostImports defer to legacy, which routes
-   * `document.*` to the existing #1472/#2907 refusal.
-   */
-  readonly resolveHostGlobal?: (node: ts.Identifier) => string | undefined;
-  /**
-   * (#2856 Capability C) Checker-backed module lexical binding resolver.
-   * It returns the actual top-level VariableDeclaration, never a flat name,
-   * so same-named locals/params/for-loop bindings cannot alias a module slot.
-   * Passing `writeValue` additionally proves mutability and supported
-   * write-side representation before the selector claims the function.
-   */
-  readonly resolveModuleBinding?: IrModuleBindingResolver | IrLegacyModuleBindingResolver;
-  /**
-   * (#3797) True only after receiver-aware named `.call` lowering and ambient
-   * `__current_this` AST-to-IR binding consume the exact
-   * `stableFunctionCallPlan`. Default false: the resolver may expose proof for
-   * diagnostics/tests, but proof alone must not change production selection.
-   */
-  readonly stableFunctionCallIntegrationBuildable?: boolean;
-  /** (#2856) True iff the compile targets a JS host (NOT standalone / wasi /
-   *  strictNoHostImports). Gates the host-extern capability. */
-  readonly jsHostExterns?: boolean;
-  /**
-   * (#4576) Exact checker-owned standalone DOM subtree plan. This is a
-   * provider capability, not permission to enable the generic host-extern
-   * surface: `jsHostExterns` remains false. The plan is all-or-nothing for its
-   * source component and authorizes only its recorded AST nodes.
-   */
-  readonly standaloneDomCapability?: IrStandaloneDomCapabilityPlan;
-  /** (#7274) The native ArrayBuffer surface plan; present only where its capability row claims. */
-  readonly nativeBufferSurface?: IrNativeBufferSurfacePlan;
-  /**
-   * Proven primitive value family used by coercion-sensitive builtin
-   * acceptance. Invalid local annotations and type assertions return
-   * `undefined`; this is evidence, not receiver routing.
-   */
-  readonly classifyPrimitiveExpression?: (expr: ts.Expression) => IrPrimitiveExpressionFamily | undefined;
-  /**
-   * Declared checker family used only to route builtin-named method calls.
-   * Mixed/nullable primitive unions return `primitive-union`; pure
-   * class/extern and any/unknown receivers return `undefined` so they keep
-   * ordinary conservative dispatch.
-   */
-  readonly classifyDeclaredPrimitiveExpression?: (
-    expr: ts.Expression,
-  ) => IrDeclaredPrimitiveExpressionFamily | undefined;
-  /** (#7267) Does legacy fold this `JSON.parse(text)` at compile time? */
-  readonly jsonParseFoldsAtCompileTime?: (call: ts.CallExpression) => boolean;
-  /**
-   * Checker-backed proof that an expression is an Array or tuple. Used to
-   * keep Array prototype methods without IR producers out of the claimed set
-   * while preserving same-named methods on local classes.
-   */
-  readonly isArrayExpression?: (expr: ts.Expression) => boolean;
-  /** (#7106) An unwrapped element key's number literal type value (`const k = 0.5` → 0.5); see `staticElementKey`. */
-  readonly numberLiteralTypeValue?: (expr: ts.Expression) => number | undefined;
-  /**
-   * (#7106) Checker proof that an identifier resolves to no user declaration:
-   * the realm's own `NaN` / `Infinity` / `undefined`, not a module's
-   * `const NaN = 1`, which the selector's local scope cannot see. Absent ⇒
-   * the local scope alone decides.
-   */
-  readonly isGlobalBinding?: (node: ts.Identifier) => boolean;
-  /** (#7108) Checker element family of an array receiver; absent ⇒ no array search/join claims. */
-  readonly classifyArrayElementFamily?: (expr: ts.Expression) => IrArrayElementFamily | undefined;
-  /** Exact pre-scanned sized-Array constructor sites for the sparse carrier. */
-  readonly isHoleyArrayConstructor?: (expr: ts.NewExpression) => boolean;
-  /**
-   * (#7106 module-init lever A) The f64 constant a `Number.<CONST>` /
-   * `Math.<CONST>` read folds to — legacy's own tables, read through the
-   * bridge. Absent → the read is never folded.
-   */
-  readonly ambientNamespaceConstant?: (expr: ts.PropertyAccessExpression) => number | undefined;
-  /**
-   * (#7106 module-init lever B) Is this `Number(…)` call the source-bound
-   * conversion plan from-ast lowers through `js.number.from-value` (the
-   * canonical ambient `Number`, never rebound in the file; no spread)? The
-   * same `prepareNumberConversionResolver` answer, so the claim is 1:1 with
-   * the producer. Absent → never.
-   */
-  readonly preparedNumberCall?: (call: ts.CallExpression) => boolean;
-  /**
-   * Exact, source-qualified admission for the one future fnctor shape whose
-   * constructor stores an unconditional `this.input: string`.  The resolver
-   * owns declaration identity, approved/reserved gate evidence, direct-site
-   * validation, and alias/reassignment/escape/collision checks.  Returning
-   * `undefined` keeps this constructor on the existing Unsupported path.
-   * This hook is planning-only; it does not authorize lowering by itself.
-   */
-  readonly resolveFnctorAdmission?: IrFnctorSelectionAdmissionResolver;
-  /** Exact direct filter consumers of that sparse carrier. */
-  readonly isHoleyArrayFilterCall?: (expr: ts.CallExpression) => boolean;
-  /** True only when this backend owns the dedicated sparse filter provider. */
-  readonly supportsHoleyArrayFilter?: boolean;
-  /**
-   * Checker-backed proof that an expression has the ambient lib `RegExp`
-   * type. Host-free targets use it to defer `.test`/`.exec` to native
-   * standalone codegen instead of selecting the host-extern IR ABI.
-   */
-  readonly isRegExpExpression?: (expr: ts.Expression) => boolean;
-  /** (#7525) An operand whose static type has a BigInt member (`bigIntOperandOption`). */
-  readonly isBigIntOperand?: (expr: ts.Expression) => boolean;
-  /** (#7106 lever R) Legacy's static RegExp compiler builds this pair (`staticRegExpPairCompiles`). */
-  readonly nativeRegExpCompiles?: (pattern: string, flags: string) => boolean;
-  /**
-   * Checker-only ambient identity proof used by Math call selection when a
-   * backend deliberately does not install the module-binding capability.
-   * Absent means unproven: bare selector callers stay shadow-safe.
-   */
-  readonly isAmbientBinding?: (node: ts.Identifier) => boolean;
-  /** True only when the active backend can resolve `Math_<method>` helpers. */
-  readonly supportsSymbolicMathHelpers?: boolean;
-  /** Backend owns a no-radix f64 → abstract-string formatter. */
-  readonly supportsNumberToString?: boolean;
-  /** Backend owns bounded-literal f64.toFixed → abstract-string formatting. */
-  readonly supportsNumberToFixed?: boolean;
-  /**
-   * The active backend has native console output (standalone rope or WASI
-   * fd_write), so the supported `console.<m>(arg)` shape has
-   * something to lower to without a JS host. Read together with
-   * {@link isHostFreeConsoleCallReceiver} — availability alone is not a claim
-   * licence; the call shape must also be one the builder lowers.
-   */
-  readonly supportsNativeConsoleOutput?: boolean;
-  /** (#7136) Checker proof that an operand reads a class field the IR keeps as an i32 slot. */
-  readonly isNativeI32SlotRead?: (expr: ts.Expression) => boolean;
-  /**
-   * True when the active backend explicitly supports the selector's exact
-   * literal-string `String.replace(search, replacement)` slice. Backends
-   * without a matching method plan reject before claim instead of becoming a
-   * build demotion.
-   */
-  readonly supportsLiteralStringReplace?: boolean;
-  /** Backend can materialize a fixed logical-string vector. */
-  readonly supportsStringArrayLiterals?: boolean;
-  /**
-   * (#7106 A2c) This global eval statement lowers through the runtime-eval
-   * support function (`runtimeEvalOwnsGlobalEval`). Omitted means unproven, so
-   * the selector leaves eval on the legacy path.
-   */
-  readonly supportsGlobalEval?: (call: ts.CallExpression) => boolean;
-  /**
-   * (#3053 U2) True iff the unified gc member-read primitive `__dyn_member_get`
-   * (#3053 U0) has a SOUND body in this compile config. The gc `$AnyValue` body
-   * reads via native `__extern_get` and re-boxes with the native honest
-   * classifier (`$AnyString`/`$Object` shaped) — which is correct in
-   * fast+standalone/wasi (uniform native value-rep) and in every non-fast
-   * (externref-carrier) config (thin `__extern_get` wrapper), but NOT in
-   * `fast && !standalone && !wasi` (host js-string): there the carrier is the gc
-   * `$AnyValue` yet strings are host js-string externrefs, so the classifier
-   * mis-tags them and the emitted body is invalid. In that ONE config the
-   * selector must NOT claim a dynamic member read (a clean pre-claim rejection,
-   * keeping the function in `param-/return-type-not-resolvable`) rather than
-   * claim-then-demote. Provided by the real-compile call site from `ctx`; the
-   * default (undefined ⇒ true) is correct for the default-host fallback path.
-   */
-  readonly dynMemberReadBuildable?: boolean;
-  /**
-   * (#7127) The module's builtin-prototype brand companion is seeded (legacy's
-   * `protoMemberDirty`), so a dynamic `<Builtin>.prototype.<method>` read finds
-   * the member. Undefined ⇒ false: such reads stay refused.
-   */
-  readonly builtinProtoCompanionSeeded?: boolean;
-  /** (#7294) `<builtin>.prototype.<member>`'s kind when its support function answers it on this lane. */
-  readonly builtinProtoMember?: (builtin: string, member: string, anchor: ts.Node) => "method" | "getter" | undefined;
-  /**
-   * (#7106 lever O) The program has a runtime-eval site that may run (the
-   * boundary plan's `providerMayExecute`). Undefined ⇒ true: no fold that
-   * assumes a pristine realm.
-   */
-  readonly runtimeEvalMayExecute?: boolean;
-  /** (#7345) The runtime-eval boundary's answers for a top-level function, on a lane that measured them. */
-  readonly runtimeEvalFunctions?: IrRuntimeEvalFunctionAnswers;
-  /**
-   * #2952 slice 5 — certify that this exact `for (head in receiver)` source
-   * expression uses the non-fast dynamic externref carrier. The callback is
-   * checker-backed in production and absent for bare selector callers, so the
-   * new loop shape is never claimed for a typed object, a fast `$AnyValue`
-   * carrier, or an unproven receiver.
-   */
-  readonly isDynamicForInReceiver?: (receiver: ts.Expression) => boolean;
-  /** #7135: native dynamic keys can be boxed into the certified externref receiver ABI. */
-  readonly nativeDynamicInBuildable?: boolean;
-  /**
-   * #2952 slice 6c — true only when a for-in enumerated key can be bound as an
-   * `IrType.string` head VALUE, i.e. the active string carrier is the host
-   * externref (`resolver.resolveString()` → `externref`). The #2964 key
-   * helpers hand back an externref; a native-strings lane carries strings as
-   * `(ref $AnyString)`, so the same slot could not be read as a string there.
-   * Omitted ⇒ unproven ⇒ head-value uses stay on the direct path, exactly as
-   * fail-closed as the slice-5 receiver certificate.
-   */
-  readonly forInHeadValueIsHostString?: boolean;
-  /**
-   * (#7106 propertyHelper) true when a for-in enumerated key can be bound as a
-   * DYNAMIC head value: a native-strings lane on the non-fast carrier, where
-   * the #2964 key helpers' externref IS the dynamic carrier of the key string
-   * (`emitBox` of a native string is `extern.convert_any`). The head then
-   * joins the move-only scan's dynamic names. propertyHelper's `isEnumerable`
-   * compares the key against its dynamic `name`.
-   */
-  readonly forInHeadValueIsDynamicCarrier?: boolean;
-  /** (#3214 A+B1) Checker-backed imports; omitted by host-free and bare selector callers. */
-  readonly importedFunctions?: IrImportedFunctionResolver;
-  /**
-   * (#3214 B2) Checker-certified direct ambient `addEventListener` callback
-   * sites. Omitted in host-free modes and bare selector callers so arrows do
-   * not widen accidentally outside the production/gate shared proof.
-   */
-  readonly hostVoidCallbacks?: IrHostVoidCallbackResolver;
-  /** Exact checker-certified ambient zero-arg Date snapshots (Calendar). */
-  readonly hostDateSnapshots?: IrHostDateSnapshotResolver;
-  /**
-   * Exact checker-backed class descriptors built by `buildIrClassShapes`.
-   * When present, selection treats this registry as authoritative for class
-   * existence, fields, methods, accessors, constructor arity, and parent
-   * projection. Bare selector callers may omit it and use the conservative
-   * syntax mirror below.
-   */
-  readonly projectedClassShapes?: ReadonlyMap<string, IrClassShape>;
-  /** Authoritative exact class-shape registry for member-body selection. */
-  readonly projectedClassShapesById?: ReadonlyMap<IrClassId, IrClassShape>;
-  /**
-   * Checker-backed identity for expressions whose value is an instance of a
-   * projected local class. The callback returns the declaration's exact local
-   * class name, not a textual guess. Production callers can therefore carry
-   * class evidence through conditionals, fields/getters, and static method
-   * results; bare selector callers omit it and use the conservative syntax
-   * proofs below.
-   */
-  readonly resolveLocalClassExpression?: IrLocalClassExpressionResolver | IrLegacyLocalClassExpressionResolver;
-  /**
-   * (#7106 S3a) Is `new <callee>(…)` on this identifier the PLAIN dynamic
-   * constructor-value construct (legacy's ordinary `__native_construct_<N>`
-   * driver), i.e. none of legacy's special arms (`%Function%` intrinsic,
-   * Proxy value, bound value, runtime-eval callable, compiled fnctor) claim
-   * the site? Absent → the selector never admits a dynamic construct.
-   */
-  readonly dynamicConstructCalleeIsPlain?: (callee: ts.Identifier) => boolean;
-  /**
-   * (#7106 S3c) The strictness of `fn`'s code when the IR may read its own
-   * `this` through `dyn.current_this` — legacy's receiver ladder, on the
-   * host-free lanes, for the self-guarded constructor shape. Undefined → `this`
-   * stays legacy-only in `fn`. The lowering asks the same question.
-   */
-  readonly functionThisStrictness?: (fn: ts.FunctionDeclaration) => boolean | undefined;
-  /**
-   * (#7260) A top-level function's code strictness, the same answer the
-   * lowering is told (`functionCodeStrict`). The local-receiver element store
-   * is admitted in sloppy code only, because the strict `__dyn_member_set`
-   * throws for exotic receivers (#7270).
-   */
-  readonly functionCodeStrictness?: (fn: ts.FunctionDeclaration) => boolean;
-  /**
-   * (#7106 S3c) May the IR use `ident` as a self-guarded constructor VALUE —
-   * `new F(…)` through `dyn.construct`, `x instanceof F` through
-   * `dyn.instanceof_fn`? Absent → never.
-   */
-  readonly selfGuardedConstructorValue?: (ident: ts.Identifier) => boolean;
-  /**
-   * (#7106 compareArray.format) May the IR claim `call`, an
-   * `Array.prototype.<method>.call(recv, …)` borrow, for the
-   * `__ir_arr_borrow_<m>_<n>` wrapper codegen builds from legacy's borrow
-   * compiler? Codegen answers whether legacy builds `method` host-free and,
-   * when `resultReachesTypedSlot`, whether legacy's typing of the borrow is one
-   * the IR's dynamic carrier reaches. The lane is the
-   * `dynamic-method-call-wrapper` capability. Absent → never.
-   */
-  readonly arrayPrototypeBorrow?: (call: ts.CallExpression, method: string, resultReachesTypedSlot: boolean) => boolean;
-  /**
-   * (#7106) Does legacy lower this `<value> instanceof <parameter>` through its
-   * generic runtime operator (`__instanceof_dynamic` + throw guard), the tail
-   * `dyn.instanceof` reproduces? Absent → never.
-   */
-  readonly dynamicInstanceOfAtLegacyParity?: (site: ts.BinaryExpression) => boolean;
-  /**
-   * (#7128 S1) Does legacy keep this `var <id> = {}` an open `$Object` — an
-   * externref slot with no widened struct? Absent → no open-carrier literal.
-   */
-  readonly isOpenObjectBinding?: (decl: ts.VariableDeclaration) => boolean;
-  /**
-   * The backend that builds the selection (`IrBackendTargetProfile.backend`):
-   * a string method is claimed only where its plan exists. Absent: WasmGC.
-   */
-  readonly backendTargetProfile?: { readonly backend: IrBackendKind };
-  /**
-   * #3529 P1/P4 structural target-capability seam. P1 stays independent of
-   * backend/legality.ts; P4 wires its exported capability predicate here.
-   * An explicit false prevents an ambient Date snapshot from being claimed
-   * even if its checker shape is otherwise exact.
-   */
-  readonly supportsBackendCapability?: (capability: IrBackendTargetCapability) => boolean;
-  /**
-   * #3787 exact global String-constructor identity. This is separate from the
-   * declaration-file-only ambient predicate because allowJs programs can be
-   * compiled without lib declarations, leaving a genuine global unresolved.
-   */
-  readonly isAmbientStringBinding?: (node: ts.Identifier) => boolean;
-  /**
-   * (#2856 async-delay slice) Exact checker-certified
-   * `new Promise<number>((resolve) => { setTimeout(...); })` construction.
-   * Omitted by bare-selector and host-free/M0 callers, so generic arrow/new
-   * selection remains unchanged outside the one production proof.
-   */
-  readonly promiseDelays?: IrPromiseDelayResolver;
 }
 
 const EMPTY: IrSelection = { funcs: new Set<string>() };
@@ -2330,13 +1871,6 @@ function whyNotIrClaimable(
   return "deferred-feature";
 }
 
-/** @internal Exact-subject entry used by the structural selector orchestration. */
-export interface IrStructuralSelectorAccessorAbiEvidence {
-  readonly params: readonly ("dynamic" | undefined)[]; // undefined → ordinary resolution (#7223)
-  readonly returnType: "string" | "void" | "dynamic" | undefined;
-  readonly fallbackReturnType?: "f64" | "string"; // (#7227) only when resolution fails, host-free lanes
-}
-
 export function assessIrStructuralSelectorSubject(
   subject: IrClaimableSubject,
   typeMap: TypeMap | undefined,
@@ -2426,42 +1960,6 @@ export function jsDocParamIsExternrefCandidate(param: ts.ParameterDeclaration): 
     jsDocType.kind !== ts.SyntaxKind.StringKeyword &&
     jsDocType.kind !== ts.SyntaxKind.BooleanKeyword
   );
-}
-
-/**
- * #2859 — build an `IrClosureSignature` from an explicit function-type
- * annotation (`(a: number, b: string) => number`), or return `null` when the
- * annotation is outside the expressible surface. The primitive mapping MUST
- * stay identical to `typeNodeToIr` in `from-ast.ts` (number→f64, boolean→i32,
- * string→string): a closure-literal argument's signature is built there, and
- * `lowerClosureCall` / `irTypeEquals` compare the two structurally — any
- * divergence would reject valid calls at lowering time (post-claim demotion).
- *
- * Out-of-surface shapes (→ null, so the selector keeps the honest
- * `param-type-not-resolvable` rejection): non-primitive param/return types,
- * rest/optional/default params, and type parameters. Void returns are a
- * canonical zero-result closure signature; value-position calls still reject.
- */
-function primitiveClosureTypeFromTypeNode(node: ts.TypeNode | undefined): IrType | null {
-  if (!node) return null;
-  if (node.kind === ts.SyntaxKind.NumberKeyword) return { kind: "val", val: { kind: "f64" } };
-  if (node.kind === ts.SyntaxKind.BooleanKeyword) return { kind: "val", val: { kind: "i32" } };
-  if (node.kind === ts.SyntaxKind.StringKeyword) return { kind: "string" };
-  return null;
-}
-
-export function irClosureSignatureFromFunctionTypeNode(node: ts.FunctionTypeNode): IrClosureSignature | null {
-  if (node.typeParameters && node.typeParameters.length > 0) return null;
-  const params: IrType[] = [];
-  for (const p of node.parameters) {
-    if (p.questionToken || p.dotDotDotToken || p.initializer) return null;
-    const ir = primitiveClosureTypeFromTypeNode(p.type);
-    if (!ir) return null;
-    params.push(ir);
-  }
-  const returnType = node.type.kind === ts.SyntaxKind.VoidKeyword ? null : primitiveClosureTypeFromTypeNode(node.type);
-  if (returnType === null && node.type.kind !== ts.SyntaxKind.VoidKeyword) return null;
-  return { params, returnType };
 }
 
 function irClosureSignatureFromLocalLiteral(
@@ -2808,30 +2306,6 @@ function resolveReturnType(
   return null;
 }
 
-/**
- * (#7106 S1b) Does control always leave `body` through a `return` / `throw`?
- * `thenArmTerminates` covers return / throw / block / if-else; a tail
- * `switch` or `try` terminates by its own all-paths analysis (the SAME
- * helpers the tail arms use), so a function ending in `try { return … }
- * catch (e) { throw e; }` is not mistaken for a fall-out.
- */
-export function functionBodyAlwaysTerminates(body: ts.Block): boolean {
-  const last = statementsThroughReturn(body.statements).at(-1);
-  if (last === undefined) return false;
-  if (ts.isSwitchStatement(last)) return switchAllPathsTerminate(last);
-  if (ts.isTryStatement(last)) return tryAllPathsTerminate(last);
-  return thenArmTerminates(last);
-}
-
-/**
- * True when `body` contains a `return <expr>` outside nested function-likes.
- * Shared with the override-map builder so the selector's void verdict and the
- * registered IR signature agree (both mirror legacy's no-result registration).
- */
-export function irFunctionBodyReturnsValue(body: ts.Block): boolean {
-  return someReturnedValue(body, () => true);
-}
-
 // ---------------------------------------------------------------------------
 // #2949 slice 2 — dynamic move-only scan
 // ---------------------------------------------------------------------------
@@ -2950,7 +2424,7 @@ function bodyCallsDynamicParamCallee(body: ts.Block, typeMap: TypeMap | undefine
 function callPassesUncarriedDynamicArgument(root: ts.Node, typeMap: TypeMap | undefined): boolean {
   return someDirectLocalCall(root, (call, callee) =>
     call.arguments.some((argument, i) => {
-      const value = unwrapPhase1Parens(argument);
+      const value = unwrapParens(argument);
       const uncarried = value.kind === ts.SyntaxKind.NullKeyword || ts.isObjectLiteralExpression(value);
       return uncarried && calleeParamIsDynamic(callee, i, typeMap);
     }),
@@ -2992,7 +2466,7 @@ function calleeReturnKind(calleeName: string, typeMap: TypeMap | undefined): Res
 
 /** (#7106 lever T) A call to a local `void` function has no value to combine (from-ast: "returned void"). */
 function isVoidLocalCall(expr: ts.Expression, scope: ReadonlySet<string>, typeMap: TypeMap | undefined): boolean {
-  const call = unwrapPhase1Parens(expr);
+  const call = unwrapParens(expr);
   return (
     ts.isCallExpression(call) &&
     ts.isIdentifier(call.expression) &&
@@ -3190,7 +2664,7 @@ function bodyCallsThroughMemberAccess(body: ts.Block): boolean {
   let found = false;
   const visit = (node: ts.Node): void => {
     if (found || ts.isFunctionLike(node)) return;
-    const callee = ts.isCallExpression(node) ? unwrapPhase1Parens(node.expression) : undefined;
+    const callee = ts.isCallExpression(node) ? unwrapParens(node.expression) : undefined;
     found = callee !== undefined && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
     if (!found) forEachChild(node, visit);
   };
@@ -4170,64 +3644,6 @@ function dynamicUsesAreMoveOnly(
   );
 }
 
-// ---------------------------------------------------------------------------
-// Shape check
-// ---------------------------------------------------------------------------
-
-/**
- * Does `stmt` unconditionally terminate its control flow (return / throw, or a
- * block / if-else whose every path does)? EXACT mirror of the identically-named
- * helper in `from-ast.ts` (#1979) — the selector MUST agree with the builder on
- * which non-tail `if (cond) <then>; <rest>` shapes are early-return rewrites
- * (terminating then-arm → the then-arm is reinterpreted as a tail and `<rest>`
- * becomes the else) versus non-terminating guards (side-effecting then-arm →
- * `<rest>` runs afterward, lowered by the converging-guard path in
- * `lowerStatementList`). Drift here re-introduces select↔builder mismatch —
- * under #2138 IR-first that is a live `unreachable` trap, not a silent demote.
- */
-function thenArmTerminates(stmt: ts.Statement): boolean {
-  if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) {
-    return true;
-  }
-  if (ts.isBlock(stmt)) {
-    const last = stmt.statements[stmt.statements.length - 1];
-    return last !== undefined && thenArmTerminates(last);
-  }
-  if (ts.isIfStatement(stmt)) {
-    // An `if` terminates only when it has an else and BOTH arms terminate.
-    return (
-      stmt.elseStatement !== undefined && thenArmTerminates(stmt.thenStatement) && thenArmTerminates(stmt.elseStatement)
-    );
-  }
-  return false;
-}
-
-/**
- * (#5163 S3) Peel a chained assignment `a = b = c = e` into its targets
- * (OUTERMOST first: `[a, b, c]`) and the single innermost RHS `e`.
- *
- * Returns `null` when `expr` is not a chain — i.e. its RHS is not itself a
- * plain `=` assignment — so a caller can fall through to the ordinary
- * single-target arms. Exported because the selector and the builder must agree
- * on the peel EXACTLY: a chain admitted with one target list and lowered with
- * another is a selector⇄builder divergence.
- */
-export function peelAssignmentChain(
-  expr: ts.BinaryExpression,
-): { readonly targets: readonly ts.Expression[]; readonly rhs: ts.Expression } | null {
-  const targets: ts.Expression[] = [];
-  let current = expr;
-  for (;;) {
-    targets.push(current.left);
-    const right = unwrapPhase1Parens(current.right);
-    if (ts.isBinaryExpression(right) && right.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      current = right;
-      continue;
-    }
-    return targets.length > 1 ? { targets, rhs: current.right } : null;
-  }
-}
-
 /**
  * (#5163 S1/S2) Shape gate for the TARGET of a mutating member statement
  * (`o.x += e`, `a[i]++`). Deliberately the intersection of the plain-`=`
@@ -4438,7 +3854,7 @@ function constBindingWriteRefused(root: ts.Node): boolean {
  */
 function dynamicLocalElementStoreIsLowerable(fn: IrClaimableSubject, target: ts.ElementAccessExpression): boolean {
   return (
-    ts.isIdentifier(unwrapPhase1Parens(target.expression)) &&
+    ts.isIdentifier(unwrapParens(target.expression)) &&
     ts.isFunctionDeclaration(fn) &&
     ts.isSourceFile(fn.parent) &&
     currentSelectionOptions?.functionCodeStrictness?.(fn) === false
@@ -4446,11 +3862,11 @@ function dynamicLocalElementStoreIsLowerable(fn: IrClaimableSubject, target: ts.
 }
 
 function stableDynamicStoreReceiverHasAdmittedRoot(receiver: ts.Expression): boolean {
-  let candidate = unwrapPhase1Parens(receiver);
+  let candidate = unwrapParens(receiver);
   while (ts.isPropertyAccessExpression(candidate) || ts.isElementAccessExpression(candidate)) {
     if (candidate.questionDotToken !== undefined) return false;
     if (ts.isElementAccessExpression(candidate)) {
-      const key = unwrapPhase1Parens(candidate.argumentExpression);
+      const key = unwrapParens(candidate.argumentExpression);
       if (
         !ts.isStringLiteralLike(key) &&
         !ts.isNumericLiteral(key) &&
@@ -4459,43 +3875,12 @@ function stableDynamicStoreReceiverHasAdmittedRoot(receiver: ts.Expression): boo
         return false;
       }
     }
-    candidate = unwrapPhase1Parens(candidate.expression);
+    candidate = unwrapParens(candidate.expression);
   }
   return (
     (candidate.kind === ts.SyntaxKind.ThisKeyword && subjectHasAmbientThis()) ||
     (ts.isIdentifier(candidate) && currentStableDynamicRootNames.has(candidate.text))
   );
-}
-
-/**
- * (#4459) Does this ExpressionStatement's expression MUTATE a binding the
- * dedicated statement arms own?
- *
- * The value-discard arm is deliberately additive: it must never swallow a
- * shape that already has a purpose-built arm (identifier / property /
- * element assignment, compound assignment, `++`/`--`), because those arms
- * carry binding bookkeeping the generic expression walker does not do —
- * `clearProjectionBinding`, class-binding propagation, module-slot writes.
- * A statement whose TOP-LEVEL operator is an assignment or update therefore
- * keeps its existing arm and its existing rejection label; the discard arm
- * only ever sees value-producing expressions.
- */
-export function expressionStatementMutatesAtTopLevel(expr: ts.Expression): boolean {
-  let candidate = expr;
-  while (ts.isParenthesizedExpression(candidate)) candidate = candidate.expression;
-  if (ts.isBinaryExpression(candidate)) {
-    // `=` plus every compound form (`+=`, `**=`, `>>>=`, `&&=`, `??=`, …).
-    // The contiguous `FirstAssignment..LastAssignment` SyntaxKind range is
-    // the enum's own definition of that set — `ts.isAssignmentOperator` is
-    // TypeScript-internal and not on the public `typescript.d.ts` surface.
-    const kind = candidate.operatorToken.kind;
-    return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
-  }
-  if (ts.isPrefixUnaryExpression(candidate) || ts.isPostfixUnaryExpression(candidate)) {
-    return candidate.operator === ts.SyntaxKind.PlusPlusToken || candidate.operator === ts.SyntaxKind.MinusMinusToken;
-  }
-  if (ts.isDeleteExpression(candidate)) return true;
-  return false;
 }
 
 /**
@@ -4640,7 +4025,7 @@ function isPhase1StatementListInScope(
     // shape; if not, the function falls back to legacy.
     if (ts.isExpressionStatement(s)) {
       // (#7106 propertyHelper) a dropped dynamic delete.
-      if (dynamicDeleteStatementOperand(unwrapPhase1Parens(s.expression)) !== null) continue;
+      if (dynamicDeleteStatementOperand(unwrapParens(s.expression)) !== null) continue;
       if (ts.isCallExpression(s.expression)) {
         if (!isPhase1Expr(s.expression, scope, localClasses)) return shapeNo("nontail-callstmt", s.expression);
         continue;
@@ -4991,7 +4376,7 @@ function isPhase1ThrowStatement(
   // (#7106 lever T) `throwOperandAdmissible` judges a thrown value that reads a scalar module binding by its
   // family (`thrownValueFamily`). Its `+` is judged by `checkerProvesBinaryOperands` in `isPhase1Expr`; this arm
   // only names the result family. A top-level throw is withdrawn by integration after the claim outside WASI.
-  const thrown = unwrapPhase1Parens(stmt.expression);
+  const thrown = unwrapParens(stmt.expression);
   if (expressionTouchesScalarModuleBinding(thrown, scope)) {
     const family = thrownValueFamily(thrown, scope);
     if (family === "nullish") return shapeNo("throw-module-nullish", stmt.expression);
@@ -5007,7 +4392,7 @@ function isPhase1ThrowStatement(
  * scalar itself (`argumentPassesUnboxedScalar`), which makes it `unknown`.
  */
 function thrownValueFamily(thrown: ts.Expression, scope: ReadonlySet<string>): OperandFamily {
-  const value = unwrapPhase1Parens(thrown);
+  const value = unwrapParens(thrown);
   if (!ts.isNewExpression(value)) return OBVIOUS_OPERAND_FAMILIES[obviousModuleValueFamily(value) ?? "unknown"];
   return value.arguments?.some((argument) => argumentPassesUnboxedScalar(argument, scope)) ? "unknown" : "reference";
 }
@@ -5021,7 +4406,7 @@ function thrownValueFamily(thrown: ts.Expression, scope: ReadonlySet<string>): O
  */
 function argumentPassesUnboxedScalar(argument: ts.Expression, scope: ReadonlySet<string>): boolean {
   if (!expressionTouchesScalarModuleBinding(argument, scope)) return false;
-  const value = unwrapPhase1Parens(argument);
+  const value = unwrapParens(argument);
   if (ts.isSpreadElement(value)) return true;
   if (ts.isNewExpression(value)) {
     return value.arguments?.some((nested) => argumentPassesUnboxedScalar(nested, scope)) ?? false;
@@ -5365,7 +4750,7 @@ function subtreeReadsAnElement(node: ts.Node): boolean {
  */
 function switchDiscHasIrStringCarrier(expr: ts.Expression, seen = new Set<ts.VariableDeclaration>()): boolean {
   if (subtreeReadsAnElement(expr)) return false;
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (!ts.isIdentifier(candidate)) return true;
   // Follow a same-function local alias to its initializer: `const s = keys[i]`
   // carries the vec-element carrier just as `keys[i]` does. Params and
@@ -6146,7 +5531,7 @@ function isPhase1BodyStatement(
     // correctly inside loop / try / switch bodies.
     if (expressionStatementIsPhase1Discardable(stmt.expression, scope, localClasses)) return true;
     // (#7106 propertyHelper) a dropped dynamic delete.
-    if (dynamicDeleteStatementOperand(unwrapPhase1Parens(stmt.expression)) !== null) return true;
+    if (dynamicDeleteStatementOperand(unwrapParens(stmt.expression)) !== null) return true;
     return expressionStatementCatchAllNo("body-exprstmt-other", stmt.expression);
   }
   if (ts.isForOfStatement(stmt)) {
@@ -6581,55 +5966,6 @@ function isBreakCapturingStatement(node: ts.Node): boolean {
   );
 }
 
-/** A terminal finally can replace the completion from either protected arm. */
-function tryAllPathsTerminate(stmt: ts.TryStatement): boolean {
-  const cleanup = stmt.finallyBlock?.statements;
-  if (cleanup?.length === 1 && (ts.isReturnStatement(cleanup[0]!) || ts.isThrowStatement(cleanup[0]!))) return true;
-  if (!blockLastStatementTerminates(stmt.tryBlock)) return false;
-  if (stmt.catchClause && !blockLastStatementTerminates(stmt.catchClause.block)) return false;
-  return true;
-}
-
-function blockLastStatementTerminates(block: ts.Block): boolean {
-  const last = block.statements[block.statements.length - 1];
-  return last !== undefined && thenArmTerminates(last);
-}
-
-/**
- * #2952 slice 6a — does EVERY path through `stmt` leave the function
- * (return / throw), so that nothing falls out of the switch into the
- * function's (absent) implicit return?
- *
- * Two obligations, both of which the §14.12 fallthrough semantics make
- * necessary:
- *   1. **Coverage** — a `default` clause must exist; without one the
- *      no-match path branches past the whole ladder.
- *   2. **Per-clause termination** — a clause body either terminates (its
- *      last statement is a `return`/`throw`, or an if/else whose arms both
- *      do — reused verbatim from `thenArmTerminates`, the same helper the
- *      early-return rewrite uses) or is EMPTY, in which case it falls
- *      through to the next clause and that clause carries the obligation.
- *      The LAST clause therefore may not be empty, and a clause ending in
- *      `break` is (correctly) not terminating: `break` exits the switch,
- *      which is exactly the fall-out this analysis rejects.
- */
-function switchAllPathsTerminate(stmt: ts.SwitchStatement): boolean {
-  const clauses = stmt.caseBlock.clauses;
-  if (clauses.length === 0) return false; // `switch (x) {}` — pure fall-out
-  if (!clauses.some((clause) => ts.isDefaultClause(clause))) return false;
-  for (let i = 0; i < clauses.length; i++) {
-    const body = clauses[i]!.statements;
-    if (body.length === 0) {
-      // Empty clause: falls through to clause i+1. The last clause has no
-      // successor, so an empty one falls out of the switch.
-      if (i === clauses.length - 1) return false;
-      continue;
-    }
-    if (!thenArmTerminates(body[body.length - 1]!)) return false;
-  }
-  return true;
-}
-
 // (#7106 Stage 4) The planned member closure's dynamic parameter names
 // (empty outside a planned member closure, or when its plan has none).
 let currentClosureDynamicParamNames: ReadonlySet<string> = new Set();
@@ -6760,7 +6096,7 @@ function dynamicConditionalValueShape(expr: ts.ConditionalExpression): boolean {
 
 /** The dynamic arm: the closure's dynamic parameter, or a nested conditional of the shape. */
 function dynamicConditionalValueArm(arm: ts.Expression): boolean {
-  const e = unwrapPhase1Parens(arm);
+  const e = unwrapParens(arm);
   if (ts.isIdentifier(e)) return currentClosureDynamicParamNames.has(e.text);
   return ts.isConditionalExpression(e) && dynamicConditionalValueShape(e);
 }
@@ -6863,7 +6199,7 @@ function plannedClosureValueAdmitted(node: ts.Expression, scope: ReadonlySet<str
     node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
     node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
   ) {
-    const target = unwrapPhase1Parens(node.left);
+    const target = unwrapParens(node.left);
     const declaration = ts.isIdentifier(target) ? closureLocalDeclaration(target) : undefined;
     if (declaration !== undefined && isConstDeclaration(declaration)) return false;
   }
@@ -6892,7 +6228,7 @@ function plannedClosureValueFamilyProved(
   arrays: boolean,
   seen: Set<ts.VariableDeclaration>,
 ): boolean {
-  const e = unwrapPhase1Parens(expr);
+  const e = unwrapParens(expr);
   if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.CommaToken) {
     return plannedClosureValueFamilyProved(e.right, scope, arrays, seen);
   }
@@ -6938,7 +6274,7 @@ function dynamicAssignmentSink(left: ts.Expression): boolean {
  */
 function dynamicShapedValue(expr: ts.Expression, seen = new Set<ts.VariableDeclaration>()): boolean {
   if (dynamicConditionalValueArm(expr)) return true;
-  const e = unwrapPhase1Parens(expr);
+  const e = unwrapParens(expr);
   if (!ts.isIdentifier(e)) return false;
   const declaration = closureLocalDeclaration(e);
   return declaration !== undefined && dynamicShapedLocal(declaration, seen);
@@ -7113,7 +6449,7 @@ function isPhase1VarDeclarationList(
     // this shape-only selector; the established C3 `Map.get` local is the one
     // exact exception, consumed through a strict undefined check.
     if (!currentSubjectIsModuleInit) {
-      const initializer = unwrapPhase1Parens(d.initializer);
+      const initializer = unwrapParens(d.initializer);
       const exactMapGetAlias = ts.isCallExpression(initializer) && exactModuleMapMethod(initializer) === "get";
       // (#7269) `var hadValue = __hasOwnProperty(obj, name)`: the callee is a
       // certified alias whose result is the provider's, not module storage.
@@ -7184,7 +6520,7 @@ function isPhase1VarDeclarationList(
     }
     if (!isPhase1Expr(d.initializer, initializerScope, localClasses))
       return shapeNo("vardecl-init-expr", d.initializer);
-    const initializer = unwrapPhase1Parens(d.initializer);
+    const initializer = unwrapParens(d.initializer);
     // A dynamic module home holds no `null` (#7287 review B3), and no object literal but the open carrier `{}`;
     // a carrier value has no other module home (#7338).
     if (
@@ -7854,28 +7190,22 @@ function isKnownExternClass(name: string): boolean {
   return KNOWN_EXTERN_CLASSES.has(name);
 }
 
-function unwrapPhase1Parens(expr: ts.Expression): ts.Expression {
-  let current = expr;
-  while (ts.isParenthesizedExpression(current)) current = current.expression;
-  return current;
-}
-
 /** Resolve an exact checker-owned module binding, independent of representation. */
 function moduleBinding(expr: ts.Expression): ReturnType<IrLegacyModuleBindingResolver> {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (!ts.isIdentifier(candidate)) return undefined;
   return currentModuleBindingResolver?.(candidate);
 }
 
 function moduleScalarAliasFamily(expr: ts.Expression): "f64" | "boolean" | undefined {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (!ts.isIdentifier(candidate)) return undefined;
   const declaration = currentModuleBindingResolver?.localVariableDeclaration(candidate);
   return declaration ? currentModuleScalarAliasFamilies.get(declaration) : undefined;
 }
 
 function isUnshadowedUndefinedIdentifier(expr: ts.Expression, scope: ReadonlySet<string>): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   return (
     ts.isIdentifier(candidate) &&
     isGlobalUndefinedIdentifier(
@@ -7902,7 +7232,7 @@ function moduleExternBinding(expr: ts.Expression): ReturnType<IrLegacyModuleBind
 
 /** (#7346) A read of a `string` binding that is an ordinary string value, on the lane measured for it. */
 function moduleStringValueRead(expr: ts.Expression): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   return (
     ts.isIdentifier(candidate) &&
     nativeStringUses() &&
@@ -7933,7 +7263,7 @@ function isTruthinessTestableModuleBinding(expr: ts.Expression): boolean {
  * consumers: this lets alias and truthiness gates reject them conservatively.
  */
 function expressionMayBeModuleBinding(expr: ts.Expression): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (moduleBinding(candidate)) return true;
   if (ts.isConditionalExpression(candidate)) {
     return expressionMayBeModuleBinding(candidate.whenTrue) || expressionMayBeModuleBinding(candidate.whenFalse);
@@ -7945,7 +7275,7 @@ function expressionMayBeModuleBinding(expr: ts.Expression): boolean {
 }
 
 function isModuleMapGetAlias(expr: ts.Expression): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (!ts.isIdentifier(candidate)) return false;
   const declaration = currentModuleBindingResolver?.localVariableDeclaration(candidate);
   return declaration !== undefined && currentModuleMapGetAliases.has(declaration);
@@ -8044,7 +7374,7 @@ function expressionTouchesModuleMapGetAlias(expr: ts.Expression): boolean {
  * local scope is deferred, so all consumers use this shared predicate.
  */
 function expressionMayBeModuleExtern(expr: ts.Expression): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (moduleExternBinding(candidate)) return true;
   if (ts.isConditionalExpression(candidate)) {
     return expressionMayBeModuleExtern(candidate.whenTrue) || expressionMayBeModuleExtern(candidate.whenFalse);
@@ -8079,7 +7409,7 @@ function expressionTouchesModuleExtern(expr: ts.Expression): boolean {
 
 /** True when a static property chain is rooted in a module extern value. */
 function expressionIsModuleExternAccessChain(expr: ts.Expression): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (expressionMayBeModuleExtern(candidate)) return true;
   if (ts.isPropertyAccessExpression(candidate)) {
     return expressionIsModuleExternAccessChain(candidate.expression);
@@ -8097,7 +7427,7 @@ function moduleExternPropertyWriteIsProven(left: ts.PropertyAccessExpression, ri
 
 /** True when a static property chain is rooted in any module value. */
 function expressionIsModuleBindingAccessChain(expr: ts.Expression): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (expressionMayBeModuleBinding(candidate)) return true;
   if (ts.isPropertyAccessExpression(candidate)) {
     return expressionIsModuleBindingAccessChain(candidate.expression);
@@ -8125,9 +7455,9 @@ function phase1CallPreambleIsBuildable(expr: ts.CallExpression): boolean {
 
 /** True when a method-call receiver ultimately comes from a module extern. */
 function expressionIsModuleExternRootedCall(expr: ts.Expression): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (!ts.isCallExpression(candidate)) return false;
-  const callee = unwrapPhase1Parens(candidate.expression);
+  const callee = unwrapParens(candidate.expression);
   if (!ts.isPropertyAccessExpression(callee)) return false;
   return (
     expressionIsModuleExternAccessChain(callee.expression) || expressionIsModuleExternRootedCall(callee.expression)
@@ -8135,9 +7465,9 @@ function expressionIsModuleExternRootedCall(expr: ts.Expression): boolean {
 }
 
 function expressionIsModuleBindingRootedCall(expr: ts.Expression): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (!ts.isCallExpression(candidate)) return false;
-  const callee = unwrapPhase1Parens(candidate.expression);
+  const callee = unwrapParens(candidate.expression);
   if (!ts.isPropertyAccessExpression(callee)) return false;
   return (
     expressionIsModuleBindingAccessChain(callee.expression) || expressionIsModuleBindingRootedCall(callee.expression)
@@ -8169,7 +7499,7 @@ function moduleValueConditionalArmsDiffer(expr: ts.ConditionalExpression): boole
 
 /** Narrow family evidence used only to reject representation mismatches. */
 function obviousModuleValueFamily(expr: ts.Expression): ObviousModuleValueFamily | undefined {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   const binding = moduleBinding(candidate);
   if (binding?.valueKind.kind === "f64") return "f64";
   if (binding?.valueKind.kind === "i32") return "boolean";
@@ -8246,7 +7576,7 @@ function checkerProvesBinaryOperands(expr: ts.BinaryExpression): boolean | undef
  * left to the existing selector/build type checks.
  */
 function trackedModuleInfluenceIsBoolean(expr: ts.Expression): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (!expressionTouchesTrackedModuleValue(candidate)) return true;
   if (moduleBinding(candidate)) return isDirectBooleanModuleBinding(candidate);
   if (moduleScalarAliasFamily(candidate)) return moduleScalarAliasFamily(candidate) === "boolean";
@@ -8300,7 +7630,7 @@ function moduleInfluenceIsExactBoolean(operand: ts.Expression, scope: ReadonlySe
 
 /** Exact checker-owned module Map method, excluding conditional/nullish receivers. */
 function exactModuleMapMethod(expr: ts.CallExpression): string | undefined {
-  const callee = unwrapPhase1Parens(expr.expression);
+  const callee = unwrapParens(expr.expression);
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return undefined;
   const receiver = moduleExternBinding(callee.expression);
   return receiver !== undefined && isIrModuleMapValueKind(receiver.valueKind) ? callee.name.text : undefined;
@@ -8342,7 +7672,7 @@ function isExactModuleMapGenericInitializer(expr: ts.NewExpression): boolean {
 function isExactF64ScalarToStringCall(expr: ts.CallExpression): boolean {
   if (!selectorSupportsNumberToString()) return false;
   if (expr.questionDotToken || expr.arguments.length !== 0) return false;
-  const callee = unwrapPhase1Parens(expr.expression);
+  const callee = unwrapParens(expr.expression);
   if (!ts.isPropertyAccessExpression(callee) || callee.questionDotToken || callee.name.text !== "toString") {
     return false;
   }
@@ -8355,7 +7685,7 @@ function isExactF64ScalarToStringCall(expr: ts.CallExpression): boolean {
  * representation-changing consumer rejects before claim.
  */
 function moduleExternConsumerIsProven(expr: ts.Expression, scope: ReadonlySet<string>): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (moduleExternBinding(candidate)) return true; // value / return / argument
   if (isModuleMapGetAlias(candidate)) return true; // direct narrowed value/return
   const touchesMapGetAlias = expressionTouchesModuleMapGetAlias(candidate);
@@ -8376,8 +7706,8 @@ function moduleExternConsumerIsProven(expr: ts.Expression, scope: ReadonlySet<st
       return true;
     }
     if (!isStrictEqualityOperator(op)) return false;
-    const left = unwrapPhase1Parens(candidate.left);
-    const right = unwrapPhase1Parens(candidate.right);
+    const left = unwrapParens(candidate.left);
+    const right = unwrapParens(candidate.right);
     const isExactExternLike = (operand: ts.Expression): boolean =>
       moduleExternBinding(operand) !== undefined || isModuleMapGetAlias(operand);
     return (
@@ -8426,12 +7756,12 @@ function isPhase1ConditionExpr(
   scope: ReadonlySet<string>,
   localClasses: ReadonlySet<string>,
 ): boolean {
-  let truthinessOperand = unwrapPhase1Parens(expr);
+  let truthinessOperand = unwrapParens(expr);
   while (
     ts.isPrefixUnaryExpression(truthinessOperand) &&
     truthinessOperand.operator === ts.SyntaxKind.ExclamationToken
   ) {
-    truthinessOperand = unwrapPhase1Parens(truthinessOperand.operand);
+    truthinessOperand = unwrapParens(truthinessOperand.operand);
   }
   // A bare `null` lowers only into a reference (`nullValueAdmissible`), never the i32 a condition reads.
   if (truthinessOperand.kind === ts.SyntaxKind.NullKeyword) return shapeNo("condition-null", expr);
@@ -8469,7 +7799,7 @@ function isPhase1ConditionalParts(
 
 /** Numeric proof used by coercion-sensitive builtin slices (`~`, toFixed). */
 function expressionIsProvenNumber(expr: ts.Expression, seen = new Set<ts.VariableDeclaration>()): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (ts.isNumericLiteral(candidate)) return true;
   if (ts.isIdentifier(candidate)) {
     if (currentNumericParamNames.has(candidate.text)) return true;
@@ -8554,141 +7884,6 @@ function exactNumericExponentiationContextReady(): boolean {
   );
 }
 
-/**
- * #5092 — exact primitive expression grammar shared by selection and build.
- *
- * The checker callbacks establish runtime-value provenance (assertions cannot
- * forge it); this walk then keeps the first mixed-conditional checkpoint free
- * of calls, property reads, allocation, mutation, nullish values, and nested
- * executable owners. Ordinary Phase-1 validation still runs afterwards and
- * remains authoritative for scope/capability details.
- */
-export function boundedMixedConditionalPrimitiveFamily(
-  expression: ts.Expression,
-  classifyPrimitiveExpression: (expr: ts.Expression) => IrPrimitiveExpressionFamily | undefined,
-  classifyDeclaredPrimitiveExpression: (expr: ts.Expression) => IrDeclaredPrimitiveExpressionFamily | undefined,
-  lane: AdditiveLane,
-): IrPrimitiveExpressionFamily | undefined {
-  const visit = (node: ts.Expression): IrPrimitiveExpressionFamily | undefined => {
-    const family = classifyPrimitiveExpression(node);
-    if (family === undefined || classifyDeclaredPrimitiveExpression(node) !== family) return undefined;
-
-    const candidate = unwrapProjectionExpression(node);
-    if (candidate !== node) return visit(candidate) === family ? family : undefined;
-    if (
-      ts.isNumericLiteral(candidate) ||
-      ts.isStringLiteral(candidate) ||
-      ts.isNoSubstitutionTemplateLiteral(candidate) ||
-      candidate.kind === ts.SyntaxKind.TrueKeyword ||
-      candidate.kind === ts.SyntaxKind.FalseKeyword ||
-      ts.isIdentifier(candidate)
-    ) {
-      return family;
-    }
-    if (ts.isTypeOfExpression(candidate)) {
-      return family === "string" && visit(candidate.expression) !== undefined ? family : undefined;
-    }
-    if (ts.isPrefixUnaryExpression(candidate)) {
-      const operand = visit(candidate.operand);
-      if (candidate.operator === ts.SyntaxKind.ExclamationToken) {
-        return family === "boolean" && operand !== undefined ? family : undefined;
-      }
-      if (
-        candidate.operator === ts.SyntaxKind.PlusToken ||
-        candidate.operator === ts.SyntaxKind.MinusToken ||
-        candidate.operator === ts.SyntaxKind.TildeToken
-      ) {
-        return family === "number" && operand === "number" ? family : undefined;
-      }
-      return undefined;
-    }
-    if (ts.isBinaryExpression(candidate)) {
-      const left = visit(candidate.left);
-      const right = visit(candidate.right);
-      switch (candidate.operatorToken.kind) {
-        case ts.SyntaxKind.PlusToken:
-          return left && right && additiveResultFamily(candidate, left, right, lane) === family ? family : undefined;
-        case ts.SyntaxKind.MinusToken:
-        case ts.SyntaxKind.AsteriskToken:
-        case ts.SyntaxKind.SlashToken:
-        case ts.SyntaxKind.PercentToken:
-        case ts.SyntaxKind.AsteriskAsteriskToken:
-          return family === "number" && left === "number" && right === "number" ? family : undefined;
-        case ts.SyntaxKind.LessThanToken:
-        case ts.SyntaxKind.LessThanEqualsToken:
-        case ts.SyntaxKind.GreaterThanToken:
-        case ts.SyntaxKind.GreaterThanEqualsToken:
-        case ts.SyntaxKind.EqualsEqualsToken:
-        case ts.SyntaxKind.ExclamationEqualsToken:
-        case ts.SyntaxKind.EqualsEqualsEqualsToken:
-        case ts.SyntaxKind.ExclamationEqualsEqualsToken:
-          return family === "boolean" && left !== undefined && left === right ? family : undefined;
-        case ts.SyntaxKind.AmpersandAmpersandToken:
-        case ts.SyntaxKind.BarBarToken:
-          return family === "boolean" && left === "boolean" && right === "boolean" ? family : undefined;
-        default:
-          return undefined;
-      }
-    }
-    if (ts.isConditionalExpression(candidate)) {
-      const condition = visit(candidate.condition);
-      const whenTrue = visit(candidate.whenTrue);
-      const whenFalse = visit(candidate.whenFalse);
-      return condition !== undefined && whenTrue === family && whenFalse === family ? family : undefined;
-    }
-    return undefined;
-  };
-
-  return visit(expression);
-}
-
-export interface MixedPrimitiveConditionalArms {
-  readonly whenTrue: IrPrimitiveExpressionFamily;
-  readonly whenFalse: IrPrimitiveExpressionFamily;
-}
-
-/**
- * #5092 — the claim the selector and from-ast's `mixedPrimitiveConditionalClaim`
- * share: both arms are bounded primitives of DIFFERENT families, each boxed
- * into a fresh dynamic carrier, and the condition lowers to an i32 boolean.
- * The condition is a bounded primitive, or (#7272) a strict (in)equality over
- * any operands, `!`, `&&` or `||` of such, or a certified boolean alias call
- * (`__isArray(obj) && name === "length"`). Relational and loose operators
- * keep the operand-family proof: their dynamic-operand lowering does not
- * apply ToPrimitive to an object operand (`0 >= []`, #7289).
- */
-export function mixedPrimitiveConditionalArms(
-  expr: ts.ConditionalExpression,
-  classifyPrimitive: (expr: ts.Expression) => IrPrimitiveExpressionFamily | undefined,
-  classifyDeclared: (expr: ts.Expression) => IrDeclaredPrimitiveExpressionFamily | undefined,
-  lane: AdditiveLane,
-  shadowed: (name: string) => boolean,
-): MixedPrimitiveConditionalArms | undefined {
-  const familyOf = (e: ts.Expression) =>
-    boundedMixedConditionalPrimitiveFamily(e, classifyPrimitive, classifyDeclared, lane);
-  const whenTrue = familyOf(expr.whenTrue);
-  const whenFalse = familyOf(expr.whenFalse);
-  if (whenTrue === undefined || whenFalse === undefined || whenTrue === whenFalse) return undefined;
-  const condition = familyOf(expr.condition) !== undefined || booleanResultCondition(expr.condition, shadowed);
-  return condition ? { whenTrue, whenFalse } : undefined;
-}
-
-function booleanResultCondition(expr: ts.Expression, shadowed: (name: string) => boolean): boolean {
-  const e = unwrapPhase1Parens(expr);
-  if (ts.isCallExpression(e)) return isCertifiedBooleanAliasCall(e, shadowed);
-  if (ts.isPrefixUnaryExpression(e)) {
-    return e.operator === ts.SyntaxKind.ExclamationToken && booleanResultCondition(e.operand, shadowed);
-  }
-  if (!ts.isBinaryExpression(e)) return false;
-  const op = e.operatorToken.kind;
-  if (isStrictEqualityOperator(op)) return true;
-  return (
-    (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) &&
-    booleanResultCondition(e.left, shadowed) &&
-    booleanResultCondition(e.right, shadowed)
-  );
-}
-
 /** {@link mixedPrimitiveConditionalArms} in the current subject, with the route enabled. */
 function mixedPrimitiveConditionalArmsProven(expr: ts.ConditionalExpression, scope: ReadonlySet<string>): boolean {
   const classifyPrimitive = currentSelectionOptions?.classifyPrimitiveExpression;
@@ -8711,7 +7906,7 @@ function mixedConditionalCarrierLocal(identifier: ts.Identifier): boolean {
   if (moduleBinding(identifier)) return false;
   const declaration = currentModuleBindingResolver?.localVariableDeclaration(identifier);
   if (declaration?.initializer === undefined || declaration.type !== undefined) return false;
-  const initializer = unwrapPhase1Parens(declaration.initializer);
+  const initializer = unwrapParens(declaration.initializer);
   return (
     ts.isConditionalExpression(initializer) &&
     currentProvenMixedConditionals.has(initializer) &&
@@ -9015,7 +8210,7 @@ const SELECTOR_REGEXP_LANE: RegExpBuildAnswers = {
 /** (#7106 levers R2, S2) A read of a match result: an `.exec` call's, or a `regexp-match` slot's. */
 function isRegExpMatchRead(expr: ts.Expression): expr is ts.PropertyAccessExpression | ts.ElementAccessExpression {
   if (!ts.isPropertyAccessExpression(expr) && !ts.isElementAccessExpression(expr)) return false;
-  const receiver = unwrapPhase1Parens(expr.expression);
+  const receiver = unwrapParens(expr.expression);
   if (ts.isIdentifier(receiver)) return currentModuleBindingResolver?.(receiver)?.valueKind.kind === "regexp-match";
   const call = ts.isCallExpression(receiver) ? matchRegExpCarrierCall(receiver) : undefined;
   return call?.method === "exec" && currentSelectionOptions?.isRegExpExpression?.(call.receiver) === true;
@@ -9232,7 +8427,7 @@ function selectorPrimitiveWrapperConstruction(
   scope: ReadonlySet<string>,
   localClasses: ReadonlySet<string>,
 ): ts.NewExpression | null {
-  const construction = wrapper.wrapperConstruction(unwrapPhase1Parens(expression), WRAPPER_AMBIENCE);
+  const construction = wrapper.wrapperConstruction(unwrapParens(expression), WRAPPER_AMBIENCE);
   const argument = wrapper.admissibleArgument(construction, (a) => obviousSelectorValueFamily(a, scope) ?? "unknown");
   return argument !== undefined && isPhase1Expr(argument, scope, localClasses) ? construction!.expr : null;
 }
@@ -9268,7 +8463,7 @@ function selectorValuePositionComma(
 
 /** (#5164 S3) Does this `in` key go through legacy's comma-key static fold? */
 function inKeyIsCommaExpression(key: ts.Expression): boolean {
-  const inner = unwrapPhase1Parens(key);
+  const inner = unwrapParens(key);
   return (
     ts.isCommaListExpression(inner) ||
     (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.CommaToken)
@@ -9387,7 +8582,7 @@ function selectorPrimitiveWrapperOrGenericBinary(
       !isSlotFreeI32IdentityLowered(expr));
   const carrierCompare = isEquality
     ? objectStaticSelector.compareVerdict(expr, left === "nullish" || right === "nullish", (side) =>
-        isUnshadowedUndefinedIdentifier(unwrapPhase1Parens(side), scope),
+        isUnshadowedUndefinedIdentifier(unwrapParens(side), scope),
       )
     : undefined;
   if (carrierCompare === "refused") {
@@ -9423,7 +8618,7 @@ function binaryOperandFamily(
   scope: ReadonlySet<string>,
   localClasses: ReadonlySet<string>,
 ): OperandFamily {
-  const candidate = unwrapPhase1Parens(operand);
+  const candidate = unwrapParens(operand);
   if (
     lowersToCarrier(candidate) ||
     isCarrierAddition(candidate, (side) => selectorCarrierValue(side, scope, localClasses))
@@ -9465,7 +8660,7 @@ function selectorCarrierValue(
   scope: ReadonlySet<string>,
   localClasses: ReadonlySet<string>,
 ): boolean {
-  const e = unwrapPhase1Parens(expression);
+  const e = unwrapParens(expression);
   return (
     lowersToCarrier(e) ||
     selectorPrimitiveWrapperConstruction(e, scope, localClasses) !== null ||
@@ -9499,7 +8694,7 @@ function carrierValueConsumed(expr: ts.Expression): boolean {
 function isScriptVarVecCarrierRead(
   expr: ts.Expression,
 ): expr is ts.ElementAccessExpression | ts.PropertyAccessExpression {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   const isRead =
     ts.isElementAccessExpression(candidate) ||
     (ts.isPropertyAccessExpression(candidate) && candidate.name.text !== "length");
@@ -9516,7 +8711,7 @@ function isScriptVarVecCarrierRead(
  */
 function phase1ScriptVarVecReadAdmitted(expr: ts.Expression, scope: ReadonlySet<string>): boolean {
   if (!isScriptVarVecCarrierRead(expr)) return true;
-  const read = unwrapPhase1Parens(expr) as ts.ElementAccessExpression | ts.PropertyAccessExpression;
+  const read = unwrapParens(expr) as ts.ElementAccessExpression | ts.PropertyAccessExpression;
   if (!currentDynMemberReadBuildable)
     return capabilityNo("operand-coercion-unsupported", "expr-vec-carrier-read", read);
   if (ts.isElementAccessExpression(read) && provenIrFamily(read.argumentExpression, scope) !== "number") {
@@ -9529,7 +8724,7 @@ function phase1ScriptVarVecReadAdmitted(expr: ts.Expression, scope: ReadonlySet<
       carrierValueConsumed(node) || capabilityNo("operand-coercion-unsupported", "expr-vec-carrier-position", read)
     );
   }
-  const callee = unwrapPhase1Parens(call.expression);
+  const callee = unwrapParens(call.expression);
   const takesCarrier =
     (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
     ts.isIdentifier(callee.expression)
@@ -9642,7 +8837,7 @@ function isPhase1VoidExpression(
 
 /** A dynamic script var's read, or a `+` with one as an operand: the carrier from-ast lowers it to. */
 function readsDynamicScriptVar(expression: ts.Expression): boolean {
-  const e = unwrapPhase1Parens(expression);
+  const e = unwrapParens(expression);
   if (ts.isIdentifier(e)) return holdsCarrier(e);
   return (
     ts.isBinaryExpression(e) &&
@@ -9715,7 +8910,7 @@ function isBoundedToFixedCall(expr: ts.CallExpression): boolean {
 }
 
 function expressionIsProvenString(expr: ts.Expression, seen = new Set<ts.VariableDeclaration>()): boolean {
-  const candidate = unwrapPhase1Parens(expr);
+  const candidate = unwrapParens(expr);
   if (ts.isStringLiteral(candidate) || ts.isNoSubstitutionTemplateLiteral(candidate)) return true;
   if (!ts.isIdentifier(candidate)) return false;
   // Literal provenance alone is insufficient when an explicit annotation
@@ -11645,14 +10840,14 @@ function dynamicDeleteStatementOperand(
   expr: ts.Expression,
 ): { readonly receiver: ts.Identifier; readonly key: ts.Expression | undefined } | null {
   if (!ts.isDeleteExpression(expr) || !currentDynamicRuntimeBuildable || currentSubjectIsModuleInit) return null;
-  const operand = unwrapPhase1Parens(expr.expression);
+  const operand = unwrapParens(expr.expression);
   if (!ts.isPropertyAccessExpression(operand) && !ts.isElementAccessExpression(operand)) return null;
   if (operand.questionDotToken) return null;
   const receiver = operand.expression;
   if (!ts.isIdentifier(receiver) || !currentDynamicParamNames.has(receiver.text)) return null;
   if (ts.isPropertyAccessExpression(operand))
     return ts.isIdentifier(operand.name) ? { receiver, key: undefined } : null;
-  const key = unwrapPhase1Parens(operand.argumentExpression);
+  const key = unwrapParens(operand.argumentExpression);
   const keyIsCarrier = ts.isIdentifier(key) && currentDynamicParamNames.has(key.text);
   if (!keyIsCarrier && !ts.isStringLiteral(key) && !ts.isNumericLiteral(key)) return null;
   return { receiver, key };
@@ -11670,7 +10865,7 @@ function dynamicInstanceOfUse(expr: ts.BinaryExpression): boolean {
   // (#7106) …or an Error-family builtin, read off the realm through #7118's
   // ambient-intrinsic value, never a second name path.
   const rightIsCarrier = currentDynamicParamNames.has(expr.right.text) || isAmbientIntrinsicValue(expr.right);
-  const left = unwrapPhase1Parens(expr.left);
+  const left = unwrapParens(expr.left);
   const leftIsCarrier =
     instanceOfLeftIsDynamicCarrier(left) || (ts.isIdentifier(left) && readsEnclosingCatchBinding(left));
   return rightIsCarrier && leftIsCarrier && currentSelectionOptions?.dynamicInstanceOfAtLegacyParity?.(expr) === true;
@@ -11694,7 +10889,7 @@ function readsEnclosingCatchBinding(ident: ts.Identifier): boolean {
 
 /** (#7106 S3c) The left operand of a `dyn.instanceof_fn`: a dynamic carrier the scan can prove. */
 function instanceOfLeftIsDynamicCarrier(left: ts.Expression): boolean {
-  const operand = unwrapPhase1Parens(left);
+  const operand = unwrapParens(left);
   if (operand.kind === ts.SyntaxKind.ThisKeyword) return subjectHasAmbientThis();
   return ts.isIdentifier(operand) && currentDynamicParamNames.has(operand.text);
 }
@@ -11730,7 +10925,7 @@ function dynamicConstructCallee(expr: ts.Expression): ts.Identifier | null {
 function dynamicLogicalValueOperands(expr: ts.BinaryExpression): boolean {
   if (!currentDynamicRuntimeBuildable) return false;
   if (!dynamicLogicalValueCarrier(expr.left)) return false;
-  const right = unwrapPhase1Parens(expr.right);
+  const right = unwrapParens(expr.right);
   if (dynamicLogicalValueCarrier(right)) return true;
   return concreteDynamicAssignmentOperandIsBuildable(right);
 }
@@ -11742,7 +10937,7 @@ function dynamicLogicalValueOperands(expr: ts.BinaryExpression): boolean {
  * parameter (`options.label` — `dyn.member_get`, result dynamic).
  */
 function dynamicLogicalValueCarrier(operand: ts.Expression): boolean {
-  const e = unwrapPhase1Parens(operand);
+  const e = unwrapParens(operand);
   // (#7106 item 1) the unshadowed global `undefined` is the carrier's undefined.
   if (isUnshadowedUndefinedIdentifier(e, currentDynamicParamNames)) return true;
   if (ts.isIdentifier(e)) return currentDynamicParamNames.has(e.text) || mixedConditionalCarrierLocal(e);
@@ -12062,7 +11257,7 @@ function resolvedKindFamily(kind: ResolvedKind): OperandFamily {
  * the binary does not trace the initializer; from-ast lowers it in the initializer's representation.
  */
 function readsNonCarrierLocal(operand: ts.Expression): boolean {
-  const read = unwrapPhase1Parens(operand);
+  const read = unwrapParens(operand);
   return ts.isIdentifier(read) && unannotatedLocal(read) !== undefined && !dynamicShapedValue(read);
 }
 
@@ -12114,7 +11309,7 @@ function phase1NativeBufferVerdict(
       : undefined;
   }
   const { handle, operands } = nativeBufferOperationParts(op);
-  const receiver = handle === undefined ? undefined : unwrapPhase1Parens(handle);
+  const receiver = handle === undefined ? undefined : unwrapParens(handle);
   if (receiver !== undefined && ts.isIdentifier(receiver) && !isNativeBufferBinding(receiver)) {
     return shapeNo("expr-native-buffer-receiver", receiver);
   }
@@ -12314,7 +11509,7 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
       expr.operator === ts.SyntaxKind.ExclamationToken &&
       !moduleInfluenceIsExactBoolean(expr.operand, scope) &&
       !isTruthinessTestableModuleBinding(expr.operand) &&
-      !isStoredObjectDescriptorMemberRead(unwrapPhase1Parens(expr.operand), (name) => scope.has(name))
+      !isStoredObjectDescriptorMemberRead(unwrapParens(expr.operand), (name) => scope.has(name))
     ) {
       return shapeNo("expr-module-value-not", expr);
     }
@@ -12417,8 +11612,8 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
     const hasModuleExternOperand = expressionMayBeModuleExtern(expr.left) || expressionMayBeModuleExtern(expr.right);
     const isEquality = isEqualityOperator(binOp);
     if (hasModuleExternOperand && isEquality) {
-      const left = unwrapPhase1Parens(expr.left);
-      const right = unwrapPhase1Parens(expr.right);
+      const left = unwrapParens(expr.left);
+      const right = unwrapParens(expr.right);
       const isStrict = isStrictEqualityOperator(binOp);
       // The builder has proven runtime identity checks only for an exact
       // module extern against strict null / undefined. Extern-to-extern,
@@ -12586,7 +11781,7 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
     // `null`: the generic tail types the arms `dynamic` vs `dynamic<tag:1>`
     // (or refuses the bare `null`) and withdraws after the claim.
     if (dynamicConditionalValueArm(expr.whenTrue) !== dynamicConditionalValueArm(expr.whenFalse)) {
-      const other = unwrapPhase1Parens(dynamicConditionalValueArm(expr.whenTrue) ? expr.whenFalse : expr.whenTrue);
+      const other = unwrapParens(dynamicConditionalValueArm(expr.whenTrue) ? expr.whenFalse : expr.whenTrue);
       if (other.kind === ts.SyntaxKind.NullKeyword || isUnshadowedUndefinedIdentifier(other, scope)) {
         return shapeNo("expr-conditional-dynamic-nullish-join", expr);
       }
@@ -13598,13 +12793,6 @@ function isPhase1ObjectLiteral(
   return true;
 }
 
-/** (#7128 S1) Where this empty object value was admitted as an open carrier (undefined: inert, or not admitted). */
-export function admittedOpenCarrierHome(expr: EmptyObjectExpression): OpenCarrierHome | undefined {
-  return admittedOpenCarrierValues.get(expr);
-}
-
-const admittedOpenCarrierValues = new WeakMap<EmptyObjectExpression, OpenCarrierHome>();
-
 /**
  * #7128 S1 — admit an open-carrier binding (`empty-object-literal.ts`) of the
  * current subject's own body when legacy keeps it open too
@@ -13710,13 +12898,6 @@ function admitDynamicHomeOwnPropertyCall(call: ts.CallExpression): boolean {
   return true;
 }
 
-const admittedOwnPropertyCalls = new WeakMap<ts.CallExpression, dynamicHome.OwnPropertyMethod>();
-
-/** (#7335) The own-property method of a certified `o.<method>(k)` call on a dynamic-home open object. */
-export function admittedOwnPropertyCallMethod(call: ts.CallExpression): dynamicHome.OwnPropertyMethod | undefined {
-  return admittedOwnPropertyCalls.get(call);
-}
-
 /** (#7335) The selector state a #7280 dynamic-home carrier's uses are judged against, read live. */
 const DYNAMIC_HOME_QUERY: dynamicHome.DynamicHomeQuery = {
   get resolve() {
@@ -13782,29 +12963,6 @@ function classMemberDescriptorName(
 ): string | null {
   if (ts.isMethodDeclaration(member)) return phase1MethodName(member);
   return member.name ? phase1MemberName(member.name) : null;
-}
-
-/**
- * (#2857 static-method slice) True if a `super` keyword appears anywhere in the
- * subtree. A whole-subtree scan is deliberately conservative: a `super`
- * reference inside a nested function still binds to the enclosing method's home
- * object, so descending into nested boundaries never misses one. Used to keep a
- * `super`-using static method on the legacy path (its inheritance substrate is
- * the Phase E slice's job), while a plain static method is claimable even under
- * `extends`.
- */
-export function referencesSuper(node: ts.Node): boolean {
-  let found = false;
-  const visit = (n: ts.Node): void => {
-    if (found) return;
-    if (n.kind === ts.SyntaxKind.SuperKeyword) {
-      found = true;
-      return;
-    }
-    ts.forEachChild(n, visit);
-  };
-  visit(node);
-  return found;
 }
 
 /**
@@ -14284,7 +13442,7 @@ function isLiftedClosure(node: ts.Node): node is ts.FunctionExpression | ts.Arro
 function parseNumberCallUsesDynamicCarrier(callerName: string, call: ts.CallExpression): boolean {
   const declaration = currentDynScanDecls?.get(callerName);
   if (!declaration || call.arguments.length === 0) return false;
-  const firstArgument = unwrapPhase1Parens(call.arguments[0]!);
+  const firstArgument = unwrapParens(call.arguments[0]!);
   const carrier = ts.isIdentifier(firstArgument)
     ? firstArgument
     : ts.isCallExpression(firstArgument) &&
@@ -14329,7 +13487,7 @@ function implicitParameterHasOnlyStringCallArguments(
       }
       sawCall = true;
       const classified = currentSelectionOptions?.classifyPrimitiveExpression?.(argument);
-      if (classified !== "string" && !ts.isStringLiteralLike(unwrapPhase1Parens(argument))) {
+      if (classified !== "string" && !ts.isStringLiteralLike(unwrapParens(argument))) {
         allString = false;
         return;
       }

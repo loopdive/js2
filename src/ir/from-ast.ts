@@ -452,17 +452,14 @@ import * as objectEnvironments from "./lowering/object-environment.js";
 import { emitLogicalSelect, literalLogicalTruth } from "./logical-select.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "./select.js";
+import { admittedOpenCarrierHome, admittedOwnPropertyCallMethod } from "./selection-admissions.js";
+import { irClosureSignatureFromFunctionTypeNode } from "./closure-signature-from-type-node.js";
+import { expressionStatementMutatesAtTopLevel, peelAssignmentChain } from "./assignment-statement-shape.js";
 import {
   mixedPrimitiveConditionalArms,
   type MixedPrimitiveConditionalArms as MixedPrimitiveConditionalProof,
-  effectiveIrParamTypeNode,
-  effectiveIrReturnTypeNode,
-  expressionStatementMutatesAtTopLevel,
-  irClosureSignatureFromFunctionTypeNode,
-  peelAssignmentChain,
-  admittedOpenCarrierHome,
-  admittedOwnPropertyCallMethod,
-} from "./select.js";
+} from "./mixed-primitive-conditional.js";
 import type { OwnPropertyMethod } from "./dynamic-home-open-object.js";
 import { lowerObjectCreateDescriptorMapCall } from "./object-create-call.js";
 import {

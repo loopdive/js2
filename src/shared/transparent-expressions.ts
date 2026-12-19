@@ -40,3 +40,10 @@ export function outermostTransparent(expr: ts.Expression): ts.Expression {
     cur = parent;
   }
 }
+
+/** The expression under any number of parentheses. */
+export function unwrapParens(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  while (ts.isParenthesizedExpression(current)) current = current.expression;
+  return current;
+}

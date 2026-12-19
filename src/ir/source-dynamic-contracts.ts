@@ -73,7 +73,7 @@ import { numberFormatRadixSupportDeclarations } from "./program/formatter-suppor
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type { ValType } from "../wasm/model/instructions.js";
-import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue, referencesSuper } from "./select.js";
+import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue, referencesSuper } from "./function-body-shape.js";
 import { someReturnedValue } from "./function-returns.js";
 import {
   sourceDynamicProvenance,

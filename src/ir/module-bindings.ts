@@ -23,7 +23,7 @@ import {
   type IrUnitId,
 } from "./identity.js";
 import type { IrClassShape } from "./nodes.js";
-import type { IrSelectionOptions } from "./select.js";
+import type { IrSelectionOptions } from "./selection-options.js";
 import type { BigIntOperandPredicate } from "./bigint-operand-refusal.js";
 import { makeFnctorArrayMethodPlan, type IrFnctorArrayMethodPlan } from "./fnctor-array-method.js";
 export type { IrFnctorArrayMethodPlan } from "./fnctor-array-method.js";

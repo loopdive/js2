@@ -5,7 +5,7 @@ import { isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.
 import { skipTransparentExpressions } from "../shared/transparent-expressions.js";
 import { literalFieldName } from "./fnctor-field-writes.js";
 import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "./imported-functions.js";
-import type { IrSelectionOptions } from "./select.js";
+import type { IrSelectionOptions } from "./selection-options.js";
 import type { IrType } from "./core/types.js";
 import { realmStringKeys } from "./program/builtin-prototype-keys.js";
 

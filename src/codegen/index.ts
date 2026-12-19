@@ -132,11 +132,11 @@ import {
   effectiveIrParamTypeNode,
   jsDocParamIsExternrefCandidate,
   effectiveIrReturnTypeNode,
-  irClosureSignatureFromFunctionTypeNode,
   type IrFallbackReason,
   type IrSelection,
-  irFunctionBodyReturnsValue,
 } from "../ir/select.js";
+import { irClosureSignatureFromFunctionTypeNode } from "../ir/closure-signature-from-type-node.js";
+import { irFunctionBodyReturnsValue } from "../ir/function-body-shape.js";
 import type {
   IrFnctorNativeStringBoundaryPlan,
   IrFnctorParameterPreselectionPlan,

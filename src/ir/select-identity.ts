@@ -60,13 +60,12 @@ import {
   localClassHasKnownProjectionGap,
   phase1MethodName,
   phase1MemberName,
-  referencesSuper,
   type IrFallback,
   type IrFallbackReason,
   type IrSelection,
-  type IrSelectionOptions,
-  type IrStructuralSelectorAccessorAbiEvidence,
 } from "./select.js";
+import { type IrSelectionOptions, type IrStructuralSelectorAccessorAbiEvidence } from "./selection-options.js";
+import { referencesSuper } from "./function-body-shape.js";
 
 interface IrIdentityUnitLabel {
   readonly unitId: IrUnitId;
