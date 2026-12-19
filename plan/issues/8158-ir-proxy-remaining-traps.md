@@ -89,8 +89,9 @@ Census `--harness real --jobs 1`, 2026-12-18/19. Base is main bedad052d (`/home/
 | rest of `built-ins/Proxy/` (non-realm) | 198 | 56 | 56 | 0 |
 | **subset total** | **283** | **70** | **124** | **0** |
 
-ES5 guard and byte identity: see the lane report (1,200-file `s5.txt` against `/home/user/lanes/w13/s5-base.jsonl`;
-`scripts/prepared-byte-identity.mts` base vs branch: 805/805 identical).
+ES5 guard: the 1,200-file ES5 sample on the final code against its census on main 8fabe15 (991 pass): 991 pass,
+0 pass → not-pass, 0 won. Byte identity: `scripts/prepared-byte-identity.mts` on base and branch, 805 of 805 proving
+programs (none names Proxy) identical.
 
 Refused by name (run-time abort), unchanged or new:
 
