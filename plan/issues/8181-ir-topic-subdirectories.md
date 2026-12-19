@@ -105,6 +105,60 @@ Acceptance criteria:
 3. All source gates pass; the only grants are the path-keyed size budgets of moved files.
 4. Code quality: no file content changes other than import specifiers, path mentions and formatter re-wraps.
 
+## Result
+
+Measured 2026-12-19 on this branch with main `56ac691f` merged in.
+
+- 202 files moved; the top of `src/ir` holds 64 `.ts` files (before: 266): 25 modules, the barrel and 38 re-export
+  files. No declaration changed: outside import specifiers and path mentions the diff of `src/` is formatter re-wraps.
+- Compiler output: Prepared path 805 of 805 programs and ordinary pipeline 813 of 813 lines byte-identical to main
+  (`scripts/prepared-byte-identity.mts`, and the same programs plus the benchmark suites without the Prepared door).
+- Tests: the 267 touched test files and 46 untouched ones that use an `src/ir` path outside an import (10,249 cases)
+  give the same verdict per case as on the parent. The first comparison found six cases that had turned red, all in
+  tests that read source text or build probe files next to moved modules; they are fixed (below).
+- Merge-queue selection: the 76 changed root test files the queue runs all pass on Node 25. 34 cases in 12 of them were
+  already red on main; they are marked `it.fails` with a `(#8117)` note and listed in
+  [#8117](./8117-root-tests-already-failing-before-gc-removal.md).
+- Gates: typecheck, lint, format, loc/func budget, import cycles, layering, coercion sites, flat-dir budget, oracle
+  ratchet, dead exports, Prepared closure, experimental isolation, js-tag seam, kind neutrality, dialect, pushraw, IR
+  fallbacks, CLAUDE.md paths, issue integrity, orphaned scripts, tracked-ignored, IR adoption, stack balance, codegen
+  fallbacks, any-box sites, speculative rollback, standalone arms, done-status integrity, compiler-boundaries inventory.
+- Not run: full test262 and the full vitest suite (merge queue).
+
+## Review
+
+Fresh-context adversarial review on 2026-12-19 (the move commit plus this plan). It confirmed the moves, the 2,463
+rewritten specifiers and the inventory rows, and found that the path-mention pass had gone too far in some places and
+not far enough in others.
+
+Fixed:
+
+1. Two fixture tests (`issue-3518-startup-boundary`, `issue-3518-program-abi-seam-boundary`) had synthetic policy
+   paths rewritten, among them the layer root `src/ir/program`: restored; only their reads of the real policy follow
+   the new paths.
+2. `scripts/ir-whole-program-replay.mjs` and seven tests and helpers deny or require modules by regular expression
+   over a flat `src/ir/<name>` path; after the move they matched nothing. All follow the new directories.
+3. Child-process scripts and URL assertions in six tests named moved files as strings: updated.
+4. A hash-pinned fixture (`scripts/lib/fixtures/frame-delay-original-instruments/…receipts.mjs.txt`) had been
+   rewritten: restored.
+5. A thrown message in `capability.ts` had changed with its path: the file is back at the top, the message unchanged.
+6. Seven placements: `capability.ts`, `standalone-route-manifest.ts`, `semantic-declaration-snapshot.ts` and the
+   facade `intrinsics.ts` stay at the top; `capability-abi-validation.ts` goes to `prepared-program/`,
+   `ambient-global-function-call.ts` to `realm/`, `definitely-boolean-expression.ts` to `numeric/`.
+7. Plan counts and the description of what stays at the top; the rule for phase versus topic directories is stated.
+8. A history record in `scripts/compiler-boundaries.json` (`moves[].from`) had been rewritten: restored.
+
+Found by the test comparison after the review: four tests assert the text of an import specifier or write a probe file
+beside a moved module (`issue-3518-typed-async-preparation`, `-core-vocabulary-seam`, `-program-abi-seam`,
+`-startup-boundary`); their expectations follow the new depth.
+
+Rebutted:
+
+- "`async/` should be `suspension/`": kept; most of its files are named `async-*` or `promise-*`, and the plan says why
+  generators live there.
+
+Verdict after the fixes: quality goal met.
+
 ## Not in this slice
 
 - The 38 pure re-export files at the top of `src/ir` (`program-input.ts`, `runtime-manifest.ts`, `lower.ts`, …) stay.

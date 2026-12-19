@@ -216,3 +216,22 @@ cases in three files that this move also touches are in the #8179 list above.)
 - `tests/issue-3499-porffor-typed-bitwise-composites.test.ts` (2)
 - `tests/issue-3500-linear-ir-recursive-call-graph-type-evidence.test.ts` (3, one loop)
 - `tests/issue-3502-string-contract.test.ts` (1)
+
+## Added 2026-12-19 by #8181
+
+34 more cases in 12 files, red on main `56ac691f` under Node 25 (`JS2WASM_EVAL_ENGINE=interpreter`, 2026-12-19) with
+the same verdict per case on the branch. They are in the 76 changed root test files the merge queue runs for
+([#8181](./8181-ir-topic-subdirectories.md)), which repoints their imports. Same marking, same plan.
+
+- `tests/issue-2682.test.ts` (7)
+- `tests/issue-3518-allocation-runtime-seam.test.ts` (1)
+- `tests/issue-3518-certified-delay-source-admission.test.ts` (1)
+- `tests/issue-3518-checked-delay-combinator-reservations.test.ts` (4, one loop)
+- `tests/issue-3518-native-boolean-boxes.test.ts` (3, one loop)
+- `tests/issue-3518-native-number-format-resources.test.ts` (3, the `inventory` rows of one loop)
+- `tests/issue-3518-native-promise-inventory-planning.test.ts` (4, one loop)
+- `tests/issue-3518-native-promise-inventory.test.ts` (5, four in one loop)
+- `tests/issue-3518-native-ref-cell-consumer.test.ts` (1)
+- `tests/issue-3518-native-source-closure-consumer.test.ts` (1)
+- `tests/issue-3518-native-string-number-source-admission.test.ts` (3, two in one loop)
+- `tests/issue-3518-native-string-output-consumer.test.ts` (1)
