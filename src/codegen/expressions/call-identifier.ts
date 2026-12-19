@@ -54,7 +54,7 @@ import { compileArrayConstructorCall, compileObjectLiteralAsExternref, compileSy
 import { fnShadowSlot, isShadowedTopLevelFn, withShadowReadSuppressed } from "../fn-global-shadow.js"; // (#4630)
 import { tryCompileNodeFsCall } from "../node-fs-api.js";
 import { emitSymbolOperandCoercionThrow } from "../tonumber-symbol-throw.js"; // (#3481)
-import { boundFunctionTargetIsDefinitelyCompiled, calleeIsBoundFunctionVar } from "../object-builtin-effects.js";
+import { calleeIsBoundFunctionVar } from "../object-builtin-effects.js";
 import { tracesToProxyValue } from "../proxy-value-provenance.js";
 import { ensureObjVecBuilders, reserveApplyClosure } from "../object-runtime.js";
 import { emitNullCheckThrow, typeErrorThrowInstrs } from "../property-access.js";
@@ -1752,20 +1752,10 @@ function compileBoundIdentifierCall(
         const nonNull = ctx.checker.getNonNullableType(calleeTsType);
         callSigs = nonNull.getCallSignatures?.();
       }
-      // A bound result is always an externref carrier, but the carrier owner is
-      // provider-specific. Native-first/standalone dispatch `$__bound_fn`
-      // through the Wasm closure bridge; compatibility invokes the real JS
-      // bound-function exotic. If the native carrier targets a caller-owned JS
-      // function, the dynamic dispatch's miss uses the admitted callback
-      // boundary rather than a semantic host fallback.
+      // A bound result is always an externref carrier: dispatch `$__bound_fn`
+      // through the Wasm closure bridge.
       if (isKnownVariable && calleeIsBoundFunctionVar(ctx.oracle, expr.expression)) {
-        const nativeCall = tryEmitInlineDynamicCall(
-          ctx,
-          fctx,
-          expr,
-          true,
-          !boundFunctionTargetIsDefinitelyCompiled(ctx.oracle, expr.expression),
-        );
+        const nativeCall = tryEmitInlineDynamicCall(ctx, fctx, expr, true);
         if (nativeCall !== null) return nativeCall;
       }
       const storedCarrierCall = tryCompileStoredStandaloneCarrierCall(ctx, fctx, expr, isKnownVariable);
@@ -2797,7 +2787,7 @@ function compileBoundIdentifierCall(
               expectedReturn === null ? ({ kind: "empty" } as const) : ({ kind: "val", type: expectedReturn } as const);
 
             // Build dispatch chain bottom-up (innermost = a live closure no arm
-            // names goes through the host, see unmatched-closure-host-call.ts;
+            // names may go through `__apply_closure`, see unmatched-closure-host-call.ts;
             // otherwise throw TypeError)
             let funcDispatch: Instr[] =
               (unmatchedClosureHostCall &&

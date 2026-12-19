@@ -664,15 +664,10 @@ export function makeIrCheckerSelectionOptions(
 const bigIntOperandPredicates = new WeakMap<ts.TypeChecker, BigIntOperandPredicate>();
 
 /**
- * (#7525) The `isBigIntOperand` selection and builder option: set on a host-free lane only, so a JavaScript-environment
- * unit is selected exactly as before. One predicate per checker, so the selector and the builder ask the same one. Not
- * part of `makeIrCheckerSelectionOptions`, which also feeds the JavaScript-environment planners.
+ * (#7525) The `isBigIntOperand` selection and builder option. One predicate per checker, so the selector and the
+ * builder ask the same one. Not part of `makeIrCheckerSelectionOptions`, which also feeds the linear planner.
  */
-export function bigIntOperandOption(
-  checker: ts.TypeChecker,
-  hostFree: boolean,
-): { isBigIntOperand?: BigIntOperandPredicate } {
-  if (!hostFree) return {};
+export function bigIntOperandOption(checker: ts.TypeChecker): { isBigIntOperand: BigIntOperandPredicate } {
   let predicate = bigIntOperandPredicates.get(checker);
   if (predicate === undefined) {
     predicate = (expr) => {

@@ -10,9 +10,10 @@
 // `new Float64Array(new ArrayBuffer(8))` (jsbi's `__kBitConversionBuffer`)
 // refused with "cannot marshal opaque compiled value".
 //
-// The module therefore hands the runtime those helpers itself, as `ref.func`
-// values, from the top of `__module_init`. See
-// `src/codegen/init-marshal-helpers.ts` for the emitting side.
+// The module therefore handed the runtime those helpers itself, as `ref.func`
+// values, from the top of `__module_init`. The emitting side
+// (`init-marshal-helpers.ts`) was deleted with the JavaScript-environment
+// codegen arms (#8160), so no current module registers them.
 
 /** State any marshalling path needs to resolve the helpers it may call. */
 export interface MarshalExportSource {

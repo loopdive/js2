@@ -1544,7 +1544,7 @@ function _emitVecAccessExportsInner(ctx: CodegenContext): void {
     ctx.funcMap.has("__defineProperty_desc") ||
     ctx.funcMap.has("__defineProperty_accessor") ||
     ctx.funcMap.has("__defineProperties");
-  const wantsNativeBoundaryWriteback = ctx.emitHostBridge && ctx.targetProfile.hostValueInterop !== "off";
+  const wantsNativeBoundaryWriteback = ctx.emitHostBridge;
   if (wantsDefineWriteback || wantsNativeBoundaryWriteback) {
     emitVecDefineWritebackExports(ctx, mutEntries, unboxNumIdx);
   }

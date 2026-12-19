@@ -10,11 +10,7 @@
 // is the witness — `bind` matched no arm and the call ended in the TypeError
 // arm although the value was a perfectly callable closure.
 //
-// On the host lane such a closure is still callable through the host: the
-// runtime wraps it and re-enters the finalize-time `__call_fn_<N>` dispatcher,
-// which is built over the COMPLETE closure table and casts each externref
-// argument to the formal's own type. Standalone, WASI and native-first
-// profiles keep the TypeError arm — except for ONE callee shape (#6769 S7c):
+// The ladder keeps the TypeError arm — except for ONE callee shape (#6769 S7c):
 // a binding that holds a property descriptor's accessor. A built-in accessor
 // is a live closure whose lifted funcref carries an explicit receiver slot, so
 // no ladder arm names it; there the arm calls the finalize-time native
@@ -25,45 +21,41 @@ import type { Instr, ValType } from "../../ir/types.js";
 import { allocLocal } from "../context/locals.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { ensureObjVecBuilders, reserveApplyClosure } from "../object-runtime.js";
-import { type HostCallFallbackPlan } from "./host-call-fallback.js";
 
-/** (#6769 S7c) The standalone arm's plan: the argument-carrier local. */
-type UnmatchedClosureApplyPlan = { apply: true; argsLocal: number };
+/** (#6769 S7c) The arm's plan: the argument-carrier local. */
+type UnmatchedClosureApplyPlan = { argsLocal: number };
 
 /**
- * Register the host-call import for an unmatched-closure arm of `call` — or,
- * standalone, reserve the `__apply_closure` arm for a descriptor-accessor
+ * Reserve the `__apply_closure` arm of `call` for a descriptor-accessor
  * callee. Must run before any dispatch arm captures a function index.
  */
 export function reserveUnmatchedClosureHostCall(
   ctx: CodegenContext,
   fctx: FunctionContext,
   call: ts.CallExpression,
-): HostCallFallbackPlan | UnmatchedClosureApplyPlan | undefined {
+): UnmatchedClosureApplyPlan | undefined {
   if (!calleeIsDescriptorAccessor(ctx, call.expression)) return undefined;
   ensureObjVecBuilders(ctx);
   reserveApplyClosure(ctx);
   return {
-    apply: true,
     argsLocal: allocLocal(fctx, `__unmatched_args_${fctx.locals.length}`, { kind: "externref" }),
   };
 }
 
 /**
- * `__call_function_<N>(closure, this, args…)` — or, standalone,
- * `__apply_closure(closure, undefined, [args…])` — coerced to the ladder's
+ * `__apply_closure(closure, undefined, [args…])` coerced to the ladder's
  * result type, or undefined when the result has no index-stable bridge.
  */
 export function buildUnmatchedClosureHostCall(
   ctx: CodegenContext,
-  plan: HostCallFallbackPlan | UnmatchedClosureApplyPlan,
+  plan: UnmatchedClosureApplyPlan,
   closureLocal: number,
   argExternLocals: readonly number[],
   expectedReturn: ValType | null,
   bridge: (from: ValType, to: ValType) => Instr[] | null,
 ): Instr[] | undefined {
-  const callIdx = ctx.funcMap.get("apply" in plan ? "__apply_closure" : plan.importName);
-  if (callIdx === undefined || ("arity" in plan && argExternLocals.length !== plan.arity)) return undefined;
+  const callIdx = ctx.funcMap.get("__apply_closure");
+  if (callIdx === undefined) return undefined;
   let result: Instr[] | null = [];
   if (expectedReturn === null) result = [{ op: "drop" }];
   else if (expectedReturn.kind !== "externref") result = bridge({ kind: "externref" }, expectedReturn);
@@ -74,10 +66,6 @@ export function buildUnmatchedClosureHostCall(
     { op: "extern.convert_any" },
     { op: "ref.null.extern" },
   ];
-  if (!("apply" in plan)) {
-    for (const index of argExternLocals) head.push({ op: "local.get", index });
-    return [...head, { op: "call", funcIdx: callIdx }, ...result];
-  }
   // `__apply_closure` takes the arguments as ONE $ObjVec carrier, packed first.
   const { newIdx, pushIdx } = ensureObjVecBuilders(ctx);
   const pack: Instr[] = [

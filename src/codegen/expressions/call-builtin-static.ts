@@ -114,12 +114,7 @@ import {
   compileObjectDefineProperty,
   compileObjectKeysOrValues,
 } from "../object-ops.js";
-import {
-  ensureNativeProxyRuntime,
-  ensureObjVecBuilders,
-  ensureObjectGroupBy,
-  ensureObjectRuntime,
-} from "../object-runtime.js";
+import { ensureObjVecBuilders, ensureObjectGroupBy, ensureObjectRuntime } from "../object-runtime.js";
 import { isArrayCarrierValType, retainArrayIsArrayExternrefCandidate } from "../array-carrier-brand.js"; // (#4556)
 import { integrityCallLiteralArg } from "../object-model/object-literal-reflective-escape.js"; // (#6770 S2)
 import {
@@ -1810,10 +1805,6 @@ export function compileBuiltinStaticCall(
   // `isExtensible`→0 / `isFrozen`,`isSealed`→1 and never reached the runtime.
   const isObjectRef = (t: ValType): boolean =>
     t.kind === "ref" || t.kind === "ref_null" || t.kind === "anyref" || t.kind === "eqref" || t.kind === "externref";
-  const boundaryObjectInterop =
-    ctx.targetProfile.environment === "javascript" &&
-    ctx.targetProfile.hostValueInterop !== "off" &&
-    !ctx.strictNoHostImports;
   const emitIntegrityPredicateCall = (
     arg0: ts.Expression,
     argType: ValType,
@@ -1822,37 +1813,8 @@ export function compileBuiltinStaticCall(
     if (argType.kind !== "externref") fctx.body.push({ op: "extern.convert_any" });
     const objLocal = allocTempLocal(fctx, { kind: "externref" });
     fctx.body.push({ op: "local.set", index: objLocal });
-    if (boundaryObjectInterop) ensureObjectRuntime(ctx);
     const nativeIdx = ensureIntegrityPredicate(ctx, arg0, method);
     flushLateImportShifts(ctx, fctx);
-    const boundaryIdx = boundaryObjectInterop
-      ? ctx.funcMap.get(
-          method === "isFrozen"
-            ? "__boundary_object_is_frozen"
-            : method === "isSealed"
-              ? "__boundary_object_is_sealed"
-              : "__boundary_object_is_extensible",
-        )
-      : undefined;
-    if (nativeIdx !== undefined && boundaryIdx !== undefined) {
-      const boundaryResultLocal = allocTempLocal(fctx, { kind: "i32" });
-      fctx.body.push({ op: "local.get", index: objLocal });
-      fctx.body.push({ op: "call", funcIdx: boundaryIdx });
-      fctx.body.push({ op: "local.tee", index: boundaryResultLocal });
-      fctx.body.push({ op: "i32.eqz" });
-      fctx.body.push({
-        op: "if",
-        blockType: { kind: "val", type: { kind: "i32" } },
-        then: [
-          { op: "local.get", index: objLocal },
-          { op: "call", funcIdx: nativeIdx },
-        ],
-        else: [{ op: "local.get", index: boundaryResultLocal }, { op: "i32.const", value: 1 }, { op: "i32.sub" }],
-      });
-      releaseTempLocal(fctx, boundaryResultLocal);
-      releaseTempLocal(fctx, objLocal);
-      return { kind: "i32" };
-    }
     fctx.body.push({ op: "local.get", index: objLocal });
     if (nativeIdx !== undefined) fctx.body.push({ op: "call", funcIdx: nativeIdx });
     else {
@@ -1948,37 +1910,8 @@ export function compileBuiltinStaticCall(
       // Use the actual JS Object.freeze/seal/preventExtensions via host import
       const importName =
         method === "freeze" ? "__object_freeze" : method === "seal" ? "__object_seal" : "__object_preventExtensions";
-      if (boundaryObjectInterop) ensureObjectRuntime(ctx);
       const hostIdx = ensureLateImport(ctx, importName, [{ kind: "externref" }], [{ kind: "externref" }]);
       flushLateImportShifts(ctx, fctx);
-      const boundaryIdx = boundaryObjectInterop
-        ? ctx.funcMap.get(
-            method === "freeze"
-              ? "__boundary_object_freeze"
-              : method === "seal"
-                ? "__boundary_object_seal"
-                : "__boundary_object_prevent_extensions",
-          )
-        : undefined;
-
-      if (hostIdx !== undefined && boundaryIdx !== undefined) {
-        const boundaryResultLocal = allocTempLocal(fctx, { kind: "externref" });
-        fctx.body.push({ op: "local.get", index: objLocal });
-        fctx.body.push({ op: "call", funcIdx: boundaryIdx });
-        fctx.body.push({ op: "local.tee", index: boundaryResultLocal });
-        fctx.body.push({ op: "ref.is_null" });
-        fctx.body.push({
-          op: "if",
-          blockType: { kind: "val", type: { kind: "externref" } },
-          then: [
-            { op: "local.get", index: objLocal },
-            { op: "call", funcIdx: hostIdx },
-          ],
-          else: [{ op: "local.get", index: boundaryResultLocal }],
-        });
-        releaseTempLocal(fctx, boundaryResultLocal);
-        return { kind: "externref" };
-      }
       // (#5316) §20.1.2.19 steps 3-4: `Object.preventExtensions(O)` THROWS when
       // `O.[[PreventExtensions]]()` reports false, and returns O — not the
       // status. For an ordinary receiver the native helper's answer is the
@@ -3941,12 +3874,6 @@ export function compileBuiltinStaticCall(
     }
     const argType = compileExpression(ctx, fctx, entriesArg, { kind: "externref" });
     if (argType && argType.kind !== "externref") coerceType(ctx, fctx, argType, { kind: "externref" });
-    // (#5205) The host handler must decode the compiled entries vec (and each
-    // compiled pair) through the module's exported `__vec_len` / `__vec_get`.
-    // At module top level those exports do not exist yet — the `start` section
-    // runs inside `WebAssembly.instantiate` — so ask for #5193's funcref
-    // self-registration prologue on `__module_init`.
-    ctx.needsInitMarshalHelpers = true;
     const funcIdx = ensureLateImport(ctx, "__object_fromEntries", [{ kind: "externref" }], [{ kind: "externref" }]);
     flushLateImportShifts(ctx, fctx);
     if (funcIdx !== undefined) {
@@ -4097,7 +4024,7 @@ export function compileBuiltinStaticCall(
     propAccess.expression.text === "Proxy" &&
     propAccess.name.text === "revocable"
   ) {
-    ensureNativeProxyRuntime(ctx);
+    ensureObjectRuntime(ctx);
     ctx.proxyRevocableSite = true; // (#5196 R3-4) arm the revoker metadata arms
     const compileProxyInput = (arg: ts.Expression | undefined): void => {
       if (arg === undefined) {

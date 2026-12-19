@@ -29,8 +29,8 @@ import { emitStrFlattenHelpers, emitStrToUtf8Helper } from "./native-strings-cor
 import { emitStrConcatHelpers, emitStrCompareHelpers, emitStrSliceCharHelpers } from "./native-strings-basics.js";
 import { allocLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
-import { hostFreeEnvironment, inModuleStdoutSink, jsValueBoundary } from "./context/types.js";
-import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3) stable-regime minting
+import { inModuleStdoutSink } from "./context/types.js";
+import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3) stable-regime minting
 import { ensureLateImport, flushLateImportShifts } from "./expressions/late-imports.js";
 import { emitNativeNumberFormat } from "./number-format-native.js";
 import { bigIntToStringIdx } from "./bigint-string-context.js";
@@ -1137,79 +1137,6 @@ export function ensureStrToCharVecHelper(ctx: CodegenContext): { funcIdx: number
   return { funcIdx, vecTypeIdx: nstrVecTypeIdx };
 }
 
-/**
- * (#3912) Can the `__str_to_extern` / `__str_from_extern` bridge be emitted in
- * this module at all?
- *
- * ## Why this is NOT `ctx.nativeStrings`
- *
- * The bridge is the only way to convert between a WasmGC `$AnyString` and a
- * REAL JS string, and it does that by copying UTF-16 code units through linear
- * memory using three **JS-host imports** — `__str_from_mem`, `__str_to_mem`,
- * `__str_extern_len` (see `ensureNativeStringExternBridge` below). There is no
- * pure-Wasm way to manufacture a JS string, so the bridge is *inherently*
- * host-dependent even though it is part of the NATIVE string subsystem.
- *
- * That makes "strings are native here" (`ctx.nativeStrings`) exactly the wrong
- * question — it is true in six lanes, three of which have no usable host:
- *
- *     nativeStrings = fast || wasi || standalone || strictNoHostImports || utf8Storage
- *
- * `wasi` / `standalone` have no JS runtime at all, and `strictNoHostImports`
- * has one but **forbids** host imports — the strict gate DROPS them, and
- * because `ensureNativeStringExternBridge` bakes the three funcidxs into
- * compiled helper bodies before the drop, the result is not a clean refusal but
- * a hard `absoluteFuncIndex: unresolved call target` codegen error.
- *
- * So the real question is "is there a JS host AND are host imports allowed?".
- * Callers that can degrade (hand the host an externref some other way, or skip
- * the marshal) MUST consult this first.
- *
- * ## Known pre-existing violation, deliberately not fixed here
- *
- * `console.log(<string>)` reaches the bridge unguarded, so it already fails to
- * compile under `strictNoHostImports` on `main` today with this exact error
- * (verified directly). Fixing that needs a decision about what `console.log`
- * should *do* with no host — it cannot both refuse to marshal and still call
- * the host console — so it is left alone rather than guessed at. This predicate
- * exists so that decision has a name to hang on.
- */
-export function hostStringBridgeUsable(ctx: CodegenContext): boolean {
-  return !hostFreeEnvironment(ctx) && !ctx.strictNoHostImports; // (#6685) environment, not regime
-}
-
-/**
- * (#6879) Grow the bridge's scratch memory to hold `len` UTF-16 code units
- * before a copy. The memory starts at one page, so any string over 32,767 code
- * units trapped out of bounds in the Wasm copy loop (the host side already
- * refused the oversize write silently) — acorn's perf lane passes its own
- * 230 KB bundle. `scratch` is an i32 local the caller overwrites afterwards.
- * Only where a JS host serves the bridge; the host-free lanes keep their bytes.
- */
-function growStrMemFor(ctx: CodegenContext, lenLocal: number, scratch: number): Instr[] {
-  if (!hostStringBridgeUsable(ctx)) return [];
-  return [
-    // scratch = ceil(len * 2 / 64 KiB) - memory.size ; if (scratch > 0) memory.grow(scratch)
-    { op: "local.get", index: lenLocal },
-    { op: "i32.const", value: 1 },
-    { op: "i32.shl" },
-    { op: "i32.const", value: 0xffff },
-    { op: "i32.add" },
-    { op: "i32.const", value: 16 },
-    { op: "i32.shr_u" },
-    { op: "memory.size" },
-    { op: "i32.sub" },
-    { op: "local.tee", index: scratch },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [{ op: "local.get", index: scratch }, { op: "memory.grow" }, { op: "drop" }],
-    },
-  ];
-}
-
 export function ensureNativeStringExternBridge(ctx: CodegenContext): void {
   ensureNativeStringHelpers(ctx);
   if (ctx.nativeStrExternBridgeEmitted) return;
@@ -1298,7 +1225,6 @@ export function ensureNativeStringExternBridge(ctx: CodegenContext): void {
       { op: "local.get", index: FLAT_LOCAL },
       { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
       { op: "local.set", index: 3 },
-      ...growStrMemFor(ctx, 1, 2),
       { op: "i32.const", value: 0 },
       { op: "local.set", index: 2 },
       {
@@ -1361,7 +1287,6 @@ export function ensureNativeStringExternBridge(ctx: CodegenContext): void {
       { op: "local.get", index: 0 },
       { op: "call", funcIdx: externLenIdx },
       { op: "local.set", index: 1 },
-      ...growStrMemFor(ctx, 1, 3),
       { op: "local.get", index: 0 },
       { op: "i32.const", value: 0 },
       { op: "call", funcIdx: toMemIdx },
@@ -1415,43 +1340,6 @@ export function ensureNativeStringExternBridge(ctx: CodegenContext): void {
       body,
       exported: false,
     });
-  }
-}
-
-/**
- * Expose the existing native-string extern bridge only when a user export has
- * a source-level string at the JS boundary. Internal string semantics keep the
- * helpers private; the JS adapter calls these exports to preserve primitive
- * string values while object and array results remain live views.
- */
-export function ensureNativeStringBoundaryBridge(ctx: CodegenContext): void {
-  // (#6686) boundary question, not provider: the regime in a JS env marshals too
-  if (!jsValueBoundary(ctx) || ctx.strictNoHostImports) return;
-  ensureNativeStringExternBridge(ctx);
-  if (!ctx.funcMap.has("__str_is_native")) {
-    const typeIdx = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "i32" }]);
-    const funcIdx = mintDefinedFunc(ctx);
-    ctx.funcMap.set("__str_is_native", funcIdx);
-    pushDefinedFunc(ctx, funcIdx, {
-      name: "__str_is_native",
-      typeIdx,
-      locals: [],
-      body: [
-        { op: "local.get", index: 0 },
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: ctx.anyStrTypeIdx },
-      ],
-      exported: true,
-    });
-  }
-  for (const name of ["__str_to_extern", "__str_from_extern", "__str_is_native"] as const) {
-    const funcIdx = ctx.funcMap.get(name);
-    if (funcIdx === undefined) continue;
-    const func = definedFuncAt(ctx, funcIdx);
-    if (func) func.exported = true;
-    if (!ctx.mod.exports.some((entry) => entry.name === name)) {
-      ctx.mod.exports.push({ name, desc: { kind: "func", index: funcIdx } });
-    }
   }
 }
 

@@ -33,7 +33,7 @@ import {
 } from "../../checker/type-mapper.js";
 import { memberKeyForProperty } from "../../checker/well-known-symbol-keys.js";
 import type { Instr, ValType } from "../../ir/types.js";
-import { compileHostFreeCryptoCall, isHostFreeCryptoCall, marshalRegimeCryptoUuid } from "./standalone-crypto.js";
+import { compileHostFreeCryptoCall, isHostFreeCryptoCall } from "./standalone-crypto.js";
 import { tryStandaloneQueueMicrotaskCall } from "./standalone-queue-microtask.js";
 import {
   emitRefusedDynamicFunction,
@@ -243,7 +243,6 @@ function emitDynamicCallDispatch(
   return isBareCall ? emitBareCallReceiverReset(ctx, fctx, dispatch, { kind: "externref" }) : dispatch;
 }
 import type { ClosureInfo, CodegenContext, FunctionContext } from "../context/types.js";
-import { jsValueBoundary } from "../context/types.js";
 import { isGlobalEvalIdentifier } from "./global-builtin-identifier.js";
 import {
   addFuncType,
@@ -496,12 +495,6 @@ import {
 import { reshapeSloppyPrimitiveThisArg } from "./sloppy-this-toobject.js"; // (#4246)
 import { planInlinedReceiver, releaseInlinedReceiver } from "./inlined-call-receiver.js"; // (#4246)
 import { seedBoundFunctionMetaOnStack } from "../bound-fn-meta.js"; // (#4562/#4563) §20.2.3.2 steps 5-11
-import {
-  buildHostCallFallbackArm,
-  composeHostCallFallback,
-  ensureHostCallFallbackImports,
-  planHostCallFallback,
-} from "./host-call-fallback.js";
 import { analyzeTdzAccessByPos, emitLocalTdzCheck, emitStaticTdzThrow } from "./identifiers.js";
 import {
   emitUndefined,
@@ -3660,7 +3653,6 @@ function outlinedDynamicCallHelper(ctx: CodegenContext, key: string, plan: Inlin
 function inlineDynamicDispatchKey(ctx: CodegenContext, plan: InlineDynamicDispatchPlan): string {
   return [
     plan.arity,
-    plan.allowHostBoundaryFallback,
     plan.proxyArm !== undefined,
     plan.boundArm !== undefined,
     plan.applyFallback !== undefined,
@@ -3670,7 +3662,6 @@ function inlineDynamicDispatchKey(ctx: CodegenContext, plan: InlineDynamicDispat
     plan.undefinedIdx !== undefined,
     plan.undefinedSingletonPad !== undefined,
     plan.isUndefinedIdx !== undefined,
-    plan.unwrapForWasmIdx !== undefined,
     (ctx as unknown as { __funcRefWrapperRootTypeIdx?: number }).__funcRefWrapperRootTypeIdx ?? -1,
     plan.candidates
       .map((c) =>
@@ -3685,8 +3676,6 @@ function inlineDynamicDispatchKey(ctx: CodegenContext, plan: InlineDynamicDispat
 /** Everything `buildInlineDynamicDispatch` reads besides the callee/argument locals. */
 interface InlineDynamicDispatchPlan {
   arity: number;
-  allowHostBoundaryFallback: boolean;
-  hostCallPlan: ReturnType<typeof planHostCallFallback>;
   candidates: { structTypeIdx: number; info: ClosureInfo }[];
   applyFallback: ReturnType<typeof reserveDynamicApplyFallback> | undefined;
   variadicArm: CodegenContext["variadicBuiltinClosure"];
@@ -3698,7 +3687,6 @@ interface InlineDynamicDispatchPlan {
   boxNumberIdx: number;
   unboxNumberIdx: number;
   isUndefinedIdx: number | undefined;
-  unwrapForWasmIdx: number | undefined;
 }
 
 export function tryEmitInlineDynamicCall(
@@ -3706,7 +3694,6 @@ export function tryEmitInlineDynamicCall(
   fctx: FunctionContext,
   expr: ts.CallExpression,
   isKnownVariable: boolean,
-  allowHostBoundaryFallback = true,
 ): InnerResult | null {
   if (!isKnownVariable) return null;
 
@@ -3728,7 +3715,6 @@ export function tryEmitInlineDynamicCall(
   ensureFuncValueWrappersRegistered(ctx, expr.getSourceFile());
 
   const arity = expr.arguments.length;
-  const hostCallPlan = planHostCallFallback(arity);
 
   // Pre-filter candidates: formal-param count must be able to satisfy the
   // call arity (>= arity — missing trailing args are padded with `undefined`,
@@ -3916,21 +3902,8 @@ export function tryEmitInlineDynamicCall(
   // the exact Wasm-closure arm still needs to deliver the f64 undefined
   // sentinel / typed-null default marker. Native-first targets route this name
   // to the in-Wasm object runtime, so the check does not create a host import.
-  if (needsProvidedUndefinedCheck || (jsValueBoundary(ctx) && allowHostBoundaryFallback)) {
+  if (needsProvidedUndefinedCheck) {
     ensureLateImport(ctx, "__extern_is_undefined", [{ kind: "externref" }], [{ kind: "i32" }]);
-  }
-  if (jsValueBoundary(ctx) && allowHostBoundaryFallback) {
-    ensureHostCallFallbackImports(ctx, hostCallPlan);
-  }
-  const needsHostFacadeUnwrap =
-    ctx.targetProfile.environment === "javascript" &&
-    candidates.some((candidate) =>
-      candidate.info.paramTypes.some(
-        (param) => param.kind === "externref" || param.kind === "ref" || param.kind === "ref_null",
-      ),
-    );
-  if (needsHostFacadeUnwrap) {
-    ensureLateImport(ctx, "__unwrap_for_wasm", [{ kind: "externref" }], [{ kind: "externref" }]);
   }
   const undefinedIdx = ensureGetUndefined(ctx);
   const undefinedSingletonPad = undefinedIdx === undefined ? undefinedExternInstrs(ctx) : undefined;
@@ -3962,14 +3935,8 @@ export function tryEmitInlineDynamicCall(
   let boxNumberIdx = ctx.funcMap.get("__box_number");
   let unboxNumberIdx = ctx.funcMap.get(UNBOX_NUMBER);
   let isUndefinedIdx = ctx.funcMap.get("__extern_is_undefined");
-  let unwrapForWasmIdx = ctx.funcMap.get("__unwrap_for_wasm");
   let isCallableIdx = ctx.funcMap.get("__is_callable");
-  if (
-    boxNumberIdx === undefined ||
-    unboxNumberIdx === undefined ||
-    (needsHostFacadeUnwrap && unwrapForWasmIdx === undefined)
-  )
-    return null;
+  if (boxNumberIdx === undefined || unboxNumberIdx === undefined) return null;
 
   // (#3031) Materialize the Proxy [[Call]] pieces while the gate is live. The
   // object/proxy runtime registers DEFINED functions only (no import → no index
@@ -4076,13 +4043,8 @@ export function tryEmitInlineDynamicCall(
   boxNumberIdx = ctx.funcMap.get("__box_number");
   unboxNumberIdx = ctx.funcMap.get(UNBOX_NUMBER);
   isUndefinedIdx = ctx.funcMap.get("__extern_is_undefined");
-  unwrapForWasmIdx = ctx.funcMap.get("__unwrap_for_wasm");
   isCallableIdx = ctx.funcMap.get("__is_callable");
-  if (
-    boxNumberIdx === undefined ||
-    unboxNumberIdx === undefined ||
-    (needsHostFacadeUnwrap && unwrapForWasmIdx === undefined)
-  ) {
+  if (boxNumberIdx === undefined || unboxNumberIdx === undefined) {
     // The helpers existed at the first capture; funcMap entries are shifted,
     // never removed, so this cannot happen — bail defensively if it ever does
     // (callee/args are all consumed into locals, the stack is empty here).
@@ -4124,8 +4086,6 @@ export function tryEmitInlineDynamicCall(
 
   const plan: InlineDynamicDispatchPlan = {
     arity,
-    allowHostBoundaryFallback,
-    hostCallPlan,
     candidates,
     applyFallback,
     variadicArm,
@@ -4137,7 +4097,6 @@ export function tryEmitInlineDynamicCall(
     boxNumberIdx,
     unboxNumberIdx,
     isUndefinedIdx,
-    unwrapForWasmIdx,
   };
   // (#1058) The ladder depends only on the plan, never on the call site. A large
   // program (TypeScript's visitor table) reaches it from thousands of sites with
@@ -4168,8 +4127,6 @@ function buildInlineDynamicDispatch(
 ): Instr[] {
   const {
     arity,
-    allowHostBoundaryFallback,
-    hostCallPlan,
     candidates,
     applyFallback,
     variadicArm,
@@ -4181,7 +4138,6 @@ function buildInlineDynamicDispatch(
     boxNumberIdx,
     unboxNumberIdx,
     isUndefinedIdx,
-    unwrapForWasmIdx,
   } = plan;
 
   // Build dispatch chain (innermost = default, outermost = first).
@@ -4191,32 +4147,6 @@ function buildInlineDynamicDispatch(
   // Finalize-time default; exact inline arms remain preferred.
   if (applyFallback !== undefined) {
     dispatch = buildDynamicApplyFallback(fctx, applyFallback, argLocals, anyLocal, undefinedIdx, undefinedSingletonPad);
-  }
-
-  // (#3335) HOST-lane default arm: dispatch through `__call_function` instead
-  // of silently producing `undefined`. A dynamic callee that is NOT a wasm
-  // closure struct is routinely a HOST function value — the canonical shape is
-  // the test262 TypedArray harness: `argFactory.bind(undefined, ctor)` returns
-  // a host bound function, which then flows through an any-typed closure param
-  // (`makeCtorArg`) and gets CALLED here. The bare `ref.null.extern` default
-  // dropped that call on the floor: `new TA(makeCtorArg([...]))` constructed
-  // from `null` → a LENGTH-0 host TypedArray → `.set()` threw the host
-  // RangeError "offset is out of bounds", which the #3189 ratchet and the
-  // poison classifier bin as an UNCATCHABLE oob trap (the 45→51 baseline flap,
-  // six BigInt `TypedArray.prototype.set` files). `__call_function` invokes a
-  // real host callable with the saved args (marshalled per #1712) and throws
-  // the spec TypeError for non-callables (§7.3.14 Call → IsCallable false),
-  // so the failure mode is deterministic and catchable. Standalone/WASI have
-  // no host: they keep the legacy null default (their callable shapes are the
-  // dedicated proxy/bound/ta-ctor arms above).
-  if (jsValueBoundary(ctx) && allowHostBoundaryFallback) {
-    // Imports were ensured (and flushed) before box/unbox indices were captured.
-    // (#4313) A bare call's `thisArg` is `undefined`, not a null externref, so it
-    // is materialized here and handed to the helper rather than hardcoded there.
-    const bareCallThisArg: Instr[] = [];
-    pushDynamicUndefinedExternref(bareCallThisArg, undefinedIdx, undefinedSingletonPad);
-    const hostArm = buildHostCallFallbackArm(ctx, fctx, hostCallPlan, anyLocal, argLocals, bareCallThisArg);
-    dispatch = composeHostCallFallback(applyFallback && dispatch, hostArm, anyLocal) ?? dispatch;
   }
 
   // (#2933) Variadic builtin value-closure arm — INNERMOST (just above the
@@ -4364,17 +4294,7 @@ function buildInlineDynamicDispatch(
       } else if (pType.kind === "i32") {
         callBody.push({ op: "call", funcIdx: unboxNumberIdx });
         callBody.push({ op: "i32.trunc_sat_f64_s" });
-      } else if (pType.kind === "externref") {
-        // The saved value is already an externref, but it may be a host mirror
-        // for a compiled vec. Reconcile same-length host/compiled mutations
-        // before handing the value to an extern consumer (for example
-        // node:crypto hashing a Uint8Array assembled in Wasm).
-        if (unwrapForWasmIdx !== undefined) callBody.push({ op: "call", funcIdx: unwrapForWasmIdx });
       } else if (pType.kind === "ref") {
-        // A compiled GC value may be represented by a host facade in this
-        // dynamic lane. Recover the underlying value before preserving the
-        // existing vec materialization and concrete cast behavior.
-        if (unwrapForWasmIdx !== undefined) callBody.push({ op: "call", funcIdx: unwrapForWasmIdx });
         const vecMaterializerIdx = vecFromExternFuncIdx(ctx, pType.typeIdx);
         if (vecMaterializerIdx !== undefined) {
           callBody.push({ op: "call", funcIdx: vecMaterializerIdx });
@@ -4402,20 +4322,17 @@ function buildInlineDynamicDispatch(
               return vecMaterializerIdx === undefined
                 ? [
                     { op: "local.get", index: argLocals[i]! } as Instr,
-                    ...(unwrapForWasmIdx === undefined ? [] : ([{ op: "call", funcIdx: unwrapForWasmIdx }] as Instr[])),
                     { op: "any.convert_extern" } as Instr,
                     { op: "ref.cast_null", typeIdx: pType.typeIdx } as Instr,
                   ]
                 : [
                     { op: "local.get", index: argLocals[i]! } as Instr,
-                    ...(unwrapForWasmIdx === undefined ? [] : ([{ op: "call", funcIdx: unwrapForWasmIdx }] as Instr[])),
                     { op: "call", funcIdx: vecMaterializerIdx } as Instr,
                   ];
             })(),
           });
         } else {
           const vecMaterializerIdx = vecFromExternFuncIdx(ctx, pType.typeIdx);
-          if (unwrapForWasmIdx !== undefined) callBody.push({ op: "call", funcIdx: unwrapForWasmIdx });
           if (vecMaterializerIdx !== undefined) {
             callBody.push({ op: "call", funcIdx: vecMaterializerIdx });
           } else {
@@ -8509,7 +8426,6 @@ function compileCallExpression(
           flushLateImportShifts(ctx, fctx);
           if (idx !== undefined) {
             fctx.body.push({ op: "call", funcIdx: idx });
-            return marshalRegimeCryptoUuid(ctx, fctx) ?? { kind: "externref" }; // (#6749)
           } else {
             fctx.body.push({ op: "ref.null.extern" });
           }
