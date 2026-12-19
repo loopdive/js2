@@ -2,7 +2,7 @@
 /**
  * #8176 — the Prepared-path closure gate (`scripts/check-prepared-closure.mjs`) fires on a synthetic `src/` tree:
  * a value import that reaches `src/codegen/` fails and names the chain, a type-only import does not, and the Linear
- * backend is reachable only through its listed modules. The last row runs the gate on the real tree.
+ * backend is reachable only through its listed modules. Every import that enters codegen is reported, a dynamic one too. The last row runs the gate on the real tree.
  */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -51,6 +51,21 @@ describe("#8176 Prepared-path closure gate", () => {
     expect(output).toContain("loads 2 legacy module(s) through 1 import(s)");
     expect(output).toContain("compiler/driver.ts\n    -> ir/lower.ts\n    -> codegen/names.ts");
     expect(output).not.toContain("-> codegen/deep.ts");
+  });
+
+  it("reports every import that enters codegen, dynamic ones included", () => {
+    const { status, output } = gate({
+      "compiler/driver.ts": `import "../ir/a.js";\nexport const run = () => import("../ir/b.js");\n`,
+      "ir/a.ts": `import { shared } from "../codegen/shared.js";\nexport const a = shared;\n`,
+      "ir/b.ts": `import { shared } from "../codegen/shared.js";\nexport const b = () => import("../codegen/late.js");\n`,
+      "codegen/shared.ts": `export const shared = 1;\n`,
+      "codegen/late.ts": `export const late = 1;\n`,
+    });
+    expect(status).toBe(1);
+    expect(output).toContain("loads 2 legacy module(s) through 3 import(s)");
+    expect(output).toContain("-> ir/a.ts\n    -> codegen/shared.ts");
+    expect(output).toContain("-> ir/b.ts\n    -> codegen/shared.ts");
+    expect(output).toContain("-> ir/b.ts\n    -> codegen/late.ts");
   });
 
   it("admits the Linear backend only through its listed modules", () => {

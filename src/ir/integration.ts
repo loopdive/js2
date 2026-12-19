@@ -160,8 +160,8 @@ import {
   IR_NATIVE_MAP_GET_NUM_FN,
   IR_NATIVE_MAP_NEW_FN,
   IR_NATIVE_MAP_SET_NUM_FN,
-  VEC_ELEM_SET_PREFIX,
-} from "../shared/contracts/ordinary-helper-names.js";
+} from "../shared/contracts/native-map-adapters.js";
+import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
 import { ensureIrNativePromiseDelayProvider } from "../codegen/ir-native-promise-delay.js";
 import { ensureIrNativePromiseAllProvider } from "../codegen/ir-native-async-runtime.js";
 import {

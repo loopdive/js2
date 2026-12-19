@@ -47,7 +47,7 @@ import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
 
-import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../shared/contracts/ordinary-helper-names.js";
+import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../shared/contracts/number-remainder-helpers.js";
 
 /**
  * Ensure the `__fmod` helper function exists in the module and return its

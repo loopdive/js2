@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
 import { staticIntegerRange } from "./analysis/static-numeric-range.js";
-import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../shared/contracts/ordinary-helper-names.js";
+import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../shared/contracts/number-remainder-helpers.js";
 import { ts } from "../ts-api.js";
 import { peelExpr } from "./analysis/i32-slots.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
 import { readEnv } from "../env.js";
-
-export { FMOD_FN };
 
 // Small/indexing divisors (`% 3`, `% 4`, `% 10000`) normally fail an early
 // magnitude check, so retain #4150's integral-first helper for them. Large

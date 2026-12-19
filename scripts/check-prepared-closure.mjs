@@ -31,7 +31,10 @@ import { buildGraph } from "./check-import-cycles.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The Prepared path's entry modules: the driver transaction and its public presentation. */
+/**
+ * The Prepared path's entry modules: the driver transaction and its public presentation. The presentation imports
+ * the driver today; both are named so the gate does not depend on that.
+ */
 const ROOTS = ["compiler/ir-program-driver.ts", "compiler/ir-program-presentation.ts"];
 
 const FORBIDDEN_PREFIXES = ["codegen/"];
@@ -70,6 +73,15 @@ function chain(reachedFrom, file) {
   return out;
 }
 
+/** Every import of a module in `violations` by a closure module outside it: the edges a fix has to cut. */
+function entryImports(adj, reachedFrom, violations) {
+  const inside = new Set(violations);
+  return [...reachedFrom.keys()]
+    .filter((importer) => !inside.has(importer))
+    .sort()
+    .flatMap((importer) => (adj.get(importer) ?? []).filter((to) => inside.has(to)).map((to) => [importer, to]));
+}
+
 function main() {
   const argv = process.argv.slice(2);
   const srcDir = resolve(REPO_ROOT, values(argv, "--src")[0] ?? "src");
@@ -102,16 +114,19 @@ function main() {
   }
 
   if (violations.length === 0) {
-    console.log(`prepared-closure gate: OK — ${reachedFrom.size} modules, none under src/codegen/`);
+    console.log(
+      `prepared-closure gate: OK — ${reachedFrom.size} modules, none under src/codegen/, ` +
+        `${LINEAR_ALLOWED.size} listed under src/codegen-linear/`,
+    );
     return;
   }
-  // A module reached only through another violation is a consequence, not a cause: report the entry points.
-  const entries = violations.filter((file) => !violations.includes(reachedFrom.get(file)));
+  // What a violation imports in turn is a consequence, not a cause: report the imports that enter the set.
+  const entries = entryImports(adj, reachedFrom, violations);
   console.error(
     `prepared-closure gate: FAILED — the Prepared path loads ${violations.length} legacy module(s) ` +
       `through ${entries.length} import(s):`,
   );
-  for (const file of entries) console.error(`  ${chain(reachedFrom, file).join("\n    -> ")}`);
+  for (const [importer, to] of entries) console.error(`  ${[...chain(reachedFrom, importer), to].join("\n    -> ")}`);
   console.error(
     "Move what the path needs below both sides (src/shared/, src/ir/) instead of importing codegen. " +
       "See the header of scripts/check-prepared-closure.mjs.",

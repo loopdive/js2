@@ -34,12 +34,10 @@ import {
   IR_DYN_CALL_ARGUMENT_FN,
   IR_DYN_CALL_BOX_FN,
   IR_DYN_CALL_VALUE_FN,
-} from "../shared/contracts/dynamic-call-helpers.js";
-import {
   IR_DYN_METHOD_CALL_0_FN,
   IR_DYN_METHOD_CALL_1_FN,
   IR_DYN_STRING_REPLACE_FN,
-} from "../shared/contracts/ordinary-helper-names.js";
+} from "../shared/contracts/dynamic-call-helpers.js";
 
 export type IrDynamicRuntimeNeed =
   | "add"

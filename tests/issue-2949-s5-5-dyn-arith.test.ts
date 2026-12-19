@@ -43,7 +43,7 @@ import { mintDefinedFunc, pushDefinedFunc } from "../src/codegen/func-space.js";
 import { addFuncType } from "../src/codegen/registry/types.js";
 import type { CodegenContext } from "../src/codegen/context/types.js";
 import { ensureFmod } from "../src/codegen/fmod.js";
-import { FMOD_FN } from "../src/shared/contracts/ordinary-helper-names.js";
+import { FMOD_FN } from "../src/shared/contracts/number-remainder-helpers.js";
 // #3954 phase 1 — `IrType`'s dynamic leaf carries an opaque TagId, so a
 // refinement is named through the JS tag domain, not the enum.
 import { analyzeSource } from "../src/checker/index.js";

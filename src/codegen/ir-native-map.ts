@@ -45,7 +45,7 @@ import {
   IR_NATIVE_MAP_GET_NUM_FN,
   IR_NATIVE_MAP_NEW_FN,
   IR_NATIVE_MAP_SET_NUM_FN,
-} from "../shared/contracts/ordinary-helper-names.js";
+} from "../shared/contracts/native-map-adapters.js";
 
 /** `name` is one of the adapters {@link ensureIrNativeMapAdapters} defines. */
 export function isNativeMapCarrierAdapter(name: string): boolean {

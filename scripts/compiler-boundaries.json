@@ -3063,7 +3063,17 @@
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/ordinary-helper-names.ts",
+      "path": "src/shared/contracts/native-map-adapters.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/number-remainder-helpers.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/vector-store-helper.ts",
       "state": "clean",
       "layer": "foundation"
     },

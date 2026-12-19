@@ -11,7 +11,8 @@
  * compiler precompiles, not hand-assembly.
  *
  * Two-stage split (why it's cheap):
- *   1. `buildBuiltinIr` — parse + from-ast + verify + passes. The
+ *   1. `buildSelfHostedIr` (`../ir/self-hosted-ir.ts`, the context-free half,
+ *      #8176) — parse + from-ast + verify + passes. The
  *      resulting `IrFunction` is CONTEXT-INDEPENDENT (all cross-function
  *      references are symbolic `IrFuncRef`s by name — spec #1131 §1.2),
  *      so it is memoized once per process and shared across compilations.
@@ -70,7 +71,7 @@ import { isIntrinsicId } from "../ir/intrinsics.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { ensureNativeCharCodeAtHelper, NATIVE_CHARCODEAT_FN } from "./char-code-at-helpers.js";
 import { ensureVecElemSet, ensureVecElemSetForElement } from "./vec-elem-set.js";
-import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/ordinary-helper-names.js";
+import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../ir/lower.js";
 import { mathLibraryDef, NATIVE_STRINGS_FROMAST_RESOLVER, providerAttachedIr } from "../ir/self-hosted-ir.js";
 import type { MathSourceFunction } from "../stdlib/math/index.js";
@@ -78,8 +79,6 @@ import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, nativeStrHelperHandle, pushDefinedFunc } from "./func-space.js";
 import { ensureExnTag } from "./registry/imports.js";
-
-export type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 
 /**
  * (#3256) Build-time from-ast resolver for `dialect: "native-strings"` defs,

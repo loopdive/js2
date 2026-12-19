@@ -35,7 +35,8 @@ import { irVal, type IrType } from "../ir/nodes.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType, getOrRegisterArrayType } from "./registry/types.js";
-import { emitSelfHostedFunc, type SelfHostedFuncDef } from "./stdlib-selfhost.js";
+import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
+import { emitSelfHostedFunc } from "./stdlib-selfhost.js";
 import { timsortKernelDefs, type SortElemKind } from "../stdlib/array-sort.js";
 
 const L = (i: number): Instr => ({ op: "local.get", index: i });

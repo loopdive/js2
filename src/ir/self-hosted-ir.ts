@@ -7,7 +7,7 @@
  */
 import { buildSelfHostedIrBody } from "../frontend/builtins/build-ir.js";
 import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
-import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/ordinary-helper-names.js";
+import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
 import type { MathSourceFunction } from "../stdlib/math/index.js";
 import type { WasmFunction } from "../wasm/model/module-records.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
@@ -45,14 +45,6 @@ function selfHostedCalleeRef(name: string) {
 }
 
 /**
- * (#3256) The native-mode string-method decision table the stdlib string
- * sources are allowed to use. Deliberately a SUBSET of integration.ts's
- * `stringMethodPlan` (only the methods the family's sources need), and
- * context-free: every entry bakes only symbolic func names + index reps.
- * Unknown methods return null, which from-ast surfaces as a loud build
- * error — the same scope-guard discipline as the pilot's throwing resolver.
- */
-/**
  * The string-method helpers the self-hosted defs lower through: the guarded
  * `charCodeAt` (#3156, materialized on demand by the driver's resolveFunc) and
  * `__str_substring`, which clamps both i32 indices to [0, len]. Every other
@@ -60,6 +52,14 @@ function selfHostedCalleeRef(name: string) {
  */
 const SELF_HOST_STRING_HELPERS: ReadonlySet<string> = new Set([NATIVE_CHARCODEAT_FN, "__str_substring"]);
 
+/**
+ * (#3256) The native-mode string-method decision table the stdlib string
+ * sources are allowed to use. Deliberately a SUBSET of integration.ts's
+ * `stringMethodPlan` (only the methods the family's sources need), and
+ * context-free: every entry bakes only symbolic func names + index reps.
+ * Unknown methods return null, which from-ast surfaces as a loud build
+ * error — the same scope-guard discipline as the pilot's throwing resolver.
+ */
 export const NATIVE_STRINGS_FROMAST_RESOLVER: IrFromAstResolver = {
   // (#2955 slices 3/4) The de-polymorphed from-ast arms consult these
   // resolver-owned predicates instead of `nativeStrings()`. This build
@@ -106,7 +106,7 @@ const SELF_HOSTED_SOURCE_ID = createIrSourceId({
 });
 
 /** Stable non-source artifact ID for one self-hosted runtime-support role. */
-export function createSelfHostedIrUnitId(role: string): IrUnitId {
+function createSelfHostedIrUnitId(role: string): IrUnitId {
   if (role.length === 0) throw new Error("stdlib-selfhost: artifact role must not be empty");
   return createDerivedIrUnitId({
     parentId: SELF_HOSTED_SOURCE_ID,

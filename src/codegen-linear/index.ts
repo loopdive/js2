@@ -40,8 +40,8 @@ import {
   addSetRuntime,
   addStringRuntime,
   addUint8ArrayRuntime,
-  FMOD_FN,
 } from "./runtime.js";
+import { FMOD_FN } from "../shared/contracts/number-remainder-helpers.js";
 import {
   finalizeLinkedDataImage,
   LINKED_ARENA_DEFAULT_CHUNK_BYTES,
