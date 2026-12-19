@@ -16,7 +16,8 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
-import { TO_OBJECT, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
   CARRIER,
@@ -38,6 +39,7 @@ import {
   type ProxyArms,
 } from "./dynamic-member-access.js";
 import {
+  IS_OBJECT,
   MEMBER_ACCESS_ARM,
   article,
   holdsFamily,
@@ -343,19 +345,7 @@ function proxyStatic(
       return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, trap, proxy, [], s), r);
     case "preventExtensions":
       // §20.1.2.18 step 3: a `false` answer is the TypeError.
-      return (r) => {
-        const done = b.fresh();
-        return [
-          ...proxies.internal(instr, trap, proxy, [], done),
-          b.branch(
-            done,
-            (s) => [carried(proxy, s)],
-            (s) => typeErrorAnswer(b, instr, "'preventExtensions' on proxy: trap returned falsish", s),
-            r,
-            CARRIER,
-          ),
-        ];
-      };
+      return orThrow(b, instr, trap, proxy, (s) => proxies.internal(instr, trap, proxy, [], s));
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
@@ -363,8 +353,143 @@ function proxyStatic(
         const key = b.fresh();
         return [...toPropertyKey(b, instr, operand, key), ...proxies.internal(instr, trap, proxy, [key], r)];
       };
+    case "defineProperty": {
+      // §20.1.2.4: ToPropertyKey, then the proxy's [[DefineOwnProperty]], a `false` answer DefinePropertyOrThrow's
+      // TypeError. The arguments are padded to the static's `length`, 3.
+      const [operand, attributes] = operands as readonly [IrValueId, IrValueId];
+      const key = b.fresh();
+      const define = orThrow(b, instr, trap, proxy, (s) =>
+        proxies.internal(instr, trap, proxy, [key, attributes, "throw"], s),
+      );
+      return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
+    }
   }
 }
+
+/** The Boolean `done` of a proxy's internal method `trap`, then `proxy`, or the TypeError where it answers false. */
+const orThrow =
+  (b: ObjectStaticBuilders, instr: IrInstr, trap: ObjectTrap, proxy: IrValueId, done: Arm): Arm =>
+  (result) => {
+    const answer = b.fresh();
+    return [
+      ...done(answer),
+      b.branch(
+        answer,
+        (s) => [carried(proxy, s)],
+        (s) => typeErrorAnswer(b, instr, `'${trap}' on proxy: trap returned falsish`, s),
+        result,
+        CARRIER,
+      ),
+    ];
+  };
+
+/**
+ * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
+ * String object's virtual index (`unlessStringObject`): a define or a properties map reads stored entries alone.
+ * `known` names the key `key` (an operand or a property key), where it is a constant.
+ */
+function unlessUnheldKey(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  known: string | undefined,
+  then: Arm,
+  key?: IrValueId,
+): Arm {
+  const supported = unlessStringObject(b, instr, b.program, object, known, then);
+  return unlessUnheldOwnKey(b, instr, b.program, object, known, supported, key);
+}
+
+/**
+ * DefinePropertyOrThrow(object, key, ToPropertyDescriptor(attributes)) on an object that is no proxy (the realm's
+ * define throws the TypeError where it fails), then `then`. `operand` is the value the key was converted from.
+ * (#8166) Attributes that are a proxy are the run-time abort: the realm's ToPropertyDescriptor reads an ordinary
+ * object's fields.
+ */
+export const definePropertyOrThrow = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  key: IrValueId,
+  attributes: IrValueId,
+  then: Arm,
+  operand: IrValueId = key,
+): Arm => {
+  const define: Arm = (r) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(r)];
+  const proxy: Arm = (r) => b.abort(instr, "ToPropertyDescriptor of a Proxy", r);
+  const described = b.kinds.kindsOf(attributes).includes("proxy")
+    ? byProxy(
+        b,
+        instr,
+        attributes,
+        () => proxy,
+        () => define,
+        CARRIER,
+      )
+    : define;
+  return unlessUnheldKey(b, instr, object, constantArgumentOf(b.definitions, operand), described, operand);
+};
+
+/**
+ * [[DefineOwnProperty]](key, ToPropertyDescriptor(attributes)) of an object that is no proxy, then `then` where it
+ * answers `true`. The realm's define throws where the operation fails, so where it could answer `false` (an object that
+ * is not extensible or is an array, or an own property that is not configurable) it is the run-time abort. `operand`
+ * is the value the key was converted from.
+ */
+export const ordinaryDefine = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  key: IrValueId,
+  attributes: IrValueId,
+  then: Arm,
+  operand: IrValueId = key,
+): Arm => {
+  const define: Arm = (r) => {
+    const [extensible, array, ordinary, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
+    const configurable = (s: IrValueId): IrInstr[] => {
+      const value = b.fresh();
+      const read = getNamed(b, descriptor, "configurable", value);
+      return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], s)];
+    };
+    const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, object, kind)(s);
+    return [
+      realmCall("js.object.is-extensible", [object], extensible),
+      ...b.kindChain(instr, object, array, isArray, b.kinds.kindsOf(object), BOOLEAN),
+      { kind: "unary", op: "i32.eqz", rand: array, result: ordinary, resultType: BOOLEAN },
+      realmCall("js.object.own-descriptor", [object, key], descriptor),
+      ...b.kindTest(instr, "undefined", descriptor, absent),
+      b.branch(absent, (s) => [booleanConst(true, s)], configurable, open, BOOLEAN),
+      { kind: "binary", op: "i32.and", lhs: extensible, rhs: ordinary, result: both, resultType: BOOLEAN },
+      { kind: "binary", op: "i32.and", lhs: both, rhs: open, result: certain, resultType: BOOLEAN },
+      b.branch(
+        certain,
+        (s) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(s)],
+        (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
+  return unlessUnheldOwnKey(b, instr, b.program, object, constantArgumentOf(b.definitions, operand), define, key);
+};
+
+/**
+ * (#8166) ToPropertyDescriptor's check of `attributes` before `then`: the TypeError where it is no object (the kind
+ * chain's abort where it is a proxy).
+ */
+export const describedBy =
+  (b: ObjectStaticBuilders, instr: IrInstr, attributes: IrValueId, then: Arm): Arm =>
+  (result) =>
+    b.splitKinds(
+      instr,
+      attributes,
+      (kind) => IS_OBJECT[kind],
+      then,
+      () => (r) => typeErrorAnswer(b, instr, "Property description must be an object", r),
+      result,
+      CARRIER,
+    );
 
 /** {@link objectStatic} of a first argument that is no proxy. */
 function ordinaryObjectStatic(
@@ -393,15 +518,8 @@ function ordinaryObjectStatic(
     return [...toPropertyKey(b, instr, value, key), ...then(key)];
   };
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
-  /**
-   * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
-   * String object's virtual index (`unlessStringObject`): a define or a properties map reads stored entries alone.
-   */
-  const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) => {
-    const known = key && constantArgumentOf(b.definitions, key);
-    const supported = unlessStringObject(b, instr, b.program, object, known, then);
-    return unlessUnheldOwnKey(b, instr, b.program, object, known, supported, key);
-  };
+  const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) =>
+    unlessUnheldKey(b, instr, object, key && constantArgumentOf(b.definitions, key), then, key);
   const ownPropertiesOfString = `Object.${name} of a string: needs the String object's own properties`;
   /**
    * ObjectDefineProperties(object, properties) after ToObject(properties), answering `object`. A number or a Boolean
@@ -432,10 +550,7 @@ function ordinaryObjectStatic(
     case "defineProperty":
       return onObject((r) =>
         withKey(second, (key) =>
-          unlessUnheld(first, second, (s) => [
-            realmCall("js.object.descriptor-define", [first, key, third!]),
-            carried(first, s),
-          ])(r),
+          definePropertyOrThrow(b, instr, first, key, third!, (s) => [carried(first, s)], second)(r),
         ),
       );
     case "defineProperties":

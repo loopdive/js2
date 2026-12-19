@@ -155,10 +155,21 @@ export interface ProxyArms {
   ) => IrInstr[];
 }
 
-/** (#8158) The operands of an `Object` trap's internal method after the proxy: [[GetOwnProperty]]'s property key. */
+/**
+ * (#8158) The operands of an `Object` trap's internal method after the proxy: [[GetOwnProperty]]'s property key;
+ * (#8166) [[DefineOwnProperty]]'s key and the attributes object of its descriptor, and what a `false` answer of the
+ * target's own [[DefineOwnProperty]] is: the TypeError (`Object.defineProperty`) or the answer (Reflect's).
+ */
 export type ObjectTrapOperands = {
-  readonly [T in ObjectTrap]: T extends "getOwnPropertyDescriptor" ? readonly [key: IrValueId] : readonly [];
+  readonly [T in ObjectTrap]: T extends "getOwnPropertyDescriptor"
+    ? readonly [key: IrValueId]
+    : T extends "defineProperty"
+      ? readonly [key: IrValueId, attributes: IrValueId, failure: DefineFailure]
+      : readonly [];
 };
+
+/** (#8166) A [[DefineOwnProperty]]'s `false`: DefinePropertyOrThrow's TypeError, or Reflect.defineProperty's answer. */
+export type DefineFailure = "throw" | "answer";
 
 type MemberGet = Extract<IrInstr, { kind: "dyn.member_get" }>;
 type MemberSet = Extract<IrInstr, { kind: "dyn.member_set" }>;

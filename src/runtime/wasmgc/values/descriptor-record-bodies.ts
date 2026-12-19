@@ -194,15 +194,7 @@ export function fromPropertyDescriptor(
   defineOwn: (name: string, value: Instr[]) => Instr[],
   [entryFlags, value, getter, setter]: readonly number[],
 ): Instr[] {
-  const flag = (bit: number): Instr[] => [
-    get(entryFlags!),
-    n(bit),
-    { op: "i32.and" },
-    n(0),
-    { op: "i32.ne" },
-    { op: "struct.new", typeIdx: d.boxedBooleanTypeIdx },
-    { op: "extern.convert_any" },
-  ];
+  const flag = (bit: number) => booleanOfBit(d, entryFlags!, bit);
   const half = (local: number): Instr[] => [
     get(local),
     { op: "ref.is_null" },
@@ -226,4 +218,41 @@ export function fromPropertyDescriptor(
     ...defineOwn("enumerable", flag(flags.enumerable)),
     ...defineOwn("configurable", flag(flags.configurable)),
   ];
+}
+
+/** The boxed Boolean of the bit `bit` of the word in `word`. */
+function booleanOfBit(d: DescriptorRecordOperands, word: number, bit: number): Instr[] {
+  return [
+    get(word),
+    n(bit),
+    { op: "i32.and" },
+    n(0),
+    { op: "i32.ne" },
+    { op: "struct.new", typeIdx: d.boxedBooleanTypeIdx },
+    { op: "extern.convert_any" },
+  ];
+}
+
+/** FromPropertyDescriptor's fields (§6.2.6.4) in its order. */
+const FROM_DESCRIPTOR_FIELDS = ["value", "writable", "get", "set", "enumerable", "configurable"].map(
+  (name) => FIELDS.find((row) => row.name === name)!,
+);
+
+/**
+ * (#8166) FromPropertyDescriptor of the record (word, value, get, set) in `slots`, which may lack fields (a
+ * ToPropertyDescriptor's): each field the record has, in §6.2.6.4's order, through `defineOwn`.
+ */
+export function fromDescriptorRecord(
+  d: DescriptorRecordOperands,
+  defineOwn: (name: string, value: Instr[]) => Instr[],
+  slots: readonly number[],
+): Instr[] {
+  const [word, value, getter, setter] = slots as [number, number, number, number];
+  const locals = { value, getter, setter };
+  return FROM_DESCRIPTOR_FIELDS.flatMap((row) => [
+    get(word),
+    n(row.present),
+    { op: "i32.and" },
+    when(defineOwn(row.name, "flag" in row ? booleanOfBit(d, word, row.flag) : [get(locals[row.slot])])),
+  ]);
 }
