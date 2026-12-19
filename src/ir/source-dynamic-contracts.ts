@@ -80,7 +80,7 @@ import {
   sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
-import { syntacticAnnotation } from "./select-expression-structure.js";
+import { syntacticAnnotation } from "./effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../shared/binding-writes.js";

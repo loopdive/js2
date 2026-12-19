@@ -17,7 +17,7 @@ import { isInWithBody, isVarDeclarationList, preparedWithBindingName } from "../
 import { PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { irBool } from "../boolean-brand.js";
-import { isAssignmentOperatorKind } from "../with-environment.js";
+import { isAssignmentOperatorKind } from "../assignment-statement-shape.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { globalBindingProperty } from "../literal-dynamic-code-lowering.js";

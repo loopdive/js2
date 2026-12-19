@@ -59,7 +59,7 @@ import { lowerArrayTailRead } from "./array-tail-lowering.js";
 import { carrierOperand } from "./function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./abort-bodies.js";
-import { expressionIsDefinitelyBoolean } from "./select-expression-structure.js";
+import { expressionIsDefinitelyBoolean } from "./definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
 import {
@@ -128,7 +128,7 @@ import {
   type PrimitiveProof,
 } from "./analysis/operand-admissibility.js"; // (#7144)
 import { type CarrierLeaves, mayYieldCarrier, producesCarrier } from "./analysis/carrier-expression.js";
-import { annotationUnder } from "./select-expression-structure.js";
+import { annotationUnder } from "./effective-type-annotations.js";
 import { IR_CLOSURE_UNDEFINED } from "./core/closure-invocation-callables.js";
 import {
   fixedClosureParameters,
@@ -452,7 +452,7 @@ import * as objectEnvironments from "./lowering/object-environment.js";
 import { emitLogicalSelect, literalLogicalTruth } from "./logical-select.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
-import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "./select.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "./effective-type-annotations.js";
 import { admittedOpenCarrierHome, admittedOwnPropertyCallMethod } from "./selection-admissions.js";
 import { irClosureSignatureFromFunctionTypeNode } from "./closure-signature-from-type-node.js";
 import { expressionStatementMutatesAtTopLevel, peelAssignmentChain } from "./assignment-statement-shape.js";

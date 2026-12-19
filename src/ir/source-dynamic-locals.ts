@@ -20,7 +20,7 @@ import { ts } from "../ts-api.js";
 import type { IdentifierWrite } from "../shared/binding-writes.js";
 import { isInWithBody } from "../shared/var-declaration-lists.js";
 import { preparedOtherWrites } from "./module-binding-script-var.js";
-import { syntacticAnnotation } from "./select-expression-structure.js";
+import { syntacticAnnotation } from "./effective-type-annotations.js";
 import { isHoistedVar } from "./function-hoisting.js";
 
 /** A local's answer: `carries`, its value may be the dynamic value; `carrier`, from-ast widens it. */

@@ -11,7 +11,7 @@
 import type { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { DescriptorDefinition } from "./descriptor-literal.js";
-import type { OpenCarrierHome } from "./empty-object-literal.js";
+import type { OpenCarrierHome } from "./selection-admissions.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";

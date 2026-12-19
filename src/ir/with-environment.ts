@@ -15,6 +15,7 @@
  */
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../ts-api.js";
+import { isAssignmentOperatorKind } from "./assignment-statement-shape.js";
 
 /**
  * Representation required by a `with` target before any object allocation.
@@ -161,10 +162,6 @@ function unwrapParens(expr: ts.Expression): ts.Expression {
   let e = expr;
   while (ts.isParenthesizedExpression(e)) e = e.expression;
   return e;
-}
-
-export function isAssignmentOperatorKind(kind: ts.SyntaxKind): boolean {
-  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 }
 
 function namesIntersect(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {

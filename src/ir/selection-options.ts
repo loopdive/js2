@@ -2,7 +2,6 @@
 import type { IrBackendTargetCapability } from "./backend/legality.js";
 import { ts } from "../ts-api.js";
 import type { IrClassId } from "./identity.js";
-import type { IrAsyncSelectionOptions } from "./async-selection.js";
 import type { IrGeneratorSelectionOptions } from "./generator-selection.js";
 import type { IrCountedStringAppendPlan } from "./analysis/counted-string-append.js";
 import type { IrClassShape } from "./nodes.js";
@@ -21,10 +20,9 @@ import type {
   IrModuleBindingResolver,
   IrPrimitiveExpressionFamily,
 } from "./module-bindings.js";
-import type { IrFnctorSelectionAdmissionResolver } from "./propagate.js";
-import type { RecursiveTypeEvidence } from "./type-evidence.js";
+import type { IrFnctorSelectionAdmissionResolver, TypeMap } from "./propagate.js";
 import type { IrBackendKind } from "./analysis/backend-legality.js";
-import type { IrArrayElementFamily } from "./array-methods/selection.js";
+import type { IrArrayElementFamily } from "./array-methods/element-family.js";
 
 export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGeneratorSelectionOptions {
   /** Exact stable same-source function bindings, only at property receiver sites. */
@@ -437,4 +435,53 @@ export interface IrStructuralSelectorAccessorAbiEvidence {
   readonly params: readonly ("dynamic" | undefined)[]; // undefined → ordinary resolution (#7223)
   readonly returnType: "string" | "void" | "dynamic" | undefined;
   readonly fallbackReturnType?: "f64" | "string"; // (#7227) only when resolution fails, host-free lanes
+}
+
+/** Async-specific selector evidence supplied by the codegen preparation layer. */
+export interface IrAsyncSelectionOptions {
+  /** Enables the shared CPS/IR async producer for this backend. */
+  readonly supportsAsyncIr?: boolean;
+  /** Authoritative verdict from the single converged async engine. */
+  readonly asyncEngineClaims?: (fn: ts.FunctionLikeDeclaration) => boolean;
+  /** Exact producer proof for a real suspension represented by IrAsyncPlan. */
+  readonly canPrepareSuspendingAsync?: (fn: ts.FunctionLikeDeclaration) => boolean;
+  /** True when shared analysis finds at least one non-static await. */
+  readonly asyncHasRealSuspension?: (fn: ts.FunctionLikeDeclaration) => boolean;
+  /** Exact Promise<number>[] pending-vector representation proof. */
+  readonly preparedAsyncPromiseVectorLocal?: (declaration: ts.VariableDeclaration) => boolean;
+  /** Exact pending-Promise producer call owned by a prepared prefix. */
+  readonly preparedAsyncThenableCall?: (call: ts.CallExpression) => boolean;
+  /** Exact awaited Promise.all call owned by a prepared continuation. */
+  readonly preparedAsyncPromiseAllCall?: (call: ts.CallExpression) => boolean;
+  /** Exact ambient Date.now call owned by the final prepared main. */
+  readonly preparedAsyncDateNowCall?: (call: ts.CallExpression) => boolean;
+}
+
+export type RecursiveTypeEvidenceReason =
+  | "ambiguous"
+  | "polymorphic"
+  | "escaping"
+  | "higher-order"
+  | "conflicting"
+  | "any-based"
+  | "unsupported";
+
+export interface RecursiveTypeEvidenceDecision {
+  readonly accepted: boolean;
+  readonly component: readonly string[];
+  readonly reason?: RecursiveTypeEvidenceReason;
+  readonly detail?: string;
+}
+
+export interface RecursiveTypeEvidence {
+  /** TypeMap entries for certified recursive functions only. */
+  readonly typeMap: TypeMap;
+  /** One decision for every member of every recursive SCC. */
+  readonly decisions: ReadonlyMap<string, RecursiveTypeEvidenceDecision>;
+  /**
+   * Checker Type objects for expressions whose ordinary JS checker type is
+   * `any`, but whose scalar kind was independently certified by the SCC fixed
+   * point. Consumers overlay these narrowly; the source AST is untouched.
+   */
+  readonly checkerTypeOverrides: ReadonlyMap<ts.Node, ts.Type>;
 }

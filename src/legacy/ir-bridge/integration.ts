@@ -346,7 +346,7 @@ import {
 } from "./prepared-callable-resolution.js";
 export { exactPreparedUnitCallableBindingId } from "./prepared-callable-resolution.js";
 import { prepareIrVectorSupport } from "./prepared-vector-support.js";
-import { makeIrArrayElementFamilyClassifier } from "../../ir/array-methods/selection.js";
+import { makeIrArrayElementFamilyClassifier } from "../../ir/array-methods/element-family.js";
 import {
   bigIntOperandOption,
   makeIrCheckerSelectionOptions,

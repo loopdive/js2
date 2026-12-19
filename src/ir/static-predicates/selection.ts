@@ -37,7 +37,7 @@ import {
 } from "../analysis/operand-admissibility.js";
 import { ts } from "../../ts-api.js";
 import { localIsRewritten } from "../lattice-param-facts.js";
-import { effectiveIrReturnTypeNode } from "../select-expression-structure.js";
+import { effectiveIrReturnTypeNode } from "../effective-type-annotations.js";
 import { LOWERED_FAMILIES, staticPredicatePlan, unsignedOperand } from "./lowering.js";
 
 /**

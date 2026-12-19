@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
-import type { EmptyObjectExpression, OpenCarrierHome } from "./empty-object-literal.js";
+import type { EmptyObjectExpression } from "./empty-object-literal.js";
 import * as dynamicHome from "./dynamic-home-open-object.js";
 
 /** (#7128 S1) Where this empty object value was admitted as an open carrier (undefined: inert, or not admitted). */
@@ -16,3 +16,10 @@ export const admittedOwnPropertyCalls = new WeakMap<ts.CallExpression, dynamicHo
 export function admittedOwnPropertyCallMethod(call: ts.CallExpression): dynamicHome.OwnPropertyMethod | undefined {
   return admittedOwnPropertyCalls.get(call);
 }
+
+/**
+ * Where an admitted empty object value lives: #7128's function-local binding
+ * holds the raw externref, #7280's dynamic-home script slot holds it boxed onto
+ * the dynamic carrier.
+ */
+export type OpenCarrierHome = "binding" | "dynamic-home";

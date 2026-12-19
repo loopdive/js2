@@ -58,3 +58,7 @@ export function expressionStatementMutatesAtTopLevel(expr: ts.Expression): boole
   if (ts.isDeleteExpression(candidate)) return true;
   return false;
 }
+
+export function isAssignmentOperatorKind(kind: ts.SyntaxKind): boolean {
+  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+}

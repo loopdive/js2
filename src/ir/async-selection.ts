@@ -1,26 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
-
-/** Async-specific selector evidence supplied by the codegen preparation layer. */
-export interface IrAsyncSelectionOptions {
-  /** Enables the shared CPS/IR async producer for this backend. */
-  readonly supportsAsyncIr?: boolean;
-  /** Authoritative verdict from the single converged async engine. */
-  readonly asyncEngineClaims?: (fn: ts.FunctionLikeDeclaration) => boolean;
-  /** Exact producer proof for a real suspension represented by IrAsyncPlan. */
-  readonly canPrepareSuspendingAsync?: (fn: ts.FunctionLikeDeclaration) => boolean;
-  /** True when shared analysis finds at least one non-static await. */
-  readonly asyncHasRealSuspension?: (fn: ts.FunctionLikeDeclaration) => boolean;
-  /** Exact Promise<number>[] pending-vector representation proof. */
-  readonly preparedAsyncPromiseVectorLocal?: (declaration: ts.VariableDeclaration) => boolean;
-  /** Exact pending-Promise producer call owned by a prepared prefix. */
-  readonly preparedAsyncThenableCall?: (call: ts.CallExpression) => boolean;
-  /** Exact awaited Promise.all call owned by a prepared continuation. */
-  readonly preparedAsyncPromiseAllCall?: (call: ts.CallExpression) => boolean;
-  /** Exact ambient Date.now call owned by the final prepared main. */
-  readonly preparedAsyncDateNowCall?: (call: ts.CallExpression) => boolean;
-}
+import type { IrAsyncSelectionOptions } from "./selection-options.js";
 
 /** Central async ownership gate shared by production selection and tests. */
 export function isAsyncIrReady(options: IrAsyncSelectionOptions | undefined, fn: ts.FunctionLikeDeclaration): boolean {

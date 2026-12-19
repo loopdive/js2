@@ -13,13 +13,8 @@ import type { IrClosureSignature, IrType } from "../ir/nodes.js";
 import type { IrModuleInitEvaluationEntry, IrModuleInitPlanningEvidence } from "../ir/module-init-plan.js";
 import { classifyIrFailure, IrInvariantError, IrUnsupportedError, type IrPreparationFailure } from "../ir/outcomes.js";
 import type { LatticeType } from "../ir/propagate.js";
-import {
-  effectiveIrParamTypeNode,
-  effectiveIrReturnTypeNode,
-  isFunctionObjectReceiverUse,
-  functionObjectStoreRoot,
-  type IrSelection,
-} from "../ir/select.js";
+import { isFunctionObjectReceiverUse, functionObjectStoreRoot, type IrSelection } from "../ir/select.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/effective-type-annotations.js";
 import type { ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import type { IrClassShapeLookup } from "./ir-class-shapes.js";

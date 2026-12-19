@@ -3,8 +3,7 @@ import { ts } from "../ts-api.js";
 import { isCertifiedBooleanAliasCall } from "./uncurried-object-alias.js";
 import type { IrDeclaredPrimitiveExpressionFamily, IrPrimitiveExpressionFamily } from "./module-bindings.js";
 import { additiveResultFamily, isStrictEqualityOperator, type AdditiveLane } from "./analysis/operand-admissibility.js";
-import { unwrapParens } from "../shared/transparent-expressions.js";
-import { skipTransparentExpressions } from "../shared/transparent-expressions.js";
+import { skipTransparentExpressions, unwrapParens } from "../shared/transparent-expressions.js";
 
 /**
  * #5092 — exact primitive expression grammar shared by selection and build.

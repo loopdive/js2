@@ -45,10 +45,10 @@ import {
   isEmptyObjectExpression,
   isOpenCarrierUse,
   isRealmObjectConstruction,
-  unitInKeysAreOwnOnly,
   type EmptyObjectExpression,
   type EmptyObjectBinding,
 } from "./empty-object-literal.js";
+import { unitInKeysAreOwnOnly } from "./unit-in-keys.js";
 import { createObjectStaticSelector, type ObjectStaticValueRules } from "./select-object-statics.js";
 import * as dynamicHome from "./dynamic-home-open-object.js";
 import { writerKnowsItsStrictness } from "./dynamic-home-uses.js";
@@ -70,20 +70,14 @@ import {
   isFunctionObjectReceiver,
   functionObjectReadLocals,
   isFunctionObjectStoredValue,
-  effectiveIrParamTypeNode,
-  effectiveIrReturnTypeNode,
   functionObjectMemberCallIsBuildable,
   superMethodCallIsBuildable,
   uniformLiteralReturnKind,
   propertyAccessIsWriteTarget,
 } from "./select-expression-structure.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "./effective-type-annotations.js";
 
-export {
-  effectiveIrParamTypeNode,
-  effectiveIrReturnTypeNode,
-  isFunctionObjectReceiverUse,
-  functionObjectStoreRoot,
-} from "./select-expression-structure.js";
+export { isFunctionObjectReceiverUse, functionObjectStoreRoot } from "./select-expression-structure.js";
 import {
   closureLiteralIsBuildable,
   closureLiteralDefaultParamStart as plannedClosureDefaultStart,

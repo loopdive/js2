@@ -54,6 +54,7 @@ import {
   type OperandFamily,
   type AdditiveLane,
 } from "./analysis/operand-admissibility.js";
+import { moduleDeclares } from "./module-declares.js";
 
 /** The selector's own family proofs the walk builds on. */
 export interface PlannedClosureFamilySources {
@@ -142,30 +143,6 @@ function nullIsValue(nullLiteral: ts.Node): boolean {
     );
   }
   return true;
-}
-
-/**
- * (#7113) Does the module declare `name` at top level — as a function only,
- * or (`functionsOnly` false) as any binding (function, class, variable,
- * import)? Syntactic: the module scope is what shadows a global.
- */
-export function moduleDeclares(file: ts.SourceFile, name: string, functionsOnly: boolean): boolean {
-  return file.statements.some((statement) => {
-    if (ts.isFunctionDeclaration(statement)) return statement.name?.text === name;
-    if (functionsOnly) return false;
-    if (ts.isClassDeclaration(statement)) return statement.name?.text === name;
-    if (ts.isVariableStatement(statement)) {
-      return statement.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name);
-    }
-    const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
-    if (clause === undefined) return false;
-    if (clause.name?.text === name) return true;
-    const bindings = clause.namedBindings;
-    if (bindings === undefined) return false;
-    return ts.isNamespaceImport(bindings)
-      ? bindings.name.text === name
-      : bindings.elements.some((element) => element.name.text === name);
-  });
 }
 
 /** Is `comma` the `for` incrementor, or one of its clauses? */

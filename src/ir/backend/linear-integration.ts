@@ -127,7 +127,7 @@ import {
 } from "../planning-identity.js";
 import { buildIrUnitTypeMap, projectIrUnitTypeMapToLegacy, type LatticeType } from "../propagate.js";
 import { makeIrCheckerSelectionOptions, makeIrAmbientBindingPredicate } from "../module-bindings.js";
-import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../select.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../effective-type-annotations.js";
 import { irClosureSignatureFromFunctionTypeNode } from "../closure-signature-from-type-node.js";
 import { planIrCompilationByIdentity, projectIrSelectionToLegacy } from "../select-identity.js";
 import { stringMethodPlan as planStringMethod } from "../string-method-surface.js";

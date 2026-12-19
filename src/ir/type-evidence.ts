@@ -21,35 +21,11 @@ import {
   type TypeMap,
   type TypeMapEntry,
 } from "./propagate.js";
-
-export type RecursiveTypeEvidenceReason =
-  | "ambiguous"
-  | "polymorphic"
-  | "escaping"
-  | "higher-order"
-  | "conflicting"
-  | "any-based"
-  | "unsupported";
-
-export interface RecursiveTypeEvidenceDecision {
-  readonly accepted: boolean;
-  readonly component: readonly string[];
-  readonly reason?: RecursiveTypeEvidenceReason;
-  readonly detail?: string;
-}
-
-export interface RecursiveTypeEvidence {
-  /** TypeMap entries for certified recursive functions only. */
-  readonly typeMap: TypeMap;
-  /** One decision for every member of every recursive SCC. */
-  readonly decisions: ReadonlyMap<string, RecursiveTypeEvidenceDecision>;
-  /**
-   * Checker Type objects for expressions whose ordinary JS checker type is
-   * `any`, but whose scalar kind was independently certified by the SCC fixed
-   * point. Consumers overlay these narrowly; the source AST is untouched.
-   */
-  readonly checkerTypeOverrides: ReadonlyMap<ts.Node, ts.Type>;
-}
+import type {
+  RecursiveTypeEvidenceReason,
+  RecursiveTypeEvidence,
+  RecursiveTypeEvidenceDecision,
+} from "./selection-options.js";
 
 export interface IrRecursiveTypeEvidenceDecision {
   readonly accepted: boolean;

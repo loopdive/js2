@@ -693,7 +693,7 @@ export {
   abiPinnedCapability,
 } from "./module-binding-value-kinds.js";
 // (#7108) Re-exported so the codegen driver reaches it over its existing edge to this module.
-export { makeIrArrayElementFamilyClassifier } from "./array-methods/selection.js";
+export { makeIrArrayElementFamilyClassifier } from "./array-methods/element-family.js";
 // (#7439) Re-exported so identifier-read.ts reaches the per-checker oracle over this module's existing ir -> checker edge.
 export { checkerOracleOf } from "../checker/oracle.js";
 

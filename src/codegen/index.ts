@@ -128,13 +128,8 @@ import {
   type IrUnsupportedCode,
 } from "../ir/outcomes.js";
 import type { IrR2Withdrawal } from "../legacy/ir-bridge/r2-withdrawal.js";
-import {
-  effectiveIrParamTypeNode,
-  jsDocParamIsExternrefCandidate,
-  effectiveIrReturnTypeNode,
-  type IrFallbackReason,
-  type IrSelection,
-} from "../ir/select.js";
+import { jsDocParamIsExternrefCandidate, type IrFallbackReason, type IrSelection } from "../ir/select.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/effective-type-annotations.js";
 import { irClosureSignatureFromFunctionTypeNode } from "../ir/closure-signature-from-type-node.js";
 import { irFunctionBodyReturnsValue } from "../ir/function-body-shape.js";
 import type {
