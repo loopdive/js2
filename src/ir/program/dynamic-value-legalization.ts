@@ -97,6 +97,7 @@ import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynamic-typed-array.js";
+import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
@@ -217,6 +218,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
+  [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
 ]);
 
 /**

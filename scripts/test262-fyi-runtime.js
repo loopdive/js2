@@ -99,11 +99,23 @@ var $262 = {
   gc: function () {},
   detachArrayBuffer: function (buffer) {
     if (typeof structuredClone !== "function") {
-      // Standalone/WASI have no host `structuredClone`. Their native
-      // ArrayBuffer representation observes this marker as a detached backing
-      // store (`tryCompileStandaloneDetachedWrite`), so the literal Test262
-      // harness can exercise detached-buffer semantics without a JS host.
-      buffer.__detached__ = true;
+      // Standalone/WASI have no host `structuredClone`. The Prepared compiler
+      // recognizes the private host entry below as DetachArrayBuffer. The
+      // legacy pipeline has no such entry: its native ArrayBuffer
+      // representation observes the marker as a detached backing store
+      // (`tryCompileStandaloneDetachedWrite`).
+      try {
+        __js2wasm_detach_array_buffer(buffer);
+      } catch (error) {
+        if (
+          !(error instanceof ReferenceError) ||
+          typeof error.message !== "string" ||
+          error.message.indexOf("__js2wasm_detach_array_buffer") === -1
+        ) {
+          throw error;
+        }
+        buffer.__detached__ = true;
+      }
       return;
     }
     structuredClone(buffer, { transfer: [buffer] });

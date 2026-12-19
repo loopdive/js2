@@ -13,7 +13,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
-import { arrayLength, type ElementsOf } from "./dynamic-array-like.js";
+import { arrayLength, requireInBounds, type ElementsOf } from "./dynamic-array-like.js";
 import { arrayReduce } from "./dynamic-array-reduce.js";
 import { reverseOf } from "./dynamic-array-reverse.js";
 import { typedArraySort } from "./dynamic-array-sort.js";
@@ -29,14 +29,21 @@ import { carried, numberConst } from "./dynamic-value-types.js";
 
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 
-/** ValidateTypedArray (§23.2.4.4) of the receiver of `call` to `method`, then `whole`, into `result`. */
-const validateTypedArray = (
+type ReceiverCheck = (
   b: ObjectStaticBuilders,
   call: BuiltinCall,
   method: string,
   whole: Arm,
   result: IrValueId,
-) => requireReceiverBrand(b, call, REALM_BRAND.typedArray, "%TypedArray%", method, whole, result);
+) => IrInstr[];
+
+/** RequireInternalSlot ([[TypedArrayName]]) of the receiver of `call` to `method`, then `whole`, into `result`. */
+const requireTypedArray: ReceiverCheck = (b, call, method, whole, result) =>
+  requireReceiverBrand(b, call, REALM_BRAND.typedArray, "%TypedArray%", method, whole, result);
+
+/** ValidateTypedArray (§23.2.4.4): {@link requireTypedArray}, then (#8168) the TypeError where it is out of bounds. */
+const validateTypedArray: ReceiverCheck = (b, call, method, whole, result) =>
+  requireTypedArray(b, call, method, (r) => [...requireInBounds(b, call.receiver), ...whole(r)], result);
 
 /**
  * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. `receive`
@@ -46,11 +53,13 @@ const validateTypedArray = (
 const typedArrayElements: ElementsOf = (b, call, method) => ({
   receive: (body, result) => validateTypedArray(b, call, method, body(call.receiver), result),
   length: (object, result) => [arrayLength(object, result)],
+  dense: true,
 });
 
 /**
- * %TypedArray.prototype%.fill (§23.2.3.9): ToNumber of the value once, the relative start and end, then each element
- * between them written; the receiver is the answer.
+ * %TypedArray.prototype%.fill (§23.2.3.9): ToNumber of the value once, the relative start and end, (#8168) the
+ * TypeError where they left the receiver out of bounds, then each element between them written; the receiver is the
+ * answer.
  */
 const fill = (b: ObjectStaticBuilders, call: BuiltinCall): Arm => {
   const {
@@ -66,6 +75,7 @@ const fill = (b: ObjectStaticBuilders, call: BuiltinCall): Arm => {
       ...(value === undefined ? [numberConst(NaN, number)] : b.toNumber(instr, value, number)),
       ...relativeIndex(b, instr, start, length, from),
       ...to.instrs,
+      ...requireInBounds(b, receiver),
       ...indexLoop(b, "fill index", from, to.end, (index) => [
         realmCall("js.object.typed-array-set", [receiver, index, number]),
       ]),
@@ -74,11 +84,15 @@ const fill = (b: ObjectStaticBuilders, call: BuiltinCall): Arm => {
   };
 };
 
-/** The algorithm of the method `name` that runs `whole` of the validated receiver. */
-const validated =
+/** The algorithm of the method `name` that runs `whole` of the receiver `check` admits. */
+const checked =
+  (check: ReceiverCheck) =>
   (name: TypedArrayMethod, whole: (b: ObjectStaticBuilders, call: BuiltinCall) => Arm): Algorithm =>
   (b, call, result) =>
-    validateTypedArray(b, call, name, whole(b, call), result);
+    check(b, call, name, whole(b, call), result);
+const validated = checked(validateTypedArray);
+/** (#8168) `set` and `subarray` test the bounds only after converting their arguments (§23.2.3.26, §23.2.3.30). */
+const required = checked(requireTypedArray);
 
 const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["copyWithin", validated("copyWithin", typedArrayCopyWithin)],
@@ -96,11 +110,11 @@ const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["reduce", arrayReduce("reduce", UP)(typedArrayElements)],
   ["reduceRight", arrayReduce("reduceRight", DOWN)(typedArrayElements)],
   ["reverse", reverseOf(typedArrayElements)],
-  ["set", validated("set", typedArraySet)],
+  ["set", required("set", typedArraySet)],
   ["slice", validated("slice", typedArraySlice)],
   ["some", arrayCallback("some", typedArrayElements)],
   ["sort", typedArraySort(typedArrayElements)],
-  ["subarray", validated("subarray", typedArraySubarray)],
+  ["subarray", required("subarray", typedArraySubarray)],
   ...ITERATION_KINDS.map((kind): [TypedArrayMethod, Algorithm] => [
     kind,
     arrayIteratorMethod(kind, typedArrayElements),

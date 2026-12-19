@@ -32,6 +32,7 @@ import {
 import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
+  ARRAY_BUFFER_IS_VIEW,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
   REGEXP_GETTER_IDS,
@@ -421,7 +422,11 @@ export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedAr
 export { TYPED_ARRAY_PROTOTYPE_ID };
 /** (#8098) %TypedArray%, whose [[Construct]] always throws. */
 export { TYPED_ARRAY_ID } from "../../runtime/contracts/native-realm-catalog.js";
-export { DATA_VIEW_ACCESSES, type DataViewMethod } from "../../runtime/contracts/native-realm-catalog.js";
+export {
+  DATA_VIEW_ACCESSES,
+  DETACHED_BUFFER_MESSAGE,
+  type DataViewMethod,
+} from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8070) %TypedArray.prototype%'s methods. */
 export type { TypedArrayMethod } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8114, #8126) The realm's iterator objects. */
@@ -623,6 +628,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   localeString: "toLocaleString",
   dateTime: DATE_TIME_METHODS,
   dataView: DATA_VIEW_METHODS,
+  arrayBufferIsView: ARRAY_BUFFER_IS_VIEW,
   typedArray: TYPED_ARRAY_METHODS,
   typedArrayStatics: TYPED_ARRAY_STATICS,
   bigint: "BigInt",
