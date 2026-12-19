@@ -180,10 +180,37 @@ Drop the `it.fails` with each fix.
 - `tests/issue-1182.test.ts` (10, two loops over the same five cases)
 - `tests/issue-1372-ir-destructuring-params.test.ts` (1)
 
+### Second batch for #8179 (merge queue, 2026-12-19)
+
+The merge queue runs the first 20 changed root test files of each of its three shards plus the pinned ones (76 files
+here), the pre-push hook
+only the first 20. 69 more cases in 21 files are red on main `8be6e50e` under Node 25 and Node 22
+(`JS2WASM_EVAL_ENGINE=interpreter`, 2026-12-19), with the same verdict per case on the branch. Same marking, same plan.
+
+- `tests/issue-2781.test.ts` (5)
+- `tests/issue-2782.test.ts` (3)
+- `tests/issue-2790.test.ts` (5)
+- `tests/issue-2856-builtins-component.test.ts` (5)
+- `tests/issue-2856-extern-in-ir.test.ts` (2)
+- `tests/issue-2856-shape-attribution.test.ts` (1)
+- `tests/issue-2857.test.ts` (1)
+- `tests/issue-2949-direct-member-equality.test.ts` (1)
+- `tests/issue-2949-slice3b-any-dynamic.test.ts` (1)
+- `tests/issue-2952-slice3.test.ts` (3)
+- `tests/issue-2952-slice5.test.ts` (1)
+- `tests/issue-2952-slice6.test.ts` (16, ten of them in two loops)
+- `tests/issue-2956.test.ts` (4)
+- `tests/issue-2972.test.ts` (5)
+- `tests/issue-3000.test.ts` (2)
+- `tests/issue-3053-u2-claim-flip.test.ts` (4)
+- `tests/issue-3142.test.ts` (3)
+- `tests/issue-3497-linear-jsdoc-landing-signatures.test.ts` (1)
+
 ## Added 2026-12-19 by #8180
 
-10 more cases in 4 files, red on main `8be6e50e` (Node 22, 2026-12-19) and found when the side-backend move
-([#8180](./8180-side-backends-to-src-experimental.md)) repointed their imports. Same marking, same plan.
+4 more cases in 1 file, red on main `8be6e50e` (Node 22, 2026-12-19) and found when the side-backend move
+([#8180](./8180-side-backends-to-src-experimental.md)) repointed its imports. Same marking, same plan. (Six more
+cases in three files that this move also touches are in the #8179 list above.)
 
 - `tests/issue-3288.test.ts` (4)
 - `tests/issue-3499-porffor-typed-bitwise-composites.test.ts` (2)

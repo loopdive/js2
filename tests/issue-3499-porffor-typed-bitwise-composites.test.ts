@@ -125,7 +125,7 @@ describe("#3499 backend-neutral typed bitwise composites", () => {
     expect(bytecodeErrors.some((error) => /does not support binary op 'js\.bitor'/.test(error.message))).toBe(true);
   });
 
-  // (#8117) Already failed on main before this file was touched (#8180 only repoints its imports): expected to fail until triaged.
+  // (#8117) Already failed on main before this file was touched (#8179 only repoints its imports): expected to fail until triaged.
   it.fails("keeps the WasmGC and linear instruction streams byte-for-byte aligned", () => {
     const func = scalarFunction("stableWasm", "js.bitor");
     const lower = (backend: "wasmgc" | "linear") =>
@@ -201,7 +201,7 @@ describe("#3499 backend-neutral typed bitwise composites", () => {
     expect(collectNodes(returnValue).some((node) => nodeName(node) === "Convert")).toBe(true);
   });
 
-  // (#8117) Already failed on main before this file was touched (#8180 only repoints its imports): expected to fail until triaged.
+  // (#8117) Already failed on main before this file was touched (#8179 only repoints its imports): expected to fail until triaged.
   it.fails("feeds the exact checked-in fib.js bytes through shared linear IR and its memory plan", async () => {
     const proof = await compileExactFib();
 

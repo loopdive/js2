@@ -115,7 +115,7 @@ Measured 2026-12-19 on this branch against its parent, the #8179 branch (e772035
 
 Tests: the 21 touched test files give the same verdict per case on the parent branch and on this one (181 cases).
 Ten of those cases in four files were already red on main `8be6e50e`; they are marked `it.fails` with a `(#8117)`
-note and listed in [#8117](./8117-root-tests-already-failing-before-gc-removal.md), because the pre-push hook runs
+note (six of them already by #8179) and listed in [#8117](./8117-root-tests-already-failing-before-gc-removal.md), because the pre-push hook runs
 every touched test file whole.
 
 ## Review
