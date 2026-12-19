@@ -716,10 +716,8 @@ export function compileForStatement(ctx: CodegenContext, fctx: FunctionContext, 
             const globalDef = ctx.mod.globals[localGlobalIdx(ctx, moduleGlobalIdx)];
             const wasmType = globalDef?.type ?? resolveWasmType(ctx, ctx.checker.getTypeAtLocation(decl));
             compileExpression(ctx, fctx, decl.initializer, wasmType);
-            // (#5276) Re-read the slot: the initializer can insert an import global (`a[0]` adds the bounds-check
-            // string constant → `fixupModuleGlobalIndices`), which shifts every emitted `global.get/set` and ~20
-            // caches but cannot reach an index in flight in this local — the head wrote `global.set N` while every
-            // other reference read `N+1`. The guard above stays the decision; only the index is refreshed.
+            // (#5276) Re-read the slot: a late host string-constant import global once shifted it under the
+            // initializer. #8170 removed that insertion, so the re-read is inert; #8170 E2 deletes it.
             fctx.body.push({ op: "global.set", index: ctx.moduleGlobals.get(name) ?? moduleGlobalIdx });
           }
           continue;

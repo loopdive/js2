@@ -5638,7 +5638,6 @@ export function generateModule(
     // gets shadowed by `String_fromCharCode`). Pre-registering here avoids
     // any late-import shift.
     if (ctx.testRuntime) {
-      // wasm:js-string.length, charCodeAt, concat, substring, equals
       // env.String_fromCharCode((f64) -> externref) — used by __test_str_to_externref
       if (!ctx.funcMap.has("String_fromCharCode")) {
         const fccTypeIdx = addFuncType(ctx, [{ kind: "f64" }], [{ kind: "externref" }]);
@@ -7046,7 +7045,7 @@ export function generateModule(
     finalizeFunctionPoisonPillCalls(ctx);
 
     // #1984 — freeze the index spaces. Every legitimate late import mutation
-    // (addUnionImports / addStringImports / reconcileNativeStrFinalizeShift,
+    // (addUnionImports / reconcileNativeStrFinalizeShift,
     // across gc/wasi/standalone) has run by this point; the remaining passes
     // (stackBalance, fixupExternConvertAny, emit) do NOT add imports. Any
     // addImport/ensureLateImport after here is a producer bug and throws at
@@ -7351,9 +7350,8 @@ function applyModuleInitGuard(ctx: CodegenContext): void {
   // inside the body the preparation snapshot sealed. Re-splicing here would
   // both double-guard the body and reassign a sealed body, so this route only
   // AUTHENTICATES — and fails closed. The three planted instruction objects
-  // must still be the body's leading triple, by object identity: index values
-  // are shifted in place by `fixupModuleGlobalIndices`, so identity survives
-  // every legitimate late mutation while a body replacement does not.
+  // must still be the body's leading triple, by object identity: identity
+  // survives every legitimate in-place mutation while a body replacement does not.
   const reservation = ctx.preparedWasiModuleInitGuard;
   const planted = reservation?.planted;
   if (planted) {
@@ -10955,10 +10953,10 @@ export const STRING_METHODS: Record<string, { params: ValType[]; result: ValType
   normalize: { params: [{ kind: "externref" }], result: { kind: "externref" } },
 };
 
-// Register addStringImports so any-helpers.ts can call it via the delegate
-// (breaks circular dep: index.ts → any-helpers.ts → shared.ts ← index.ts)
-// #1471: lets late-imports.ts route box/unbox/typeof/is_truthy names to the
-// in-module native funcs under no-JS-host mode without an import cycle.
+// Register addUnionImports as a shared.ts delegate (breaks the circular dep
+// index.ts → any-helpers.ts → shared.ts ← index.ts). #1471: lets late-imports.ts
+// route box/unbox/typeof/is_truthy names to the in-module native funcs under
+// no-JS-host mode without an import cycle.
 registerAddUnionImports(addUnionImports);
 
 /** Parse a RegExp literal text (e.g. "/\\d+/gi") into pattern and flags — the IR's one splitter. */

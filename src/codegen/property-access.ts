@@ -3016,7 +3016,7 @@ export function tryEmitConstructorViaTag(
     fctx.body = arm;
     // (#5169) The swap DETACHES the enclosing body — `ctx.currentFunc.body` IS
     // `arm`, and this function is not in `ctx.mod.functions` yet — so nothing
-    // `fixupModuleGlobalIndices` walks can reach `savedBody`. Each arm interns
+    // the late import-global shift (removed by #8170) walks can reach `savedBody`. Each arm interns
     // string constants (`emitLazyClassObjectGet`'s CSV / class name / static
     // names, and `emitLazyProtoGet`'s method CSV), and every intern inserts an
     // IMPORTED global that slides the module-global range up by one. So the
@@ -6022,10 +6022,9 @@ export function compileElementAccessBody(
       // (plain array, non-numeric consumer, not the regex-match vec). The
       // shared helper DEFAULT stays false (the #2198 S2 blast-radius
       // discipline: subview / typed-array / array-method callers are
-      // byte-identical). Standalone is neutral by construction:
-      // `ensureGetUndefined` returns undefined under nativeStrings, so the
-      // helper falls back to `ref.null.extern` — the standalone undefined
-      // convention.
+      // byte-identical). Neutral by construction: with no host `undefined`
+      // import the helper falls back to `ref.null.extern` — the standalone
+      // undefined convention.
       const externUndefOob =
         oobUndefined && (arrDef.element.kind === "externref" || arrDef.element.kind === "ref_extern");
       emitBoundsCheckedArrayGet(fctx, arrTypeIdx, arrDef.element, ctx, externUndefOob, taSignedness, vecLenBoundInstrs);
@@ -6114,8 +6113,8 @@ export function compileElementAccessBody(
     // (#2773 S7) F1 completion for externref elements: plain-array OOB reads
     // JS `undefined`, not `ref.null.extern` — same call-site-scoped opt-in as
     // the vec-struct site above (see the full note there). Shared default
-    // untouched; standalone neutral (`ensureGetUndefined` → undefined →
-    // helper falls back to `ref.null.extern`).
+    // untouched; neutral (no host `undefined` import → the helper falls back
+    // to `ref.null.extern`).
     const externUndefOobArr =
       oobUndefinedArr && (typeDef.element.kind === "externref" || typeDef.element.kind === "ref_extern");
     emitBoundsCheckedArrayGet(fctx, typeIdx, typeDef.element, ctx, externUndefOobArr, taSignednessArr);

@@ -2238,7 +2238,7 @@ export function compileTailDispatch(
         // 5. then branch — ref.test passed, do the dispatch.
         // (#1395 fix) Use pushBody/popBody so the saved body is tracked in
         // fctx.savedBodies. Without this, late-import index shifts via
-        // `fixupModuleGlobalIndices` walking only `ctx.currentFunc.body` +
+        // the late import-global shift (removed by #8170) walking only `ctx.currentFunc.body` +
         // `savedBodies` would miss `global.get`/`global.set` instructions
         // that were emitted into the OUTER body before the swap. In
         // particular, `compileExpression(C.f)` at line 7436 above pushes

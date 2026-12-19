@@ -141,8 +141,8 @@ const _registeredDelegates = new Set<string>();
  * wires it. Kept in sync with the `register*` functions below; used to produce
  * an actionable diagnostic when a delegate is invoked (or asserted) before its
  * owning module has been imported. Only delegates with a *throwing* stub are
- * listed — slots with a safe default (`materializeStructAsObject` → false,
- * `addStringImports` → no-op) are intentionally optional and omitted.
+ * listed — slots with a safe default (`materializeStructAsObject` → false)
+ * are intentionally optional and omitted.
  */
 const REQUIRED_DELEGATE_OWNERS: Readonly<Record<string, string>> = {
   compileExpression: "expressions.ts",

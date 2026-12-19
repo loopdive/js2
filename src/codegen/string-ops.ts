@@ -647,8 +647,8 @@ export function compileTemplateExpression(
     }
   }
 
-  // Ensure string imports (concat, etc.) are available — template literals need concat
-
+  // (#8170) Host-string remnant: `jsStringImports` is never populated, so this
+  // returns null; #8170 E2 deletes the path.
   const concatIdx = ctx.jsStringImports.get("concat");
   const toStrIdx = ctx.funcMap.get("number_toString");
   if (concatIdx === undefined) return null;

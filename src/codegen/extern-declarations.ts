@@ -65,9 +65,10 @@ function externMethod(
  * bundled/browser environments where readLibFile returns empty strings).
  */
 export function registerBuiltinExternClasses(ctx: CodegenContext): void {
-  // Set, Map, WeakMap, WeakSet and URL/URLSearchParams are never extern classes: the native
-  // runtimes (set-runtime.ts, map-runtime.ts, weak-collections-runtime.ts) serve the
-  // collections, and registering any of them would leak an unsatisfiable `*_new` host import.
+  // Set, Map, WeakMap, WeakSet, URL/URLSearchParams and TextEncoder/TextDecoder are never
+  // extern classes: native runtimes (set-runtime.ts, map-runtime.ts, weak-collections-runtime.ts,
+  // the native UTF-8 lowering) serve them, and registering any of them would leak an
+  // unsatisfiable `*_new` host import.
 
   // FinalizationRegistry (#1600) — host-delegate in JS mode, no-op stub in
   // standalone. The spec never guarantees cleanup callbacks run, so a registry

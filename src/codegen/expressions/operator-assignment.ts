@@ -1150,19 +1150,6 @@ export function isCompoundAssignment(op: ts.SyntaxKind): boolean {
 }
 
 /**
- * Handle string += : load current string value, compile RHS (coercing
- * numbers to string if needed), call concat, store back.
- *
- * In nativeStrings mode (auto-on for `--target wasi`), routes through the
- * native `__str_concat` helper which expects `ref $AnyString` operands and
- * returns `ref $AnyString`. The legacy host-import branch uses
- * `wasm:js-string concat` with externref operands. The two branches must
- * not be mixed: calling `addStringImports` late in nativeStrings mode adds
- * 5 host imports without shifting already-emitted module function indices,
- * which corrupts every `call funcIdx=N` instruction whose index now points
- * at a host import instead of the intended native helper (#1175).
- */
-/**
  * (#2058) `x += rhs` where the result may be a runtime string. Compute
  * `x + rhs` via the shared runtime-dispatched add (`emitAnyAdd`: JS `+` host
  * bridge, or a standalone tag-dispatch concat/add), then store the resulting
@@ -2033,7 +2020,7 @@ export function compileCompoundAssignment(
 
     // Re-read the global index after RHS compilation: compiling the RHS may
     // trigger addStringConstantGlobal which shifts all global indices via
-    // fixupModuleGlobalIndices. The already-emitted global.get was shifted
+    // the late import-global shift (removed by #8170). The already-emitted global.get was shifted
     // in-place, but our local `capturedIdx` variable is now stale.
     const capturedIdxPost = ctx.capturedGlobals.get(name)!;
     if (needsCoerce) coerceType(ctx, fctx, { kind: "f64" }, globalType);

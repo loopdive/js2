@@ -37,14 +37,10 @@ import { profileCount } from "../compile-profile.js";
  */
 
 /**
- * (#4616) Field names travel to the host as one comma-JOINED CSV string
- * (`__struct_field_names`), so a field name CONTAINING a comma (cookie's
- * snapshot table keys — `"Expires=Sun, 26 Jul …"`) made the host's split
- * re-derive phantom names: the key was never found, and even a literal-key
- * property read answered undefined. Escape commas with U+0001 (never present
- * in real keys); the runtime's `_structFieldNamesRaw` reverses it after the
- * split. The `__sget_`/`__shas_`/`__sset_` export names keep the RAW name —
- * only the CSV wire format is escaped.
+ * (#4616) A shape's ordered field names are joined into one CSV key that
+ * decides which colliding structs share a `$shape` id. Escape commas inside a
+ * name with U+0001 (never present in real keys) so the key stays injective:
+ * the single field `"a,b"` must not share an id with the fields `"a"`, `"b"`.
  */
 function escapeStructFieldNameForCsv(name: string): string {
   return name.includes(",") ? name.split(",").join("\u0001") : name;
@@ -778,9 +774,8 @@ export function orderNamesByInsertion(ctx: CodegenContext, structName: string, s
 export function resolveSameShapeFieldNameCollisions(ctx: CodegenContext): readonly number[] {
   // Structural-shape key = field TYPES only (the thing WasmGC canonicalizes on),
   // ignoring names and any pre-existing internal `$`/`__` fields. The hidden
-  // identity is consumed both by host field-name exports and by standalone
-  // closed-struct runtime finalizers; ref.test alone cannot distinguish
-  // structurally equivalent anonymous structs.
+  // identity is consumed by the closed-struct runtime finalizers; ref.test
+  // alone cannot distinguish structurally equivalent anonymous structs.
   const typeKindKey = (t: ValType): string => {
     if (t.kind === "ref" || t.kind === "ref_null") return `${t.kind}:${(t as { typeIdx: number }).typeIdx}`;
     if (t.kind === "i32" && (t as { boolean?: true }).boolean) return "i32:bool";
@@ -806,10 +801,10 @@ export function resolveSameShapeFieldNameCollisions(ctx: CodegenContext): readon
       names.push(f.name);
       typeParts.push(typeKindKey(f.type));
     }
-    if (names.length === 0) continue; // no host-enumerable fields
+    if (names.length === 0) continue; // no enumerable fields
     // (#2009 R3b) The structural-shape key (`typeParts`) is built from slot order
     // so same-shape grouping is unaffected, but the enumerated `names` are
-    // permuted to JS insertion order — so the shape-id CSV the host reads
+    // permuted to JS insertion order — so the shape-id CSV key
     // reflects spec enumeration order, and two colliding structs with the SAME
     // insertion order share a shape-id.
     const orderedNames = orderNamesByInsertion(ctx, structName, names);
@@ -834,10 +829,8 @@ export function resolveSameShapeFieldNameCollisions(ctx: CodegenContext): readon
     // Shape id zero is the physical default observed when a structurally
     // accepted but logically unrelated receiver reaches a stamped candidate
     // arm. Reserve it as the invalid/miss identity so it can never authorize a
-    // field read or write (#4383).
-    if (ctx.shapeNameCsvById.length === 0) ctx.shapeNameCsvById.push("");
-    const shapeId = ctx.shapeNameCsvById.length;
-    ctx.shapeNameCsvById.push(csv);
+    // field read or write (#4383); `ctx.nextShapeId` therefore starts at 1.
+    const shapeId = ctx.nextShapeId++;
     shapeIdByCsv.set(csv, shapeId);
     return shapeId;
   };

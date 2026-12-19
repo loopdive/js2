@@ -5812,7 +5812,7 @@ function bindNamedExpressionOwnName(decl: ts.FunctionExpression, resumeFctx: Fun
 export function ensureNativeGeneratorResumeFunction(ctx: CodegenContext, info: NativeGeneratorInfo): number {
   const fnName = `__gen_resume_${sanitizeTypeName(info.functionName)}`;
   // (#2941) SINGLE SOURCE OF TRUTH = `ctx.funcMap`, which every late-import
-  // shifter (`shiftLateImportIndices` / `addStringImports` / `addUnionImports`)
+  // shifter (`shiftLateImportIndices` / `addUnionImports`)
   // keeps current. `info.resumeFuncIdx` is a plain cached number that NO shift
   // pass walked (unlike `nativeStrHelpers` / `mapHelpers` / the async-scheduler
   // side-channels), so once the resume function is emitted, a late import that

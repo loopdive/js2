@@ -646,7 +646,7 @@ export interface CompileOptions {
    * JavaScript instantiates the module; JS boundary wrappers remain enabled
    * according to `hostBridge`, and explicit platform APIs remain available.
    * The removed `"host-assisted"` / `"auto"` spellings, and `nativeStrings:
-   * false` on the JS target, are compile errors.
+   * false` on every WasmGC target, are compile errors.
    */
   semanticProviders?: import("./target-profile.js").SemanticProviderSelection;
   /** (#6978) Families that used the JS host's provider; a compile error since the JS host mode left main (#8110). */
@@ -733,9 +733,9 @@ export interface CompileOptions {
    * `compileHarnessLinkedBody`.
    */
   entryScriptGoal?: boolean;
-  /** Use WasmGC-native strings (array i16) instead of wasm:js-string imports.
-   *  Enabled automatically when fast: true or target: "wasi".
-   *  Required for non-browser runtimes (wasmtime, wasmer, etc.) */
+  /** WasmGC-native strings (array i16), the only string representation on the
+   *  WasmGC backend: `false` is a compile error there (#6979, #8057) and a no-op
+   *  on the linear backend. */
   nativeStrings?: boolean;
   /**
    * (#2141 S1) Honest generic `any` boxing — Stage-B regime flag of the tag-5
@@ -751,14 +751,11 @@ export interface CompileOptions {
    * (#745) Known-union `$AnyValue` representation — heterogeneous primitive
    * unions (`number | string`, …) resolve to the universal `$AnyValue` tagged
    * carrier instead of externref, so narrowed reads become tag-checked
-   * `struct.get`s with no box/unbox helper round-trip. **Default derived from
-   * the lane** (#745 S4.5): ON for native-string lanes (standalone / wasi /
-   * fast / strictNoHostImports / explicit `nativeStrings`) now that the S3
-   * (strict-eq / truthiness / string-concat) and S4 (params / returns /
-   * any-boundary) consumer sweeps landed; the JS-host lane stays default-OFF
-   * until S5 (hard-gated on #2141). Setting this option explicitly overrides
-   * the lane default; the env kill-switch `JS2WASM_UNION_ANYREP=0` forces the
-   * legacy externref regime for A/B control.
+   * `struct.get`s with no box/unbox helper round-trip. **Default ON** on every
+   * WasmGC target, all of which run native strings since #8057 (the #745 S4.5
+   * lane default was ON for every native-string lane). Setting this option
+   * explicitly overrides the default; the env kill-switch
+   * `JS2WASM_UNION_ANYREP=0` forces the legacy externref regime for A/B control.
    */
   unionAnyRep?: boolean;
   /**

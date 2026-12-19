@@ -1128,9 +1128,9 @@ function compileIdentifierCore(
     const outerLocal = fctx.localMap.get(name);
     const flagLocal = fctx.tdzFlagLocals?.get(name);
     if (outerLocal !== undefined && flagLocal !== undefined) {
-      // Materialise `undefined` into the MAIN body first (so any late-import
-      // shift from ensureGetUndefined lands in the main stream, not inside an
-      // if-arm), stash it in a temp, then select on the flag.
+      // Materialise `undefined` into the MAIN body first (so any helper it
+      // registers lands in the main stream, not inside an if-arm), stash it
+      // in a temp, then select on the flag.
       emitUndefined(ctx, fctx);
       const undefLocal = allocLocal(fctx, `__annexb_undef_${fctx.locals.length}`, { kind: "externref" });
       fctx.body.push({ op: "local.set", index: undefLocal });

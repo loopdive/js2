@@ -2511,8 +2511,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   /**
    * (#3251 S1) Absolute global index of the mutable `$__vec_overlay_state`
    * module global (null until the first vec companion is created). Registered
-   * at FINALIZE by `fillVecOverlayHelpers`; tracked here so a (hypothetical)
-   * late import-global insertion can shift it in `fixupModuleGlobalIndices`.
+   * at FINALIZE by `fillVecOverlayHelpers`.
    */
   vecOverlayStateGlobalIdx?: number;
   /** (#3673) i32 flag global — 1 once any overlay companion carries a numeric
@@ -3438,8 +3437,9 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   unionAnyRep: boolean;
   /**
    * WasmGC strings are always native: `nativeStrings: false` is a compile error
-   * (#6979, #8057). Kept as a literal `true` only for the IR readers that still
-   * consult it; they fold with the IR host-string lane (#8057 slice 4 E2).
+   * (#6979, #8057). Kept as a literal `true` for the `src/ir/` readers and the
+   * seven `src/codegen/` reads listed in #8170 (IR seams and native helpers
+   * alike); they fold away in #8057 slice 4 E2.
    */
   readonly nativeStrings: true;
   /** #1719 S1 — `ITER_OVERRIDDEN` whole-program brand for the array
@@ -3667,9 +3667,8 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
     readonly doneGlobalIdx: number;
     /**
      * The three top-level instruction objects planted into the prepared body,
-     * in order. `fixupModuleGlobalIndices` shifts their baked global indices in
-     * place on a late import-global insertion, so identity survives every
-     * legitimate late mutation while a body REPLACEMENT does not.
+     * in order. Identity survives every legitimate in-place mutation while a
+     * body REPLACEMENT does not.
      */
     planted?: { readonly doneGet: Instr; readonly eqz: Instr; readonly guard: Instr };
   };
@@ -3677,7 +3676,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    * #1984 — freeze-point discipline (child of #2043 Option 3). Set to `true`
    * by `generateModule`/`generateMultiModule` once the module's index spaces
    * are final (right before `stackBalance`, after the last legitimate
-   * `addUnionImports`/`addStringImports`/`reconcileNativeStrFinalizeShift`
+   * `addUnionImports`/`reconcileNativeStrFinalizeShift`
    * mutation in every mode). While set, `addImport`/`ensureLateImport` throw a
    * named producer-site error instead of silently mutating a finalized import
    * space — so the producer that added an import too late self-identifies with
@@ -4147,8 +4146,8 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    * invalid/miss value. Non-colliding structs remain absent and unchanged.
    */
   shapeIdByStructName: Map<string, number>;
-  /** (#2009) shape-id → ordered field-name CSV, for the host name export. */
-  shapeNameCsvById: string[];
+  /** (#2009) Next unallocated `$shape` id; starts at 1 because id 0 is the reserved miss value. */
+  nextShapeId: number;
   /**
    * (#2009 R3b) anon object-literal struct name → its field names in JS
    * INSERTION order (the order keys were first introduced while evaluating the

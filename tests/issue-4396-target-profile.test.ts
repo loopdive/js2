@@ -7,6 +7,7 @@ import {
   resolveCompileTargetProfile,
   type TargetProfileInput,
 } from "../src/target-profile.js";
+import { HOST_STRINGS_REMOVED } from "./helpers/removed-host-strings.js";
 
 const cases: ReadonlyArray<readonly [string, TargetProfileInput, ReturnType<typeof resolveCompileTargetProfile>]> = [
   [
@@ -92,15 +93,21 @@ describe("#4396 target policy normalization", () => {
   it.each([
     ["host-assisted", { semanticProviders: "host-assisted" }],
     ["auto", { semanticProviders: "auto" }],
-    ["implicit nativeStrings: false", { nativeStrings: false }],
-    ["fast + nativeStrings: false", { fast: true, nativeStrings: false } as TargetProfileInput],
-    ["standalone + nativeStrings: false", { target: "standalone", nativeStrings: false } as TargetProfileInput],
-    ["wasi + nativeStrings: false", { target: "wasi", nativeStrings: false } as TargetProfileInput],
     ["standalone + host-assisted", { target: "standalone", semanticProviders: "host-assisted" }],
   ])("rejects the removed %s spelling with the S7 message", (_name, input) => {
     expect(() => resolveCompileTargetProfile(input as TargetProfileInput)).toThrow(
       `#6979 removed (last accepted by js2wasm ${REMOVED_SEMANTIC_PROVIDER_RELEASE})`,
     );
+  });
+
+  // (#8057) Host strings are gone from every WasmGC target, so the rejection names the backend, not a target.
+  it.each([
+    ["implicit nativeStrings: false", { nativeStrings: false }],
+    ["fast + nativeStrings: false", { fast: true, nativeStrings: false } as TargetProfileInput],
+    ["standalone + nativeStrings: false", { target: "standalone", nativeStrings: false } as TargetProfileInput],
+    ["wasi + nativeStrings: false", { target: "wasi", nativeStrings: false } as TargetProfileInput],
+  ])("rejects %s on the WasmGC backend", (_name, input) => {
+    expect(() => resolveCompileTargetProfile(input)).toThrow(HOST_STRINGS_REMOVED);
   });
 
   it("keeps nativeStrings: false a no-op on the linear backend, which has its own string lowering", () => {
@@ -112,9 +119,7 @@ describe("#4396 target policy normalization", () => {
   it("the compiler surfaces the nativeStrings: false rejection on every WasmGC target", async () => {
     const source = "export function add(a: number, b: number): number { return a + b; }";
     for (const target of ["standalone", "wasi"] as const) {
-      await expect(compile(source, { target, nativeStrings: false })).rejects.toThrow(
-        "Compile option nativeStrings: false selected the host-assisted semantic profile",
-      );
+      await expect(compile(source, { target, nativeStrings: false })).rejects.toThrow(HOST_STRINGS_REMOVED);
     }
   });
 

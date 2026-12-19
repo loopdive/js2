@@ -1459,7 +1459,7 @@ export function tryPrivateIdentifierRead(
         // Capture failure-path instrs by emitting into a saved body buffer.
         // Use pushBody/popBody (not a raw swap): emitThrowTypeError can add a
         // late string-constant import, which shifts every module-global index
-        // and runs fixupModuleGlobalIndices. That fixup walks fctx.savedBodies,
+        // and runs the late import-global shift (removed by #8170). That fixup walks fctx.savedBodies,
         // so the swapped-out real body (which already holds the receiver's
         // `global.get` from `compileExpression(expr.expression)` above when the
         // receiver is a module global, e.g. a closed-over `self`) MUST be
@@ -1525,7 +1525,7 @@ export function tryPrivateIdentifierRead(
         // getter funcIdx keeps the `call` target correct.
         //
         // Use pushBody/popBody so the swapped-out real body is on
-        // fctx.savedBodies for fixupModuleGlobalIndices: the receiver's
+        // fctx.savedBodies for the late import-global shift (removed by #8170): the receiver's
         // `global.get` (emitted by compileExpression above when the receiver
         // is a module global, e.g. a closed-over `self`) must shift with the
         // late string-constant import too, or it reads the wrong global type

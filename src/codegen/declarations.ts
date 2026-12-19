@@ -5706,8 +5706,8 @@ export function compileDeclarations(
     pass1DiagnosticMark = ctx.errors.length; // (#4195) see dedupeDiagnosticsFrom
     compiledInitFctx = profilePhase("module-init-pass1", () => compileModuleInitBody());
     pass1ClosureRegistryMark = markModuleInitClosureRegistry(ctx); // (#5335)
-    // Expose the pending init body so fixupModuleGlobalIndices can adjust it
-    // when addStringConstantGlobal is called during function body compilation.
+    // Expose the pending init body so the late func-index shift
+    // (late-imports.ts) can adjust it during function body compilation.
     ctx.pendingInitBody = compiledInitFctx.body;
   } else if (discoveryStatic) {
     profileCount("module-init-statements", ctx.moduleInitStatements.length);

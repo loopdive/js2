@@ -1337,8 +1337,6 @@ export function ensureNativeStringExternBridge(ctx: CodegenContext): void {
  * from the module entirely — zero runtime overhead.
  *
  * Preconditions (set up by the pre-pass in `generateModule`):
- *   - `addStringImports` has been called → `length`, `charCodeAt`, `concat`,
- *     `substring` are registered as `wasm:js-string` imports.
  *   - `String_fromCharCode` is registered as an `env` host import.
  *   - `ensureNativeStringHelpers` has been called → `__str_flatten` exists.
  */

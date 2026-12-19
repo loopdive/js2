@@ -397,7 +397,7 @@ export function shiftLateImportIndices(
   }
   // (#1712) The module start function index also moves if it was a defined
   // function at or above the insertion point. Mirrors the startFuncIdx shift
-  // in addStringImports / addUnionImports (index.ts) — without it, a late
+  // in addUnionImports (index.ts) — without it, a late
   // import added through ensureLateImport / flushLateImportShifts (e.g.
   // __box_number for a boxed numeric struct field) shifts every defined-func
   // index up by one but leaves `(start N)` pointing at the function that USED
