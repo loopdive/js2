@@ -111,9 +111,10 @@ table row; one source for lib-interface families; no new import cycle (one grant
 
 ## Result
 
-Measured 2026-12-19 on this branch against its base `80b3ebe1a2` and the pre-fix branch head `3b59e31513`.
+Measured 2026-12-19 on this branch against its base `80b3ebe1a2` and the pre-fix branch head `3b59e31513`; after merging
+main `a447ae8b9e`, bytes, `check:prepared-bytes`, the probes and the tests were re-run against that main.
 
-**Byte identity** (sha256 of `compile(..., { target: "standalone" })`, identical to the base):
+**Byte identity** (sha256 of `compile(..., { target: "standalone" })`, identical to the base and to main `a447ae8b9e`):
 
 | Program | IR | sha256 |
 |---|---|---|
@@ -122,7 +123,8 @@ Measured 2026-12-19 on this branch against its base `80b3ebe1a2` and the pre-fix
 | `js/builtins.ts` | on | `b599a1cdfa9c643e89a8dc40c6640d5e8f585d4c1c36c4dc6bdccad3226b776b` |
 | `js/builtins.ts` | off | `feea4f7bad115737fa66c3fb1e7c4c4afbd8036db1591236b9fcee4755a128ce` |
 
-`npm run -s check:prepared-bytes`: output identical to the pre-fix head (805 lines, 748 `bytes` rows).
+`npm run -s check:prepared-bytes`: output identical to the pre-fix head and to main `a447ae8b9e` (805 lines, 748
+`bytes` rows).
 
 **Reviewer probes** (`.tmp/rv`, run against a mock DOM root; base = `80b3ebe1a2`):
 
