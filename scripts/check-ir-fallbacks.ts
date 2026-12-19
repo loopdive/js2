@@ -10,7 +10,7 @@
  * baseline. Decreases (or equal counts) succeed and (when run with `--update`)
  * refresh the committed baseline.
  *
- * Categories — see `IrFallbackReason` in `src/ir/select.ts`:
+ * Categories — see `IrFallbackReason` in `src/legacy/ir-bridge/selection/select.ts`:
  *
  *   unintended (must not increase, target = 0):
  *     - body-shape-rejected   — Phase-1 statement-shape gate
@@ -58,8 +58,11 @@ import { analyzeFiles } from "../src/checker/index.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { buildIrUnitTypeMap } from "../src/ir/propagate.js";
-import { planIrCompilationByIdentity, projectIrSelectionToLegacy } from "../src/ir/select-identity.js";
-import type { IrFallback, IrFallbackReason, IrSelection } from "../src/ir/select.js";
+import {
+  planIrCompilationByIdentity,
+  projectIrSelectionToLegacy,
+} from "../src/legacy/ir-bridge/selection/select-identity.js";
+import type { IrFallback, IrFallbackReason, IrSelection } from "../src/legacy/ir-bridge/selection/select.js";
 import type { IrObservedOutcome } from "../src/ir/outcomes.js";
 import { makeIrHostGlobalResolver } from "../src/ir/host-extern.js";
 import { makeIrPromiseDelayResolver } from "../src/ir/promise-delay.js";

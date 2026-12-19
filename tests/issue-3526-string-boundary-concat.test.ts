@@ -80,7 +80,7 @@ import {
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
 import { IR_STRING_CONCAT_FN, IR_STRING_CONCAT_OWNED_FN, type IrStringConcatMode } from "../src/ir/string-runtime.js";
-import { attachIrStringSupport } from "../src/ir/string-support.js";
+import { attachIrStringSupport } from "../src/legacy/ir-bridge/string-support.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

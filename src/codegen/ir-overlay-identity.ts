@@ -13,7 +13,7 @@ import type {
   IrNestedClassFieldCallInventoryCandidate,
   IrUnitId,
 } from "../ir/identity.js";
-import type { IrNestedClassFieldCallProofSidecar } from "../ir/class-field-call-planning.js";
+import type { IrNestedClassFieldCallProofSidecar } from "../legacy/ir-bridge/selection/class-field-call-planning.js";
 import { irVal } from "../ir/nodes.js";
 import {
   makeIrIdentityImportedFunctionResolver,
@@ -46,9 +46,9 @@ import {
   type IrIdentitySelection,
   type IrIdentitySelectionOptions,
   type IrLegacySelectionProjection,
-} from "../ir/select-identity.js";
+} from "../legacy/ir-bridge/selection/select-identity.js";
 
-export { computeIrNestedClassFieldCallAdmission } from "../ir/select-identity.js";
+export { computeIrNestedClassFieldCallAdmission } from "../legacy/ir-bridge/selection/select-identity.js";
 
 export interface IrOverlayIdentityFunctionClaim {
   readonly unitId: IrUnitId;

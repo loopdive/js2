@@ -10,7 +10,7 @@
 // the overlay artifact must agree with the direct path and plain JS.
 import { afterEach, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { verifyIrBackendLegality, type IrBackendKind } from "../src/ir/backend/legality.js";
 import type { IrFunction } from "../src/ir/nodes.js";
 

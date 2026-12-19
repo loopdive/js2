@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport, type LinearIrResult } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport, type LinearIrResult } from "../src/legacy/ir-bridge/linear-integration.js";
 import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
 import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
 import {

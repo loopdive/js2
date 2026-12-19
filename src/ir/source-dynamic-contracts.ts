@@ -73,14 +73,14 @@ import { numberFormatRadixSupportDeclarations } from "./program/formatter-suppor
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type { ValType } from "../wasm/model/instructions.js";
-import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue, referencesSuper } from "./select.js";
+import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue, referencesSuper } from "./function-body-shape.js";
 import { someReturnedValue } from "./function-returns.js";
 import {
   sourceDynamicProvenance,
   sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
-import { syntacticAnnotation } from "./select-expression-structure.js";
+import { syntacticAnnotation } from "./effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../shared/binding-writes.js";

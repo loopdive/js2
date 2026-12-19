@@ -8,7 +8,7 @@ import {
   getLastLinearIrReport,
   prepareLinearIrCoveragePopulation,
   resetLastLinearIrReport,
-} from "../src/ir/backend/linear-integration.js";
+} from "../src/legacy/ir-bridge/linear-integration.js";
 import {
   beginLinearIrCoverageGeneration,
   beginPreparedLinearIrCoverageGeneration,

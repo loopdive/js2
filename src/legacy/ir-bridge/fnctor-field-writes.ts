@@ -4,8 +4,8 @@
 // fnctor field slot, and WHEN a `this.<y>` read of one is provably defined.
 // See `fnctor-graph-model.ts` for the satellite's module map.
 
-import { forEachChild, ts } from "../ts-api.js";
-import type { IrUnitId } from "./identity.js";
+import { forEachChild, ts } from "../../ts-api.js";
+import type { IrUnitId } from "../../ir/identity.js";
 import {
   type AnalysisState,
   type FieldAttribution,
@@ -20,7 +20,8 @@ import {
   scopeChainOf,
   spaceOfBase,
   unwrap,
-} from "./fnctor-graph-model.js";
+} from "../../ir/fnctor-graph-model.js";
+import { literalFieldName } from "../../ir/literal-field-name.js";
 
 // ── Phase 4b: field writes (edge (a) of the mutual fixpoint) ──────────────────
 //
@@ -225,18 +226,6 @@ function poisonFieldName(state: AnalysisState, owner: FieldOwner, name: string):
 function poisonAllFieldsOf(state: AnalysisState, owner: FieldOwner): void {
   if (owner === "all") state.poisonAllFields = true;
   else state.fieldPoisonedOwners.add(owner);
-}
-
-/** Literal property name of a member access (`o.x`, `o["x"]`), or `undefined` for a dynamic key. */
-export function literalFieldName(target: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined {
-  if (ts.isPropertyAccessExpression(target)) {
-    return ts.isPrivateIdentifier(target.name) ? undefined : target.name.text;
-  }
-  const key = unwrap(target.argumentExpression);
-  if (ts.isStringLiteral(key) || key.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral) {
-    return (key as ts.StringLiteral).text;
-  }
-  return undefined;
 }
 
 function recordFieldWrite(

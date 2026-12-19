@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
 import { planLiteralPattern } from "../src/ir/literal-pattern-plan.js";
-import { programPatchesDestructuringRealm } from "../src/ir/realm-keys.js";
+import { programPatchesDestructuringRealm } from "../src/legacy/ir-bridge/selection/realm-keys.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 import {

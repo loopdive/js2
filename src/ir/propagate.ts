@@ -94,7 +94,7 @@ import {
 } from "./planning-identity.js";
 import { readEnv } from "../env.js";
 import { phase1PropertyName } from "../shared/property-key-fold.js";
-import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "./select.js";
+import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "./function-body-shape.js";
 
 // ---------------------------------------------------------------------------
 // Public shapes

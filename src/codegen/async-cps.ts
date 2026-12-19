@@ -206,7 +206,7 @@ export function asyncBodyHasConditionalSuspension(fn: ts.FunctionLikeDeclaration
 // (#1373b C-1) `awaitIsStaticallyResolved` + `staticPromiseResolveSettledExpr`
 // moved to the leaf module `async-static.ts` so the IR front-end can import
 // them without an import cycle (this file imports codegen/index.ts, which
-// imports ir/select.ts). Re-exported here for existing callers.
+// imports the selector). Re-exported here for existing callers.
 export { awaitIsStaticallyResolved, staticPromiseResolveSettledExpr } from "../ir/async-static.js";
 
 /** Promise static combinators whose call result is already a real Promise. */

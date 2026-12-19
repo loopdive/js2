@@ -3,8 +3,8 @@
 // Whether the program may have patched a realm prototype chain a selector reasons about. (#7354 M1) The catalog's
 // property keys themselves are read in src/ir/program/builtin-prototype-keys.ts.
 
-import { sourceMayPatchPrototype } from "../shared/intrinsic-prototype-writes.js";
-import type { ts } from "../ts-api.js";
+import { sourceMayPatchPrototype } from "../../../shared/intrinsic-prototype-writes.js";
+import type { ts } from "../../../ts-api.js";
 
 /**
  * Whether the program may patch what destructuring reads beyond a source's own

@@ -15,7 +15,7 @@
 import { isStrictFunction } from "../shared/is-strict-function.js";
 import { outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
-import { literalFieldName } from "./fnctor-field-writes.js";
+import { literalFieldName } from "./literal-field-name.js";
 import { OBJECT_PROTOTYPE_KEYS } from "./program/builtin-prototype-keys.js";
 
 /**

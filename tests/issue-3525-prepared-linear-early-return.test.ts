@@ -8,7 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as gcCodegen from "../src/codegen/index.js";
 import * as linearCodegen from "../src/codegen-linear/index.js";
-import * as linearIr from "../src/ir/backend/linear-integration.js";
+import * as linearIr from "../src/legacy/ir-bridge/linear-integration.js";
 import * as preparation from "../src/ir/program-preparation.js";
 import * as consumer from "../src/ir/program-consumer.js";
 import { preparedIrProgramOwner } from "../src/ir/program.js";

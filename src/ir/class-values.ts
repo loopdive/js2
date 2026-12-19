@@ -30,7 +30,7 @@ import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import type { DynamicPatternHost } from "./dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { CLASS_HERITAGE_HELPER, KEY_FUNCTION_NAME_HELPER, PROPERTY_KEY_HELPER } from "./program/dynamic-realm-calls.js";
-import { irFunctionBodyReturnsValue } from "./select.js";
+import { irFunctionBodyReturnsValue } from "./function-body-shape.js";
 import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });

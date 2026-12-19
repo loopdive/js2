@@ -26,7 +26,7 @@ import {
   type IrLegacyUnitProjection,
 } from "../ir/planning-identity.js";
 import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../ir/promise-delay-lowering.js";
-import { constructorHasIrSafeReceiverSemantics, type IrSelection } from "../ir/select.js";
+import { constructorHasIrSafeReceiverSemantics, type IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import { MODULE_INIT_UNIT_NAME } from "../ir/module-init.js";
 import type { ValType, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";

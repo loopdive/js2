@@ -18,6 +18,7 @@ on:
       - "scripts/lib/porffor-direct-source-adapter.mts"
       - "scripts/porffor-direct-ab-node-oracle.mjs"
       - "src/ir/**"
+      - "src/legacy/ir-bridge/**"
       - "tests/fixtures/porffor-source-to-native-canary.ts"
       - "tests/issue-3482-direct-porffor-js2-ir-ab.test.ts"
       - "vendor/Porffor"

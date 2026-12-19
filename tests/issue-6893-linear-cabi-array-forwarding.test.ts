@@ -27,7 +27,7 @@ import {
   LINEAR_VECTOR_ELEMENTS_OFFSET,
   LINEAR_VECTOR_LENGTH_OFFSET,
 } from "../src/ir/analysis/linear-memory-plan.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { createEmptyModule, type ValType, type WasmModule } from "../src/ir/types.js";
 
 const TEST_PATH = "tests/issue-6893-linear-cabi-array-forwarding.test.ts";

@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { buildImports } from "../src/runtime.js";
 import { lane, TARGETS, type Target } from "./helpers/ambient-intrinsic-probe.js";
 import { compileHarnessBody, moduleInit, runModuleInit } from "./helpers/harness-module-init.js";

@@ -15,11 +15,11 @@
 // takes the family of its initializer (no initializer: the carrier's
 // `undefined`), literals and operators produce their result family.
 
-import { forEachChild, ts } from "../ts-api.js";
-import { isSlotFreeI32IdentityLowered } from "./analysis/i32-slots.js";
-import { planLiteralPattern } from "./literal-pattern-plan.js";
-import type { IrFunctionMemberClosurePlan } from "./function-member-closure-plan.js";
-import type { IrDeclaredPrimitiveExpressionFamily } from "./module-bindings.js";
+import { forEachChild, ts } from "../../../ts-api.js";
+import { isSlotFreeI32IdentityLowered } from "../../../ir/analysis/i32-slots.js";
+import { planLiteralPattern } from "../../../ir/literal-pattern-plan.js";
+import type { IrFunctionMemberClosurePlan } from "../../../ir/function-member-closure-plan.js";
+import type { IrDeclaredPrimitiveExpressionFamily } from "../../../ir/module-bindings.js";
 import {
   additiveOperandsProvable,
   additiveResultFamily,
@@ -53,7 +53,9 @@ import {
   type AdditiveProof,
   type OperandFamily,
   type AdditiveLane,
-} from "./analysis/operand-admissibility.js";
+} from "../../../ir/analysis/operand-admissibility.js";
+import { moduleDeclares } from "../../../ir/module-declares.js";
+import { stripParens } from "../../../shared/binding-writes.js";
 
 /** The selector's own family proofs the walk builds on. */
 export interface PlannedClosureFamilySources {
@@ -100,12 +102,6 @@ const NUMBER: OperandProof = { family: "number", additive: "number" };
 const STRING: OperandProof = { family: "string", additive: "string" };
 const BOOLEAN: OperandProof = { family: "boolean", additive: "boolean" };
 
-function unwrapParens(expr: ts.Expression): ts.Expression {
-  let current = expr;
-  while (ts.isParenthesizedExpression(current)) current = current.expression;
-  return current;
-}
-
 function isAssignmentOperator(op: ts.SyntaxKind): boolean {
   return op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment;
 }
@@ -142,30 +138,6 @@ function nullIsValue(nullLiteral: ts.Node): boolean {
     );
   }
   return true;
-}
-
-/**
- * (#7113) Does the module declare `name` at top level — as a function only,
- * or (`functionsOnly` false) as any binding (function, class, variable,
- * import)? Syntactic: the module scope is what shadows a global.
- */
-export function moduleDeclares(file: ts.SourceFile, name: string, functionsOnly: boolean): boolean {
-  return file.statements.some((statement) => {
-    if (ts.isFunctionDeclaration(statement)) return statement.name?.text === name;
-    if (functionsOnly) return false;
-    if (ts.isClassDeclaration(statement)) return statement.name?.text === name;
-    if (ts.isVariableStatement(statement)) {
-      return statement.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name);
-    }
-    const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
-    if (clause === undefined) return false;
-    if (clause.name?.text === name) return true;
-    const bindings = clause.namedBindings;
-    if (bindings === undefined) return false;
-    return ts.isNamespaceImport(bindings)
-      ? bindings.name.text === name
-      : bindings.elements.some((element) => element.name.text === name);
-  });
 }
 
 /** Is `comma` the `for` incrementor, or one of its clauses? */
@@ -242,7 +214,7 @@ function voidValueConsumerAdmissible(
       }
       if (throughConditional) return false;
       if (isTypedBinaryOperator(op)) return true;
-      const target = unwrapParens(parent.left);
+      const target = stripParens(parent.left);
       return (
         isAssignmentOperator(op) && parent.right === child && ts.isIdentifier(target) && isClosureSlot(target.text)
       );
@@ -342,7 +314,7 @@ export function plannedClosureOperandRefusal(
     slotProof(name).family === "dynamic";
 
   const operandProof = (raw: ts.Expression): OperandProof => {
-    const expr = unwrapParens(raw);
+    const expr = stripParens(raw);
     if (ts.isIdentifier(expr) && isClosureSlot(expr.text)) return slotProof(expr.text);
     // (#7115) A plan whose body reads `this` binds it at entry through `dyn.current_this`.
     if (expr.kind === ts.SyntaxKind.ThisKeyword) return DYNAMIC;
@@ -392,7 +364,7 @@ export function plannedClosureOperandRefusal(
       return declared(expr);
     }
     if (ts.isCallExpression(expr)) {
-      const callee = unwrapParens(expr.expression);
+      const callee = stripParens(expr.expression);
       // A method call on the carrier, or a call through it, is the carrier.
       if (ts.isPropertyAccessExpression(callee) && operandProof(callee.expression).additive === "dynamic")
         return DYNAMIC;
@@ -415,7 +387,7 @@ export function plannedClosureOperandRefusal(
     // Numeric compounds return a number; += retains the admitted slot family; plain assignment returns its RHS.
     if (isNumberCompoundAssignOperator(op) && op !== ts.SyntaxKind.PlusEqualsToken) return NUMBER;
     if (isAssignmentOperator(op)) {
-      const target = unwrapParens(expr.left);
+      const target = stripParens(expr.left);
       if (
         op === ts.SyntaxKind.EqualsToken &&
         (ts.isIdentifier(target) || ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target))
@@ -449,7 +421,7 @@ export function plannedClosureOperandRefusal(
       return nullishLeftAdmissible(operandProof(expr.left).family) ? null : { arm: "closure-nullish-left", node: expr };
     }
     if (isAssignmentOperator(op)) {
-      const target = unwrapParens(expr.left);
+      const target = stripParens(expr.left);
       if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
         const receiver = operandProof(target.expression).family;
         const value = operandProof(expr.right).family;
@@ -490,8 +462,8 @@ export function plannedClosureOperandRefusal(
       const compared = operandProof(leftUndefined ? expr.right : expr.left).family;
       return undefinedCompareOperandAdmissible(compared) ? null : { arm: "closure-undefined-compare", node: expr };
     }
-    const left = unwrapParens(expr.left);
-    const right = unwrapParens(expr.right);
+    const left = stripParens(expr.left);
+    const right = stripParens(expr.right);
     const leftProof = operandProof(left);
     const rightProof = operandProof(right);
     if (!sources.nativeDynamicLooseEquality && carrierLooseOperator(op, leftProof.family, rightProof.family)) {
@@ -532,7 +504,7 @@ export function plannedClosureOperandRefusal(
   // (#7113) A call through the carrier boxes every argument; `String(carrier)`
   // and a direct call to a module function need lane support.
   const callRefusal = (expr: ts.CallExpression): PlannedClosureOperandRefusal | null => {
-    const callee = unwrapParens(expr.expression);
+    const callee = stripParens(expr.expression);
     if (
       ts.isPropertyAccessExpression(callee) &&
       !carrierMethodCallAdmissible(
@@ -595,7 +567,7 @@ export function plannedClosureOperandRefusal(
     expr: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression,
   ): PlannedClosureOperandRefusal | null => {
     if (expr.operator !== ts.SyntaxKind.PlusPlusToken && expr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
-    const target = unwrapParens(expr.operand);
+    const target = stripParens(expr.operand);
     if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
       const receiver = operandProof(target.expression).family;
       return storeAdmissible(receiver, "number", ts.isElementAccessExpression(target))

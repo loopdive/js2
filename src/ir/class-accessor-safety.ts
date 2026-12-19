@@ -3,7 +3,7 @@
 import { ts } from "../ts-api.js";
 import { exactKey, keyValues } from "./key-values.js";
 import type { IrClassMethodDescriptor } from "./nodes.js";
-import type { IrStructuralSelectorAccessorAbiEvidence } from "./select.js";
+import type { IrStructuralSelectorAccessorAbiEvidence } from "./selection-options.js";
 
 function hasDecorators(node: ts.Node): boolean {
   return ts.canHaveDecorators(node) && (ts.getDecorators(node)?.length ?? 0) > 0;

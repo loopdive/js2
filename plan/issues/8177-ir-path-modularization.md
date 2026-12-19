@@ -40,7 +40,8 @@ Measured on 3cdc3d84 (2026-12-19):
 2. Move the code only the ordinary pipeline uses out of `src/ir` (move, not rewrite).
    - a. [#8178](./8178-ir-bridge-out-of-src-ir.md): 36 files of glue into the legacy compiler move to
      `src/legacy/ir-bridge/`.
-   - b. Extract what Prepared code uses out of `select.ts` and five smaller mixed files, then move them too.
+   - b. [#8179](./8179-ir-selector-out-of-src-ir.md): extract what Prepared code uses out of `select.ts` and five
+     smaller mixed files, then move the selector and the Linear glue to `src/legacy/ir-bridge/` too.
 3. Move code only tests reach into an `experimental/` folder (lead decision: keep, do not delete).
 4. Group the flat `src/ir` files into sub-directories.
 5. Split `from-ast.ts`, `lowerIrFunctionBody` and `IrFunctionBuilder` by concern.

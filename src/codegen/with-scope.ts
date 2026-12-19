@@ -10,7 +10,7 @@
  */
 import { ts, forEachChild } from "../ts-api.js";
 import type { FieldDef, Instr, ValType } from "../ir/types.js";
-import { planIrWithTarget, selectWithEnvironmentClosures } from "../ir/with-environment.js";
+import { planIrWithTarget, selectWithEnvironmentClosures } from "../legacy/ir-bridge/selection/with-environment.js";
 import { reportError } from "./context/errors.js";
 import { pushBody, popBody } from "./context/bodies.js";
 import { allocLocal, allocTempLocal, releaseTempLocal } from "./context/locals.js";

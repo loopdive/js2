@@ -6,7 +6,7 @@
 // `this.#x` private-field READ / WRITE. This slice claims + lowers get/set
 // ACCESSORS over that (now-supported) slot:
 //
-//   - Selector (`src/ir/select.ts`): a flat-class INSTANCE get/set accessor is
+//   - Selector (`src/legacy/ir-bridge/selection/select.ts`): a flat-class INSTANCE get/set accessor is
 //     no longer bucketed `class-method`. Each is claimed under the SAME
 //     `${Class}_get_${prop}` / `${Class}_set_${prop}` funcMap key the legacy
 //     `class-bodies.ts` pass registers (a getter and a setter of the same name
@@ -35,7 +35,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { compileAndInstantiate } from "../src/runtime-instantiate.js";
 
 function selection(source: string) {

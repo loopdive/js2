@@ -78,7 +78,7 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
-import { attachIrStringSupport } from "../src/ir/string-support.js";
+import { attachIrStringSupport } from "../src/legacy/ir-bridge/string-support.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

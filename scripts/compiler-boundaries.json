@@ -12793,10 +12793,10 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/array-methods/selection.ts",
+      "path": "src/legacy/ir-bridge/selection/array-methods-selection.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "7108-ir-array-search-join",
       "nextBoundary": "Checker-backed element-family proof plus syntactic selector admission; move the checker query behind the frontend oracle and keep the pure admission rules in ir-core."
     },
@@ -12817,10 +12817,10 @@
       "nextBoundary": "Source-node driven lowering of the ambient boolean statics into symbolic IR ops; separate the AST operand walk from the representation-neutral predicate builder."
     },
     {
-      "path": "src/ir/static-predicates/selection.ts",
+      "path": "src/legacy/ir-bridge/selection/static-predicates-selection.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "7106-ir-test262-harness-units",
       "nextBoundary": "Syntactic selector admission over the shared operand-admissibility predicates; it leaves the frontend wrapper with them once they key on an IR operator enum."
     },
@@ -12918,10 +12918,10 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/async-selection.ts",
+      "path": "src/legacy/ir-bridge/selection/async-selection.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -13054,10 +13054,10 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/backend/linear-integration.ts",
+      "path": "src/legacy/ir-bridge/linear-integration.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -13310,10 +13310,10 @@
       "nextBoundary": "AST-only list of the expressions a class definition evaluates, shared by the inventory and the Prepared select refusals (#7488); moves with the AST inventory to frontend/ts."
     },
     {
-      "path": "src/ir/class-field-call-planning.ts",
+      "path": "src/legacy/ir-bridge/selection/class-field-call-planning.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -13654,10 +13654,10 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-field-writes.ts",
+      "path": "src/legacy/ir-bridge/fnctor-field-writes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -13950,10 +13950,10 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/legacy-caller-policy.ts",
+      "path": "src/legacy/ir-bridge/selection/legacy-caller-policy.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -14382,10 +14382,10 @@
       "nextBoundary": "Pure-AST scan for Array.prototype / Object.prototype patches shared by the #1719 iteration brand and the IR destructuring readers; becomes a frontend fact when the frontend inventory is split from ir-core."
     },
     {
-      "path": "src/ir/realm-keys.ts",
+      "path": "src/legacy/ir-bridge/selection/realm-keys.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "7106",
       "nextBoundary": "Reads intrinsic property keys from the native realm catalog for selector key-absence proofs; becomes a pure IR contract once the realm catalog is a shared contract."
     },
@@ -14526,10 +14526,10 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/passes/tagged-union-types.ts",
+      "path": "src/legacy/ir-bridge/tagged-union-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -14726,10 +14726,10 @@
       "nextBoundary": "Place the callable/body-result contract in ir-program only after complete program ABI contract type-closure separation; preserve canonical core types and the async callable-versus-fulfillment distinction."
     },
     {
-      "path": "src/ir/program-callable-selection.ts",
+      "path": "src/legacy/ir-bridge/selection/program-callable-selection.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -15054,52 +15054,140 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/select-string-uses.ts",
+      "path": "src/legacy/ir-bridge/selection/select-string-uses.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "7346",
       "nextBoundary": "The selector's string-use refusals (#7346 step A) over from-ast's own predicates; moves with the frontend inventory split."
     },
     {
-      "path": "src/ir/select-object-statics.ts",
+      "path": "src/legacy/ir-bridge/selection/select-object-statics.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "7338",
       "nextBoundary": "The selector's half of the #7338 Object statics table (plan, table carriers, value admission) over selector state hooks; moves with the frontend inventory split."
     },
     {
-      "path": "src/ir/select-expression-structure.ts",
+      "path": "src/legacy/ir-bridge/selection/select-expression-structure.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/select-identity.ts",
+      "path": "src/legacy/ir-bridge/selection/select-identity.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/select-vector-slots.ts",
+      "path": "src/legacy/ir-bridge/selection/select-vector-slots.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/select.ts",
+      "path": "src/legacy/ir-bridge/selection/select.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/array-methods/element-family.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+    },
+    {
+      "path": "src/ir/assignment-statement-shape.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+    },
+    {
+      "path": "src/ir/closure-signature-from-type-node.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+    },
+    {
+      "path": "src/ir/definitely-boolean-expression.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+    },
+    {
+      "path": "src/ir/effective-type-annotations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+    },
+    {
+      "path": "src/ir/function-body-shape.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+    },
+    {
+      "path": "src/ir/literal-field-name.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+    },
+    {
+      "path": "src/ir/mixed-primitive-conditional.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+    },
+    {
+      "path": "src/ir/module-declares.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+    },
+    {
+      "path": "src/ir/selection-admissions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Per-node admission tables the legacy selector writes and lowering reads, split out of the selector (#8179); retire with the selector."
+    },
+    {
+      "path": "src/ir/selection-options.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Option types both pipelines pass to shared IR code, split out of the legacy selector (#8179); shrink to what Prepared code reads once the ordinary pipeline retires."
     },
     {
       "path": "src/ir/semantic-declaration-snapshot.ts",
@@ -15142,10 +15230,10 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/string-support.ts",
+      "path": "src/legacy/ir-bridge/string-support.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -15174,10 +15262,10 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/type-evidence.ts",
+      "path": "src/legacy/ir-bridge/type-evidence.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -15270,10 +15358,10 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/with-environment.ts",
+      "path": "src/legacy/ir-bridge/selection/with-environment.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
@@ -19442,10 +19530,10 @@
       "nextBoundary": "Pure TS-AST private-member predicates shared by the IR selector and from-ast (#7227); move behind the frontend-ts boundary with the class-member selector."
     },
     {
-      "path": "src/ir/closure-signature-flow.ts",
+      "path": "src/legacy/ir-bridge/selection/closure-signature-flow.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
+      "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Pure TS-AST callable-slot flow scan feeding the IR selector (#7003); retire with an arity-adapting IR closure call or move behind the frontend-ts boundary."
     },
@@ -19490,18 +19578,18 @@
       "nextBoundary": "Source checker/physical closure ABI/prepared allocator metadata boundary; separate source proof from canonical backend allocation."
     },
     {
-      "path": "src/ir/select-closure-literal.ts",
+      "path": "src/legacy/ir-bridge/selection/select-closure-literal.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
+      "destination": "legacy-ir-bridge",
       "owner": "7106-stage2-function-objects",
       "nextBoundary": "Source closure shape/body selection through required canonical selector operations; isolate frontend AST admission from core IR."
     },
     {
-      "path": "src/ir/select-planned-closure-operands.ts",
+      "path": "src/legacy/ir-bridge/selection/select-planned-closure-operands.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
+      "destination": "legacy-ir-bridge",
       "owner": "7144-ir-shared-operand-admissibility-predicate",
       "nextBoundary": "Source planned-closure operand family proof over the shared admissibility predicates; isolate frontend AST admission from core IR."
     },

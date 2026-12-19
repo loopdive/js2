@@ -16,7 +16,7 @@ import type { IrProgramCallableBindingGraph, IrProgramCallableUse } from "../ir/
 import { IrInvariantError } from "../ir/outcomes.js";
 import { buildIrLegacyUnitProjection, type IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import type { IrClosureSignature, IrFuncRef, IrType } from "../ir/nodes.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import { ts } from "../ts-api.js";
 import * as irOverlayIdentity from "./ir-overlay-identity.js";
 import type { CodegenContext } from "./context/types.js";

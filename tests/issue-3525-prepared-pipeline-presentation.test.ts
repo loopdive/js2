@@ -15,7 +15,7 @@ import {
 } from "../src/compiler/ir-program-presentation.js";
 import * as gcCodegen from "../src/codegen/index.js";
 import * as linearCodegen from "../src/codegen-linear/index.js";
-import * as linearIntegration from "../src/ir/backend/linear-integration.js";
+import * as linearIntegration from "../src/legacy/ir-bridge/linear-integration.js";
 import { encodePreparedIrProgram } from "../src/ir/program-codec.js";
 import { emitBinary } from "../src/emit/binary.js";
 import * as binaryEmitter from "../src/emit/binary.js";

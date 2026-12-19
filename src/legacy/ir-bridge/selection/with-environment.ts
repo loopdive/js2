@@ -13,8 +13,10 @@
  * constructors, and async functions remain explicit selector refusals until their own
  * creation/hoisting contracts can carry the environment record.
  */
-import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
-import { forEachChild, ts } from "../ts-api.js";
+import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { forEachChild, ts } from "../../../ts-api.js";
+import { isAssignmentOperatorKind } from "../../../ir/assignment-statement-shape.js";
+import { stripParens } from "../../../shared/binding-writes.js";
 
 /**
  * Representation required by a `with` target before any object allocation.
@@ -129,14 +131,14 @@ export function withBodyBareIdentifierWriteNames(body: ts.Statement): ReadonlySe
   const visit = (node: ts.Node): void => {
     if (node !== body && isFunctionOrClassBoundary(node)) return;
     if (ts.isBinaryExpression(node) && isAssignmentOperatorKind(node.operatorToken.kind)) {
-      const target = unwrapParens(node.left);
+      const target = stripParens(node.left);
       if (ts.isIdentifier(target)) names.add(target.text);
     }
     if (
       (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
       (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
     ) {
-      const operand = unwrapParens(node.operand);
+      const operand = stripParens(node.operand);
       if (ts.isIdentifier(operand)) names.add(operand.text);
     }
     // §13.3.2.4: `var x = v` inside the body does NOT create a binding here —
@@ -155,16 +157,6 @@ export function withBodyBareIdentifierWriteNames(body: ts.Statement): ReadonlySe
   };
   visit(body);
   return names;
-}
-
-function unwrapParens(expr: ts.Expression): ts.Expression {
-  let e = expr;
-  while (ts.isParenthesizedExpression(e)) e = e.expression;
-  return e;
-}
-
-export function isAssignmentOperatorKind(kind: ts.SyntaxKind): boolean {
-  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 }
 
 function namesIntersect(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {

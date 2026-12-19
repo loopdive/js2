@@ -41,7 +41,8 @@
 //   load-bearing: `src/codegen-linear/` is a SIBLING directory, so the obvious
 //   `from "../codegen` grep matches `../../codegen-linear/context.js` too and
 //   over-counts. (It over-counted by 4 lines when this gate was written — the
-//   whole of `ir/backend/linear-integration.ts`'s apparent debt but one.)
+//   whole of `ir/backend/linear-integration.ts`'s apparent debt but one; that file is
+//   `src/legacy/ir-bridge/linear-integration.ts` since #8179.)
 //
 // WHAT IS NOT COUNTED:
 //   - `src/codegen-linear/**` — a sibling BACKEND, not the WasmGC codegen

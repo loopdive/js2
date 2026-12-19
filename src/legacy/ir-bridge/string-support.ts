@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { irGlobalBindingKey, irTypeBindingKey } from "./abi-bindings.js";
-import { irIntrinsicFuncRef, sameIrCallableBinding } from "./callable-bindings.js";
+import { irGlobalBindingKey, irTypeBindingKey } from "../../ir/abi-bindings.js";
+import { irIntrinsicFuncRef, sameIrCallableBinding } from "../../ir/callable-bindings.js";
 import {
   mapNestedBuffers,
   type IrFunction,
@@ -12,7 +12,7 @@ import {
   type IrInstrStringLen,
   type IrInstrStringRepeat,
   type IrStringLengthProvider,
-} from "./nodes.js";
+} from "../../ir/nodes.js";
 import {
   IR_STRING_CHAR_AT_FN,
   IR_STRING_CHAR_CODE_AT_FN,
@@ -21,7 +21,7 @@ import {
   IR_STRING_EQUALS_FN,
   IR_STRING_ITERATOR_CHAR_AT_FN,
   IR_STRING_REPEAT_FN,
-} from "./string-runtime.js";
+} from "../../ir/string-runtime.js";
 
 export interface IrStringSupportProviders {
   readonly storageForConst: (instr: IrInstrStringConst) => IrGlobalRef | undefined;

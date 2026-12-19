@@ -3,7 +3,7 @@
 /**
  * (#7108) IR lowering of `Array.prototype.indexOf` / `lastIndexOf` /
  * `includes` / `join` on a vec receiver whose element family the selector
- * proved (`number`, `string` or `boolean`, see `./selection.ts`).
+ * proved (`number`, `string` or `boolean`, see `../../legacy/ir-bridge/selection/array-methods-selection.ts`).
  *
  * Every method is a counted scan over the vec built from existing IR
  * primitives (`vec.len`, `vec.get`, slots, `for.loop`, `if.stmt`,

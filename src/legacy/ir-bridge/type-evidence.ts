@@ -5,13 +5,13 @@
 // propagation; this certification layer prevents the linear IR selector from
 // treating that optimism alone as an ABI proof for a recursive cycle.
 
-import { forEachChild, ts } from "../ts-api.js";
-import { buildIrUnitInventory, type IrUnitId } from "./identity.js";
+import { forEachChild, ts } from "../../ts-api.js";
+import { buildIrUnitInventory, type IrUnitId } from "../../ir/identity.js";
 import {
   buildIrPlanningIdentityContext,
   IrPlanningIdentityInvariantError,
   type IrPlanningIdentityContext,
-} from "./planning-identity.js";
+} from "../../ir/planning-identity.js";
 import {
   buildConservativePropagationLegacyProjection,
   projectIrUnitTypeMapToLegacy,
@@ -20,36 +20,12 @@ import {
   type LatticeType,
   type TypeMap,
   type TypeMapEntry,
-} from "./propagate.js";
-
-export type RecursiveTypeEvidenceReason =
-  | "ambiguous"
-  | "polymorphic"
-  | "escaping"
-  | "higher-order"
-  | "conflicting"
-  | "any-based"
-  | "unsupported";
-
-export interface RecursiveTypeEvidenceDecision {
-  readonly accepted: boolean;
-  readonly component: readonly string[];
-  readonly reason?: RecursiveTypeEvidenceReason;
-  readonly detail?: string;
-}
-
-export interface RecursiveTypeEvidence {
-  /** TypeMap entries for certified recursive functions only. */
-  readonly typeMap: TypeMap;
-  /** One decision for every member of every recursive SCC. */
-  readonly decisions: ReadonlyMap<string, RecursiveTypeEvidenceDecision>;
-  /**
-   * Checker Type objects for expressions whose ordinary JS checker type is
-   * `any`, but whose scalar kind was independently certified by the SCC fixed
-   * point. Consumers overlay these narrowly; the source AST is untouched.
-   */
-  readonly checkerTypeOverrides: ReadonlyMap<ts.Node, ts.Type>;
-}
+} from "../../ir/propagate.js";
+import type {
+  RecursiveTypeEvidenceReason,
+  RecursiveTypeEvidence,
+  RecursiveTypeEvidenceDecision,
+} from "../../ir/selection-options.js";
 
 export interface IrRecursiveTypeEvidenceDecision {
   readonly accepted: boolean;

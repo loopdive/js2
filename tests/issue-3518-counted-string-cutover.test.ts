@@ -17,7 +17,7 @@ import {
   buildIrPlanningIdentityContext,
   requireIrPlanningSourceId,
 } from "../src/ir/planning-identity.js";
-import { planIrCompilationByIdentity } from "../src/ir/select-identity.js";
+import { planIrCompilationByIdentity } from "../src/legacy/ir-bridge/selection/select-identity.js";
 import { IR_STRING_REPEAT_FN } from "../src/ir/string-runtime.js";
 import { ts } from "../src/ts-api.js";
 

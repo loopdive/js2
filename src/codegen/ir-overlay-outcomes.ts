@@ -14,7 +14,7 @@ import { nonExecutableOutcomeDefect } from "../ir/outcomes.js";
 import type { IrObservedOutcomeWithBodyAccountingNote } from "../legacy/ir-bridge/body-accounting-note.js";
 import type { IrR2Withdrawal } from "../legacy/ir-bridge/r2-withdrawal.js";
 import type { IrLegacyUnitProjection, IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { IrDirectFunctionBodyReceiptAudit } from "./legacy-body-audit.js";
 import { hasDeclareModifier, hasExportModifier } from "./ast-modifiers.js";
 import type { IrOverlayIdentityPlan } from "./ir-overlay-identity.js";
