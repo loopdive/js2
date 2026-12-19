@@ -43,7 +43,7 @@ import {
   type PreparedComponentAbiEntry,
   type PreparedComponentAbiLookup,
 } from "../src/ir/prepared-component-dependencies.js";
-import { attachIrStringCarrier } from "../src/ir/string-carrier.js";
+import { attachIrStringCarrier } from "../src/ir-bridge/string-carrier.js";
 import { attachIrStringSupport } from "../src/ir/string-support.js";
 import {
   IR_STRING_CHAR_AT_FN,
@@ -55,7 +55,7 @@ import {
   IR_STRING_LITERAL_MATERIALIZE_FN,
   IR_STRING_REPEAT_FN,
 } from "../src/ir/string-runtime.js";
-import { attachIrVecLayouts } from "../src/ir/vec-layout.js";
+import { attachIrVecLayouts } from "../src/ir-bridge/vec-layout.js";
 import {
   IR_VEC_ELEM_SET_PREFIX,
   IR_VEC_NEW_SIZED_PREFIX,

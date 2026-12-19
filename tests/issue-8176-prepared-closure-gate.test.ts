@@ -79,9 +79,18 @@ describe("#8176 Prepared-path closure gate", () => {
     expect(refused.output).toContain("-> codegen-linear/runtime.ts");
   });
 
+  it("fails a value import into the legacy bridge", () => {
+    const { status, output } = gate({
+      "compiler/driver.ts": `import { plan } from "../ir-bridge/integration.js";\nexport const run = plan;\n`,
+      "ir-bridge/integration.ts": `export const plan = 1;\n`,
+    });
+    expect(status).toBe(1);
+    expect(output).toContain("compiler/driver.ts\n    -> ir-bridge/integration.ts");
+  });
+
   it("holds on the real tree", () => {
     const { status, output } = gate();
-    expect(output).toContain("none under src/codegen/");
+    expect(output).toContain("none under src/codegen/ or src/ir-bridge/");
     expect(status).toBe(0);
   });
 });

@@ -5,7 +5,7 @@
 // only its frozen graph and the already-built source overlay plans.
 
 import type { MultiTypedAST } from "../checker/index.js";
-import { compilePreparedProgramComponent } from "../ir/integration.js";
+import { compilePreparedProgramComponent } from "../ir-bridge/integration.js";
 import type {
   IrDirectCallLoweringPlan,
   IrImportedCallLoweringPlan,

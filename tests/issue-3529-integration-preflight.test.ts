@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { compileDeclarations, collectDeclarations } from "../src/codegen/declarations.js";
 import { createCodegenContext } from "../src/codegen/context/create-context.js";
 import type { CodegenOptions } from "../src/codegen/context/types.js";
-import { compileIrPathFunctions } from "../src/ir/integration.js";
+import { compileIrPathFunctions } from "../src/ir-bridge/integration.js";
 import { collectModuleInitPopulation } from "../src/ir/module-init.js";
 import { evaluateIrOutcomePolicy, type IrObservedOutcome, type IrPreparationFailure } from "../src/ir/outcomes.js";
 import type { IrSelection } from "../src/ir/select.js";

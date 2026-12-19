@@ -75,7 +75,7 @@ export function emitStringExternResultFlatten(ctx: CodegenContext, fctx: Functio
  * the incoming ValType EXACTLY.
  *
  * Preserving the ValType is load-bearing: downstream signature inference (the
- * IR/legacy two-lane "typeIdx parity" contract, src/ir/integration.ts)
+ * IR/legacy two-lane "typeIdx parity" contract, src/ir-bridge/integration.ts)
  * derives function types from expression result types, so widening `ref` →
  * `ref_null` here demoted acorn's `tokenizer` IR body with a "function
  * typeIdx parity mismatch" fallback during development. For a non-null input

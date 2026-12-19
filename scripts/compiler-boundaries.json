@@ -12894,7 +12894,7 @@
       "nextBoundary": "Separate the complete type closure of IR-only async preparation from mixed identity, runtime-policy and compatibility contracts before placement in ir-runtime."
     },
     {
-      "path": "src/ir/async-prepare.ts",
+      "path": "src/ir-bridge/async-prepare.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13238,7 +13238,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/calendar-resolvers.ts",
+      "path": "src/ir-bridge/calendar-resolvers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13318,7 +13318,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/class-instance-storage.ts",
+      "path": "src/ir-bridge/class-instance-storage.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13342,7 +13342,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/closure-struct-registry.ts",
+      "path": "src/ir-bridge/closure-struct-registry.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13350,7 +13350,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/compiler-timer-shim-preparation.ts",
+      "path": "src/ir-bridge/compiler-timer-shim-preparation.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13502,7 +13502,7 @@
       "nextBoundary": "Shape and naming contract for the per-(method, arity) Array.prototype borrow wrappers (`Array.prototype.<m>.call(recv, …)`); moves with the dynamic method-call naming contract."
     },
     {
-      "path": "src/ir/dynamic-number-lowering.ts",
+      "path": "src/ir-bridge/dynamic-number-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13566,7 +13566,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/extern-support.ts",
+      "path": "src/ir-bridge/extern-support.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13614,7 +13614,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-eval-extensions.ts",
+      "path": "src/ir-bridge/fnctor-eval-extensions.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13622,7 +13622,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-f64-producers.ts",
+      "path": "src/ir-bridge/fnctor-f64-producers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13630,7 +13630,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-field-fact-trace.ts",
+      "path": "src/ir-bridge/fnctor-field-fact-trace.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13638,7 +13638,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-field-lattice.ts",
+      "path": "src/ir-bridge/fnctor-field-lattice.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13662,7 +13662,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-i32-producers.ts",
+      "path": "src/ir-bridge/fnctor-i32-producers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13670,7 +13670,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-local-bindings.ts",
+      "path": "src/ir-bridge/fnctor-local-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13678,7 +13678,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-method-edges.ts",
+      "path": "src/ir-bridge/fnctor-method-edges.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13686,7 +13686,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-module-consts.ts",
+      "path": "src/ir-bridge/fnctor-module-consts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13694,7 +13694,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-receiver-provenance.ts",
+      "path": "src/ir-bridge/fnctor-receiver-provenance.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13702,7 +13702,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/fnctor-string-producers.ts",
+      "path": "src/ir-bridge/fnctor-string-producers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13758,7 +13758,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/generator-support.ts",
+      "path": "src/ir-bridge/generator-support.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13870,7 +13870,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/integration-identity.ts",
+      "path": "src/ir-bridge/integration-identity.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13878,7 +13878,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/integration-options.ts",
+      "path": "src/ir-bridge/integration-options.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13886,7 +13886,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/integration-report.ts",
+      "path": "src/ir-bridge/integration-report.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13894,7 +13894,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/integration.ts",
+      "path": "src/ir-bridge/integration.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14046,7 +14046,7 @@
       "nextBoundary": "Plan and fill of the pure f64 leaf resource (#7666); moves with program-physical-plan.ts and program-consumer.ts into the backend/wasmgc program boundary."
     },
     {
-      "path": "src/ir/math-runtime-providers.ts",
+      "path": "src/ir-bridge/math-runtime-providers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14150,7 +14150,7 @@
       "nextBoundary": "Pure startup data lives in ir/program/startup.ts. Separate the remaining AST/checker builder and source verifier from the legacy parity observer before frontend placement; preserve algorithms and old type exports."
     },
     {
-      "path": "src/ir/module-init-prologue-patch.ts",
+      "path": "src/ir-bridge/module-init-prologue-patch.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14190,7 +14190,7 @@
       "nextBoundary": "The complete semantic instruction/function closure lives in src/ir/core/nodes.ts and its activated pure dependencies. Retain old prepared-function aliases while prepared runtime attachments and program preparation remain mixed debt. irValSigned and isDynamic remain here with unresolved production-caller obligations."
     },
     {
-      "path": "src/ir/number-to-string-provider.ts",
+      "path": "src/ir-bridge/number-to-string-provider.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14534,7 +14534,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/physical-ref-support.ts",
+      "path": "src/ir-bridge/physical-ref-support.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14566,7 +14566,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/prepared-callable-boundary.ts",
+      "path": "src/ir-bridge/prepared-callable-boundary.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14574,7 +14574,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/prepared-callable-resolution.ts",
+      "path": "src/ir-bridge/prepared-callable-resolution.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14582,7 +14582,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/prepared-closure-support.ts",
+      "path": "src/ir-bridge/prepared-closure-support.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14606,7 +14606,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/prepared-component-publication.ts",
+      "path": "src/ir-bridge/prepared-component-publication.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14614,7 +14614,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/prepared-component-sealing.ts",
+      "path": "src/ir-bridge/prepared-component-sealing.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14622,7 +14622,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/prepared-dynamic-support.ts",
+      "path": "src/ir-bridge/prepared-dynamic-support.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -14662,7 +14662,7 @@
       "nextBoundary": "Prepared producer select-stage class refusals over the AST and the unit inventory (#7488/#7500/#7840); moves with program-source.ts under frontend/ts."
     },
     {
-      "path": "src/ir/prepared-vector-support.ts",
+      "path": "src/ir-bridge/prepared-vector-support.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -15118,7 +15118,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/string-carrier.ts",
+      "path": "src/ir-bridge/string-carrier.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -15198,7 +15198,7 @@
       "nextBoundary": "Frontend source-shape certifier for the uncurried Object.prototype predicate aliases; move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
-      "path": "src/ir/stored-static-alias-providers.ts",
+      "path": "src/ir-bridge/stored-static-alias-providers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -15230,7 +15230,7 @@
       "nextBoundary": "The four unchanged declarations live in core/value-references.ts. Retain this one-way compatibility export; it is not a second declaration or proof that instructions/async attachments have migrated."
     },
     {
-      "path": "src/ir/vec-layout.ts",
+      "path": "src/ir-bridge/vec-layout.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",

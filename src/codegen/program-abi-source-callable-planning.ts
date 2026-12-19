@@ -22,7 +22,7 @@ import {
   type PreparedCallableBoundaryCandidate,
   type PreparedCallableBoundaryIssueInput,
   type PreparedCallableBoundarySemanticSignature,
-} from "../ir/prepared-callable-boundary.js";
+} from "../ir-bridge/prepared-callable-boundary.js";
 
 interface SourceCallableObservation {
   readonly unitId: IrUnitId;

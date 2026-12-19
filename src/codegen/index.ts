@@ -105,7 +105,7 @@ import {
   planIrNativeBufferSurface, // (#7274)
   type IrIntegrationError,
   type IrIntegrationReport,
-} from "../ir/integration.js";
+} from "../ir-bridge/integration.js";
 import {
   asVal,
   IR_CLASS_SHAPE_CELL,
@@ -768,7 +768,7 @@ import {
   planSingleSourceStandaloneCalendar,
   planStandaloneDomCapability,
 } from "./calendar-codegen-planning.js";
-import { planIrCalendarResolvers } from "../ir/calendar-resolvers.js";
+import { planIrCalendarResolvers } from "../ir-bridge/calendar-resolvers.js";
 import { emitDateHostBridge } from "./date-host-bridge.js";
 import {
   emitStructFieldGetters,
@@ -1593,7 +1593,7 @@ function resolvePositionType(
  * to lower so the caller can fall back to legacy.
  *
  * The resulting `IrType.object` is consumed by the IR's
- * `ObjectStructRegistry` (in `src/ir/integration.ts`) which dedups by
+ * `ObjectStructRegistry` (in `src/ir-bridge/integration.ts`) which dedups by
  * the legacy `fieldsHashKey` — so a lattice-derived `{x: f64, y: f64}`
  * produces the same anonymous struct (`__anon_<n>`) the legacy path
  * would have produced for an explicit `{ x: number, y: number }`
@@ -2481,7 +2481,7 @@ const STRICT_IR_REASONS: ReadonlySet<IrFallbackReason> = new Set<IrFallbackReaso
 // and one `unexpected-internal-throw` invariant that already hard-errors).
 // ---------------------------------------------------------------------------
 const STRICT_IR_POSTCLAIM_CODES: ReadonlySet<IrUnsupportedCode> = new Set<IrUnsupportedCode>([
-  // `class-member-unsupported` — its ONLY post-claim site (src/ir/integration.ts,
+  // `class-member-unsupported` — its ONLY post-claim site (src/ir-bridge/integration.ts,
   // the `isCtorMember` arm) demotes when `collectIrClassInstanceInitializers`
   // returns undefined, i.e. the class has a dynamically computed instance-field
   // name. The selector calls THAT EXACT helper first, in both the explicit-
@@ -4249,7 +4249,7 @@ interface IrFirstBodyRouting {
   /** Callable boundary candidates awaiting pre-seal certification. */
   readonly preparedCallableBoundaryCandidates?: ReadonlyMap<
     IrUnitId,
-    import("../ir/prepared-callable-boundary.js").PreparedCallableBoundaryCandidate
+    import("../ir-bridge/prepared-callable-boundary.js").PreparedCallableBoundaryCandidate
   >;
   /** Exact free-function body authority for the direct declaration seam. */
   readonly skipBodyUnitIds?: ReadonlySet<IrUnitId>;

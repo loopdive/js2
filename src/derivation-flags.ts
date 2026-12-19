@@ -147,7 +147,7 @@ export function fnctorCtorParamTypesFlagEnabled(): boolean {
  * ## What unblocked it (#4250, 2026-08-09)
  *
  * The whole-program per-field WRITE-KIND VERDICT
- * (`computeFnctorGraphFieldVerdicts`, `src/ir/fnctor-method-edges.ts`): the
+ * (`computeFnctorGraphFieldVerdicts`, `src/ir-bridge/fnctor-method-edges.ts`): the
  * join over every write the satellite can enumerate as reaching
  * `Owner.<field>`, with every cannot-see path — escaped owner, replaced
  * prototype, computed-key writes, `delete`, reflection — answering DYNAMIC.

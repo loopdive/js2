@@ -10,7 +10,7 @@
  */
 
 import type { IrUnitId } from "../ir/identity.js";
-import type { IrIntegrationReport } from "../ir/integration.js";
+import type { IrIntegrationReport } from "../ir-bridge/integration.js";
 import type { IrIntegrationLoweringPlans } from "../ir/ast-lowering-plans.js";
 import { asVal } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";

@@ -56,12 +56,12 @@ import {
   irDynamic,
   irVal,
   lowerIrFunctionToWasm,
-  makeDynamicLowering,
   verifyIrFunction,
   type IrFunction,
   type IrLowerResolver,
   type IrType,
 } from "../src/ir/index.js";
+import { makeDynamicLowering } from "../src/ir-bridge/integration.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { FuncTypeDef } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

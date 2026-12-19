@@ -7,7 +7,7 @@ import { collectModuleInitPopulation } from "../ir/module-init.js";
 import type { IrSourceId, IrUnitId } from "../ir/identity.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrIntegrationReport } from "../ir/integration.js";
+import type { IrIntegrationReport } from "../ir-bridge/integration.js";
 import type { IrSelection } from "../ir/select.js";
 import type { FuncHandle, Instr, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";

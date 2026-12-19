@@ -193,7 +193,7 @@ if (failures.length > 0) {
   console.error(
     "\nThe intended layering is emit <- ir <- codegen: the IR consumes nothing above it.\n" +
       "Fix by moving the needed vocabulary BELOW the IR (as #3113 slice 1 did for js-tag.ts),\n" +
-      "or by routing the call through the bridge (src/ir/integration.ts) instead of a new edge.\n" +
+      "or by routing the call through the bridge (src/ir-bridge/integration.ts) instead of a new edge.\n" +
       "If the growth is genuinely intended, run `pnpm run check:ir-layering -- --update`\n" +
       "and commit the refreshed baseline so the increase is visible in review.",
   );

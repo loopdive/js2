@@ -7,7 +7,7 @@ import type {
   IrIntegrationError,
   IrIntegrationReport,
   IrIntegrationTerminalEvidence,
-} from "../ir/integration.js";
+} from "../ir-bridge/integration.js";
 import { collectModuleInitPopulation, MODULE_INIT_UNIT_NAME } from "../ir/module-init.js";
 import type { IrObservedOutcome, IrPreparationFailure } from "../ir/outcomes.js";
 import { nonExecutableOutcomeDefect } from "../ir/outcomes.js";

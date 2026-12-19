@@ -18,7 +18,7 @@ import type { IrBindingId, IrSourceId, IrUnitId } from "../ir/identity.js";
 import type { IrModuleInitBindingIntent } from "../ir/module-init-plan.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrIntegrationError, IrIntegrationReport } from "../ir/integration-report.js";
+import type { IrIntegrationError, IrIntegrationReport } from "../ir-bridge/integration-report.js";
 import { collectModuleInitPopulation } from "../ir/module-init.js";
 import type { IrSelection } from "../ir/select.js";
 import type { GlobalDef, Instr, ValType, WasmFunction } from "../ir/types.js";
@@ -27,13 +27,13 @@ import {
   compilePreparedProgramComponent,
   samePreparedIrResourceAllocatorSnapshot,
   type PreparedIrResourceCensus,
-} from "../ir/integration.js";
+} from "../ir-bridge/integration.js";
 import {
   abortPendingPreparedProgramComponentReceipt,
   takePendingPreparedProgramComponentReceipt,
   type PendingPreparedProgramComponentReceipt,
   type PreparedComponentPublicationToken,
-} from "../ir/prepared-component-publication.js";
+} from "../ir-bridge/prepared-component-publication.js";
 import type { CodegenContext, CodegenOptions } from "./context/types.js";
 import { preallocateModuleInitCallable } from "./declarations.js";
 import { prepareModuleTdzGlobals } from "./module-global-registration.js";

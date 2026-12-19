@@ -10,7 +10,11 @@ import { auditIrSkippedFunctionSlots, reconcileIrOverlayOutcomes } from "../src/
 import { bodyAccountingFailureOf } from "../src/ir/body-accounting-note.js";
 import type { IrDirectFunctionBodyReceiptAudit } from "../src/codegen/legacy-body-audit.js";
 import { buildIrUnitInventory, type IrUnitId } from "../src/ir/identity.js";
-import type { IrIntegrationError, IrIntegrationReport, IrIntegrationTerminalEvidence } from "../src/ir/integration.js";
+import type {
+  IrIntegrationError,
+  IrIntegrationReport,
+  IrIntegrationTerminalEvidence,
+} from "../src/ir-bridge/integration.js";
 import type { IrObservedOutcome, IrPreparationFailure } from "../src/ir/outcomes.js";
 import { buildIrPlanningIdentityContext, type IrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import type { IrSelection } from "../src/ir/select.js";

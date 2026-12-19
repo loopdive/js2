@@ -149,3 +149,21 @@ Drop the `it.fails` with each fix.
 - `tests/issue-7625-module-namespace-import-binding.test.ts` (1)
 - `tests/module-eval-mirror-global-attributes.test.ts` (4)
 - `tests/standalone-cutover-audit.test.ts` (2)
+
+## Added 2026-12-19 by #8178
+
+36 more cases in 11 files, red on main `400258b4` (Node 22, 2026-12-19) and found when the bridge move
+([#8178](./8178-ir-bridge-out-of-src-ir.md)) repointed their imports. Most pin the host lane that left main with
+#8057. Same marking, same plan.
+
+- `tests/issue-3053-u1-ir-member-read.test.ts` (1)
+- `tests/issue-3520-class-support-callable-abi.test.ts` (1)
+- `tests/issue-3526-boundary-residuals.test.ts` (7)
+- `tests/issue-3526-number-boundary-intrinsics.test.ts` (3)
+- `tests/issue-3526-string-boundary-charcodeat.test.ts` (4)
+- `tests/issue-3526-string-boundary-compare.test.ts` (2)
+- `tests/issue-3526-string-boundary-concat.test.ts` (3)
+- `tests/issue-3526-string-boundary-eq.test.ts` (3)
+- `tests/issue-3526-string-boundary-len.test.ts` (3)
+- `tests/issue-4102-program-abi-closure-support.test.ts` (1)
+- `tests/issue-4486.test.ts` (8, four of them rows of one loop)
