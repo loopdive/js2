@@ -31,36 +31,24 @@ export function generatorSelectionRefusal(
   return options?.refusesGeneratorFunctions ? "generator-function" : undefined;
 }
 
-/**
- * (#7850) from-ast lowers a sync generator to `gen.start` / `gen.yield` for the generator producer only when set.
- * (#8038) `generatorFunctionObject`: the home of the generator's own function object, which `gen.start` reads; a
- * generator without one refuses by name.
- */
+/** (#7850) from-ast lowers a sync generator to `gen.start` / `gen.yield` for the generator producer only when set. */
 export interface IrGeneratorLoweringOptions {
   readonly lowersGeneratorFunctions?: true;
-  readonly generatorFunctionObject?: ModuleBindingGlobal;
 }
 
-/**
- * The generator lowering option: (#7874) set by the Prepared lane that plans native generator frames, wasmgc
- * standalone, with (#8038) the generator's function object home where it has one.
- */
-export function generatorLoweringOption(
-  nativeFrames: boolean,
-  functionObject?: ModuleBindingGlobal,
-): IrGeneratorLoweringOptions {
-  if (!nativeFrames) return {};
-  return { lowersGeneratorFunctions: true, ...(functionObject && { generatorFunctionObject: functionObject }) };
+/** The generator lowering option: (#7874) set by the Prepared lane that plans native generator frames, wasmgc standalone. */
+export function generatorLoweringOption(nativeFrames: boolean): IrGeneratorLoweringOptions {
+  return nativeFrames ? { lowersGeneratorFunctions: true } : {};
 }
 
 /**
  * (#7850) GeneratorStart runs no body statement: the body runs on the first `next`. (#8038) It hands out the home of
- * the generator's own function object, as OrdinaryCreateFromConstructor links each generator object to its
- * `prototype`. A generator whose binding holds no fixed function object (a written binding, a declaration in a module
- * graph) refuses by name.
+ * the generator's own function object (`ownFunctionObject`), as OrdinaryCreateFromConstructor links each generator
+ * object to its `prototype`. A generator whose binding holds no fixed function object (a written binding, a
+ * declaration in a module graph) refuses by name.
  */
-export function generatorHome(options: IrGeneratorLoweringOptions, name: string): ModuleBindingGlobal {
-  if (options.generatorFunctionObject) return options.generatorFunctionObject;
+export function generatorHome(ownFunctionObject: ModuleBindingGlobal | undefined, name: string): ModuleBindingGlobal {
+  if (ownFunctionObject) return ownFunctionObject;
   throw new IrUnsupportedError(
     "type-resolution-unsupported",
     "build",

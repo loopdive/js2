@@ -39,7 +39,8 @@ function lower(source: Source, lowersGenerators: boolean) {
     ownerUnitId: identities.next(fn.name!.text).unitId,
     paramTypeOverrides: source.params,
     ...(source.returns === undefined ? {} : { returnTypeOverride: source.returns }),
-    ...generatorLoweringOption(lowersGenerators, TEST_GENERATOR_HOME),
+    ...generatorLoweringOption(lowersGenerators),
+    ownFunctionObject: TEST_GENERATOR_HOME,
   });
 }
 

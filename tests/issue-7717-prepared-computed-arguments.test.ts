@@ -3,8 +3,9 @@
 // #7717 — `arguments[k]` with a key evaluated at run time, through the strict Prepared entry as an original-harness
 // script compiles it: in a function declaration (called directly at any arity, or as a value) and a function expression
 // (dispatched, as a method, through `call`/`apply`, or as a typed closure call). A Number key reads a supplied formal,
-// an extra or a missing position; any other key, an inherited missing position, and every use the entry frame does not
-// serve end at the run-time abort with the reason they had before.
+// an extra or a missing position; any other key and an inherited missing position end at the run-time abort with the
+// reason they had before. (#8151) A use the entry frame does not serve builds the arguments object instead, except
+// in an arrow, which still refuses.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ownArgumentsObjectUse } from "../src/ir/analysis/ast-scope.js";
 import { ts } from "../src/ts-api.js";
@@ -88,29 +89,45 @@ describe("#7717 — run-time arguments keys", () => {
   );
 
   it(
-    "uses the entry frame does not serve keep their abort reason",
+    "a use the entry frame does not serve keeps its abort reason",
     async () => {
-      const beyond = (row: string, name = row) =>
-        `${row}: ir/from-ast: arguments object beyond arguments.length (${name})`;
       expect(
         await abortBodies(
-          "function w(a) { var i = 0; arguments[i] = 3; return a; }" +
-            " function d(a) { var i = 0; delete arguments[i]; return a; }" +
-            " function s() { return Array.prototype.slice.call(arguments).length; }" +
-            " function p() { function q(x) { return x; } return q(arguments); }" +
-            " function r(a) { var i = 0; return (() => arguments[i])(); }" +
-            " function l(a) { var i = 0; arguments[0] = 3; return arguments[i]; }" +
-            " function o() { function n() { var i = 0; return arguments[i]; } return n(1); }" +
-            " var e = function (a) { var i = 0; arguments[0] = 1; return arguments[i]; };" +
-            " var keep = [w, d, s, p, r, l, o, e];",
+          "function r(a) { var i = 0; return (() => arguments[i])(); } var keep = [r];",
           runnerOptions(),
         ),
-      ).toEqual([
-        ...["w", "d", "s", "p", "r", "l"].map((name) => beyond(name)),
-        beyond("o", "o__closure_0"),
-        beyond("<module-init>__closure_8"),
-      ]);
+      ).toEqual(["r: ir/from-ast: arguments object beyond arguments.length (r)"]);
     },
+    SLOW,
+  );
+
+  // (#8151) A declaration's entry, and a nested one's, builds its own arguments object: these uses agree with node.
+  it(
+    "writes, deletes, escapes and nested reads through a built arguments object",
+    () =>
+      agreesWithNode(
+        "function w(a) { var i = 0; arguments[i] = 3; return a; }" +
+          " function d(a) { var i = 0; delete arguments[i]; arguments[i] = 5; return a; }" +
+          " function s() { return Array.prototype.slice.call(arguments).length; }" +
+          " function p() { function q(x) { return x; } return q(arguments); }" +
+          " function l(a) { var i = 0; arguments[0] = 3; return arguments[i]; }" +
+          " function o() { function n() { var i = 0; return arguments[i]; } return n(1); }" +
+          " var e = function (a) { var i = 0; arguments[0] = 1; return arguments[i]; };" +
+          " var out = w(1) + ':' + d(1) + ':' + s(1, 2, 3) + ':' + p(4, 5).length + ':' + l(1) + ':' + o() + ':' + e(7);",
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
+    "a computed read with a default formal reads the unmapped object",
+    () =>
+      agreesWithNode(
+        "function f(k = 0) { return arguments[k]; } var out = '' + f() + ':' + f(1, 4) + ':' + f(0, 9);",
+        true,
+        runnerOptions(),
+      ),
     SLOW,
   );
 
@@ -132,15 +149,11 @@ describe("#7717 — run-time arguments keys", () => {
           `${demotedCallees} var out = [k(4, 5), b(4, 5), n(1, 2), o(1, 2), p(1, 2)];`,
           runnerOptions(),
         ),
-      ).toEqual([
-        ...["k", "b", "n"].map(key),
-        "o: ir/from-ast: arguments object beyond arguments.length (o__closure_0)",
-        'p: ir/from-ast: identifier "arguments" is not in scope in p__closure_0',
-      ]);
+      ).toEqual(["k", "b", "n"].map(key)); // (#8151) o's and p's nested declarations build their own object
     },
     SLOW,
   );
-  it.each(["k(4, 5)", "p(1, 2)"])(
+  it.each(["k(4, 5)"])(
     "an over-arity call %s to such a callee ends at the run-time abort",
     (call) => abortsAtRunTime(`${demotedCallees} var out = ${call};`, runnerOptions()),
     SLOW,
@@ -169,7 +182,7 @@ describe("#7717 — run-time arguments keys", () => {
     ["a computed read beside a literal write", "function f(k) { arguments[0] = 1; return arguments[k]; }", "other"],
     ["a literal write in a function expression", "var f = function (a) { arguments[0] = 1; };", "other"],
     ["a computed callee", "function f(k) { return arguments[k](); }", "other"],
-    ["a computed read with a default formal", "function f(k = 0) { return arguments[k]; }", "other"],
+    ["a computed read with a default formal", "function f(k = 0) { return arguments[k]; }", "indexed"],
     ["a computed read in a nested declaration", "function g() { function f(k) { return arguments[k]; } }", "other"],
   ])("`arguments[k]` in %s", (_label, source, use) => {
     expect(useOf(source)).toBe(use);
