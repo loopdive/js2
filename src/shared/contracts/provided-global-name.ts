@@ -116,7 +116,8 @@ export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * (#8045) The own string keys of a standalone Script's global object that a for-in cannot read from its storage.
+ * (#8045) The own string keys of a standalone Script's global object that a for-in cannot read from its storage;
+ * (#8143) any other key its storage lacks is a proven own miss.
  * `declared`: the Script's declarations (`IrModuleInitPlan.declaredProperties`), enumerable, in creation order, stored
  * on the object or not. `hidden`: the provided and realm globals the realm has, non-enumerable, each shadowing an
  * inherited key of its name; a stored one (`NaN`, a held `JSON`) is read from storage instead.

@@ -62,7 +62,8 @@ export function evaluateBlockFunction(declaration: ts.FunctionDeclaration, host:
   }
   if (homes.var) {
     const value = host.builder.emitGlobalGet(homes.block.globalRef, homes.block.type);
-    host.builder.emitGlobalSet(homes.var.globalRef, value);
+    if (homes.var === "property") setEvalGlobalVar(host.builder, declaration.name!.text, value);
+    else host.builder.emitGlobalSet(homes.var.globalRef, value);
   }
   return true;
 }
