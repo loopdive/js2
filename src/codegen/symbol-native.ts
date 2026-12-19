@@ -24,7 +24,7 @@ import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { allocLocal } from "./context/locals.js";
 import { ensureSymbolCounter } from "./literals.js";
 import { wellKnownSymbolName } from "../runtime/contracts/well-known-symbols.js";
-import { ensureNativeStringBoundaryBridge, ensureNativeStringHelpers, nativeStringType } from "./native-strings.js";
+import { ensureNativeStringHelpers, nativeStringType } from "./native-strings.js";
 import { addFuncType, getOrRegisterArrayType } from "./registry/types.js";
 import { compileNativeStringLiteral } from "./string-ops.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js"; // (#4632) $Symbol arm in __any_to_string
@@ -129,10 +129,9 @@ export function ensureSymbolCarrier(ctx: CodegenContext): number {
  * the corresponding JavaScript Symbol primitive.
  */
 export function ensureNativeSymbolBoundaryBridge(ctx: CodegenContext): void {
-  if (!ctx.emitHostBridge || ctx.targetProfile.hostValueInterop === "off") return;
+  if (!ctx.emitHostBridge) return;
 
   ensureNativeStringHelpers(ctx);
-  ensureNativeStringBoundaryBridge(ctx);
   const symbolTypeIdx = ensureSymbolCarrier(ctx);
   ensureSymbolDescTable(ctx);
   const { forIdx, keyForIdx } = ensureSymbolRegistry(ctx);

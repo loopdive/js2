@@ -73,18 +73,26 @@ function regExpSplit(
   result: IrValueId,
 ): IrInstr[] {
   const unsupported = methodAbort(b, instr, "String.prototype.split");
-  const branded: Arm = (r) =>
-    ownProtocol(
-      b,
-      separator,
-      unsupported,
-      (_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)],
-      r,
-    );
-  const intrinsic = identityTest(b, instr, REGEXP_PROTOTYPE_ID, separator, (r) => {
-    const [text, needle] = [b.fresh(), b.fresh()];
-    return [b.text("", text), carried(text, needle), realmCall("js.object.string-split", [subject, needle, count], r)];
-  });
+  const protocol =
+    (then: (flags: IrValueId, result: IrValueId) => IrInstr[]): Arm =>
+    (r) =>
+      ownProtocol(b, separator, unsupported, then, r);
+  const branded = protocol((_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)]);
+  // (#8150) %RegExp.prototype% splits on its empty pattern while no write has changed it.
+  const intrinsic = identityTest(
+    b,
+    instr,
+    REGEXP_PROTOTYPE_ID,
+    separator,
+    protocol((_, s) => {
+      const [text, needle] = [b.fresh(), b.fresh()];
+      return [
+        b.text("", text),
+        carried(text, needle),
+        realmCall("js.object.string-split", [subject, needle, count], s),
+      ];
+    }),
+  );
   const unbranded: Arm = (r) => [
     ...intrinsic.instrs,
     b.branch(intrinsic.cond, intrinsic.answer, unlessRegExpHeir(b, separator, unsupported, "split", plain), r, CARRIER),

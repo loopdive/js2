@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
-import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { Instr, TypeHandle } from "../../../wasm/model/instructions.js";
 import {
   advanceObjectPropertyProbe,
   buildObjectKeyClassification,
@@ -22,10 +22,7 @@ export interface OrdinaryObjectGrowResources {
   readonly objectTypeIdx: TypeHandle;
   readonly propMapTypeIdx: TypeHandle;
   readonly propEntryTypeIdx: TypeHandle;
-  readonly objInsertIdx: FuncHandle;
-  readonly objFindIdx: FuncHandle;
   readonly tombstoneFlag: number;
-  readonly accessorFlag: number;
 }
 
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
@@ -183,8 +180,7 @@ export function buildOrdinaryObjectInsertBody(
             // §10.4.7 [[DefineOwnProperty]] extensibility check — sloppy no-op
             // (strict throw deferred to #1473). Updates of existing keys are
             // unaffected (they take the update-in-place branch below). Grows
-            // relocate entries without this gate (#7821, #8043), except the
-            // JS-host lane's replay grow ({@link buildOrdinaryObjectGrowBody}).
+            // relocate entries without this gate (#7821, #8043).
             { op: "ref.is_null" },
             {
               op: "if",
@@ -250,115 +246,7 @@ export function buildOrdinaryObjectInsertBody(
   ];
 }
 
-/**
- * JS-host (gc) lane only: rehash by replaying live entries through `__obj_insert`.
- * Preserves entry order and both accessor halves; replacing props invalidates caches.
- * It loses every entry of a non-extensible object (the insert refuses new keys),
- * which the no-host targets avoid with `buildOrdinaryObjectGrowDefinition`. Owner
- * decision 2026-12-16 (#8043): gc keeps this body, byte-identical, until the
- * JS-host lane is retired; delete it then.
- */
-export function buildOrdinaryObjectGrowBody(resources: OrdinaryObjectGrowResources): Instr[] {
-  const {
-    objectTypeIdx,
-    propMapTypeIdx,
-    propEntryTypeIdx,
-    objInsertIdx,
-    objFindIdx,
-    accessorFlag: FLAG_ACCESSOR,
-  } = resources;
-  return [
-    // (#3673 round 21) No generation bump: a grow REPLACES `o.props`, and
-    // every per-key cache hit `ref.eq`s the stored props array against the
-    // live one — the replacement itself invalidates exactly this object's
-    // cached entries.
-    // old = o.props ; oldLen = old.len ; newCap = oldLen * 2
-    { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 1 },
-    { op: "local.tee", index: 1 },
-    { op: "array.len" },
-    { op: "local.tee", index: 4 },
-    { op: "i32.const", value: 2 },
-    { op: "i32.mul" },
-    { op: "local.set", index: 2 },
-    // o.props = new $PropMap[newCap] ; o.count = 0 ; o.tombstones = 0
-    { op: "local.get", index: 0 },
-    { op: "local.get", index: 2 },
-    { op: "array.new_default", typeIdx: propMapTypeIdx },
-    { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 1 },
-    { op: "local.get", index: 0 },
-    { op: "i32.const", value: 0 },
-    { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
-    { op: "local.get", index: 0 },
-    { op: "i32.const", value: 0 },
-    { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 3 },
-    ...scanLivePropertyEntries(resources, [
-      // __obj_insert(o, extern.convert_any(e.key), e.value,
-      // e.flags, e.seq) — PRESERVE the original seq across the
-      // rehash so insertion order survives a resize (#1837)
-      { op: "local.get", index: 0 },
-      { op: "local.get", index: 5 },
-      { op: "ref.as_non_null" },
-      { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 0 },
-      { op: "extern.convert_any" },
-      { op: "local.get", index: 5 },
-      { op: "ref.as_non_null" },
-      { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 1 },
-      { op: "local.get", index: 5 },
-      { op: "ref.as_non_null" },
-      { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
-      { op: "local.get", index: 5 },
-      { op: "ref.as_non_null" },
-      { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 3 }, // seq
-      { op: "call", funcIdx: objInsertIdx },
-      // __obj_insert preserves the common key/value/flags/seq
-      // fields but initializes accessor halves to null. During
-      // a rehash that would silently turn every existing
-      // accessor into a getter-less/setter-less property. Find
-      // the freshly inserted entry and copy both live halves.
-      { op: "local.get", index: 5 },
-      { op: "ref.as_non_null" },
-      { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
-      { op: "i32.const", value: FLAG_ACCESSOR },
-      { op: "i32.and" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index: 0 },
-          { op: "local.get", index: 5 },
-          { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 0 },
-          { op: "extern.convert_any" },
-          { op: "call", funcIdx: objFindIdx },
-          { op: "local.tee", index: 6 },
-          { op: "ref.is_null" },
-          { op: "i32.eqz" },
-          {
-            op: "if",
-            blockType: { kind: "empty" },
-            then: [
-              { op: "local.get", index: 6 },
-              { op: "ref.as_non_null" },
-              { op: "local.get", index: 5 },
-              { op: "ref.as_non_null" },
-              { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 4 },
-              { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 4 },
-              { op: "local.get", index: 6 },
-              { op: "ref.as_non_null" },
-              { op: "local.get", index: 5 },
-              { op: "ref.as_non_null" },
-              { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 5 },
-              { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 5 },
-            ],
-          },
-        ],
-      },
-    ]),
-  ];
-}
-
-/** Both grow layouts reserve old table (1), index (3), length (4) and current entry (5). */
+/** The grow layout reserves old table (1), index (3), length (4) and current entry (5). */
 export function scanLivePropertyEntries(
   {
     propMapTypeIdx,

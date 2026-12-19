@@ -4294,12 +4294,6 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   deferTopLevelInit: boolean;
   /** (#7453) Publish `__exn_render_kind` (exn-render-kind.ts). Default false. */
   exceptionKindExport: boolean;
-  /** (#5193) A host-lane call site needs compiled→host MARSHALLING to work while
-   *  the wasm `start` section runs — where `instance.exports` does not exist yet.
-   *  Set by `emitHostTaBufferConstruct`; consumed by
-   *  `emitInitMarshalHelperRegistration`, which emits the funcref self-registration
-   *  prologue on `__module_init`. Unset ⇒ byte-identical output. */
-  needsInitMarshalHelpers?: boolean;
   /** (#2179/#4745) True when the module body contains any `delete` of a
    *  property or element access (e.g. `delete o.a` / `delete o[k]`) or
    *  `Reflect.deleteProperty(o, k)`. Pre-scanned once at module setup. When
@@ -4914,30 +4908,10 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
 export type { SourcePos };
 
 /**
- * (#5385 S1, #6685) Is there NO JavaScript embedder? Answers the environment
- * question only (`targetProfile.environment !== "javascript"`); which
- * ECMAScript implementation lowers the module is the native regime. Console
- * sinks and other environment-shaped arms key on this, never on the regime.
- */
-export function hostFreeEnvironment(ctx: CodegenContext): boolean {
-  return ctx.targetProfile.environment !== "javascript";
-}
-
-/**
  * (#6979 S7-c) Does console output go to the in-module stdout sink
  * (`__stdout_append`, #3469)? Only with no embedder at all: WASI writes through
- * `fd_write` and a JavaScript environment through the host console. An
- * environment question, so it holds whichever semantic regime lowers the module.
+ * `fd_write`.
  */
 export function inModuleStdoutSink(ctx: CodegenContext): boolean {
   return ctx.targetProfile.environment === "none";
-}
-
-/**
- * (#5385 S2, #6686) Does the module keep the JS VALUE bridge (string marshal,
- * admitted-object MOP, callbacks)? `"required"` = JS embedder + bridge on; the
- * host-free `hostBridge: "always"` projection (`"enabled"`) may not import it.
- */
-export function jsValueBoundary(ctx: CodegenContext): boolean {
-  return ctx.targetProfile.hostValueInterop === "required";
 }

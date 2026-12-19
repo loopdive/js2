@@ -136,7 +136,6 @@ import {
   type IrFallbackReason,
   type IrSelection,
   irFunctionBodyReturnsValue,
-  generatorSelectionOption,
 } from "../ir/select.js";
 import type {
   IrFnctorNativeStringBoundaryPlan,
@@ -345,7 +344,6 @@ import {
 import { isDomCapabilityImportName, isDomInteractionImportName } from "../dom-capability-contract.js";
 import { reportError, reportErrorNoNode } from "./context/errors.js";
 import { allocLocal, allocUnboundLocal, getLocalType } from "./context/locals.js";
-import { hostFreeEnvironment } from "./context/types.js";
 import { bindBlockScopedSlot, blockScopedLocalName, recordBlockScopedSlot } from "./statements/eager-capture-box.js";
 import {
   earlyObservedDeclarations,
@@ -752,7 +750,6 @@ import {
   emitNewVecF64Export,
   emitDataViewByteExports,
 } from "./vec-access-exports.js"; // (#3272) extracted verbatim
-import { emitInitMarshalHelperRegistration } from "./init-marshal-helpers.js"; // (#5193)
 import { hostBridgeMethodKeys } from "./runtime-key-class-methods.js"; // (#5358)
 import {
   emitClosureCallExport,
@@ -770,7 +767,6 @@ import {
   emitIsDataStructExport,
   fillStandaloneTypeofClosureArms,
 } from "./closure-exports.js"; // (#3272) extracted verbatim
-import { exposeClosureResultProbes } from "./native-dynamic-boundary-tag.js";
 import {
   hasReservedStandaloneDomCallbackDispatch,
   reserveStandaloneDomCallbackDispatch,
@@ -3283,15 +3279,15 @@ function planIrOverlay(
       // IS the non-fast dynamic carrier of the key string, so the head can be
       // read as a dynamic value instead.
       forInHeadValueIsDynamicCarrier: ctx.nativeStrings && !ctx.fast,
-      nativeDynamicInBuildable: !ctx.fast && hostFreeEnvironment(ctx),
+      nativeDynamicInBuildable: !ctx.fast,
       resolveHostGlobal: makeIrHostGlobalResolver(ast.checker),
       ...(calendarResolvers.hostVoidCallback ? { hostVoidCallbacks: calendarResolvers.hostVoidCallback } : {}),
       ...(calendarResolvers.hostDateSnapshot ? { hostDateSnapshots: calendarResolvers.hostDateSnapshot } : {}),
       ...(resolvePromiseDelay ? { promiseDelays: resolvePromiseDelay } : {}),
       ...(resolveModuleBinding ? { resolveModuleBinding } : {}),
       ...makeIrCheckerSelectionOptions(ast.checker),
-      ...bigIntOperandOption(ast.checker, hostFreeEnvironment(ctx)), // (#7525)
-      ...generatorSelectionOption(hostFreeEnvironment(ctx)), // (#7857)
+      ...bigIntOperandOption(ast.checker), // (#7525)
+      refusesGeneratorFunctions: true, // (#7857)
       jsonParseFoldsAtCompileTime: (call) => jsonParseTextFoldsAtCompileTime(ctx, call), // (#7267)
       classifyArrayElementFamily,
       nativeRegExpCompiles: staticRegExpPairCompiles, // (#7106 lever R)
@@ -6407,7 +6403,6 @@ export function generateModule(
       const topArity = topHighClosureMethodCallArity(ctx, cap);
       if (topArity !== undefined) emitClosureMethodCallExportN(ctx, topArity, cap + 1);
     }
-    exposeClosureResultProbes(ctx); // (#7098) host-read closure results need the module's probes
 
     // (#1058) Callable-property sites can compile before the closure stored by
     // a later source has published its concrete funcref ABI. Complete their
@@ -7005,13 +7000,6 @@ export function generateModule(
     // (before dead-elim/freeze) so the helper funcIdx values are stable.
     ensureDynMemberGet(ctx);
 
-    // (#5193) Hand the JS runtime the module's own marshalling helpers as
-    // `ref.func` values from the top of `__module_init` — the wasm `start`
-    // section runs before `instance.exports` exists, so without this EVERY
-    // compiled→host marshal during module init fails. Placement contract in the
-    // module header. No-op unless a host-construct call site asked for it.
-    emitInitMarshalHelperRegistration(ctx);
-
     // (#2800) Allocate + wire the `__in_module_init` flag global now that every
     // import global has settled (final absolute index), patching the recorded
     // delete-aware read `global.get` placeholders and wrapping `__module_init`.
@@ -7378,8 +7366,6 @@ function finalizeMultiPreparedModuleInitStartup(
   owner: MultiPreparedProgramOwner<IrOverlayPlan> | undefined,
 ): void {
   owner?.assertPreparedModuleInitCurrent();
-  // (#5193) Same placement as the single-module pipeline: before the flag wrap.
-  emitInitMarshalHelperRegistration(ctx, owner?.preparedModuleInitUnitId);
   finalizeInModuleInitFlag(ctx, owner?.preparedModuleInitUnitId);
   owner?.finalizePreparedModuleInitStartup();
 }

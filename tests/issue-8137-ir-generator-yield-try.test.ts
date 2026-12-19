@@ -30,7 +30,8 @@ function plan(code: string) {
   const fn = analyzeSource(code).sourceFile.statements.find(ts.isFunctionDeclaration)!;
   const body = lowerFunctionAstToIr(fn, {
     ownerUnitId: identities.next(fn.name!.text).unitId,
-    ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
+    ...generatorLoweringOption(true),
+    ownFunctionObject: TEST_GENERATOR_HOME,
   }).lifted.find((unit) => unit.funcKind === "generator")!;
   const asyncPlan = prepareLinearSuspendingIrFunction(
     legalizeDynamicValues(body, new AllocSiteRegistry()),

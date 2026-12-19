@@ -100,7 +100,6 @@ import {
 } from "../standalone-dynamic-spread-call.js"; // (#6645/#6646)
 import { compilePropertyIntrospection } from "../object-ops.js";
 import {
-  ensureBoundaryCallableKind,
   ensureObjVecBuilders,
   ensureObjectRuntime,
   reserveApplyClosure,
@@ -4434,7 +4433,6 @@ export function compileReceiverMethodCall(
  */
 function prepareCapturedCarrierMethodCall(ctx: CodegenContext, receiver: ts.Expression, methodName: string): boolean {
   if (!isBuiltinCarrierExpandoCall(ctx, receiver, methodName)) return false;
-  ensureBoundaryCallableKind(ctx);
   ensureLateImport(ctx, "__extern_get", [{ kind: "externref" }, { kind: "externref" }], [{ kind: "externref" }]);
   ensureLateImport(ctx, "__is_callable", [{ kind: "externref" }], [{ kind: "i32" }]);
   reserveApplyClosure(ctx);

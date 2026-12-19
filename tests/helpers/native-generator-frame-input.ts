@@ -120,7 +120,8 @@ export function sourceGeneratorPlan(
   const body = lowerFunctionAstToIr(decl, {
     ownerUnitId: abi.run.unitId,
     paramTypeOverrides: [F64],
-    ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
+    ...generatorLoweringOption(true),
+    ownFunctionObject: TEST_GENERATOR_HOME,
   }).lifted.find((unit) => unit.funcKind === "generator")!;
   const owned = withoutFunctionObjectParameter({ ...body, unitId: abi.run.unitId, name: abi.run.name });
   const prepared = prepareLinearSuspendingIrFunction(

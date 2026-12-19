@@ -27,7 +27,7 @@ import { NATIVE_GENERATOR_FACTORY_PROTO } from "./generators-native-protocol.js"
 
 import { ts } from "../ts-api.js";
 import type { FieldDef, Instr, ValType } from "../ir/types.js";
-import { type CodegenContext, type FunctionContext, hostFreeEnvironment, jsValueBoundary } from "./context/types.js";
+import type { CodegenContext, FunctionContext } from "./context/types.js";
 import {
   isExternalDeclaredClass,
   isIteratorResultType,
@@ -70,7 +70,6 @@ import {
 } from "./expressions/helpers.js";
 import { canonicalUndefinedExternInstrs, nullishExternTestInstrs } from "./any-helpers.js"; // (#4519) §7.3.2 receiver check: null OR the undefined singleton
 import { emitUndefined } from "./expressions/late-imports.js"; // (#5269 B-d) the canonical `undefined` carrier
-import { emitNativeImportMetaUrl } from "./expressions/import-meta-url-native.js"; // (#6982)
 import { receiverIsUndefinedIdentifier } from "./nullish-receiver-coercible.js"; // (#4519) the one decline that guard needs
 import { tracesToTypedArrayIntrinsicProto } from "./expressions/calls.js"; // (#6769 S7a) `%TypedArray%.prototype` receiver
 import { resolvesToAmbientGlobal } from "./expressions/non-constructable.js";
@@ -1630,8 +1629,6 @@ export function trySuperAndImportMetaRead(
     expr.expression.name.text === "meta"
   ) {
     if (propName === "url") {
-      const nativeUrl = emitNativeImportMetaUrl(ctx, fctx); // (#6982) native strings + JS embedder
-      if (nativeUrl !== null) return nativeUrl;
       // #1494 — Bind to the host's `import.meta.url` (passed by the generated
       // loader via deps.importMetaUrl). Falls back to undefined when no
       // loader is present.
@@ -1739,31 +1736,16 @@ export function tryGlobalThisAndProcessRead(
     return { kind: "externref" };
   }
 
-  // (#1490) Non-WASI Node.js host mode: process.argv / process.env / process.platform.
-  // These are JS host imports that read from the live Node process at runtime.
-  // The local `process` identifier must not be shadowed by a local variable.
-  // In WASI mode, `process.env` is handled separately via WASI environ (#1482),
-  // so this path is gated on !ctx.wasi.
+  // (#1490) Non-WASI `process.*` reads. The local `process` identifier must not
+  // be shadowed by a local variable. In WASI mode, `process.env` is handled
+  // separately via WASI environ (#1482), so this path is gated on !ctx.wasi.
   if (!ctx.wasi && ts.isIdentifier(expr.expression) && expr.expression.text === "process") {
     const isShadowed = fctx.localMap.has("process") || (fctx.boxedCaptures?.has("process") ?? false);
     if (!isShadowed) {
-      const procProp = propName;
-      let hostImport: string | undefined;
-      if (procProp === "argv") hostImport = "__get_process_argv";
-      else if (procProp === "env") hostImport = "__get_process_env";
-      else if (procProp === "platform") hostImport = "__get_process_platform";
-      else if (procProp === "arch") hostImport = "__get_process_arch";
-      // The stream handles are ordinary externrefs. Keep the getter separate
-      // from the fd-based `write` lowering so Node-oriented libraries can use
-      // the standard EventEmitter surface (`stdout.on`/`removeListener`) too.
-      else if (procProp === "stdout") hostImport = "__get_process_stdout";
-      else if (procProp === "stderr") hostImport = "__get_process_stderr";
       // A host-free build has no process to read: `process.env` is the empty
       // object the JS-host import answers when no `process` exists (react's
-      // NODE_ENV gate). (#6910) The process is a PLATFORM capability: a JS
-      // environment reads the host's, admitted at the value boundary.
-      const noHostProcess = hostFreeEnvironment(ctx) || !jsValueBoundary(ctx);
-      if (noHostProcess && procProp === "env") {
+      // NODE_ENV gate).
+      if (propName === "env") {
         const idx = ensureLateImport(ctx, "__new_plain_object", [], [{ kind: "externref" }]);
         flushLateImportShifts(ctx, fctx);
         if (idx !== undefined) fctx.body.push({ op: "call", funcIdx: idx });
@@ -1774,17 +1756,6 @@ export function tryGlobalThisAndProcessRead(
       // build may not carry. Fall through to the ordinary unresolvable-global
       // lowering (`process` is undeclared there: ReferenceError on read,
       // `typeof process === "undefined"`), exactly like `process.exit`.
-      if (noHostProcess) return PA_FALLTHROUGH;
-      if (hostImport !== undefined) {
-        const idx = ensureLateImport(ctx, hostImport, [], [{ kind: "externref" }]);
-        flushLateImportShifts(ctx, fctx);
-        if (idx !== undefined) {
-          fctx.body.push({ op: "call", funcIdx: idx });
-        } else {
-          fctx.body.push({ op: "ref.null.extern" });
-        }
-        return { kind: "externref" };
-      }
     }
   }
   return PA_FALLTHROUGH;
