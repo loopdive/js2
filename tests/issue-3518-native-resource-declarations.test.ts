@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { planNativeValueResources } from "../src/ir/program-physical-plan.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { planNativeValueResources } from "../src/ir/prepared-program/program-physical-plan.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";

@@ -9,9 +9,9 @@ import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { reserveNativeStringLiteralTypes } from "../src/backend/wasmgc/resources/native-string-literals.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
 import { deriveNativeValueResourcePlan } from "../src/ir/program/native-value-resources.js";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import {
   planNativeStringValuePhysical,

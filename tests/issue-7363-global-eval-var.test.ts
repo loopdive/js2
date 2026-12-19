@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { literalDynamicCodeTexts } from "../src/ir/literal-dynamic-code.js";
+import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
 import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 describe("global EvalDeclarationInstantiation", () => {

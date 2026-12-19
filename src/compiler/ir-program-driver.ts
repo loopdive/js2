@@ -1,7 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { acceptPreparedIrProgram, emitAcceptedIrProgram, verifyEmittedLayout } from "../ir/program-consumer.js";
-import { prepareWholeIrProgram, type IrWholeProgramPreparationInput } from "../ir/program-preparation.js";
-import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/program.js";
+import {
+  acceptPreparedIrProgram,
+  emitAcceptedIrProgram,
+  verifyEmittedLayout,
+} from "../ir/prepared-program/program-consumer.js";
+import {
+  prepareWholeIrProgram,
+  type IrWholeProgramPreparationInput,
+} from "../ir/prepared-program/program-preparation.js";
+import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
 import { validatePreparedStage } from "../ir/program/prepared-validator.js";
 import { assertPhysicalModule } from "../wasm/physical/validate-module.js";
 import { IrProgramDriverInvariantError, type IrProgramDriverResult } from "./ir-program-result.js";

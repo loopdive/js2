@@ -31,7 +31,7 @@ import {
   NUMBER_BOUNDARY_POLICY_DISABLED,
 } from "./runtime-manifest.js";
 import { NATIVE_CHARCODEAT_FN } from "./runtime-symbols.js";
-import { stringMethodPlan } from "./string-method-surface.js";
+import { stringMethodPlan } from "./strings/string-method-surface.js";
 import { IR_VEC_ELEM_SET_PREFIX } from "./vector-runtime.js";
 
 const F64: IrType = irVal({ kind: "f64" });

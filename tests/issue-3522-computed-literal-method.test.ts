@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { literalComputedInstanceMethodKey } from "../src/ir/class-method-names.js";
+import { literalComputedInstanceMethodKey } from "../src/ir/classes/class-method-names.js";
 import { ts } from "../src/ts-api.js";
 
 const TARGETS = ["standalone"] as const;

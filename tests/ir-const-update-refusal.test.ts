@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { firstConstBindingWrite } from "../src/ir/const-binding-writes.js";
+import { firstConstBindingWrite } from "../src/ir/bindings/const-binding-writes.js";
 import { ts } from "../src/ts-api.js";
 import { buildImports } from "../src/runtime.js";
 import { instantiateWasm } from "../src/runtime-instantiate.js";

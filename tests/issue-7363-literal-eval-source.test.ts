@@ -12,7 +12,7 @@ import {
   pairLiteralDynamicCodeSources,
   verifyLiteralDynamicCodeSources,
   type LiteralDynamicCodeSource,
-} from "../src/ir/literal-dynamic-code.js";
+} from "../src/ir/eval/literal-dynamic-code.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
 import {
   compile,

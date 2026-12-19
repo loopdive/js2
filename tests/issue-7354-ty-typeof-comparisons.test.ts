@@ -9,7 +9,7 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
-import { AMBIENT_TYPEOF_TAGS } from "../src/ir/ambient-typeof.js";
+import { AMBIENT_TYPEOF_TAGS } from "../src/ir/realm/ambient-typeof.js";
 import { realmConstructorId } from "../src/ir/program/builtin-prototype-keys.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {

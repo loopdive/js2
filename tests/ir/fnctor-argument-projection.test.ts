@@ -20,7 +20,7 @@ import {
   proveIrFnctorInputConstructorSyntax,
   retainIrFnctorArgumentProjections,
   type IrFnctorArgumentProjection,
-} from "../../src/ir/fnctor-argument-projection.js";
+} from "../../src/ir/classes/fnctor-argument-projection.js";
 import { buildIrUnitInventory } from "../../src/ir/identity.js";
 import { buildIrPlanningIdentityContext, type IrPlanningIdentityContext } from "../../src/ir/planning-identity.js";
 import { buildIrUnitTypeMap, type IrUnitTypeMap } from "../../src/ir/propagate.js";

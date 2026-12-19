@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { acceptedPhysicalSetupPlan } from "../src/ir/program-consumer.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { acceptedPhysicalSetupPlan } from "../src/ir/prepared-program/program-consumer.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { replayProgram, replayOptions } from "./helpers/ir-whole-program-replay.js";
 

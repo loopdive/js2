@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import { createDerivedIrUnitId } from "../src/shared/contracts/identity-values.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";

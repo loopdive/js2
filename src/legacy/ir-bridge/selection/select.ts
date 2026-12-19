@@ -54,20 +54,20 @@
 //     before the IR runs (allocated by `collectClassDeclaration`). The
 //     `localClasses` set drives that exemption.
 
-import { statementsThroughReturn } from "../../../ir/function-returns.js";
+import { statementsThroughReturn } from "../../../ir/functions/function-returns.js";
 import { ts, forEachChild } from "../../../ts-api.js";
-import { switchCaseTests } from "../../../ir/switch-case-tests.js";
-import { isStableDirectCallTarget, localIsRewritten } from "../../../ir/lattice-param-facts.js";
-import { isPlannedScriptVarClosure } from "../../../ir/function-member-closure-plan.js";
+import { switchCaseTests } from "../../../ir/control-flow/switch-case-tests.js";
+import { isStableDirectCallTarget, localIsRewritten } from "../../../ir/numeric/lattice-param-facts.js";
+import { isPlannedScriptVarClosure } from "../../../ir/functions/function-member-closure-plan.js";
 import { exactGlobalEvalStatement } from "../../../eval-call-shape.js";
-import { collectIrClassInstanceInitializers } from "../../../ir/class-instance-initializers.js";
+import { collectIrClassInstanceInitializers } from "../../../ir/classes/class-instance-initializers.js";
 import {
   certifiedAliasCall,
   isCertifiedBooleanAliasCall,
   isStoredObjectDescriptorMemberRead,
-} from "../../../ir/uncurried-object-alias.js";
-import { literalComputedInstanceMethodKey } from "../../../ir/class-method-names.js";
-import { classBindingNames, staticMemberBindingIsUnsound } from "../../../ir/class-overrides.js";
+} from "../../../ir/objects/uncurried-object-alias.js";
+import { literalComputedInstanceMethodKey } from "../../../ir/classes/class-method-names.js";
+import { classBindingNames, staticMemberBindingIsUnsound } from "../../../ir/classes/class-overrides.js";
 import { callableParameterMayReceiveForeignSignature } from "./closure-signature-flow.js";
 import { privateMemberMangledName, type IrUnitId } from "../../../ir/identity.js";
 import {
@@ -75,26 +75,29 @@ import {
   privateNameReadsNonField,
   staticPrivateFieldOwner,
   staticPrivateThisCallClassName,
-} from "../../../ir/private-member-syntax.js";
+} from "../../../ir/classes/private-member-syntax.js";
 import { isAsyncIrReady, isUnpreparedAsyncCallee, preparedAsyncPromiseAllArguments } from "./async-selection.js";
 export { isAsyncIrReady } from "./async-selection.js";
-import { generatorSelectionRefusal } from "../../../ir/generator-selection.js";
-import { collectIrSafeVarDeclarationLists } from "../../../ir/function-local-var.js";
+import { generatorSelectionRefusal } from "../../../ir/async/generator-selection.js";
+import { collectIrSafeVarDeclarationLists } from "../../../ir/functions/function-local-var.js";
 import { isInLoopOfOwnFunction, isModuleInitVarList } from "../../../shared/var-declaration-lists.js";
-import { carrierLeafReads, collectIrSafeModuleVarDeclarationLists } from "../../../ir/module-init-vars.js";
+import { carrierLeafReads, collectIrSafeModuleVarDeclarationLists } from "../../../ir/modules/module-init-vars.js";
 import { isAmbientIntrinsicValueUse } from "../../../shared/ambient-intrinsics.js";
 import { checkerTypeIgnoresOmission, jsDocMarksParamOptional } from "../../../shared/omittable-param.js";
-import { collectDynamicStringLocalWidening } from "../../../ir/dynamic-local-widening.js";
-import { irDynamicMethodCallNeedsWrapper, irWrapperSymbolIsNameable } from "../../../ir/dynamic-method-call-names.js";
-import { isUnderscoreStripReplace } from "../../../ir/dynamic-string-parser-shape.js";
+import { collectDynamicStringLocalWidening } from "../../../ir/dynamic/dynamic-local-widening.js";
+import {
+  irDynamicMethodCallNeedsWrapper,
+  irWrapperSymbolIsNameable,
+} from "../../../ir/dynamic/dynamic-method-call-names.js";
+import { isUnderscoreStripReplace } from "../../../ir/strings/dynamic-string-parser-shape.js";
 import {
   type PrototypeBorrowCall,
   ambientStringPrototypeBorrow,
   matchArrayPrototypeBorrowCall,
-} from "../../../ir/array-prototype-borrow-call.js";
-import { stringBuilderForcedLegacy } from "../../../ir/string-builder-shape.js";
+} from "../../../ir/arrays/array-prototype-borrow-call.js";
+import { stringBuilderForcedLegacy } from "../../../ir/strings/string-builder-shape.js";
 import { demoteOnLegacyCallerPolicy, jsHostExternsEnabled } from "./legacy-caller-policy.js";
-import { planArrayLiteralSpread } from "../../../ir/array-spread-shape.js";
+import { planArrayLiteralSpread } from "../../../ir/arrays/array-spread-shape.js";
 import { objectLiteralDataPropertyName, phase1PropertyName } from "../../../shared/property-key-fold.js";
 import {
   emptyObjectBinding,
@@ -103,28 +106,28 @@ import {
   isRealmObjectConstruction,
   type EmptyObjectExpression,
   type EmptyObjectBinding,
-} from "../../../ir/empty-object-literal.js";
-import { unitInKeysAreOwnOnly } from "../../../ir/empty-object-literal.js";
+} from "../../../ir/objects/empty-object-literal.js";
+import { unitInKeysAreOwnOnly } from "../../../ir/objects/empty-object-literal.js";
 import { createObjectStaticSelector, type ObjectStaticValueRules } from "./select-object-statics.js";
-import * as dynamicHome from "../../../ir/dynamic-home-open-object.js";
-import { writerKnowsItsStrictness } from "../../../ir/dynamic-home-uses.js";
+import * as dynamicHome from "../../../ir/dynamic/dynamic-home-open-object.js";
+import { writerKnowsItsStrictness } from "../../../ir/dynamic/dynamic-home-uses.js";
 import { selectWithEnvironmentClosures } from "./with-environment.js";
 // (#1373b C-1) Pure-syntactic async helpers from the LEAF module (safe for
 // ir/* — async-static.ts imports only ts-api, so no codegen/index cycle).
-import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "../../../ir/async-static.js";
+import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "../../../ir/async/async-static.js";
 import { closureSignatureEquals, type IrClosureSignature, type IrType } from "../../../ir/nodes.js";
-import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "../../../ir/imported-functions.js";
+import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "../../../ir/modules/imported-functions.js";
 import { programCallablePhase1Verdict, visitProgramCallableUse } from "./program-callable-selection.js";
-import { lowersAsPreparedComponent } from "../../../ir/prepared-component-ownership.js";
+import { lowersAsPreparedComponent } from "../../../ir/prepared-program/prepared-component-ownership.js";
 import {
   IR_MATH_METHOD_TABLE,
   mathCallArgumentsFit,
   mathCallee,
   type IrMathMethodPlan,
-} from "../../../ir/math-method-table.js";
-import { admitAmbientGlobalFunctionCall } from "../../../ir/ambient-global-function-call.js";
-import { admittedBuiltinProtoMember, type BuiltinProtoMemberLane } from "../../../ir/builtin-proto-member.js";
-import * as objectStatics from "../../../ir/object-statics.js";
+} from "../../../ir/realm/math-method-table.js";
+import { admitAmbientGlobalFunctionCall } from "../../../ir/functions/ambient-global-function-call.js";
+import { admittedBuiltinProtoMember, type BuiltinProtoMemberLane } from "../../../ir/realm/builtin-proto-member.js";
+import * as objectStatics from "../../../ir/objects/object-statics.js";
 import {
   isAffineThreeDeepElementAccess,
   isLegacyOnlyVecKey,
@@ -136,7 +139,10 @@ import {
   uniformLiteralReturnKind,
   propertyAccessIsWriteTarget,
 } from "./select-expression-structure.js";
-import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../../../ir/effective-type-annotations.js";
+import {
+  effectiveIrParamTypeNode,
+  effectiveIrReturnTypeNode,
+} from "../../../ir/functions/effective-type-annotations.js";
 
 export { isFunctionObjectReceiverUse, functionObjectStoreRoot } from "./select-expression-structure.js";
 import {
@@ -153,52 +159,55 @@ import {
   collectModuleInitPopulation,
   makeModuleInitSynthetic,
   MODULE_INIT_UNIT_NAME,
-} from "../../../ir/module-init.js";
+} from "../../../ir/modules/module-init.js";
 export {
   collectModuleInitPopulation,
   makeModuleInitSynthetic,
   MODULE_INIT_UNIT_NAME,
-} from "../../../ir/module-init.js";
+} from "../../../ir/modules/module-init.js";
 
-import { binaryOpCapability, hostExternCapability, prefixOpCapability } from "../../../ir/capability.js";
+import { binaryOpCapability, hostExternCapability, prefixOpCapability } from "../../../ir/host/capability.js";
 import {
   nativeStaticRegExpBuilt,
   regExpLiteralBuilt,
   type RegExpBuildAnswers,
-} from "../../../ir/regexp-literal-admission.js";
+} from "../../../ir/regexp/regexp-literal-admission.js";
 import { stringUseRefusal } from "./select-string-uses.js";
-import { nativeBufferOperationParts, type IrNativeBufferSurfacePlan } from "../../../ir/native-buffer-surface.js";
-import type { IrStandaloneDomCapabilityPlan, IrStandaloneDomOperation } from "../../../ir/dom-capability-plan.js";
-import { isDirectStandaloneDomMemberCall } from "../../../ir/dom-boundary.js";
-import { hostFreeConsoleArgument, isHostFreeConsoleCallReceiver } from "../../../ir/host-free-runtime.js";
-import { objectIntegrityCallFold } from "../../../ir/object-integrity.js";
+import {
+  nativeBufferOperationParts,
+  type IrNativeBufferSurfacePlan,
+} from "../../../ir/arrays/native-buffer-surface.js";
+import type { IrStandaloneDomCapabilityPlan, IrStandaloneDomOperation } from "../../../ir/dom/dom-capability-plan.js";
+import { isDirectStandaloneDomMemberCall } from "../../../ir/dom/dom-boundary.js";
+import { hostFreeConsoleArgument, isHostFreeConsoleCallReceiver } from "../../../ir/host/host-free-runtime.js";
+import { objectIntegrityCallFold } from "../../../ir/objects/object-integrity.js";
 import {
   isIrModuleStructValueKind,
   isIrModuleMapValueKind,
   isIrModuleNativeBufferValueKind,
   isIrModuleReferenceValueKind,
   isStatementDynamicModuleCall,
-} from "../../../ir/module-bindings.js";
+} from "../../../ir/modules/module-bindings.js";
 import {
   isNonReferenceName,
   isStoreTarget,
   outermostParenthesized,
   stripParens,
 } from "../../../shared/binding-writes.js";
-import { firstConstBindingWrite } from "../../../ir/const-binding-writes.js";
+import { firstConstBindingWrite } from "../../../ir/bindings/const-binding-writes.js";
 import type {
   IrLegacyModuleBindingResolver,
   IrModuleBindingResolver,
   IrPrimitiveExpressionFamily,
   IrStableFunctionCallPlan,
-} from "../../../ir/module-bindings.js";
+} from "../../../ir/modules/module-bindings.js";
 import type { IrFnctorAdmission, LatticeType, TypeMap } from "../../../ir/propagate.js";
-import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "../../../ir/ambient-typeof.js";
+import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "../../../ir/realm/ambient-typeof.js";
 import { matchRegExpCarrierCall } from "../../../shared/regexp-static.js";
-import { regExpMatchReadValueAdmitted, regExpMatchUseAdmitted } from "../../../ir/regexp-match-uses.js";
+import { regExpMatchReadValueAdmitted, regExpMatchUseAdmitted } from "../../../ir/regexp/regexp-match-uses.js";
 import type { IrFallbackReason } from "../../../shared/contracts/ir-preparation-failure.js";
 import { plannedClosureOperandRefusal } from "./select-planned-closure-operands.js";
-import * as wrapper from "../../../ir/wrapper-construction.js";
+import * as wrapper from "../../../ir/objects/wrapper-construction.js";
 import {
   staticStringMethodArgument,
   staticStringNumber,
@@ -206,7 +215,7 @@ import {
   stringMethodPlan,
   type StringArgumentRole,
   type StringMethodPlan,
-} from "../../../ir/string-method-surface.js";
+} from "../../../ir/strings/string-method-surface.js";
 import type { IrBackendKind } from "../../../ir/analysis/backend-legality.js";
 import {
   isPatternDeclaration,
@@ -214,14 +223,14 @@ import {
   patternLeaves,
   type BindingLeaf,
   type PatternDeclaration,
-} from "../../../ir/binding-pattern-plan.js";
+} from "../../../ir/bindings/binding-pattern-plan.js";
 import {
   literalLeafSource,
   literalPlanExpressions,
   patternLeafReadsElement,
   planLiteralPattern,
-} from "../../../ir/literal-pattern-plan.js";
-import { declarationBindingWritten } from "../../../ir/const-binding-writes.js";
+} from "../../../ir/bindings/literal-pattern-plan.js";
+import { declarationBindingWritten } from "../../../ir/bindings/const-binding-writes.js";
 import { programPatchesDestructuringRealm } from "./realm-keys.js";
 import {
   sourceMayPatchPrototype,
@@ -259,7 +268,7 @@ import {
   laneReadsToNumber,
 } from "../../../ir/analysis/operand-admissibility.js";
 import { everyYieldedValue, producesCarrier } from "../../../ir/analysis/carrier-expression.js";
-import { someBigIntOperand } from "../../../ir/bigint-operand-refusal.js";
+import { someBigIntOperand } from "../../../ir/dynamic/bigint-operand-refusal.js";
 import { isSlotFreeI32IdentityLowered } from "../../../ir/analysis/i32-slots.js";
 import { selectVecSearchOrJoin } from "./array-methods-selection.js";
 import { selectStaticPredicateCall } from "./static-predicates-selection.js";
@@ -271,16 +280,19 @@ import {
   thenArmTerminates,
   switchAllPathsTerminate,
   tryAllPathsTerminate,
-} from "../../../ir/function-body-shape.js";
+} from "../../../ir/functions/function-body-shape.js";
 import {
   mixedPrimitiveConditionalArms,
   boundedMixedConditionalPrimitiveFamily,
-} from "../../../ir/mixed-primitive-conditional.js";
-import { peelAssignmentChain, expressionStatementMutatesAtTopLevel } from "../../../ir/assignment-statement-shape.js";
+} from "../../../ir/control-flow/mixed-primitive-conditional.js";
+import {
+  peelAssignmentChain,
+  expressionStatementMutatesAtTopLevel,
+} from "../../../ir/bindings/assignment-statement-shape.js";
 import {
   irClosureSignatureFromFunctionTypeNode,
   primitiveClosureTypeFromTypeNode,
-} from "../../../ir/closure-signature-from-type-node.js";
+} from "../../../ir/functions/closure-signature-from-type-node.js";
 import { admittedOpenCarrierValues, admittedOwnPropertyCalls } from "../../../ir/selection-admissions.js";
 import type { IrSelectionOptions, IrStructuralSelectorAccessorAbiEvidence } from "../../../ir/selection-options.js";
 export type { IrFallbackReason } from "../../../shared/contracts/ir-preparation-failure.js";
@@ -6050,11 +6062,11 @@ let currentClosureDynamicParamNames: ReadonlySet<string> = new Set();
 let currentClosureFunctionObjectReadLocals: ReadonlySet<string> = new Set();
 // Computed once per plan: the shape walk and the #7144 operand walk both read it.
 const closureReadLocalsByPlan = new WeakMap<
-  import("../../../ir/function-member-closure-plan.js").IrFunctionMemberClosurePlan,
+  import("../../../ir/functions/function-member-closure-plan.js").IrFunctionMemberClosurePlan,
   ReadonlySet<string>
 >();
 function closureFunctionObjectReadLocals(
-  plan: import("../../../ir/function-member-closure-plan.js").IrFunctionMemberClosurePlan,
+  plan: import("../../../ir/functions/function-member-closure-plan.js").IrFunctionMemberClosurePlan,
 ): ReadonlySet<string> {
   let locals = closureReadLocalsByPlan.get(plan);
   if (locals === undefined) {
@@ -6918,7 +6930,7 @@ function isPhase1ClosureLiteral(
 
 /** New RHS facts never borrow module-init, caller-return, class or mutable-slot authority. */
 function withFunctionMemberClosureState<T>(
-  plan: import("../../../ir/function-member-closure-plan.js").IrFunctionMemberClosurePlan | undefined,
+  plan: import("../../../ir/functions/function-member-closure-plan.js").IrFunctionMemberClosurePlan | undefined,
   callback: () => T,
 ): T {
   const mutableSlots = currentMutableSlotNames;
@@ -9465,7 +9477,7 @@ function classMethodProjection(className: string, methodName: string, isStatic: 
  * (#7000) Static binding of instance member `memberName` on a receiver of
  * `className` is unsound when a class below it overrides the member: the IR
  * lowers the access to a direct call of `className`'s member, with no `__tag`
- * dispatch. See `../../../ir/class-overrides.ts`.
+ * dispatch. See `../../../ir/classes/class-overrides.ts`.
  */
 function instanceMemberIsVirtual(className: string, memberName: string, receiver: ts.Expression): boolean {
   const declaration = currentLocalClassDeclarations.get(className);
@@ -13038,7 +13050,7 @@ export function extendsParentName(stmt: ts.ClassDeclaration | ts.ClassExpression
 }
 
 // #2135 — the operator predicates consume the shared capability table
-// (`src/ir/capability.ts`), the SAME source `from-ast.ts`'s lowering dispatch
+// (`src/ir/host/capability.ts`), the SAME source `from-ast.ts`'s lowering dispatch
 // asserts against. "claim-partial" is selector-accepted (the builder owns the
 // documented residual fallback); "defer" is selector-rejected up-front. The
 // former slice-11 "shape-only acceptance" block (`%` / `**` / `in` /

@@ -31,8 +31,8 @@ import {
   isNestedOrdinaryClassFieldCallInventoryCandidate,
   nestedOrdinaryClassBodyHasAccessor,
   nestedOrdinaryClassBodyHasNestedExecutable,
-} from "../src/ir/class-accessor-safety.js";
-import { makeIrIdentityImportedFunctionResolver } from "../src/ir/imported-functions.js";
+} from "../src/ir/classes/class-accessor-safety.js";
+import { makeIrIdentityImportedFunctionResolver } from "../src/ir/modules/imported-functions.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import {
   computeIrNestedClassFieldCallAdmission,

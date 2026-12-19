@@ -5,7 +5,7 @@
 // funcref; an unwritten one, or one whose same-named local is written, still is. (`function f(){} var f = 6;` is
 // #7480: the checker gives the declarator its own symbol, so neither analysis sees that write.)
 import { describe, expect, it } from "vitest";
-import { makeIrImportedFunctionResolver } from "../src/ir/imported-functions.js";
+import { makeIrImportedFunctionResolver } from "../src/ir/modules/imported-functions.js";
 import { ts } from "../src/ts-api.js";
 
 function program(files: Record<string, string>) {

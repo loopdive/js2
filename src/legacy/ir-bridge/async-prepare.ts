@@ -6,8 +6,8 @@ export {
   prepareFinalMainIrFunction,
   prepareSuspendingIrFunction,
   prepareSingleAwaitIrFunction,
-} from "../../ir/async-prepare-ir.js";
-export type { PreparedSingleAwaitIrFunction } from "../../ir/async-prepare-ir.js";
+} from "../../ir/async/async-prepare-ir.js";
+export type { PreparedSingleAwaitIrFunction } from "../../ir/async/async-prepare-ir.js";
 
 /**
  * First production suspension shape. It is deliberately syntax-small so the

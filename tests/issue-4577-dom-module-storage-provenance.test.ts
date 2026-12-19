@@ -12,16 +12,16 @@ import {
   irSourceGlobalRef,
   sameIrGlobalBinding,
 } from "../src/ir/abi-bindings.js";
-import { sourceTouchesIrStandaloneDomSurface } from "../src/ir/dom-capability.js";
-import { certifyIrStandaloneDomProgram } from "../src/ir/dom-certification.js";
+import { sourceTouchesIrStandaloneDomSurface } from "../src/ir/dom/dom-capability.js";
+import { certifyIrStandaloneDomProgram } from "../src/ir/dom/dom-certification.js";
 import { buildIrUnitInventory, type IrTerminalUnitRecord, type IrUnitId } from "../src/ir/identity.js";
 import { asBlockId, asValueId, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import {
   derivePreparedComponentDependencies,
   type PreparedComponentAbiEntry,
   type PreparedComponentAbiLookup,
-} from "../src/ir/prepared-component-dependencies.js";
-import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../src/ir/program-abi.js";
+} from "../src/ir/prepared-program/prepared-component-dependencies.js";
+import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../src/ir/prepared-program/program-abi.js";
 import { ts } from "../src/ts-api.js";
 
 const CALENDAR_SOURCE = readFileSync(

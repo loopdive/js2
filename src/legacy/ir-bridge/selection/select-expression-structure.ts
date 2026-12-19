@@ -3,8 +3,8 @@
 import { forEachChild, ts } from "../../../ts-api.js";
 import { isStaticArrayIndex, staticElementKey } from "../../../shared/array-index-key.js";
 import { skipTransparentExpressions } from "../../../shared/transparent-expressions.js";
-import { literalFieldName } from "../../../ir/literal-field-name.js";
-import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "../../../ir/imported-functions.js";
+import { literalFieldName } from "../../../ir/objects/literal-field-name.js";
+import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "../../../ir/modules/imported-functions.js";
 import type { IrSelectionOptions } from "../../../ir/selection-options.js";
 import { realmStringKeys } from "../../../ir/program/builtin-prototype-keys.js";
 

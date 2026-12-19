@@ -36,8 +36,8 @@ import {
   type OperandFamily,
 } from "../../../ir/analysis/operand-admissibility.js";
 import { ts } from "../../../ts-api.js";
-import { localIsRewritten } from "../../../ir/lattice-param-facts.js";
-import { effectiveIrReturnTypeNode } from "../../../ir/effective-type-annotations.js";
+import { localIsRewritten } from "../../../ir/numeric/lattice-param-facts.js";
+import { effectiveIrReturnTypeNode } from "../../../ir/functions/effective-type-annotations.js";
 import { LOWERED_FAMILIES, staticPredicatePlan, unsignedOperand } from "../../../ir/static-predicates/lowering.js";
 
 /**

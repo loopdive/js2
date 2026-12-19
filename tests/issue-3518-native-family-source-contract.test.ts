@@ -8,14 +8,14 @@ import {
   captureTypedIrProgramInput,
   type IrProgramSourceInput,
   type IrProgramSourcePreparation,
-} from "../src/ir/program-source.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+} from "../src/ir/prepared-program/program-source.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { ownTypedIrProgramInput } from "../src/ir/program/input.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
 import { forEachInstrDeep, type IrInstr } from "../src/ir/core/nodes.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import * as familyProducer from "../src/ir/program-native-async-source.js";
+import * as familyProducer from "../src/ir/prepared-program/program-native-async-source.js";
 import * as lowerer from "../src/ir/from-ast.js";
 import * as runtimeCallables from "../src/ir/program-runtime-abi.js";
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime/callable-declarations.js";
@@ -390,7 +390,7 @@ describe("complete native family logical source preparation", () => {
       const {encodeTypedPacket,decodeTypedPacket}=await import(${JSON.stringify(new URL("./helpers/typed-program-transport.mjs", import.meta.url).href)});
       const encoded=readFileSync(${JSON.stringify(packetFile)},"utf8");
       const value=decodeTypedPacket(encoded);
-      const {prepareTypedIrProgram}=await import(${JSON.stringify(new URL("../src/ir/program-prepare-ir.ts", import.meta.url).href)});
+      const {prepareTypedIrProgram}=await import(${JSON.stringify(new URL("../src/ir/prepared-program/program-prepare-ir.ts", import.meta.url).href)});
       const result=prepareTypedIrProgram(value.packet,value.options);
       const report={root:process.cwd(),node:process.version,encoded,reencoded:encodeTypedPacket(value),
         units:value.packet.inventory.allUnits,bodies:value.packet.ir.functions.length,allocations:value.packet.allocations,result};
@@ -459,11 +459,11 @@ describe("complete native family logical source preparation", () => {
     "../src/compiler.ts",
     "../src/compiler/ir-program-driver.ts",
     "../src/legacy/ir-bridge/async-prepare.ts",
-    "../src/ir/program-middleend.ts",
+    "../src/ir/prepared-program/program-middleend.ts",
     "../src/ir/passes/gvn.ts",
     "../node_modules/typescript/lib/typescript.js",
-    "../src/ir/program-logical-types.ts",
-    "../src/ir/program-native-async-source.ts",
+    "../src/ir/prepared-program/program-logical-types.ts",
+    "../src/ir/prepared-program/program-native-async-source.ts",
     "../src/ir/program-logical-types.ts?admission-guard",
     "../src/ir/program-native-async-source.ts#admission-guard",
   ])("denies the actual forbidden import %s with exact URL/error/census attribution", (path) => {

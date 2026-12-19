@@ -54,14 +54,14 @@ export { NATIVE_CHARCODEAT_FN } from "../ir/runtime-symbols.js";
 
 // --- (#3931) canonical char-read-loop hoist helpers ------------------------
 //
-// The IR port of #2682 (`ir/char-read-loop.ts`) proves `0 <= i < recv.length`
+// The IR port of #2682 (`ir/strings/char-read-loop.ts`) proves `0 <= i < recv.length`
 // at every read site in the loop body, which makes the §22.1.3.3 OOB/NaN arm
 // of the helpers above DEAD CODE there. These two helpers are the unguarded
 // counterparts the proof licenses; they are small enough for the module
 // inliner to fold into the loop body.
 //
 // Both return an i32 rather than an f64 code unit: the proof is exactly what
-// lets `ir/i32-pure-bitwise.ts` treat the read as an int32-range LEAF, so
+// lets `ir/numeric/i32-pure-bitwise.ts` treat the read as an int32-range LEAF, so
 // `(h * 31 + s.charCodeAt(i)) | 0` composes in native i32 instead of paying
 // the f64 ToInt32 bit-decomposition per iteration.
 //
@@ -69,7 +69,7 @@ export { NATIVE_CHARCODEAT_FN } from "../ir/runtime-symbols.js";
 // never a raw descriptor type. That is not cosmetic: an IR value typed with a
 // raw `ref N` has no symbolic Program ABI type identity, and a prepared
 // component carrying one is REFUSED (`implicit-support-reference-unavailable`
-// in `ir/prepared-component-dependencies.ts`) — which demotes the whole
+// in `ir/prepared-program/prepared-component-dependencies.ts`) — which demotes the whole
 // function back to legacy and silently undoes the optimisation. So the
 // descriptor (`.data`/`.off`) stays INSIDE the native helper; what the IR
 // hoists is the flatten, which is the expensive half.
@@ -281,7 +281,7 @@ function ensureTinyHelper(
  * read of an ALREADY-FLATTENED receiver, i.e. the body of legacy's
  * `emitHoistedCharCodeAtRead` (`data[off + i]`) with the flatten and the
  * `0 <= i < len` guard both removed: the caller hoisted the flatten into the
- * loop preheader and `ir/char-read-loop.ts` proved the bound.
+ * loop preheader and `ir/strings/char-read-loop.ts` proved the bound.
  *
  * The parameter is the string CARRIER (`ref null $AnyString`), not
  * `ref $NativeString`, so the IR never has to name a raw descriptor type —

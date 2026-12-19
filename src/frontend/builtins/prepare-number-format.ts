@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { IrProgramSourcePreparation } from "../../ir/program-source.js";
+import type { IrProgramSourcePreparation } from "../../ir/prepared-program/program-source.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { RuntimeManifestBuilder } from "../../ir/runtime/manifest.js";
 import { nativeAsyncProviderMismatch } from "../../ir/runtime/native-async-callables.js";

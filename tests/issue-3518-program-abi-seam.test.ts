@@ -24,10 +24,10 @@ import {
   ProgramAbiMap as CompatibilityMap,
   ProgramAbiInvariantError as CompatibilityError,
   LegacyAbiAdapter,
-} from "../src/ir/program-abi.js";
+} from "../src/ir/prepared-program/program-abi.js";
 import { irGlobalBindingKey } from "../src/ir/abi-bindings.js";
 import { irSourceGlobalBindingKey } from "../src/ir/core/binding-key-primitives.js";
-import { PreparedIrCandidateProgramBuilder } from "../src/ir/prepare.js";
+import { PreparedIrCandidateProgramBuilder } from "../src/ir/prepared-program/prepare.js";
 
 const root = resolve(import.meta.dirname, "..");
 const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: "entry.ts" });

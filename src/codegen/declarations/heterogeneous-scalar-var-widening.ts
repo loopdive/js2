@@ -47,12 +47,12 @@ import type { ValType } from "../../ir/types.js";
 import {
   collectHeterogeneouslyAssignedModuleVarNames,
   HETEROGENEOUS_PRIMITIVE_SLOT_TAGS,
-} from "../../ir/heterogeneous-module-bindings.js";
+} from "../../ir/modules/heterogeneous-module-bindings.js";
 import {
   updateRetypesModuleBinding,
   updateRetypesModuleBindingName,
   updateRetypesModuleIdentifier,
-} from "../../ir/update-retyped-bindings.js";
+} from "../../ir/modules/update-retyped-bindings.js";
 import { ts } from "../../ts-api.js";
 import { getLocalType } from "../context/locals.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";

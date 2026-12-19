@@ -14,7 +14,7 @@ import type { MultiTypedAST } from "../checker/index.js";
 import type { IrIntegrationLoweringPlans } from "../ir/ast-lowering-plans.js";
 import type { IrSourceId, IrSourceKind, IrTerminalUnitRecord, IrUnitId, IrUnitInventory } from "../ir/identity.js";
 import type { IrIntegrationReport } from "../legacy/ir-bridge/integration-report.js";
-import { requireValidPreparedCountedStringAppendReceipt } from "../ir/counted-string-append-provenance.js";
+import { requireValidPreparedCountedStringAppendReceipt } from "../ir/strings/counted-string-append-provenance.js";
 import { IrInvariantError, PreparedProgramAbiCommitError, type IrObservedOutcome } from "../ir/outcomes.js";
 import type { IrLegacyUnitProjectionEntry, IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";

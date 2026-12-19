@@ -5,7 +5,7 @@ import {
   makeIrModuleBindingResolver,
   type IrLegacyModuleBindingResolver,
   type IrStableFunctionCallPlan,
-} from "../src/ir/module-bindings.js";
+} from "../src/ir/modules/module-bindings.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { buildTypeMap } from "../src/ir/propagate.js";

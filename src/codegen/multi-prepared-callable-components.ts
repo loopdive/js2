@@ -12,7 +12,10 @@ import type {
   IrIntegrationLoweringPlans,
 } from "../ir/ast-lowering-plans.js";
 import type { IrBindingId, IrSourceId, IrUnitId } from "../ir/identity.js";
-import type { IrProgramCallableBindingGraph, IrProgramCallableUse } from "../ir/program-callable-bindings.js";
+import type {
+  IrProgramCallableBindingGraph,
+  IrProgramCallableUse,
+} from "../ir/prepared-program/program-callable-bindings.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import { buildIrLegacyUnitProjection, type IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import type { IrClosureSignature, IrFuncRef, IrType } from "../ir/nodes.js";

@@ -36,7 +36,7 @@ import {
   bindNativeSourceClosureUnits,
   nativeRealmSourceClosureCallableBindings,
   requireCompletedNativeSourceClosures,
-} from "../src/ir/program-native-invocation.js";
+} from "../src/ir/prepared-program/program-native-invocation.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";

@@ -8,7 +8,7 @@
 // `void 0` initializer, so the binding falls through to `resolveWasmType` and
 // lands on i32 by the "void produces no result" convention. The widening that
 // should have rescued it — `collectHeterogeneouslyAssignedModuleVarNames`
-// (`src/ir/heterogeneous-module-bindings.ts`), read by BOTH direct codegen and
+// (`src/ir/modules/heterogeneous-module-bindings.ts`), read by BOTH direct codegen and
 // the IR module-binding resolver so the two cannot disagree on a slot — missed
 // on two independent counts:
 //

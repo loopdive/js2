@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { acceptPreparedIrProgram } from "../src/ir/program-consumer.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { acceptPreparedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import {
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,

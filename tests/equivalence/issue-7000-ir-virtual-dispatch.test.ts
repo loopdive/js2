@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { type CompileOptions } from "../../src/index.js";
 import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
-import { staticMemberBindingIsUnsound } from "../../src/ir/class-overrides.js";
+import { staticMemberBindingIsUnsound } from "../../src/ir/classes/class-overrides.js";
 import { ts } from "../../src/ts-api.js";
 
 const LANES: { name: string; options: CompileOptions }[] = [{ name: "standalone", options: { target: "standalone" } }];

@@ -133,7 +133,7 @@ function template(method: string, arity: number): Template {
 
 /**
  * Reserve (once per method/arity) the wrapper `name` — the IR names it
- * (`ir/dynamic-method-call-names.ts`), and only an identifier-safe `method`
+ * (`ir/dynamic/dynamic-method-call-names.ts`), and only an identifier-safe `method`
  * reaches here. Returns its function index, or undefined off the wrapper lanes
  * or when legacy's emitter reports an error for the template (its diagnostics
  * are dropped; the IR call site's preparation then fails cleanly).

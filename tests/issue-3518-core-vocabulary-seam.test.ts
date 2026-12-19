@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import * as vocabulary from "../src/ir/core/intrinsic-vocabulary.js";
-import * as intrinsics from "../src/ir/intrinsics.js";
+import * as intrinsics from "../src/ir/realm/intrinsics.js";
 import * as intents from "../src/ir/core/async-intents.js";
 import * as providers from "../src/ir/async-runtime-providers.js";
 import {
@@ -14,7 +14,7 @@ import {
   createIrCountedStringAppendSiteId,
   irCountedStringAppendSiteIdIsCurrent,
   parseIrCountedStringAppendSiteId,
-} from "../src/ir/counted-string-append-provenance.js";
+} from "../src/ir/strings/counted-string-append-provenance.js";
 import type {
   IrCountedStringAppendSiteId,
   IrCountedStringAppendSiteIdentity,
@@ -53,7 +53,7 @@ const declarationNames = (path: string) => declarations(parse(path)).map(([name]
 // break it; whole-file hashes would (#7356).
 const moves = [
   {
-    old: "src/ir/intrinsics.ts",
+    old: "src/ir/realm/intrinsics.ts",
     canonical: "src/ir/core/intrinsic-vocabulary.ts",
     specifier: "./core/intrinsic-vocabulary.js",
     moved: [
@@ -84,7 +84,7 @@ const moves = [
     moved: ["IrStringEncoding", "IrStringConcatMode"],
   },
   {
-    old: "src/ir/counted-string-append-provenance.ts",
+    old: "src/ir/strings/counted-string-append-provenance.ts",
     canonical: "src/shared/contracts/ir-counted-string-identity.ts",
     specifier: "../shared/contracts/ir-counted-string-identity.js",
     moved: [

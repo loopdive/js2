@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { compile } from "../src/index.js";
 import { ts } from "../src/ts-api.js";
-import { storedWrapperConstruction, wrapperStoreRefusal } from "../src/ir/wrapper-construction.js";
+import { storedWrapperConstruction, wrapperStoreRefusal } from "../src/ir/objects/wrapper-construction.js";
 import { assembleOriginalHarness } from "./test262-original-harness.js";
 import { parseMeta } from "./test262-runner.js";
 

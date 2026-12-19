@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { preparedPresentationPolicy } from "../src/compiler/prepared-provider-census.js";
 import type { IrInstr } from "../src/ir/core/nodes.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { freshOrdinaryRecordSlots } from "../src/ir/program/fresh-ordinary-record-plan.js";
 import { deriveNativeObjectAccessRequirements } from "../src/ir/program/native-object-access-requirements.js";
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";

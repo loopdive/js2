@@ -2,9 +2,9 @@
 
 import { describe, expect, it } from "vitest";
 import type { IrType } from "../src/ir/core/types.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
 import type { RuntimeManifestPolicy } from "../src/runtime/contracts/provider-policy.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 

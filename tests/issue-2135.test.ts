@@ -7,7 +7,7 @@
 // `from-ast.ts` threw `not in slice 11` — a designed over-claim that leaned on
 // the demote-to-warning fallback (and becomes a hard error under #2138's
 // IR-first flag; #2945 is the filed instance). Slice 1 single-sources the
-// OPERATOR family in `src/ir/capability.ts`, consumed by both the selector
+// OPERATOR family in `src/ir/host/capability.ts`, consumed by both the selector
 // and the builder. #4787 now gives `**` a bounded exact numeric exception;
 // its broader legacy surface remains outside the claim:
 //
@@ -33,7 +33,7 @@ import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 import { analyzeSource } from "../src/checker/index.js";
 import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
-import { binaryOpCapability, prefixOpCapability } from "../src/ir/capability.js";
+import { binaryOpCapability, prefixOpCapability } from "../src/ir/host/capability.js";
 import { ts } from "../src/ts-api.js";
 
 async function run(source: string, fn: string, args: unknown[]): Promise<unknown> {

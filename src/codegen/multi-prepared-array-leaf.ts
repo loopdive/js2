@@ -19,7 +19,10 @@ import type { Instr } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import { hasExportModifier } from "./ast-modifiers.js";
 import type { CodegenContext } from "./context/types.js";
-import { canonicalCountedPushPlanForCall, canonicalCountedPushPlanForLiteral } from "../ir/array-element-lowering.js";
+import {
+  canonicalCountedPushPlanForCall,
+  canonicalCountedPushPlanForLiteral,
+} from "../ir/arrays/array-element-lowering.js";
 import {
   exactAllocatedNumericCallable,
   functionValueSupportIsCurrent,

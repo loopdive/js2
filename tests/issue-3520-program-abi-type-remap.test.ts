@@ -87,7 +87,7 @@ import {
   type IrBindingId,
   type IrUnitId,
 } from "../src/ir/identity.js";
-import { ProgramAbiInvariantError, type ProgramAbiInvariantCode } from "../src/ir/program-abi.js";
+import { ProgramAbiInvariantError, type ProgramAbiInvariantCode } from "../src/ir/prepared-program/program-abi.js";
 import {
   createEmptyModule,
   type FuncTypeDef,

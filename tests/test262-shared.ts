@@ -360,7 +360,7 @@ type RecordMetadata = {
   irDualUnits?: number;
   irFallbackCodes?: readonly { code: string; count: number }[];
   reachedTest?: boolean;
-  // (#7354 U) Prepared lane: the functions whose body is the run-time abort (`src/ir/abort-bodies.ts`).
+  // (#7354 U) Prepared lane: the functions whose body is the run-time abort (`src/ir/control-flow/abort-bodies.ts`).
   abortBodies?: readonly { readonly name: string; readonly line: number; readonly detail: string }[];
   // (#2939/#2940) True when the `fail` is a vacuity correction (harness-wrapper
   // callback never executed). Surfaced in the JSONL so the report tallies the

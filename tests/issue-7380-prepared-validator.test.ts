@@ -11,15 +11,15 @@ import { gateEmittedModule } from "../src/compiler/validation.js";
 import { emitBinary } from "../src/emit/binary.js";
 import type { CompileError } from "../src/index.js";
 import { mapNestedBuffers, type IrFunction, type IrInstr } from "../src/ir/core/nodes.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
-import * as consumer from "../src/ir/program-consumer.js";
-import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/program-consumer.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
+import * as consumer from "../src/ir/prepared-program/program-consumer.js";
+import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
 import * as programValidation from "../src/ir/program-validation.js";
 import {
   PreparedIrProgramInvariantError,
   type PreparedIrBackendOptions,
   type PreparedIrProgram,
-} from "../src/ir/program.js";
+} from "../src/ir/prepared-program/program.js";
 import { PreparedValidatorError, validatePreparedStage } from "../src/ir/program/prepared-validator.js";
 import { assertPreparedIrProgram } from "../src/ir/program/validation.js";
 import { verifyIrFunction } from "../src/ir/runtime/verify.js";

@@ -8,7 +8,7 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { buildIrModuleInitPlan, verifyIrModuleInitPlan } from "../src/ir/module-init-plan.js";
+import { buildIrModuleInitPlan, verifyIrModuleInitPlan } from "../src/ir/modules/module-init-plan.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { annexBBlockFunctions } from "../src/shared/annexb-block-functions.js";
 import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";

@@ -2,13 +2,13 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import {
   acceptPreparedIrProgram,
   acceptedPhysicalSetupPlan,
   emitAcceptedIrProgram,
-} from "../src/ir/program-consumer.js";
+} from "../src/ir/prepared-program/program-consumer.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";

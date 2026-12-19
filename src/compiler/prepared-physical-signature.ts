@@ -4,9 +4,9 @@
  * the signature a physical plan row declares? Shared by the presentation's async checks and its provider census.
  */
 
-import type { EmittedPreparedIrProgram } from "../ir/program.js";
-import { emittedProgramBindingIndex } from "../ir/program-consumer.js";
-import type { PhysicalSignatureType } from "../ir/program-physical-plan.js";
+import type { EmittedPreparedIrProgram } from "../ir/prepared-program/program.js";
+import { emittedProgramBindingIndex } from "../ir/prepared-program/program-consumer.js";
+import type { PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import type { ValType } from "../ir/types.js";
 import type { IrBindingId } from "../shared/contracts/ir-identity.js";

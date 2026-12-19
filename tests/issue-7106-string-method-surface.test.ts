@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7106 — one `String.prototype` method surface (`src/ir/string-method-surface.ts`)
+// #7106 — one `String.prototype` method surface (`src/ir/strings/string-method-surface.ts`)
 // for the selector, the builder and both backends. Every row is claimed on
 // both WasmGC lanes with a rope receiver (a concatenation of parameters) and
 // is never withdrawn; each role's omitted value and literal folds answer as

@@ -11,7 +11,7 @@ import {
   verifyIrAsyncPlan,
 } from "../src/ir/analysis/async-plan.js";
 import { generatorAbi } from "../src/ir/analysis/generator-plan-abi.js";
-import { ASYNC_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async-linear-prepare.js";
+import { ASYNC_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async/async-linear-prepare.js";
 import type {
   IrAsyncFunctionPlan,
   IrAsyncState,

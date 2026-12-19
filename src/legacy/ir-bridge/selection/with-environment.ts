@@ -15,7 +15,7 @@
  */
 import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../../ts-api.js";
-import { isAssignmentOperatorKind } from "../../../ir/assignment-statement-shape.js";
+import { isAssignmentOperatorKind } from "../../../ir/bindings/assignment-statement-shape.js";
 import { stripParens } from "../../../shared/binding-writes.js";
 
 /**

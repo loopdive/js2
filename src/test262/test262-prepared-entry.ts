@@ -16,8 +16,8 @@ import {
 } from "../compiler.js";
 import type { PreparedIrPipelinePresentationResult } from "../compiler/ir-program-presentation.js";
 import type { JavaScriptAdapterManifestV1 } from "../adapter-manifest.js";
-import { emittedPhysicalSetupPlan } from "../ir/program-consumer.js";
-import { freezePreparedIrValue } from "../ir/program.js";
+import { emittedPhysicalSetupPlan } from "../ir/prepared-program/program-consumer.js";
+import { freezePreparedIrValue } from "../ir/prepared-program/program.js";
 import {
   type LiteralDynamicCodeSource,
   type LiteralDynamicCodeText,
@@ -25,11 +25,11 @@ import {
   literalFunctionDeclaration,
   pairLiteralDynamicCodeSources,
   usesReservedDynamicFunctionPrefix,
-} from "../ir/literal-dynamic-code.js";
+} from "../ir/eval/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
-import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/abort-bodies.js";
+import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 
 type DeadBindingElision = typeof elideDeadBindings;
 type UnlowerableBodies = "abort" | "refuse";

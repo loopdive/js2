@@ -30,7 +30,7 @@ import { attachIrExternSupport } from "../src/legacy/ir-bridge/extern-support.js
 import { buildIrUnitInventory, type IrTerminalUnitRecord } from "../src/ir/identity.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { asBlockId, asValueId, irVal, type IrFunction } from "../src/ir/nodes.js";
-import { derivePreparedComponentDependencies } from "../src/ir/prepared-component-dependencies.js";
+import { derivePreparedComponentDependencies } from "../src/ir/prepared-program/prepared-component-dependencies.js";
 import {
   RUNTIME_BACKEND_REQUIREMENTS,
   RuntimeManifestInvariantError,

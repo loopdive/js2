@@ -2,7 +2,7 @@
 
 import type { IrUnitId } from "../ir/identity.js";
 import type { IrIntegrationReport } from "../legacy/ir-bridge/integration-report.js";
-import { requireValidPreparedCountedStringAppendReceipt } from "../ir/counted-string-append-provenance.js";
+import { requireValidPreparedCountedStringAppendReceipt } from "../ir/strings/counted-string-append-provenance.js";
 import { asVal, type IrType } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import {

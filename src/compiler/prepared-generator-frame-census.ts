@@ -7,8 +7,8 @@
  * completed type slot.
  */
 
-import type { EmittedPreparedIrProgram } from "../ir/program.js";
-import { emittedPhysicalSetupPlan, emittedProgramBindingIndex } from "../ir/program-consumer.js";
+import type { EmittedPreparedIrProgram } from "../ir/prepared-program/program.js";
+import { emittedPhysicalSetupPlan, emittedProgramBindingIndex } from "../ir/prepared-program/program-consumer.js";
 import { canonicalProvider } from "../ir/program/data.js";
 import { ASYNC_RUNTIME_PROVIDERS } from "../ir/runtime/async-providers.js";
 import type { RuntimeProviderDefinition } from "../ir/runtime/contracts/manifest.js";

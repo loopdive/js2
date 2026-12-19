@@ -39,7 +39,7 @@
 // only in an ES MODULE — a script's top-level `var` becomes a property of the
 // global object, reachable and writable as `globalThis.X` without any
 // identifier occurrence for obligation 2 to see. That module-only restriction
-// matches `directTopLevelDeclaration` in `src/ir/module-bindings.ts`, which
+// matches `directTopLevelDeclaration` in `src/ir/modules/module-bindings.ts`, which
 // already fixes a unique top-level `var` in an ES module to one checker
 // identity and one scalar slot for the same reason.
 //
@@ -48,7 +48,7 @@
 // dispatch and the more precise param fact wins. The name set is only a cheap
 // pre-filter in front of the checker call.
 import { ts } from "../../ts-api.js";
-import { isFunctionLikeNode, unwrap } from "../../ir/fnctor-graph-model.js";
+import { isFunctionLikeNode, unwrap } from "../../ir/classes/fnctor-graph-model.js";
 import type { InferExtension, LatticeType } from "../../ir/propagate.js";
 
 const F64: LatticeType = { kind: "f64" };

@@ -181,8 +181,9 @@ if (oracleProblems.length > 0) {
 // --- replay ---
 try {
   const { decodePreparedIrProgram, digestEncodedPreparedIrProgram, encodePreparedIrProgram } =
-    await import("../src/ir/program-codec.ts");
-  const { emittedStartupAdapterIndex, emittedSupportFunctionReceipts } = await import("../src/ir/program-consumer.ts");
+    await import("../src/ir/prepared-program/program-codec.ts");
+  const { emittedStartupAdapterIndex, emittedSupportFunctionReceipts } =
+    await import("../src/ir/prepared-program/program-consumer.ts");
 
   const text = readFileSync(encodedPath, "utf8");
   report.digest = digestEncodedPreparedIrProgram(text);

@@ -120,7 +120,7 @@ export interface NativeRealmIntrinsic {
   readonly listsEveryOwnKey?: true;
   /**
    * (#7580) The own properties whose value the Prepared path answers without reading them (an `Object` static's call,
-   * `src/ir/realm-static-call.ts`), which holds only while each is the realm's. Where a realm holds one, the kernel
+   * `src/ir/realm/realm-static-call.ts`), which holds only while each is the realm's. Where a realm holds one, the kernel
    * aborts a define on the row, function or plain object, and a [[Set]] or a delete that would take effect
    * (`BUILTIN_FIXED_FLAG`); where it holds none, a write of one misses the identity row, which aborts already.
    */
@@ -148,7 +148,7 @@ export interface NativeRealmIntrinsic {
     readonly length: number;
     readonly algorithm: string;
     /**
-     * (#7354 O1) `native`: the Prepared path lowers the built-in's call form (`src/ir/realm-static-call.ts`); (P1, G1)
+     * (#7354 O1) `native`: the Prepared path lowers the built-in's call form (`src/ir/realm/realm-static-call.ts`); (P1, G1)
      * for a member of {@link NATIVE_VALUE_INTRINSICS}, the realm also holds it as a function object.
      */
     readonly implementation: "function-prototype" | "throw-type-error" | "native" | "unavailable";

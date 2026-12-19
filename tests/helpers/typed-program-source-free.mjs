@@ -162,13 +162,14 @@ try {
     if (report.newExitListeners) throw new Error("admission installed legacy effects");
     report.ok = true;
   } else {
-    const { subscribePreparedIrProgram } = await import("../../src/ir/program-observation.ts");
+    const { subscribePreparedIrProgram } = await import("../../src/ir/prepared-program/program-observation.ts");
     const unsubscribe = subscribePreparedIrProgram(() => {
       report.observations++;
     });
     try {
-      const { prepareTypedIrProgram } = await import("../../src/ir/program-prepare-ir.ts");
-      const { encodePreparedIrProgram, decodePreparedIrProgram } = await import("../../src/ir/program-codec.ts");
+      const { prepareTypedIrProgram } = await import("../../src/ir/prepared-program/program-prepare-ir.ts");
+      const { encodePreparedIrProgram, decodePreparedIrProgram } =
+        await import("../../src/ir/prepared-program/program-codec.ts");
       const result = prepareTypedIrProgram(input, options);
       if (result.kind !== "prepared") throw new Error(`${result.kind}: ${result.detail}`);
       report.sourceUnits = result.program.inventory.terminalUnits.length;

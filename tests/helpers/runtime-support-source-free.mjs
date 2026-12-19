@@ -38,7 +38,8 @@ register(loader, {
 
 const report = { ok: false, decoded: false, batches: 0, calls: 0, literals: 0, error: null };
 try {
-  const { decodePreparedIrProgram, encodePreparedIrProgram } = await import("../../src/ir/program-codec.ts");
+  const { decodePreparedIrProgram, encodePreparedIrProgram } =
+    await import("../../src/ir/prepared-program/program-codec.ts");
   const { assertIrRuntimeSupport } = await import("../../src/ir/program/runtime-support.ts");
   const text = readFileSync(packetFile, "utf8");
   const program = decodePreparedIrProgram(text);

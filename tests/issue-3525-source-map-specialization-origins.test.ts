@@ -15,9 +15,9 @@ import {
   verifyLinearPreparedAllocationFacts,
   planLinearMemoryFromFrozenFacts,
 } from "../src/ir/analysis/linear-memory-plan.js";
-import { captureTypedIrProgramInput, prepareIrProgramSources } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { captureTypedIrProgramInput, prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 const F64 = irVal({ kind: "f64" }),
   I32 = irVal({ kind: "i32" });

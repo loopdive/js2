@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
-import { inferEmptyArrayElementTypes, type EmptyArrayElementInference } from "../array-element-inference.js";
+import { inferEmptyArrayElementTypes, type EmptyArrayElementInference } from "../arrays/array-element-inference.js";
 
 /** Element family of an array-typed expression the IR can scan. */
 export type IrArrayElementFamily = "number" | "string" | "boolean";

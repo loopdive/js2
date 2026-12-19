@@ -7,8 +7,8 @@
 import { describe, expect, it } from "vitest";
 
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
-import { programObjects } from "../src/ir/source-plain-objects.js";
+import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
+import { programObjects } from "../src/ir/objects/source-plain-objects.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;

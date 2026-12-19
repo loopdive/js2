@@ -71,7 +71,7 @@ import {
   collectFinalIrCountedStringAppendInstructions,
   createIrCountedStringAppendSiteId,
   requireValidPreparedCountedStringAppendReceipt,
-} from "../../ir/counted-string-append-provenance.js";
+} from "../../ir/strings/counted-string-append-provenance.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../../ir/callable-bindings.js";
 import { attachIrStringSupport } from "./string-support.js";
 import { planCountedStringAppend } from "../../ir/analysis/counted-string-append.js";
@@ -131,11 +131,11 @@ import {
   type IrPlanningIdentityInvariantCode,
 } from "../../ir/planning-identity.js";
 import { buildIrUnitTypeMap, projectIrUnitTypeMapToLegacy, type LatticeType } from "../../ir/propagate.js";
-import { makeIrCheckerSelectionOptions, makeIrAmbientBindingPredicate } from "../../ir/module-bindings.js";
-import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../../ir/effective-type-annotations.js";
-import { irClosureSignatureFromFunctionTypeNode } from "../../ir/closure-signature-from-type-node.js";
+import { makeIrCheckerSelectionOptions, makeIrAmbientBindingPredicate } from "../../ir/modules/module-bindings.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../../ir/functions/effective-type-annotations.js";
+import { irClosureSignatureFromFunctionTypeNode } from "../../ir/functions/closure-signature-from-type-node.js";
 import { planIrCompilationByIdentity, projectIrSelectionToLegacy } from "./selection/select-identity.js";
-import { stringMethodPlan as planStringMethod } from "../../ir/string-method-surface.js";
+import { stringMethodPlan as planStringMethod } from "../../ir/strings/string-method-surface.js";
 import { buildIrRecursiveTypeEvidence } from "./type-evidence.js";
 import {
   classifyIrFailure,

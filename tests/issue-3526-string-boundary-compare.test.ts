@@ -35,7 +35,7 @@ import { compile, type CompileResult, type IrObservedOutcome } from "../src/inde
 import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
 import { prepareIrRuntimeManifest, preparedStringCompareProvider } from "../src/ir/intrinsic-support.js";
-import { EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE, INTRINSIC_SIGNATURE_VERSION } from "../src/ir/intrinsics.js";
+import { EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE, INTRINSIC_SIGNATURE_VERSION } from "../src/ir/realm/intrinsics.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import {
   asBlockId,

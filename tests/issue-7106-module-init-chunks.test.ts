@@ -2,7 +2,7 @@
 //
 // #7106 — a `<module-init>` past the shared chunk budget
 // (`src/shared/module-init-chunk-plan.ts`) is lowered by the IR one planned
-// chunk per private function (`src/ir/module-init-chunk-lowering.ts`) instead
+// chunk per private function (`src/ir/modules/module-init-chunk-lowering.ts`) instead
 // of being withdrawn to legacy.
 import { describe, expect, it } from "vitest";
 

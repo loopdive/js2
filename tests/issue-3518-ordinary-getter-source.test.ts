@@ -7,8 +7,8 @@ import { effectsOf } from "../src/ir/analysis/effects.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime/callable-declarations.js";
 import { RuntimeManifestBuilder } from "../src/ir/runtime/manifest.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 
 const fixture = JSON.parse(
   readFileSync(new URL("./fixtures/issue-3518-ordinary-getter-program.json", import.meta.url), "utf8"),

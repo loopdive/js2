@@ -43,7 +43,7 @@
 // SATELLITE-ONLY: the always-on main-map path passes no extension (#1712
 // byte-parity by construction).
 import { forEachChild, ts } from "../../ts-api.js";
-import { resolveLiteralKeys, unwrap } from "../../ir/fnctor-graph-model.js";
+import { resolveLiteralKeys, unwrap } from "../../ir/classes/fnctor-graph-model.js";
 import type { InferExtension, LatticeType } from "../../ir/propagate.js";
 
 const F64: LatticeType = { kind: "f64" };

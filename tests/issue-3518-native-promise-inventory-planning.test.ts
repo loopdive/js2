@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { acceptPreparedIrProgram } from "../src/ir/program-consumer.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
+import { acceptPreparedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import * as census from "../src/ir/program/native-promise-inventory.js";
 import * as producers from "../src/backend/wasmgc/resources/native-promise-inventory.js";
-import * as preflight from "../src/ir/program-native-async-resources.js";
+import * as preflight from "../src/ir/prepared-program/program-native-async-resources.js";
 import * as validation from "../src/ir/program-validation.js";
 import { asAllocSiteId } from "../src/ir/core/nodes.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";

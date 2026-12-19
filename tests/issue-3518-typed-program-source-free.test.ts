@@ -8,8 +8,8 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { copyIrPreparationData } from "../src/ir/alloc-registry.js";
 import { IR_CLASS_SHAPE_CELL } from "../src/ir/core/types.js";
 

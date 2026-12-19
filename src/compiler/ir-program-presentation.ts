@@ -1,37 +1,41 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { createsFunctionObjects, exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
+import {
+  createsFunctionObjects,
+  exportCarrierProjection,
+  nativeDynamicLane,
+} from "../ir/dynamic/source-dynamic-contracts.js";
 import {
   exportLeavesProgram,
   exportsAsValue,
   isClassValueDeclaration,
   valueBindingName,
-} from "../ir/function-declaration-values.js";
-import { isClassMemberDeclaration } from "../ir/class-values.js";
-import { newTargetParameter } from "../ir/this-binding.js";
+} from "../ir/functions/function-declaration-values.js";
+import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
+import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
 import type { PipelineOutputContext } from "../compiler.js";
 import type { CompileResult } from "../index.js";
-import type { IrWholeProgramPreparationInput } from "../ir/program-preparation.js";
+import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import {
   freezePreparedIrValue,
   type PreparedIrBackendOptions,
   type PreparedIrProgram,
   type EmittedPreparedIrProgram,
-} from "../ir/program.js";
+} from "../ir/prepared-program/program.js";
 import {
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
   emittedStartupAdapterIndex,
   emittedSupportFunctionReceipts,
-} from "../ir/program-consumer.js";
+} from "../ir/prepared-program/program-consumer.js";
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
-import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/program-physical-plan.js";
+import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import { runsAtStartup } from "../ir/program/startup.js";
 import type { WasmModule } from "../ir/types.js";

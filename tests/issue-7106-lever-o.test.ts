@@ -10,7 +10,7 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
-import { objectIntegrityCallFold } from "../src/ir/object-integrity.js";
+import { objectIntegrityCallFold } from "../src/ir/objects/object-integrity.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 import { compileHarnessOn, moduleInit, runHarnessOn } from "./helpers/harness-module-init.js";

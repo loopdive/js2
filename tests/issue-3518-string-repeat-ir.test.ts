@@ -25,7 +25,7 @@ import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { asAsyncStateId, canonicalPromiseAbi, type IrAsyncPlan } from "../src/ir/async-plan.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
-import { createIrCountedStringAppendSiteId } from "../src/ir/counted-string-append-provenance.js";
+import { createIrCountedStringAppendSiteId } from "../src/ir/strings/counted-string-append-provenance.js";
 import { widenNonDefaultableTypes } from "../src/compiler/output.js";
 import { digestIrInstructions } from "../src/ir/instruction-digest.js";
 import { emitBinary } from "../src/emit/binary.js";

@@ -5,16 +5,16 @@ import { ts } from "../src/ts-api.js";
 import { lowerFunctionAstToIr, type AstToIrOptions } from "../src/ir/from-ast.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { makeIrAmbientBindingPredicate } from "../src/ir/module-bindings.js";
+import { makeIrAmbientBindingPredicate } from "../src/ir/modules/module-bindings.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/core/nodes.js";
 import {
   captureTypedIrProgramInput,
   prepareIrProgramSources,
   type IrProgramSourceInput,
-} from "../src/ir/program-source.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
+} from "../src/ir/prepared-program/program-source.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
 import type { RuntimeManifestPolicy } from "../src/runtime/contracts/provider-policy.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";

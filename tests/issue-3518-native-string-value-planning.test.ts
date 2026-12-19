@@ -9,8 +9,8 @@ import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservat
 import { createEmptyModule } from "../src/ir/types.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
 import { planNativeStringValuePhysical } from "../src/backend/wasmgc/program/native-string-values.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 
 const policy = { target: "standalone", backend: "wasmgc", stringConst: { storage: "native" } } as const;

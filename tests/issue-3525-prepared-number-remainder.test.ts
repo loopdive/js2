@@ -1,23 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import {
   acceptPreparedIrProgram,
   acceptedPhysicalSetupPlan,
   emitAcceptedIrProgram,
   emittedSupportFunctionReceipts,
   emittedProgramBindingIndex,
-} from "../src/ir/program-consumer.js";
+} from "../src/ir/prepared-program/program-consumer.js";
 import {
   PreparedIrProgramInvariantError,
   type PreparedIrProgram,
   type PreparedIrBackendOptions,
-} from "../src/ir/program.js";
+} from "../src/ir/prepared-program/program.js";
 import { buildNumberRemainderBody } from "../src/wasm/physical/number-remainder.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { emitBinary } from "../src/emit/binary.js";
-import * as consumer from "../src/ir/program-consumer.js";
+import * as consumer from "../src/ir/prepared-program/program-consumer.js";
 import { assertPreparedIrProgram } from "../src/ir/program/validation.js";
 
 const SOURCE = {

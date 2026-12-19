@@ -28,10 +28,10 @@ import {
   nullComparisonFolds,
 } from "../../../ir/analysis/operand-admissibility.js";
 import type { IrBackendTargetCapability } from "../../../ir/backend/legality.js";
-import { localIsRewritten } from "../../../ir/lattice-param-facts.js";
-import { objectCreateDescriptorMap } from "../../../ir/object-create-call.js";
-import type { IrPrimitiveExpressionFamily } from "../../../ir/module-bindings.js";
-import * as objectStatics from "../../../ir/object-statics.js";
+import { localIsRewritten } from "../../../ir/numeric/lattice-param-facts.js";
+import { objectCreateDescriptorMap } from "../../../ir/objects/object-create-call.js";
+import type { IrPrimitiveExpressionFamily } from "../../../ir/modules/module-bindings.js";
+import * as objectStatics from "../../../ir/objects/object-statics.js";
 import { OBJECT_PROTOTYPE_KEYS } from "../../../ir/program/builtin-prototype-keys.js";
 
 type Capability = Extract<

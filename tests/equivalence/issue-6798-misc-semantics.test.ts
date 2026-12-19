@@ -9,8 +9,8 @@ import { compile, assertEquivalent, instantiateWithRuntime } from "./standalone-
 // calls made from `resolvePositionType`: the selector must still see the real answer.
 const inject = vi.hoisted(() => ({ mode: "off" as "off" | "type-error" | "null" }));
 
-vi.mock("../../src/ir/closure-signature-from-type-node.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../src/ir/closure-signature-from-type-node.js")>();
+vi.mock("../../src/ir/functions/closure-signature-from-type-node.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/ir/functions/closure-signature-from-type-node.js")>();
   return {
     ...actual,
     irClosureSignatureFromFunctionTypeNode(...args: Parameters<typeof actual.irClosureSignatureFromFunctionTypeNode>) {

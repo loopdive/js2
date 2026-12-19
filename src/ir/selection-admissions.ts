@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ts } from "../ts-api.js";
-import type { EmptyObjectExpression, OpenCarrierHome } from "./empty-object-literal.js";
-import type * as dynamicHome from "./dynamic-home-open-object.js";
+import type { EmptyObjectExpression, OpenCarrierHome } from "./objects/empty-object-literal.js";
+import type * as dynamicHome from "./dynamic/dynamic-home-open-object.js";
 
 /** (#7128 S1) Where this empty object value was admitted as an open carrier (undefined: inert, or not admitted). */
 export function admittedOpenCarrierHome(expr: EmptyObjectExpression): OpenCarrierHome | undefined {

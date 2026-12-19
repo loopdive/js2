@@ -36,7 +36,7 @@ import {
   type IrUnionLowering,
   type IrValueId,
 } from "../../src/ir/index.js";
-import { createIrCountedStringAppendSiteId } from "../../src/ir/counted-string-append-provenance.js";
+import { createIrCountedStringAppendSiteId } from "../../src/ir/strings/counted-string-append-provenance.js";
 import { monomorphize } from "../../src/ir/passes/monomorphize.js";
 import { runTaggedUnions, taggedUnions } from "../../src/ir/passes/tagged-unions.js";
 import { UnionStructRegistry } from "../../src/legacy/ir-bridge/tagged-union-types.js";

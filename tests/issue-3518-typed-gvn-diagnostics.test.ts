@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { asBlockId } from "../src/ir/nodes.js";
 import { createGvnCounters, gvnCore } from "../src/ir/passes/gvn-core.js";
-import { runHygienePassesIr } from "../src/ir/program-middleend-ir.js";
+import { runHygienePassesIr } from "../src/ir/prepared-program/program-middleend-ir.js";
 import {
   duplicateFunction,
   evaluateNumeric,

@@ -18,9 +18,12 @@ import {
   type Evidence,
 } from "../scripts/check-ir-retirement.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { subscribePreparedIrProgram, type PreparedIrProgramObservation } from "../src/ir/program-observation.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import {
+  subscribePreparedIrProgram,
+  type PreparedIrProgramObservation,
+} from "../src/ir/prepared-program/program-observation.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { replayOptions, replayProgram } from "./helpers/ir-whole-program-replay.js";
 
 const manifest = loadManifest();

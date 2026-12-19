@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { isBoundedPreparedNestedOrdinaryClass } from "../ir/class-accessor-safety.js";
+import { isBoundedPreparedNestedOrdinaryClass } from "../ir/classes/class-accessor-safety.js";
 import type { IrClassId, IrUnitId } from "../ir/identity.js";
 import type { IrClassShape, IrFuncRef } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";

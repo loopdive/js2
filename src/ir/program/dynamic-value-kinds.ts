@@ -218,7 +218,7 @@ export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_AR
 export const isSymbolKind = (kind: CarrierKind): boolean => kind === "symbol";
 
 /**
- * What the dynamic-value legalization asks of a program's source (`src/ir/source-plain-objects.ts` answers it in one
+ * What the dynamic-value legalization asks of a program's source (`src/ir/objects/source-plain-objects.ts` answers it in one
  * walk): whether it builds ordinary objects, so the object kind is admitted, (F1) whether it creates function values
  * (source closures, which the dispatcher calls), so the function kind is, (O2b) whether it names `Symbol`, the only
  * way to `@@toPrimitive` and `@@toStringTag`, (G1, #7350 B3a) the realm constructor families it names as values
@@ -363,7 +363,7 @@ export interface LegalizationProgram {
   readonly numberFormatRadix?: IrFuncRef;
   /**
    * (#7777) A conversion site calls its OrdinaryToPrimitive variant's helper symbol, which the program lifts one
-   * function for (`src/ir/to-primitive-helpers.ts`). Else a site writes the algorithm in place.
+   * function for (`src/ir/objects/to-primitive-helpers.ts`). Else a site writes the algorithm in place.
    */
   readonly sharedToPrimitive?: boolean;
   /**

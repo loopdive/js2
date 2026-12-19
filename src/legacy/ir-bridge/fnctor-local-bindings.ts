@@ -65,7 +65,7 @@
 // no extension, so #1712 flag-off byte-parity holds by construction.
 import { forEachChild, ts } from "../../ts-api.js";
 import { hasDynamicScope } from "../../shared/binding-writes.js";
-import { isFunctionLikeNode, unwrap } from "../../ir/fnctor-graph-model.js";
+import { isFunctionLikeNode, unwrap } from "../../ir/classes/fnctor-graph-model.js";
 import { _propagationCore as core, type InferExtension, type LatticeType } from "../../ir/propagate.js";
 
 const F64: LatticeType = { kind: "f64" };

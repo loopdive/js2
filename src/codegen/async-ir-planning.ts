@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { PreparedAsyncAwaitSite } from "../ir/async-from-ast.js";
+import type { PreparedAsyncAwaitSite } from "../ir/async/async-from-ast.js";
 import { isSingleAwaitReturnAsyncCandidate } from "../legacy/ir-bridge/async-prepare.js";
 import {
   IR_ASYNC_CLOCK_SNAPSHOT_FN,
@@ -14,11 +14,11 @@ import {
   awaitIsStaticallyResolved,
   staticPromiseResolveSettledExpr,
   unwrapPromiseTypeNode,
-} from "../ir/async-static.js";
+} from "../ir/async/async-static.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../ir/callable-bindings.js";
 import { irVal, irVec } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrPromiseDelayResolver } from "../ir/promise-delay.js";
+import type { IrPromiseDelayResolver } from "../ir/async/promise-delay.js";
 import type { IrSelectionOptions } from "../ir/selection-options.js";
 import type { ValType } from "../ir/types.js";
 import { ts } from "../ts-api.js";

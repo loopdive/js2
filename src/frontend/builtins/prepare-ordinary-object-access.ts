@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../typescript.js";
 import type { IrType } from "../../ir/core/types.js";
-import { resolveOrdinaryObjectClosureSignature } from "../../ir/ordinary-object-closure-signatures.js";
+import { resolveOrdinaryObjectClosureSignature } from "../../ir/objects/ordinary-object-closure-signatures.js";
 import { objectLiteralDataPropertyName } from "../../shared/property-key-fold.js";
 
 export interface PreparedOrdinaryPropertyRead {

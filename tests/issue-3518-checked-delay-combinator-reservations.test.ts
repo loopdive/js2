@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 import { nativeDelayCombinatorCensus } from "./helpers/native-delay-combinator-census.js";
 import { afterEach, expect, it } from "vitest";
-import * as publicPlanner from "../src/ir/program-physical-plan.js";
-import * as directAsyncResources from "../src/ir/program-native-async-resources.js";
+import * as publicPlanner from "../src/ir/prepared-program/program-physical-plan.js";
+import * as directAsyncResources from "../src/ir/prepared-program/program-native-async-resources.js";
 
 it("preserves the existing planner exports as direct async-resource function identities", () => {
   for (const name of [
@@ -18,7 +18,7 @@ it("preserves the existing planner exports as direct async-resource function ide
 
 it("tracks relocated source admission as explicit mixed debt without clean activation", () => {
   const policy = JSON.parse(readFileSync(new URL("../scripts/compiler-boundaries.json", import.meta.url), "utf8"));
-  const path = "src/ir/program-native-async-resources.ts";
+  const path = "src/ir/prepared-program/program-native-async-resources.ts";
   const rows = policy.files.filter((row: { path: string }) => row.path === path);
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({
@@ -33,8 +33,8 @@ it("tracks relocated source admission as explicit mixed debt without clean activ
 });
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { captureNativeFamilyRuntimeSupport } from "./helpers/native-family-runtime-support.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";
@@ -44,7 +44,7 @@ import {
   planPreparedNativeDelayCombinatorResources,
   reservePreparedNativeDelayCombinatorResources,
   preparedNativeDelayCombinatorReservationInventory,
-} from "../src/ir/program-physical-plan.js";
+} from "../src/ir/prepared-program/program-physical-plan.js";
 import {
   declareNativeClosureResources,
   reserveNativeClosureResourcesPrefix,

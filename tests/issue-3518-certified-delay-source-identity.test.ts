@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext, IrPlanningIdentityInvariantError } from "../src/ir/planning-identity.js";
-import { makeIrPromiseDelayResolver } from "../src/ir/promise-delay.js";
+import { makeIrPromiseDelayResolver } from "../src/ir/async/promise-delay.js";
 import {
   collectIrPromiseDelayOwners,
   buildIrPromiseDelayLoweringPlans,
@@ -11,7 +11,7 @@ import {
   validateNativePromiseDelaySupportByIdentity,
   type IrPromiseDelayLoweringPlan,
   type IrPromiseDelayLoweringPlans,
-} from "../src/ir/promise-delay-lowering.js";
+} from "../src/ir/async/promise-delay-lowering.js";
 import { requireExactSourceFunctionOwner, requireExactPlanSiteOwner } from "../src/ir/planning-sites.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 

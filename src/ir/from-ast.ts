@@ -35,31 +35,31 @@
 //     call's return type comes from `callReturnTypes` (same TypeMap),
 //     with arg types validated against the propagated callee param types.
 
-import { emitBindingReferenceError } from "./throw-reference-error.js";
+import { emitBindingReferenceError } from "./realm/throw-reference-error.js";
 import {
   coerceIrNumeric,
   coerceIrToNumber,
   numericFieldSourceValue,
   isNumericIrSlot,
   numericFieldUpdate,
-} from "./numeric-slot-coercion.js";
-import { lowerNativeConsoleLine } from "./console-lowering.js";
-import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
+} from "./numeric/numeric-slot-coercion.js";
+import { lowerNativeConsoleLine } from "./host/console-lowering.js";
+import { lowerPreparedIn, lowerRuntimeIn } from "./objects/native-in.js";
 import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
-import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./script-property-reference.js";
-import * as functionObjects from "./function-object-lowering.js";
+import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./realm/script-property-reference.js";
+import * as functionObjects from "./functions/function-object-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
 import {
   lowerAsciiSwitchPlan,
   emitAsciiPrefixPlan,
   emitAsciiTerminatedFor,
   emitAsciiTokenRegionAt,
-} from "./ascii-prefix-lowering.js";
-import { lowerArrayTailRead } from "./array-tail-lowering.js";
-import { carrierOperand } from "./function-object-lowering.js";
-import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
-import { abortBody, owningRefusals } from "./abort-bodies.js";
-import { expressionIsDefinitelyBoolean } from "./definitely-boolean-expression.js";
+} from "./strings/ascii-prefix-lowering.js";
+import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
+import { carrierOperand } from "./functions/function-object-lowering.js";
+import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
+import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
+import { expressionIsDefinitelyBoolean } from "./control-flow/definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
 import {
@@ -70,11 +70,11 @@ import {
   type StringMethodParameter,
   type StringMethodPlan,
   type StringMethodResult,
-} from "./string-method-surface.js";
+} from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./for-in-lexical.js";
+import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
-import { isPlannedScriptVarClosure } from "./function-member-closure-plan.js";
+import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
   isCommaExpression,
   isLexicalBindingWrite,
@@ -82,14 +82,14 @@ import {
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
-import { refuseImmutableWrite } from "./const-binding-writes.js";
+import { refuseImmutableWrite } from "./bindings/const-binding-writes.js";
 import {
   lowerLiteralDynamicCodeSite,
   readEvalGlobalVar,
   setEvalGlobalVar,
   type LiteralDynamicCodeResolver,
-} from "./literal-dynamic-code-lowering.js";
-import { isLogicalAssignmentFunctionTarget } from "./logical-assignment-name-targets.js";
+} from "./eval/literal-dynamic-code-lowering.js";
+import { isLogicalAssignmentFunctionTarget } from "./bindings/logical-assignment-name-targets.js";
 import {
   additiveOperandsProvable,
   binaryOperandsAdmissible,
@@ -133,12 +133,12 @@ import {
   fixedClosureParameters,
   lowerSourceClosureInvocation,
   type SourceClosureInvocationPlan,
-} from "./source-closure-invocation.js";
+} from "./functions/source-closure-invocation.js";
 import { exactGlobalEvalStatement } from "../eval-call-shape.js";
 import {
   ownedByDescriptorLiteral,
   resolveOrdinaryObjectClosureSignature,
-} from "./ordinary-object-closure-signatures.js";
+} from "./objects/ordinary-object-closure-signatures.js";
 import { isDirectObjectCreateNullCall } from "../frontend/builtins/prepare-object-create.js";
 import {
   constantMemberRead,
@@ -150,10 +150,10 @@ import {
   realmToNumber,
   type RealmParseName,
   tryLowerRealmStaticCall,
-} from "./realm-static-call.js";
-import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, mathParameters } from "./math-method-table.js";
-import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
-import { referencesNamed } from "./dynamic-home-uses.js";
+} from "./realm/realm-static-call.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, mathParameters } from "./realm/math-method-table.js";
+import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
+import { referencesNamed } from "./dynamic/dynamic-home-uses.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 
@@ -170,22 +170,26 @@ import {
   IR_NATIVE_MAP_NEW_FN,
   IR_NATIVE_MAP_SET_NUM_FN,
 } from "../shared/contracts/native-map-adapters.js";
-import { irDynamicMethodCallHelperName, irDynamicMethodCallNeedsWrapper } from "./dynamic-method-call-names.js";
-import { isUnderscoreStripReplace } from "./dynamic-string-parser-shape.js";
+import { irDynamicMethodCallHelperName, irDynamicMethodCallNeedsWrapper } from "./dynamic/dynamic-method-call-names.js";
+import { isUnderscoreStripReplace } from "./strings/dynamic-string-parser-shape.js";
 import {
   comparisonTakesCarrier,
   emitStringRelational,
   relOperandToF64,
   tryLowerDynamicRelational,
-} from "./dynamic-comparison-lowering.js";
+} from "./dynamic/dynamic-comparison-lowering.js";
 import {
   type PrototypeBorrowCall,
   irArrayPrototypeBorrowHelperName,
   ambientStringPrototypeBorrow,
   matchArrayPrototypeBorrowCall,
-} from "./array-prototype-borrow-call.js";
-import { REGEXP_CARRIER_METHODS } from "./regexp-runtime-contract.js";
-import { nativeStaticRegExpBuilt, planRegExpLiteral, type RegExpBuildCapability } from "./regexp-literal-admission.js";
+} from "./arrays/array-prototype-borrow-call.js";
+import { REGEXP_CARRIER_METHODS } from "./regexp/regexp-runtime-contract.js";
+import {
+  nativeStaticRegExpBuilt,
+  planRegExpLiteral,
+  type RegExpBuildCapability,
+} from "./regexp/regexp-literal-admission.js";
 import {
   matchRegExpCarrierCall,
   type RegExpCarrierCall,
@@ -193,17 +197,17 @@ import {
   staticRegExpPair,
 } from "../shared/regexp-static.js";
 // (#1373b C-1) Leaf-module async helpers (no codegen/index cycle).
-import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async-static.js";
+import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async/async-static.js";
 import {
   boundedPreparedNestedOrdinaryClassBindingName,
   nestedOrdinaryClassLexicalBindingName,
-} from "./class-accessor-safety.js";
+} from "./classes/class-accessor-safety.js";
 import { remainderFastPathPlan } from "./analysis/remainder-fast-path.js";
 import { evaluateConstantCondition } from "../shared/constant-condition.js";
-import type { IrClassInstanceInitializer } from "./class-instance-initializers.js";
-import { staticMemberBindingIsUnsound } from "./class-overrides.js";
+import type { IrClassInstanceInitializer } from "./classes/class-instance-initializers.js";
+import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
 import { countedStringAppendPlanIsCurrent } from "./analysis/counted-string-append.js";
-import { collectOwnedStringAppendSymbols, stringBuilderSlotPlan } from "./string-builder-shape.js";
+import { collectOwnedStringAppendSymbols, stringBuilderSlotPlan } from "./strings/string-builder-shape.js";
 // (#3741) native-i32 slot storage for provably-int32 mutable locals
 import {
   compoundBitwiseToken,
@@ -221,16 +225,16 @@ import {
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
 import { IrFunctionBuilder } from "./builder.js";
-import { lowerDelete, lowerDeleteStatement } from "./delete-lowering.js";
-import { emitDefineDataProperty } from "./define-data-property.js";
+import { lowerDelete, lowerDeleteStatement } from "./objects/delete-lowering.js";
+import { emitDefineDataProperty } from "./objects/define-data-property.js";
 import {
   type DynamicPatternHost,
   isObjectCatchPattern,
   lowerDynamicAssignmentPattern,
   lowerDynamicBindingPattern,
-} from "./dynamic-binding-pattern.js";
-import { type AssignmentPattern, isAssignmentPattern } from "./destructuring-pattern-shape.js";
-import { delegateDynamic, iterateDynamic } from "./dynamic-iteration.js";
+} from "./dynamic/dynamic-binding-pattern.js";
+import { type AssignmentPattern, isAssignmentPattern } from "./bindings/destructuring-pattern-shape.js";
+import { delegateDynamic, iterateDynamic } from "./dynamic/dynamic-iteration.js";
 import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import {
   isDynamicClosureSignature,
@@ -238,13 +242,13 @@ import {
   bindsInEntry,
   type PendingParameterBinding,
   refuseParameterTdzReads,
-} from "./parameter-entry-bindings.js";
+} from "./functions/parameter-entry-bindings.js";
 import {
   denseArrayReductionPlan,
   denseFillPlanForLiteral,
   denseFillPlanForLoop,
   isNestedBitwiseResult,
-} from "./dense-array-plans.js";
+} from "./arrays/dense-array-plans.js";
 import type { IrSiteId } from "./core/nodes.js";
 import type { IrSourceId } from "../shared/contracts/ir-identity.js";
 import type {
@@ -255,13 +259,13 @@ import type {
   IrSourceMapDerivedSource,
 } from "../shared/contracts/ir-unit-inventory.js";
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
-import { emitNumberRemainder } from "./remainder-fast-path.js";
-import { lowerModuleInitBody, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
-import { isPreparedFallthroughTail, someReturnedValue, statementsThroughReturn } from "./function-returns.js";
+import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
+import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
+import { isPreparedFallthroughTail, someReturnedValue, statementsThroughReturn } from "./functions/function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
-import { dynamicFunctionObject, enclosingFunctionBody } from "./function-declaration-values.js";
-import * as hoisting from "./function-hoisting.js";
-import * as annexB from "./annexb-block-function-lowering.js";
+import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
+import * as hoisting from "./functions/function-hoisting.js";
+import * as annexB from "./functions/annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
 import {
@@ -272,11 +276,11 @@ import {
   sameIrCallableBinding,
 } from "./callable-bindings.js";
 import { IR_NUMBER_TO_FIXED_FN, IR_STRING_REPEAT_FN, irCountedStringRepeatFitsNativeKernel } from "./string-runtime.js";
-import { irCountedStringAppendSiteIdIsCurrent } from "./counted-string-append-provenance.js";
-import { timerArg, timerResult } from "./timer-shim-lowering.js";
-import { irBool } from "./boolean-brand.js";
+import { irCountedStringAppendSiteIdIsCurrent } from "./strings/counted-string-append-provenance.js";
+import { timerArg, timerResult } from "./async/timer-shim-lowering.js";
+import { irBool } from "./numeric/boolean-brand.js";
 import { irTypeIsBoolean } from "./core/types.js";
-import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from "./primitive-to-string.js";
+import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from "./strings/primitive-to-string.js";
 import {
   boxVecToDynamic,
   carrierReceiver,
@@ -286,8 +290,8 @@ import {
   isRawExternrefReceiver,
   isScriptVarVec,
   nativeIteratorReceiver,
-} from "./dynamic-member-keys.js";
-import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./ambient-typeof.js";
+} from "./dynamic/dynamic-member-keys.js";
+import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambient-typeof.js";
 import {
   analyseClosureCaptures,
   bindCapturedLocal,
@@ -296,15 +300,18 @@ import {
   isCapturedByOrdinaryDescriptor,
   lowerClosureCaptureBindings,
   type NestedCapture,
-} from "./closure-captures.js";
-import { planArrayLiteralSpread } from "./array-spread-shape.js";
+} from "./functions/closure-captures.js";
+import { planArrayLiteralSpread } from "./arrays/array-spread-shape.js";
 import { objectLiteralDataPropertyName, phase1PropertyName } from "../shared/property-key-fold.js";
-import { collectDynamicStringLocalWidening, widensLocalToDynamic } from "./dynamic-local-widening.js";
-import { coercibleStandaloneDomArgumentBoundary } from "./dom-boundary.js";
-import { fmodRefFor } from "./fmod-selection.js";
+import { collectDynamicStringLocalWidening, widensLocalToDynamic } from "./dynamic/dynamic-local-widening.js";
+import { coercibleStandaloneDomArgumentBoundary } from "./dom/dom-boundary.js";
+import { fmodRefFor } from "./numeric/fmod-selection.js";
 // #2766 — the counted-loop proofs (pure AST analysis, no codegen state) that port the
 // `safeIndexedArrays` in-bounds proof into the IR; the selector reads the same proof (#7346).
-import { detectCountedLoopSafeIndex, detectFixedLiteralLoopSafeIndexes } from "./fixed-literal-loop-proof.js";
+import {
+  detectCountedLoopSafeIndex,
+  detectFixedLiteralLoopSafeIndexes,
+} from "./control-flow/fixed-literal-loop-proof.js";
 import {
   requireMatchingModuleBindingOwner,
   requireMatchingLoweringPlanOwner,
@@ -341,7 +348,7 @@ import {
   EmptyArrayElementInference,
   emptyArrayInferenceDiagnostic,
   inferEmptyArrayElementTypes,
-} from "./array-element-inference.js";
+} from "./arrays/array-element-inference.js";
 import {
   annotatedArrayElementValType,
   canonicalCountedPushPlanForLiteral,
@@ -355,9 +362,9 @@ import {
   lowerNarrowedI32Element as lowerNarrowedI32ElementWith,
   planI32ArrayElements,
   tryLowerVecPush,
-} from "./array-element-lowering.js";
+} from "./arrays/array-element-lowering.js";
 import { lowerVecSearchOrJoinCall } from "./array-methods/vec-search-join.js";
-import { emitF64ToNumber, emitUndefinedStringOr, F64_UNDEFINED_BITS } from "./f64-undefined-marker.js";
+import { emitF64ToNumber, emitUndefinedStringOr, F64_UNDEFINED_BITS } from "./numeric/f64-undefined-marker.js";
 import {
   lowerStaticPredicateCall,
   staticPredicatePlan,
@@ -368,7 +375,7 @@ import {
   preparedAsyncAwaitResultType,
   tryLowerPreparedAsyncPromiseAll,
   type PreparedAsyncFromAstResolver,
-} from "./async-from-ast.js";
+} from "./async/async-from-ast.js";
 import {
   assertNotDeferred,
   binaryOpCapability,
@@ -379,11 +386,11 @@ import {
   prefixOpCapability,
   stringElementReadLowerable,
   stringMemberReadLowerable,
-} from "./capability.js";
-import type { IrStandaloneDomOperation } from "./dom-capability-plan.js";
-import type { IrNativeBufferOperation } from "./native-buffer-surface.js";
-import { lowerNativeBufferOperation } from "./native-buffer-lowering.js"; // (#7274)
-import { IR_CONSOLE_METHODS, IR_NUMBER_TO_STRING_NATIVE_FN } from "./host-free-runtime.js";
+} from "./host/capability.js";
+import type { IrStandaloneDomOperation } from "./dom/dom-capability-plan.js";
+import type { IrNativeBufferOperation } from "./arrays/native-buffer-surface.js";
+import { lowerNativeBufferOperation } from "./arrays/native-buffer-lowering.js"; // (#7274)
+import { IR_CONSOLE_METHODS, IR_NUMBER_TO_STRING_NATIVE_FN } from "./host/host-free-runtime.js";
 import type { IrLowerResolver, IrVecLowering } from "./lower.js";
 import {
   allocateLiftedFunctionArtifact,
@@ -400,18 +407,22 @@ import {
   detectCanonicalCharReadLoopShape,
   matchProvenCharRead,
   type ProvenCharReads,
-} from "./char-read-loop.js";
+} from "./strings/char-read-loop.js";
 import {
   computeI32PureNames,
   type I32PureNames,
   isI32PureExprIR,
   isIrBitwiseOperatorToken,
-} from "./i32-pure-bitwise.js";
+} from "./numeric/i32-pure-bitwise.js";
 // #4177 — fixpoint-fact consumption for the `+` operand proof.
-import { collectLatticeParamFacts, latticeAdditiveFact, type LatticeParamFacts } from "./lattice-param-facts.js";
-import { tryEmitUnrolledReduction } from "./reduction-unroll.js";
+import {
+  collectLatticeParamFacts,
+  latticeAdditiveFact,
+  type LatticeParamFacts,
+} from "./numeric/lattice-param-facts.js";
+import { tryEmitUnrolledReduction } from "./control-flow/reduction-unroll.js";
 import { demoteToLegacy, IrInvariantError, IrUnsupportedError, refuseUnselected } from "./outcomes.js";
-import { refuseBigIntDynamicOperand } from "./bigint-operand-refusal.js"; // (#7525)
+import { refuseBigIntDynamicOperand } from "./dynamic/bigint-operand-refusal.js"; // (#7525)
 import {
   boxWrapper,
   emitToPrimitive,
@@ -422,10 +433,10 @@ import {
   wrapperConsumer,
   type WrapperAmbience,
   type WrapperConstruction,
-} from "./wrapper-construction.js";
+} from "./objects/wrapper-construction.js";
 import { collectPatternBindingNames, readsOwnArgumentsEntry, resolvesToSourceBinding } from "./analysis/ast-scope.js";
-import * as argumentObject from "./arguments-object.js";
-import * as argumentElement from "./arguments-element-read.js";
+import * as argumentObject from "./functions/arguments-object.js";
+import * as argumentElement from "./functions/arguments-element-read.js";
 import {
   bindingDeclarationList,
   isPatternDeclaration,
@@ -435,10 +446,10 @@ import {
   type BindingLeaf,
   type PatternDeclaration,
   type SourceReadPlan,
-} from "./binding-pattern-plan.js";
-import { lowerPatternPlan, readsNoSource, type PatternLoweringHost } from "./binding-pattern-lowering.js";
-import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "./literal-pattern-plan.js";
-import { listBindsModuleInitGlobals } from "./module-init-vars.js";
+} from "./bindings/binding-pattern-plan.js";
+import { lowerPatternPlan, readsNoSource, type PatternLoweringHost } from "./bindings/binding-pattern-lowering.js";
+import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "./bindings/literal-pattern-plan.js";
+import { listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
@@ -448,28 +459,32 @@ import {
 } from "../shared/var-declaration-lists.js";
 import { closedWithEnvironment } from "./lowering/with-statement.js";
 import * as objectEnvironments from "./lowering/object-environment.js";
-import { emitLogicalSelect, literalLogicalTruth } from "./logical-select.js";
-import { isRepeatedVarBinding } from "./function-local-var.js";
-import { objectIntegrityCallFold } from "./object-integrity.js";
-import { thenArmTerminates } from "./function-body-shape.js";
-import { annotationUnder, effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "./effective-type-annotations.js";
+import { emitLogicalSelect, literalLogicalTruth } from "./control-flow/logical-select.js";
+import { isRepeatedVarBinding } from "./functions/function-local-var.js";
+import { objectIntegrityCallFold } from "./objects/object-integrity.js";
+import { thenArmTerminates } from "./functions/function-body-shape.js";
+import {
+  annotationUnder,
+  effectiveIrParamTypeNode,
+  effectiveIrReturnTypeNode,
+} from "./functions/effective-type-annotations.js";
 import { admittedOpenCarrierHome, admittedOwnPropertyCallMethod } from "./selection-admissions.js";
-import { irClosureSignatureFromFunctionTypeNode } from "./closure-signature-from-type-node.js";
-import { expressionStatementMutatesAtTopLevel, peelAssignmentChain } from "./assignment-statement-shape.js";
+import { irClosureSignatureFromFunctionTypeNode } from "./functions/closure-signature-from-type-node.js";
+import { expressionStatementMutatesAtTopLevel, peelAssignmentChain } from "./bindings/assignment-statement-shape.js";
 import {
   mixedPrimitiveConditionalArms,
   type MixedPrimitiveConditionalArms as MixedPrimitiveConditionalProof,
-} from "./mixed-primitive-conditional.js";
-import type { OwnPropertyMethod } from "./dynamic-home-open-object.js";
-import { lowerObjectCreateDescriptorMapCall } from "./object-create-call.js";
+} from "./control-flow/mixed-primitive-conditional.js";
+import type { OwnPropertyMethod } from "./dynamic/dynamic-home-open-object.js";
+import { lowerObjectCreateDescriptorMapCall } from "./objects/object-create-call.js";
 import {
   isOwnPropertyTestTerritory,
   objectStaticCallPlan,
   type ObjectStaticCapability,
   type ObjectStaticPlan,
   type ObjectStaticsRealm,
-} from "./object-statics.js";
-import { staticPrivateFieldOwner, staticPrivateThisCallClassName } from "./private-member-syntax.js";
+} from "./objects/object-statics.js";
+import { staticPrivateFieldOwner, staticPrivateThisCallClassName } from "./classes/private-member-syntax.js";
 import {
   emitNewPlainObject,
   emitObjectRuntimeCall,
@@ -477,14 +492,14 @@ import {
   emitOpenCarrierObject,
   emitOwnPropertyTest,
   descriptorDefinitionValues,
-} from "./open-object-carrier.js";
+} from "./objects/open-object-carrier.js";
 import {
   isStatementDynamicModuleCall,
   localValueDeclaration,
   makeIrDeclaredPrimitiveExpressionClassifier,
   makeIrPrimitiveExpressionClassifier,
   type IrPrimitiveExpressionFamily,
-} from "./module-bindings.js";
+} from "./modules/module-bindings.js";
 // #3954 phase 1 — `IrType`'s dynamic leaf carries an opaque `TagId`, so a
 // box-refinement names its partition through the JS producer's tag-domain
 // vocabulary. This file IS the JavaScript producer, so naming ECMAScript
@@ -494,7 +509,7 @@ import {
 // `JsTag` enum import this file used to carry is gone: the producer names its
 // partitions through `JS_TAG_IDS` throughout.
 import { JS_TAG_IDS } from "./js-tag-domain.js";
-import { certifiedAliasCall } from "./uncurried-object-alias.js";
+import { certifiedAliasCall } from "./objects/uncurried-object-alias.js";
 import {
   exactClosureLiftedName,
   tryLowerPromiseDelayCall,
@@ -502,7 +517,7 @@ import {
   type ExactClosureLoweringOptions,
   type IrPromiseDelayLoweringHost,
   type IrPromiseDelayLoweringPlans,
-} from "./promise-delay-lowering.js";
+} from "./async/promise-delay-lowering.js";
 import {
   asVal,
   closureSignatureEquals,
@@ -526,15 +541,15 @@ import {
   type IrValueId,
 } from "./nodes.js";
 import type { ValType } from "./types.js";
-import type { UnboundGlobalName } from "./builtin-global-binding.js";
-import { coerceIrValueToExternref } from "./value-coercion.js";
+import type { UnboundGlobalName } from "./realm/builtin-global-binding.js";
+import { coerceIrValueToExternref } from "./dynamic/value-coercion.js";
 import {
   emitIsNaN,
   lowerAmbientGlobalFunctionCall,
   type IrAmbientGlobalFunctionCapability,
   type IrAmbientGlobalFunctionName,
-} from "./ambient-global-function-call.js";
-import { lowerBuiltinProtoMember, type BuiltinProtoMemberLane } from "./builtin-proto-member.js";
+} from "./functions/ambient-global-function-call.js";
+import { lowerBuiltinProtoMember, type BuiltinProtoMemberLane } from "./realm/builtin-proto-member.js";
 import {
   IR_HOLEY_ARRAY_ELEM_SET,
   IR_HOLEY_ARRAY_NEW,
@@ -548,16 +563,26 @@ import {
   isGlobalUndefinedRead,
   isTypeofOperand,
   unboundIdentifierDetail,
-} from "./identifier-read.js";
-import { numericCaseTestValue } from "./switch-case-tests.js";
-import { switchDiscriminant } from "./switch-dispatch.js";
-import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
-import { bindEntryThis, callArgs, enterClosure, environmentRead, leadingEnvironment } from "./this-binding.js";
-import { derivedSuperCall, takesDerivedFrame } from "./derived-constructors.js";
-import type { TopLevelThisPlan } from "./this-binding.js";
-import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./class-values.js";
-import { generatorHome, isSyncGeneratorFunction, type IrGeneratorLoweringOptions } from "./generator-selection.js";
-import * as generatorClosures from "./generator-closures.js";
+} from "./bindings/identifier-read.js";
+import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
+import { switchDiscriminant } from "./control-flow/switch-dispatch.js";
+import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
+import {
+  bindEntryThis,
+  callArgs,
+  enterClosure,
+  environmentRead,
+  leadingEnvironment,
+} from "./functions/this-binding.js";
+import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
+import type { TopLevelThisPlan } from "./functions/this-binding.js";
+import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
+import {
+  generatorHome,
+  isSyncGeneratorFunction,
+  type IrGeneratorLoweringOptions,
+} from "./async/generator-selection.js";
+import * as generatorClosures from "./async/generator-closures.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -981,7 +1006,7 @@ export interface IrFromAstResolver
   preferLegacyFlatSubstringCharCodeAt?(receiver: ts.Expression): boolean;
   /**
    * (#3931) Backend half of the #2682 canonical char-read-loop hoist. Asked
-   * ONCE per recognised loop (`ir/char-read-loop.ts` has already discharged
+   * ONCE per recognised loop (`ir/strings/char-read-loop.ts` has already discharged
    * the `0 <= i < recv.length` proof); `null` refuses the optimisation and the
    * loop lowers exactly as before.
    *
@@ -3184,7 +3209,7 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
    * (#3758) Names proven, by the SAME analyses legacy's own #1120/#1236
    * i32-local promotion uses (`collectI32CoercedLocals`, `detectI32LoopVar`),
    * to always hold a clean int32 value when read. Consulted ONLY by
-   * `isI32PureExprIR`/`emitI32PureExpr` (`ir/i32-pure-bitwise.ts` /
+   * `isI32PureExprIR`/`emitI32PureExpr` (`ir/numeric/i32-pure-bitwise.ts` /
    * this file) to fast-path a bitwise operator's operand lowering through
    * genuine native i32 arithmetic instead of the expensive ToInt32 dance —
    * never used to change any local's declared IrType, so no other consumer
@@ -3242,7 +3267,7 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
    * for the OUTER function only; lifted-closure contexts omit it (a captured
    * param could be reassigned by a sibling closure between the outer read
    * sites, which the outer-body write scan cannot see). Full soundness
-   * argument: src/ir/lattice-param-facts.ts.
+   * argument: src/ir/numeric/lattice-param-facts.ts.
    */
   readonly latticeParamFacts?: LatticeParamFacts;
   /** See {@link AstToIrOptions.numericLocalScalarForDecl}. */
@@ -14187,7 +14212,7 @@ function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof
   // per-declaration param map and the certified direct-call plan signatures —
   // never fresh inference and never the lowered Wasm kind (the Row-7 trap:
   // the lattice's bool atom is i32-branded and deliberately unmapped there).
-  // See src/ir/lattice-param-facts.ts for the full soundness argument.
+  // See src/ir/numeric/lattice-param-facts.ts for the full soundness argument.
   return latticeAdditiveFact(node, cx) ?? "unprovable";
 }
 
@@ -14670,7 +14695,7 @@ function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
  * `i32.mul` (added in `ir/nodes.ts`), which wrap modulo 2^32 exactly like
  * ECMA-262 ToInt32 — never `i32.trunc_sat_f64_s` as a substitute for
  * arithmetic (that conflation is exactly what made a prior version of this
- * fast path unsound and reverted — see `ir/i32-pure-bitwise.ts`'s header
+ * fast path unsound and reverted — see `ir/numeric/i32-pure-bitwise.ts`'s header
  * comment). Leaves (a proven-pure identifier, an in-range literal, or a
  * nested bitwise/shift sub-expression — always int32-range by spec
  * regardless of ITS OWN operands) are lowered via the existing, UNCHANGED
@@ -14848,7 +14873,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   // dance anywhere in either subtree — `isI32PureExprIR`, reusing legacy's
   // own #1120/#1236 proofs) skips the expensive per-operand ToInt32
   // emulation (`js.bit*`'s IEEE-754 bit-decomposition, #3739) entirely.
-  // See `ir/i32-pure-bitwise.ts` for the full soundness argument — this
+  // See `ir/numeric/i32-pure-bitwise.ts` for the full soundness argument — this
   // NEVER uses `i32.trunc_sat_f64_s` as a substitute for arithmetic
   // (that was the exact bug that made a prior version of this fast path
   // unsound; see #3745's revert history).

@@ -4,7 +4,7 @@ import { irGlobalBindingKey, irPlannedImportGlobalRef } from "../ir/abi-bindings
 import { irCallableBindingKey, irCapabilityImportFuncRef, irImportFuncRef } from "../ir/callable-bindings.js";
 import type { IrBindingId, IrSourceId } from "../ir/identity.js";
 import { createIrBindingId } from "../ir/identity-values.js";
-import { ProgramAbiInvariantError } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { IrGlobalRef } from "../ir/nodes.js";
 import type { FuncTypeDef, Import, ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";

@@ -9,8 +9,8 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { deriveNativeValueResourcePlan } from "../src/ir/program/native-value-resources.js";
 import {
@@ -590,7 +590,7 @@ const before=snapshot(),encoded=readFileSync(packet,"utf8");
 const out={ok:false,root,node:process.version,encodedSha256:sha(encoded),before,after:null,execution:null,error:null};
 register(${JSON.stringify(guardURL)},{parentURL:import.meta.url,data:${JSON.stringify({ census, patterns: deniedPatterns.map((p) => p.source) })}});
 try{
- const codec=await import(pathToFileURL(resolve(root,"src/ir/program-codec.ts")).href);
+ const codec=await import(pathToFileURL(resolve(root,"src/ir/prepared-program/program-codec.ts")).href);
  const program=codec.decodePreparedIrProgram(encoded);
  if(codec.encodePreparedIrProgram(program)!==encoded)throw Error("codec bytes differ");
  const fixture=await import(pathToFileURL(resolve(root,"tests/fixtures/issue-3518-native-string-number-donor.ts")).href);

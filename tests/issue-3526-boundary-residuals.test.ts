@@ -49,7 +49,7 @@ import {
   INTRINSIC_DEFINITIONS,
   INTRINSIC_SIGNATURE_VERSION,
   NUMBER_BOUNDARY_INTRINSIC_IDS,
-} from "../src/ir/intrinsics.js";
+} from "../src/ir/realm/intrinsics.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import {
   asBlockId,

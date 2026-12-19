@@ -20,7 +20,7 @@ import {
   instantiateNativeClosureRequirements,
   reserveNativeClosureResources,
 } from "../../src/backend/wasmgc/resources/native-closures.js";
-import { beginNativeSourceClosureEmission } from "../../src/ir/program-native-invocation.js";
+import { beginNativeSourceClosureEmission } from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { PhysicalFunctionSignature, FunctionReservation } from "../../src/wasm/physical/module-reservations.js";

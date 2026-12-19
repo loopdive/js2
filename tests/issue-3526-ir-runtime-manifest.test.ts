@@ -12,7 +12,7 @@ import {
   type IntrinsicId,
   type IntrinsicUse,
   type RuntimeFeature,
-} from "../src/ir/intrinsics.js";
+} from "../src/ir/realm/intrinsics.js";
 import { asValueId, irVal, type IrInstr } from "../src/ir/nodes.js";
 import {
   ASYNC_RUNTIME_FEATURES,
@@ -31,7 +31,7 @@ import {
   type RuntimeProviderDefinition,
   type RuntimeTarget,
 } from "../src/ir/runtime-manifest.js";
-import { IR_MATH_METHOD_TABLE } from "../src/ir/math-method-table.js";
+import { IR_MATH_METHOD_TABLE } from "../src/ir/realm/math-method-table.js";
 
 const F64 = irVal({ kind: "f64" });
 

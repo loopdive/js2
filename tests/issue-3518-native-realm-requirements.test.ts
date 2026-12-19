@@ -26,7 +26,7 @@ import {
   realmInput,
   prepareBackendRealmProgram,
 } from "./helpers/native-realm-source-integration.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";

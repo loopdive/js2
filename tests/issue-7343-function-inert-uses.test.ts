@@ -10,7 +10,7 @@ import { elideDeadTopLevelBindings } from "../src/deadcode-elide.js";
 import { analyzeSource } from "../src/checker/index.js";
 import { compile } from "../src/index.js";
 import { createTypeOracle } from "../src/checker/oracle-backend.js";
-import { buildIrRuntimeEvalBoundaryPlan } from "../src/ir/runtime-eval-boundary-plan.js";
+import { buildIrRuntimeEvalBoundaryPlan } from "../src/ir/eval/runtime-eval-boundary-plan.js";
 import { ts } from "../src/ts-api.js";
 
 /** A dead binding that only a dynamic-code position keeps alive (the test262 `$262.evalScript` shape). */

@@ -10,7 +10,7 @@
 // the digest is useful evidence, never authority for a foreign object.
 
 import { effectsOf, type IrEffects } from "./effects.js";
-import { freezePreparedIrValue } from "./program.js";
+import { freezePreparedIrValue } from "./prepared-program/program.js";
 import { irImportFuncRef, irIntrinsicFuncRef, irRuntimeFuncRef, sameIrCallableBinding } from "./callable-bindings.js";
 import {
   forEachInstrDeep,
@@ -29,7 +29,7 @@ import {
   type RuntimeProviderDefinition,
   type RuntimeProviderPlan,
 } from "./runtime-manifest.js";
-import { INTRINSIC_DEFINITIONS } from "./intrinsics.js";
+import { INTRINSIC_DEFINITIONS } from "./realm/intrinsics.js";
 import { resolveRuntimeHostCapabilityFuncRecord } from "./runtime-host-capabilities.js";
 import type { LinearPreparedAllocationFacts } from "./analysis/linear-memory-plan.js";
 import { sameDetachedValue, verifyLinearPreparedAllocationFacts } from "./analysis/linear-memory-plan.js";

@@ -17,7 +17,7 @@ import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { irVal, irValSigned, type IrClosureSignature, type IrType } from "../src/ir/nodes.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { lowerPreparedClosureSupportType } from "../src/legacy/ir-bridge/prepared-closure-support.js";
-import { ProgramAbiInvariantError } from "../src/ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../src/ir/prepared-program/program-abi.js";
 import {
   createEmptyModule,
   type FieldDef,

@@ -33,7 +33,7 @@ import {
   beginNativeSourceClosureEmission,
   fillPreparedPrimaryUnit,
   requireCompletedNativeSourceClosures,
-} from "../../src/ir/program-native-invocation.js";
+} from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import {
   getterRequirements,

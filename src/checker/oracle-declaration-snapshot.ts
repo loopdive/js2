@@ -3,7 +3,7 @@
  * (#4617 C1) Temporary TypeScript adapter for the declaration-fact snapshot.
  *
  * The adapter translates exact compiler-owned nodes to and from the neutral
- * records in `src/ir/semantic-declaration-snapshot.ts` using one planning
+ * records in `src/ir/prepared-program/semantic-declaration-snapshot.ts` using one planning
  * identity context. It never places a `ts.Node`, `ts.Symbol`, `ts.Type`,
  * `ts.Signature`, `TypeChecker`, `WeakMap`, absolute filename, display name,
  * or syntax-kind number into a record: a reference is exactly its `IrSourceId`,
@@ -30,7 +30,7 @@ import {
   type SemanticDeclarationRole,
   type SemanticDeclarationSnapshot,
   type SemanticSourceRangeRecord,
-} from "../ir/semantic-declaration-snapshot.js";
+} from "../ir/prepared-program/semantic-declaration-snapshot.js";
 import { ts } from "../ts-api.js";
 import type { TypeOracle } from "./oracle.js";
 

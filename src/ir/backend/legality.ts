@@ -131,7 +131,7 @@ export function supportsIrBackendTargetCapability(
       // native `__extern_is_array` — the provider legacy's `Array.isArray`
       // arm uses on standalone only (WASI keeps its inline `ref.test` chain).
       return profile.backend === "wasmgc" && profile.fast !== true && profile.target === "standalone";
-    // (#7338) The `Object` statics table (`ir/object-statics.ts`): the
+    // (#7338) The `Object` statics table (`ir/objects/object-statics.ts`): the
     // native object runtime's helpers and a member read that answers for an
     // open `$Object`, measured on host-free standalone only.
     case "native-object-statics":

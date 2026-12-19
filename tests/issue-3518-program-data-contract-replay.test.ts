@@ -3,10 +3,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { resolveIrPreparationControlsFromEnv } from "../src/ir/program-middleend.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { resolveIrPreparationControlsFromEnv } from "../src/ir/prepared-program/program-middleend.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import type { PreparedIrProgram, TypedIrProgramInput, TypedIrProgramOptions } from "../src/ir/program/index.js";
 import {
   sourceInput,

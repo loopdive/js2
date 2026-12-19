@@ -22,7 +22,7 @@
  */
 
 import type { IrFunctionBuilder } from "../builder.js";
-import { irBool } from "../boolean-brand.js";
+import { irBool } from "../numeric/boolean-brand.js";
 import { irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { nullishLiteralFamily, type OperandFamily } from "../analysis/operand-admissibility.js";

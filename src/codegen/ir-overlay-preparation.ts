@@ -3,12 +3,12 @@
 import type { IrHostVoidCallbackLoweringPlan, IrImportedCallLoweringPlan } from "../ir/ast-lowering-plans.js";
 import type { IrUnitId } from "../ir/identity.js";
 import { IrInvariantError, type IrPreparationFailure } from "../ir/outcomes.js";
-import type { IrPromiseDelayLoweringPlans } from "../ir/promise-delay-lowering.js";
+import type { IrPromiseDelayLoweringPlans } from "../ir/async/promise-delay-lowering.js";
 import type {
   IrRuntimeEvalCrossing,
   IrRuntimeEvalFunctionAnswers,
   IrRuntimeEvalSite,
-} from "../ir/runtime-eval-boundary-plan.js";
+} from "../ir/eval/runtime-eval-boundary-plan.js";
 import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { isBindingReferencePosition } from "../checker/binder.js";

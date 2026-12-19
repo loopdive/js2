@@ -13,13 +13,13 @@
 // (`s[i] ≡ s.charAt(i)` for integer 0 ≤ i < s.length — §22.1.3.1/§10.4.3).
 // Gate 5 consults the SAME single-source predicates
 // (`collectStringLiteralLens` + `stringElementReadLowerable` +
-// `stringIndexProvenBelow`, all in `src/ir/capability.ts`), so proven-only
+// `stringIndexProvenBelow`, all in `src/ir/host/capability.ts`), so proven-only
 // functions re-enter the compile-once skip set while the UNPROVEN residual
 // (OOB `s[i]` is `undefined`, charAt is `""` — typing it `string` would be
 // silently wrong) stays compile-twice. One predicate, two consumers.
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
-import { stringIndexProvenBelow } from "../src/ir/capability.js";
+import { stringIndexProvenBelow } from "../src/ir/host/capability.js";
 import { analyzeSource } from "../src/checker/index.js";
 import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { compile, type CompileResult } from "../src/index.js";

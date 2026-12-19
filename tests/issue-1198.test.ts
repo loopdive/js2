@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { canonicalCountedPushPlanForLiteral } from "../src/ir/array-element-lowering.js";
+import { canonicalCountedPushPlanForLiteral } from "../src/ir/arrays/array-element-lowering.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 import { pinPerfFlags } from "./helpers/pin-perf-flags.js";

@@ -17,7 +17,7 @@
 import ts from "typescript";
 import { additiveOperandsProvable, type AdditiveLane } from "../ir/analysis/operand-admissibility.js";
 import { compareIrIdentity, type IrUnitId } from "../ir/identity.js";
-import { collectModuleInitPopulation } from "../ir/module-init.js";
+import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import {
   IrPlanningIdentityInvariantError,
   requireIrPlanningSourceId,

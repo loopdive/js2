@@ -25,13 +25,13 @@ import type { PendingPreparedProgramComponentReceipt } from "../src/legacy/ir-br
 import {
   buildIrProgramCallableBindingGraph,
   IrProgramCallableBindingInvariantError,
-} from "../src/ir/program-callable-bindings.js";
+} from "../src/ir/prepared-program/program-callable-bindings.js";
 import {
   buildIrLegacyUnitProjection,
   buildIrPlanningIdentityContext,
   type IrPlanningIdentityContext,
 } from "../src/ir/planning-identity.js";
-import { createModuleExports } from "../src/ir/module-export-resolution.js";
+import { createModuleExports } from "../src/ir/modules/module-export-resolution.js";
 import { irVal, type IrClosureSignature } from "../src/ir/nodes.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";

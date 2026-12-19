@@ -127,7 +127,7 @@ export function emitStrConcatHelpers(shared: NativeStrShared): void {
 /**
  * `__str_concat_owned` — IR-only owned-append fast path (#3740 / #3744),
  * called by `string.concat` in `owned-append` mode (`legacy/ir-bridge/integration.ts`; shape
- * license in `src/ir/string-builder-shape.ts`). Split out of
+ * license in `src/ir/strings/string-builder-shape.ts`). Split out of
  * `emitStrConcatHelpers` for the #3400 per-function LOC ceiling; emission
  * order (and thus every minted funcIdx) is unchanged — this runs as that
  * builder's final step.

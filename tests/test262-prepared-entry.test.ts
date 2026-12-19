@@ -6,7 +6,7 @@ import * as frontend from "../src/checker/index.js";
 import * as compiler from "../src/compiler.js";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
-import * as consumer from "../src/ir/program-consumer.js";
+import * as consumer from "../src/ir/prepared-program/program-consumer.js";
 import * as binaryEmitter from "../src/emit/binary.js";
 import {
   instantiatePreparedArtifact,

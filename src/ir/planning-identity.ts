@@ -12,7 +12,7 @@ import {
   type IrUnitInventory,
   type IrUnitRecord,
 } from "./identity.js";
-import { collectModuleInitPopulation } from "./module-init.js";
+import { collectModuleInitPopulation } from "./modules/module-init.js";
 
 /** Exact structural identity retained across a temporary name-keyed API. */
 export interface IrLegacyUnitProjectionEntry {

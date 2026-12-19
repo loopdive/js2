@@ -14,7 +14,7 @@ import {
   verifyIrModuleInitPlan,
   type IrModuleInitPlan,
   type IrModuleInitTarget,
-} from "../src/ir/module-init-plan.js";
+} from "../src/ir/modules/module-init-plan.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 

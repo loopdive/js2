@@ -15,7 +15,7 @@
  */
 import { ts } from "../ts-api.js";
 
-import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/effective-type-annotations.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/functions/effective-type-annotations.js";
 
 function isScalarAbiKeyword(kind: ts.SyntaxKind): boolean {
   return kind === ts.SyntaxKind.NumberKeyword || kind === ts.SyntaxKind.BooleanKeyword;

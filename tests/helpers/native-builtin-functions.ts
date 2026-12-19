@@ -98,7 +98,7 @@ import {
   nativeSourceClosureResolver,
   fillPreparedPrimaryUnit,
   requireCompletedNativeSourceClosures,
-} from "../../src/ir/program-native-invocation.js";
+} from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { FunctionReservation, PhysicalFunctionSignature } from "../../src/wasm/physical/module-reservations.js";

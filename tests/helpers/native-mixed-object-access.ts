@@ -91,7 +91,7 @@ import {
   nativeSourceClosureResolver,
   fillPreparedPrimaryUnit,
   requireCompletedNativeSourceClosures,
-} from "../../src/ir/program-native-invocation.js";
+} from "../../src/ir/prepared-program/program-native-invocation.js";
 import type { IrLowerResolver } from "../../src/ir/backend/lower-contracts.js";
 
 export function mixedFoundation(displaced = false) {

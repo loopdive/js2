@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { ProgramAbiCallableSignature } from "../ir/program-abi.js";
+import type { ProgramAbiCallableSignature } from "../ir/prepared-program/program-abi.js";
 import type { FieldDef, TypeDef, ValType } from "../ir/types.js";
 
 export interface ProgramAbiCallableTypeContract {

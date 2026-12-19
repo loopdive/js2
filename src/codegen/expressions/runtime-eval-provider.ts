@@ -7,7 +7,7 @@ import { emitCachedFuncClosureAccess, emitFuncRefAsClosure } from "../closures.j
 import { emitBuiltinNamespaceObject } from "../builtin-static-globals.js";
 import { allocLocal } from "../context/locals.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
-import { buildIrRuntimeEvalBoundaryPlan, directEvalSourceFiles } from "../../ir/runtime-eval-boundary-plan.js";
+import { buildIrRuntimeEvalBoundaryPlan, directEvalSourceFiles } from "../../ir/eval/runtime-eval-boundary-plan.js";
 import {
   currentDirectEvalBindings,
   directEvalRunsAtScriptGlobal,

@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest";
 import { type CompileOptions } from "../../src/index.js";
 import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
-import { classNameIsAmbiguous } from "../../src/ir/private-member-syntax.js";
+import { classNameIsAmbiguous } from "../../src/ir/classes/private-member-syntax.js";
 import { ts } from "../../src/ts-api.js";
 
 const LANES: { name: string; options: CompileOptions }[] = [

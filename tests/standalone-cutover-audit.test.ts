@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile, compileMulti, createIncrementalCompiler } from "../src/index.js";
-import { IR_COMPILE_ROUTE_MANIFEST } from "../src/ir/standalone-route-manifest.js";
+import { IR_COMPILE_ROUTE_MANIFEST } from "../src/ir/host/standalone-route-manifest.js";
 
 const SHAPE_SOURCE = `
 const top = 1;

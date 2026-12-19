@@ -39,12 +39,12 @@ import { generateModule } from "../src/codegen/index.js";
 import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
 import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
 import { prepareIrRuntimeManifest, preparedStringConcatProvider } from "../src/ir/intrinsic-support.js";
-import * as intrinsics from "../src/ir/intrinsics.js";
+import * as intrinsics from "../src/ir/realm/intrinsics.js";
 import {
   EXTERNREF_PAIR_TO_REF_EXTERN_INTRINSIC_SIGNATURE,
   INTRINSIC_SIGNATURE_VERSION,
   type IntrinsicSignature,
-} from "../src/ir/intrinsics.js";
+} from "../src/ir/realm/intrinsics.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import {
   asBlockId,
@@ -105,7 +105,7 @@ const APPEND_SOURCE = `export function build(n: number): string {
  * PARAMETER, loses the producer's encoding evidence for `s`, so from-ast
  * demotes the whole owner with `string-evidence-unsupported` and the seam is
  * never reached. Both demotes are pre-existing and are the string-builder shape
- * gate's business (`src/ir/string-builder-shape.ts`), not this slice's — the
+ * gate's business (`src/ir/strings/string-builder-shape.ts`), not this slice's — the
  * census recorded the same thing for its APPENDREAD and APPENDPLUS fixtures.
  */
 const CONCAT_ALL_SOURCE = `export function cat(a: string, b: string): string { return a + b; }

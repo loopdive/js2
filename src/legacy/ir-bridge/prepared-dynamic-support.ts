@@ -44,7 +44,7 @@ import {
   type IrType,
   type IrValueId,
 } from "../../ir/nodes.js";
-import type { PreparedDynamicInstructionSupportEvidence } from "../../ir/prepared-instruction-support.js";
+import type { PreparedDynamicInstructionSupportEvidence } from "../../ir/prepared-program/prepared-instruction-support.js";
 import type { Import, ValType } from "../../ir/types.js";
 import { irRuntimeFuncRef } from "../../ir/callable-bindings.js";
 import { jsTagToStaticType } from "../../ir/js-tag.js";

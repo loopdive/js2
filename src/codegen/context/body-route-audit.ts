@@ -2,7 +2,7 @@
 
 import type { ArrowFunction, FunctionDeclaration, FunctionExpression } from "typescript";
 import type { IrPlanningIdentityContext } from "../../ir/planning-identity.js";
-import type { IrCompileRoute } from "../../ir/standalone-route-manifest.js";
+import type { IrCompileRoute } from "../../ir/host/standalone-route-manifest.js";
 import type { CompileTargetProfile } from "../../target-profile.js";
 import { IrBodyRouteAuditSession, type IrBodyRouteAudit } from "../legacy-body-audit.js";
 

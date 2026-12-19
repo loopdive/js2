@@ -16,14 +16,14 @@ import { bindsBelow, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
 import { isInWithBody, isVarDeclarationList, preparedWithBindingName } from "../../shared/var-declaration-lists.js";
 import { PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
-import { irBool } from "../boolean-brand.js";
-import { isAssignmentOperatorKind } from "../assignment-statement-shape.js";
+import { irBool } from "../numeric/boolean-brand.js";
+import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { globalBindingProperty } from "../literal-dynamic-code-lowering.js";
-import { lowerUnresolvableRead } from "../function-object-lowering.js";
+import { globalBindingProperty } from "../eval/literal-dynamic-code-lowering.js";
+import { lowerUnresolvableRead } from "../functions/function-object-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { emitPreparedHasProperty } from "../native-in.js";
+import { emitPreparedHasProperty } from "../objects/native-in.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 
 /** One active record, the `with` statement's, and the scope its statement was entered with. */

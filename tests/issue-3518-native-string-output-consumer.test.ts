@@ -11,10 +11,10 @@ import {
   acceptedPhysicalSetupPlan,
   emitAcceptedIrProgram,
   emittedProgramBindingIndex,
-} from "../src/ir/program-consumer.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
+} from "../src/ir/prepared-program/program-consumer.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 

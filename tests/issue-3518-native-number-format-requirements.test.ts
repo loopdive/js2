@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import {
   acceptPreparedIrProgram,
   acceptedPhysicalSetupPlan,
   emitAcceptedIrProgram,
-} from "../src/ir/program-consumer.js";
+} from "../src/ir/prepared-program/program-consumer.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import {
@@ -26,7 +26,10 @@ import { declareNativeNumberFormatResources } from "../src/backend/wasmgc/resour
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
-import { planPhysicalSetup, type PhysicalNativeNumberFormatInput } from "../src/ir/program-physical-plan.js";
+import {
+  planPhysicalSetup,
+  type PhysicalNativeNumberFormatInput,
+} from "../src/ir/prepared-program/program-physical-plan.js";
 import { forEachInstrDeep } from "../src/ir/core/nodes.js";
 import { planNativeStringValuePhysical } from "../src/backend/wasmgc/program/native-string-values.js";
 import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-string-output-requirements.js";

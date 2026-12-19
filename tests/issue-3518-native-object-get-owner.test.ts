@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { createEmptyModule } from "../src/ir/types.js";
 import { emitBinary } from "../src/emit/binary.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { preparedIrDataMismatch } from "../src/ir/program/data.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
@@ -25,7 +25,7 @@ import {
   nativeSourceClosureResolver,
   fillPreparedPrimaryUnit,
   requireCompletedNativeSourceClosures,
-} from "../src/ir/program-native-invocation.js";
+} from "../src/ir/prepared-program/program-native-invocation.js";
 import {
   reserveNativeStringLiteralResources,
   fillNativeStringLiteralResources,

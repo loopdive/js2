@@ -88,7 +88,7 @@ describe("#2682 canonical string read-loop fast path", () => {
 
   // (#3931) The #3907-era KNOWN CAPABILITY GAP block that used to sit here is
   // gone: the recogniser now lives in the IR front-end too
-  // (`src/ir/char-read-loop.ts`), so the hoist fires wherever the IR owns the
+  // (`src/ir/strings/char-read-loop.ts`), so the hoist fires wherever the IR owns the
   // body — which is these two configurations plus standalone/wasi/host. The
   // shape assertions below therefore pin the IR-EMITTED form, not legacy's.
   // Full per-configuration coverage is in `tests/issue-3931.test.ts`; what is

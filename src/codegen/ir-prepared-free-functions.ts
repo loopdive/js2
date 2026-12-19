@@ -7,8 +7,8 @@ import {
   type IrTopLevelFunctionValueLoweringPlan,
   type IrIntegrationLoweringPlans,
 } from "../ir/ast-lowering-plans.js";
-import { requireValidPreparedCountedStringAppendReceipt } from "../ir/counted-string-append-provenance.js";
-import { isBoundedPreparedAccessorClass } from "../ir/class-accessor-safety.js";
+import { requireValidPreparedCountedStringAppendReceipt } from "../ir/strings/counted-string-append-provenance.js";
+import { isBoundedPreparedAccessorClass } from "../ir/classes/class-accessor-safety.js";
 import { irPreparedNestedOrdinaryClass } from "../ir/identity.js";
 import { compilerTimerShimTerminalUnitIds } from "../legacy/ir-bridge/compiler-timer-shim-preparation.js";
 import type { IrClassId, IrUnitId } from "../ir/identity.js";
@@ -25,12 +25,12 @@ import {
   requireIrPlanningOwnerUnitId,
   type IrLegacyUnitProjection,
 } from "../ir/planning-identity.js";
-import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../ir/promise-delay-lowering.js";
+import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../ir/async/promise-delay-lowering.js";
 import { constructorHasIrSafeReceiverSemantics, type IrSelection } from "../legacy/ir-bridge/selection/select.js";
-import { MODULE_INIT_UNIT_NAME } from "../ir/module-init.js";
+import { MODULE_INIT_UNIT_NAME } from "../ir/modules/module-init.js";
 import type { ValType, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";
-import { withSelectedTopLevelAccessorUnitIds } from "../ir/module-bindings.js";
+import { withSelectedTopLevelAccessorUnitIds } from "../ir/modules/module-bindings.js";
 import { resolveIrDynamicCarrierType } from "./any-helpers.js";
 import type { CodegenContext } from "./context/types.js";
 import { installAstFreeClassConstructorNewWrapper } from "./class-constructor-wrapper.js";

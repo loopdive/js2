@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { planNativeSourceClosureRequirements } from "../src/ir/program/native-source-closure-requirements.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 

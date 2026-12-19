@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { IrModuleBindingDeclaration } from "../ir/module-bindings.js";
+import type { IrModuleBindingDeclaration } from "../ir/modules/module-bindings.js";
 import type { GlobalDef, Instr, ValType } from "../ir/types.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { hasDeclareModifier } from "./ast-modifiers.js";

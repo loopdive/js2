@@ -22,14 +22,14 @@ import {
   type PreparedComponentDependencyFailure,
   type PreparedComponentDependencyReport,
   type PreparedInstructionSupportSidecars,
-} from "../../ir/prepared-component-dependencies.js";
+} from "../../ir/prepared-program/prepared-component-dependencies.js";
 import {
   mergeDynamicInstructionSupport,
   prepareDynamicInstructionSupportForUnits,
   type PreparedDynamicBoxObserver,
 } from "./prepared-dynamic-support.js";
-import { ProgramAbiInvariantError } from "../../ir/program-abi.js";
-import type { ProgramAbiDerivedUnitRecord, ProgramAbiSlotSpace } from "../../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../../ir/prepared-program/program-abi.js";
+import type { ProgramAbiDerivedUnitRecord, ProgramAbiSlotSpace } from "../../ir/prepared-program/program-abi.js";
 import type { Import, ValType, WasmFunction } from "../../ir/types.js";
 import { readEnv } from "../../env.js";
 

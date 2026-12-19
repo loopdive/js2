@@ -53,10 +53,10 @@
 // reinterpreted reference.
 import { ts } from "../../ts-api.js";
 import type { IrUnitId } from "../../ir/identity.js";
-import { type AnalysisState, type FieldWrite, unwrap } from "../../ir/fnctor-graph-model.js";
+import { type AnalysisState, type FieldWrite, unwrap } from "../../ir/classes/fnctor-graph-model.js";
 import { assignedIdentifierSymbols } from "./fnctor-field-writes.js";
 import { buildWriteIndex } from "./fnctor-field-lattice.js";
-import { enclosingThisBinder, isClassMemberLike } from "../../ir/fnctor-graph-model.js";
+import { enclosingThisBinder, isClassMemberLike } from "../../ir/classes/fnctor-graph-model.js";
 import { readEnv } from "../../env.js";
 
 type Prov = "bot" | "top" | IrUnitId;

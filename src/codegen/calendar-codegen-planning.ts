@@ -2,20 +2,20 @@
 
 import { ts } from "../ts-api.js";
 import { irCapabilityImportFuncRef, irImportFuncRef } from "../ir/callable-bindings.js";
-import { sourceTouchesIrStandaloneDomSurface } from "../ir/dom-capability.js";
-import type { IrStandaloneDomCapabilityPlan } from "../ir/dom-capability-plan.js";
-import { certifyIrStandaloneDomProgram } from "../ir/dom-certification.js";
+import { sourceTouchesIrStandaloneDomSurface } from "../ir/dom/dom-capability.js";
+import type { IrStandaloneDomCapabilityPlan } from "../ir/dom/dom-capability-plan.js";
+import { certifyIrStandaloneDomProgram } from "../ir/dom/dom-certification.js";
 import {
   type IrHostDateGetterLoweringPlan,
   type IrHostDateSnapshotGetter,
   type IrHostDateSnapshotLoweringPlan,
   type IrHostVoidCallbackLoweringPlan,
 } from "../ir/ast-lowering-plans.js";
-import { makeIrHostVoidCallbackResolver, type IrHostVoidCallbackResolver } from "../ir/host-extern.js";
-import { makeIrHostDateSnapshotResolver, type IrHostDateSnapshotResolver } from "../ir/host-date.js";
+import { makeIrHostVoidCallbackResolver, type IrHostVoidCallbackResolver } from "../ir/host/host-extern.js";
+import { makeIrHostDateSnapshotResolver, type IrHostDateSnapshotResolver } from "../ir/host/host-date.js";
 import type { IrCalendarResolverPlan } from "../legacy/ir-bridge/calendar-resolvers.js";
 import { buildIrUnitInventory, type BuildIrUnitInventoryOptions, type IrUnitId } from "../ir/identity.js";
-import { collectModuleInitPopulation } from "../ir/module-init.js";
+import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import {
   buildIrPlanningIdentityContext,

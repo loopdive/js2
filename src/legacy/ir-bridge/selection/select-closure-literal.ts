@@ -2,8 +2,8 @@
 
 import { ts } from "../../../ts-api.js";
 import { collectBindingPatternNames } from "../../../ir/analysis/ast-scope.js";
-import { isPhase1BindingPattern } from "../../../ir/binding-pattern-plan.js";
-import type { IrFunctionMemberClosurePlan } from "../../../ir/function-member-closure-plan.js";
+import { isPhase1BindingPattern } from "../../../ir/bindings/binding-pattern-plan.js";
+import type { IrFunctionMemberClosurePlan } from "../../../ir/functions/function-member-closure-plan.js";
 
 type Literal = ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration;
 interface ClosureSelectorHost<Projection> {

@@ -5,7 +5,7 @@ import type { IrBodyRouteAudit, IrLegacyBodyEntry } from "../codegen/legacy-body
 import { getDefaultEnvironment, readEnv } from "../env.js";
 import type { CompileOptions, CompileResult } from "../index.js";
 import type { IrClassRecord } from "../ir/identity.js";
-import type { IrCompileRoute } from "../ir/standalone-route-manifest.js";
+import type { IrCompileRoute } from "../ir/host/standalone-route-manifest.js";
 import type { PositionMap } from "../position-map.js";
 
 const IR_CUTOVER_ROUTE = Symbol("irCutoverRoute");

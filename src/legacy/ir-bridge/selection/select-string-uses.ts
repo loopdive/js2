@@ -16,14 +16,14 @@ import {
   collectStringLiteralLens,
   stringElementReadLowerable,
   stringMemberReadLowerable,
-} from "../../../ir/capability.js";
+} from "../../../ir/host/capability.js";
 import {
   nullComparedOperand,
   nullComparisonFolds,
   nullValueAdmissible,
 } from "../../../ir/analysis/operand-admissibility.js";
-import { countedLoopProvesElementRead } from "../../../ir/fixed-literal-loop-proof.js";
-import { collectModuleInitPopulation, makeModuleInitSynthetic } from "../../../ir/module-init.js";
+import { countedLoopProvesElementRead } from "../../../ir/control-flow/fixed-literal-loop-proof.js";
+import { collectModuleInitPopulation, makeModuleInitSynthetic } from "../../../ir/modules/module-init.js";
 import { outermostParenthesized } from "../../../shared/binding-writes.js";
 import type { IrFallbackReason } from "../../../shared/contracts/ir-preparation-failure.js";
 

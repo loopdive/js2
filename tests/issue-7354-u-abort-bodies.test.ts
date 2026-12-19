@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7354 U — abort bodies (src/ir/abort-bodies.ts) through the strict Prepared entry, which switches the policy on.
+// #7354 U — abort bodies (src/ir/control-flow/abort-bodies.ts) through the strict Prepared entry, which switches the policy on.
 // A function whose body the path cannot lower gets the run-time abort as its body: a program that never enters it
 // gives node's answer (checked twice: node's answer returns, a wrong one throws), a program that enters it traps in
 // that function, uncatchably, and the entry's table names it with its refusal. Top-level code, async functions and

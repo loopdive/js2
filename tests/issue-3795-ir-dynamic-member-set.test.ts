@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { ts } from "../src/ts-api.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { collectDynamicStringLocalWidening } from "../src/ir/dynamic-local-widening.js";
+import { collectDynamicStringLocalWidening } from "../src/ir/dynamic/dynamic-local-widening.js";
 import {
   asBlockId,
   asValueId,

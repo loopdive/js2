@@ -17,7 +17,7 @@ import type {
   PreparedIrAsyncRuntimeInput,
 } from "../src/ir/runtime/contracts/prepared.js";
 import * as oldAsync from "../src/ir/async-runtime-providers.js";
-import * as oldIntrinsics from "../src/ir/intrinsics.js";
+import * as oldIntrinsics from "../src/ir/realm/intrinsics.js";
 import * as oldManifest from "../src/ir/runtime-manifest.js";
 import {
   asAsyncStateId,
@@ -100,7 +100,7 @@ const movedReceipts = [
   },
   {
     path: "src/ir/runtime/contracts/intrinsics.ts",
-    oldPath: "src/ir/intrinsics.ts",
+    oldPath: "src/ir/realm/intrinsics.ts",
     names: [
       "PURE_MATH_RUNTIME_FEATURES",
       "NUMERIC_COERCION_RUNTIME_FEATURES",
@@ -487,7 +487,7 @@ describe("#3518 compiled runtime data joins", () => {
       "type Match1_FunctionPrototypeCallPolicy = Check<Equal<Old1.FunctionPrototypeCallPolicy, New1.FunctionPrototypeCallPolicy>>;",
       "type Match1_RuntimeManifestPolicy = Check<Equal<Old1.RuntimeManifestPolicy, New1.RuntimeManifestPolicy>>;",
       "type Match1_FrozenRuntimeManifestPolicy = Check<Equal<Old1.FrozenRuntimeManifestPolicy, New1.FrozenRuntimeManifestPolicy>>;",
-      "import type * as Old2 from '../src/ir/intrinsics.js';",
+      "import type * as Old2 from '../src/ir/realm/intrinsics.js';",
       "import type * as New2 from '../src/ir/runtime/contracts/intrinsics.js';",
       "type Match2_PureMathRuntimeFeature = Check<Equal<Old2.PureMathRuntimeFeature, New2.PureMathRuntimeFeature>>;",
       "type Match2_NumericCoercionRuntimeFeature = Check<Equal<Old2.NumericCoercionRuntimeFeature, New2.NumericCoercionRuntimeFeature>>;",

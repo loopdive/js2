@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { prepareConversionResolvers } from "../src/frontend/builtins/prepare-number-conversion.js";
-import { pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
+import { pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/frontend/typescript.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import {

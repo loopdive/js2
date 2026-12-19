@@ -6,7 +6,7 @@ import {
   literalDynamicCodeTexts,
   pairLiteralDynamicCodeSources,
   verifyLiteralDynamicCodeSources,
-} from "../src/ir/literal-dynamic-code.js";
+} from "../src/ir/eval/literal-dynamic-code.js";
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 const options = {

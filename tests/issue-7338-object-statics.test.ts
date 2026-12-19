@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7338 — `Object.<static>(…)` through the dynamic carrier, one table
-// (`src/ir/object-statics.ts`). On standalone the selector and from-ast read
+// (`src/ir/objects/object-statics.ts`). On standalone the selector and from-ast read
 // one plan: an admitted call crosses every value it evaluates as a carrier and
 // calls the object runtime's own helper; a call the plan declines is refused at
 // select with its own detail, never claimed and then demoted. The JS

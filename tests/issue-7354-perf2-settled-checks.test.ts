@@ -22,8 +22,8 @@ import {
   deriveNativeObjectAccessRequirements,
 } from "../src/ir/program/native-object-access-requirements.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { freezePreparedIrRuntimeValue } from "../src/ir/program/data.js";
 import { preparedAllocationSites } from "../src/ir/program/prepared-allocations.js";
@@ -35,7 +35,7 @@ import {
   assertNativeValueResourcePlan,
   deriveNativeValueResourcePlan,
 } from "../src/ir/program/native-value-resources.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import {
   assertNativeNumberFormatRequirementsCurrent,

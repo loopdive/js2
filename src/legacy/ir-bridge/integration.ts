@@ -33,8 +33,8 @@ import {
   ensureIrNativeConsoleProvider,
   IR_NATIVE_CONSOLE_SYMBOLS,
 } from "../../codegen/helpers/ir-native-console.js";
-import { notePreparedFunctionMemberClosures } from "../../ir/function-member-closure-plan.js";
-import { projectFunctionValueLoweringPlans } from "../../ir/function-object-lowering.js";
+import { notePreparedFunctionMemberClosures } from "../../ir/functions/function-member-closure-plan.js";
+import { projectFunctionValueLoweringPlans } from "../../ir/functions/function-object-lowering.js";
 import {
   irStringCompareDemand,
   irStringEqDemand,
@@ -50,10 +50,10 @@ import { ts } from "../../ts-api.js";
 import type { IrIntegrationOptions } from "./integration-options.js";
 export type { IrIntegrationOptions } from "./integration-options.js";
 import { acceptsStaticNumericArrayParam, staticNumericArrayGlobalMatches } from "./selection/select-vector-slots.js";
-import { makeIrHostDateSnapshotResolver } from "../../ir/host-date.js";
+import { makeIrHostDateSnapshotResolver } from "../../ir/host/host-date.js";
 import { planIrCalendarResolvers } from "./calendar-resolvers.js";
-import { irBool } from "../../ir/boolean-brand.js";
-import { isStringMethodHelper, stringMethodPlan as planStringMethod } from "../../ir/string-method-surface.js";
+import { irBool } from "../../ir/numeric/boolean-brand.js";
+import { isStringMethodHelper, stringMethodPlan as planStringMethod } from "../../ir/strings/string-method-surface.js";
 import { ClosureStructRegistry } from "./closure-struct-registry.js";
 import { irTypeKey } from "../../ir/type-key.js";
 export { irTypeKey } from "../../ir/type-key.js";
@@ -61,13 +61,16 @@ import {
   ensureStandaloneClockCapabilityImport,
   standaloneClockCapabilityImport,
 } from "../../codegen/standalone-clock-capability.js";
-import type { IrStandaloneDomCapabilityPlan } from "../../ir/dom-capability-plan.js";
-import { certifyIrStandaloneDomProgram } from "../../ir/dom-certification.js";
-import { makeIrNativeBufferSurfacePlan, type IrNativeBufferSurfacePlan } from "../../ir/native-buffer-surface.js";
+import type { IrStandaloneDomCapabilityPlan } from "../../ir/dom/dom-capability-plan.js";
+import { certifyIrStandaloneDomProgram } from "../../ir/dom/dom-certification.js";
+import {
+  makeIrNativeBufferSurfacePlan,
+  type IrNativeBufferSurfacePlan,
+} from "../../ir/arrays/native-buffer-surface.js";
 import { isIrNativeBufferRuntimeSymbol } from "../../shared/contracts/native-buffer-adapters.js";
 import { irBackendCapabilityQuery } from "../../ir/backend/legality.js";
 import type { StringBuilderLowering } from "../../backend/wasmgc/lowering/wasm-string-builder.js";
-import { nativeBufferSurfaceCapability } from "../../ir/capability.js";
+import { nativeBufferSurfaceCapability } from "../../ir/host/capability.js";
 
 import {
   ensureAnyHelpers,
@@ -117,8 +120,11 @@ import {
   ensureIrDynamicMethodCallHelper,
   irTemplateWrapperLane,
 } from "../../codegen/object-model/ir-dynamic-method-call.js";
-import { irWrapperSymbolIsNameable, parseIrDynamicMethodCallHelperName } from "../../ir/dynamic-method-call-names.js";
-import { parseIrArrayPrototypeBorrowHelperName } from "../../ir/array-prototype-borrow-call.js";
+import {
+  irWrapperSymbolIsNameable,
+  parseIrDynamicMethodCallHelperName,
+} from "../../ir/dynamic/dynamic-method-call-names.js";
+import { parseIrArrayPrototypeBorrowHelperName } from "../../ir/arrays/array-prototype-borrow-call.js";
 import {
   ensureIrArrayPrototypeBorrowHelper,
   irArrayPrototypeBorrowAdmitted,
@@ -216,7 +222,7 @@ import {
   type StringEncoding,
 } from "../../codegen/native-string-literals.js";
 import type { RegExpCarrierMethod } from "../../shared/regexp-static.js";
-import { STANDALONE_REGEXP_CARRIER_TO_STRING_HELPER } from "../../ir/regexp-runtime-contract.js";
+import { STANDALONE_REGEXP_CARRIER_TO_STRING_HELPER } from "../../ir/regexp/regexp-runtime-contract.js";
 import {
   ensureIrRegExpLiteralHelper,
   ensureStandaloneRegExpCarrierToStringHelper,
@@ -255,8 +261,8 @@ import {
   irNativeNumberToFixedAvailable,
   irNativeNumberToStringAvailable,
 } from "../../codegen/number-format-native.js"; // #4462 — host-free Number formatting for the IR string carrier
-import { IR_NUMBER_TO_STRING_NATIVE_FN } from "../../ir/host-free-runtime.js";
-import { IR_NATIVE_PROMISE_DELAY_FN } from "../../ir/promise-delay-lowering.js";
+import { IR_NUMBER_TO_STRING_NATIVE_FN } from "../../ir/host/host-free-runtime.js";
+import { IR_NATIVE_PROMISE_DELAY_FN } from "../../ir/async/promise-delay-lowering.js";
 import {
   ensureHostCharCodeAtGuarded,
   ensureHostCharCodeAtTrusted,
@@ -279,7 +285,7 @@ import {
   type LoweredFunctionResult,
   type ModuleBindingGlobal,
 } from "../../ir/from-ast.js";
-import { collectIrClassInstanceInitializers } from "../../ir/class-instance-initializers.js";
+import { collectIrClassInstanceInitializers } from "../../ir/classes/class-instance-initializers.js";
 import { prepareSuspendingIrFunction } from "./async-prepare.js";
 import { parseIrDateSnapshotGetter } from "../../ir/date-runtime.js";
 import {
@@ -297,7 +303,7 @@ import {
   associateFinalIrCountedStringAppendSites,
   collectFinalIrCountedStringAppendInstructions,
   requireValidPreparedCountedStringAppendReceipt,
-} from "../../ir/counted-string-append-provenance.js";
+} from "../../ir/strings/counted-string-append-provenance.js";
 import {
   irGlobalBindingKey,
   irSourceGlobalRef,
@@ -323,7 +329,7 @@ import {
   type IrUnitId,
   privateMemberMangledName,
 } from "../../ir/identity.js";
-import type { ProgramAbiDerivedUnitRecord } from "../../ir/program-abi.js";
+import type { ProgramAbiDerivedUnitRecord } from "../../ir/prepared-program/program-abi.js";
 import {
   prepareModuleInitPrologueCalls,
   retireUninstalledModuleInitPrologues,
@@ -366,9 +372,9 @@ import {
   type IrRetainedFunctionMethodPlan,
   type IrStaticNumericArrayPlan,
   type IrStaticRegExpTestPlan,
-} from "../../ir/module-bindings.js";
+} from "../../ir/modules/module-bindings.js";
 import { collectPatternBindingNames } from "../../ir/analysis/ast-scope.js";
-import { moduleInitBindings } from "../../ir/module-init-vars.js";
+import { moduleInitBindings } from "../../ir/modules/module-init-vars.js";
 import {
   lowerIrFunctionToWasm,
   lowerIrTypeToValType,
@@ -408,7 +414,7 @@ import {
 } from "../../ir/nodes.js";
 import { analyzeEscape } from "../../ir/analysis/escape.js";
 import { analyzeOwnership } from "../../ir/analysis/ownership.js";
-import { runHygienePasses } from "../../ir/program-middleend.js";
+import { runHygienePasses } from "../../ir/prepared-program/program-middleend.js";
 import { batchStringConcat } from "../../ir/passes/batch-string-concat.js";
 import { inlineSmall } from "../../ir/passes/inline-small.js";
 import { monomorphize } from "../../ir/passes/monomorphize.js";
@@ -452,7 +458,7 @@ import {
   type ExternBoundaryIntrinsicId,
   type IntrinsicId,
   type NumberBoundaryIntrinsicId,
-} from "../../ir/intrinsics.js";
+} from "../../ir/realm/intrinsics.js";
 import { materializePreparedMathProviders, preparedMathProviderIndex } from "./math-runtime-providers.js";
 import { materializePreparedAsyncRuntime } from "../../codegen/ir-async-runtime-adapters.js";
 import type {
@@ -539,7 +545,7 @@ import {
 import type {
   PreparedClassAccessorWritebackEvidence,
   PreparedComponentClosureSupportEvidence,
-} from "../../ir/prepared-component-dependencies.js";
+} from "../../ir/prepared-program/prepared-component-dependencies.js";
 import type {
   PreparedComponentOpenScope,
   PreparedComponentScopeLookup,
@@ -1097,7 +1103,7 @@ function prepareClosureTransaction(input: {
   readonly deferPublication?: boolean;
   readonly preparedModuleCallableAliasDescriptor?: IrIntegrationOptions["preparedModuleCallableAliasDescriptor"];
   readonly onSealFailure: PreparedComponentSealFailureHandler;
-  readonly functionMemberClosures?: import("../../ir/function-member-closure-plan.js").IrFunctionMemberClosures;
+  readonly functionMemberClosures?: import("../../ir/functions/function-member-closure-plan.js").IrFunctionMemberClosures;
 }): PreparedClosureTransaction {
   const refCells = new RefCellRegistry(input.ctx);
   let resolveValType: (type: IrType) => ValType = (type) => lowerPreparedClosureSupportType(input.ctx, type, refCells);

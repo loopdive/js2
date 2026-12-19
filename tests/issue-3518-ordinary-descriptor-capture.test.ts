@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { isCapturedByOrdinaryDescriptor } from "../src/ir/closure-captures.js";
+import { isCapturedByOrdinaryDescriptor } from "../src/ir/functions/closure-captures.js";
 
 /** Return every declaration of the requested spelling: shadowed bindings stay distinct. */
 function captures(source: string, name: string): boolean[] {

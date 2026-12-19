@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 import { setImmediate as yieldToReporter } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { captureNativeFamilyRuntimeSupport } from "./helpers/native-family-runtime-support.js";
 import { sourceInput, typedOptions, requireProgram, sourcePacket } from "./helpers/typed-program-fixtures.js";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";
@@ -26,9 +26,9 @@ import {
 } from "../src/backend/wasmgc/program/native-string-values.js";
 import { deriveNativeValueResourcePlan } from "../src/ir/program/native-value-resources.js";
 import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-string-output-requirements.js";
-import { planNativePromiseResources } from "../src/ir/program-native-async-resources.js";
+import { planNativePromiseResources } from "../src/ir/prepared-program/program-native-async-resources.js";
 import { asAllocSiteId } from "../src/ir/core/nodes.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { reserveNativeStringValueResources } from "../src/backend/wasmgc/program/native-string-values.js";

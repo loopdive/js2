@@ -9,18 +9,18 @@ import {
   captureTypedIrProgramInput,
   type IrProgramSourceInput,
   type IrProgramSourcePreparation,
-} from "../src/ir/program-source.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+} from "../src/ir/prepared-program/program-source.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { ownTypedIrProgramInput } from "../src/ir/program/input.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { forEachInstrDeep, type IrInstr } from "../src/ir/core/nodes.js";
 import { irUnitFuncRef, irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
 import * as fromAst from "../src/ir/from-ast.js";
-import * as certification from "../src/ir/promise-delay.js";
-import { IR_NATIVE_PROMISE_DELAY_FN } from "../src/ir/promise-delay-lowering.js";
-import * as delayLowering from "../src/ir/promise-delay-lowering.js";
+import * as certification from "../src/ir/async/promise-delay.js";
+import { IR_NATIVE_PROMISE_DELAY_FN } from "../src/ir/async/promise-delay-lowering.js";
+import * as delayLowering from "../src/ir/async/promise-delay-lowering.js";
 import { sourceInput, typedOptions } from "./helpers/typed-program-fixtures.js";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";
 

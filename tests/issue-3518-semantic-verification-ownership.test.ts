@@ -7,7 +7,7 @@ import * as oldBindings from "../src/ir/callable-bindings.js";
 import * as bindings from "../src/ir/core/callable-bindings.js";
 import * as oldEffects from "../src/ir/effects.js";
 import * as effects from "../src/ir/analysis/effects.js";
-import * as oldIntrinsics from "../src/ir/intrinsics.js";
+import * as oldIntrinsics from "../src/ir/realm/intrinsics.js";
 import * as catalog from "../src/ir/core/intrinsics.js";
 import * as intrinsic from "../src/ir/analysis/intrinsics.js";
 import * as oldAsync from "../src/ir/async-plan.js";
@@ -433,7 +433,7 @@ it("actually compiles legacy/core types, wider runtime features and located nega
     [
       'import * as Core from "../src/ir/core/intrinsic-contracts.js";',
       'import * as Runtime from "../src/ir/runtime/contracts/intrinsics.js";',
-      'import * as Legacy from "../src/ir/intrinsics.js";',
+      'import * as Legacy from "../src/ir/realm/intrinsics.js";',
       'import * as Catalog from "../src/ir/core/intrinsics.js";',
       'import * as Intrinsic from "../src/ir/analysis/intrinsics.js";',
       'import * as Effects from "../src/ir/analysis/effects.js";',
@@ -531,7 +531,7 @@ it("actually compiles legacy/core types, wider runtime features and located nega
     "src/ir/analysis/effects.ts",
     "src/ir/core/callable-bindings.ts",
     "src/ir/runtime/contracts/intrinsics.ts",
-    "src/ir/intrinsics.ts",
+    "src/ir/realm/intrinsics.ts",
     "src/ir/effects.ts",
     "src/ir/callable-bindings.ts",
   ])

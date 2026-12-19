@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect } from "vitest";
-import { prepareWholeIrProgram } from "../../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../../src/ir/prepared-program/program-preparation.js";
 import { analyzeMultiSource } from "../../src/checker/index.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../../src/ir/program-codec.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../../src/ir/prepared-program/program-codec.js";
 import type { PreparedIrProgram } from "../../src/ir/program/prepared-contracts.js";
 import { requireProgram } from "./typed-program-fixtures.js";
 import { planNativeSourceClosureRequirements } from "../../src/ir/program/native-source-closure-requirements.js";
@@ -42,7 +42,7 @@ import {
   nativeSourceClosureResolver,
   fillPreparedPrimaryUnit,
   requireCompletedNativeSourceClosures,
-} from "../../src/ir/program-native-invocation.js";
+} from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";

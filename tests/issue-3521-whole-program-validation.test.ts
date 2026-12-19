@@ -2,12 +2,12 @@
 
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
 import {
   prepareIrProgramAbiEntries,
   preparedIrClassLayoutKey,
   preparedIrTypeKey,
-} from "../src/ir/program-abi-contracts.js";
+} from "../src/ir/prepared-program/program-abi-contracts.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import { assertPreparedIrClassLayouts } from "../src/ir/program-class-layouts.js";
 import { assertPreparedIrProgramAllocations } from "../src/ir/program-allocations.js";
@@ -19,7 +19,7 @@ import {
   preparedIrReadonlyMap,
   type PreparedIrProgram,
   type PreparedIrAbiEntry,
-} from "../src/ir/program.js";
+} from "../src/ir/prepared-program/program.js";
 import {
   createIrAsyncPlan,
   canonicalPromiseAbi,

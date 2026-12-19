@@ -29,13 +29,13 @@ import {
   nativeSourceClosureResolver,
   fillPreparedPrimaryUnit,
   requireCompletedNativeSourceClosures,
-} from "../../src/ir/program-native-invocation.js";
+} from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import { WasmGcEmitter } from "../../src/ir/backend/wasmgc-emitter.js";
 import { emitBinary } from "../../src/emit/binary.js";
 import { IrFunctionBuilder } from "../../src/ir/builder.js";
 import { irIntrinsicFuncRef } from "../../src/ir/core/callable-bindings.js";
-import { prepareTypedIrProgram } from "../../src/ir/program-prepare-ir.js";
+import { prepareTypedIrProgram } from "../../src/ir/prepared-program/program-prepare-ir.js";
 import { sourcePacket, typedOptions, requireProgram } from "./typed-program-fixtures.js";
 
 export const REALM_CALL_SOURCE = `export function run(): number {

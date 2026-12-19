@@ -8,11 +8,11 @@ import { forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/core/
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime/callable-declarations.js";
 import { effectsOf } from "../src/ir/analysis/effects.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
-import { acceptPreparedIrProgram } from "../src/ir/program-consumer.js";
+import { acceptPreparedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
 import { sourceInput, sourcePacket, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 

@@ -15,11 +15,11 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../ir/abi-bindings.js";
 import type { IrBindingId, IrSourceId, IrUnitId } from "../ir/identity.js";
-import type { IrModuleInitBindingIntent } from "../ir/module-init-plan.js";
+import type { IrModuleInitBindingIntent } from "../ir/modules/module-init-plan.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import type { IrIntegrationError, IrIntegrationReport } from "../legacy/ir-bridge/integration-report.js";
-import { collectModuleInitPopulation } from "../ir/module-init.js";
+import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { GlobalDef, Instr, ValType, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";

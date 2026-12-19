@@ -6,7 +6,7 @@ import { analyzeSource } from "../src/checker/index.js";
 import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
-import { INTRINSIC_DEFINITIONS } from "../src/ir/intrinsics.js";
+import { INTRINSIC_DEFINITIONS } from "../src/ir/realm/intrinsics.js";
 import { forEachInstrDeep, irVal, type IrFunction, type IrInstrIntrinsic } from "../src/ir/nodes.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";

@@ -21,7 +21,7 @@ import {
   emittedPhysicalSetupPlan,
   emittedSupportFunctionReceipts,
   emittedProgramBindingIndex,
-} from "../src/ir/program-consumer.js";
+} from "../src/ir/prepared-program/program-consumer.js";
 import * as presentation from "../src/compiler/ir-program-presentation.js";
 import * as gcCodegen from "../src/codegen/index.js";
 import * as linearCodegen from "../src/codegen-linear/index.js";

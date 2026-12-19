@@ -61,7 +61,7 @@
  * binding ABI. A declaration with no initializer contributes nothing (it is the
  * hoisted `undefined`, which every slot already has to represent).
  */
-import { HETEROGENEOUS_PRIMITIVE_SLOT_TAGS } from "../../ir/heterogeneous-module-bindings.js";
+import { HETEROGENEOUS_PRIMITIVE_SLOT_TAGS } from "../../ir/modules/heterogeneous-module-bindings.js";
 import { checkerOracleOf, type JsTag, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import type { ValType } from "../../ir/types.js";

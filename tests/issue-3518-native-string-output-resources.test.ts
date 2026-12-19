@@ -42,7 +42,7 @@ import {
 import { planNativeStringOutputResources } from "../src/backend/wasmgc/program/native-string-output.js";
 import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-string-output-requirements.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 import { asValueId, type IrInstr } from "../src/ir/core/nodes.js";

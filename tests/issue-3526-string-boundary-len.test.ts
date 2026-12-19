@@ -46,7 +46,7 @@ import { IR_STRING_REPEAT_COUNTED_NATIVE_FN } from "../src/ir/string-runtime.js"
 import { irSupportTypeRef } from "../src/ir/abi-bindings.js";
 import type { IrBindingOwnerId } from "../src/ir/identity.js";
 import { prepareIrRuntimeManifest, preparedStringLenProvider } from "../src/ir/intrinsic-support.js";
-import { EXTERNREF_TO_I32_INTRINSIC_SIGNATURE, INTRINSIC_SIGNATURE_VERSION } from "../src/ir/intrinsics.js";
+import { EXTERNREF_TO_I32_INTRINSIC_SIGNATURE, INTRINSIC_SIGNATURE_VERSION } from "../src/ir/realm/intrinsics.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import {
   asBlockId,

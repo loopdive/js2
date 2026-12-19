@@ -10,9 +10,12 @@ import * as api from "../src/index.js";
 import { compileSourceSync } from "../src/compiler.js";
 import { buildIrUnitInventory, type IrUnitInventory } from "../src/ir/identity.js";
 import { nonExecutableOutcomeDefect } from "../src/ir/outcomes.js";
-import { subscribePreparedIrProgram, type PreparedIrProgramObservation } from "../src/ir/program-observation.js";
-import { digestEncodedPreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
-import type { PreparedIrProgram } from "../src/ir/program.js";
+import {
+  subscribePreparedIrProgram,
+  type PreparedIrProgramObservation,
+} from "../src/ir/prepared-program/program-observation.js";
+import { digestEncodedPreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import type { PreparedIrProgram } from "../src/ir/prepared-program/program.js";
 import { preparedBackendTarget, requestedCompileTarget } from "../src/target-profile.js";
 import { ts } from "../src/ts-api.js";
 

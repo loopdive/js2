@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { requireProgram, sourcePacket, typedOptions } from "./helpers/typed-program-fixtures.js";
 import { expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";

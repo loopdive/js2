@@ -9,11 +9,11 @@ import {
   emitAcceptedIrProgram,
   emittedProgramBindingIndex,
   emittedStartupAdapterIndex,
-} from "../src/ir/program-consumer.js";
+} from "../src/ir/prepared-program/program-consumer.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
 import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import { EXTERNREF_TO_F64_INTRINSIC_SIGNATURE } from "../src/ir/core/intrinsics.js";

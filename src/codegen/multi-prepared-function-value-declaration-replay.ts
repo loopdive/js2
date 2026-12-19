@@ -30,7 +30,7 @@ import {
   serializeSemanticDeclarationSnapshot,
   type SemanticDeclarationRole,
   type SemanticDeclarationSnapshot,
-} from "../ir/semantic-declaration-snapshot.js";
+} from "../ir/prepared-program/semantic-declaration-snapshot.js";
 import { ts } from "../ts-api.js";
 import {
   multiPreparedFunctionValueUseIsCurrent,

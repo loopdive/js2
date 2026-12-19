@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import * as typed from "../src/ir/program-prepare-ir.js";
-import * as middleend from "../src/ir/program-middleend-ir.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import * as typed from "../src/ir/prepared-program/program-prepare-ir.js";
+import * as middleend from "../src/ir/prepared-program/program-middleend-ir.js";
 import * as legacy from "../src/ir/passes/gvn.js";
 import { createGvnCounters } from "../src/ir/passes/gvn-core.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import { ownTypedIrProgramInput } from "../src/ir/program-input.js";
-import { captureTypedIrProgramInput } from "../src/ir/program-source.js";
+import { captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { forEachInstrDeep, irVal } from "../src/ir/nodes.js";
 import * as verification from "../src/ir/verify.js";
 import * as allocationVerification from "../src/ir/verify-alloc.js";

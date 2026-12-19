@@ -20,8 +20,8 @@ import {
   scopeChainOf,
   spaceOfBase,
   unwrap,
-} from "../../ir/fnctor-graph-model.js";
-import { literalFieldName } from "../../ir/literal-field-name.js";
+} from "../../ir/classes/fnctor-graph-model.js";
+import { literalFieldName } from "../../ir/objects/literal-field-name.js";
 
 // ── Phase 4b: field writes (edge (a) of the mutual fixpoint) ──────────────────
 //

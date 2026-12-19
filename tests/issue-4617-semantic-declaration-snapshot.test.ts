@@ -24,7 +24,7 @@ import {
   serializeSemanticDeclarationSnapshot,
   validateSemanticDeclarationSnapshot,
   type SemanticDeclarationSnapshot,
-} from "../src/ir/semantic-declaration-snapshot.js";
+} from "../src/ir/prepared-program/semantic-declaration-snapshot.js";
 import { ts } from "../src/ts-api.js";
 
 // `t` is declared twice in the exact reduction body: one binding whose

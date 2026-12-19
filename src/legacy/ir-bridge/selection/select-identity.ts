@@ -24,7 +24,7 @@ import {
   type IrUnitId,
   type IrUnitRecord,
 } from "../../../ir/identity.js";
-import { sourceOwnsModuleInitUnit } from "../../../ir/module-init.js";
+import { sourceOwnsModuleInitUnit } from "../../../ir/modules/module-init.js";
 import {
   IrPlanningIdentityInvariantError,
   requireIrPlanningSourceId,
@@ -38,8 +38,8 @@ import {
   retainIrFnctorArgumentProjections,
   type IrFnctorArgumentProjection,
   type IrFnctorArgumentProjectionAuthority,
-} from "../../../ir/fnctor-argument-projection.js";
-import { claimPreparedTimerShims } from "../../../ir/injected-timer-shim.js";
+} from "../../../ir/classes/fnctor-argument-projection.js";
+import { claimPreparedTimerShims } from "../../../ir/async/injected-timer-shim.js";
 import { demoteOnLegacyCallerPolicy } from "./legacy-caller-policy.js";
 import {
   exactPreparedAccessorSyntaxKey,
@@ -48,7 +48,7 @@ import {
   nestedOrdinaryClassBodyHasNestedExecutable,
   nestedOrdinaryClassLexicalBindingName,
   dynamicDescriptorAbiEvidence,
-} from "../../../ir/class-accessor-safety.js";
+} from "../../../ir/classes/class-accessor-safety.js";
 import {
   assessIrImplicitConstructorSubject,
   assessIrStructuralSelectorSubject,
@@ -68,7 +68,7 @@ import {
   type IrSelectionOptions,
   type IrStructuralSelectorAccessorAbiEvidence,
 } from "../../../ir/selection-options.js";
-import { referencesSuper } from "../../../ir/function-body-shape.js";
+import { referencesSuper } from "../../../ir/functions/function-body-shape.js";
 
 interface IrIdentityUnitLabel {
   readonly unitId: IrUnitId;

@@ -9,11 +9,11 @@ import {
   acceptPreparedIrProgram,
   emitAcceptedIrProgram,
   emittedStartupAdapterIndex,
-} from "../src/ir/program-consumer.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import type { PreparedIrProgram } from "../src/ir/program.js";
+} from "../src/ir/prepared-program/program-consumer.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import type { PreparedIrProgram } from "../src/ir/prepared-program/program.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 import { liveStartupFiles, requireProgram, scalarFiles, sourceInput } from "./helpers/typed-program-fixtures.js";
 

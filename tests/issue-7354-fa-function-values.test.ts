@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
-import { programDynamicContracts } from "../src/ir/source-dynamic-contracts.js";
+import { programDynamicContracts } from "../src/ir/dynamic/source-dynamic-contracts.js";
 import { createIrSourceId } from "../src/ir/identity.js";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";

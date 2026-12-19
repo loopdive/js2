@@ -65,7 +65,7 @@ import {
   EXTERNREF_I32_TO_F64_INTRINSIC_SIGNATURE,
   INTRINSIC_DEFINITIONS,
   INTRINSIC_SIGNATURE_VERSION,
-} from "../src/ir/intrinsics.js";
+} from "../src/ir/realm/intrinsics.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
 import { IR_STRING_CHAR_CODE_AT_FN } from "../src/ir/string-runtime.js";

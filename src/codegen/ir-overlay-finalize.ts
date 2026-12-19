@@ -15,7 +15,7 @@ import {
   IR_NATIVE_PROMISE_DELAY_FN,
   validatePromiseDelayPlansByIdentity,
   type IrPromiseDelayLoweringPlans,
-} from "../ir/promise-delay-lowering.js";
+} from "../ir/async/promise-delay-lowering.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "../ir/runtime-host-capabilities.js";
 import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { ValType } from "../ir/types.js";

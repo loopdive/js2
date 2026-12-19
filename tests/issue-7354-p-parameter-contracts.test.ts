@@ -6,7 +6,7 @@
 // the checker cannot vouch for it: `any`, or a body that can run off its end after a value. A JSDoc tag is no
 // contract either way (#7354 W2): a converted value returns as typed, an unconverted one as the dynamic value.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { programDynamicContracts } from "../src/ir/source-dynamic-contracts.js";
+import { programDynamicContracts } from "../src/ir/dynamic/source-dynamic-contracts.js";
 import { createIrSourceId } from "../src/ir/identity.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { ts } from "../src/ts-api.js";

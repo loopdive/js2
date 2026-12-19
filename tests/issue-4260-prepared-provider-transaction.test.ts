@@ -31,7 +31,7 @@ import {
 } from "../src/ir/identity.js";
 import type { IrFunction } from "../src/ir/nodes.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { ProgramAbiInvariantError } from "../src/ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../src/ir/prepared-program/program-abi.js";
 import {
   createEmptyModule,
   type GlobalDef,

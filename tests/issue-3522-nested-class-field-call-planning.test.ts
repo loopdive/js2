@@ -7,7 +7,7 @@ import {
   type IrNestedClassFieldCallProof,
 } from "../src/legacy/ir-bridge/selection/class-field-call-planning.js";
 import { buildIrUnitInventory, getIrNestedClassFieldCallInventoryCandidates } from "../src/ir/identity.js";
-import { makeIrIdentityImportedFunctionResolver } from "../src/ir/imported-functions.js";
+import { makeIrIdentityImportedFunctionResolver } from "../src/ir/modules/imported-functions.js";
 import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { planIrCompilationByIdentity } from "../src/legacy/ir-bridge/selection/select-identity.js";
