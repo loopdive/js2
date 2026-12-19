@@ -767,17 +767,14 @@ export function hasTriStateArmsInstrs(terminalIdxs: readonly number[], resultLoc
 }
 
 /**
- * One forward `__extern_method_call` arm over a JS-boundary or peer call
- * terminal (params 0..2 = recv, name, args): a non-null answer is returned. A
- * PEER's null may also be a method's real answer (`peerNullAware`, see
- * {@link peerNullMethodResultInstrs}). (#6748) Factored out so a regime module
- * can emit it twice — peer first, then the JS boundary.
+ * The forward `__extern_method_call` arm over the peer call terminal (params
+ * 0..2 = recv, name, args): a non-null answer is returned, and a null may also
+ * be a method's real answer (see {@link peerNullMethodResultInstrs}).
  */
 export function methodCallForwardArmInstrs(
   ctx: CodegenContext,
   callIdx: number,
   resultLocal: number,
-  peerNullAware: boolean,
   memberGetIdx: number | undefined,
   getPrototypeOfIdx: number | undefined,
 ): Instr[] {
@@ -794,7 +791,7 @@ export function methodCallForwardArmInstrs(
       blockType: { kind: "empty" },
       then: [{ op: "local.get", index: resultLocal }, { op: "return" }],
     },
-    ...(peerNullAware ? peerNullMethodResultInstrs(ctx, memberGetIdx, getPrototypeOfIdx, resultLocal) : []),
+    ...peerNullMethodResultInstrs(ctx, memberGetIdx, getPrototypeOfIdx, resultLocal),
   ];
 }
 

@@ -825,7 +825,7 @@ export interface IrFromAstResolver
    * target without an output provider defers before claiming a call.
    */
   nativeConsoleOutputAvailable?(): boolean;
-  /** (#7137) No-host lanes recover native i32/u32 class-field domains; gc keeps its bytes. */
+  /** (#7137) Does this lane recover native i32/u32 class-field domains? */
   nativeNumericDomains?(): boolean;
   /**
    * (#2955 slice 5) Strategy query: how does this mode iterate a

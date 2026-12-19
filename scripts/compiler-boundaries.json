@@ -3018,11 +3018,6 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/shared/contracts/hosted-case-tables.ts",
-      "state": "clean",
-      "layer": "foundation"
-    },
-    {
       "path": "src/shared/contracts/standalone-case-tables.ts",
       "state": "clean",
       "layer": "foundation"
@@ -6538,14 +6533,6 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/expressions/host-call-fallback.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
       "path": "src/codegen/expressions/identifier-assignment.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7882,14 +7869,6 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/init-marshal-helpers.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
       "path": "src/codegen/instance-props.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8731,14 +8710,6 @@
     },
     {
       "path": "src/codegen/native-construct.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/helpers/native-string-memory-reader.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
@@ -19336,14 +19307,6 @@
     },
     {
       "path": "src/codegen/helpers/anyvalue-to-number.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/expressions/import-meta-url-native.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",

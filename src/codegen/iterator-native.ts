@@ -58,7 +58,6 @@ import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js
 // `__extern_get_idx` readers the index-based `__extern_slice` copies through.
 import {
   boxVecElementToExternref,
-  ensureBoundaryCallableKind,
   ensureObjectRuntime,
   ensureWrapperStringValueHelper,
   reserveApplyClosure,
@@ -1509,12 +1508,6 @@ export function ensureNativeIteratorRuntime(ctx: CodegenContext): void {
   // read a stable, already-registered funcIdx (no #2043 finalize shift).
   ensureNonIterableThrowDeps(ctx);
   ensureNotAnObjectThrowDeps(ctx);
-  // (#6980) JS environment: an admitted caller-owned iterable (a JS array, a
-  // host `{ [Symbol.iterator]() }`) reaches the OBJ arm, whose `@@iterator` /
-  // `next` calls go through `__apply_closure` — that bridge only routes a JS
-  // function to `__boundary_object_apply` when the callable classifier exists.
-  // No-op outside native-first + JS value boundary (standalone byte-identical).
-  ensureBoundaryCallableKind(ctx);
 
   const types = iterRuntimeTypes(ctx);
   const { iterRecTypeIdx, vecTypeIdx, arrTypeIdx } = types;

@@ -4,8 +4,7 @@
 import type { ArrayTypeDef, ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
-import * as hostedCaseTables from "../shared/contracts/hosted-case-tables.js";
-import * as standaloneCaseTables from "../shared/contracts/standalone-case-tables.js";
+import * as caseTables from "../shared/contracts/standalone-case-tables.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
 
 import {
@@ -62,8 +61,6 @@ export function emitNativeCaseConversion(
   anyStrTypeIdx: number,
 ): void {
   if (ctx.funcMap.has("__str_toUpperCase_uni")) return;
-
-  const tables = ctx.targetProfile.environment === "javascript" ? hostedCaseTables : standaloneCaseTables;
 
   const strRef: ValType = { kind: "ref", typeIdx: anyStrTypeIdx };
   // Immutable i32 array type for the case tables. Reuse if already registered.
@@ -155,18 +152,18 @@ export function emitNativeCaseConversion(
       ctx,
       tableGlobals,
       `__case_${tag}_astral`,
-      finalSigma ? tables.ASTRAL_LOWER_CASE_RUNS : tables.ASTRAL_UPPER_CASE_RUNS,
+      finalSigma ? caseTables.ASTRAL_LOWER_CASE_RUNS : caseTables.ASTRAL_UPPER_CASE_RUNS,
       i32ArrTypeIdx,
     );
     const sigma = finalSigma
       ? {
           inRangesIdx,
-          casedGlobal: caseTableGlobal(ctx, tableGlobals, "__case_cased", tables.CASED_RANGES, i32ArrTypeIdx),
+          casedGlobal: caseTableGlobal(ctx, tableGlobals, "__case_cased", caseTables.CASED_RANGES, i32ArrTypeIdx),
           ignorableGlobal: caseTableGlobal(
             ctx,
             tableGlobals,
             "__case_ignorable",
-            tables.CASE_IGNORABLE_RANGES,
+            caseTables.CASE_IGNORABLE_RANGES,
             i32ArrTypeIdx,
           ),
         }
@@ -185,8 +182,8 @@ export function emitNativeCaseConversion(
     pushDefinedFunc(ctx, funcIdx, { name, typeIdx, ...definition, exported: false });
   };
 
-  makeStr("__str_toUpperCase_uni", "__case_simple_upper", tables.UPPER_CASE_RUNS, tables.UPPER_CASE_SPECIAL);
-  makeStr("__str_toLowerCase_uni", "__case_simple_lower", tables.LOWER_CASE_RUNS, tables.LOWER_CASE_SPECIAL);
+  makeStr("__str_toUpperCase_uni", "__case_simple_upper", caseTables.UPPER_CASE_RUNS, caseTables.UPPER_CASE_SPECIAL);
+  makeStr("__str_toLowerCase_uni", "__case_simple_lower", caseTables.LOWER_CASE_RUNS, caseTables.LOWER_CASE_SPECIAL);
 
   // (#40 / #2191) Re-point the PUBLIC `__str_toUpperCase` / `__str_toLowerCase`
   // helper names directly at the Unicode `_uni` funcIdx in BOTH resolution maps
