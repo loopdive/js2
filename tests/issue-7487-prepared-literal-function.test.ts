@@ -123,10 +123,11 @@ describe("#7487 — the function site predicate", () => {
 
   // Annex B.1.1: TypeScript parses `a <!--b` as `a < !(--b)`, so a text that may hold one makes no source, for both
   // kinds (`hasHtmlLikeComment`), and the call keeps its refusal: the built-in `Function`'s, or the eval provider's.
+  // (#8141) A Function piece without a quote, backtick, slash or backslash has its comments rewritten instead.
   it.each([
-    ["`<!--` in a Function body", 'Function("", "x <!-- y")', NO_DYNAMIC_FUNCTION],
-    ["`<!--` in a Function parameter piece", 'Function("<!-- x", "")', NO_DYNAMIC_FUNCTION],
-    ["a line-leading `-->` in a Function body", 'Function("", "\\n--> x")', NO_DYNAMIC_FUNCTION],
+    ["`<!--` in a Function body", 'Function("", "\'x\' <!-- y")', NO_DYNAMIC_FUNCTION],
+    ["`<!--` in a Function parameter piece", 'Function("<!-- /x", "")', NO_DYNAMIC_FUNCTION],
+    ["a line-leading `-->` in a Function body", 'Function("", "`\\n--> x`")', NO_DYNAMIC_FUNCTION],
     ["`<!--` in an eval text", 'eval("1 <!-- x");', NO_EVAL_PROVIDER],
     ["a line-leading `-->` in an eval text", 'eval("\\n--> x");', NO_EVAL_PROVIDER],
   ])("no source for an HTML-like comment: %s", async (_label, source, label) => {
@@ -136,7 +137,7 @@ describe("#7487 — the function site predicate", () => {
 
   it.each([
     ["a store into a global", 'Function("x = 1")'],
-    ["a `var` (RV7432 B2 fix (b) refuses it for both kinds)", 'Function("var x = 1; return x")'],
+    ["a store into a global after a local `var` (#8141 admits the `var`)", 'Function("var x = 1; y = x")'],
     ["the name eval", 'Function("return eval")'],
     ["the reserved prefix", 'Function("return __js2wasm_dynamic_function_1")'],
   ])("no source for a body the eval rules refuse: %s", (_label, source) => {

@@ -13260,7 +13260,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/calendar-selection-support.ts",
+      "path": "src/ir/calendar-resolvers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -19830,6 +19830,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-iterators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-held-constructors.ts",
       "state": "clean",
       "layer": "ir-program"
     },

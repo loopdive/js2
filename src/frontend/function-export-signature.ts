@@ -18,7 +18,7 @@ export function primitiveKind(type: ts.Type): PrimitiveKind | undefined {
 }
 
 /** The fulfillment type of the ambient `Promise<T>`; neither a source class nor a structural thenable is one. */
-export function promiseFulfillment(checker: ts.TypeChecker, type: ts.Type): ts.Type | undefined {
+function promiseFulfillment(checker: ts.TypeChecker, type: ts.Type): ts.Type | undefined {
   const ambient = checker.resolveName("Promise", undefined, ts.SymbolFlags.Type, false);
   if (!ambient?.declarations?.length || !ambient.declarations.every((row) => row.getSourceFile().isDeclarationFile))
     return undefined;

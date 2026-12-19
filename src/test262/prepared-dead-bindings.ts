@@ -4,9 +4,9 @@ import type { analyzeMultiSource } from "../checker/index.js";
 import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { preparedEntrySourceGoal } from "../compiler/prepared-code-strictness.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
-import { rejectsLiteralEvalText } from "../ir/literal-dynamic-code.js";
+import { literalFunctionSiteTexts, rejectsLiteralEvalText } from "../ir/literal-dynamic-code.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
-import { deadBindingElisionApplies, elideDeadTopLevelBindings } from "../deadcode-elide.js";
+import { deadBindingElisionApplies, elideDeadTopLevelBindings, type LiteralDynamicTexts } from "../deadcode-elide.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { ts } from "../ts-api.js";
 
@@ -77,8 +77,8 @@ export function elideDeadBindings(
   const goal = preparedEntrySourceGoal(options);
   const observeScriptVars =
     profile.target === "standalone" && (goal === "script" || (goal !== "module" && !ts.isExternalModule(source)));
-  const evalText = foldsLiteralEvalAdditions(profile, options) ? preparedLiteralEvalText : undefined;
-  const elided = elideDeadTopLevelBindings(files[file]!, scriptKind, pinned, observeScriptVars, evalText);
+  const texts = foldsLiteralEvalAdditions(profile, options) ? PREPARED_LITERAL_TEXTS : undefined;
+  const elided = elideDeadTopLevelBindings(files[file]!, scriptKind, pinned, observeScriptVars, texts);
   return elided.elided.length === 0 ? files : { [file]: elided.source };
 }
 
@@ -89,6 +89,15 @@ function preparedLiteralEvalText(argument: ts.Expression): string | undefined {
     ? ""
     : text;
 }
+
+/**
+ * The texts the lane's literal sites run: (#8141) a `Function` site's pieces are the ToString of literal primitives,
+ * and none where CreateDynamicFunction rejects them.
+ */
+const PREPARED_LITERAL_TEXTS: LiteralDynamicTexts = {
+  eval: preparedLiteralEvalText,
+  function: literalFunctionSiteTexts,
+};
 
 /** The lane whose literal eval sites fold string additions (`programLiteralDynamicCode`): a standalone JS Script. */
 function foldsLiteralEvalAdditions(profile: CompileTargetProfile, options: CompileOptions): boolean {

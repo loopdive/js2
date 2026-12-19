@@ -30,13 +30,14 @@ const holdsFromCharCode = (program: LegalizationProgram): boolean =>
 
 /**
  * The built-in functions a value of `program` may be that the caller answers: Function.prototype's methods the source
- * reads as values, and {@link valueRungs}'. `new` of one is IsConstructor's TypeError (`dynamicConstruct`), never the
- * caller's [[Call]].
+ * reads as values, and {@link valueRungs}' but (#8142) the constructors among them. `new` of one is IsConstructor's
+ * TypeError (`dynamicConstruct`), never the caller's [[Call]].
  */
 export const heldNonConstructors = (program: LegalizationProgram): readonly string[] => [
-  ...[...functionMethodRungs(program).filter((rung) => heldAsValue(program, rung)), ...valueRungs(program)].flatMap(
-    (rung) => rung.ids,
-  ),
+  ...[
+    ...functionMethodRungs(program).filter((rung) => heldAsValue(program, rung)),
+    ...valueRungs(program).filter((rung) => rung.constructible !== true),
+  ].flatMap((rung) => rung.ids),
   ...(holdsFromCharCode(program) ? [STRING_FROM_CHAR_CODE_ID] : []),
 ];
 

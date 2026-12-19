@@ -43,7 +43,7 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   readonly isPrimitive: (value: IrValueId, result: IrValueId) => IrInstr[];
   /** (F1b) The hint's answer of Function.prototype's source text, which the closure does not carry, into `result`. */
   readonly sourceText: (result: IrValueId) => IrInstr[];
-  /** (#7354 A1) The run-time abort of a receiver whose conversion the realm lacks, as the answer it never produces. */
+  /** The run-time abort of a receiver whose conversion the realm lacks (a Date), as the answer it never produces. */
   readonly unsupported: (result: IrValueId) => IrInstr[];
   /**
    * (#7354 G1, #7561) The realm's conversion methods a method read under `name` may be (`conversionMethodTests`):
@@ -71,9 +71,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    * `object`, a carrier string into `result`, or the run-time abort where its chain may not end at the root.
    */
   readonly rootToString?: (object: IrValueId, result: IrValueId) => IrInstr[];
-  /** (#7354 A1) Where the program holds arrays: whether `object` is one (its brand), into the i32 `result`. */
+  /** Where the program holds Dates: whether `object` is one (its brand), into the i32 `result`. */
   readonly isDate?: (object: IrValueId, result: IrValueId) => IrInstr[];
-  readonly isArray?: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
 
 /**
@@ -122,21 +121,11 @@ export function ordinaryToPrimitive(
       : absent;
     return [...named, ...where((held) => hasOwn(object, key, held), written)(r)];
   };
-  // (#7354 A1) An array's `toString` is Array.prototype's (`join`), which the realm does not hold yet: whatever
-  // its chain holds (a program may write Object.prototype's `toString` / `valueOf`), an array aborts before any read.
-  const guards = kind === "object" ? [b.isArray, b.isDate] : [];
-  // Date default coercion can differ from a numeric hint. Its full prototype conversion is not held yet.
-  const guarded = guards.reduce<(r: IrValueId) => IrInstr[]>(
-    (otherwise, guard) => {
-      if (!guard) return otherwise;
-      return (r) => {
-        const condition = b.fresh();
-        return [...guard(object, condition), b.branch(condition, b.unsupported, otherwise, r, b.carrier)];
-      };
-    },
-    (r) => step(0, r),
-  );
-  return guarded(result);
+  // A Date's default hint differs from the numeric one, and Date.prototype's conversions are not held yet: a Date
+  // aborts before any read.
+  if (kind !== "object" || !b.isDate) return step(0, result);
+  const date = b.fresh();
+  return [...b.isDate(object, date), b.branch(date, b.unsupported, (r) => step(0, r), result, b.carrier)];
 }
 
 /**
