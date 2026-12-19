@@ -12,6 +12,7 @@ import { createIrBindingId, type IrBindingId, type IrSourceId, type IrUnitId } f
 import type { IrTerminalUnitRecord } from "./identity.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
+import { activeSourceFileForModule, namespaceMemberDeclaration } from "./module-export-resolution.js";
 export type { IrProgramCallableBindingKind, IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 
 /** One direct fixed-target call admitted by the whole-program graph. */
@@ -123,21 +124,6 @@ function compareAliasDraft(a: AliasDraft, b: AliasDraft): number {
   const kindOrder = a.kind === b.kind ? 0 : a.kind === "import-alias" ? -1 : 1;
   if (kindOrder !== 0) return kindOrder;
   return a.tieBreak < b.tieBreak ? -1 : a.tieBreak > b.tieBreak ? 1 : 0;
-}
-
-function activeSourceFileForModule(
-  checker: ts.TypeChecker,
-  moduleSpecifier: ts.Expression | undefined,
-  sourceFiles: ReadonlySet<ts.SourceFile>,
-): ts.SourceFile | undefined {
-  if (!moduleSpecifier) return undefined;
-  const moduleSymbol = symbolAt(checker, moduleSpecifier);
-  if (!moduleSymbol) return undefined;
-  const declarations = [moduleSymbol.valueDeclaration, ...(moduleSymbol.declarations ?? [])].filter(
-    (declaration, index, all): declaration is ts.SourceFile =>
-      declaration !== undefined && ts.isSourceFile(declaration) && all.indexOf(declaration) === index,
-  );
-  return declarations.find((declaration) => sourceFiles.has(declaration));
 }
 
 function moduleExports(checker: ts.TypeChecker, moduleSpecifier: ts.Expression | undefined): readonly ts.Symbol[] {
@@ -756,6 +742,7 @@ function collectCallableGraphUses(
   namespaceImports: ReadonlyMap<ts.NamespaceImport, NamespaceImportInfo>,
 ): CallableGraphUseIndex {
   const { checker, identityContext } = input;
+  const programSources = new Set(input.sourceFiles);
   const namespaceInfoByDeclaration = new Map<ts.NamespaceImport, NamespaceImportInfo>(namespaceImports);
   const namespaceInfoForIdentifier = (identifier: ts.Identifier): NamespaceImportInfo | undefined => {
     const symbol = symbolAt(checker, identifier);
@@ -786,7 +773,10 @@ function collectCallableGraphUses(
     if (!ts.isIdentifier(callee.expression)) return undefined;
     const namespace = namespaceInfoForIdentifier(callee.expression);
     if (!namespace?.sourceId) return undefined;
-    return aliasIndex.finalChooseExportAlias(namespace.sourceId, callee.name.text)?.record;
+    // (#8093) Export resolution chooses the callee; the namespace module's alias record names the binding.
+    const declaration = namespaceMemberDeclaration(checker, programSources, callee);
+    const alias = aliasIndex.finalChooseExportAlias(namespace.sourceId, callee.name.text);
+    return alias && alias.target.declaration === declaration ? alias.record : undefined;
   };
 
   const uses: IrProgramCallableUse[] = [];

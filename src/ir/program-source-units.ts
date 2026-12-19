@@ -32,7 +32,8 @@ import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapC
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
-import { makeModuleInitSynthetic, preparedModuleInitPopulation } from "./module-init.js";
+import { makeModuleInitSynthetic } from "./module-init.js";
+import { namespaceMemberDeclaration } from "./module-export-resolution.js";
 import { bigIntOperandOption, bindingDeclarationCandidates, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "./runtime/contracts/prepared.js";
@@ -78,6 +79,8 @@ export interface SourceUnitLowering {
   }[];
   readonly globalByDeclaration: ReadonlyMap<ts.Declaration, SourceUnitLowering["globals"][number]>;
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
+  /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
+  readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   readonly exportedUnits: ReadonlySet<IrUnitId>;
   readonly closureInvocations: ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan>;
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
@@ -142,6 +145,7 @@ function lowerUnitOnce(
     ownerUnitId: unit.id,
     ...(lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
   });
+  const programSources = new Set(input.sourceFiles);
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
     const shorthand =
       ts.isExternalModule(source) && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
@@ -165,12 +169,11 @@ function lowerUnitOnce(
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
     sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
     resolveModuleBinding: resolveBinding,
-    resolveNamespaceExport: (access) =>
-      ts.isIdentifier(access.expression) &&
-      ts.isIdentifier(access.name) &&
-      input.checker.getSymbolAtLocation(access.expression)?.declarations?.some(ts.isNamespaceImport)
-        ? resolveBinding(access.name)
-        : undefined,
+    resolveNamespaceExport: (access) => {
+      const declaration = namespaceMemberDeclaration(input.checker, programSources, access);
+      const global = declaration && lowering.globalByDeclaration.get(declaration);
+      return global && unitBinding(global);
+    },
     defaultExportHome: (statement) => {
       const global = lowering.globalByDeclaration.get(statement);
       return global && unitBinding(global);
@@ -259,9 +262,7 @@ function lowerUnitOnce(
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
   const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
   const declaration = population
-    ? makeModuleInitSynthetic(
-        preparedModuleInitPopulation(source, population, (statement) => lowering.globalByDeclaration.has(statement)),
-      )
+    ? makeModuleInitSynthetic(lowering.moduleInitStatements.get(source)!)
     : identity.declarationByUnitId.get(unit.id)!;
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);

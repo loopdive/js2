@@ -2,6 +2,9 @@
 
 import { ts } from "../ts-api.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
+import { identifierValueSymbol } from "../shared/binding-writes.js";
+import { IrUnsupportedError } from "./outcomes.js";
+import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./planning-identity.js";
 
 /** (#3142) The synthetic claim-unit name for the module-level statement list. */
 export const MODULE_INIT_UNIT_NAME = "<module-init>";
@@ -29,23 +32,104 @@ export function collectModuleInitPopulation(sourceFile: ts.SourceFile): ts.State
 }
 
 /**
- * (#7840) The Prepared whole-program path's module-init population: `population` (`collectModuleInitPopulation`'s) and,
- * in source order among its statements, each class declaration with code, whose definition and binding initialization
- * that path evaluates at its statement (`class-values.ts`), and (#8093) each `export default <expression>` with a
- * `*default*` home (`defaultHome`), evaluated at its statement (§16.2.3.7). The ordinary pipeline keeps the shared
- * population: its class lowering evaluates no class statement, and its `export default` snapshot cell is legacy's.
+ * (#7840) The Prepared whole-program path's module-init population of each source: the identity's
+ * (`collectModuleInitPopulation`'s) and, in source order among its statements, each class declaration with code, whose
+ * definition and binding initialization that path evaluates at its statement (`class-values.ts`), and (#8093) each
+ * `export default <expression>` with a `*default*` home (one of `declarationValues`), evaluated at its statement
+ * (§16.2.3.7). Computed once: the direct-call plans, the startup proof and the lowering walk the same statements. The
+ * ordinary pipeline keeps the shared population: its class lowering evaluates no class statement, and its
+ * `export default` snapshot cell is legacy's.
  */
-export function preparedModuleInitPopulation(
-  sourceFile: ts.SourceFile,
-  population: readonly ts.Statement[],
-  defaultHome: (statement: ts.ExportAssignment) => boolean,
-): readonly ts.Statement[] {
-  const shared = new Set(population);
-  return sourceFile.statements.filter(
-    (statement) =>
-      shared.has(statement) ||
-      (isClassDefinition(statement) && ts.isClassDeclaration(statement)) ||
-      (ts.isExportAssignment(statement) && defaultHome(statement)),
+export function preparedModuleInitPopulations(
+  { moduleInitPopulationBySourceFile }: Pick<IrPlanningIdentityContext, "moduleInitPopulationBySourceFile">,
+  declarationValues: readonly ts.Node[],
+): ReadonlyMap<ts.SourceFile, readonly ts.Statement[]> {
+  const homes = new Set(declarationValues);
+  return new Map(
+    [...moduleInitPopulationBySourceFile].map(([sourceFile, population]) => {
+      const shared = new Set(population);
+      const statements = sourceFile.statements.filter(
+        (statement) =>
+          shared.has(statement) ||
+          (isClassDefinition(statement) && ts.isClassDeclaration(statement)) ||
+          (ts.isExportAssignment(statement) && homes.has(statement)),
+      );
+      return [sourceFile, statements];
+    }),
+  );
+}
+
+/**
+ * (#8093) `export default <expression>` (not TypeScript's `export =`) the module-init can evaluate: one that defines no
+ * function or class (identity owns their code under the statement's own support unit, not under the module-init) and
+ * awaits nothing (the module-init has no top-level await).
+ */
+export function isModuleInitDefaultExport(statement: ts.Statement): statement is ts.ExportAssignment {
+  const outsideModuleInit = (node: ts.Node): boolean =>
+    ts.isFunctionLike(node) ||
+    ts.isClassLike(node) ||
+    ts.isAwaitExpression(node) ||
+    ts.forEachChild(node, (child) => outsideModuleInit(child) || undefined) === true;
+  return ts.isExportAssignment(statement) && !statement.isExportEquals && !outsideModuleInit(statement.expression);
+}
+
+/**
+ * (#8093) Refuse an `export default <expression>` the Prepared module-init could evaluate but leaves out (it has no
+ * `*default*` home) and whose evaluation could be observed: leaving it out would drop its effects
+ * (`export default (c = 5)`) or its throw (`export default unresolvable`). The refusal is owned by its module's init.
+ * Observably inert: a literal, an array or object literal of inert values, and a name initialized by then (an import, a
+ * function, or a declaration of its module before the statement). One the module-init cannot evaluate is #8161's:
+ * refusing an `await` would turn test262's top-level-await syntax passes into compile errors.
+ */
+export function refuseDroppedDefaultExport(
+  checker: ts.TypeChecker,
+  identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">,
+  moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>,
+  diagnostic: IrPlanningDiagnosticOwner,
+): void {
+  for (const [sourceFile, statements] of moduleInitStatements)
+    for (const statement of sourceFile.statements)
+      if (
+        isModuleInitDefaultExport(statement) &&
+        !statements.includes(statement) &&
+        !inertDefaultExpression(checker, statement.expression, statement)
+      ) {
+        diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
+        throw new IrUnsupportedError(
+          "type-resolution-unsupported",
+          "build",
+          "`export default <expression>` is evaluated only for an importer's read of a module that imports nothing",
+        );
+      }
+}
+
+function inertDefaultExpression(checker: ts.TypeChecker, expression: ts.Expression, statement: ts.Statement): boolean {
+  const inert = (node: ts.Expression): boolean => inertDefaultExpression(checker, node, statement);
+  if (ts.isParenthesizedExpression(expression)) return inert(expression.expression);
+  if (ts.isPrefixUnaryExpression(expression)) return ts.isLiteralExpression(expression.operand);
+  if (ts.isArrayLiteralExpression(expression))
+    return expression.elements.every((element) => ts.isOmittedExpression(element) || inert(element));
+  if (ts.isObjectLiteralExpression(expression))
+    return expression.properties.every(
+      (property) =>
+        (ts.isShorthandPropertyAssignment(property) && inert(property.name)) ||
+        (ts.isPropertyAssignment(property) && !ts.isComputedPropertyName(property.name) && inert(property.initializer)),
+    );
+  if (
+    ts.isLiteralExpression(expression) ||
+    expression.kind === ts.SyntaxKind.TrueKeyword ||
+    expression.kind === ts.SyntaxKind.FalseKeyword ||
+    expression.kind === ts.SyntaxKind.NullKeyword
+  )
+    return true;
+  if (!ts.isIdentifier(expression)) return false;
+  const symbol = identifierValueSymbol(checker, expression);
+  if (!symbol || (symbol.flags & ts.SymbolFlags.Alias) !== 0) return symbol !== undefined; // an import is initialized
+  const declaration = symbol.valueDeclaration;
+  return (
+    declaration !== undefined &&
+    declaration.getSourceFile() === statement.getSourceFile() &&
+    (ts.isFunctionDeclaration(declaration) || declaration.getEnd() <= statement.getStart())
   );
 }
 

@@ -40,6 +40,7 @@ import { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 import { buildIrUnitTypeMap } from "./propagate.js";
 import { buildIrModuleInitPlan } from "./module-init-plan.js";
+import { preparedModuleInitPopulations, refuseDroppedDefaultExport } from "./module-init.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "./literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "./program/startup.js";
 import { prepareSourceGlobals } from "./program-source-globals.js";
@@ -1377,6 +1378,8 @@ export function prepareIrProgramSources(
       propertyReadBase: readBase,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
+    const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
+    refuseDroppedDefaultExport(input.checker, identity, moduleInitStatements, diagnostic);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts, sourceFiles, input.checker);
     if (refusal) {
@@ -1429,7 +1432,7 @@ export function prepareIrProgramSources(
         ? undefined
         : new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
     diagnostic.active = undefined;
-    const postStartupUnits = postStartupCallableUnits(input.checker, identity, startup);
+    const postStartupUnits = postStartupCallableUnits(input.checker, identity, moduleInitStatements, startup);
     const exportedBindings = new Set(
       startup
         .find((plan) => plan.sourceId === entryId)!
@@ -1500,6 +1503,7 @@ export function prepareIrProgramSources(
       input.checker,
       sourceFiles,
       identity,
+      moduleInitStatements,
       startup,
       signatures,
       callGraph.uses,
@@ -1516,6 +1520,7 @@ export function prepareIrProgramSources(
       globals,
       globalByDeclaration,
       postStartupUnits,
+      moduleInitStatements,
       exportedUnits,
       closureInvocations,
       closureCallableParameters,

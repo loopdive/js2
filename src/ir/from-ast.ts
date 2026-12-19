@@ -8928,8 +8928,10 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
  * so a certified native-buffer call (a DataView setter) is matched here.
  */
 function lowerStatementMethodCall(expr: ts.CallExpression, cx: LowerCtx): void {
-  // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call (`lowerCall`).
-  if (cx.directCalls?.has(expr)) return void lowerCall(expr, cx, /* statementPosition */ true);
+  // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
+  const direct = cx.directCalls?.get(expr);
+  const member = (expr.expression as ts.PropertyAccessExpression).name.text; // both callers test the member shape
+  if (direct) return void lowerDirectCall(expr, direct, member, cx, /* statementPosition */ true);
   if (tryLowerNativeBufferOperation(expr, cx) === undefined) {
     void lowerMethodCallWithSourcePlan(expr, cx, /* statementPosition */ true);
   }
@@ -12452,7 +12454,7 @@ function inferVecDataValTypeFromContext(valTy: ValType, _cx: LowerCtx): ValType 
 
 /**
  * (#8093) `export default <expression>` (§16.2.3.7): its value initializes the `*default*` home an importer reads. The
- * Prepared module-init holds the statement only when it has one (`preparedModuleInitPopulation`).
+ * Prepared module-init holds the statement only when it has one (`preparedModuleInitPopulations`).
  */
 function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
   const home = cx.resolver?.defaultExportHome?.(stmt);
@@ -12478,10 +12480,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
   }
   if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, cx)) return;
-  if (ts.isExportAssignment(stmt)) {
-    lowerDefaultExport(stmt, cx);
-    return;
-  }
+  if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
     annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));

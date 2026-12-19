@@ -3,7 +3,8 @@
 /**
  * #8093 — on the Prepared whole-program path, a function body reads a default import of an
  * `export default <expression>` and the members of a namespace import, as it reads a named import. An imported default
- * export's expression is evaluated at its statement into the module's `*default*` binding. Each result is Node's.
+ * export's expression is evaluated at its statement into the module's `*default*` binding; a namespace member resolves
+ * as §16.2.1.6.3 ResolveExport does. Each result is Node's, or a refusal where the path cannot answer as Node does.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -20,23 +21,28 @@ export function bump() { counter += 1; }
 export default { words, kebabCase };
 `;
 
+const DROPPED_DEFAULT = /`export default <expression>` is evaluated only for an importer's read/;
+const PKG_K = `export const k = 4;\n`;
+
 const nodeDir = mkdtempSync(join(tmpdir(), "issue-8093-"));
 afterAll(() => rmSync(nodeDir, { recursive: true, force: true }));
 
-/** `run(arg)` under Node, from the same two files. */
-async function nodeRun(name: string, driver: string, pkg: string, arg: number): Promise<number> {
+type Files = Readonly<Record<string, string>>;
+
+/** `run(arg)` under Node, from the same files. */
+async function nodeRun(name: string, driver: string, files: Files, arg: number): Promise<number> {
   const dir = join(nodeDir, name);
   mkdirSync(dir);
-  writeFileSync(join(dir, "pkg.mjs"), pkg);
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
   writeFileSync(join(dir, "bench.mjs"), driver);
   const module = await import(pathToFileURL(join(dir, "bench.mjs")).href);
   return Number(module.run(arg));
 }
 
-async function preparedRun(driver: string, pkg: string, arg: number): Promise<number> {
+async function preparedRun(driver: string, files: Files, arg: number): Promise<number> {
   const program = typedEntryProgram(driver, [{ name: "run", arity: 1 }]);
   const build = await compilePreparedBenchmark(
-    { ...program, files: { ...program.files, "pkg.mjs": pkg } },
+    { ...program, files: { ...program.files, ...files } },
     { target: "standalone" },
   );
   if (!build.ok) throw new Error(`${build.stage}: ${build.error}`);
@@ -46,8 +52,8 @@ async function preparedRun(driver: string, pkg: string, arg: number): Promise<nu
   return exports.run!(arg) as number;
 }
 
-async function expectNodeResult(name: string, driver: string, pkg = PKG, arg = 3): Promise<void> {
-  expect(await preparedRun(driver, pkg, arg)).toBe(await nodeRun(name, driver, pkg, arg));
+async function expectNodeResult(name: string, driver: string, files: Files = { "pkg.mjs": PKG }, arg = 3) {
+  expect(await preparedRun(driver, files, arg)).toBe(await nodeRun(name, driver, files, arg));
 }
 
 const LOOP = (call: string) =>
@@ -83,12 +89,78 @@ log = log * 10 + 3;
     await expectNodeResult(
       "order",
       `import two, { get } from "./pkg.mjs";\nexport function run(n) { return get() * 1000 + (two === 12 ? 10 : 0) + n; }`,
-      pkg,
+      { "pkg.mjs": pkg },
     );
   });
 
   it("still refuses a namespace import read as a value: there is no namespace object yet", async () => {
     const driver = `import * as ns from "./pkg.mjs";\nexport function run(n) { return Object.keys(ns).length + n; }`;
-    await expect(preparedRun(driver, PKG, 3)).rejects.toThrow(/identifier "ns" is not in scope/);
+    await expect(preparedRun(driver, { "pkg.mjs": PKG }, 3)).rejects.toThrow(/identifier "ns" is not in scope/);
+  });
+
+  it("evaluates an `export default` call, its callee planned in the module-init", async () => {
+    const make = `function make() { return { a: 5 }; }\nexport default make();\n`;
+    const driver = `import d from "./pkg.mjs";\nexport function run(n) { return d.a + n; }`;
+    await expectNodeResult("default-call", driver, { "pkg.mjs": make });
+    const object = `function f() { return 6; }\nexport default { a: f() };\n`;
+    await expectNodeResult("default-object-call", driver, { "pkg.mjs": object });
+  });
+
+  it("reads a namespace import's `default`, a snapshot of `export default <identifier>`", async () => {
+    const driver = `import * as ns from "./pkg.mjs";\nexport function run(n) { return ns.default + n; }`;
+    await expectNodeResult("ns-default", driver, { "pkg.mjs": `let v = 1;\nexport default v;\nv = 50;\n` });
+  });
+
+  it("resolves a namespace member through `export *` and `export { default } from`", async () => {
+    const star = `import * as ns from "./mid.mjs";\nexport function run(n) { return ns.f() + ns.k + n; }`;
+    await expectNodeResult("ns-star", star, {
+      "mid.mjs": `export * from "./pkg.mjs";`,
+      "pkg.mjs": `export const k = 4;\nexport function f() { return 20; }\n`,
+    });
+    const reexport = `import * as ns from "./mid.mjs";\nexport function run(n) { return ns.default + n; }`;
+    await expectNodeResult("ns-default-from", reexport, {
+      "mid.mjs": `export { default } from "./pkg.mjs";`,
+      "pkg.mjs": `export default 2 * 5;`,
+    });
+  });
+
+  it("calls a namespace import's member in top-level code", async () => {
+    const driver = `import * as ns from "./pkg.mjs";\nns.bump();\nconst v = ns.counter * 10 + ns.words("a b").length;\nexport function run(n) { return v + n; }`;
+    await expectNodeResult("ns-top-level", driver);
+  });
+
+  describe("refuses what it cannot answer as Node does", () => {
+    const ambiguous = (member: string) => ({
+      "mid.mjs": `export * from "./a.mjs";\nexport * from "./b.mjs";\n`,
+      "a.mjs": `export let x = 10;\nexport function f() { return 10; }\n`,
+      "b.mjs": `export let x = 20;\nexport function f() { return 20; }\n`,
+      member,
+    });
+
+    it("a name two `export *` provide: no binding (§16.2.1.6.3 ResolveExport is ambiguous)", async () => {
+      for (const member of ["(ns.x === undefined ? 1 : ns.x)", "ns.f()"]) {
+        const { member: read, ...files } = ambiguous(member);
+        const driver = `import * as ns from "./mid.mjs";\nexport function run(n) { return ${read} + n; }`;
+        await expect(preparedRun(driver, files, 3)).rejects.toThrow(/identifier "ns" is not in scope/);
+      }
+    });
+
+    it("a namespace member call of a function that reads `this` (the namespace object)", async () => {
+      const driver = `import * as ns from "./pkg.mjs";\nexport function run(n) { return ns.t() + n; }`;
+      const pkg = `export function t() { return this === undefined ? 100 : 200; }`;
+      await expect(preparedRun(driver, { "pkg.mjs": pkg }, 3)).rejects.toThrow(/passes no namespace object/);
+    });
+
+    it("the `default` of a module that imports: its `export default` has no home", async () => {
+      const driver = `import * as ns from "./mid.mjs";\nexport function run(n) { return ns.default + n; }`;
+      const files = { "mid.mjs": `import { k } from "./pkg.mjs";\nexport default k + 1;\n`, "pkg.mjs": PKG_K };
+      await expect(preparedRun(driver, files, 3)).rejects.toThrow(DROPPED_DEFAULT);
+    });
+
+    it("an `export default` no importer reads, whose effects would be dropped", async () => {
+      const driver = `import { get } from "./pkg.mjs";\nexport function run(n) { return get() + n; }`;
+      const pkg = `let c = 0;\nexport function get() { return c; }\nexport default (c = 5);\n`;
+      await expect(preparedRun(driver, { "pkg.mjs": pkg }, 3)).rejects.toThrow(DROPPED_DEFAULT);
+    });
   });
 });

@@ -18,8 +18,10 @@
  */
 import { readsAmbientThisGlobal } from "../shared/body-references-own-this.js";
 import { identifierValueSymbol } from "../shared/binding-writes.js";
+import { namespaceMemberDeclaration } from "./module-export-resolution.js";
 import { isValueReference } from "../shared/intrinsic-prototype-writes.js";
 import { isLeafModule } from "./module-init-vars.js";
+import { isModuleInitDefaultExport } from "./module-init.js";
 import { withBodyReferenceSymbol } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../shared/contracts/dynamic-call-helpers.js";
@@ -156,6 +158,7 @@ export function declarationsReadAsValues(
   const called = new Set<ts.Declaration>();
   const calledByName = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
+  const programSources = new Set(sourceFiles);
   const visit = (node: ts.Node, startup: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.body && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
       exported.add(node);
@@ -175,6 +178,10 @@ export function declarationsReadAsValues(
         if (declaration && startup) (callee ? called : read).add(declaration);
       }
     }
+    // (#8093) `ns.x` of a namespace import reads (or, as a callee, calls) the binding its export resolves to.
+    const member =
+      modules && ts.isPropertyAccessExpression(node) && namespaceMemberDeclaration(checker, programSources, node);
+    if (member && startup) (isCallee(node) ? called : read).add(member);
     ts.forEachChild(node, (child) => visit(child, startup));
   };
   // A Script's certified dynamic sources share its bindings: their calls of a name can need its receiver binding.
@@ -200,20 +207,6 @@ export function declarationsReadAsValues(
 }
 
 /**
- * (#8093) `export default <expression>` (not TypeScript's `export =`) the module-init can evaluate: one that defines no
- * function or class (identity owns their code under the statement's own support unit, not under the module-init) and
- * awaits nothing (the module-init has no top-level await).
- */
-function isModuleInitDefaultExport(statement: ts.Statement): statement is ts.ExportAssignment {
-  const outsideModuleInit = (node: ts.Node): boolean =>
-    ts.isFunctionLike(node) ||
-    ts.isClassLike(node) ||
-    ts.isAwaitExpression(node) ||
-    ts.forEachChild(node, (child) => outsideModuleInit(child) || undefined) === true;
-  return ts.isExportAssignment(statement) && !statement.isExportEquals && !outsideModuleInit(statement.expression);
-}
-
-/**
  * Whether `identifier` reads its binding's value: not the declaration's own name, not a call's callee (the direct
  * call), not a meta property's name (`new.target`), and not an export specifier (`export { f }` names the unit, the
  * export join's question).
@@ -228,8 +221,8 @@ function readsValue(identifier: ts.Identifier): boolean {
   );
 }
 
-const isCallee = (identifier: ts.Identifier): boolean =>
-  ts.isCallExpression(identifier.parent) && identifier.parent.expression === identifier;
+const isCallee = (callee: ts.Expression): boolean =>
+  ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
 
 /**
  * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function
