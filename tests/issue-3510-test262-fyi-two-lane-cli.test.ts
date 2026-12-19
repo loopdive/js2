@@ -32,13 +32,11 @@ function externalTest262Root(engineSuffix: string): { root: string; inputPath: s
 }
 
 describe("#3510 test262.fyi one-shot engine CLI", () => {
-  it.each([
-    ["gc", "js2_host"],
-    ["standalone", "js2_standalone"],
-  ] as const)("executes one isolated %s source using FYI's external fixture tree", async (target, engineSuffix) => {
+  it("executes one isolated standalone source using FYI's external fixture tree", async () => {
+    const engineSuffix = "js2_standalone";
     const { root, inputPath } = externalTest262Root(engineSuffix);
     await expect(
-      executeTestFile({ target, test262Root: root, inputPath, engineSuffix, module: true }),
+      executeTestFile({ target: "standalone", test262Root: root, inputPath, engineSuffix, module: true }),
     ).resolves.toMatchObject({ pass: true, phase: "runtime", reachedTest: true });
   });
 
@@ -52,8 +50,8 @@ describe("#3510 test262.fyi one-shot engine CLI", () => {
   });
 
   it("maps the temporary engine filename back to the original Test262 path", () => {
-    const { root, inputPath } = externalTest262Root("js2_host");
-    expect(testPathForInput(inputPath, root, "js2_host")).toBe("language/module-code/entry.js");
+    const { root, inputPath } = externalTest262Root("js2_standalone");
+    expect(testPathForInput(inputPath, root, "js2_standalone")).toBe("language/module-code/entry.js");
   });
 
   it("uses ordinary process output instead of a direct-verdict runner hook", () => {
@@ -74,17 +72,17 @@ describe("#3510 test262.fyi one-shot engine CLI", () => {
     scratchRoots.push(root);
     const directory = path.join(root, "test", "language", "statements", "function");
     fs.mkdirSync(directory, { recursive: true });
-    const inputPath = path.join(directory, "negative.js.js2_host");
+    const inputPath = path.join(directory, "negative.js.js2_standalone");
     fs.writeFileSync(
       inputPath,
       `/*---\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\nfunction invalid(,) {}\n`,
     );
 
     const result = await executeTestFile({
-      target: "gc",
+      target: "standalone",
       test262Root: root,
       inputPath,
-      engineSuffix: "js2_host",
+      engineSuffix: "js2_standalone",
     });
     expect(result).toMatchObject({
       pass: true,
@@ -109,9 +107,11 @@ describe("#3510 test262.fyi one-shot engine CLI", () => {
     ).toEqual({ exitCode: 0, stdout: "", stderr: "" });
   });
 
-  it("rejects ambiguous targets instead of silently publishing a third mode", () => {
-    expect(() => parseArgs(["--target", "wasi", "--test262-root", "/tmp/test262", "/tmp/test262/test/a.js"])).toThrow(
-      "--target must be gc or standalone",
-    );
+  it("rejects ambiguous targets instead of silently publishing a second mode", () => {
+    const args = (target: string) => ["--target", target, "--test262-root", "/tmp/test262", "/tmp/test262/test/a.js"];
+    expect(() => parseArgs(args("wasi"))).toThrow("--target must be standalone");
+    // (#8057) The JS host lane left main; its spelling names the branch that keeps it.
+    expect(() => parseArgs(args("gc"))).toThrow(/needs the JS host mode/);
+    expect(parseArgs(["--test262-root", "/tmp/test262", "/tmp/test262/test/a.js"]).target).toBe("standalone");
   });
 });

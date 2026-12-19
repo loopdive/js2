@@ -428,7 +428,6 @@ export function createCodegenContext(
     ...(options?.standaloneMicrotaskNotifyImport
       ? { standaloneMicrotaskNotifyImport: options.standaloneMicrotaskNotifyImport }
       : {}),
-    directEvalMode: options?.directEval ?? "legacy",
     runtimeEvalProviderAbsent: targetProfile.target === "standalone" && options?.runtimeEvalProvider === false,
     // (#2141 S1) Honest generic any-boxing regime — default OFF (legacy tag-5
     // box-the-externref ABI, byte-identical modules). Flips in S4.
@@ -486,7 +485,6 @@ export function createCodegenContext(
     ...(options?.dtsEntrypointSeeds ? { dtsEntrypointSeeds: options.dtsEntrypointSeeds } : {}),
     wasiRawImports: options?.wasiRawImports ?? new Set(),
     wasiMemAccessors: options?.wasiMemAccessors ?? new Set(),
-    allowFs: options?.allowFs ?? false,
     // (#4238 slice 1) provider-build enablers — default off / undefined.
     externNativeTypes: options?.externNativeTypes ?? false,
     ...(options?.externImportModule ? { externImportModule: options.externImportModule } : {}),

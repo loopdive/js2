@@ -54,14 +54,14 @@ const DEFAULT_CORPUS_ROOTS = [
   join(REPO_ROOT, "scripts/emit-identity-corpus"),
 ];
 
-// The full backend matrix this refactor must keep byte-identical. `gc` is the
-// default WasmGC lowering; `standalone`/`wasi` exercise the late-import +
-// string-constant-global paths that are exactly the index-shift bug surface;
-// `linear` (#3105 slice 1) covers the separate linear-memory backend
-// (`src/codegen-linear/`) — its runtime scaffolds (map/set open-addressing,
-// counter loops) are a distinct emit-idiom dedup surface that gc/standalone/wasi
-// never exercise, so it must be proven independently.
-const TARGETS = /** @type {const} */ (["gc", "standalone", "wasi", "linear"]);
+// The full backend matrix this refactor must keep byte-identical (the JS host
+// `gc` target left main with #8057). `standalone`/`wasi` exercise the
+// late-import + string-constant-global paths that are exactly the index-shift
+// bug surface; `linear` (#3105 slice 1) covers the separate linear-memory
+// backend (`src/codegen-linear/`) — its runtime scaffolds (map/set
+// open-addressing, counter loops) are a distinct emit-idiom dedup surface that
+// standalone/wasi never exercise, so it must be proven independently.
+const TARGETS = /** @type {const} */ (["standalone", "wasi", "linear"]);
 
 const DEFAULT_BASELINE = join(REPO_ROOT, ".tmp/emit-identity-baseline.json");
 

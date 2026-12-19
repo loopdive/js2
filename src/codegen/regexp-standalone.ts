@@ -135,7 +135,6 @@ import {
   fileObservesRegExpExecProtocol,
 } from "./regexp-symbol-protocol-call.js";
 import { emitTestCapsAcquire, emitTestCapsRelease } from "./regex-scratch-pool.js";
-import { hostRegExpRegisterInstrs } from "./helpers/host-regexp-search.js";
 import {
   ensureDynamicPatternTokenDecoder,
   makeDynamicPatternAccessors,
@@ -2321,7 +2320,6 @@ export function ensureDynamicStandaloneRegExpCompiler(ctx: CodegenContext): numb
     { op: "i32.const", value: 0 },
     { op: "i32.const", value: 0 },
     { op: "struct.new", typeIdx: structTypeIdx },
-    ...hostRegExpRegisterInstrs(ctx, structTypeIdx), // (#6978)
   ];
 
   pushDefinedFunc(ctx, funcIdx, {
@@ -2397,7 +2395,6 @@ function emitStandaloneRegExpStruct(
     source: () => !!compileStringLiteral(ctx, fctx, escapeRegExpPattern(pattern), node),
   });
   if (!created) return null;
-  fctx.body.push(...hostRegExpRegisterInstrs(ctx, typeIdx));
   return { kind: "ref", typeIdx };
 }
 

@@ -200,7 +200,6 @@ import { emitClosedLiteralSuperBase } from "../object-literal-super-base.js"; //
 import { NEW_GLOBAL_FALLTHROUGH, tryCompileBuiltinGlobalNew } from "./new-builtin-globals.js"; // (#3281 slice 1) built-in global ctor dispatch
 import { tryCompileBuiltinPrototypeConstructorNew } from "./builtin-prototype-constructor.js";
 import { NEW_INDEXED_FALLTHROUGH, tryCompileIndexedBuiltinNew } from "./new-indexed.js"; // (#3281 slice 2) indexed builtin ctor dispatch
-import { tryCompileIntlHostOnlyNew } from "./new-intl-host-bridge.js"; // (#5355) standalone Intl refusal
 import { emitFnctorProtoGet, resolveUserFnctorName } from "./fnctor-prototype.js"; // (#2660 S3a) reconstruct `new F()` as $Object; (#3981) proto for a value-bound ctor
 import { emitStandalonePromiseFromExecutor, emitStandalonePromiseFromExecutorValue } from "../promise-executor.js"; // (#2959 / #2903 R1) native new Promise(executor)
 import { calleeIsStandaloneSelfGuardedConstructor, funcConstructorForCallee } from "../fnctor-ctor-decl.js"; // (#6974) a bare name is not a binding
@@ -7246,14 +7245,6 @@ function compileNewExpression(ctx: CodegenContext, fctx: FunctionContext, expr: 
   {
     const r = tryCompileIndexedBuiltinNew(ctx, fctx, expr, className);
     if (r !== NEW_INDEXED_FALLTHROUGH) return r;
-  }
-
-  // (#5355) Standalone/WASI `new Intl.DateTimeFormat(...)` — a catchable
-  // TypeError naming the bound, instead of the `undefined` this terminal
-  // reportError yields (whose first method call then traps).
-  {
-    const r = tryCompileIntlHostOnlyNew(ctx, fctx, expr, className);
-    if (r !== undefined) return r;
   }
 
   {
