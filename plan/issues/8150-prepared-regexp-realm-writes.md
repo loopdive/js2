@@ -72,6 +72,11 @@ Remaining in the family: String.prototype.replace with a function replacement (5
 value of %RegExp% (`new RegExp.prototype.constructor`, 2 files, built-in values lane); `.exec`/`.test` on a
 number receiver (3 compile refusals); eval/generator refusals in annexB and literals (eval lane).
 
+Guards (branch `8b2d08e63`, 2026-12-18/19): ES5 guard 1500 files vs `main.jsonl` (`da995e6f`): 0 lost (28 gained,
+from main's movement); ES2015 guard 600 files vs `es2015-base600.jsonl`: 0 lost. Byte identity
+(`scripts/prepared-byte-identity.mts`, 805 programs, base `8fabe1580` vs branch): 804 identical; the one that differs
+is row 73, `function k() { return /a/; } k();`, which holds the RegExp family.
+
 Test: `tests/issue-8150-prepared-regexp-realm.test.ts` (4 cases, node agreement in a fresh realm; all fail on base).
 Tests that pinned the old abort-at-write now pin the new behaviour: `issue-7826-prepared-regexp-split-dispatch`
 (each write takes effect, then split/replace is the site abort), `issue-7369-prepared-string-split` (same),
