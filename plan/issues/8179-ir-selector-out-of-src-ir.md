@@ -25,9 +25,6 @@ loc-budget-allow:
   - src/legacy/ir-bridge/selection/select.ts
   - src/legacy/ir-bridge/linear-integration.ts
   - src/legacy/ir-bridge/selection/select-identity.ts
-  # 2026-12-19 (#8178, restated because this change-set contains #8178 until it lands): moved file and one re-wrap.
-  - src/legacy/ir-bridge/integration.ts
-  - src/codegen/ir-prepared-free-functions.ts
 func-budget-allow:
   # 2026-12-19 (#8179): the eleven functions below moved with their files, bodies unchanged.
   - src/legacy/ir-bridge/selection/select.ts::isPhase1Expr
@@ -41,16 +38,8 @@ func-budget-allow:
   - src/legacy/ir-bridge/linear-integration.ts::compileLinearIrFunctions
   - src/legacy/ir-bridge/linear-integration.ts::makeLinearIrResolver
   - src/legacy/ir-bridge/type-evidence.ts::buildIrRecursiveTypeEvidence
-  # 2026-12-19 (#8178, restated): moved with src/ir/integration.ts, bodies unchanged.
-  - src/legacy/ir-bridge/integration.ts::compileIrPathFunctions
-  - src/legacy/ir-bridge/integration.ts::preregisterDynamicSupport
-  - src/legacy/ir-bridge/integration.ts::makeDynamicLowering
-  - src/legacy/ir-bridge/integration.ts::makeFromAstResolver
-  - src/legacy/ir-bridge/integration.ts::makeResolver
-  - src/legacy/ir-bridge/integration.ts::resolveAndObserveCallableProvider
 import-cycles-allow:
   - codegen->legacy: 19 # 2026-12-19 (#8179): 11 from #8178 plus the 8 codegen imports of the selector, which were codegen->ir edges before
-  - legacy->codegen: 78 # 2026-12-19 (#8178, restated): the ir->codegen edges of the moved bridge files
   - codegen-linear->legacy: 1 # 2026-12-19 (#8179): codegen-linear/index.ts calls the Linear glue, the old codegen-linear->ir edge under its real name
   - legacy->codegen-linear: 4 # 2026-12-19 (#8179): the Linear glue's four imports of codegen-linear, ir->codegen-linear edges before
 ---
@@ -58,7 +47,7 @@ import-cycles-allow:
 # #8179 — the legacy selector leaves `src/ir`
 
 Child 2 (slice b) of [#8177](./8177-ir-path-modularization.md). Builds on
-[#8178](./8178-ir-bridge-out-of-src-ir.md) (branch `claude/ir-bridge-out-of-ir`).
+[#8178](./8178-ir-bridge-out-of-src-ir.md) (merged 2026-12-19).
 
 ## Problem
 
@@ -163,4 +152,71 @@ imports it, also not as a type.
 
 ## Result
 
-(filled in below after verification)
+Measured 2026-12-19 on this branch against main 6608216b (the base both byte-identity runs used; main 8be6e50e only
+adds the #8178 merge, which this branch already contained).
+
+- `src/ir`: 578 files / 166.0k lines (main before #8178: 628 / 209.1k); flat files 313 → 266.
+- Prepared import closure: 933 files / 253.7k lines; it contains no file of the selector. `check:prepared-closure` and
+  `check-ir-layering` (0) pass.
+- Byte identity, both run after the last source change: ordinary pipeline 813/813 lines identical
+  (`hybrid-identity.mts`: 805 proving programs without the Prepared front door plus 4 benchmark suites on 2 targets),
+  Prepared path 805/805 identical (`scripts/prepared-byte-identity.mts`: 748 bytes, 29 refused, 28 threw).
+- Tests: all 133 test files this change touches, run on main 6608216b and on this branch (2,191 cases): no case that
+  passes on main fails here. 12 cases differ the other way; they are the `it.fails` marks #8178 added for rows that
+  were already red on main (#8117).
+- Two tests needed more than a new import path, both found by that run or by the review:
+  - `tests/issue-4521-legacy-caller-policy.test.ts` scans source files for the single home of the caller policy; it
+    now scans `src/ir` and `src/legacy` and expects the policy in `legacy/ir-bridge/selection/`.
+  - `tests/equivalence/issue-6798-misc-semantics.test.ts` injects a fault into
+    `irClosureSignatureFromFunctionTypeNode` by mocking the module that exports it. That used to be `select.ts`, whose
+    own internal calls a module mock does not reach. The function now has its own module that the selector imports
+    too, so the mock limits the injection to calls from `resolvePositionType`, the caller the test is about.
+- Gates: typecheck, lint, format, loc/func budget, import cycles, layering, coercion sites, flat-dir budget, oracle
+  ratchet, dead exports, Prepared closure, js-tag seam, kind neutrality (baseline re-keyed with the gate's own
+  `--update-on-decrease`: one path), IR dialect, pushraw, IR fallbacks, CLAUDE.md paths, issue integrity, orphaned
+  scripts, tracked-ignored, IR adoption, standalone arms, done-status integrity, compiler-boundaries inventory.
+- Not run locally: the full test262 and vitest suites (merge queue).
+- Three workflows that trigger on `src/ir/**` (`landing-four-lane-backend`, `porffor-direct-ab`,
+  `porffor-source-canary`) also trigger on `src/legacy/ir-bridge/**`, so an edit to the Linear glue still starts them.
+- `plan/log/ir-optimization-retirement-ledger.md` names the selector at its new path (the issue-integrity gate checks
+  that every owner source exists; this is what failed #8178 in the merge queue three times).
+
+## Review
+
+Fresh-context adversarial review on 2026-12-19 (diff against the #8178 branch plus this plan). It found no behaviour
+change in compiler code and confirmed the moves and extractions are verbatim apart from the items below.
+
+Fixed:
+
+1. `tests/issue-4521-legacy-caller-policy.test.ts` failed 2 of 3 cases (it read `src/ir/select.ts`): updated as above.
+2. The extraction tool had cut the licence line and header comment off `select.ts` (56 lines) and
+   `array-methods-selection.ts` (22 lines): restored from the base; every changed file's header was compared with its
+   base afterwards.
+3. The shared `unwrapParens` this change first added duplicated the existing `stripParens`: removed, all users call
+   `stripParens`.
+4. `unwrapProjectionExpression` was still defined in `select.ts`: deleted, its uses call `skipTransparentExpressions`.
+5. `thenArmTerminates` existed in `from-ast.ts` and in `function-body-shape.ts`: one definition now.
+6. Two extractions were unnecessary and are reverted: `unitInKeysAreOwnOnly` and `OpenCarrierHome` stay in
+   `empty-object-literal.ts`, which is byte-identical to its base again. The issue text named wrong sources for
+   several helpers: corrected.
+7. The `declare module` augmentation of `IrSelectionOptions` from a legacy file: replaced by a plain field.
+8. Workflow path filters: extended (above).
+9. `fnctor-field-writes.ts` sat in `selection/` although only `fnctor-*` bridge files import it: moved up.
+10. Type-only imports in `selection-admissions.ts` and `selection-options.ts` are `import type`; stale comments in
+    `codegen/context/types.ts`, `closure-signature-flow.ts`, `static-predicates/lowering.ts` and the duplicate import
+    in `from-ast.ts` fixed; boundary rows for the two selection modules describe what they are.
+
+Rebutted:
+
+- "`definitely-boolean-expression.ts` has one user (`from-ast.ts`), fold it into its user": `from-ast.ts` is 16.9k
+  lines and child 5 of the parent splits it; adding to it would go the wrong way. The quality criterion is reworded to
+  what this slice needs (a Prepared-path user).
+- "`selection-admissions.ts` should hide its two tables behind writer functions": that changes three write sites in
+  the selector and is not a move. The tables retire with the selector.
+- "`thenArmTerminates`, `tryAllPathsTerminate`, `switchAllPathsTerminate`, `primitiveClosureTypeFromTypeNode` gained
+  `export`": the selector, now in another directory, calls them; the bodies are unchanged.
+- "`with-environment.ts` has three codegen users besides the selector": it is the selector's planner for `with`
+  targets and stays with it; the codegen users are adapters to it.
+
+Verdict after the fixes: quality goal met for a move slice; both byte-identity runs and the 133-file test comparison
+were repeated on the final tree.
