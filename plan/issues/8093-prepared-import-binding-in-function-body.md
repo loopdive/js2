@@ -292,3 +292,56 @@ Checks, round 2:
 | 6 | `export default c; var c = 1` refused; closure-containing default exempt from the drop refusal | fixed both: a `var` is inert (5), and every unread non-inert `export default` refuses, function and class expressions included (an `await` one stays #8161's) |
 | 7 | quality | fixed: `resolveNamespaceMemberFunctionTarget` in `imported-functions.ts` shared by the call graph and the planner; one memoized `createModuleExports` per program; `symbolAt` shared; refusal policy in `prepared-import-refusals.ts`; `Set` instead of `includes`; the from-ast cast removed |
 | 8 | follow-ups | 8161/8162/8163 rewritten with an Implementation Plan; #8164 and #8165 filed |
+
+## Round 3 (third review, 2026-12-19)
+
+Target structure: the early-read rule stays in `prepared-import-refusals.ts` and asks one predicate of
+`module-export-resolution.ts`, `ModuleExports.mayRunBeforeItsImports`, which replaces `onImportCycle` (no second
+graph walk). The two new refusals sit in the identifier arm beside the written-binding refusal. One `ModuleExports` per
+program: `BuildIrProgramCallableBindingGraphInput` carries it (the private `CallableGraphInput` is gone).
+
+| # | finding | outcome |
+|---|---|---|
+| 1 | a function of an acyclic module R reads a leaf with no TDZ slot; a module on a cycle that imports R runs first and calls it (Node -97, branch 5; 7 cases) | fixed: refuse when the reader's module is on an import cycle **or is imported, directly or not, by a module on one** (`mayRunBeforeItsImports`). Sufficiency: outside that set a module's code runs only after its imports, because any caller of its function either imports it (so, with no cycle above it, evaluates after it) or got the function from code that ran after its imports. The coarser "any cycle in the program" rule refuses the same r1/r3 cases and the acyclic diamond equally, so the finer rule costs nothing in soundness |
+| 2a | `export default x` with `x` a namespace import, read through a default import: abort `"d" is not in scope` | fixed: refused, no namespace object (#8162) |
+| 2b | `d = 5` / `d++` on a default import: abort | fixed: refused (an import binding is immutable, a TypeError). A named import's write still aborts as on main (`write to immutable module binding k`); it is outside this change |
+| 3 | two `createModuleExports` per program | fixed: `buildIrProgramCallableBindingGraph` takes `moduleExports`; the driver passes its one instance, the ordinary pipeline and the tests build their own |
+| 4 | dual export choice in the call graph | comment names #8164 next to it |
+
+## Round 3 result (2026-12-19, branch = main `80b3ebe1a2` + this change, Node 24)
+
+Probes (`.tmp/rv3/h.mts`, `compileMulti` with the Prepared front door; abort bodies counted; base run against main
+`80b3ebe1a2` here). No case that matches Node on main fails to on the branch, except in the round-3 extra set below:
+
+| set | base (main) | branch |
+|---|---|---|
+| rv2 c1–c8 (77) | 37 ABRT, 9 DIFF, 6 OK, 25 REF | 0 ABRT, 3 DIFF, 15 OK, 59 REF |
+| rv3 r1 (9) | 7 ABRT, 1 DIFF, 1 REF | 0 ABRT, 1 DIFF, 2 OK, 6 REF |
+| rv3 r2 (40) | 26 ABRT, 2 DIFF, 5 OK, 7 REF | 0 ABRT, 0 DIFF, 16 OK, 24 REF |
+| rv3 r3 (19) | 15 ABRT, 2 DIFF, 1 OK, 1 REF | 0 ABRT, 1 DIFF, 11 OK, 7 REF |
+| round-3 extra (`.tmp/rv4/q.mts`, 11) | 8 ABRT, 3 OK | 1 ABRT, 2 OK, 8 REF |
+
+In the extra set, `import { k } from "./b.mjs"; export default k;` read through a default import answers 9 on main and
+refuses on the branch (the round-2 rule: an unread `export default` of an imported non-function may throw, so it is
+not inert); the one abort left is a named import's write, as on main.
+
+The remaining DIFF rows, none a wrong answer this change introduces:
+
+- `named-let-tdz-cycle` (rv2 c4), `offcycle-reader-named-let` (r1): a named import of a leaf `let`, Node -97, 5 on
+  main and branch alike: #8165, now planned on `mayRunBeforeItsImports`.
+- `dflt-tdz`, `dflt-tdz-ns` (rv2 c7): Node throws a ReferenceError at load; the branch throws at instantiation (the
+  harness labels it CRASH): the same observable throw.
+- `default-func-decl-live` (r3): a compile-time throw (`lacks its one exact typed body`), on main too.
+
+Checks:
+
+- `tests/issue-8093-prepared-import-binding-in-function-body.test.ts`: 24 tests (new: the off-cycle reader cases,
+  the entry on the cycle, `typeof d`, `R.g()` through a namespace, the acyclic diamond and self-import read as Node
+  does, the default-import write refusal, `export default <namespace import>`).
+- Nearby: `issue-3525-multi-prepared-callable-bindings`, `issue-3518-native-family-source-identity`,
+  `issue-8151-declaration-arguments-object`, `prepared-module-declaration-values`, `issue-7685`, `issue-3525` module
+  init, `issue-7500`, `issue-7829`, `prepared-module-literal-storage`: pass. `issue-7833` (generators) and `issue-8050`
+  (stack overflow) fail identically on main `80b3ebe1a2`.
+- test262 IR standalone, base main `80b3ebe1a2` vs branch, both run here: module-code + import + export (624 rows)
+  201 → 201, 0 pass → not-pass; ES5 sample (300 rows) 281 → 281, 0 changes.
+- `check:prepared-bytes`: 805 rows identical to main `80b3ebe1a2`. `check:ir-fallbacks`: OK. Ratchet chain: OK.

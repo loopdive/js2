@@ -42,16 +42,18 @@ export let k = 40;
 Root cause: `irOwnedScriptVarHome` (`src/ir/module-binding-script-var-home.ts`, the #7715 leaf rule, `ownsStartup`)
 gives a leaf's `let`/`const` a home with no TDZ slot, on the premise that a leaf's initializer runs before any
 importer can call back into it. An import cycle among other modules breaks that premise: a module on the cycle can run
-an importer's function before the leaf. #8093 refuses the namespace and default reads of such a home from a module on
-an import cycle (`prepared-import-refusals.ts`), but not the named import.
+an importer's function before the leaf. #8093 refuses the namespace and default reads of such a home from a module
+whose code may run before its imports (`prepared-import-refusals.ts`), but not the named import. Round 3 of the #8093
+review showed the reader need not be on the cycle: a module the cycle imports has its functions from link time, so a
+cycle module that runs first can call them (`.tmp/rv3/r1.mts` `offcycle-reader-named-let`: Node -97, branch 5).
 
 ## Implementation Plan
 
 - **Module.** `src/ir/prepared-import-refusals.ts`: extend the import-cycle rule (`holdsNoTdzSlot` +
-  `ModuleExports.onImportCycle`) to a named import's read, so a read of a leaf's non-function binding from a module
-  on an import cycle refuses at planning. Measure the test262 module-code sample for passes this refuses first.
+  `ModuleExports.mayRunBeforeItsImports`: a module on an import cycle or imported from one) to a named import's read,
+  so a read of a leaf's non-function binding from such a module refuses at planning. Measure the test262 module-code sample for passes this refuses first.
 - **Better, if the measurement shows losses:** give the leaf home its TDZ slot when any importer lies on a cycle
-  (`ownsStartup` asks `ModuleExports.onImportCycle` of the importers), so the read checks it instead of refusing.
+  (`ownsStartup` asks `ModuleExports.mayRunBeforeItsImports` of the importers), so the read checks it instead of refusing.
 - **Reuse / removed:** reuses the cycle census of `module-export-resolution.ts`; no second cycle computation.
 - **Code-quality acceptance:** one predicate for "a home with no TDZ slot", asked by both the refusal and the home
   choice.
