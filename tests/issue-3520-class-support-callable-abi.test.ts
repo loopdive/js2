@@ -10,7 +10,7 @@ import { canonicalProgramAbiCallableTypeContract } from "../src/codegen/program-
 import { compile } from "../src/index.js";
 import { irSupportFuncRef, irUnitCallableBindingId, irUnitFuncRef } from "../src/ir/callable-bindings.js";
 import { buildIrUnitInventory, type IrClassId } from "../src/ir/identity.js";
-import { compileIrPathFunctions } from "../src/ir-bridge/integration.js";
+import { compileIrPathFunctions } from "../src/legacy/ir-bridge/integration.js";
 import type { IrClassShape } from "../src/ir/nodes.js";
 import type { IrSelection } from "../src/ir/select.js";
 import { createEmptyModule } from "../src/ir/types.js";

@@ -34,7 +34,7 @@ import {
   requireValidPreparedCountedStringAppendReceipt,
 } from "../ir/counted-string-append-provenance.js";
 import type { IrSourceId, IrUnitId } from "../ir/identity.js";
-import type { IrIntegrationReport } from "../ir-bridge/integration-report.js";
+import type { IrIntegrationReport } from "../legacy/ir-bridge/integration-report.js";
 import { asVal } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import type { IrSelection } from "../ir/select.js";

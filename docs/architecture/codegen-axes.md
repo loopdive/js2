@@ -338,14 +338,18 @@ fallback budget (`pnpm run check:ir-fallbacks`).
 today they cannot: codegen, ir and frontend form one strongly-connected
 component of the value-import graph (697 files when it was first measured,
 2026-10-02), with 74 file-level edges from `src/ir/` into `src/codegen/`.
+Since #8178 (2026-12-19) those edges are gone: the glue that feeds IR bodies
+into the legacy compiler lives in `src/legacy/ir-bridge/`, `src/ir/` imports
+neither `src/codegen/` nor `src/legacy/`, and the Prepared path loads neither
+(`pnpm run check:prepared-closure`).
 `pnpm run check:import-cycles` (`scripts/check-import-cycles.mjs`, #6797)
 measures that graph and fails when the largest cycle, the number of cycles,
 or any two-way directory edge count grows; `-- --verbose` lists the cycle's
 files and every cross-directory edge, which is the cut list for the
 `ir -> codegen` work. `pnpm run check:flat-dir-budget` keeps the number of
 files directly in `src/codegen/` from growing, and `pnpm run
-check:ir-layering` counts every `src/ir/` import of `src/codegen/`,
-type-only ones included. All three run in CI's `quality` job.
+check:ir-layering` counts every `src/ir/` import of `src/codegen/` or
+`src/legacy/`, type-only ones included (0 since #8178). All three run in CI's `quality` job.
 
 The first two judge only the change-set: they compare HEAD with the PR's own
 base, so a PR never edits their baseline files. When growth is deliberate —

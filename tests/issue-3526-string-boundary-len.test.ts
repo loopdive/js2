@@ -497,7 +497,7 @@ export function clean(a: number, b: number): number { return a + b; }`,
 // (d) the attachment reads the MANIFEST, not the lane
 // --------------------------------------------------------------------------
 
-const INTEGRATION_PATH = join(dirname(fileURLToPath(import.meta.url)), "../src/ir-bridge/integration.ts");
+const INTEGRATION_PATH = join(dirname(fileURLToPath(import.meta.url)), "../src/legacy/ir-bridge/integration.ts");
 
 /**
  * A named function's source text in `integration.ts`, comments stripped.

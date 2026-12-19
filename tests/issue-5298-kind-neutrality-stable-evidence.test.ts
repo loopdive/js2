@@ -5,7 +5,7 @@
 // cited QUOTE is gone. What was brittle is what the baseline stored — every
 // surviving quote was persisted as `file:<current line>`, so R4's table
 // comparison diffed POSITIONS. Adding 14 comment lines to
-// `src/ir-bridge/integration.ts` (PR #5525) moved the `forof.string` quote from 7347
+// `src/ir/integration.ts` (PR #5525) moved the `forof.string` quote from 7347
 // to 7361 and turned `quality` red on a PR that changed no kind, no verdict and
 // no count.
 //
@@ -41,7 +41,7 @@ const TMP_ROOT = path.join(REPO, ".tmp");
 const KIND = "forof.string";
 const QUOTE_FILE = "src/ir/core/dialect/js.ts";
 const QUOTE = "Code-point extraction intent";
-const DRIFT_FILE = "src/ir-bridge/integration.ts";
+const DRIFT_FILE = "src/legacy/ir-bridge/integration.ts";
 const DRIFT_QUOTE = "__str_charAt_cp";
 
 let sandbox: string;
@@ -70,6 +70,7 @@ beforeAll(() => {
   sandbox = mkdtempSync(path.join(TMP_ROOT, "issue-5298-"));
   mkdirSync(path.join(sandbox, "scripts"), { recursive: true });
   cpSync(path.join(REPO, "src/ir"), path.join(sandbox, "src/ir"), { recursive: true });
+  cpSync(path.join(REPO, "src/legacy/ir-bridge"), path.join(sandbox, "src/legacy/ir-bridge"), { recursive: true });
   for (const f of [SCRIPT, BASELINE]) cpSync(path.join(REPO, f), path.join(sandbox, f));
 });
 

@@ -16,7 +16,7 @@
  * keeps the tail call).
  *
  * This pass restores parity by post-processing the assembled IR body. It runs in
- * the integration layer (`src/ir-bridge/integration.ts`) where the full module type
+ * the integration layer (`src/legacy/ir-bridge/integration.ts`) where the full module type
  * information is available, so it can apply the SAME guards as the legacy path:
  *
  *   - callee param count must equal the caller's param count (return_call needs

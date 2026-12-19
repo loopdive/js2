@@ -28,7 +28,7 @@ import { describe, expect, it } from "vitest";
 
 import { analyzeSource } from "../src/checker/index.js";
 import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { prepareSingleAwaitIrFunction } from "../src/ir-bridge/async-prepare.js";
+import { prepareSingleAwaitIrFunction } from "../src/legacy/ir-bridge/async-prepare.js";
 import {
   ASYNC_HOST_CAPABILITY_RECORDS,
   ASYNC_RUNTIME_FEATURES,

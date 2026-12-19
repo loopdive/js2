@@ -64,7 +64,7 @@ import {
   type IrType,
   type IrValueId,
 } from "../src/ir/index.js";
-import { makeDynamicLowering } from "../src/ir-bridge/integration.js";
+import { makeDynamicLowering } from "../src/legacy/ir-bridge/integration.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { FuncTypeDef, Instr, ValType } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

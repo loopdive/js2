@@ -263,7 +263,7 @@ function lowerAndRegister(ctx: CodegenContext, name: string, ir: IrFunction): nu
     },
     // -----------------------------------------------------------------
     // (#3256 Tier-1) String backend — native-strings mode only. Mirrors
-    // the corresponding makeResolver arms (src/ir-bridge/integration.ts), resolving
+    // the corresponding makeResolver arms (src/legacy/ir-bridge/integration.ts), resolving
     // helper indices by post-shift name scan at emission time; later import
     // shifts are repaired uniformly by reconcileNativeStrFinalizeShift,
     // exactly as for the hand-emitted sibling bodies.

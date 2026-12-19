@@ -68,6 +68,7 @@ beforeAll(() => {
   sandbox = mkdtempSync(path.join(root, "issue-3518-core-kind-"));
   mkdirSync(path.join(sandbox, "scripts"));
   cpSync(path.join(REPO, "src/ir"), path.join(sandbox, "src/ir"), { recursive: true });
+  cpSync(path.join(REPO, "src/legacy/ir-bridge"), path.join(sandbox, "src/legacy/ir-bridge"), { recursive: true });
   cpSync(path.join(REPO, SCRIPT), path.join(sandbox, SCRIPT));
 });
 

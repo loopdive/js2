@@ -19,7 +19,7 @@ import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/p
 import { prepareNumberFormatRuntimeSupport } from "../src/frontend/builtins/prepare-number-format.js";
 import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
-import * as oldGenerator from "../src/ir-bridge/generator-support.js";
+import * as oldGenerator from "../src/legacy/ir-bridge/generator-support.js";
 import * as generator from "../src/ir/runtime/generator-support.js";
 import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import { asBlockId, asValueId, type IrInstr } from "../src/ir/core/nodes.js";

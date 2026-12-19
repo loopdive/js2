@@ -15,8 +15,8 @@
 //
 // GATE SEMANTICS. Not a ratchet: the closure holds no forbidden module, and one that enters it FAILS. There is no
 // grant. A module both sides need moves below both (`src/shared/`, `src/ir/`), as #8176 did.
-//   FORBIDDEN            every module under `src/codegen/` and under `src/ir-bridge/` (the glue that feeds IR
-//                        bodies into the legacy compiler's context, #8178).
+//   FORBIDDEN            every module under `src/codegen/` and under `src/legacy/` (`legacy/ir-bridge` is the
+//                        glue that feeds IR bodies into the legacy compiler's context, #8178).
 //   `src/codegen-linear` the Linear backend is a sibling backend the Prepared Linear target uses on purpose, so
 //                        only the modules named in LINEAR_ALLOWED may be reached; a new one fails until it is
 //                        listed here with its reason, in the same reviewed change.
@@ -38,7 +38,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  */
 const ROOTS = ["compiler/ir-program-driver.ts", "compiler/ir-program-presentation.ts"];
 
-const FORBIDDEN_PREFIXES = ["codegen/", "ir-bridge/"];
+const FORBIDDEN_PREFIXES = ["codegen/", "legacy/"];
 
 /** The Linear backend modules the Prepared path may load, each with its reason. */
 const LINEAR_ALLOWED = new Map([
@@ -129,7 +129,7 @@ function main() {
   );
   for (const [importer, to] of entries) console.error(`  ${[...chain(reachedFrom, importer), to].join("\n    -> ")}`);
   console.error(
-    "Move what the path needs below both sides (src/shared/, src/ir/) instead of importing codegen. " +
+    "Move what the path needs below both sides (src/shared/, src/ir/) instead of importing the legacy compiler. " +
       "See the header of scripts/check-prepared-closure.mjs.",
   );
   process.exit(1);

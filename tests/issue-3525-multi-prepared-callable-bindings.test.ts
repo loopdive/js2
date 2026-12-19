@@ -15,10 +15,13 @@ import { moduleCallableAliasStructuralReferenceKey } from "../src/codegen/progra
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import { compileMulti } from "../src/index.js";
 import { buildIrUnitInventory, type IrUnitId } from "../src/ir/identity.js";
-import type { IrIntegrationReport } from "../src/ir-bridge/integration-report.js";
+import type { IrIntegrationReport } from "../src/legacy/ir-bridge/integration-report.js";
 import type { IrObservedOutcome } from "../src/ir/outcomes.js";
-import { compilePreparedProgramComponent, type IrIntegrationLoweringPlans } from "../src/ir-bridge/integration.js";
-import type { PendingPreparedProgramComponentReceipt } from "../src/ir-bridge/prepared-component-publication.js";
+import {
+  compilePreparedProgramComponent,
+  type IrIntegrationLoweringPlans,
+} from "../src/legacy/ir-bridge/integration.js";
+import type { PendingPreparedProgramComponentReceipt } from "../src/legacy/ir-bridge/prepared-component-publication.js";
 import {
   buildIrProgramCallableBindingGraph,
   IrProgramCallableBindingInvariantError,

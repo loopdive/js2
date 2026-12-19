@@ -12,7 +12,7 @@ import {
   serializeIrAsyncPlan,
 } from "../src/ir/async-plan.js";
 import { ASYNC_RUNTIME_FEATURES } from "../src/ir/async-runtime-providers.js";
-import { prepareSingleAwaitIrFunction } from "../src/ir-bridge/async-prepare.js";
+import { prepareSingleAwaitIrFunction } from "../src/legacy/ir-bridge/async-prepare.js";
 import {
   irCallableBindingKey,
   irSupportFuncRef,
@@ -20,7 +20,7 @@ import {
   irUnitFuncRef,
 } from "../src/ir/callable-bindings.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { exactPreparedUnitCallableBindingId } from "../src/ir-bridge/integration.js";
+import { exactPreparedUnitCallableBindingId } from "../src/legacy/ir-bridge/integration.js";
 import {
   asBlockId,
   asValueId,
@@ -34,7 +34,7 @@ import {
   derivePreparedComponentDependencies,
   type PreparedComponentAbiEntry,
 } from "../src/ir/prepared-component-dependencies.js";
-import { attachIrVecLayouts } from "../src/ir-bridge/vec-layout.js";
+import { attachIrVecLayouts } from "../src/legacy/ir-bridge/vec-layout.js";
 import { irSupportTypeRef, irTypeBindingKey } from "../src/ir/abi-bindings.js";
 import type { WasmFunction } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";

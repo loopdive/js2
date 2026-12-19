@@ -39,7 +39,7 @@ import { compile, type CompileResult, type IrObservedOutcome } from "../src/inde
 import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
 import { irImportFuncRef, irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
-import { attachIrGeneratorSupport } from "../src/ir-bridge/generator-support.js";
+import { attachIrGeneratorSupport } from "../src/legacy/ir-bridge/generator-support.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import {
   BOOLEAN_BOUNDARY_INTRINSIC_IDS,

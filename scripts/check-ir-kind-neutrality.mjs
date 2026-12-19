@@ -135,7 +135,7 @@
 // R2 is sound: it fails when a QUOTE is gone. The record used to be brittle in a
 // way R2 is not. Every surviving quote was persisted as `file:<current line>`,
 // and `declaredAt` as `file:<current line>` too, so the R4 table comparison
-// diffed POSITIONS. Adding 14 comment lines to `src/ir-bridge/integration.ts` (PR
+// diffed POSITIONS. Adding 14 comment lines to `src/ir/integration.ts` (PR
 // #5525) moved the `forof.string` quote from 7347 to 7361 and turned `quality`
 // red on a PR that changed no kind, no verdict and no count.
 //
@@ -667,7 +667,7 @@ const VERDICTS = {
       "splits one protocol across the boundary.",
     evidence: [
       { file: path.join(DIALECT_DIR, "js.ts"), quote: "Code-point extraction intent" },
-      { file: "src/ir-bridge/integration.ts", quote: "__str_charAt_cp" },
+      { file: "src/legacy/ir-bridge/integration.ts", quote: "__str_charAt_cp" },
     ],
   },
 

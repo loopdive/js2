@@ -68,7 +68,7 @@ function callCensus(input: Parameters<typeof runtimeCallables.prepareIrProgramRu
 
 // Preserve the established typed-program-source-free.mjs preparation exclusions.
 const ESTABLISHED_SOURCE_FREE_FORBIDDEN = [
-  /\/src\/(checker|frontend|codegen|codegen-linear|ir-bridge)\//,
+  /\/src\/(checker|frontend|codegen|codegen-linear|legacy)\//,
   /\/src\/(ts-api|compiler|index)\.[cm]?[jt]s$/,
   /\/src\/ir\/(from-ast|async-from-ast|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
   /\/src\/ir\/passes\/gvn\.[cm]?[jt]s$/,
@@ -458,7 +458,7 @@ describe("complete native family logical source preparation", () => {
     "../src/ts-api.ts",
     "../src/compiler.ts",
     "../src/compiler/ir-program-driver.ts",
-    "../src/ir-bridge/async-prepare.ts",
+    "../src/legacy/ir-bridge/async-prepare.ts",
     "../src/ir/program-middleend.ts",
     "../src/ir/passes/gvn.ts",
     "../node_modules/typescript/lib/typescript.js",

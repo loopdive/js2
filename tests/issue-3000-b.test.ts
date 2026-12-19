@@ -18,7 +18,7 @@
 //     is a void-tail property store, newly accepted by `isPhase1Tail` and
 //     lowered through the SAME `lowerPropertyAssignment` the non-tail path uses
 //     (select↔build parity).
-//   - Integration (`src/ir-bridge/integration.ts`): the Phase B member walk builds
+//   - Integration (`src/legacy/ir-bridge/integration.ts`): the Phase B member walk builds
 //     accessor declarations alongside methods, mapping to the legacy accessor
 //     funcMap key and forcing a void return for setters.
 //

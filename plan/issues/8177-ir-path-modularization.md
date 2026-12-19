@@ -39,7 +39,7 @@ Measured on 3cdc3d84 (2026-12-19):
    `src/codegen/` and gate the closure.
 2. Move the code only the ordinary pipeline uses out of `src/ir` (move, not rewrite).
    - a. [#8178](./8178-ir-bridge-out-of-src-ir.md): 36 files of glue into the legacy compiler move to
-     `src/ir-bridge/`.
+     `src/legacy/ir-bridge/`.
    - b. Extract what Prepared code uses out of `select.ts` and five smaller mixed files, then move them too.
 3. Move code only tests reach into an `experimental/` folder (lead decision: keep, do not delete).
 4. Group the flat `src/ir` files into sub-directories.

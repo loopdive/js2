@@ -18,7 +18,7 @@
 // `=1` remains accepted for explicit CI/probe runs.
 //
 // DESIGN NOTE — relation to the ratified L0 (adapter extraction): the #2956
-// spec's L0 splits `src/ir-bridge/integration.ts` into a backend-neutral core + an
+// spec's L0 splits `src/legacy/ir-bridge/integration.ts` into a backend-neutral core + an
 // `IrBackendIntegration` adapter. This driver deliberately does NOT touch
 // integration.ts: every primitive it calls (`planIrCompilation`,
 // `lowerFunctionAstToIr`, `verifyIrFunction`, `verifyIrBackendLegality`,

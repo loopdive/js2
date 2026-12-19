@@ -1035,7 +1035,7 @@ function inferExpr(
   // inert — a TS `this` parameter declares a real parameter with that text.)
   // The fnctor-graph satellite binds it to a per-owner instance atom so nested
   // reads (`this.pos - this.lineStart`) and bare-`this` arguments
-  // (`new Token(this)`) carry field facts; see src/ir-bridge/fnctor-method-edges.ts.
+  // (`new Token(this)`) carry field facts; see src/legacy/ir-bridge/fnctor-method-edges.ts.
   if (expr.kind === ts.SyntaxKind.ThisKeyword) return scope.get("<this>") ?? DYNAMIC;
   return DYNAMIC;
 }
@@ -1658,7 +1658,7 @@ function inferLegacyExpressionForTests(
 }
 
 // (#743) Shared propagation core for the flag-gated fnctor method-edge
-// satellite (src/ir-bridge/fnctor-method-edges.ts). The satellite runs a SECOND,
+// satellite (src/legacy/ir-bridge/fnctor-method-edges.ts). The satellite runs a SECOND,
 // self-contained fixpoint over prototype/static methods and function-expression
 // constructors — a population this module's `collectIndexedFunctionDeclarations`
 // deliberately excludes — and reuses the exact lattice rules so the two

@@ -5,7 +5,7 @@
 // Slice B promoted the typed `invariant` class. This slice adds the other half:
 // a typed `unsupported` code whose post-claim arm restates a predicate the
 // SELECTOR already evaluated. `class-member-unsupported` at `build` is the one
-// promoted code — its only post-claim site (src/ir-bridge/integration.ts, the
+// promoted code — its only post-claim site (src/legacy/ir-bridge/integration.ts, the
 // `isCtorMember` arm) demotes when `collectIrClassInstanceInitializers` returns
 // undefined, and the selector refuses the claim on that exact same helper
 // returning undefined (`constructorFieldInitializersAreIrSafe`,

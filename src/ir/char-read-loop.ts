@@ -50,7 +50,7 @@
  * Everything here is a pure AST query plus a small record; the emission side
  * (preheader hoist + read sites) lives in `ir/from-ast.ts`, and the
  * backend-specific helper names / ValTypes come from the resolver's
- * `charReadPlan()` (implemented in `ir/integration.ts`) — from-ast reads no
+ * `charReadPlan()` (implemented in `legacy/ir-bridge/integration.ts`) — from-ast reads no
  * `nativeStrings`, per the #2955 discipline.
  */
 import { ts } from "../ts-api.js";

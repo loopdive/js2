@@ -11,7 +11,7 @@ import {
 } from "../src/codegen/ir-timer-shim-planning.js";
 import { preparedIrBodyRouting, type IrExactBodyClaim } from "../src/codegen/ir-overlay-safety.js";
 import type { IrUnitId } from "../src/ir/identity.js";
-import type { IrIntegrationReport, IrIntegrationTerminalEvidence } from "../src/ir-bridge/integration.js";
+import type { IrIntegrationReport, IrIntegrationTerminalEvidence } from "../src/legacy/ir-bridge/integration.js";
 import type { IrUnsupportedCode } from "../src/ir/outcomes.js";
 
 const ASYNC_SOURCE = readFileSync(new URL("../website/playground/examples/js/async.ts", import.meta.url), "utf8");

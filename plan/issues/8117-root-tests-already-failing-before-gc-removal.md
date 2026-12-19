@@ -152,7 +152,7 @@ Drop the `it.fails` with each fix.
 
 ## Added 2026-12-19 by #8178
 
-36 more cases in 11 files, red on main `400258b4` (Node 22, 2026-12-19) and found when the bridge move
+50 more cases in 14 files, red on main `400258b4` (Node 22, 2026-12-19) and found when the bridge move
 ([#8178](./8178-ir-bridge-out-of-src-ir.md)) repointed their imports. Most pin the host lane that left main with
 #8057. Same marking, same plan.
 
@@ -167,3 +167,6 @@ Drop the `it.fails` with each fix.
 - `tests/issue-3526-string-boundary-len.test.ts` (3)
 - `tests/issue-4102-program-abi-closure-support.test.ts` (1)
 - `tests/issue-4486.test.ts` (8, four of them rows of one loop)
+- `tests/issue-3518-native-string-number-resources.test.ts` (10, eight of them rows of one `each`)
+- `tests/issue-3521-r2-withdrawal-multi-source.test.ts` (1)
+- `tests/issue-3526-string-boundary-schema.test.ts` (3)

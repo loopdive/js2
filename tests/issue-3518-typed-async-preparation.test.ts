@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import * as legacy from "../src/ir-bridge/async-prepare.js";
+import * as legacy from "../src/legacy/ir-bridge/async-prepare.js";
 import * as canonical from "../src/ir/async-prepare-ir.js";
 import { verifyIrAsyncPlan } from "../src/ir/async-plan.js";
 import { prepareWholeProgramAsyncFunctions } from "../src/ir/runtime-program-producers.js";
@@ -228,7 +228,7 @@ describe("IR-only async preparation extraction", () => {
     const script = `
       import assert from 'node:assert/strict';
       import { registerHooks } from 'node:module';
-      const blocked = ['/src/ts-api.ts', '/src/ir/identity.ts', '/src/ir/from-ast.ts', '/src/ir-bridge/async-prepare.ts', '/src/ir/passes/gvn.ts'];
+      const blocked = ['/src/ts-api.ts', '/src/ir/identity.ts', '/src/ir/from-ast.ts', '/src/legacy/ir-bridge/async-prepare.ts', '/src/ir/passes/gvn.ts'];
       registerHooks({ resolve(specifier, context, next) {
         const result = next(specifier, context);
         if (blocked.some(path => result.url.endsWith(path)) || result.url.includes('/src/checker/') || result.url.includes('/src/codegen/')) throw Error('blocked source service: ' + result.url);

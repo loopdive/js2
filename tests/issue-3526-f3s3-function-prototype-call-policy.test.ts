@@ -47,7 +47,7 @@ import {
 } from "../src/ir/runtime-manifest.js";
 import { FUNCTION_PROTOTYPE_CALL_HELPER } from "../src/codegen/function-prototype-callable.js";
 
-const INTEGRATION_SOURCE = readFileSync(new URL("../src/ir-bridge/integration.ts", import.meta.url), "utf8");
+const INTEGRATION_SOURCE = readFileSync(new URL("../src/legacy/ir-bridge/integration.ts", import.meta.url), "utf8");
 
 const FEATURE = FUNCTION_PROTOTYPE_CALL_RUNTIME_FEATURES[0];
 const NATIVE: FunctionPrototypeCallPolicy = { call: "native" };

@@ -3,7 +3,7 @@
 // #4486 — the prepared-vector registry's element-kind refusal is a CAPABILITY
 // GAP, not a producer-promise violation, and must demote to the legacy body.
 //
-// `prepareIrVectorSupport` (src/ir-bridge/prepared-vector-support.ts) resolves each
+// `prepareIrVectorSupport` (src/legacy/ir-bridge/prepared-vector-support.ts) resolves each
 // logical `vec<T>` to a physical layout and accepts exactly three element
 // ValTypes: f64, i32, externref. Anything else was refused with a plain
 // `Error`, so `classifyIrFailure` bucketed it as the untyped
@@ -78,24 +78,23 @@ describe("#4486 A — nested-vec refusal is a typed demote, not an invariant", (
   // — one carrier, one verdict. `Uint8Array[]` matters as it did before: it is
   // not a nested plain array (its element is a `vec<f64>` carrier), so neither
   // the defect nor the fix was ever specific to `vec<externref>`.
-  const CARRIED_NESTINGS: Array<{ name: string; type: string }> = [
+  // (#8117) `failsOnMain` rows already failed on main before this file was touched (#8178 only repoints its
+  // imports): expected to fail until triaged.
+  const CARRIED_NESTINGS: Array<{ name: string; type: string; failsOnMain?: true }> = [
     // Reached the registry arm and HARD-FAILED before #4486; demoted after it.
-    { name: "string[][]", type: "string[][]" },
-    { name: "Array<Array<string>>", type: "Array<Array<string>>" },
-    { name: "string[][][]", type: "string[][][]" },
+    { name: "string[][]", type: "string[][]", failsOnMain: true },
+    { name: "Array<Array<string>>", type: "Array<Array<string>>", failsOnMain: true },
+    { name: "string[][][]", type: "string[][][]", failsOnMain: true },
     { name: "any[][]", type: "any[][]" },
     { name: "unknown[][]", type: "unknown[][]" },
-    { name: "Uint8Array[]", type: "Uint8Array[]" },
+    { name: "Uint8Array[]", type: "Uint8Array[]", failsOnMain: true },
     // Refused a layer earlier, in `resolvePositionType`, and soft throughout.
     { name: "number[][]", type: "number[][]" },
     { name: "boolean[][]", type: "boolean[][]" },
   ];
 
   for (const c of CARRIED_NESTINGS) {
-    // (#8117) Four of these already failed on main before this file was touched (#8178 only repoints its imports):
-    // expected to fail until triaged.
-    const failsOnMain = ["string[][]", "Array<Array<string>>", "string[][][]", "Uint8Array[]"].includes(c.name);
-    (failsOnMain ? it.fails : it)(`${c.name} emits an IR body (#5166 carrier)`, async () => {
+    (c.failsOnMain ? it.fails : it)(`${c.name} emits an IR body (#5166 carrier)`, async () => {
       const { result, outcome } = await outcomeForF(`
         function f(rows: ${c.type}): number {
           let n = 0;

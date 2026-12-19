@@ -18,7 +18,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { compile, type CompileOptions, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { r2WithdrawalOf, type IrR2Withdrawal } from "../src/ir/r2-withdrawal.js";
+import { r2WithdrawalOf, type IrR2Withdrawal } from "../src/legacy/ir-bridge/r2-withdrawal.js";
 import { buildImports } from "../src/runtime.js";
 
 // Register the low-level codegen delegates used by the compile paths below.

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { PreparedAsyncAwaitSite } from "../ir/async-from-ast.js";
-import { isSingleAwaitReturnAsyncCandidate } from "../ir-bridge/async-prepare.js";
+import { isSingleAwaitReturnAsyncCandidate } from "../legacy/ir-bridge/async-prepare.js";
 import {
   IR_ASYNC_CLOCK_SNAPSHOT_FN,
   IR_ASYNC_CONSOLE_LOG_STRING_FN,
