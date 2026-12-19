@@ -6,6 +6,7 @@
 // is a held value. Node runs the same source with TZ=UTC. Each compile takes seconds, so the sub-checks are batched.
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 600_000;
@@ -78,6 +79,38 @@ it(
       "var s = Date();",
       runnerOptions(),
       "Date called as a function needs Date.prototype.toString",
+    );
+  },
+  SLOW,
+);
+
+it(
+  "an own method named like a Date getter stays the program's own; primitives construct by ToNumber",
+  async () =>
+    agrees(`var o = { getYear: function () { return 3; }, getDay: function (a) { return a; },
+  setYear: function (y) { return y + 1; }, getMonth: function () { return 4; } };
+var f = o.getMonth;
+var d = new Date(0);
+var parts = [o.getYear(), o.getDay(7), o.setYear(1), f.call(o), d.getYear(), typeof d.getDay,
+  Date.prototype.getDay === d.getDay, "getHours" in Date.prototype];
+parts.push(new Date(undefined).getTime(), new Date(null).getTime(), new Date(true).getTime());
+var out = parts.join(",");`),
+  SLOW,
+);
+
+it(
+  "the frozen clock is standalone-only: a WASI Prepared program never reads +0 for the current time",
+  async () => {
+    // The Date legalization runs only on the wasmgc standalone native dynamic lane. A WASI program reading the clock
+    // refuses instead (legacy WASI reads `clock_time_get`), so a busy-wait on Date.now() cannot spin on +0. If WASI
+    // gains the dynamic lane, this fails: give it a real clock (#8062) or the abort, not the frozen time.
+    const result = await compileAfterRpc("var start = Date.now(); var spent = Date.now() - start;", {
+      ...runnerOptions(),
+      target: "wasi",
+    });
+    expect(result.success).toBe(false);
+    expect(result.errors.map((error) => error.message)).toContain(
+      'ir/from-ast: identifier "Date" is not in scope in <module-init>',
     );
   },
   SLOW,

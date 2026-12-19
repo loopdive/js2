@@ -27,7 +27,9 @@ import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-t
 
 /**
  * (#8154) A native program holds no clock capability (#8062): its current time is frozen at the epoch, as the
- * standalone async clock's (`async.native.clock-zero`). `new Date()` and `Date.now()` read it.
+ * standalone async clock's (`async.native.clock-zero`). `new Date()` and `Date.now()` read it. Standalone-only policy
+ * until #8062: this legalization runs only on the native dynamic lane (`nativeDynamicLane`: wasmgc standalone), so a
+ * WASI program, whose legacy Date reads `clock_time_get`, never gets the frozen time.
  */
 const FROZEN_CLOCK_TIME = 0;
 /** `Date()` answers the current time's `Date.prototype.toString`, which the realm does not format yet. */
@@ -215,7 +217,12 @@ function getterValue(
  * 0-99 mapping is `js.object.date-utc`'s own MakeFullYear) and the time's other fields, or, for an invalid time, which
  * counts as +0, `Date.UTC`'s defaults. The stored, clipped time into `result`.
  */
-function setYear(b: ObjectStaticBuilders, { instr, receiver, args }: BuiltinCall, time: IrValueId, result: IrValueId) {
+function setYear(
+  b: ObjectStaticBuilders,
+  { instr, receiver, args }: BuiltinCall,
+  time: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
   const [coerce, year] = coercedArgument(b, instr, args[0]);
   const [valid, updated] = [b.fresh(), b.fresh()];
   const fieldsOf = (parts: (part: IrValueId, index: number) => IrInstr[]) => (r: IrValueId) => {

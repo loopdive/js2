@@ -17,7 +17,7 @@ interface CalendarDefinition {
 // gives `-9899/10000 = 0` and `-9899%100 = -99`). Spec years run from about
 // -271821 to 275760 (§21.4.1.1), so negative years are reachable.
 //
-// The fix is floor semantics: `year = floor(packed/10000)` and
+// The decode therefore floors: `year = floor(packed/10000)` and
 // `mmdd = packed - year*10000` (guaranteed in [101, 1231]); `month = mmdd/100`,
 // `day = mmdd%100`. These emitters produce that decode given `packed` already
 // on the stack (consumed) and write the requested field. They assume the value
@@ -69,6 +69,7 @@ export function emitPackedMmdd(out: Instr[], tmpLocal: number, yearTmp: number):
     { op: "i64.sub" },
   );
 }
+
 /** Howard Hinnant civil_from_days on days since the epoch: `year * 10000 + month * 100 + day` (month 1-12). */
 export function buildDateCivilFromDays(): CalendarDefinition {
   const body: Instr[] = [];

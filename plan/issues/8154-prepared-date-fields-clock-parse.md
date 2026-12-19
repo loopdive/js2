@@ -4,7 +4,7 @@ title: "Prepared IR path: Date.prototype component getters, Annex B getYear/setY
 status: done
 assignee: ttraenkler/date
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-19
 completed: 2026-12-18
 priority: high
 horizon: s
@@ -56,7 +56,7 @@ Measured yield (family list `.tmp/family.txt`, 35 files, base 8fabe1580): see Re
 - **Reuse, no second Date implementation:** the civil-from-days body and the packed-year/month-day decode move from
   `src/codegen/expressions/builtins.ts` into `src/runtime/wasmgc/values/date-calendar-bodies.ts`; the legacy helper
   and the Prepared runtime build the same body (legacy output unchanged: same instructions, same locals).
-- **Clock:** a native program holds no clock capability (#8062), so its time is frozen at the epoch, the same policy
+- **Clock (standalone-only policy until #8062):** a native standalone program holds no clock capability (#8062), so its time is frozen at the epoch, the same policy
   as the standalone async clock (`async.native.clock-zero`): `new Date()` creates time +0, `Date.now()` answers +0.
   `Date()` (call form) stays an abort, renamed to what it lacks (`Date.prototype.toString`).
 - **Date.parse as a value:** `parse` joins %Date%'s identity row and its selector is appended (no earlier selector
@@ -68,7 +68,26 @@ Measured yield (family list `.tmp/family.txt`, 35 files, base 8fabe1580): see Re
 
 ## Result
 
-See the lane report (branch `claude/es5-ir-date-realm`): family 35 files on 8fabe1580, base 0 pass → branch 19
-pass. Remaining gaps: for-in / delete over the identity-only %Date.prototype% / %Date% (needs @@toPrimitive modelled
+Measured with `scripts/ir-census/prepared-census.mts --harness real --jobs 1`, family list `.tmp/family.txt` (35 ES5
+files), base main 8fabe1580 vs branch head 87d60cda7 (2026-12-18): **0 → 19 pass**. ES5 guard (1500 files) and
+ES2015 guard (600 files): 0 reproducible losses. Re-measured after the review fixes and the merge of main: see
+`## Review`.
+
+Remaining gaps: for-in / delete over the identity-only %Date.prototype% / %Date% (needs @@toPrimitive modelled
 and the prototype's methods held whole), Date string parsing (`new Date(string)`, `new Date({})`, `Date.parse`),
 `Date()` / `Date.prototype.toString` formatting, `Date.bind`, and a clock capability (#8062).
+
+## Review
+
+Adversarial review (fresh context, 2026-12-18): verdict **ready**, with these findings.
+
+| finding | resolution |
+| --- | --- |
+| should-fix: the frozen clock applies to every target, but legacy `--target wasi` reads `clock_time_get`; a Prepared WASI busy-wait would hang | Rebutted with evidence, documented. The Date legalization (`dynamic-date.ts`) runs only on the native dynamic lane (`nativeDynamicLane` in `source-dynamic-contracts.ts`: wasmgc + standalone). A Prepared WASI compile of `Date.now()` refuses at the front end (`identifier "Date" is not in scope`), so no WASI program reads +0. A target test inside `dynamic-date.ts` would be a branch for a case that cannot occur; the IR backend has no WASI clock import, and none is added. The comment on `FROZEN_CLOCK_TIME` and the plan state the freeze is standalone-only policy until #8062. A test row pins the WASI refusal as a tripwire: if WASI gains the dynamic lane it fails, and the clock policy must be revisited then. |
+| nit: `setYear` has no return type | Fixed: `IrInstr[]`. |
+| nit: blank line missing before `buildDateCivilFromDays`; narrating comment | Fixed: blank line; "The fix is floor semantics" reworded to state the decode. |
+| nit: Result pointed at the lane report | Fixed: numbers inline with run and heads. |
+| author's note: a Date reaching ToPrimitive aborts with the array message | Left: PR #8250 (branch `claude/es5-ir-builtin-values`) replaces that exact constant in `dynamic-value-chains.ts` with a Date message; changing it here would conflict. |
+
+The reviewer's probes (`.tmp/review/`) all passed; the ones not already covered (own methods named like Date
+getters, primitive construction) are added to `tests/issue-8154-prepared-date-fields.test.ts`.
