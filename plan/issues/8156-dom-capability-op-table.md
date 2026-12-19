@@ -83,5 +83,7 @@ the registry entries already read the contract lists.
   - fail on both, with the same 42 failing tests (they compile with `target: "gc"` or read a missing `test262/`
     checkout): `issue-4576-standalone-dom-builtins` 14, `issue-2856-calendar-residuals` 16, `dom-containment` 4,
     `issue-4577-standalone-clock-capability` 2, `issue-7091-ir-platform-externs` 2, `issue-4398-capability-registry` 4.
-- Dead code noticed, left alone: `requiresExactDomCapabilityAdapter` still has the gc/ambient-js branch. Open PR
-  #8244 (JS-host removal slice 4f) deletes it.
+- After merging main `28c06ec805` (JS-host removal slice 4f landed, which edits the contract and the registry):
+  the Calendar binaries and the adapter manifest equal a build of that main, `check:prepared-bytes` equals that
+  main's, and `issue-4398-capability-registry` (22/22) and `issue-4577-standalone-clock-capability` (23/23) now
+  pass on both, with the DOM tests above still passing.
