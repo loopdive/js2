@@ -43,7 +43,11 @@ import { PreparedIrProgramInvariantError } from "./program/errors.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import { sourceCallableUnit, type FunctionValueGlobal } from "./function-declaration-values.js";
 import { isClassMemberDeclaration } from "./class-values.js";
-import { literalFunctionDeclaration, type LiteralDynamicCodeReceipt } from "./literal-dynamic-code.js";
+import {
+  isLiteralFunctionSite,
+  literalFunctionDeclaration,
+  type LiteralDynamicCodeReceipt,
+} from "./literal-dynamic-code.js";
 import type { SourceClosureInvocationPlan } from "./source-closure-invocation.js";
 import { prepareOrdinaryObjectAccessResolver } from "../frontend/builtins/prepare-ordinary-object-access.js";
 import { prepareConversionResolvers } from "../frontend/builtins/prepare-number-conversion.js";
@@ -98,6 +102,7 @@ export interface SourceUnitLowering {
     LiteralDynamicCodeReceipt,
     | "evalCalls"
     | "syntaxErrorEvalSites"
+    | "syntaxErrorFunctionSites"
     | "functionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
@@ -221,7 +226,11 @@ function lowerUnitOnce(
         })),
       };
     },
-    literalEvalThrows: (call) => lowering.literalCode.syntaxErrorEvalSites.has(call),
+    literalSyntaxError: (site) => {
+      const { syntaxErrorEvalSites, syntaxErrorFunctionSites } = lowering.literalCode;
+      if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
+      return syntaxErrorFunctionSites.has(site) ? "Invalid function source" : undefined;
+    },
     literalFunctionUnit: (site) => {
       const source = lowering.literalCode.functionSites.get(site);
       return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
@@ -313,11 +322,13 @@ function lowerUnitOnce(
     [lowered.main, ...lowered.lifted],
     refusalOwners(lowering, abortBodies),
     (call) =>
-      [resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
-        (plan) => plan?.(call) === true,
-      ) ||
-      resolver.preparedParseCall?.(call) !== undefined ||
-      (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true),
+      isLiteralFunctionSite(lowering.literalCode, call) ||
+      (ts.isCallExpression(call) &&
+        ([resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
+          (plan) => plan?.(call) === true,
+        ) ||
+          resolver.preparedParseCall?.(call) !== undefined ||
+          (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
   );
   return { lowered, functions };
 }

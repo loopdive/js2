@@ -452,14 +452,15 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly codeStrictness: CodeStrictness;
   /**
    * {@link legalizeSourceDynamicValues} for the functions lowered from `roots`. `converts` names an admitted conversion
-   * call (#7354 T `isNaN(v)`, #7350 B3a `Number(v)`, `String(v)`, `Boolean(v)`): it converts its arguments itself, so an
-   * argument has no implicit flow into its parameter, and its value is the conversion's primitive, never dynamic.
+   * call (#7354 T `isNaN(v)`, #7350 B3a `Number(v)`, `String(v)`, `Boolean(v)`) or (#8141) a literal `Function` site,
+   * whose pieces the compile converts: it converts its arguments itself, so an argument has no implicit flow into its
+   * parameter, and its value is the conversion's primitive or a fresh function object, never dynamic.
    */
   readonly legalize: (
     roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
     functions: readonly IrFunction[],
     owners: RefusalOwners,
-    converts: (call: ts.CallExpression) => boolean,
+    converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
   ) => readonly IrFunction[];
   /**
    * (#7777) {@link legalize} for a derived function a pass made after lowering: it is lowered from no source, so
@@ -921,17 +922,19 @@ function refuseImplicitDynamicFlows(
   carries: Carries,
   aborted: RefusalOwners["aborted"],
   globals: RealmGlobals,
-  converts: (call: ts.CallExpression) => boolean,
+  converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
   landingReturns: ReadonlySet<ts.SignatureDeclaration>,
 ): void {
   const any = checker.getAnyType();
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
-    const converted = ts.isCallExpression(node.parent) && node.parent.expression !== node && converts(node.parent);
+    const { parent } = node;
+    const converted =
+      (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression !== node && converts(parent);
     const exempt = (e: ts.Expression) =>
       passedOn(e) ||
       converted ||
-      (ts.isCallExpression(e) && converts(e)) ||
+      ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
       isTypedByAssignmentPattern(e);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
@@ -1094,7 +1097,7 @@ function legalizeSourceDynamicValues(
   allocations: AllocSiteRegistry,
   program: LegalizationProgram,
   owners: RefusalOwners,
-  converts: (call: ts.CallExpression) => boolean,
+  converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
 ): readonly IrFunction[] {
   const roots = "kind" in declaration ? [declaration] : declaration;
   if (!nativeDynamicLane(policy)) return functions;

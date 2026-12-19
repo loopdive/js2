@@ -5,6 +5,9 @@
  * that converts often. A site now calls the variant's helper symbol, and the program holds one function per variant
  * its sites call (`src/ir/to-primitive-helpers.ts`), whose body the dynamic-value legalization writes as the algorithm.
  */
+import { irRuntimeFuncRef } from "../core/callable-bindings.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 
 /**
@@ -40,8 +43,39 @@ export const toPrimitiveHelper = ({ receiver, hint }: ToPrimitiveVariant): strin
 /** Convert the program's remaining kinds after the primitive unbox test. */
 export const NUMBER_FALLBACK_HELPER = "__ir_to_number_slow";
 
+/**
+ * (#8142) §23.1.3.36 Array.prototype.toString of an object, which OrdinaryToPrimitive of an array reaches: its join
+ * loop is shared as the variants are (`dynamic-array-join.ts`).
+ */
+export const ARRAY_TO_STRING_HELPER = "__ir_array_to_string";
+
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
 /** The variant a helper symbol converts by, if it is one. */
 export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant | undefined =>
   VARIANT_OF_HELPER.get(symbol);
+
+/**
+ * The shared function a helper symbol names, if it names one: the function's name, and whether it answers a Number
+ * (ToNumber's slow arms) rather than a carrier.
+ */
+export function sharedConversionFunction(
+  symbol: string,
+): { readonly name: string; readonly number: boolean } | undefined {
+  if (symbol === NUMBER_FALLBACK_HELPER) return { name: "__to_number_slow", number: true };
+  if (symbol === ARRAY_TO_STRING_HELPER) return { name: "__array_to_string", number: false };
+  const variant = VARIANT_OF_HELPER.get(symbol);
+  return variant && { name: toPrimitiveName(variant), number: false };
+}
+
+/** A conversion site's call of the shared helper `symbol` on `value`, into `result` of `resultType`. */
+export function sharedConversionCall(
+  instr: IrInstr,
+  symbol: string,
+  value: IrValueId,
+  result: IrValueId,
+  resultType: IrType,
+): IrInstr {
+  const site = instr.site === undefined ? {} : { site: instr.site };
+  return { kind: "call", target: irRuntimeFuncRef(symbol), args: [value], result, resultType, ...site };
+}
