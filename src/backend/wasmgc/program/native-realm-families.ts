@@ -113,7 +113,7 @@ export const isRootMethod = (heldRows: readonly NativeRealmIntrinsic[], row: Nat
  * (#7580) Whether the realm holds one of the properties the held row `row` fixes (`NativeRealmIntrinsic.fixed`) or
  * (#8150) guards (`NativeRealmIntrinsic.guarded`).
  */
-export const holdsMarkedProperty = (row: NativeRealmIntrinsic, mark: "fixed" | "guarded" = "fixed"): boolean =>
+export const holdsMarkedProperty = (row: NativeRealmIntrinsic, mark: "fixed" | "guarded"): boolean =>
   row.properties.some(({ key }) => key.kind === "string" && row[mark]?.includes(key.value));
 
 /**
@@ -144,7 +144,7 @@ export function familyObjects(
       ...(row.id === GLOBAL_OBJECT_ID && globalEnumeration ? { globalEnumeration } : {}),
       ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
-      ...(holdsMarkedProperty(row) ? { fixed: true as const } : {}),
+      ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
       ...(holdsMarkedProperty(row, "guarded") ? { guarded: true as const } : {}),
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));

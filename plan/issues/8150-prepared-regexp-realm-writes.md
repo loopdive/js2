@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-18
 assignee: ttraenkler/regexp
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-19
 priority: high
 horizon: s
 feasibility: medium
@@ -17,9 +17,10 @@ goal: ir-full-coverage
 sprint: current
 related: [7699, 7739, 7807, 7826, 8045, 8138, 7354]
 loc-budget-allow:
-  # 2026-12-18 (#8150): +8 lines in the catalog: the `guarded` field's doc (the `fixed` doc shrinks by the RegExp
-  # clause it loses) and the two-line comment on %RegExp%'s whole row. Both are row data the catalog owns; moving
-  # `regexpRows` out needs the catalog's private row builders exported (same constraint as #8136's grant).
+  # 2026-12-18 (#8150): the `guarded` field's doc (the `fixed` doc shrinks by the RegExp clause it loses) and the
+  # comment on %RegExp%'s whole row; 2026-12-19 (review fix): the legacy RegExp statics' rows (~25 lines, the list
+  # and its getter/setter rows). All are row data the catalog owns; moving `regexpRows` out needs the catalog's
+  # private row builders exported (same constraint as #8136's grant).
   - src/runtime/contracts/native-realm-catalog.ts
 ---
 
@@ -83,5 +84,42 @@ Tests that pinned the old abort-at-write now pin the new behaviour: `issue-7826-
 `prepared-regexp-match-protocol` (a replaced `exec` is called by `match`, agreeing with node),
 `issue-7739-identity-only-named-abort` (the "new key on RegExp.prototype aborts" row is gone).
 
+Re-measured after the review fixes (2026-12-19, `--jobs 1`): family 45 files still **9 pass** (same files); ES5
+guard 1500 files vs `main.jsonl`: 0 lost (28 gained); ES2015 guard 600 files vs `es2015-base600.jsonl`: 0 lost (34
+gained).
+
 Known wording debt: the site abort after a prototype write keeps the detail "on a RegExp with an own property
-besides lastIndex" (changing the string would change every split/replace program's bytes).
+besides lastIndex" (changing the string would change every split/replace program's bytes); the test pins the abort,
+not the wording.
+
+Legacy RegExp statics (review fix): `RegExp.$1`-`$9`, `input`/`$_`, `lastMatch`/`$&`, `lastParen`/`$+`,
+`leftContext`/`` $` ``, `rightContext`/`$'` (legacy RegExp features proposal, which V8 ships) are catalog accessors of
+%RegExp% whose getters (and `input`/`$_` setters) are unavailable functions. A named read pins and calls the getter,
+which aborts; a computed read of an unpinned one is `js.object.unheld`'s abort; `hasOwnProperty`/descriptor reads by a
+spelled key answer as node does. Base refused `RegExp.$1` at compile time; the first fix commit read `undefined`.
+
+Size: proving program row 73 (`function k() { return /a/; } k();`, `scripts/prepared-byte-identity.mts` fixtures,
+measured 2026-12-19 with `provingOutcome`): base `8fabe1580` 36,193 bytes; first commit `b791aece8` 36,042 (smaller:
+%RegExp% lost its identity-only abort dispatch); this fix 36,873 (+680 over base: the legacy keys' literal texts that
+every program holding %RegExp% carries). The other 804 programs are byte-identical to `b791aece8` (and so to base).
+
+## Review
+
+Adversarial review of `b791aece8`, verdict "ready after fixes". Each finding and its resolution:
+
+1. *should-fix: once %RegExp% is whole, `RegExp.$1` / `RegExp.input` read `undefined` where base refused.* Fixed: the
+   legacy statics are known-but-unmodelled accessors (see Result); `propertyFunctions`
+   (`native-realm-requirements.ts`) pins an accessor's functions by a spelled key like a method's, and
+   `pinnedMembers` keeps a named constructor's statics when no prototype is reached. Comment now cites the legacy
+   RegExp features proposal. Test case "legacy statics are known but unmodelled".
+2. *should-fix duplication: `holdsGuardedObject` copied `holdsMarked`.* Fixed: `holdsMarked` takes
+   `"identityOnly" | "fixed" | "guarded"`; the copy is gone.
+3. *should-fix: the partial-prototype test existed twice (`enumeratesStoredKeys` vs `partialObjectShapes`).* Fixed:
+   both read `partialShape(row)` (`native-builtin-functions.ts`), so `storedOwnKeys` is reserved exactly where some
+   shape is not whole.
+4. *nit: `__realm_regexp_global` answered "not global" for any non-RegExp.* Fixed: it compares the argument with the
+   guard's %RegExp.prototype% (`ref.eq`) and keeps the cast, so a wrong caller traps.
+5. *nit: default `mark = "fixed"`.* Fixed: both callers pass the mark.
+6. *nit: the test pinned the misleading abort wording.* Fixed: it pins the abort without the detail (wording kept:
+   changing it changes every split/replace program's bytes).
+

@@ -66,14 +66,12 @@ export function entryField(
 /** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */
 export const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
   d.objects.some((object) => object.identityOnly);
-/** Whether the realm holds an entry or (#7609, #7826) an object carrying the catalog mark `mark`. */
-const holdsMarked = (
-  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects">,
-  mark: "identityOnly" | "fixed",
-): boolean => [...d.entries, ...d.objects].some((row) => row[mark]);
-/** (#8150) Whether the realm holds an object the RegExp VM relies on (`NativeRealmIntrinsic.guarded`). */
-const holdsGuardedObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
-  d.objects.some((object) => object.guarded);
+type CatalogMark = "identityOnly" | "fixed" | "guarded";
+/** Whether the realm holds an entry or (#7609, #7826) an object carrying the catalog mark `mark` ((#8150) objects only: `guarded`). */
+const holdsMarked = (d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects">, mark: CatalogMark): boolean => {
+  const rows: readonly { readonly [Mark in CatalogMark]?: unknown }[] = [...d.entries, ...d.objects];
+  return rows.some((row) => row[mark]);
+};
 /** (#7350 B3a) Whether the realm holds an entry or (#7609) an object the catalog models only as an identity. */
 const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean => holdsMarked(d, "identityOnly");
 /** The run-time abort where the object `storage` pushes (a `$Object`) carries the mark `flag`. */
@@ -103,7 +101,7 @@ export const beforeEffectiveWrite = (
   ...(holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : []),
-  ...(holdsGuardedObject(d)
+  ...(holdsMarked(d, "guarded")
     ? clearObjectFlag(d.objectTypeIdx, [...storage, { op: "extern.convert_any" }], BUILTIN_GUARDED_FLAG)
     : []),
 ];

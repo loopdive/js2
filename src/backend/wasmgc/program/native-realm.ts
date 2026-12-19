@@ -413,7 +413,7 @@ function beginRealm(
       aliases: row.aliases,
       ...(properties.length > 0 ? { properties } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
-      ...(holdsMarkedProperty(row) ? { fixed: true as const } : {}),
+      ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
     };
   });
   const builtinRows = {

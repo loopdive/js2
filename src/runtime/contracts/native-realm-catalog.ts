@@ -430,6 +430,23 @@ export const REGEXP_ACCESSORS = ["flags", ...RE_FLAGS.map(([getter]) => getter),
 export type RegExpAccessor = (typeof REGEXP_ACCESSORS)[number];
 export const regexpGetterId = (name: RegExpAccessor) => `%get RegExp.prototype.${name}%`;
 export const REGEXP_GETTER_IDS: readonly string[] = REGEXP_ACCESSORS.map(regexpGetterId);
+/**
+ * (#8150) %RegExp%'s legacy static accessors (legacy RegExp features proposal, which V8 ships): the parts of the last
+ * match, each getter-only but `input` and `$_`. The realm does not model them: each function is unavailable, so a
+ * read of one aborts instead of missing.
+ */
+const REGEXP_LEGACY_STATICS = [
+  ...["input", "$_"].map((name) => [name, true] as const),
+  ...["lastMatch", "$&", "lastParen", "$+", "leftContext", "$`", "rightContext", "$'"].map(
+    (name) => [name, false] as const,
+  ),
+  ...Array.from({ length: 9 }, (_, index) => [`$${index + 1}`, false] as const),
+];
+const regexpLegacyId = (kind: "get" | "set", name: string) => `%${kind} RegExp.${name}%`;
+export const REGEXP_LEGACY_STATIC_IDS: readonly string[] = REGEXP_LEGACY_STATICS.flatMap(([name, settable]) => [
+  regexpLegacyId("get", name),
+  ...(settable ? [regexpLegacyId("set", name)] : []),
+]);
 export const REGEXP_PROTOTYPE_SOURCE = "(?:)";
 /**
  * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match, `exec`'s Array, (#7700)
@@ -1444,12 +1461,24 @@ const symbolRows = (): NativeRealmIntrinsic[] =>
 
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
-  // (#8150) §22.2.5: the row lists every own property of %RegExp%, so the realm models it whole (a key it does not own,
-  // such as Annex B's legacy `$1`, which the realm does not define, follows its link).
+  // (#8150) §22.2.5 and the legacy statics: the row lists every own property of %RegExp%, so the realm models it whole.
   const { identityOnly: _whole, ...ctor } = familyConstructor("RegExp", 2, ["RegExpAlloc", "RegExpInitialize"]);
+  const legacy = REGEXP_LEGACY_STATICS.map(([name, settable]) =>
+    accessor(name, regexpLegacyId("get", name), settable ? regexpLegacyId("set", name) : undefined),
+  );
   const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS];
   return [
-    ctor,
+    { ...ctor, properties: [...ctor.properties, ...legacy] },
+    ...REGEXP_LEGACY_STATICS.flatMap(([name, settable]) => [
+      callable(regexpLegacyId("get", name), `get ${name}`, 0, `get RegExp.${name}`, ["GetLegacyRegExpStaticProperty"]),
+      ...(settable
+        ? [
+            callable(regexpLegacyId("set", name), `set ${name}`, 1, `set RegExp.${name}`, [
+              "SetLegacyRegExpStaticProperty",
+            ]),
+          ]
+        : []),
+    ]),
     {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
@@ -1937,6 +1966,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   GENERATOR_FUNCTION_ID,
   // (#8136) Appended, so no earlier selector moves.
   ...intlRows().map(({ id }) => id),
+  // (#8150) Appended, so no earlier selector moves.
+  ...REGEXP_LEGACY_STATIC_IDS,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
