@@ -86,7 +86,7 @@ import { readNativeRealmLiteralInput } from "./native-realm-literals.js";
 import {
   familyObjects,
   familyProperties,
-  holdsFixedProperty,
+  holdsMarkedProperty,
   isRootMethod,
   realmEntryOf,
 } from "./native-realm-families.js";
@@ -413,7 +413,7 @@ function beginRealm(
       aliases: row.aliases,
       ...(properties.length > 0 ? { properties } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
-      ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
+      ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
     };
   });
   const builtinRows = {
@@ -434,6 +434,7 @@ function beginRealm(
       ...(uses("js.object.prevent-extensions", "js.object.set-integrity")
         ? { nonExtensibleObjects: true as const }
         : {}),
+      ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
     },
     {
       arguments: substrate.arguments,

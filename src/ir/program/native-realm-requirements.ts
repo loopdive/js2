@@ -26,6 +26,7 @@ import {
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
+  REGEXP_LEGACY_STATIC_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
@@ -334,7 +335,7 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
   creates: (use) => intrinsicOf(use) === "%Object%",
   always: [],
 };
-/** Which callable properties a named read, computed descriptor or whole-key query can observe. */
+/** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
   const computed = uses.filter((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
@@ -355,15 +356,19 @@ function pinDataMethods(uses: readonly Use[]) {
               )));
     const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
     return row.properties.flatMap((p) =>
-      p.kind === "data" &&
-      p.value.kind === "intrinsic" &&
-      p.key.value !== "constructor" &&
-      (all || keys.has(p.key.value) || always.includes(p.key.value))
-        ? [p.value.id]
+      p.key.value !== "constructor" && (all || keys.has(p.key.value) || always.includes(p.key.value))
+        ? propertyFunctions(p)
         : [],
     );
   };
 }
+/** The functions a property holds: a method's, or (#8150) an accessor's getter and setter. */
+const propertyFunctions = (p: NativeRealmProperty): readonly string[] =>
+  p.kind === "accessor"
+    ? [p.get, ...(p.set === undefined ? [] : [p.set])]
+    : p.value.kind === "intrinsic"
+      ? [p.value.id]
+      : [];
 /** The reached constructor's static members and prototype methods; implicit conversions also need `always`. */
 const pinnedMembers =
   (prototypes: readonly PinnedPrototype[]) =>
@@ -388,8 +393,10 @@ const pinnedMembers =
             ? NATIVE_INTRINSIC_SELECTORS[use.receiverIntrinsicSelector] === ctor
             : isRead(use) && use.constantKey === "prototype" && use.creationOccurrence === undefined,
         );
-        if (!addressesPrototype && !queriesPrototype) return [];
-        if (!readsPrototype) return [prototype];
+        // (#8150) The constructor's own members its keys name stay reachable either way.
+        const statics = methods(ctor, "named");
+        if (!addressesPrototype && !queriesPrototype) return statics;
+        if (!readsPrototype) return [prototype, ...statics];
       }
       return [
         ctor,
@@ -501,7 +508,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
   {
-    members: [...familyIntrinsics(["RegExp"]), ...REGEXP_GETTER_IDS],
+    members: [...familyIntrinsics(["RegExp"]), ...REGEXP_GETTER_IDS, ...REGEXP_LEGACY_STATIC_IDS],
     contracts: new Set([
       ...REGEXP_CREATING,
       "js.object.is-regexp",

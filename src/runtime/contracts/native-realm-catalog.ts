@@ -118,12 +118,17 @@ export interface NativeRealmIntrinsic {
   readonly listsEveryOwnKey?: true;
   /**
    * (#7580) The own properties whose value the Prepared path answers without reading them (an `Object` static's call,
-   * `src/ir/realm-static-call.ts`; (#7826) a RegExp's flags, which the realm's RegExp VM reads from its matcher), which
-   * holds only while each is the realm's. Where a realm holds one, the kernel aborts a define on the row, function or
-   * plain object, and a [[Set]] or a delete that would take effect (`BUILTIN_FIXED_FLAG`); where it holds none, a
-   * write of one misses the identity row, which aborts already.
+   * `src/ir/realm-static-call.ts`), which holds only while each is the realm's. Where a realm holds one, the kernel
+   * aborts a define on the row, function or plain object, and a [[Set]] or a delete that would take effect
+   * (`BUILTIN_FIXED_FLAG`); where it holds none, a write of one misses the identity row, which aborts already.
    */
   readonly fixed?: readonly string[];
+  /**
+   * (#7826, #8150) The own properties the RegExp VM answers for from a RegExp's matcher (flags, `exec`, `constructor`).
+   * Unlike `fixed`, a write takes effect: it clears the object's guard mark (`BUILTIN_GUARDED_FLAG`), after which the
+   * VM's gate (`js.object.regexp-global`) answers `shadowed`.
+   */
+  readonly guarded?: readonly string[];
   /** (#7350 B3b-0) A wrapper prototype's [[StringData]], [[NumberData]] or [[BooleanData]] (§22.1.3, §21.1.3, §20.3.3). */
   readonly primitiveData?: string | number | boolean;
   /** (#7352) An Array exotic object: %Array.prototype% is itself an array (§23.1.3). */
@@ -425,6 +430,23 @@ export const REGEXP_ACCESSORS = ["flags", ...RE_FLAGS.map(([getter]) => getter),
 export type RegExpAccessor = (typeof REGEXP_ACCESSORS)[number];
 export const regexpGetterId = (name: RegExpAccessor) => `%get RegExp.prototype.${name}%`;
 export const REGEXP_GETTER_IDS: readonly string[] = REGEXP_ACCESSORS.map(regexpGetterId);
+/**
+ * (#8150) %RegExp%'s legacy static accessors (legacy RegExp features proposal, which V8 ships): the parts of the last
+ * match, each getter-only but `input` and `$_`. The realm does not model them: each function is unavailable, so a
+ * read of one aborts instead of missing.
+ */
+const REGEXP_LEGACY_STATICS = [
+  ...["input", "$_"].map((name) => [name, true] as const),
+  ...["lastMatch", "$&", "lastParen", "$+", "leftContext", "$`", "rightContext", "$'"].map(
+    (name) => [name, false] as const,
+  ),
+  ...Array.from({ length: 9 }, (_, index) => [`$${index + 1}`, false] as const),
+];
+const regexpLegacyId = (kind: "get" | "set", name: string) => `%${kind} RegExp.${name}%`;
+export const REGEXP_LEGACY_STATIC_IDS: readonly string[] = REGEXP_LEGACY_STATICS.flatMap(([name, settable]) => [
+  regexpLegacyId("get", name),
+  ...(settable ? [regexpLegacyId("set", name)] : []),
+]);
 export const REGEXP_PROTOTYPE_SOURCE = "(?:)";
 /**
  * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match, `exec`'s Array, (#7700)
@@ -1439,9 +1461,24 @@ const symbolRows = (): NativeRealmIntrinsic[] =>
 
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
+  // (#8150) §22.2.5 and the legacy statics: the row lists every own property of %RegExp%, so the realm models it whole.
+  const { identityOnly: _whole, ...ctor } = familyConstructor("RegExp", 2, ["RegExpAlloc", "RegExpInitialize"]);
+  const legacy = REGEXP_LEGACY_STATICS.map(([name, settable]) =>
+    accessor(name, regexpLegacyId("get", name), settable ? regexpLegacyId("set", name) : undefined),
+  );
   const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS];
   return [
-    familyConstructor("RegExp", 2, ["RegExpAlloc", "RegExpInitialize"]),
+    { ...ctor, properties: [...ctor.properties, ...legacy] },
+    ...REGEXP_LEGACY_STATICS.flatMap(([name, settable]) => [
+      callable(regexpLegacyId("get", name), `get ${name}`, 0, `get RegExp.${name}`, ["GetLegacyRegExpStaticProperty"]),
+      ...(settable
+        ? [
+            callable(regexpLegacyId("set", name), `set ${name}`, 1, `set RegExp.${name}`, [
+              "SetLegacyRegExpStaticProperty",
+            ]),
+          ]
+        : []),
+    ]),
     {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
@@ -1453,7 +1490,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       // (`hasOwnProperty`) follows the real [[Prototype]] link to %Object.prototype%.
       initialStringKeys: [...keys, "compile"],
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
-      fixed: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
+      guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
     ...REGEXP_ACCESSORS.map((name) =>
@@ -1929,6 +1966,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   GENERATOR_FUNCTION_ID,
   // (#8136) Appended, so no earlier selector moves.
   ...intlRows().map(({ id }) => id),
+  // (#8150) Appended, so no earlier selector moves.
+  ...REGEXP_LEGACY_STATIC_IDS,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
