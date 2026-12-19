@@ -44,9 +44,9 @@ interface RatchetModules {
   readonly ts: typeof import("../src/ts-api.js").ts;
   readonly buildIrUnitInventory: typeof import("../src/ir/identity.js").buildIrUnitInventory;
   readonly buildIrPlanningIdentityContext: typeof import("../src/ir/planning-identity.js").buildIrPlanningIdentityContext;
-  readonly getLastLinearIrReport: typeof import("../src/ir/backend/linear-integration.js").getLastLinearIrReport;
-  readonly resetLastLinearIrReport: typeof import("../src/ir/backend/linear-integration.js").resetLastLinearIrReport;
-  readonly indexLinearIrSourceOwners: typeof import("../src/ir/backend/linear-integration.js").indexLinearIrSourceOwners;
+  readonly getLastLinearIrReport: typeof import("../src/legacy/ir-bridge/linear-integration.js").getLastLinearIrReport;
+  readonly resetLastLinearIrReport: typeof import("../src/legacy/ir-bridge/linear-integration.js").resetLastLinearIrReport;
+  readonly indexLinearIrSourceOwners: typeof import("../src/legacy/ir-bridge/linear-integration.js").indexLinearIrSourceOwners;
   readonly getLastLinearIrCoverageCensus: typeof import("../src/ir/backend/linear-ir-coverage.js").getLastLinearIrCoverageCensus;
   readonly resetLastLinearIrCoverageCensus: typeof import("../src/ir/backend/linear-ir-coverage.js").resetLastLinearIrCoverageCensus;
   readonly validateLinearIrCoverageCensus: typeof import("../src/ir/backend/linear-ir-coverage.js").validateLinearIrCoverageCensus;
@@ -217,7 +217,7 @@ async function loadRatchetModules(): Promise<RatchetModules> {
     import("../src/ts-api.js"),
     import("../src/ir/identity.js"),
     import("../src/ir/planning-identity.js"),
-    import("../src/ir/backend/linear-integration.js"),
+    import("../src/legacy/ir-bridge/linear-integration.js"),
     import("../src/ir/backend/linear-ir-coverage.js"),
   ]);
   return {

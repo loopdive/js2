@@ -15,7 +15,7 @@ import {
 } from "./c-abi.js";
 import { createEmptyModule } from "../ir/types.js";
 import { linearAllocatorPolicy, type LinearAllocatorPolicyId } from "../ir/analysis/linear-memory-plan.js";
-import * as linearIr from "../ir/backend/linear-integration.js";
+import * as linearIr from "../legacy/ir-bridge/linear-integration.js";
 import * as linearCoverage from "../ir/backend/linear-ir-coverage.js";
 import { compileResolvedArrayPointer, emitResolvedArrayLocal } from "./array-pointer.js";
 import type { CollectionKind, FinallyEntry, LinearContext, LinearFuncContext } from "./context.js";

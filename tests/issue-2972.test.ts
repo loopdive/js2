@@ -21,7 +21,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { stringIndexProvenBelow } from "../src/ir/capability.js";
 import { analyzeSource } from "../src/checker/index.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 

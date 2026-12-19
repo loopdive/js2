@@ -110,7 +110,7 @@ import {
   unwrap,
   writeKey,
 } from "../../ir/fnctor-graph-model.js";
-import { computeDefiniteCtorFields, scanFieldWrites } from "../../ir/fnctor-field-writes.js";
+import { computeDefiniteCtorFields, scanFieldWrites } from "./selection/fnctor-field-writes.js";
 import {
   type FieldFacts,
   type FixpointCtx,

@@ -33,7 +33,7 @@ vi.mock("../src/ir/from-ast.js", async (importOriginal) => {
 });
 
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { IrInvariantError, IrUnsupportedError } from "../src/ir/outcomes.js";
 
 const ORIGINAL_LINEAR_IR = process.env.JS2WASM_LINEAR_IR;

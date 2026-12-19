@@ -40,7 +40,7 @@ const EDITABLE = [
 const PATHS = {
   runtime: "src/codegen-linear/runtime.ts",
   consumer: "src/ir/backend/frozen-body-consumer.ts",
-  integration: "src/ir/backend/linear-integration.ts",
+  integration: "src/legacy/ir-bridge/linear-integration.ts",
   testSha256: TEST,
   fixture: "website/public/benchmarks/competitive/programs/string-hash.js",
 };

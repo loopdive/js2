@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport, type LinearIrResult } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport, type LinearIrResult } from "../src/legacy/ir-bridge/linear-integration.js";
 import { porfforRendererOutputText, type PorfforRendererInput } from "../src/ir/backend/porffor/compat.js";
 import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
 import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";

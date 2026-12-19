@@ -12418,7 +12418,7 @@ function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
 
 /**
  * Slice 6 part 2 (#1181): body-statement dispatcher. Mirrors the
- * `isPhase1BodyStatement` selector arm in `src/ir/select.ts` —
+ * `isPhase1BodyStatement` selector arm in `src/legacy/ir-bridge/selection/select.ts` —
  * accepts Block (recurses), VariableStatement, identifier-LHS /
  * property-LHS / compound-assignment ExpressionStatements, bare
  * CallExpression, and nested ForOfStatement.

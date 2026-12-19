@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * #3518 (standalone lane) — exact direct/IR signature certification used by the
- * standalone/WASI caller-direction call-graph closure in `src/ir/select.ts`.
+ * standalone/WASI caller-direction call-graph closure in `src/legacy/ir-bridge/selection/select.ts`.
  *
  * Outside JS-host mode the selector demotes any claimed function that has an
  * unclaimed LOCAL caller, because the IR overlay may replace the function's

@@ -15,11 +15,11 @@
 // takes the family of its initializer (no initializer: the carrier's
 // `undefined`), literals and operators produce their result family.
 
-import { forEachChild, ts } from "../ts-api.js";
-import { isSlotFreeI32IdentityLowered } from "./analysis/i32-slots.js";
-import { planLiteralPattern } from "./literal-pattern-plan.js";
-import type { IrFunctionMemberClosurePlan } from "./function-member-closure-plan.js";
-import type { IrDeclaredPrimitiveExpressionFamily } from "./module-bindings.js";
+import { forEachChild, ts } from "../../../ts-api.js";
+import { isSlotFreeI32IdentityLowered } from "../../../ir/analysis/i32-slots.js";
+import { planLiteralPattern } from "../../../ir/literal-pattern-plan.js";
+import type { IrFunctionMemberClosurePlan } from "../../../ir/function-member-closure-plan.js";
+import type { IrDeclaredPrimitiveExpressionFamily } from "../../../ir/module-bindings.js";
 import {
   additiveOperandsProvable,
   additiveResultFamily,
@@ -53,8 +53,8 @@ import {
   type AdditiveProof,
   type OperandFamily,
   type AdditiveLane,
-} from "./analysis/operand-admissibility.js";
-import { moduleDeclares } from "./module-declares.js";
+} from "../../../ir/analysis/operand-admissibility.js";
+import { moduleDeclares } from "../../../ir/module-declares.js";
 
 /** The selector's own family proofs the walk builds on. */
 export interface PlannedClosureFamilySources {

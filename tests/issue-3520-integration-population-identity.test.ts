@@ -11,7 +11,7 @@ import {
   type IrPlanningIdentityContext,
   type IrPlanningIdentityInvariantCode,
 } from "../src/ir/planning-identity.js";
-import { MODULE_INIT_UNIT_NAME, type IrSelection } from "../src/ir/select.js";
+import { MODULE_INIT_UNIT_NAME, type IrSelection } from "../src/legacy/ir-bridge/selection/select.js";
 import { ts } from "../src/ts-api.js";
 
 const SOURCE_TEXT = `

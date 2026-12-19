@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
 import type { LinearRefCellLowering } from "../src/ir/backend/handles.js";
 import type { Instr } from "../src/ir/types.js";

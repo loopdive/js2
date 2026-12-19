@@ -45,7 +45,7 @@ async function plan(shapeDiag: boolean) {
   else Reflect.deleteProperty(process.env, "JS2WASM_IR_SHAPE_DIAG");
   vi.resetModules();
   try {
-    const { planIrCompilation } = await import("../src/ir/select.js");
+    const { planIrCompilation } = await import("../src/legacy/ir-bridge/selection/select.js");
     const sourceFile = ts.createSourceFile("issue-2856-step0.ts", SOURCE, ts.ScriptTarget.ES2022, true);
     return planIrCompilation(sourceFile, { experimentalIR: true, trackFallbacks: true });
   } finally {

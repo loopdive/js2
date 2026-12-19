@@ -2,7 +2,7 @@
 
 import { ts } from "../ts-api.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ir/ast-lowering-plans.js";
-import { planIrNestedClassFieldCalls } from "../ir/class-field-call-planning.js";
+import { planIrNestedClassFieldCalls } from "../legacy/ir-bridge/selection/class-field-call-planning.js";
 import type { MultiPreparedFunctionValueSupportReceipt } from "./multi-prepared-scalar-leaf.js";
 import { collectIrClassInstanceInitializers } from "../ir/class-instance-initializers.js";
 import { irSupportGlobalRef, irTypeBindingKey } from "../ir/abi-bindings.js";
@@ -13,7 +13,11 @@ import type { IrClosureSignature, IrType } from "../ir/nodes.js";
 import type { IrModuleInitEvaluationEntry, IrModuleInitPlanningEvidence } from "../ir/module-init-plan.js";
 import { classifyIrFailure, IrInvariantError, IrUnsupportedError, type IrPreparationFailure } from "../ir/outcomes.js";
 import type { LatticeType } from "../ir/propagate.js";
-import { isFunctionObjectReceiverUse, functionObjectStoreRoot, type IrSelection } from "../ir/select.js";
+import {
+  isFunctionObjectReceiverUse,
+  functionObjectStoreRoot,
+  type IrSelection,
+} from "../legacy/ir-bridge/selection/select.js";
 import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/effective-type-annotations.js";
 import type { ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";

@@ -9,7 +9,7 @@ import { walkInstructions } from "../src/codegen/walk-instructions.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { resolveLayout } from "../src/emit/resolve-layout.js";
 import { compile } from "../src/index.js";
-import * as overlay from "../src/ir/backend/linear-integration.js";
+import * as overlay from "../src/legacy/ir-bridge/linear-integration.js";
 import { LINEAR_STRING_ELEMENTS_OFFSET, LINEAR_STRING_LENGTH_OFFSET } from "../src/ir/analysis/linear-memory-plan.js";
 import { createEmptyModule, type Instr, type WasmModule } from "../src/ir/types.js";
 import { buildCompiledAdapterImports, instantiateWasm } from "../src/runtime.js";

@@ -29,7 +29,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 import { analyzeSource } from "../src/checker/index.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 
 // The no-box NUMBER declaration/escape gate's distinctive demotion reason (shared
 // by #2782's f64 declaration gate AND the f64 escape sink). If this fires on a

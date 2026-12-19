@@ -36,7 +36,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports } from "../src/runtime.js";
 
 const ENV_STUB = {

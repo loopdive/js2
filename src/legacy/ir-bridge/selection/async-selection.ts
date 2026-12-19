@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { ts } from "../ts-api.js";
-import type { IrAsyncSelectionOptions } from "./selection-options.js";
+import { ts } from "../../../ts-api.js";
+import type { IrAsyncSelectionOptions } from "../../../ir/selection-options.js";
 
 /** Central async ownership gate shared by production selection and tests. */
 export function isAsyncIrReady(options: IrAsyncSelectionOptions | undefined, fn: ts.FunctionLikeDeclaration): boolean {

@@ -9,7 +9,7 @@ import type {
   IrRuntimeEvalFunctionAnswers,
   IrRuntimeEvalSite,
 } from "../ir/runtime-eval-boundary-plan.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { isBindingReferencePosition } from "../checker/binder.js";
 import type { CodegenContext } from "./context/types.js";

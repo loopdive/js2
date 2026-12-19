@@ -25,7 +25,7 @@ import {
   type IrProgramCallableUse,
 } from "../ir/program-callable-bindings.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import { type IrSelection } from "../ir/select.js";
+import { type IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import { effectiveIrParamTypeNode } from "../ir/effective-type-annotations.js";
 import { irClosureSignatureFromFunctionTypeNode } from "../ir/closure-signature-from-type-node.js";
 import { ts } from "../ts-api.js";

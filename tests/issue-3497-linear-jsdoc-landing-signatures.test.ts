@@ -9,8 +9,8 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 
 const LANDING_ROOT = "website/public/benchmarks/competitive/programs";
 const LANDING_PROGRAMS = ["fib", "fib-recursive", "array-sum", "string-hash"] as const;

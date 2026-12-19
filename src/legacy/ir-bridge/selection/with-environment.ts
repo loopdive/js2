@@ -13,9 +13,9 @@
  * constructors, and async functions remain explicit selector refusals until their own
  * creation/hoisting contracts can carry the environment record.
  */
-import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
-import { forEachChild, ts } from "../ts-api.js";
-import { isAssignmentOperatorKind } from "./assignment-statement-shape.js";
+import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { forEachChild, ts } from "../../../ts-api.js";
+import { isAssignmentOperatorKind } from "../../../ir/assignment-statement-shape.js";
 
 /**
  * Representation required by a `with` target before any object allocation.

@@ -397,7 +397,7 @@ const VERDICTS = {
       "by the family, which is the third option.",
     evidence: [
       { file: NODES, quote: "field 0 is the UTF-16 code-unit length" },
-      { file: "src/ir/backend/linear-integration.ts", quote: "__str_length_utf16" },
+      { file: "src/legacy/ir-bridge/linear-integration.ts", quote: "__str_length_utf16" },
       {
         file: "src/ir/core/string-types.ts",
         quote: 'export type IrStringEncoding = "ascii" | "utf8-guaranteed" | "wtf16";',

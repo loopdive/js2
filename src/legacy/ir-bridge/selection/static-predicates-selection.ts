@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 /**
- * (#7106) Selector admission for the boolean statics `./lowering.ts` lowers.
+ * (#7106) Selector admission for the boolean statics `../../../ir/static-predicates/lowering.ts` lowers.
  * The selector asks this module before it walks the operands; admission is the
  * exact domain of the lowering and of the consumer of its answer, so neither
  * the call nor its consumer demotes at build time (another construct in the
@@ -34,11 +34,11 @@ import {
   undefinedCompareOperandAdmissible,
   type AdditiveLane,
   type OperandFamily,
-} from "../analysis/operand-admissibility.js";
-import { ts } from "../../ts-api.js";
-import { localIsRewritten } from "../lattice-param-facts.js";
-import { effectiveIrReturnTypeNode } from "../effective-type-annotations.js";
-import { LOWERED_FAMILIES, staticPredicatePlan, unsignedOperand } from "./lowering.js";
+} from "../../../ir/analysis/operand-admissibility.js";
+import { ts } from "../../../ts-api.js";
+import { localIsRewritten } from "../../../ir/lattice-param-facts.js";
+import { effectiveIrReturnTypeNode } from "../../../ir/effective-type-annotations.js";
+import { LOWERED_FAMILIES, staticPredicatePlan, unsignedOperand } from "../../../ir/static-predicates/lowering.js";
 
 /**
  * (#7354 A1) The lowering's `realmHolds` on the ordinary pipeline, the only one selection plans: it has no realm, so

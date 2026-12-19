@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { forEachChild, ts } from "../ts-api.js";
-import { isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
-import { skipTransparentExpressions } from "../shared/transparent-expressions.js";
-import { literalFieldName } from "./literal-field-name.js";
-import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "./imported-functions.js";
-import type { IrSelectionOptions } from "./selection-options.js";
-import { realmStringKeys } from "./program/builtin-prototype-keys.js";
+import { forEachChild, ts } from "../../../ts-api.js";
+import { isStaticArrayIndex, staticElementKey } from "../../../shared/array-index-key.js";
+import { skipTransparentExpressions } from "../../../shared/transparent-expressions.js";
+import { literalFieldName } from "../../../ir/literal-field-name.js";
+import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "../../../ir/imported-functions.js";
+import type { IrSelectionOptions } from "../../../ir/selection-options.js";
+import { realmStringKeys } from "../../../ir/program/builtin-prototype-keys.js";
 
 /**
  * (#7106) An Array element key the vec lane leaves to legacy because it names

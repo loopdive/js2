@@ -128,7 +128,11 @@ import {
   type IrUnsupportedCode,
 } from "../ir/outcomes.js";
 import type { IrR2Withdrawal } from "../legacy/ir-bridge/r2-withdrawal.js";
-import { jsDocParamIsExternrefCandidate, type IrFallbackReason, type IrSelection } from "../ir/select.js";
+import {
+  jsDocParamIsExternrefCandidate,
+  type IrFallbackReason,
+  type IrSelection,
+} from "../legacy/ir-bridge/selection/select.js";
 import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/effective-type-annotations.js";
 import { irClosureSignatureFromFunctionTypeNode } from "../ir/closure-signature-from-type-node.js";
 import { irFunctionBodyReturnsValue } from "../ir/function-body-shape.js";
@@ -1798,7 +1802,7 @@ function buildIrClassShapes(
     // — `parentShape` stays undefined and the `continue` below drops it. An
     // `implements`-only class (no `extends`) is structurally flat and projects. This
     // predicate MIRRORS the selector's `hasParent && parentIsLocalClass` gate
-    // (`src/ir/select.ts`) so a claimed subclass member always finds a shape here.
+    // (`src/legacy/ir-bridge/selection/select.ts`) so a claimed subclass member always finds a shape here.
     let parentShape: import("../ir/nodes.js").IrClassShape | undefined;
     const parentClassId = resolveIrParentClassId(ctx.checker, stmt, identityContext);
     // (#7241 / #7244) `extends <lib interface | compiled function>` that legacy
@@ -2481,7 +2485,7 @@ const STRICT_IR_POSTCLAIM_CODES: ReadonlySet<IrUnsupportedCode> = new Set<IrUnsu
   // returns undefined, i.e. the class has a dynamically computed instance-field
   // name. The selector calls THAT EXACT helper first, in both the explicit-
   // constructor gate and the implicit-constructor gate
-  // (`constructorFieldInitializersAreIrSafe`, src/ir/select.ts), and refuses
+  // (`constructorFieldInitializersAreIrSafe`, src/legacy/ir-bridge/selection/select.ts), and refuses
   // the claim on the same undefined. One predicate, two call sites, same
   // argument: a claimed constructor member cannot legitimately reach the build
   // arm, so reaching it means the selector gate was bypassed or drifted.
@@ -2594,7 +2598,7 @@ export function formatIrPathFallbackDiagnostic(
 export interface IrOverlayPlan {
   readonly identityPlan: irOverlayIdentity.IrOverlayIdentityPlan;
   readonly functionClaimsByUnitId: ReadonlyMap<IrUnitId, IrExactFunctionClaim>;
-  readonly selection: import("../ir/select.js").IrSelection;
+  readonly selection: import("../legacy/ir-bridge/selection/select.js").IrSelection;
   readonly classShapeSidecar: IrClassShapeSidecar;
   readonly classShapes: ReadonlyMap<string, import("../ir/nodes.js").IrClassShape>;
   readonly classShapesById: ReadonlyMap<IrClassId, import("../ir/nodes.js").IrClassShape>;
@@ -2608,7 +2612,7 @@ export interface IrOverlayPlan {
     // `selection` so `compileIrPathFunctions` can lower + patch the
     // `__module_init` slot. Cleared alongside funcs under the `new.target`
     // coarse gate.
-    moduleInit?: import("../ir/select.js").IrModuleInitAssessment;
+    moduleInit?: import("../legacy/ir-bridge/selection/select.js").IrModuleInitAssessment;
   };
   /** Verbose histogram switch; outcome collection is independent of logging. */
   readonly logFallbacks: boolean;
@@ -3509,7 +3513,7 @@ function planIrOverlay(
     funcs: Set<string>;
     classMembers?: ReadonlySet<string>;
     classMemberUnitIds?: ReadonlySet<IrUnitId>;
-    moduleInit?: import("../ir/select.js").IrModuleInitAssessment;
+    moduleInit?: import("../legacy/ir-bridge/selection/select.js").IrModuleInitAssessment;
   } = {
     funcs: irOverlayIdentity.projectIrSafeFunctionNames(identityPlan.safeFunctionUnitIds, identityPlan),
     classMembers: selection.classMembers,

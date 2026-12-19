@@ -24,7 +24,7 @@ import {
   LINEAR_VECTOR_ELEMENTS_OFFSET,
   LINEAR_VECTOR_LENGTH_OFFSET,
 } from "../src/ir/analysis/linear-memory-plan.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { forEachInstrDeep, type IrInstr } from "../src/ir/nodes.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";

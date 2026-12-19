@@ -420,7 +420,7 @@ jobs:
       - name: IR adoption table freshness (#2145)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
         # Fails when plan/log/ir-adoption.md drifts from its generator data or
-        # from the IrFallbackReason union in src/ir/select.ts. Regenerate with
+        # from the IrFallbackReason union in src/legacy/ir-bridge/selection/select.ts. Regenerate with
         # `pnpm run gen:ir-adoption`.
         run: pnpm run check:ir-adoption
 

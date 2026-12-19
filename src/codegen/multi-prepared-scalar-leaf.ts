@@ -8,7 +8,7 @@ import type { IrIntegrationLoweringPlans } from "../ir/ast-lowering-plans.js";
 import type { IrIntegrationReport, IrTypeOverrideMap } from "../legacy/ir-bridge/integration.js";
 import { asVal, type IrClassShape, type IrFuncRef, type IrGlobalRef, type IrType } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { FuncHandle, GlobalDef, Instr, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import type { CodegenContext } from "./context/types.js";

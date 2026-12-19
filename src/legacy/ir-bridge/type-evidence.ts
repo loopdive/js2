@@ -5,13 +5,13 @@
 // propagation; this certification layer prevents the linear IR selector from
 // treating that optimism alone as an ABI proof for a recursive cycle.
 
-import { forEachChild, ts } from "../ts-api.js";
-import { buildIrUnitInventory, type IrUnitId } from "./identity.js";
+import { forEachChild, ts } from "../../ts-api.js";
+import { buildIrUnitInventory, type IrUnitId } from "../../ir/identity.js";
 import {
   buildIrPlanningIdentityContext,
   IrPlanningIdentityInvariantError,
   type IrPlanningIdentityContext,
-} from "./planning-identity.js";
+} from "../../ir/planning-identity.js";
 import {
   buildConservativePropagationLegacyProjection,
   projectIrUnitTypeMapToLegacy,
@@ -20,12 +20,12 @@ import {
   type LatticeType,
   type TypeMap,
   type TypeMapEntry,
-} from "./propagate.js";
+} from "../../ir/propagate.js";
 import type {
   RecursiveTypeEvidenceReason,
   RecursiveTypeEvidence,
   RecursiveTypeEvidenceDecision,
-} from "./selection-options.js";
+} from "../../ir/selection-options.js";
 
 export interface IrRecursiveTypeEvidenceDecision {
   readonly accepted: boolean;

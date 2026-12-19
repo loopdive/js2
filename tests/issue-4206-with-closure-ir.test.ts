@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { selectWithEnvironmentClosures } from "../src/ir/with-environment.js";
+import { selectWithEnvironmentClosures } from "../src/legacy/ir-bridge/selection/with-environment.js";
 import { buildImports, wrapExports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 

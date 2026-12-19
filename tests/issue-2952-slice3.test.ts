@@ -27,7 +27,7 @@ import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 
 async function runIr(src: string, arg?: unknown): Promise<unknown> {
   const r = await compile(src, { fileName: "test.ts", experimentalIR: true });

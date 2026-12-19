@@ -23,11 +23,11 @@ import {
   IrFunctionBuilder,
   irVal,
   lowerFunctionAstToIr,
-  planIrCompilation,
   verifyIrFunction,
   type IrFunction,
   type IrType,
 } from "../src/ir/index.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("ir-scaffold");

@@ -1,8 +1,8 @@
 // (#1373b C-1) Pure-syntactic async helpers, extracted from async-cps.ts into a
-// LEAF module (imports only ts-api) so the IR front-end (`src/ir/select.ts`,
+// LEAF module (imports only ts-api) so the IR front-end (`src/legacy/ir-bridge/selection/select.ts`,
 // `src/ir/from-ast.ts`) can consume them without creating an import cycle:
 // async-cps.ts imports `resolveWasmType` from codegen/index.ts, which imports
-// ir/select.ts — so `ir/* → async-cps` would close a module-init cycle (the
+// the selector — so `ir/* → async-cps` would close a module-init cycle (the
 // #3324 hazard class). async-cps.ts re-exports these for its existing callers;
 // behaviour is byte-identical to the pre-extraction definitions.
 //

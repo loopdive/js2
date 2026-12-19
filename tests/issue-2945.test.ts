@@ -23,7 +23,7 @@ import { describe, expect, it, vi } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 import { analyzeSource } from "../src/checker/index.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { binaryOpCapability } from "../src/ir/capability.js";
 import { ts } from "../src/ts-api.js";
 

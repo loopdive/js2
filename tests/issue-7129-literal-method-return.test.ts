@@ -12,7 +12,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { uniformLiteralReturnKind } from "../src/ir/select-expression-structure.js";
+import { uniformLiteralReturnKind } from "../src/legacy/ir-bridge/selection/select-expression-structure.js";
 import { buildImports } from "../src/runtime.js";
 
 type Lane = { target: "standalone" | "gc"; semanticProviders?: "host-assisted" | "native-first" };

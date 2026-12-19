@@ -7,7 +7,7 @@
 // `ts.isIdentifier(name)`, and a `PrivateIdentifier` is not an `Identifier`, so
 // the member fell into the `body-shape-rejected` bucket before any lowering.
 //
-// This slice teaches the selector (`src/ir/select.ts`) and the AST→IR lowerer
+// This slice teaches the selector (`src/legacy/ir-bridge/selection/select.ts`) and the AST→IR lowerer
 // (`src/ir/from-ast.ts`) to accept `PrivateIdentifier` field access, mangling
 // `#x` → `__priv_x` (byte-identical to the legacy `resolveClassMemberName`) so
 // the IR `class.get`/`class.set` resolve the SAME `structFields` slot the
@@ -30,7 +30,7 @@
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { compileAndInstantiate } from "../src/runtime-instantiate.js";
 
 function selection(source: string) {

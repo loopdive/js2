@@ -12,7 +12,7 @@ import { irSupportFuncRef, irUnitCallableBindingId, irUnitFuncRef } from "../src
 import { buildIrUnitInventory, type IrClassId } from "../src/ir/identity.js";
 import { compileIrPathFunctions } from "../src/legacy/ir-bridge/integration.js";
 import type { IrClassShape } from "../src/ir/nodes.js";
-import type { IrSelection } from "../src/ir/select.js";
+import type { IrSelection } from "../src/legacy/ir-bridge/selection/select.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { buildImports } from "../src/runtime.js";
 

@@ -26,7 +26,7 @@ import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal, type IrType } from "../src/ir/nodes.js";

@@ -9,7 +9,10 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { demoteOnLegacyCallerPolicy, jsHostExternsEnabled } from "../src/ir/legacy-caller-policy.js";
+import {
+  demoteOnLegacyCallerPolicy,
+  jsHostExternsEnabled,
+} from "../src/legacy/ir-bridge/selection/legacy-caller-policy.js";
 
 const IR_DIR = join(__dirname, "..", "src", "ir");
 

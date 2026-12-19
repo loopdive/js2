@@ -41,8 +41,8 @@
 // projects each member ValType to its canonical tag; unsupported members
 // throw.
 
-import type { IrUnionLowering } from "../lower.js";
-import type { StructTypeDef, ValType } from "../types.js";
+import type { IrUnionLowering } from "../../ir/lower.js";
+import type { StructTypeDef, ValType } from "../../ir/types.js";
 
 /** Canonical tag constants — see module header. */
 export const UNION_TAG_F64 = 0;

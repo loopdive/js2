@@ -59,24 +59,24 @@ import {
   type LinearStringRepeatReservationReceipt,
   linearStringRepeatReservation,
 } from "../../codegen-linear/string-repeat.js";
-import { IR_STRING_COMPARE_FN, lowerFunctionAstToIr, type IrFromAstResolver, typeNodeToIr } from "../from-ast.js";
+import { IR_STRING_COMPARE_FN, lowerFunctionAstToIr, type IrFromAstResolver, typeNodeToIr } from "../../ir/from-ast.js";
 import {
   collectIrDirectCallLoweringPlans,
   type IrCountedStringAppendLoweringPlan,
   type IrDirectCallTarget,
   type PreparedCountedStringAppendReceipt,
-} from "../ast-lowering-plans.js";
+} from "../../ir/ast-lowering-plans.js";
 import {
   associateFinalIrCountedStringAppendSites,
   collectFinalIrCountedStringAppendInstructions,
   createIrCountedStringAppendSiteId,
   requireValidPreparedCountedStringAppendReceipt,
-} from "../counted-string-append-provenance.js";
-import { irIntrinsicFuncRef, irUnitFuncRef } from "../callable-bindings.js";
-import { attachIrStringSupport } from "../string-support.js";
-import { planCountedStringAppend } from "../analysis/counted-string-append.js";
-import type { IrLowerResolver } from "../lower.js";
-import { AllocSiteRegistry } from "../alloc-registry.js";
+} from "../../ir/counted-string-append-provenance.js";
+import { irIntrinsicFuncRef, irUnitFuncRef } from "../../ir/callable-bindings.js";
+import { attachIrStringSupport } from "./string-support.js";
+import { planCountedStringAppend } from "../../ir/analysis/counted-string-append.js";
+import type { IrLowerResolver } from "../../ir/lower.js";
+import { AllocSiteRegistry } from "../../ir/alloc-registry.js";
 import {
   defaultOperationsForLayout,
   linearRuntimeOperationKey,
@@ -92,15 +92,15 @@ import {
   type LinearRecordLayoutPlan,
   type LinearRuntimeOperation,
   type LinearStorageKind,
-} from "../analysis/linear-memory-plan.js";
+} from "../../ir/analysis/linear-memory-plan.js";
 import {
   bindLinearStringRuntime,
   LinearStringEncodingUnsupportedError,
   validateLinearStringRuntimeEncoding,
   type LinearStringRuntimeRequest,
-} from "../analysis/linear-string-runtime.js";
-import { IR_STRING_REPEAT_FN, type IrStringConcatMode, type IrStringEncoding } from "../string-runtime.js";
-import { IR_VEC_ELEM_SET_PREFIX } from "../vector-runtime.js";
+} from "../../ir/analysis/linear-string-runtime.js";
+import { IR_STRING_REPEAT_FN, type IrStringConcatMode, type IrStringEncoding } from "../../ir/string-runtime.js";
+import { IR_VEC_ELEM_SET_PREFIX } from "../../ir/vector-runtime.js";
 import {
   asVal,
   forEachInstrDeep,
@@ -116,32 +116,42 @@ import {
   type IrType,
   type IrTypeRef,
   type IrValueId,
-} from "../nodes.js";
-import { buildIrUnitInventory, type BuildIrUnitInventoryOptions, type IrSourceId, type IrUnitId } from "../identity.js";
+} from "../../ir/nodes.js";
+import {
+  buildIrUnitInventory,
+  type BuildIrUnitInventoryOptions,
+  type IrSourceId,
+  type IrUnitId,
+} from "../../ir/identity.js";
 import {
   buildIrPlanningIdentityContext,
   IrPlanningIdentityInvariantError,
   requireIrPlanningSourceId,
   type IrPlanningIdentityContext,
   type IrPlanningIdentityInvariantCode,
-} from "../planning-identity.js";
-import { buildIrUnitTypeMap, projectIrUnitTypeMapToLegacy, type LatticeType } from "../propagate.js";
-import { makeIrCheckerSelectionOptions, makeIrAmbientBindingPredicate } from "../module-bindings.js";
-import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../effective-type-annotations.js";
-import { irClosureSignatureFromFunctionTypeNode } from "../closure-signature-from-type-node.js";
-import { planIrCompilationByIdentity, projectIrSelectionToLegacy } from "../select-identity.js";
-import { stringMethodPlan as planStringMethod } from "../string-method-surface.js";
-import { buildIrRecursiveTypeEvidence } from "../type-evidence.js";
-import { classifyIrFailure, IrInvariantError, IrUnsupportedError, type IrPreparationFailure } from "../outcomes.js";
-import type { FuncTypeDef, Instr, ValType, WasmFunction } from "../types.js";
-import { verifyIrFunction } from "../verify.js";
-import { prepareIrRuntimeManifest } from "../intrinsic-support.js";
+} from "../../ir/planning-identity.js";
+import { buildIrUnitTypeMap, projectIrUnitTypeMapToLegacy, type LatticeType } from "../../ir/propagate.js";
+import { makeIrCheckerSelectionOptions, makeIrAmbientBindingPredicate } from "../../ir/module-bindings.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../../ir/effective-type-annotations.js";
+import { irClosureSignatureFromFunctionTypeNode } from "../../ir/closure-signature-from-type-node.js";
+import { planIrCompilationByIdentity, projectIrSelectionToLegacy } from "./selection/select-identity.js";
+import { stringMethodPlan as planStringMethod } from "../../ir/string-method-surface.js";
+import { buildIrRecursiveTypeEvidence } from "./type-evidence.js";
+import {
+  classifyIrFailure,
+  IrInvariantError,
+  IrUnsupportedError,
+  type IrPreparationFailure,
+} from "../../ir/outcomes.js";
+import type { FuncTypeDef, Instr, ValType, WasmFunction } from "../../ir/types.js";
+import { verifyIrFunction } from "../../ir/verify.js";
+import { prepareIrRuntimeManifest } from "../../ir/intrinsic-support.js";
 import {
   prepareLinearIrBodyBatch,
   projectFrozenIrBodyOwnerCensus,
   type FrozenIrBodyBatch,
-} from "../frozen-body-batch.js";
-import { consumeFrozenIrBodyBatchWithFactories } from "./frozen-body-consumer.js";
+} from "../../ir/frozen-body-batch.js";
+import { consumeFrozenIrBodyBatchWithFactories } from "../../ir/backend/frozen-body-consumer.js";
 import {
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
   EXTERN_IS_UNDEFINED_POLICY_DISABLED,
@@ -155,16 +165,16 @@ import {
   STRING_CONST_POLICY_DISABLED,
   HOST_CALLBACK_WRAP_POLICY_DISABLED,
   NUMBER_BOUNDARY_POLICY_DISABLED,
-} from "../runtime-manifest.js";
-import type { TypeConverter } from "./contract.js";
-import { verifyIrBackendLegality } from "./legality.js";
-import { LinearEmitter } from "./linear-emitter.js";
-import * as linearCoverage from "./linear-ir-coverage.js";
+} from "../../ir/runtime-manifest.js";
+import type { TypeConverter } from "../../ir/backend/contract.js";
+import { verifyIrBackendLegality } from "../../ir/backend/legality.js";
+import { LinearEmitter } from "../../ir/backend/linear-emitter.js";
+import * as linearCoverage from "../../ir/backend/linear-ir-coverage.js";
 import type {
   LinearIrSourceOwner,
   LinearIrSourceOwnerIndex,
   PreparedLinearIrCoveragePopulation,
-} from "./linear-ir-coverage.js";
+} from "../../ir/backend/linear-ir-coverage.js";
 import type {
   IrRefCellLowering,
   IrVecLowering,
@@ -172,7 +182,7 @@ import type {
   LinearObjectLowering,
   LinearRefCellLowering,
   LinearVecLowering,
-} from "./handles.js";
+} from "../../ir/backend/handles.js";
 import { readEnv } from "../../env.js";
 
 /** One function routed to the direct path, and its stable bucketed reason. */
@@ -917,7 +927,7 @@ export type {
   LinearIrSourceOwner,
   LinearIrSourceOwnerIndex,
   PreparedLinearIrCoveragePopulation,
-} from "./linear-ir-coverage.js";
+} from "../../ir/backend/linear-ir-coverage.js";
 
 function prepareLinearIntrinsicFunctions(functions: readonly IrFunction[], sourceFile: string) {
   const prepared = prepareIrRuntimeManifest({

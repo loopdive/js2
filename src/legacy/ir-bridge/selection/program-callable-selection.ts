@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { IrProgramCallableUse } from "./program-callable-bindings.js";
-import { ts } from "../ts-api.js";
+import type { IrProgramCallableUse } from "../../../ir/program-callable-bindings.js";
+import { ts } from "../../../ts-api.js";
 
-declare module "./selection-options.js" {
+declare module "../../../ir/selection-options.js" {
   interface IrSelectionOptions {
     /** Exact whole-program fixed-target call evidence for M1A. */
     readonly resolveProgramCallableUse?: (call: ts.CallExpression) => IrProgramCallableUse | undefined;

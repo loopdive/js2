@@ -17,7 +17,7 @@ import {
   phase1MethodName,
   phase1MemberName,
   type IrSelection,
-} from "../../ir/select.js";
+} from "./selection/select.js";
 
 type IntegrationIdentityPlans = Pick<
   IrIntegrationLoweringPlans,

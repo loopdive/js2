@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";
 import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";

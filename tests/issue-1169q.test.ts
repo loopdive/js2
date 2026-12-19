@@ -14,7 +14,7 @@
 import { describe, expect, it } from "vitest";
 
 import { analyzeSource } from "../src/checker/index.js";
-import { planIrCompilation } from "../src/ir/index.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 
 function reasonsFor(source: string): Map<string, string> {
   const ast = analyzeSource(source);

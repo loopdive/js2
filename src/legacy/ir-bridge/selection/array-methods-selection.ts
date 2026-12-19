@@ -1,6 +1,6 @@
-import { ts } from "../../ts-api.js";
-import { IR_VEC_SEARCH_JOIN_METHODS } from "./vec-search-join.js";
-import type { IrArrayElementFamily } from "./element-family.js";
+import { ts } from "../../../ts-api.js";
+import { IR_VEC_SEARCH_JOIN_METHODS } from "../../../ir/array-methods/vec-search-join.js";
+import type { IrArrayElementFamily } from "../../../ir/array-methods/element-family.js";
 
 export interface IrVecSearchJoinSelection {
   /** Checker-backed element family of the receiver; absent ⇒ admit nothing. */

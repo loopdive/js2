@@ -17,7 +17,7 @@
  *   - `Object.is` of two strings is string equality, of two booleans `i32.eq`,
  *     of two `undefined` or two `null` `true`, of two different families `false`;
  *   - `Array.isArray` of a primitive is `false`.
- * A missing argument is `undefined`. `./selection.ts` admits only operands of
+ * A missing argument is `undefined`. `../../legacy/ir-bridge/selection/static-predicates-selection.ts` admits only operands of
  * these families and at most the plan's arity of them.
  */
 
@@ -83,7 +83,7 @@ interface Operand {
 const IR_BOOL = irBool();
 const F64: IrType = irVal({ kind: "f64" });
 const I64: IrType = irVal({ kind: "i64" });
-/** The families a lowered operand may have: `./selection.ts` admits only these. */
+/** The families a lowered operand may have: `../../legacy/ir-bridge/selection/static-predicates-selection.ts` admits only these. */
 export const LOWERED_FAMILIES: ReadonlySet<OperandFamily> = new Set(["number", "string", "boolean"]);
 
 export function lowerStaticPredicateCall(

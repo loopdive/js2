@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import ts from "typescript";
 
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport, type LinearIrResult } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport, type LinearIrResult } from "../src/legacy/ir-bridge/linear-integration.js";
 import {
   PORFFOR_KIND_NAMES,
   PORFFOR_TYPE_ENTRIES,

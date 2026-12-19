@@ -38,7 +38,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 import { analyzeSource } from "../src/checker/index.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 
 // Distinctive substring shared by both Row-5 demotion throws (see from-ast.ts).
 const GATE = "no-box number representation is unsound";

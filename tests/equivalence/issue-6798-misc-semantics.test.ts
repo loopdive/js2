@@ -7,8 +7,8 @@ import { compile, assertEquivalent, instantiateWithRuntime } from "./standalone-
 // real bug (`TypeError`) or a designed "not expressible" answer (`null`).
 const inject = vi.hoisted(() => ({ mode: "off" as "off" | "type-error" | "null" }));
 
-vi.mock("../../src/ir/select.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../src/ir/select.js")>();
+vi.mock("../../src/legacy/ir-bridge/selection/select.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/legacy/ir-bridge/selection/select.js")>();
   return {
     ...actual,
     irClosureSignatureFromFunctionTypeNode(...args: Parameters<typeof actual.irClosureSignatureFromFunctionTypeNode>) {
